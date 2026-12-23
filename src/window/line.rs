@@ -2,30 +2,27 @@
 //! picker the context drawer's Group tab draws, the filing that mails
 //! the yardmaster the card a drawer pick stands on (`file_line_mail`,
 //! `file_served_pick`), the line said under it once it went (`filed_said`),
-//! and `line_hears`, which takes the yardmaster's answer from the stream. Nothing is approved here. A debug
-//! build also poses the shots of Build and the drawer's editor
-//! (`shot_line_window`, `shot_line_edit`, `shot_build_changes`).
+//! and `line_hears`, which takes the yardmaster's answer from the stream.
+//! Nothing is approved here. A debug build also poses the shots of Build and
+//! the drawer's editor (`shot_line_window`, `shot_line_edit`,
+//! `shot_build_changes`).
 
 #[cfg(debug_assertions)]
 use gpui::Window;
-#[cfg(debug_assertions)]
-use gpui::px;
-use gpui::{Context, Div, SharedString, div, prelude::*};
+use gpui::{Context, Div, div, prelude::*, px, rems};
 #[cfg(debug_assertions)]
 use gpui_kit::component::input::Position;
-use gpui_kit::component::{
-    Disableable as _, Selectable as _,
-    button::{Button, ButtonVariants as _},
-};
+use gpui_kit::component::{Disableable as _, Selectable as _};
 
 use super::Footplate;
 #[cfg(debug_assertions)]
 use super::stagefile::StageAt;
+use super::ui;
 use crate::api::Event;
 #[cfg(debug_assertions)]
 use crate::model::PromptOwner;
 use crate::model::{self, Model};
-use crate::theme::Palette;
+use crate::theme::{Palette, TYPE_BODY};
 
 /// The last stage or server filing the window mailed: what it asked
 /// for, in the window's words, and the yardmaster's answer once one has
@@ -60,6 +57,17 @@ fn served_key(
     (depot.to_string(), stage.to_string(), token.to_string())
 }
 
+/// A group in the Served-by picker, by its name and what works it. A group
+/// that runs a command is called what Build's Type tiles call it; the mail a
+/// pick files keeps the word it has.
+pub(crate) fn serve_label(name: &str, runner: &str) -> String {
+    match runner {
+        "" => name.to_string(),
+        "script" => format!("{name} (command)"),
+        runner => format!("{name} ({runner})"),
+    }
+}
+
 /// The card a served pick goes by, in the picker's words: a depot's
 /// own rule by its route card, a yard-wide rule by the set-aside for
 /// this depot alone, and a stage with no rule by a new route card.
@@ -88,7 +96,7 @@ pub(crate) fn filed_said(
 ) -> Div {
     let mut row = div().flex().flex_col().gap_1().child(
         div()
-            .text_sm()
+            .text_size(rems(TYPE_BODY))
             .text_color(palette.faint)
             .debug_selector(move || selector.to_string())
             .child(words.to_string()),
@@ -97,7 +105,7 @@ pub(crate) fn filed_said(
         row = row.child(
             div()
                 .min_w_0()
-                .text_sm()
+                .text_size(rems(TYPE_BODY))
                 .debug_selector(move || format!("{selector} answer"))
                 .child(format!("The yardmaster wrote: {answer}")),
         );
@@ -131,9 +139,9 @@ impl Footplate {
     /// is taken only once the mail has gone, and only where it still
     /// names the group the mail names: a send that did not go, and a
     /// pick made while one was on its way, keep the mark for another
-    /// try. `on` is the line of the window the
-    /// filing was made in (`context_on`), which goes
-    /// with the mail and is nothing of the filing's.
+    /// try. `on` is the line of the window the filing was made in
+    /// (`context_on`), which goes with the mail and is nothing of the
+    /// filing's.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn file_line_mail(
         &mut self,
@@ -297,13 +305,13 @@ impl Footplate {
             Some(marked) if marked.as_str() != current => Some(marked.clone()),
             _ => None,
         };
-        let mut picker = div().flex().flex_col().gap_1();
+        let mut picker = div().flex().flex_col().gap_3();
         // The head stands on its own line, never sharing a wrapping row
         // with the buttons: at the drawer's widths the first button would
         // hang on the label's line and read as a mistake.
         picker = picker.child(
             div()
-                .text_sm()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .debug_selector({
                     let (stage, token) = (stage.to_string(), token.clone());
@@ -313,34 +321,23 @@ impl Footplate {
         );
         let mut row = div().flex().flex_row().flex_wrap().items_center().gap_2();
         for (name, runner) in groups {
-            let label = match runner.is_empty() {
-                true => name.clone(),
-                false => format!("{name} ({runner})"),
-            };
+            let label = serve_label(name, runner);
             let (key, current, name) = (key.clone(), current.to_string(), name.clone());
             let (stage, token) = (stage.to_string(), token.clone());
             let picked = name == current;
             let is_marked = marked.as_deref() == Some(name.as_str());
             row = row.child(
-                Button::new(SharedString::from(format!(
-                    "line serve {stage} {token} {name}"
-                )))
-                .outline()
-                .label(label)
-                .debug_selector({
-                    let (stage, token, name) = (stage.clone(), token.clone(), name.clone());
-                    move || format!("line serve {stage} {token} {name}")
-                })
-                .selected(picked)
-                .when(is_marked, |el| el.border_color(palette.accent))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if name == current {
-                        this.line_served_marks.remove(&key);
-                    } else {
-                        this.line_served_marks.insert(key.clone(), name.clone());
-                    }
-                    cx.notify();
-                })),
+                ui::button_bezel(format!("line serve {stage} {token} {name}"), label)
+                    .selected(picked)
+                    .when(is_marked, |el| el.border_color(palette.accent))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if name == current {
+                            this.line_served_marks.remove(&key);
+                        } else {
+                            this.line_served_marks.insert(key.clone(), name.clone());
+                        }
+                        cx.notify();
+                    })),
             );
         }
         picker = picker.child(row);
@@ -363,7 +360,7 @@ impl Footplate {
         let (owned_depot, owned_stage) = (depot.to_string(), stage.to_string());
         let owned_rule =
             rule.map(|(id, scope, filters)| (id.to_string(), scope.to_string(), filters.clone()));
-        let click = (marked.is_some() && !self.line_filing).then(|| {
+        let click = (marked.is_some() && !self.line_held()).then(|| {
             cx.listener(move |this, _, _, cx| {
                 let rule = owned_rule
                     .as_ref()
@@ -390,7 +387,7 @@ impl Footplate {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_sm()
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .debug_selector({
                             let (stage, token) = (stage.to_string(), token.clone());
@@ -398,15 +395,11 @@ impl Footplate {
                         })
                         .child(words),
                 )
-                .child({
-                    let id = format!("line served {stage} {token} send");
-                    Button::new(SharedString::from(id.clone()))
-                        .primary()
-                        .label(send.to_string())
-                        .debug_selector(move || id.clone())
+                .child(
+                    ui::button_filled(format!("line served {stage} {token} send"), send)
                         .disabled(click.is_none())
-                        .when_some(click, |el, click| el.on_click(click))
-                }),
+                        .when_some(click, |el, click| el.on_click(click)),
+                ),
         );
         picker
     }
@@ -422,14 +415,16 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         filed_said("line filed", &filed.words, filed.answer.as_deref(), palette).child(
-            Button::new(SharedString::from("line filed clear"))
-                .outline()
-                .label("Clear")
-                .debug_selector(|| "line filed clear".to_string())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.line_filed = None;
-                    cx.notify();
-                })),
+            // Set back by its own padding, so that its word stands under the
+            // line over it.
+            div().flex().ml(px(-12.)).child(
+                ui::button_plain("line filed clear", "Clear").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.line_filed = None;
+                        cx.notify();
+                    },
+                )),
+            ),
         )
     }
 }
@@ -448,6 +443,10 @@ impl Footplate {
             "line-stage-review"
                 | "build-agent"
                 | "build-agent-edit"
+                | "build-rename"
+                | "build-rename-refused"
+                | "build-line-failed"
+                | "build-worker"
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-saved"
@@ -461,6 +460,7 @@ impl Footplate {
                 | "build-deleted-toast"
                 | "build-add-box"
                 | "build-add-new-group"
+                | "build-add-refused"
                 | "build-added-toast"
                 | "build-new-line"
                 | "build-new-line-made"
@@ -495,6 +495,7 @@ impl Footplate {
             | "build-deleted-toast"
             | "build-add-box"
             | "build-add-new-group"
+            | "build-add-refused"
             | "build-added-toast"
             | "build-new-line"
             | "build-new-line-made" => {
@@ -506,6 +507,7 @@ impl Footplate {
             | "build-command"
             | "build-command-edit"
             | "build-command-saved"
+            | "build-line-failed"
             | "build-person" => {
                 // Build's panel stands on the stage the shot is of: review,
                 // which agents work, merged, a script's, or approved, a
@@ -513,8 +515,8 @@ impl Footplate {
                 // is open over review, with the kit's change typed in it, in
                 // the sheet. In `build-command-edit` the script's editor is
                 // open in the panel with the kit's `scripts/land` typed, and
-                // in `build-command-saved` that command is saved, with Undo in the
-                // toast.
+                // in `build-command-saved` that command is saved, with Undo in
+                // the toast.
                 let stage = match shot {
                     "build-command" | "build-command-edit" | "build-command-saved" => "merged",
                     "build-person" => "approved",
@@ -569,12 +571,32 @@ impl Footplate {
                     };
                     self.say_in(self.session, saved.applied(), cx);
                 }
+                // The line read again after a write, and refused: what
+                // stood stays under the words.
+                if shot == "build-line-failed"
+                    && let Some(m) = self.model.as_mut()
+                    && let Some(model::Effect::Line { depot, generation }) =
+                        m.reread_line("yardr").pop()
+                {
+                    let locked = crate::api::Error::Refused {
+                        code: "error".into(),
+                        message: "the store is locked".into(),
+                    };
+                    m.line_failed(&depot, generation, &locked);
+                }
                 cx.notify();
+            }
+            // The panel on review with its name's field open, or with the
+            // list of who can work it. Once: a later read leaves it be.
+            "build-rename" | "build-rename-refused" | "build-worker"
+                if !std::mem::replace(&mut self.build_delete_posed, true) =>
+            {
+                self.shot_build_panel(shot, window, cx)
             }
             "line-stage-review" => {
                 // The drawer stands on the pack's flow at new: the editor
                 // opens over its stage file with a change typed (one line
-                // of the second bullet made two), and Save… is pressed, so
+                // of the second bullet made two), and Review… is pressed, so
                 // that the review shows the change and its weight under the
                 // pack's words.
                 let found = self
@@ -608,7 +630,7 @@ impl Footplate {
     /// its line is read: `build-hover` holds the "+" after review in the fill
     /// the pointer gives it; `build-prompt-edit` is the reviewers' prompt in
     /// its sheet with the kit's line typed in it, and `build-prompt-review`
-    /// that sheet with Save… pressed, at its review; the rest pose Add's and
+    /// that sheet with Review… pressed, at its review; the rest pose Add's and
     /// Delete's questions and toasts, and the form of a new line.
     fn shot_build_changes(&mut self, shot: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(read) = self
@@ -632,7 +654,9 @@ impl Footplate {
         match shot {
             "build-hover" => self.build_hot = Some(2),
             "build-new-line" | "build-new-line-made" => self.shot_new_line(shot, window, cx),
-            "build-add-box" | "build-add-new-group" => self.shot_build_plus(shot, window, cx),
+            "build-add-box" | "build-add-new-group" | "build-add-refused" => {
+                self.shot_build_plus(shot, window, cx)
+            }
             "build-delete-held" | "build-delete-confirm" | "build-delete-confirm-shared" => {
                 self.build_delete = Some(super::build::BuildPick {
                     depot: "yardr".into(),
@@ -664,7 +688,7 @@ impl Footplate {
                         added: added.then(|| model::AddedStation {
                             group: "approvers".into(),
                             route_ids: vec!["r-approved".into()],
-                            message: "approve added between review and merged.".into(),
+                            message: "approve added between review and merged".into(),
                         }),
                         depot: "yardr".into(),
                         flow: read.name.clone(),
@@ -706,7 +730,7 @@ impl Footplate {
                         line.set_cursor_position(Position::new(0, 0), window, cx);
                     });
                 }
-                // The review is the sheet with Save… pressed: the change, its
+                // The review is the sheet with Review… pressed: the change, its
                 // weight and the gate.
                 if shot == "build-prompt-review" {
                     self.review_stage_edit(window, cx);

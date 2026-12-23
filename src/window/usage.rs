@@ -1,14 +1,13 @@
-//! The flow head's usage chip: how far the yard's LLM providers are used,
-//! from the `ProviderStatus` the Yard view's Providers page reads, so it
-//! stands for the operator's window alone and asks the yard nothing of its
-//! own. The chip is a meter for each of up to three providers, a short
-//! name and a thin bar of its window used furthest (`usage_meters`), with
-//! `+N` for the rest; a press
-//! floats a panel from it (look.md's float, by `agents::kit_hang`) with each
-//! provider's plan, when the yard last told of it and its windows, each
+//! How far the yard's LLM providers are used, at the rail's foot in every
+//! view: from the `ProviderStatus` the Yard view's Providers page reads, so
+//! it stands for the operator's window alone and asks the yard nothing of its
+//! own. `rail_usage` is a logo and a dial for each of up to three providers,
+//! by its window used furthest (`usage_meters`), with `+N` for the rest; a
+//! press floats a panel at the rail's right (`agents::kit_hang_beside`) with
+//! each provider's plan, when the yard last told of it and its windows, each
 //! with its bar, the pace's tick, the percent and what the provider says of
-//! its pace and reset (`window_note`), and a link to that page. The rows are plain
-//! functions of the read, tested with no screen.
+//! its pace and reset (`window_note`), and a link to that page. The rows are
+//! plain functions of the read, tested with no screen.
 
 use std::fmt::Display;
 
@@ -17,30 +16,37 @@ use gpui::{
     Context, Div, FontWeight, InteractiveElement, MouseDownEvent, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative, rems,
 };
-use gpui_kit::component::{ThemeStyled as _, tooltip::Tooltip};
 
 use super::Footplate;
-use super::agents::kit_hang;
+use super::agents::{EDIT_TALL, kit_hang_beside, popped};
+use super::metrics::{
+    PANE_HEAD, RADIUS_CONTROL, RAIL, RAIL_DIALS_GAP, RAIL_DIALS_PAD, RAIL_FILL_X, RAIL_FILL_Y,
+    RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H,
+};
 use super::providers::{WindowRow, as_of_line, login_words, provider_label, window_row};
-use super::ui::kit_link;
+use super::ui::{button_bezel, in_row, tip_of, tip_words, tipped_row};
 use super::yard::YardEntry;
 use crate::api::{ProviderStatus, Providers};
-use crate::model::Model;
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_META, veiled};
 
-/// The panel's width.
+/// The panel's width at the usual text size, in pixels: it grows with the
+/// words in it.
 const USAGE_WIDE: f32 = 340.;
-const USAGE_SPOT: &str = "usage chip";
-/// The chip's height, which holds a dial; a dial's width in rems, so that it
-/// grows with the text in it, its ring's share of that width and its
+const RAIL_SPOT: &str = "rail usage";
+/// A dial's width in rems, so that it grows with the text in it and stands
+/// inside a control's height, its ring's share of that width and its
 /// number's size; and a window's bar in the panel.
-const CHIP_HIGH: f32 = 30.;
 const DIAL: f32 = 26. / 16.;
 const DIAL_RING: f32 = 0.11;
 const DIAL_NUMBER: f32 = 9.5 / 16.;
 /// A provider's logo, in rems.
 const LOGO: f32 = 14. / 16.;
+/// A provider's logo at the rail's foot and the gap between it and its dial,
+/// in pixels, as the rail's glyphs are: with a dial at the largest text they
+/// are as wide as a tile's fill.
+const RAIL_LOGO: f32 = 12.;
+const RAIL_LOGO_GAP: f32 = 3.;
 const METER_HIGH: f32 = 4.;
 /// The room a window's percent has after its bar, so the bars end together.
 const AMOUNT_WIDE: f32 = 3.5;
@@ -59,7 +65,7 @@ pub(crate) struct UsageOf {
     /// Why the read failed, in the yard's words; empty for an answer.
     pub unread: String,
     pub windows: Vec<WindowRow>,
-    /// The chip's name for it: the provider's own word, capitalised and
+    /// The dial's name for it: the provider's own word, capitalised and
     /// cut to [`SHORT`] letters (`Claude`, `Codex`).
     pub short: String,
     /// For each of `windows`, the one model it counts for; empty for a
@@ -152,7 +158,7 @@ fn logo(word: &str, size: f32, color: gpui::Rgba) -> Option<gpui::Svg> {
 /// How many letters a provider's short name keeps.
 const SHORT: usize = 6;
 
-/// A provider's word as the chip says it.
+/// A provider's word where it has no logo.
 pub(crate) fn short_name(word: &str) -> String {
     let mut letters = word.trim().chars();
     let first = letters.next().map(|c| c.to_uppercase().collect::<String>());
@@ -237,10 +243,10 @@ where
         .collect()
 }
 
-/// How many providers the chip has a meter for.
+/// How many providers have a dial at the most.
 pub(crate) const METERS: usize = 3;
 
-/// One provider in the chip: its name, how full its bar is (its window used
+/// One provider at the rail's foot: its name, how full its dial is (its window used
 /// furthest), whether that window is used up or past its pace, and the
 /// words under the pointer, as `Claude · 5h 62%`.
 #[derive(Debug, PartialEq)]
@@ -248,7 +254,7 @@ pub(crate) struct Meter {
     /// The provider's word, for its logo, and the short name that stands
     /// where it has none.
     pub word: String,
-    /// The kind of account, after the dial; empty where the yard told none.
+    /// The kind of account; empty where the yard told none.
     pub account: String,
     pub label: String,
     /// What stands in the dial: the percent's digits, or nothing where the
@@ -258,12 +264,16 @@ pub(crate) struct Meter {
     pub used_up: bool,
     pub over: bool,
     pub tip: String,
+    /// When that window resets, in [`window_note`]'s words, and when the yard
+    /// last told of the provider; each empty where nobody said.
+    pub reset: String,
+    pub as_of: String,
 }
 
-/// The chip's meters and how many providers it has none for: up to
-/// [`METERS`], the providers used furthest (one used up before any other),
-/// standing in the yard's order so that a meter keeps its place.
-pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
+/// The meters and how many providers have none: `most` of them at the most,
+/// the providers used furthest (one used up before any other), standing in the
+/// yard's order so that a meter keeps its place.
+pub(crate) fn usage_meters(rows: &[UsageOf], most: usize) -> (Vec<Meter>, usize) {
     fn peak(row: &UsageOf) -> Option<(&WindowRow, &String)> {
         row.windows
             .iter()
@@ -275,7 +285,7 @@ pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
     ranked.sort_by_key(|&at| {
         std::cmp::Reverse(peak(&rows[at]).map(|(window, _)| (window.used_up, window.percent)))
     });
-    ranked.truncate(METERS);
+    ranked.truncate(most);
     ranked.sort();
     let meters = ranked
         .into_iter()
@@ -300,6 +310,8 @@ pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
                         format!("{} {model}", window.label).trim(),
                         window.amount()
                     ),
+                    reset: window_note(window).1,
+                    as_of: row.as_of.clone(),
                 },
                 None => Meter {
                     word: row.word.clone(),
@@ -313,12 +325,52 @@ pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
                         false => format!("{} · {NOT_READ}", row.label),
                         true => row.label.clone(),
                     },
+                    reset: String::new(),
+                    as_of: row.as_of.clone(),
                 },
             }
         })
         .collect::<Vec<_>>();
     let more = rows.len() - meters.len();
     (meters, more)
+}
+
+/// How many of the `told` providers have a dial at the foot of a rail of
+/// `tiles` tiles in a window `high` pixels high, at a text size of `rem`: as
+/// many as stand there with every tile whole, up to [`METERS`], and one at
+/// the least, for which the tiles over it scroll.
+pub(crate) fn rail_dials(high: f32, tiles: usize, told: usize, rem: f32) -> usize {
+    // No text a person can set makes a tile taller than its least height.
+    let tiles = tiles as f32 * RAIL_TILE_H;
+    let room = high - PANE_HEAD - RAIL_PAD_TOP - RAIL_PAD_FOOT - tiles;
+    let group = |dials: usize| {
+        let rest = match told > dials {
+            true => RAIL_LABEL_LINE * rem / 16.,
+            false => 0.,
+        };
+        let gaps = RAIL_DIALS_GAP * (dials - 1) as f32;
+        dials as f32 * DIAL * rem + gaps + rest + 2. * (RAIL_DIALS_PAD + RAIL_FILL_Y)
+    };
+    let most = told.min(METERS);
+    (1..=most)
+        .rev()
+        .find(|&dials| group(dials) <= room)
+        .unwrap_or(most.min(1))
+}
+
+/// What a dial at the rail's foot says under the pointer, below its
+/// [`Meter::tip`]: the account's kind and the reset, which have no room beside
+/// it, and of a yard that is away also when it last told.
+fn rail_help(meter: &Meter, live: bool) -> String {
+    let as_of = match live {
+        true => "",
+        false => meter.as_of.as_str(),
+    };
+    let said: Vec<&str> = [meter.account.as_str(), meter.reset.as_str(), as_of]
+        .into_iter()
+        .filter(|words| !words.is_empty())
+        .collect();
+    said.join(", ")
 }
 
 /// What a window's row says beside its bar: of its pace (`pace 40%`,
@@ -345,7 +397,7 @@ pub(crate) fn window_note(window: &WindowRow) -> (String, String, bool) {
 /// One window in the panel: its label and what it says of its pace, with
 /// its reset at the right ([`window_note`]), over a bar the panel's width with the pace's tick and
 /// the percent after it. The fill is grey, the ink past its pace and the
-/// warning's colour used up, as the chip's meter is.
+/// warning's colour used up, as the dial is.
 fn usage_window(
     window: &WindowRow,
     selector: String,
@@ -503,113 +555,151 @@ fn dial(filled: f32, number: String, fill: gpui::Rgba, palette: Palette) -> Div 
                 .justify_center()
                 .text_size(rems(DIAL_NUMBER))
                 .line_height(rems(DIAL_NUMBER))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text)
                 .child(number),
         )
 }
 
 impl Footplate {
-    /// The chip in the flow head, with its panel while that is open; none
-    /// where the yard told no usage (a window not the operator's, a yard
-    /// from before the status, or no provider read yet).
-    pub(crate) fn usage_chip(
+    /// Whether the usage panel is in view, for Esc to shut and a page's web
+    /// view to give way to: the dials it floats from stand drawn.
+    pub(crate) fn usage_shown(&self) -> bool {
+        self.usage_open && self.rail_told().is_some()
+    }
+
+    /// The open yard's providers for the dials at the rail's foot: none in
+    /// the first run, nor where no window of any of them has a percent.
+    fn rail_told(&self) -> Option<Vec<UsageOf>> {
+        let model = self.model.as_ref().filter(|_| self.first_run.is_none())?;
+        let now = chrono::Local::now();
+        let rows = usage_rows(model.provider_status()?, model.providers(), &now);
+        let told = |row: &UsageOf| {
+            (row.windows.iter()).any(|window| window.used_up || window.percent.is_some())
+        };
+        rows.iter().any(told).then_some(rows)
+    }
+
+    /// How far the providers are used, at the foot of a rail of `tiles`
+    /// tiles, in every view: a logo and a dial for each of as many as the
+    /// window has room for ([`rail_dials`]), one control that floats the
+    /// panel at the rail's right. While the yard is away, which
+    /// `live` says it is not, they are what it last told, dimmed.
+    pub(crate) fn rail_usage(
         &self,
-        model: &Model,
+        tiles: usize,
+        live: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let now = chrono::Local::now();
-        let rows = usage_rows(model.provider_status()?, model.providers(), &now);
-        if rows.is_empty() {
-            return None;
-        }
-        let (meters, more) = usage_meters(&rows);
-        let mut chip = div()
-            .id(USAGE_SPOT)
-            .debug_selector(|| USAGE_SPOT.to_string())
-            .h(px(CHIP_HIGH))
-            .px_2()
-            .rounded_md()
+        let rows = self.rail_told()?;
+        let high = f32::from(self.panel_spots.window().height);
+        let rem = f32::from(self.settings.rem());
+        let (meters, more) = usage_meters(&rows, rail_dials(high, tiles, rows.len(), rem));
+        let open = self.usage_open;
+        let ink = |color: gpui::Rgba| match live {
+            true => color,
+            false => palette.disabled,
+        };
+        // A dial's own ground is the fill of the open control, which it is
+        // told from there by the stronger line.
+        let drawn = Palette {
+            text: ink(palette.text),
+            open: if open { palette.strong } else { palette.open },
+            ..palette
+        };
+        let mut fill = div()
+            .id("fill")
+            .debug_selector(|| "rail usage fill".to_string())
+            .w_full()
+            .py(px(RAIL_DIALS_PAD))
+            .rounded(px(RADIUS_CONTROL))
             .flex()
-            .flex_row()
+            .flex_col()
             .items_center()
-            .gap_3()
-            .cursor_pointer()
-            .hover(|el| el.bg(palette.hover))
-            .active(|el| el.mt(px(1.)))
-            .when(self.usage_open, |el| el.bg(palette.hover))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.usage_open = !this.usage_open;
-                cx.notify();
-            }));
+            .when(open, |el| el.bg(palette.open))
+            .group_hover(RAIL_SPOT, |el| el.bg(palette.under_pointer(open)))
+            .group_active(RAIL_SPOT, |el| {
+                // The open control keeps its fill under the press too.
+                el.bg(match open {
+                    true => veiled(palette.pressed, palette.open),
+                    false => palette.pressed,
+                })
+            });
         for (at, meter) in meters.into_iter().enumerate() {
-            // The dial's ring says how far, with the percent in it: grey
-            // as the Providers page's bars, the ink past its pace, and the
-            // warning's colour used up.
-            let fill = match (meter.used_up, meter.over) {
+            let color = match (meter.used_up, meter.over) {
                 (true, _) => palette.warn,
                 (false, true) => palette.text,
                 (false, false) => palette.faint,
             };
-            let tip = meter.tip;
-            chip = chip.child(
-                div()
-                    .id(("usage meter", at))
-                    .debug_selector(move || format!("usage meter {at}"))
+            let help = rail_help(&meter, live);
+            let tip = tip_of(meter.tip, None);
+            let tip = match help.is_empty() {
+                true => tip,
+                false => tip.help(help),
+            };
+            let letters: String = meter.label.chars().take(2).collect();
+            let mark = match logo(&meter.word, RAIL_LOGO / rem, drawn.text) {
+                Some(logo) => logo.into_any_element(),
+                None => div()
                     .flex_none()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1p5()
-                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    // The provider's logo says whose the dial is, its short
-                    // name where it has none; the account's kind after it
-                    // tells two logins of one provider apart.
-                    .map(|el| match logo(&meter.word, LOGO, palette.text) {
-                        Some(logo) => el.child(logo),
-                        None => el.child(
-                            div()
-                                .flex_none()
-                                .text_size(rems(TYPE_META))
-                                .text_color(palette.faint)
-                                .child(meter.label),
-                        ),
-                    })
-                    .child(dial(meter.filled, meter.number, fill, palette))
-                    .children((!meter.account.is_empty()).then(|| {
-                        div()
-                            .debug_selector(move || format!("usage meter {at} account"))
-                            .flex_none()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(meter.account)
-                    })),
-            );
+                    .text_color(ink(palette.faint))
+                    .child(letters)
+                    .into_any_element(),
+            };
+            let row = div()
+                .id(("rail usage meter", at))
+                .debug_selector(move || format!("rail usage meter {at}"))
+                .when(at > 0, |el| el.mt(px(RAIL_DIALS_GAP)))
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(RAIL_LOGO_GAP))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(RAIL_LOGO))
+                        .flex()
+                        .justify_end()
+                        .child(mark),
+                )
+                .child(dial(meter.filled, meter.number, ink(color), drawn));
+            fill = fill.child(tipped_row(row, &format!("rail usage meter {at}"), tip));
         }
         if more > 0 {
-            chip = chip.child(
+            fill = fill.child(
                 div()
-                    .debug_selector(|| "usage more".to_string())
+                    .debug_selector(|| "rail usage more".to_string())
                     .flex_none()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
+                    .text_color(ink(palette.faint))
                     .child(format!("+{more}")),
             );
         }
-        let panel = self
-            .usage_open
-            .then(|| self.usage_panel(&rows, palette, cx));
-        Some(kit_hang(
-            div().flex_none().child(chip),
-            USAGE_SPOT.to_string(),
+        let group = div()
+            .id(RAIL_SPOT)
+            .debug_selector(|| RAIL_SPOT.to_string())
+            .group(RAIL_SPOT)
+            .w(px(RAIL))
+            .px(px(RAIL_FILL_X))
+            .py(px(RAIL_FILL_Y))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.usage_open = !this.usage_open;
+                cx.notify();
+            }))
+            .child(fill);
+        let group = tipped_row(group, RAIL_SPOT, tip_of("Provider Usage", None));
+        let panel = open.then(|| self.usage_panel(&rows, palette, cx));
+        Some(kit_hang_beside(
+            div().flex_none().child(group),
+            RAIL_SPOT.to_string(),
             &self.panel_spots,
             panel,
         ))
     }
 
-    /// The panel: a block for each provider, its name, plan and when the
-    /// yard last told of it over its windows, then the way to the page.
+    /// The panel: a block for each provider, its name, plan and when the yard
+    /// last told of it over its windows, then the way to the page.
     fn usage_panel(&self, rows: &[UsageOf], palette: Palette, cx: &mut Context<Self>) -> Div {
         let mono = select::mono(cx);
         let faint = |words: String| {
@@ -619,23 +709,36 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child(words)
         };
-        let mut panel = div()
+        let panel = div()
             .debug_selector(|| "usage panel".to_string())
             .occlude()
-            .popover_style(cx)
-            .w(px(USAGE_WIDE))
+            .w(rems(USAGE_WIDE / 16.))
             .px_3()
             .py_2p5()
             .flex()
             .flex_col()
             .gap_3()
+            // The rail's labels stand closer than the panel's words.
+            .line_height(relative(select::LEADING))
             .text_size(rems(TYPE_BODY))
             .text_color(palette.text)
             .font_weight(FontWeight::NORMAL)
-            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            .on_mouse_down_out(cx.listener(move |this, press: &MouseDownEvent, _, cx| {
+                // The control it floats from shuts it by its own press.
+                let own = this.panel_spots.spot(RAIL_SPOT);
+                if own.is_some_and(|own| own.contains(&press.position)) {
+                    return;
+                }
                 this.usage_open = false;
                 cx.notify();
             }));
+        let mut blocks = div()
+            .id("blocks")
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_3();
         for (at, row) in rows.iter().enumerate() {
             let mut windows = div().flex().flex_col().gap_2().min_w_0();
             // The windows every model draws from, then each model's own
@@ -654,7 +757,7 @@ impl Footplate {
                             .debug_selector(move || format!("usage model {at} {named}"))
                             .mt_1()
                             .text_size(rems(TYPE_META))
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .child(group.to_string()),
                     );
                 }
@@ -670,9 +773,10 @@ impl Footplate {
                     ));
                 }
             }
-            panel = panel.child(
+            blocks = blocks.child(
                 div()
                     .debug_selector(move || format!("usage provider {at}"))
+                    .flex_none()
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -697,17 +801,11 @@ impl Footplate {
                                     .id(("usage account", at))
                                     .debug_selector(move || format!("usage account {at}"))
                                     .flex_none()
-                                    .px_1p5()
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(palette.strong)
                                     .text_size(rems(TYPE_META))
                                     .text_color(palette.faint)
                                     .whitespace_nowrap()
                                     .child(row.account.clone())
-                                    .tooltip(move |window, cx| {
-                                        Tooltip::new(plan.clone()).build(window, cx)
-                                    })
+                                    .tooltip(tip_words(plan).build())
                             }))
                             .children((!row.login.is_empty()).then(|| {
                                 div()
@@ -732,14 +830,21 @@ impl Footplate {
                     .child(windows),
             );
         }
-        panel.child(div().flex().justify_end().child(
-            kit_link("usage providers".to_string(), "Providers →").on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.usage_open = false;
-                    this.open_providers(window, cx);
-                },
-            )),
-        ))
+        let providers = in_row(button_bezel("usage providers", "Open Providers"));
+        let panel = panel
+            .child(blocks)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .child(providers.on_click(cx.listener(|this, _, window, cx| {
+                        this.usage_open = false;
+                        this.open_providers(window, cx);
+                    }))),
+            );
+        let hang = self.panel_spots.hang_beside(RAIL_SPOT, EDIT_TALL);
+        popped(panel, "usage panel", hang, palette, cx)
     }
 
     /// Opens the Yard view on its Providers page.
@@ -748,6 +853,7 @@ impl Footplate {
             self.toggle_agents(window, cx);
         }
         self.agents_entry = YardEntry::Providers;
+        self.agents_row_to = true;
         cx.notify();
     }
 }
@@ -807,8 +913,58 @@ mod tests {
         assert!(provider_logo("unheard").is_none());
     }
 
+    /// The rail's foot has as many dials as leave every tile whole, and one
+    /// where none does.
     #[test]
-    fn the_chip_has_a_dial_for_the_providers_used_furthest() {
+    fn the_rail_has_the_dials_there_is_room_for() {
+        // Six tiles, and seven with a view of Lines or Feedback.
+        assert_eq!(rail_dials(418., 6, 3, 16.), 1);
+        assert_eq!(rail_dials(418., 7, 3, 16.), 1);
+        assert_eq!(rail_dials(460., 6, 3, 16.), 2);
+        for high in [640., 860.] {
+            for rem in [16., 18. * 16. / 14.] {
+                assert_eq!(rail_dials(high, 7, 3, rem), 3, "{high} {rem}");
+                assert_eq!(rail_dials(high, 7, 5, rem), 3, "{high} {rem}");
+            }
+        }
+        // A larger text has room for fewer.
+        assert_eq!(rail_dials(478., 6, 3, 16.), 3);
+        assert_eq!(rail_dials(478., 6, 3, 18. * 16. / 14.), 2);
+        // No more than are told of.
+        assert_eq!(rail_dials(860., 6, 1, 16.), 1);
+        assert_eq!(rail_dials(860., 6, 0, 16.), 0);
+    }
+
+    /// A dial in the rail has no words beside it: they are in its tip.
+    #[test]
+    fn a_dial_in_the_rail_says_the_rest_under_the_pointer() {
+        let meter = Meter {
+            word: "claude".into(),
+            account: "Max 20x".into(),
+            label: "Claude".into(),
+            number: "62".into(),
+            filled: 0.62,
+            used_up: false,
+            over: false,
+            tip: "Anthropic · 5h 62%".into(),
+            reset: "resets 14:30".into(),
+            as_of: "as of 5 min ago".into(),
+        };
+        assert_eq!(rail_help(&meter, true), "Max 20x, resets 14:30");
+        assert_eq!(
+            rail_help(&meter, false),
+            "Max 20x, resets 14:30, as of 5 min ago"
+        );
+        let bare = Meter {
+            account: String::new(),
+            reset: String::new(),
+            ..meter
+        };
+        assert_eq!(rail_help(&bare, true), "");
+    }
+
+    #[test]
+    fn the_providers_used_furthest_have_a_dial() {
         let now = chrono::Utc::now();
         let window = |label: &str, used: Option<f64>| LimitWindow {
             label: label.into(),
@@ -842,7 +998,7 @@ mod tests {
             ("claude", "Max")
         );
         assert_eq!(rows[0].windows.len(), 2);
-        let (meters, more) = usage_meters(&rows);
+        let (meters, more) = usage_meters(&rows, METERS);
         assert_eq!(more, 0);
         assert_eq!(
             (meters[0].label.as_str(), meters[0].number.as_str()),
@@ -889,7 +1045,7 @@ mod tests {
         let rows = usage_rows(&with_model, None, &now);
         assert_eq!(rows[0].models, ["", "", "Fable"]);
         assert_eq!(rows[0].windows[2].label, "Weekly");
-        let (meters, _) = usage_meters(&rows);
+        let (meters, _) = usage_meters(&rows, METERS);
         assert_eq!(
             (meters[0].number.as_str(), meters[0].tip.as_str()),
             ("88", "claude · Weekly Fable 88%")
@@ -907,7 +1063,7 @@ mod tests {
             warn && pace == "used up" && reset.starts_with("until "),
             "{reset}"
         );
-        let (meters, more) = usage_meters(&rows);
+        let (meters, more) = usage_meters(&rows, METERS);
         assert_eq!((meters.len(), more), (3, 0));
         assert!(meters[1].used_up && meters[1].filled == 1.);
         assert_eq!(meters[1].number, "100");
@@ -943,11 +1099,11 @@ mod tests {
 
         // Past three, the ones used furthest keep a dial, in the yard's
         // order, and the rest are counted.
-        let (meters, more) = usage_meters(&rows);
+        let (meters, more) = usage_meters(&rows, METERS);
         assert_eq!(more, 1);
         let tips: Vec<&str> = meters.iter().map(|m| m.tip.as_str()).collect();
         assert_eq!(tips[1], "codex · 5h used up");
         assert!(tips[0].ends_with("5h 62%") && tips[2].ends_with("5h 5%"));
-        assert_eq!(usage_meters(&[]), (vec![], 0));
+        assert_eq!(usage_meters(&[], METERS), (vec![], 0));
     }
 }

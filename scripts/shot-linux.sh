@@ -8,213 +8,9 @@
 # or `scripts/shot-linux.sh <state> <state>... <dir>` for several states in
 # one container, one build and one sway, each picture `<dir>/<state>.png`.
 # A state opens the window against a fake yard serving it (src/shot.rs),
-# in the debug build alone, or with no yard where the state says none:
-# `yardmaster` (the conversation with the
-# yardmaster), `crew` (chat with the sidebar's groups full), `thread`
-# (a long wrapped thread from alternating senders,
-# the newest mail with an image), `column` (a long conversation over
-# three days, grouped, with short links, a correction and a code block
-# of one line), `column-hover` (that conversation with the pointer on
-# the code block, a letter under its head), `column-copy` (that with the
-# pointer on the block itself: its copy control shows beside the bar),
-# `column-top` (that conversation scrolled to stand a letter's head at the
-# top of the list, with the pointer on it: its bar of reactions stops at
-# the list's top, clear of the Screen control in the header),
-# `older-unread` (the conversation of 120 mails, ninety of them
-# unread and forty of those older than its newest fifty, opened: the
-# window reads back to the oldest unread mail, so the yardmaster's row
-# shows no count while the assembly's, not open, shows its three),
-# `plain` (an open decision card of a plain ask), `plain-select`
-# (that card with a selection posed over its context), `lines` (that
-# card with one of jo's beads changed, so Lines carries its badge), `page` (an
-# open card whose note carries a page, an image and a file), `page-unset` (that
-# card on a yard with no web view set: a page and a file, both with Save),
-# `page-unset-many` (that card with several pages: the sentence once under
-# them), `mail` (a mail with
-# a page and an image), `image` (that mail's image open full size over
-# the window), `image-menu` (that mail's picture with the menu a right-click
-# on it opens, where the pointer stood), `mail-refused` (that mail, its page
-# alone, on a yard whose web view answers the edge's login: the row says it is
-# behind one, with no Open), `mail-edge` (that mail, its page alone, on a far
-# yard whose web view is the browser's address at the edge: the row carries
-# Open), `run` (an
-# open card of a run ask), `run-texts` (that card with the files it carries
-# open under its tap),
-# `teammates` (an open card of a teammate invite), `teammates-list` (the teammates view open on its row),
-# `held-message` (a mapping card that holds a stranger's mail, which the
-# operator reads on the card above its options before a pick),
-# `delivered-message` (that card dealt with by "Let in, once", the mail
-# it released read whole under it) and `hook-message` (the yard row with
-# a hook delivery's notice read whole),
-# `yard-agents-you` (the Yard view on Agents & you),
-# `yard-agents-you-member` (that entry for a member on this machine), `yard-shell-cards`,
-# `yard-shell-cards-confirm`, `yard-shell-cards-on` and
-# `yard-shell-cards-old` (that entry's Shell cards switch off, its confirm
-# open, on, and from before the switch),
-# `yard-connection` (the Yard view on Connection), `yard-connection-edge`
-# (that entry for a far yard of another operator's, whose web view is the
-# browser's address at the edge), `yard-telemetry` (the Yard view on
-# Telemetry, on with the install id and the next payload),
-# `yard-telemetry-off` (that entry off, with the consent words and Turn
-# on), `yard-start-at-login` (the Yard view on Start at login, off) and
-# `yard-start-at-login-on` (that entry on, as the shot's yardr says), `stopped` (a stopped yard), `far`
-# (a yard at an address, away), `settings` (the settings on each of
-# their sections: `settings` is this window, and `settings-appearance`,
-# `settings-yards`, `settings-notifications` and
-# `settings-voice` the rest, with
-# `settings-voice-list` the voice section on, with a voice chosen and the
-# list of voices open under its field, and `settings-voice-microphone` the
-# same with a microphone chosen among a stand-in's and its list open),
-# `voice` (the yardmaster's conversation with a voice session standing in
-# it, against a stand-in for OpenAI's socket: the composer's button
-# saying Stop, `listening` beside it, the session's minutes and the
-# caption of what is said: two asks with a pause between them, held
-# together), `voice-ready` and `voice-draft` (that
-# conversation with voice on and no session: the composer's button
-# saying Voice, and Send with a line typed), `settings-yards-rename` (the yards
-# with the far yard's rename form open in its card), `reconnecting` (a
-# running yard whose server
-# is then stopped, with a draft in the composer, its Send held),
-# `draft-over-edge` (the yardmaster's conversation with a screenshot of about
-# 3 MB on its draft, posed as a send leaves it that the edge would not carry
-# whole, to a yard from before the parts: the attachment pale in the warning's
-# frame, the reason in plain words under it and in the notice over the
-# composer, and the line holding what was typed), `refusal` (the
-# first screen's way to a yard at an address, with a pairing's http
-# address refused under its fields), `undelivered` (the conversation
-# with one of a linked yard whose mail was refused over the hour),
-# `answered` (the first screen with a way's fields open after the yard
-# answered, with the line that esc opens it), `setup` (step 2 of
-# setting up a yard here, posed: a canned doctor of two providers and
-# their model offers, and the working styles as a numbered scale),
-# `setup-terminal` (the step that asks whether the line that puts
-# `~/.local/bin` on the PATH goes in the shell's startup file, posed on zsh
-# with yardr, herdr and claude in that directory),
-# `setup-other` (the step that lists what the machine has, posed with a
-# claude on PATH that is not Claude Code, what it printed, and the claude
-# fetched to `~/.local/bin` standing behind it), `setup-linux` (that step on
-# a Linux box: herdr with its one-click install, git and a harness by hand),
-# `setup-copy` (that step where yardr pins no file for herdr: its line of how
-# to install it by hand, with "copy" beside it, pressed),
-# `hosted` (the first screen with the hosted way's fields open and
-# filled), `signedout` (the away screen of a hosted yard that is
-# signed out), `away` (the away screen of a yard at an address that
-# no longer lets the device in, with a way's fields open),
-# `arrivals` (the arrivals panel open on the arrivals
-# row, with its tracks, chips and the quiet depots folded),
-# `departures` (the departures board open under the toggle, with its
-# banner), `arrival` (one arrival's bead open from the panel), `flow`
-# (yardr's line open on its flow), `old-lines` (the Lines pane against
-# a yard too old to serve it, saying so in plain words), `grants` (the
-# grants view open on its row, with a read, an update and an `--as`
-# grant, and a source's named read call and update call), `pairing`
-# (the Pair a phone pane open on its row, with a pairing's QR, code
-# and minutes left), `secret` (an
-# open card of a secret
-# ask, with the yard's lines of what its value reaches, posed with a
-# value typed and hidden), `secret-shown` (that
-# card where the yard marks the value no secret: typed and shown),
-# `secret-refused` (that card with the yard's refusal of its answer),
-# `secret-harness` (the card of a harness key's ask, with no reach: its
-# go-line is the harness's words, as a file's is not),
-# `secret-harness-empty` (that card with nothing typed: its field says
-# what it takes, naming the harness the key is of),
-# `switcher` (the switcher's list open over four yards, one away),
-# `switcher-shut` (that list, shut a second after it drew as a click
-# outside it shuts it: the script drives no pointer, so the state asks the
-# window for what the click asks), `switcher-member` (that list over an own
-# and a member hosted yard, the member marked with its operator's handle),
-# `member-pair` (the settings' yards, with a member yard's pair this device
-# form open, asking for the operator-opened QR from the yard's own screen),
-# `refs` (the conversation naming an ask and two bead ids, the ask's
-# chip with its preview under the mail), `refs-default` (that conversation
-# with the ask taking its default where no one answers: the preview's head
-# waits on no one and the default's line stands under it), `decisions` (the decisions
-# list with one open ask and the 156-item history open: day groups
-# and a folded look-alike row, its first page of fifty and a row for
-# the rest), `decisions-filtered` (that history with `docs` in its
-# filter), `decisions-more` (that history with the list at its end,
-# under the page's last rows, where the more row is), `waiting` (the
-# Decide list with three beads parked for jo's move under the open ask,
-# one of them open on its card with the moves the yard offers),
-# `waiting-end` (that card
-# at its end, where the moves and the line for their note are),
-# `waiting-many` (one bead served ten plain moves, open on its card
-# at its end, folded behind the one control),
-# `waiting-many-open` (that card with the moves unfolded),
-# `old-waiting` (the Decide list on a yard whose yardr refuses the call by
-# name, as one from before the call was a stable one does: no section, and
-# the words that the yard is too old in its place, the open ask's card open),
-# `lines-waiting` (the same bead's Lines details, with the same moves under
-# its body), `lines-waiting-end` (those details at their end, the move
-# back picked and its note typed), `lines-help` (the same details on a yard
-# from before the call, which say who moves the stage in one line), `lines-panel`
-# (the arrivals panel over that yard, its stats counting the open ask
-# with the three parked beads after it), `lines-departures` (that yard's board
-# with its banner, counting the same), `lines-siding` (that yard's default
-# flow open from its tree: its list grouped by stage, the siding's head saying
-# its one waiting bead against its fold, `1 · people · 1 of 4 to fold`),
-# `lines-arrivals` (the arrivals pane over the rich yard: the depot tree
-# with its nested flows, the head's stats, each moving flow a track of
-# stations with its beads' chips, the quiet flows as one line each),
-# `lines-flow` (yardr's default flow
-# open from that tree: its list grouped by stage, the empty stages
-# folded), `lines-folded` (that list with the backlog's group folded to
-# its head), `lines-board` (footplate's board over its pull-request flow:
-# one bead past triage, two terminals, two landings under merged
-# alone), `lines-context` (that pane with a stage's context drawer open
-# on footplate's default flow at new, over the pane), `lines-served` (that
-# pane with the drawer's Group tab open on yardr's default flow at new, its
-# serving picker open with a group marked), `build-rest` (yardr's default
-# flow open from that tree in Build: its line of five stages as a track of
-# discs, the way back from review to new, and the depot's other flows under
-# it as route strips), `build-twelve` (that pane with a line of twelve
-# stages, whose runs the pane has no room for folded into two stops, and a
-# way on from approved to decide), `build-agent` (that five-stage line with
-# review picked: its panel under the track, its stage file folded at eight
-# lines and its prompt beside it), `build-agent-edit` (that stage file open
-# in the editor, in its sheet), `build-command` (merged picked, a script's:
-# its command whole), `build-command-edit` (that command's Edit pressed, with
-# `scripts/land` typed in its field in the panel), `build-command-saved`
-# (that command saved, with Undo in the toast), `build-person` (approved picked, a person's: its
-# members and its stage file with its `## Ask`), `build-hover` (that
-# five-stage line with the "+" after review held in the pointer's fill),
-# `build-prompt-edit`
-# (review's group prompt in its sheet, a line typed in it),
-# `build-prompt-review` (that sheet with Save… pressed: its review),
-# `build-typed` (the
-# design flow, a flow of a bead type, in Build, with the "+" after each
-# stage),
-# `crew-context` (the
-# yardmaster's conversation with the member's context drawer open on its
-# Role tab, over the pane), `crew-prime` (that drawer on its Prime tab,
-# listing the yard's Prime answer), `keys`
-# (the cheatsheet open over an open card), `about` (the About card open over the yardmaster's
-# conversation, naming footplate's version and the kept yardr's),
-# `about-missing` (that card with no yardr on the machine), `feedback` (the
-# Feedback form open over the yardmaster's conversation, with a message
-# typed, against a capture of this machine's that stands in for
-# PostHog), `reactions` (the
-# conversation with the parties' reactions under three mails),
-# `reactions-hover` (that
-# conversation with the bar of reactions to tap floating over one mail),
-# `reactions-zoom` (that bar with the pointer on one emoji),
-# `reply` (the conversation with replies among its mails, each head
-# saying which mail it answers), `notice` (the conversation with the notice a flows view that did not
-# answer leaves under the mail), `drawer` (the conversation with the
-# bead its chip names open in the drawer beside it), `delivery` (the
-# yard row open on a hook delivery whose photo the yard holds, with a
-# document it did not take under the photo), `screen` (the
-# yardmaster's screen open over the window, as its Screen control
-# opens it), `screen-hosted` (that card on a hosted yard from before
-# it served the screen down the link from its edge, which refuses the
-# read as such, saying the screen is read on the yard's machine, with
-# no Screen offered), `screen-refused` (that card on a yard that
-# refuses the read in many words, which wrap inside it) and
-# `screen-wide` (that card on a pane wider than the window, scrolled to
-# the end of its lines).
-# With no state the first
-# screen is shot, as ever.
+# in the debug build alone, or with no yard where the state says none.
+# docs/building.md says what each state shows; with none the
+# first screen is shot, as ever.
 # The switch's yardr answers canned JSON, so the status row draws the
 # same on every shot, and a release's version to --version, which the
 # About card shows.
@@ -236,6 +32,11 @@
 # bubblewrap make its namespaces (seccomp, AppArmor and the masked /proc
 # relaxed) and /dev/net/tun for the Linux page cage proof, and builds in a
 # volume of its own, so its build never lands in Debian 13's tree.
+# In the environment too, for any state, as scripts/shot-png.sh and
+# scripts/shot-mac.sh take them: FOOTPLATE_SHOT_TEXT=<11 to 20> (the text at
+# that size, where SHOT_TEXT is refused as well), FOOTPLATE_SHOT_OTHER=1 (the
+# window as a system that is no Mac has it, which it is here already) and
+# FOOTPLATE_SHOT_HINTS=1 (the key hints drawn).
 set -e
 
 caller=$PWD
@@ -330,7 +131,7 @@ esac
 # refused state fails the run before any build.
 for refused in $state $shots; do
     case "$refused" in
-        away|signedout|screen-hosted|pages-edge|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on)
+        away|signedout|screen-hosted|pages-edge|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-depots-far|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on)
             if [ -n "$text" ]; then
                 echo "shot-linux.sh: SHOT_TEXT is not read for the $refused state, which writes its own settings: shoot it at the usual text size" >&2
                 exit 2
@@ -522,9 +323,9 @@ shoot_state() {
     fi
     if [ -n "$shot_settings" ]; then shot_json=", $shot_settings"; else shot_json=""; fi
     if [ "'"$state"'" = far ] || [ "'"$state"'" = settings-yards-rename ]; then printf "%s\n" "{\"yards\": [{\"name\": \"far\", \"address\": \"https://yard.example.net\", \"token_file\": \"far.token\"}], \"open\": \"far\"$shot_json}" > "$scratch/config/footplate/settings.json"; fi
-    if [ -n "$shot_settings" ] && [ "'"$state"'" != far ] && [ "'"$state"'" != settings-yards-rename ] && [ "'"$state"'" != switcher ] && [ "'"$state"'" != switcher-shut ] && [ "'"$state"'" != switcher-member ] && [ "'"$state"'" != member-pair ] && [ "'"$state"'" != away ] && [ "'"$state"'" != signedout ] && [ "'"$state"'" != screen-hosted ] && [ "'"$state"'" != pages-edge ] && [ "'"$state"'" != page-unset ] && [ "'"$state"'" != page-unset-many ] && [ "'"$state"'" != mail-edge ] && [ "'"$state"'" != yard-connection-edge ] && [ "'"$state"'" != yard-shell-cards-far ] && [ "'"$state"'" != yard-shell-cards-far-confirm ] && [ "'"$state"'" != yard-shell-cards-far-on ]; then printf "%s\n" "{$shot_settings}" > "$scratch/config/footplate/settings.json"; fi
+    if [ -n "$shot_settings" ] && [ "'"$state"'" != far ] && [ "'"$state"'" != settings-yards-rename ] && [ "'"$state"'" != switcher ] && [ "'"$state"'" != switcher-shut ] && [ "'"$state"'" != switcher-member ] && [ "'"$state"'" != member-pair ] && [ "'"$state"'" != away ] && [ "'"$state"'" != signedout ] && [ "'"$state"'" != screen-hosted ] && [ "'"$state"'" != pages-edge ] && [ "'"$state"'" != page-unset ] && [ "'"$state"'" != page-unset-many ] && [ "'"$state"'" != mail-edge ] && [ "'"$state"'" != yard-connection-edge ] && [ "'"$state"'" != yard-depots-far ] && [ "'"$state"'" != yard-shell-cards-far ] && [ "'"$state"'" != yard-shell-cards-far-confirm ] && [ "'"$state"'" != yard-shell-cards-far-on ]; then printf "%s\n" "{$shot_settings}" > "$scratch/config/footplate/settings.json"; fi
     chown -R shot:shot "$scratch"
-    su shot -c "HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data YARDR_HOME=$scratch/yard PATH=$scratch/home/.local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json SHOT_LOOK='$SHOT_LOOK' FOOTPLATE_SHOT='"$state"' dbus-run-session -- '"$target_dir"'/debug/footplate >$scratch/footplate.log 2>&1 & echo \$!" > /tmp/shots/footplate.pid' >&2
+    su shot -c "HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data YARDR_HOME=$scratch/yard PATH=$scratch/home/.local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json SHOT_LOOK='$SHOT_LOOK' FOOTPLATE_SHOT_TEXT='"$shot_text"' FOOTPLATE_SHOT_OTHER='"$shot_other"' FOOTPLATE_SHOT_HINTS='"$shot_hints"' FOOTPLATE_SHOT='"$state"' dbus-run-session -- '"$target_dir"'/debug/footplate >$scratch/footplate.log 2>&1 & echo \$!" > /tmp/shots/footplate.pid' >&2
 
     # The window is waited for, not slept for: sway's tree names it by app_id.
     # Three seconds past that, the first paint is up, and grim shoots until

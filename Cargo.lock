@@ -2175,6 +2175,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gpui-kit",
  "gpui-pre",
+ "gpui-pre-apple",
  "gpui-pre-platform",
  "image",
  "ksni",

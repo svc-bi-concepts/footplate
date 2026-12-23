@@ -1,16 +1,16 @@
 # Building a Lines view
 
 Open Settings → Plugins to review a signed view and its permissions.
-Choose Install from file… for a downloaded `.fpview`, or Install beside a
+Choose Install From File… for a downloaded `.fpview`, or Install beside a
 catalog entry. Footplate checks the catalog when you open the section and
-when you choose Check for updates. Update accepts only a newer version and
+when you choose Check for Updates. Update accepts only a newer version and
 keeps the switch as you left it. The switch shows or hides the view below
 Lines. Remove… asks once before deleting the package and its switch state.
 
 On Linux and Apple silicon Macs, selecting an enabled view opens the
 current depot or flow in its pane. If a check fails, the pane and the
-installed row in Settings show why. Where the pane offers Retry, press
-0 to try again. There are no packages for Intel Macs or Windows.
+installed row in Settings show why. Where the pane offers Try Again, `0`
+does it too. There are no packages for Intel Macs or Windows.
 
 On Linux, install bubblewrap at `/usr/bin/bwrap`. Footplate checks that
 bubblewrap can create the required namespaces on the first launch and

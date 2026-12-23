@@ -3,14 +3,16 @@
 
 use std::collections::HashSet;
 
-use gpui::{Div, Rgba, div, prelude::*, rems};
+use gpui::{Div, Rgba, prelude::*};
 
+use super::chrome::YARD_LOG;
 use super::panel::waits_head;
+use super::ui;
 use crate::api::{Flow, FlowBead, FlowDepot, FlowStage};
 use crate::fetch::Seen;
 use crate::model::{
-    self, ArrivalDetail, Route, Selected, WorkingGroup, WorkingSplit, backlog_count, held_by_you,
-    is_held, waits_on_you,
+    self, ArrivalDetail, Dot, Mode, Route, Selected, WorkingGroup, WorkingSplit, backlog_count,
+    held_by_you, is_held, waits_on_you,
 };
 use crate::theme::Palette;
 
@@ -44,14 +46,14 @@ pub(crate) fn decide_move_words(
     (decide, to_move)
 }
 
-/// What the Overview's "N your turn" says under the pointer: the split
+/// What the Overview's "Waiting for You" says under the pointer: the split
 /// `decide_move_words` words, one part where the other is none ("1 to
 /// decide, 11 to move", "3 to move"). A yard from before `Waiting` says
-/// nothing of the split, so its pill says "waiting on you". None where
+/// nothing of the split, so its segment says "waiting for you". None where
 /// nothing waits.
 pub(crate) fn your_turn_tip(too_old: bool, decide: usize, to_move: usize) -> Option<String> {
     if too_old {
-        return Some("waiting on you".to_string());
+        return Some("waiting for you".to_string());
     }
     let (decide, to_move) = decide_move_words(decide, to_move);
     let parts: Vec<String> = decide.into_iter().chain(to_move).collect();
@@ -59,7 +61,7 @@ pub(crate) fn your_turn_tip(too_old: bool, decide: usize, to_move: usize) -> Opt
 }
 
 /// What the Overview's "N moving" says under the pointer: the kinds line
-/// `working_words` makes, then each working group with its seats on the
+/// `working_words` makes, then each working group with its agents on the
 /// lines after it, as `working_tip` lists them. None where nothing moves.
 pub(crate) fn moving_tip(moving: usize, split: &WorkingSplit) -> Option<String> {
     if moving == 0 {
@@ -91,10 +93,10 @@ pub(crate) fn landed_age(waits: &str) -> String {
 /// name, then what the stage waits for. A siding says this depot's waiting
 /// beads against its fold (`1 of 4 to fold`), not that it waits on a
 /// person: the yard folds it by itself. Any other manual group says it
-/// waits on a person, and no seats: its limit is a ceiling nobody reaches
+/// waits on a person, and no agents: its limit is a ceiling nobody reaches
 /// and its `taken` counts the group's beads in every depot, where the
 /// count before these words is this depot's. A group the yard serves says
-/// its seats. A group with no route says why, as does a paused one, which
+/// its agents. A group with no route says why, as does a paused one, which
 /// a siding's fold gives way to: a stage nothing can move through is the
 /// one a person most needs named.
 pub(crate) fn stage_group_words(stage: &FlowStage) -> String {
@@ -111,18 +113,18 @@ pub(crate) fn stage_group_words(stage: &FlowStage) -> String {
             words.push_str(&format!(" · {} of {fold} to fold", stage.beads.len()));
         }
         (Some(limit), Some(taken), None) if !stage.human => {
-            words.push_str(&format!(" · {taken} of {limit} seats"));
+            words.push_str(&format!(" · {taken} of {limit} agents"));
         }
         _ => {}
     }
     words
 }
 
-/// Whether the bead waits for a seat at its stage: unclaimed, its
+/// Whether the bead waits for an agent at its stage: unclaimed, its
 /// remark naming no held, blocked or waiting state, and its group's
-/// seats all taken across the yard. Only a routed group with a limit
+/// agents all taken across the yard. Only a routed group with a limit
 /// above 0 can be full; a late mark names no state that explains the
-/// bead standing still, so it waits for a seat too.
+/// bead standing still, so it waits for an agent too.
 pub(crate) fn waits_for_seat(bead: &FlowBead, stage: &FlowStage) -> bool {
     if bead.working {
         return false;
@@ -138,6 +140,30 @@ pub(crate) fn waits_for_seat(bead: &FlowBead, stage: &FlowStage) -> bool {
         (stage.limit, stage.taken),
         (Some(limit), Some(taken)) if limit > 0 && taken >= limit
     )
+}
+
+/// What a bead's row or card says it waits for, where its remark does not:
+/// the reader, where its dot is theirs (`you`), and an agent where its
+/// stage's are all taken. A question open on a bead holds it at an agents'
+/// stage too, and then the reader is the one it waits for. With it whether
+/// the words are the reader's, in the accent. None where the remark says it,
+/// naming them, and where it waits for neither.
+pub(crate) fn bead_waits(
+    bead: &FlowBead,
+    stage: Option<&FlowStage>,
+    you: bool,
+    me: &str,
+) -> Option<(&'static str, bool)> {
+    match you {
+        true => (!names_reader(&bead.remark, me)).then_some(("waits for you", true)),
+        false => (stage.is_some_and(|stage| waits_for_seat(bead, stage)))
+            .then_some(("waits for an agent", false)),
+    }
+}
+
+/// Whether a remark names the reader: `held by you`, `waits for you, ada`.
+pub(crate) fn names_reader(remark: &str, me: &str) -> bool {
+    model::you_first(remark, me) != remark
 }
 
 /// A stage's lamp as drawn for the reader: red for a served fault,
@@ -256,11 +282,6 @@ pub(crate) fn line_counts(
     }
 }
 
-/// What a line's head says it carries: the number with "flow".
-pub(crate) fn flow_words(flows: usize) -> String {
-    plural(flows, "", "flow", "flows")
-}
-
 /// A depot's tree row gives `fault` priority over `you`, then `moving`
 /// and `turn` across its flows, just as a flow does across its stages.
 pub(crate) fn depot_lamp(
@@ -293,14 +314,75 @@ pub(crate) fn moving_quiet_words(moving: usize, quiet: usize) -> Option<String> 
     }
 }
 
-/// What a tree row's rust count says: how many wait on the reader.
+/// What a depot's row says at its right: how many wait for the reader.
 pub(crate) fn on_you_words(on_you: usize) -> String {
-    plural(on_you, "", "on you", "on you")
+    waits_head(on_you)
 }
 
-/// What the Depots head says stands under it: the rows with beads.
-pub(crate) fn with_beads_words(rows: usize) -> String {
-    plural(rows, "no beads", "with a bead", "with beads")
+/// What a flow's row says under its name, a part at a time and whether the
+/// part is the reader's: how many wait for them, how many are worked, and a
+/// quiet flow's backlog. Nothing at none.
+pub(crate) fn flow_row_words(
+    on_you: usize,
+    working: usize,
+    backlog: usize,
+    quiet: bool,
+) -> Vec<(String, bool)> {
+    let mut parts = Vec::new();
+    if on_you > 0 {
+        parts.push((waits_head(on_you), true));
+    }
+    if working > 0 {
+        parts.push((working_words(working, &[]), false));
+    }
+    if quiet && backlog > 0 {
+        parts.push((backlog_words(backlog), false));
+    }
+    parts
+}
+
+/// How many beads stand in a backlog, in words.
+pub(crate) fn backlog_words(backlog: usize) -> String {
+    format!("{backlog} in backlog")
+}
+
+/// What a flow is called beside its name: its type where it has one, else
+/// where it comes from. Nothing for the usual flow, the yard's own with no
+/// type, so that only what is out of the ordinary is said.
+pub(crate) fn flow_kind_words(flow: &Flow) -> String {
+    match (flow.flow_type.as_str(), flow.source.as_str()) {
+        ("", "" | "store") => String::new(),
+        ("", source) => model::source_words(source),
+        (kind, _) => format!("type {kind}"),
+    }
+}
+
+/// What a flow's name says under the pointer after what a flow is: its type
+/// and where it comes from, whole.
+pub(crate) fn flow_origin_words(flow: &Flow) -> String {
+    let mut parts = Vec::new();
+    if !flow.flow_type.is_empty() {
+        parts.push(format!("type {}", flow.flow_type));
+    }
+    match flow.source.as_str() {
+        "" => {}
+        "store" => parts.push("kept in the yard's store".to_string()),
+        source => parts.push(format!("from {}", model::source_words(source))),
+    }
+    parts.join(" \u{b7} ")
+}
+
+/// What a stage's mark on a track says under the pointer, by the node
+/// [`station_node`] gives it.
+pub(crate) fn node_words(node: &str) -> &'static str {
+    match node {
+        "fault" => "Something is wrong here.",
+        "you" => "A bead here waits for you.",
+        "work" => "An agent is working here.",
+        "people" => "People work this stage.",
+        "end" => "The end of the flow.",
+        _ => "Agents work this stage.",
+    }
 }
 
 /// What a track's head says at its right: who the flow waits on, in
@@ -336,22 +418,21 @@ pub(crate) fn chip_you(
             || (waiting_too_old && waits_on_you(&bead.remark, me)))
 }
 
-/// A station's node on the track: the end square where the stage
-/// closes the bead, rust where a fault burns or a bead waits on the
-/// reader, the hollow ring where a stage waits on another person's
-/// turn or people handle it, the working ring where a bead is worked,
-/// and plain for a crew stage.
+/// A station's node on the track: the fault's triangle where one burns,
+/// the end square where the stage closes the bead, rust where a bead
+/// waits on the reader, the hollow ring where a stage waits on another
+/// person's turn or people handle it, the working ring where a bead is
+/// worked, and plain for a crew stage.
 pub(crate) fn station_node(
     stage: &FlowStage,
     on_you: &HashSet<&str>,
     me: &str,
     waiting_too_old: bool,
 ) -> &'static str {
-    if stage.terminal {
-        return "end";
-    }
     match stage_state(stage, on_you, me, waiting_too_old) {
-        "fault" | "you" => "you",
+        "fault" => "fault",
+        _ if stage.terminal => "end",
+        "you" => "you",
         "turn" => "people",
         "moving" => "work",
         _ if stage.human => "people",
@@ -398,35 +479,46 @@ pub(crate) fn next_stage(flow: &Flow) -> Option<&str> {
         .map(|stage| stage.stage.as_str())
 }
 
-/// What the bead's quiet back link names: where it was opened from —
-/// the panel or the departures board, the depot, the flow, or No flow.
+/// What the way back from a bead's page names: where it was opened from,
+/// as the list has it: Overview or Arrivals, the depot, the flow, or No Flow;
+/// or the conversation, the yard's notices, or Decide.
 pub(crate) fn bead_back_name(back: &Selected, departures: bool) -> String {
     match back {
+        Selected::Conversation(name) => name.clone(),
+        Selected::Yard => YARD_LOG.to_string(),
+        Selected::Decision(_) | Selected::Waiting(_) | Selected::Decided(_, _) => {
+            Mode::Decisions.label().to_string()
+        }
         Selected::Arrivals => match departures {
-            true => "arrivals".to_string(),
-            false => "overview".to_string(),
+            true => "Arrivals".to_string(),
+            false => "Overview".to_string(),
         },
         Selected::Line(line) => line.clone(),
         Selected::Flow(_, name, _) => name.clone(),
-        Selected::NoLine => "no flow".to_string(),
+        Selected::NoLine => model::NO_FLOW.to_string(),
         _ => model::ARRIVALS.to_string(),
     }
 }
 
-/// What a bead's details head says under its title: the id with the
-/// line, and the stage too where no route strip under it says where
-/// the bead stands.
+/// What a bead's details say under its title: its depot, and the stage too
+/// where no route strip under it says where the bead stands. The head over
+/// them has the id.
 pub(crate) fn bead_sub(detail: &ArrivalDetail, route: Option<&Route>) -> String {
-    let mut parts = vec![detail.bead.as_str()];
+    let mut parts = vec![detail.line.as_str()];
     if route.is_none() {
         parts.push(detail.stage.as_str());
     }
-    parts.push(detail.line.as_str());
     parts
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+/// When a bead is expected, as its details say it: nothing where the yard
+/// expects it at no time.
+pub(crate) fn arrives(expected: &str) -> Option<String> {
+    (!matches!(expected, "" | "\u{2014}")).then(|| format!("arrives {expected}"))
 }
 
 /// Who works the bead, for the hover over a worked bead and the
@@ -474,7 +566,7 @@ pub(crate) fn working_words(working: usize, kinds: &[(String, usize)]) -> String
 }
 
 /// What the panel's "N working" tooltip says: each working group with
-/// its seats, one per line. None where no worked bead names a group,
+/// its agents, one per line. None where no worked bead names a group,
 /// so an old yard shows no tooltip.
 pub(crate) fn working_tip(groups: &[WorkingGroup]) -> Option<String> {
     if groups.is_empty() {
@@ -490,17 +582,17 @@ pub(crate) fn working_tip(groups: &[WorkingGroup]) -> Option<String> {
 }
 
 /// What the tooltip says for one working group: its name with its
-/// seats where a current stage names them, the name alone where none
+/// agents where a current stage names them, the name alone where none
 /// does. Paused reads as paused, as a stage column's head does.
 pub(crate) fn working_group_words(group: &WorkingGroup) -> String {
     match (group.limit, group.taken) {
         (Some(0), _) => format!("{} · paused", group.name),
         (Some(limit), Some(taken)) => {
-            let seats = match limit {
-                1 => "seat",
-                _ => "seats",
+            let agents = match limit {
+                1 => "agent",
+                _ => "agents",
             };
-            format!("{} · {taken} of {limit} {seats}", group.name)
+            format!("{} · {taken} of {limit} {agents}", group.name)
         }
         _ => group.name.clone(),
     }
@@ -561,21 +653,36 @@ pub(crate) fn lamp_color(lamp: &str, palette: Palette) -> Option<Rgba> {
     }
 }
 
-/// A lamp as a dot: red for fault, rust for `you`, quiet strong for
-/// `turn`, the running green for moving, and no dot where none burns.
+/// The shape a lamp of [`lamp_color`] is drawn in: what moves or waits on
+/// the reader is a dot, what waits on another person a ring, a fault a
+/// triangle.
+pub(crate) fn lamp_shape(lamp: &str) -> ui::MarkShape {
+    match lamp {
+        "fault" => ui::MarkShape::Triangle,
+        "turn" => ui::MarkShape::Ring,
+        _ => ui::MarkShape::Dot,
+    }
+}
+
+/// The shape of a crew member's state, whose colour is `theme::crew_dot`'s:
+/// a dot for one at work or waiting on the person, a ring for one that rests
+/// or has no session, a triangle for one that failed.
+pub(crate) fn crew_shape(dot: Dot) -> ui::MarkShape {
+    match dot {
+        Dot::Working | Dot::Blocked => ui::MarkShape::Dot,
+        Dot::Idle | Dot::Stopped => ui::MarkShape::Ring,
+        Dot::Failed => ui::MarkShape::Triangle,
+    }
+}
+
+/// A lamp as a mark: a red triangle for fault, a rust dot for `you`, a quiet
+/// ring for `turn`, a green dot for moving, and none where none burns.
 /// A stage's is drawn from [`stage_lamp`] or [`stage_state`], so an
 /// empty stage stands unlit; the panel's worked headcode wears the
 /// same dot.
 pub(crate) fn lamp_dot(lamp: &str, selector: String, palette: Palette) -> Option<Div> {
     let color = lamp_color(lamp, palette)?;
-    Some(
-        div()
-            .debug_selector(move || selector.clone())
-            .size(rems(0.5))
-            .rounded_full()
-            .bg(color)
-            .flex_none(),
-    )
+    Some(ui::status_mark(lamp_shape(lamp), color, palette).debug_selector(move || selector.clone()))
 }
 
 /// A plain chip's headcode colour on the panel, for the person `me`
@@ -615,11 +722,11 @@ pub(crate) fn unread_words(unread: usize) -> String {
     plural(unread, "none unread", "unread", "unread")
 }
 
-const ASK_ONE: &str = "question, among your decisions";
-const ASK_MANY: &str = "questions, among your decisions";
+const ASK_ONE: &str = "open question";
+const ASK_MANY: &str = "open questions";
 
-/// What an arrival's asks line says: how many questions the bead has
-/// open, which are the Decisions rows' job.
+/// What a bead's asks line says: how many questions it has open, where none
+/// of them is this person's to answer.
 pub(crate) fn ask_words(asks: usize) -> String {
     plural(asks, "", ASK_ONE, ASK_MANY)
 }
@@ -639,6 +746,23 @@ pub(crate) fn yardr_words(seen: Option<&Seen>) -> String {
         Some(Seen::Nothing) => "not installed".to_string(),
         Some(Seen::Says { line, .. }) => line.clone(),
         Some(Seen::Silent { why, .. }) => format!("could not say its version ({why})"),
+    }
+}
+
+/// What opens the folder a file is in, as the system calls what shows it.
+pub(crate) fn reveal(mac: bool) -> &'static str {
+    match mac {
+        true => "Show in Finder",
+        false => "Show in Folder",
+    }
+}
+
+/// footplate's item outside its window: in a Mac's menu bar, or in a
+/// desktop's tray.
+pub(crate) fn tray_label(mac: bool) -> &'static str {
+    match mac {
+        true => "Menu bar item",
+        false => "Tray item",
     }
 }
 
@@ -671,5 +795,231 @@ pub(crate) fn count_words(n: usize, one: &str, more: &str) -> Option<String> {
         0 => None,
         1 => Some(format!("1 {one}")),
         n => Some(format!("{n} {more}")),
+    }
+}
+
+/// `words` with a capital first letter, as a line of the window's own begins.
+/// What the yard sent is never put through it.
+pub(crate) fn capital(words: &str) -> String {
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+/// The plain words a line of the window's own opens with where it was made
+/// with a small letter, since the same words also stand after a mark or a
+/// name. None of them is a name, a program or a command.
+const OPENERS: [&str; 31] = [
+    "a",
+    "an",
+    "decline",
+    "finish",
+    "gave",
+    "invite",
+    "it",
+    "left",
+    "less",
+    "listening",
+    "looking",
+    "no",
+    "not",
+    "nothing",
+    "off",
+    "on",
+    "put",
+    "putting",
+    "reading",
+    "removal",
+    "speaking",
+    "starting…",
+    "taken",
+    "that",
+    "the",
+    "this",
+    "wait",
+    "waiting",
+    "words",
+    "you",
+    "your",
+];
+
+/// `text` as a line on its own: with a capital first letter where it opens
+/// with a plain word ([`OPENERS`]). One that opens with anything else, a
+/// name, a command or what a program printed, stands as it came.
+pub(crate) fn begun(text: &str) -> String {
+    let first = text.split([' ', ':', ',', ';', '.']).next();
+    // A stage is often named `approved`, so that word opens a line of the
+    // window's own only as its approvals' lines have it.
+    let ours = text.starts_with("approved, ") || first.is_some_and(|word| OPENERS.contains(&word));
+    match ours {
+        true => capital(text),
+        false => text.to_string(),
+    }
+}
+
+/// What a toast says of `notice`. A fault in the window's own words is a line
+/// as any is; what went well may begin with the name of a stage or a group,
+/// and what yardr said of its own failure stands as it said it.
+pub(crate) fn notice_line(notice: &model::Notice) -> String {
+    match notice.fault && !notice.sent {
+        true => begun(&notice.text),
+        false => notice.text.clone(),
+    }
+}
+
+/// The words that stay small inside a label in title case, unless they are
+/// its first or its last.
+#[cfg(test)]
+const SMALL_WORDS: [&str; 13] = [
+    "a", "an", "the", "and", "or", "at", "by", "for", "in", "of", "on", "to", "with",
+];
+
+/// The names that keep their own spelling wherever they stand.
+#[cfg(test)]
+const OWN_NAMES: [&str; 5] = ["yardr", "footplate", "herdr", "exec", "manual"];
+
+/// Whether `label` is written as what is pressed is: each word begins with a
+/// capital but the small ones between the first and the last, a verb's own
+/// particle has its capital (`Sign In Again`), and no key and no parenthesis
+/// stands in it. A part in braces is what a format puts there, a name or a
+/// number, and keeps its own case.
+#[cfg(test)]
+pub(crate) fn title_case(label: &str) -> bool {
+    if label.contains([
+        '(', ')', '\u{2318}', '\u{21e7}', '\u{2325}', '\u{2303}', '\u{21b5}',
+    ]) || label.contains("cmd+")
+        || label.contains("ctrl+")
+    {
+        return false;
+    }
+    let words: Vec<&str> = label.split_whitespace().collect();
+    words.iter().enumerate().all(|(at, word)| {
+        let own = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '{');
+        let small = own.to_lowercase();
+        let capital = own.starts_with(char::is_uppercase);
+        let particle = at > 0
+            && match words[at - 1] {
+                "Sign" | "Log" => small == "in",
+                "Turn" => small == "on",
+                _ => false,
+            };
+        let ends = at == 0 || at + 1 == words.len();
+        if !own.starts_with(char::is_alphabetic) || OWN_NAMES.contains(&own) {
+            true
+        } else if SMALL_WORDS.contains(&small.as_str()) {
+            capital == (ends || particle)
+        } else {
+            capital
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 5.1: small words are small but at the ends, a verb keeps its particle,
+    /// and no key stands in a label.
+    #[test]
+    fn a_line_of_the_window_s_own_is_begun_and_a_name_stands_as_it_is() {
+        assert_eq!(
+            begun("the flows could not be read: gone"),
+            "The flows could not be read: gone"
+        );
+        assert_eq!(
+            begun("not sent: no such project"),
+            "Not sent: no such project"
+        );
+        assert_eq!(begun("listening"), "Listening");
+        // The voice's state beside the composer's button: each of its words
+        // begins as "Listening" does, and a name stands as it is written.
+        assert_eq!(begun("starting…"), "Starting…");
+        assert_eq!(begun("speaking"), "Speaking");
+        assert_eq!(begun("yardmaster is working"), "yardmaster is working");
+        assert_eq!(
+            begun("approved, ran: yardr peer"),
+            "Approved, ran: yardr peer"
+        );
+        for as_sent in [
+            "yardr web start",
+            "mckean is away",
+            "theta: gone",
+            "not_kept",
+            "",
+        ] {
+            assert_eq!(begun(as_sent), as_sent);
+        }
+    }
+
+    /// A toast's fault begins with a capital only where the words are the
+    /// window's own.
+    #[test]
+    fn a_toast_shows_what_yardr_said_as_it_said_it() {
+        let text = "the login service could not be loaded";
+        assert_eq!(
+            notice_line(&model::Notice::fault(text.into())),
+            "The login service could not be loaded"
+        );
+        assert_eq!(notice_line(&model::Notice::sent(text.into())), text);
+        assert!(model::Notice::sent(text.into()).fault, "it is a fault");
+        let done = "approved, on a line of its own, added";
+        assert_eq!(notice_line(&model::Notice::done(done.into())), done);
+    }
+
+    #[test]
+    fn a_line_begins_with_a_capital() {
+        assert_eq!(capital("shell cards off"), "Shell cards off");
+        assert_eq!(capital("11 groups"), "11 groups");
+        assert_eq!(capital("Off"), "Off");
+        assert_eq!(capital(""), "");
+    }
+
+    #[test]
+    fn a_label_is_in_title_case() {
+        for label in [
+            "Set Up a Yard Here",
+            "On This Machine",
+            "Sign In Again\u{2026}",
+            "Sign In to {}\u{2026}",
+            "Turn On",
+            "Turn On {kind}",
+            "Copy ID",
+            "Install yardr",
+            "Approve in {yard}",
+            "Answer: {number} \u{b7} {label}",
+            "Show {hidden} More Lines",
+            "\u{2212}",
+        ] {
+            assert!(title_case(label), "{label}");
+        }
+        for label in [
+            "read the whole",
+            "Sign in Again",
+            "Turn on {kind}",
+            "Set Up A Yard",
+            "Served by",
+            "Close (esc)",
+            "Save cmd+s",
+            "Approve \u{2318}\u{21b5}",
+            "Show all",
+        ] {
+            assert!(!title_case(label), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_lamp_has_a_shape() {
+        use ui::MarkShape::{Dot as Filled, Ring, Triangle};
+        assert_eq!(lamp_shape("moving"), Filled);
+        assert_eq!(lamp_shape("you"), Filled);
+        assert_eq!(lamp_shape("turn"), Ring);
+        assert_eq!(lamp_shape("fault"), Triangle);
+        assert_eq!(crew_shape(Dot::Working), Filled);
+        assert_eq!(crew_shape(Dot::Blocked), Filled);
+        assert_eq!(crew_shape(Dot::Idle), Ring);
+        assert_eq!(crew_shape(Dot::Stopped), Ring);
+        assert_eq!(crew_shape(Dot::Failed), Triangle);
     }
 }

@@ -36,6 +36,7 @@ make_footplate() {
     printf 'FOOTPLATE_SHOT=%s\n' "$FOOTPLATE_SHOT"
     printf 'SHOT_LOOK=%s\n' "$SHOT_LOOK"
     printf 'SHOT_SIZE=%s\n' "$SHOT_SIZE"
+    printf 'switches: [%s] [%s] [%s]\n' "$FOOTPLATE_SHOT_TEXT" "$FOOTPLATE_SHOT_OTHER" "$FOOTPLATE_SHOT_HINTS"
     printf 'settings: '
     cat "$XDG_CONFIG_HOME/footplate/settings.json" 2>/dev/null || printf '(none)\n'
     printf 'PATH=%s\n' "$PATH"
@@ -232,6 +233,25 @@ for bogus in 1200 x800 1200x 1200x800x2 0x800 1200x0 wide "1200x800${nl}wide" "w
     [ ! -e "$MOCK_LOG" ] || fail "a size of $bogus started something: $(cat "$MOCK_LOG")"
 done
 
+# A switch worded awry is refused the same way, by its name: the window
+# would refuse it too, but one left up (hold) quits without a word. So is the
+# pointer, which scripts/shot-png.sh alone puts over the window: the picture
+# would be one without it.
+export MOCK_LOG="$tmp/log-bogus-switch"
+for bogus in TEXT=10 TEXT=21 TEXT=large "TEXT=18${nl}18" OTHER=0 HINTS=yes HOVER=rail PRESS=1; do
+    set +e
+    err=$(env "FOOTPLATE_SHOT_$bogus" PATH="$tmp/bin:$PATH" "$script" yardmaster dark hold "$tmp/bin/footplate-hold" 2>&1)
+    code=$?
+    set -e
+    [ "$code" = 2 ] || fail "a switch of $bogus exited $code: $err"
+    case "$err" in
+        "shot-mac.sh: "*"FOOTPLATE_SHOT_${bogus%%=*} "*) ;;
+        *) fail "a switch of $bogus said: $err" ;;
+    esac
+    [ ! -e "$tmp/bin/footplate-hold.log" ] || fail "a switch of $bogus launched the binary"
+    [ ! -e "$MOCK_LOG" ] || fail "a switch of $bogus started something: $(cat "$MOCK_LOG")"
+done
+
 # What a launched window must have seen: its state, its look, in the
 # settings it is to open from, and none of the caller's world. A yard at an
 # address opens from the settings the script writes, with the look in the
@@ -252,7 +272,7 @@ expect_launch() {
         far|settings-yards-rename)
             settings="{\"yards\": [{\"name\": \"far\", \"address\": \"https://yard.example.net\", \"token_file\": \"far.token\"}], \"open\": \"far\", \"look\": \"$look\"}"
             ;;
-        away|switcher|switcher-shut|signedout|screen-hosted|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on) settings="(none)" ;;
+        away|switcher|switcher-shut|signedout|screen-hosted|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-depots-far|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on) settings="(none)" ;;
         *) settings="{\"look\": \"$look\"}" ;;
     esac
     grep -F -q "settings: $settings" "$log" \
@@ -336,6 +356,8 @@ grep -F -q 'SHOT_SIZE=' "$tmp/bin/footplate-shoot.log" \
 if grep -F -q 'SHOT_SIZE=1' "$tmp/bin/footplate-shoot.log"; then
     fail "a shot with no size named one: $(cat "$tmp/bin/footplate-shoot.log")"
 fi
+grep -F -q 'switches: [] [] []' "$tmp/bin/footplate-shoot.log" \
+    || fail "a shot asked for no switch named one: $(cat "$tmp/bin/footplate-shoot.log")"
 expect_display_held "a shot"
 [ "$(grep -n '^caffeinate ' "$MOCK_LOG" | cut -d: -f1)" = 1 ] \
     || fail "a shot did something before it held the display awake: $(cat "$MOCK_LOG")"
@@ -388,11 +410,23 @@ set -e
 [ -f "$tmp/cwd/rel-shot.png" ] || fail "a relative file wrote no screenshot"
 [ ! -e "$script_dir/../rel-shot.png" ] || fail "a relative file landed in the checkout"
 
+# The switches reach the window, each in its own variable.
+export MOCK_LOG="$tmp/log-switches"
+export FOOTPLATE_SHOT_TEXT=18 FOOTPLATE_SHOT_OTHER=1 FOOTPLATE_SHOT_HINTS=1
+set +e
+out=$(shoot yardmaster light "$tmp/shot-switches.png" 1 2>&1)
+code=$?
+set -e
+unset FOOTPLATE_SHOT_TEXT FOOTPLATE_SHOT_OTHER FOOTPLATE_SHOT_HINTS
+[ "$code" = 0 ] || fail "a shot with the switches exited $code: $out"
+grep -F -q 'switches: [18] [1] [1]' "$tmp/bin/footplate-shoot.log" \
+    || fail "a shot did not pass its switches on: $(cat "$tmp/bin/footplate-shoot.log")"
+
 # Each state opens from the settings it wants, in both looks. weighty-mapping
 # is a state like the others, and the states that write their own settings
 # are shot like them: they find no file standing, and take the look from
 # SHOT_LOOK.
-for state in yardmaster weighty-mapping far settings-yards-rename away switcher switcher-shut signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
+for state in yardmaster weighty-mapping far settings-yards-rename away switcher switcher-shut signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-depots-far yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
     for look in light dark; do
         export MOCK_LOG="$tmp/log-$state-$look"
         set +e

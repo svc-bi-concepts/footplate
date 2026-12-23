@@ -4,22 +4,39 @@
 use std::cell::Cell;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, DismissEvent, Div, Entity, FocusHandle, Focusable,
-    Pixels, Rgba, SharedString, Task, Window, div, prelude::*, px, rems,
+    AnyElement, AnyView, AnyWindowHandle, App, BoxShadow, ClickEvent, ClipboardItem, Context,
+    DismissEvent, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla, Length, Pixels, Rgba,
+    ScrollHandle, SharedString, Stateful, Task, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
+#[cfg(debug_assertions)]
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, IndexPath, Sizable,
+    ActiveTheme, Icon, IconName, IndexPath, Sizable, Size, Theme,
+    button::{Button, ButtonVariants as _},
     input::{Input, InputState, Textarea, TextareaState},
     link::Link,
+    scroll::ScrollableElement as _,
     select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
+    switch::Switch,
+    tab::{Tab, TabBar},
 };
 
 use super::Footplate;
+#[cfg(debug_assertions)]
+use super::metrics::FORM_WIDTH;
+use super::metrics::{
+    ALONE_WIDTH, CONTROL_H, CONTROL_ROW_H, PANE_HEAD, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL,
+    RADIUS_FLOAT, RAIL_GLYPH, ROW_LAMP, ROW_TWO, SETTING_ROW,
+};
 use crate::model::Outcome;
-use crate::theme::{Palette, TYPE_META};
+use crate::select::Tooltip;
+use crate::theme::{
+    LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE,
+    yard_color,
+};
 
-/// A rail glyph's canvas: 28 pixels, drawn from the mock's geometry
+/// A rail glyph's canvas: [`RAIL_GLYPH`] pixels, drawn from the mock's geometry
 /// (docs/design/2026-10-16-footplate-zj5f-rail-mock.html), a 24-grid with
 /// its strokes, scaled to the canvas. Fixed pixels, not rems, as the
 /// labels under the glyphs are: the rail keeps its size whatever the
@@ -27,7 +44,7 @@ use crate::theme::{Palette, TYPE_META};
 pub(crate) fn glyph_canvas(
     paint: impl Fn(gpui::Point<Pixels>, f32, &mut Window) + 'static,
 ) -> impl IntoElement {
-    glyph_canvas_at(28., paint)
+    glyph_canvas_at(RAIL_GLYPH, paint)
 }
 
 /// A glyph's canvas at `size` pixels, its 24-grid scaled to it.
@@ -142,7 +159,7 @@ pub(crate) fn glyph_circle(
 /// timetable's. Its strokes are the track-icon asset's (two rails 10
 /// apart, three sleepers, 24 by 24).
 pub(crate) fn track_glyph(color: Rgba) -> impl IntoElement {
-    track_glyph_at(28., color)
+    track_glyph_at(RAIL_GLYPH, color)
 }
 
 /// The track glyph at `size` pixels: Build's Linked yard tile draws it at a
@@ -179,7 +196,12 @@ pub(crate) fn lamp_glyph(color: Rgba) -> impl IntoElement {
 
 /// A semaphore arm, diagonal on its post: decisions' glyph, stop or go.
 pub(crate) fn semaphore_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
+    semaphore_glyph_at(RAIL_GLYPH, color)
+}
+
+/// The semaphore at `size` pixels: larger over Decide's empty pane.
+pub(crate) fn semaphore_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
         let mut path = gpui::PathBuilder::stroke(px(2. * s));
         glyph_line(&mut path, o, s, 6., 21., 6., 4.);
         glyph_line(&mut path, o, s, 6., 5., 17., 11.);
@@ -190,6 +212,26 @@ pub(crate) fn semaphore_glyph(color: Rgba) -> impl IntoElement {
         glyph_circle(&mut pivot, o, s, 6., 4., 1.4);
         pivot.close();
         if let Ok(path) = pivot.build() {
+            window.paint_path(path, color);
+        }
+    })
+}
+
+/// A ladder of tracks seen from above, one lead that fans into three: the
+/// Yard's glyph.
+pub(crate) fn yard_glyph(color: Rgba) -> impl IntoElement {
+    glyph_canvas(move |o, s, window| {
+        let mut path = gpui::PathBuilder::stroke(px(0.)).with_style(gpui::PathStyle::Stroke(
+            gpui::StrokeOptions {
+                line_width: 1.75 * s,
+                line_cap: gpui::LineCap::Round,
+                ..Default::default()
+            },
+        ));
+        glyph_poly(&mut path, o, s, &[(12., 21.), (12., 3.)]);
+        glyph_poly(&mut path, o, s, &[(12., 13.), (6., 8.), (6., 3.)]);
+        glyph_poly(&mut path, o, s, &[(12., 13.), (18., 8.), (18., 3.)]);
+        if let Ok(path) = path.build() {
             window.paint_path(path, color);
         }
     })
@@ -358,9 +400,9 @@ pub(crate) fn band(top: f32, palette: Palette) -> Div {
 pub(crate) fn send_held(palette: Palette) -> impl IntoElement {
     div()
         .debug_selector(|| "send held".to_string())
-        .text_xs()
+        .text_size(rems(TYPE_META))
         .text_color(palette.faint)
-        .child("sends when the yard answers")
+        .child("Sends when the yard answers")
 }
 
 /// A control that is a word and no button, for what acts on the text it
@@ -372,14 +414,967 @@ pub(crate) fn kit_link(id: String, label: impl Into<SharedString>) -> Link {
     Link::new(SharedString::from(id.clone()))
         .flex_none()
         .text_size(rems(TYPE_META))
+        // The kit's underline shows under the pointer alone: at rest the
+        // colour says it is a link.
+        .text_decoration_0()
         .child(div().debug_selector(move || id).child(label))
+}
+
+#[cfg(test)]
+thread_local! {
+    static KEY_TIPS: std::cell::RefCell<std::collections::HashMap<String, String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Keeps for a test what `id` says under the pointer; nothing in a build
+/// that is no test.
+fn key_tip_kept(id: &str, tip: &str) {
+    #[cfg(test)]
+    KEY_TIPS.with(|tips| {
+        tips.borrow_mut().insert(id.to_string(), tip.to_string());
+    });
+    #[cfg(not(test))]
+    let _ = (id, tip);
+}
+
+/// The tooltip [`tipped`] or [`tipped_row`] last gave `id`, or none: a test
+/// forgets them with [`key_tips_forget`] before the frame it asks about.
+#[cfg(test)]
+pub(crate) fn key_tip_given(id: &str) -> Option<String> {
+    KEY_TIPS.with(|tips| tips.borrow().get(id).cloned())
+}
+
+/// Forgets every tooltip kept so.
+#[cfg(test)]
+pub(crate) fn key_tips_forget() {
+    KEY_TIPS.with(|tips| tips.borrow_mut().clear());
+}
+
+/// What a control says under the pointer: the act's title, its key where it
+/// has one, and one sentence more where it takes one. A consent, a cost, what
+/// an approval runs, a refusal's words and a failure never stand here alone:
+/// they are in view.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Tip {
+    title: SharedString,
+    key: Option<String>,
+    help: Option<SharedString>,
+}
+
+/// The tip of a command: its `title` as its menu says it, and its `key` as
+/// `keys::spell` spells it, quiet at the line's end.
+pub(crate) fn tip_of(title: impl Into<SharedString>, key: Option<String>) -> Tip {
+    Tip {
+        title: title.into(),
+        key,
+        help: None,
+    }
+}
+
+/// The tip of what is no command: a sentence, and no key.
+pub(crate) fn tip_words(words: impl Into<SharedString>) -> Tip {
+    tip_of(words, None)
+}
+
+/// A tip's three parts as it says them: the title, the key and the sentence.
+pub(crate) fn tip_text(tip: &Tip) -> (String, Option<String>, Option<String>) {
+    (
+        tip.title.to_string(),
+        tip.key.clone(),
+        tip.help.as_ref().map(|help| help.to_string()),
+    )
+}
+
+/// A tip as one line, which a screen reader is told and a test reads back
+/// (`key_tip_given`): the title, the key in brackets, then the sentence.
+fn tip_said(tip: &Tip) -> String {
+    let (title, key, help) = tip_text(tip);
+    let title = match key {
+        Some(key) => format!("{title} ({key})"),
+        None => title,
+    };
+    match help {
+        Some(help) => format!("{title} \u{b7} {help}"),
+        None => title,
+    }
+}
+
+impl Tip {
+    /// One sentence under the title, wrapped.
+    pub(crate) fn help(mut self, sentence: impl Into<SharedString>) -> Self {
+        self.help = Some(sentence.into());
+        self
+    }
+
+    /// The view gpui shows under the pointer, for `.tooltip(..)`: the small
+    /// text of a tooltip, at most as wide as a line of it reads well.
+    pub(crate) fn build(self) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+        move |window, cx| {
+            let tip = self.clone();
+            Tooltip::element(move |_, cx| {
+                let quiet = cx.theme().muted_foreground;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .max_w(rems(TIP_WIDTH))
+                    .text_size(rems(TYPE_META))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_baseline()
+                            .justify_between()
+                            .gap_3()
+                            .child(div().min_w_0().child(tip.title.clone()))
+                            .children(
+                                tip.key
+                                    .clone()
+                                    .map(|key| div().flex_none().text_color(quiet).child(key)),
+                            ),
+                    )
+                    .children(
+                        tip.help
+                            .clone()
+                            .map(|help| div().text_color(quiet).child(help)),
+                    )
+            })
+            .py_1()
+            .build(window, cx)
+        }
+    }
+}
+
+/// The most a tip is wide, in rems: some 45 characters of its text.
+const TIP_WIDTH: f32 = 17.5;
+
+/// `button` with `tip` under the pointer. `id` is the button's selector: a
+/// test reads what the button was given by it (`key_tip_given`), since a
+/// tooltip has no selector and the test platform reads no text back. The
+/// kit's own `Button::tooltip` takes words alone, so the tip goes past it,
+/// and a screen reader has the button's name and not the sentence.
+pub(crate) fn tipped(mut button: Button, id: &str, tip: Tip) -> Button {
+    let said = tip_said(&tip);
+    key_tip_kept(id, &said);
+    button.interactivity().tooltip(tip.build());
+    button
+}
+
+/// [`tipped`] for what is no kit button: a row, a tile, a chip.
+pub(crate) fn tipped_row(row: Stateful<Div>, id: &str, tip: Tip) -> Stateful<Div> {
+    let said = tip_said(&tip);
+    key_tip_kept(id, &said);
+    row.aria_description(said).tooltip(tip.build())
+}
+
+/// The five buttons of the window, each over the kit's own, at the height of
+/// a control in a head or a form ([`CONTROL_H`]); [`in_row`] makes any of
+/// them a row's. A view has at most one filled button, and it is what Return
+/// does there. The words of each are at the label's size, which the kit has
+/// no size for, so they are its child, and its name for a screen reader.
+/// The id is its selector too.
+fn button_of(id: SharedString, label: SharedString, color: Option<Rgba>) -> Button {
+    let selector = id.to_string();
+    Button::new(id)
+        .debug_selector(move || selector)
+        .h(rems(CONTROL_H / 16.))
+        .px_3()
+        .accessibility_label(label.clone())
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(rems(TYPE_LABEL))
+                .child(match color {
+                    Some(color) => Worded { label, color }.into_any_element(),
+                    None => label.into_any_element(),
+                }),
+        )
+}
+
+/// A button's label in a colour of its own, which it keeps under the pointer
+/// and pressed. A button that is off has the kit's quiet words like any other.
+#[derive(IntoElement)]
+struct Worded {
+    label: SharedString,
+    color: Rgba,
+}
+
+impl RenderOnce for Worded {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let given = window.text_style().color;
+        div()
+            .text_color(word_color(given, cx.theme().button_foreground, self.color))
+            .child(self.label)
+    }
+}
+
+/// What the words of a button with a colour of its own are drawn in: that
+/// `own` colour where the kit gave them a live button's (`live`), and what it
+/// gave (`given`) where the button is off.
+fn word_color(given: Hsla, live: Hsla, own: Rgba) -> Hsla {
+    match given == live {
+        true => own.into(),
+        false => given,
+    }
+}
+
+/// The one act of a view, filled.
+pub(crate) fn button_filled(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
+    button_of(id.into(), label.into(), None).primary()
+}
+
+/// Any other act: a raised ground with the strong edge.
+pub(crate) fn button_bezel(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
+    button_of(id.into(), label.into(), None)
+}
+
+/// An act beside the others that asks for no notice: words alone.
+pub(crate) fn button_plain(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
+    button_of(id.into(), label.into(), None).ghost()
+}
+
+/// An act that takes something away: a bezel with its words in the error
+/// red, which they keep under the pointer.
+pub(crate) fn button_danger(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    palette: Palette,
+) -> Button {
+    button_of(id.into(), label.into(), Some(palette.warn))
+}
+
+/// A glyph alone in a square of a control's height, with `tip` under the
+/// pointer, which is its name for a screen reader too.
+pub(crate) fn button_symbol(
+    id: impl Into<SharedString>,
+    icon: impl Into<Icon>,
+    tip: Tip,
+) -> Button {
+    let id = id.into();
+    let selector = id.to_string();
+    let name = tip.title.clone();
+    let button = Button::new(id)
+        .ghost()
+        .size(rems(CONTROL_H / 16.))
+        .icon(icon.into())
+        .accessibility_label(name);
+    let button = tipped(button, &selector, tip);
+    button.debug_selector(move || selector)
+}
+
+/// One of the five at the height of a control inside a row
+/// ([`CONTROL_ROW_H`]), a symbol's square with it. The kit's own `.small()`
+/// does nothing to them, since the height they set stands over its.
+pub(crate) fn in_row(mut button: Button) -> Button {
+    let low = rems(CONTROL_ROW_H / 16.);
+    // A symbol alone is given a width.
+    match button.style().size.width.is_some() {
+        true => button.size(low),
+        false => button.h(low).px_2(),
+    }
+}
+
+/// How high a thing stands over the window's content.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Level {
+    /// What hangs from a control and leaves the rest in use: a popover, a
+    /// menu, a toast.
+    Pop,
+    /// What the window waits behind, on the scrim: a sheet, a dialog.
+    Sheet,
+}
+
+/// `el` as what floats at `level`: the floating ground, a radius, and the
+/// lift, whose edge is a shadow of one pixel's spread, so that no bounds
+/// move by it. An element that had an edge of its own gives it up.
+pub(crate) fn floating<E: Styled>(el: E, level: Level, palette: Palette) -> E {
+    let (radius, drop, blur) = match level {
+        Level::Pop => (RADIUS_CARD, 8., 24.),
+        Level::Sheet => (RADIUS_FLOAT, 16., 40.),
+    };
+    el.bg(palette.float).rounded(px(radius)).shadow(vec![
+        BoxShadow::new(px(0.), px(drop), palette.shadow.into()).blur_radius(px(blur)),
+        BoxShadow::new(px(0.), px(0.), palette.ring.into()).spread_radius(px(1.)),
+    ])
+}
+
+/// The head of a pane: one row [`PANE_HEAD`] high over a hairline, the
+/// title at its leading edge and at most two groups of controls at its
+/// trailing one. Built by [`pane_head`] and the calls that follow it.
+///
+/// What gives way where the pane is narrow: the quiet words first, then the
+/// title, which ends in an ellipsis. What trails never shrinks, wraps or
+/// leaves the pane.
+#[derive(IntoElement)]
+pub(crate) struct PaneHead {
+    code: SharedString,
+    title: SharedString,
+    tip: Option<Tip>,
+    quiet: Option<SharedString>,
+    leads: Vec<AnyElement>,
+    back: Option<Button>,
+    trails: Vec<AnyElement>,
+    second: Option<AnyElement>,
+    palette: Palette,
+}
+
+/// A pane's head titled `title`. `code` names it for a test, and stays where
+/// the title's words change: `{code} head`, `{code} title`, `{code} quiet`,
+/// `{code} back`.
+/// An empty title is none, for a head whose `lead` stands in its place.
+pub(crate) fn pane_head(code: &str, title: impl Into<SharedString>, palette: Palette) -> PaneHead {
+    PaneHead {
+        code: code.to_string().into(),
+        title: title.into(),
+        tip: None,
+        quiet: None,
+        leads: Vec::new(),
+        back: None,
+        trails: Vec::new(),
+        second: None,
+        palette,
+    }
+}
+
+impl PaneHead {
+    /// Words beside the title that are the first to go.
+    pub(crate) fn quiet(mut self, words: impl Into<SharedString>) -> Self {
+        self.quiet = Some(words.into());
+        self
+    }
+
+    /// What the title says under the pointer (`{code} title`): what the pane
+    /// holds in one sentence, where its rows say it too.
+    pub(crate) fn tip(mut self, tip: Tip) -> Self {
+        self.tip = Some(tip);
+        self
+    }
+
+    /// What stands before the title and its way back, or in the title's
+    /// place where the head has none: crumbs, a picker, the yard's button.
+    pub(crate) fn lead(mut self, el: impl IntoElement) -> Self {
+        self.leads.push(el.into_any_element());
+        self
+    }
+
+    /// The way back to `parent`, before the title. Its tip names no key:
+    /// Esc leaves what a place opened, and no page of one.
+    pub(crate) fn back(
+        mut self,
+        parent: &str,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let id = format!("{} back", self.code);
+        let tip = tip_of(format!("Back to {parent}"), None);
+        self.back =
+            Some(button_symbol(SharedString::from(id), IconName::ChevronLeft, tip).on_click(on));
+        self
+    }
+
+    /// A group of controls at the trailing end, in the order of the calls:
+    /// two at the most.
+    pub(crate) fn trail(mut self, el: impl IntoElement) -> Self {
+        debug_assert!(self.trails.len() < 2, "a third group in a pane's head");
+        self.trails.push(el.into_any_element());
+        self
+    }
+
+    /// A second row, for what one row was never meant to hold.
+    pub(crate) fn second(mut self, el: impl IntoElement) -> Self {
+        self.second = Some(el.into_any_element());
+        self
+    }
+}
+
+/// How much sooner than the title the quiet words of a pane's head give
+/// way: they are gone before the title loses a letter.
+const QUIET_SHRINK: f32 = 10_000.;
+
+/// The height of a pane head's second row, in pixels.
+const PANE_HEAD_SECOND: f32 = 36.;
+
+impl RenderOnce for PaneHead {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let palette = self.palette;
+        let (head, title, quiet) = (
+            format!("{} head", self.code),
+            format!("{} title", self.code),
+            format!("{} quiet", self.code),
+        );
+        let titled = !self.title.is_empty();
+        // With the hairline under it it is a pane's head high, so that the
+        // line is one with that under the list's head beside it.
+        let row = div()
+            .w_full()
+            .min_h(px(PANE_HEAD - 1.))
+            .px(px(PANE_SIDE))
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .overflow_hidden()
+                    // Beside a title a lead is a control, at its own size;
+                    // in the title's place it is what ends in an ellipsis.
+                    .children(self.leads.into_iter().map(|lead| {
+                        div()
+                            .min_w_0()
+                            .when(titled, |el| el.flex_none())
+                            .child(lead)
+                    }))
+                    // Set back by its own padding, so that the chevron and
+                    // not its square stands at the pane's edge.
+                    .children(
+                        self.back
+                            .map(|back| div().flex_none().ml(px(-6.)).child(back)),
+                    )
+                    .when(titled, |el| {
+                        let named = title.clone();
+                        let words = div()
+                            .id(SharedString::from(title.clone()))
+                            .debug_selector(move || title)
+                            .min_w_0()
+                            .truncate()
+                            .text_size(rems(TYPE_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.title);
+                        el.child(match self.tip {
+                            Some(tip) => tipped_row(words, &named, tip),
+                            None => words,
+                        })
+                    })
+                    .children(self.quiet.map(|words| {
+                        // Where a test reads what the head says.
+                        let says = format!("{quiet}: {words}");
+                        div()
+                            .relative()
+                            .debug_selector(move || quiet)
+                            .child(div().absolute().size_0().debug_selector(move || says))
+                            .min_w_0()
+                            .flex_shrink(QUIET_SHRINK)
+                            .truncate()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(words)
+                    })),
+            )
+            .children(
+                self.trails
+                    .into_iter()
+                    .map(|el| div().flex_none().flex().items_center().gap_1().child(el)),
+            );
+        div()
+            .debug_selector(move || head)
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(row)
+            .children(self.second.map(|el| {
+                div()
+                    .w_full()
+                    .min_h(px(PANE_HEAD_SECOND))
+                    .px(px(PANE_SIDE))
+                    .pb_2()
+                    .flex()
+                    .items_center()
+                    .child(el)
+            }))
+    }
+}
+
+/// The head of a group of rows in a pane or a column: small, semibold and
+/// quiet, with room over it. `code` names it for a test (`section {code}`),
+/// whatever its words become.
+pub(crate) fn section_label(code: &str, title: &str, palette: Palette) -> Div {
+    let selector = format!("section {code}");
+    div()
+        .flex_none()
+        .pt_4()
+        .pb(px(6.))
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.faint)
+        .child(
+            div()
+                .debug_selector(move || selector)
+                .child(title.to_string()),
+        )
+}
+
+/// The rows that belong together, in one container of the pane: a raised
+/// ground in a hairline, which clips them. `id` is its selector.
+pub(crate) fn group(id: &str, palette: Palette) -> Div {
+    let selector = id.to_string();
+    div()
+        .debug_selector(move || selector)
+        .w_full()
+        .flex()
+        .flex_col()
+        .bg(palette.raised)
+        .border_1()
+        .border_color(palette.line)
+        .rounded(px(RADIUS_CARD))
+        .overflow_hidden()
+}
+
+/// One row of a [`group`], its id its selector: a line over it that starts
+/// where its words do, unless it is the first.
+pub(crate) fn group_row(
+    id: impl Into<SharedString>,
+    first: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    let id = id.into();
+    let selector = id.to_string();
+    let line = format!("{selector} line");
+    div()
+        .id(id)
+        .debug_selector(move || selector)
+        .relative()
+        .w_full()
+        .min_h(px(ROW_TWO))
+        .px(px(GROUP_SIDE))
+        .py_2()
+        .flex()
+        .items_center()
+        .gap_3()
+        .when(!first, |el| {
+            el.child(
+                div()
+                    .debug_selector(move || line)
+                    .absolute()
+                    .top_0()
+                    .left(px(GROUP_SIDE))
+                    .right_0()
+                    .h(px(1.))
+                    .bg(palette.line),
+            )
+        })
+}
+
+/// The room at both sides of a group's row, in pixels.
+pub(crate) const GROUP_SIDE: f32 = 16.;
+
+/// The heads of a group's columns, said once over its first row: each cell's
+/// words and the width its column has in the rows.
+pub(crate) fn group_heads(cells: Vec<(SharedString, Length)>, palette: Palette) -> Div {
+    div()
+        .w_full()
+        .px(px(GROUP_SIDE))
+        .pt_2()
+        .pb_1()
+        .flex()
+        .items_center()
+        .gap_3()
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .children(
+            cells
+                .into_iter()
+                .map(|(words, width)| div().w(width).min_w_0().truncate().child(words)),
+        )
+}
+
+/// One setting in a [`group`]: its label with its help line under it, two
+/// lines at the most, and its control at the trailing end. What is said in
+/// consent or of a consequence is no help line: it is a [`setting_note`],
+/// which is never cut. `id` is the row's selector.
+pub(crate) fn setting_row(
+    id: &str,
+    label: &str,
+    help: Option<&str>,
+    control: impl IntoElement,
+    first: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    group_row(id.to_string(), first, palette)
+        .min_h(px(SETTING_ROW))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .text_size(rems(TYPE_LABEL))
+                .child(label.to_string())
+                .children(help.map(|help| {
+                    div()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .child(help.to_string())
+                })),
+        )
+        .child(div().flex_none().child(control))
+}
+
+/// Words of consent, cost or consequence under a setting: quiet, always
+/// whole, and at the size of what is read, never a caption's.
+pub(crate) fn setting_note(id: &str, words: impl Into<SharedString>, palette: Palette) -> Div {
+    let selector = id.to_string();
+    div()
+        .debug_selector(move || selector)
+        .w_full()
+        .text_size(rems(TYPE_BODY))
+        .text_color(palette.faint)
+        .child(words.into())
+}
+
+/// What a pane says that has nothing to show: one glyph (32 pixels, in
+/// `faint`, the caller's), a title, a sentence and at most one button, in the
+/// middle of its parent. `id` is its selector.
+pub(crate) fn empty_state(
+    id: &str,
+    glyph: AnyElement,
+    title: &str,
+    sentence: &str,
+    button: Option<Button>,
+    palette: Palette,
+) -> Div {
+    let selector = id.to_string();
+    div()
+        .size_full()
+        .p(px(PANE_SIDE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .debug_selector(move || selector)
+                .w_full()
+                .max_w(rems(ALONE_WIDTH / 16.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .text_center()
+                .child(glyph)
+                .child(
+                    div()
+                        .w_full()
+                        .text_size(rems(TYPE_QUESTION))
+                        .line_height(rems(TYPE_QUESTION * LINE_QUESTION))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title.to_string()),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .text_size(rems(TYPE_BODY))
+                        .text_color(palette.faint)
+                        .child(sentence.to_string()),
+                )
+                .children(button.map(|button| div().pt_2().child(button))),
+        )
+}
+
+/// A choice of a few that stand side by side, one of them chosen: the kit's
+/// segmented tabs. Each segment is its selector, its label and what it says
+/// under the pointer where it says anything. A press leaves the keys where
+/// they are, in a field or with the view: the kit's own tabs take them.
+pub(crate) fn segmented(
+    id: &str,
+    segments: &[(&str, &str, Option<Tip>)],
+    chosen: usize,
+    on: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    Segmented {
+        id: id.to_string().into(),
+        segments: segments
+            .iter()
+            .map(|(code, label, tip)| (code.to_string(), label.to_string(), tip.clone()))
+            .collect(),
+        chosen,
+        on: Box::new(on),
+    }
+}
+
+/// What a press on a segment does, told which.
+type Chosen = Box<dyn Fn(&usize, &mut Window, &mut App)>;
+
+/// What [`segmented`] draws, which only a window knows the text's size of.
+#[derive(IntoElement)]
+struct Segmented {
+    id: SharedString,
+    segments: Vec<(String, String, Option<Tip>)>,
+    chosen: usize,
+    on: Chosen,
+}
+
+/// The kit's size of a segment at a rem of `rem` pixels: its tabs have fixed
+/// heights, 18 pixels for the words of a small one and 24 of the next, and cut
+/// what is taller, so the segment grows as its words do.
+fn segment_size(rem: f32) -> Size {
+    // The kit's line of a tab's words.
+    let line = TYPE_LABEL * rem * 1.25;
+    match line <= 18. {
+        true => Size::Small,
+        false => Size::Medium,
+    }
+}
+
+/// What a segment lays over the ground the kit gave it, in the look of
+/// `theme`. The kit marks the chosen one with the window's own ground, which
+/// in the dark look is darker than the track: there the chosen one has the
+/// theme's fill for it, which is lighter, and the rest the track's, so that
+/// the kit's mark is seen at none of them while it moves to the chosen one.
+pub(super) fn segment_fill(chosen: bool, theme: &Theme) -> Option<Hsla> {
+    theme.is_dark().then_some(match chosen {
+        true => theme.tab_active,
+        false => theme.tab_bar_segmented,
+    })
+}
+
+impl RenderOnce for Segmented {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let size = segment_size(window.rem_size().into());
+        let theme = cx.theme();
+        // The kit's own radius of what stands in the track.
+        let inner = match size {
+            Size::Small => theme.radius - px(2.),
+            _ => theme.radius_lg - px(2.),
+        };
+        let mut bar = TabBar::new(self.id)
+            .segmented()
+            .with_size(size)
+            .flex_none()
+            .selected_index(self.chosen)
+            .on_click(self.on);
+        for (at, (code, label, tip)) in self.segments.into_iter().enumerate() {
+            let fill = segment_fill(at == self.chosen, theme)
+                .map(|fill| div().absolute().inset_0().rounded(inner).bg(fill));
+            // The words are a child with a size of their own: a tab sets its
+            // label at the kit's, over what it is given.
+            let mut tab = Tab::new()
+                .aria_label(label.clone())
+                .children(fill)
+                .child(div().text_size(rems(TYPE_LABEL)).child(label));
+            if let Some(tip) = tip {
+                key_tip_kept(&code, &tip_said(&tip));
+                tab = tab.tooltip(tip.build());
+            }
+            bar = bar.child(tab.debug_selector(move || code));
+        }
+        div()
+            .flex_none()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .child(bar)
+    }
+}
+
+/// A choice of on and off, which acts at once: the kit's small switch. A
+/// press is on `{name} switch`, whose state is `{name} switch on` or `off`.
+/// (`agents::switch_control` is the same switch under the selectors its
+/// callers gave it.)
+pub(crate) fn switch(
+    name: &str,
+    on: bool,
+    tip: Option<Tip>,
+    on_click: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let id = format!("{name} switch");
+    let state = format!("{id} {}", if on { "on" } else { "off" });
+    let selector = id.clone();
+    let control = Switch::new(SharedString::from(id.clone()))
+        .checked(on)
+        .small()
+        .tab_stop(false)
+        .accessibility_label(name.to_string())
+        .on_click(on_click);
+    let outer = div()
+        .id(SharedString::from(format!("{id} place")))
+        .debug_selector(move || selector)
+        .flex_none()
+        .child(div().debug_selector(move || state).child(control));
+    match tip {
+        Some(tip) => tipped_row(outer, &id, tip),
+        None => outer,
+    }
+}
+
+/// Text in the code face at the size its parent set, which only a window
+/// knows the name of.
+#[derive(IntoElement)]
+struct Coded(SharedString);
+
+impl RenderOnce for Coded {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .w_full()
+            .when_some(crate::select::mono(cx), |el, face| el.font_family(face))
+            .child(self.0)
+    }
+}
+
+/// Code, a command or a path, on its own ground: it wraps and is never cut.
+/// With `copy`, a button at its top trailing corner puts the whole text on
+/// the clipboard (`{id} copy`). `id` is its selector.
+pub(crate) fn code_block(
+    id: &str,
+    text: impl Into<SharedString>,
+    copy: bool,
+    palette: Palette,
+) -> Div {
+    let text = text.into();
+    let (selector, copy_id) = (id.to_string(), format!("{id} copy"));
+    div()
+        .debug_selector(move || selector)
+        .w_full()
+        .p_3()
+        .flex()
+        .items_start()
+        .gap_2()
+        .bg(palette.code)
+        .rounded(px(RADIUS_CONTROL))
+        .text_size(rems(TYPE_CODE))
+        .child(div().flex_1().min_w_0().child(Coded(text.clone())))
+        .when(copy, |el| {
+            let button = button_symbol(
+                SharedString::from(copy_id),
+                IconName::Copy,
+                tip_of("Copy", None),
+            )
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()))
+            });
+            // Its square stands in the block's own padding, so that a line
+            // of text and not the button sets the block's height.
+            el.child(
+                div()
+                    .flex_none()
+                    .my(px(-4.))
+                    .mr(px(-4.))
+                    .child(in_row(button)),
+            )
+        })
+}
+
+/// The ring round what the keys reached: 3 pixels of the accent at half
+/// strength, outside the edge, and none for what the pointer pressed.
+pub(crate) fn focus_ring<E: Styled + InteractiveElement>(el: E, palette: Palette) -> E {
+    let ring = Rgba {
+        a: 0.5,
+        ..palette.accent
+    };
+    el.focus_visible(move |style| {
+        style.shadow(vec![
+            BoxShadow::new(px(0.), px(0.), ring.into()).spread_radius(px(3.)),
+        ])
+    })
+}
+
+/// `child` at most `width` wide, a number of pixels at the usual text size
+/// that grows with the text, and as wide as its parent under it: in the
+/// middle, or at the leading edge.
+pub(crate) fn measure(width: f32, centred: bool, child: impl IntoElement) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .max_w(rems(width / 16.))
+        .when(centred, |el| el.mx_auto())
+        .child(child)
+}
+
+/// `body`, which scrolls by `handle`, with the kit's scrollbar over its
+/// trailing edge: it takes no room, and shows as the system shows its own.
+/// The body is the one that takes the room its parent leaves.
+pub(crate) fn scrolls(body: impl IntoElement, handle: &ScrollHandle) -> Div {
+    div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(body)
+        .vertical_scrollbar(handle)
+}
+
+/// The shape a status is drawn in, beside its colour, so that neither is
+/// read alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MarkShape {
+    /// It runs, or it waits on the person.
+    Dot,
+    /// It rests: off, paused, next, idle.
+    Ring,
+    /// It went wrong.
+    Triangle,
+}
+
+/// A status in the room of a row's lamp ([`ROW_LAMP`]): a dot, a ring or a
+/// triangle. A ring is always in `disabled`, the quietest colour that is
+/// seen on every ground; `color` is the others'.
+pub(crate) fn status_mark(shape: MarkShape, color: Rgba, palette: Palette) -> Div {
+    let mark = div().flex_none().size(px(ROW_LAMP));
+    match shape {
+        MarkShape::Dot => mark.rounded_full().bg(color),
+        MarkShape::Ring => mark.child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    window.paint_quad(gpui::quad(
+                        bounds,
+                        bounds.size.width / 2.,
+                        gpui::transparent_black(),
+                        px(1.5),
+                        palette.disabled,
+                        gpui::BorderStyle::Solid,
+                    ));
+                },
+            )
+            .size_full(),
+        ),
+        MarkShape::Triangle => mark.child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    // Half a pixel wider than its room at each side, since a
+                    // triangle of a dot's width looks smaller than the dot.
+                    let mut path = gpui::PathBuilder::fill();
+                    path.move_to(gpui::point(bounds.center().x, bounds.top()));
+                    path.line_to(gpui::point(bounds.right() + px(0.5), bounds.bottom()));
+                    path.line_to(gpui::point(bounds.left() - px(0.5), bounds.bottom()));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, color);
+                    }
+                },
+            )
+            .size_full(),
+        ),
+    }
+}
+
+/// A yard's own mark, in its colour ([`yard_color`]), wherever its name stands:
+/// the size of a row's lamp and square, since a yard's colour can be the
+/// accent's own and a round mark in it says that something waits on the person.
+pub(crate) fn yard_mark(name: &str, palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .size(px(ROW_LAMP))
+        .rounded(px(2.))
+        .bg(yard_color(name, palette.dark))
 }
 
 /// "? all keys", which opens the cheatsheet of the open view's keys:
 /// the hint where keys are listed in prose, and where `?` is the
 /// line's text. It takes its size from where it stands. `id` names
 /// the place, one per hint, and the test finds it by that name: two
-/// hints can stand at once, as the switcher's does over a card's.
+/// hints can stand at once, as the switcher's does over a card's. It is
+/// a key hint: asked for only while the window draws them
+/// (`Footplate::hints`).
 pub(crate) fn keys_hint(id: &'static str, cx: &mut Context<Footplate>) -> Link {
     Link::new(id)
         .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx)))
@@ -393,7 +1388,9 @@ pub(crate) fn keys_hint(id: &'static str, cx: &mut Context<Footplate>) -> Link {
 /// The row of keys under a card: its `keys` in words, a dot, and the
 /// cheatsheet's hint (`keys_hint`, named `hint`). A card that carries each
 /// key on its control lists none, and its hint stands alone. `words` names
-/// the words' bounds for a test, as `hint` names the hint's.
+/// the words' bounds for a test, as `hint` names the hint's. Asked for
+/// only while the window draws its key hints: where it draws none,
+/// [`promise_row`] has what of the line is no key hint.
 pub(crate) fn keys_row(
     keys: String,
     words: &'static str,
@@ -408,7 +1405,7 @@ pub(crate) fn keys_row(
         .flex_wrap()
         .items_baseline()
         .gap_1()
-        .text_xs()
+        .text_size(rems(TYPE_META))
         .text_color(palette.faint)
         .children(prose.then(|| {
             div()
@@ -424,6 +1421,28 @@ pub(crate) fn keys_row(
         }))
         .children(prose.then(|| div().child("·")))
         .child(keys_hint(hint, cx))
+}
+
+/// What stays of a row of keys while the window draws no key hints: the
+/// sentences in it that are no key hint but a promise or a consequence
+/// (that Enter alone approves nothing, that nothing is sent), as a quiet
+/// line where the row stood. `selector` names its bounds for a test. Not
+/// asked for where there is no such sentence.
+pub(crate) fn promise_row(words: String, selector: &'static str, palette: Palette) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_baseline()
+        .gap_1()
+        .text_size(rems(TYPE_BODY))
+        .text_color(palette.faint)
+        .child(
+            div()
+                .debug_selector(move || selector.to_string())
+                .min_w_0()
+                .child(words),
+        )
 }
 
 /// A fold's chevron, which says that a head opens its rows: Lucide's
@@ -487,6 +1506,30 @@ pub(crate) fn text_measured(key: &str, text: impl Into<SharedString>) -> AnyElem
         let _ = key;
         text.into().into_any_element()
     }
+}
+
+/// As [`text_measured`], with the part `at` of the text in `color`: one text,
+/// so that it ends in one ellipsis where it is cut.
+pub(crate) fn text_measured_in(
+    key: &str,
+    text: impl Into<SharedString>,
+    at: std::ops::Range<usize>,
+    color: Rgba,
+) -> AnyElement {
+    let styled = gpui::StyledText::new(text.into()).with_highlights([(
+        at,
+        gpui::HighlightStyle {
+            color: Some(color.into()),
+            ..Default::default()
+        },
+    )]);
+    #[cfg(test)]
+    TEXT_LAYOUTS.with(|map| {
+        (map.borrow_mut()).insert(key.to_string(), styled.layout().clone());
+    });
+    #[cfg(not(test))]
+    let _ = key;
+    styled.into_any_element()
 }
 
 /// Returns the last painted `(text, bounds)` captured by [`text_measured`]
@@ -642,11 +1685,15 @@ impl SelectDelegate for ChoiceList {
     ) -> Option<AnyElement> {
         let note = item.note.as_ref()?;
         let selector = item.selector.clone();
+        // A short note is whole and the name is cut for it, but where the two
+        // are measured apart: a device's name has the most of the row there.
+        let measured = item.name_selector.is_some();
         let name = div()
             .when_some(item.name_selector.clone(), |el, at| {
-                el.debug_selector(move || at.to_string()).max_w(rems(16.))
+                el.debug_selector(move || at.to_string())
+                    .max_w(rems(16.))
+                    .flex_shrink_0()
             })
-            .flex_shrink_0()
             .min_w_0()
             .truncate()
             .overflow_hidden()
@@ -655,13 +1702,15 @@ impl SelectDelegate for ChoiceList {
                 None => item.words.clone().into_any_element(),
             });
         let right = div()
-            .when_some(item.note_selector.clone(), |el, at| {
-                el.debug_selector(move || at.to_string())
+            .debug_selector({
+                let row = item.selector.clone();
+                let at = item.note_selector.clone();
+                move || at.map_or_else(|| format!("{row} note"), |at| at.to_string())
             })
             .min_w_0()
             .truncate()
             .overflow_hidden()
-            .text_sm()
+            .text_size(rems(TYPE_META))
             .text_color(cx.theme().muted_foreground)
             .child(match item.note_selector.as_deref() {
                 Some(key) => text_measured(key, note.clone()),
@@ -685,6 +1734,7 @@ impl SelectDelegate for ChoiceList {
                 .child(
                     div()
                         .min_w_0()
+                        .when(!measured, |el| el.flex_none())
                         .flex()
                         .items_center()
                         .gap_1()
@@ -700,7 +1750,9 @@ impl SelectDelegate for ChoiceList {
 /// 14-rem list height so a long list fits under its field inside the
 /// window instead of covering its own field.
 pub(crate) fn select(picker: &Picker) -> Select<ChoiceList> {
-    Select::new(&picker.state).menu_max_h(rems(14.))
+    Select::new(&picker.state)
+        .menu_max_h(rems(14.))
+        .icon(IconName::ChevronsUpDown)
 }
 
 /// The kit's one-line Input element over an [`InputState`].
@@ -1023,4 +2075,203 @@ pub(crate) fn signalbox_glyph(color: Rgba) -> impl IntoElement {
             window.paint_path(path, color);
         }
     })
+}
+
+/// Every shared piece in each of its states, over the pane's ground, for the
+/// picture `pieces` (`src/shot.rs`): what a view of the window is made of,
+/// seen at once. A debug build's alone, and no view of the window.
+#[cfg(debug_assertions)]
+pub(crate) fn gallery(palette: Palette) -> impl IntoElement {
+    let row = || div().flex().flex_row().flex_wrap().items_center().gap_3();
+    let buttons = |small: bool| {
+        let at = |name: &str| match small {
+            true => format!("piece {name} row"),
+            false => format!("piece {name}"),
+        };
+        let sized = move |button: Button| match small {
+            true => in_row(button),
+            false => button,
+        };
+        row()
+            .child(sized(tipped(
+                button_filled(at("filled"), "Approve in Home"),
+                &at("filled"),
+                tip_of("Approve", Some("\u{2318}\u{21a9}".into()))
+                    .help("Runs the command on the card, once, on the yard\u{2019}s own machine and as its operator."),
+            )))
+            .child(sized(button_bezel(at("bezel"), "Copy Path")))
+            .child(sized(button_plain(at("plain"), "Put Aside")))
+            .child(sized(button_danger(at("danger"), "Delete Route\u{2026}", palette)))
+            .child(sized(button_symbol(
+                at("symbol"),
+                IconName::Plus,
+                tip_of("New Group", Some("N".into())),
+            )))
+            .child(sized(button_bezel(at("off"), "Save").disabled(true)))
+            .child(sized(button_filled(at("filled off"), "Send").disabled(true)))
+            .child(sized(button_danger(at("danger off"), "Delete", palette).disabled(true)))
+    };
+    let float = |level: Level, name: &'static str| {
+        floating(div(), level, palette)
+            .debug_selector(move || format!("piece {name}"))
+            .w(px(240.))
+            .p_4()
+            .text_size(rems(TYPE_LABEL))
+            .child(name)
+    };
+    div()
+        .id("gallery")
+        .debug_selector(|| "gallery".to_string())
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_y_scroll()
+        .bg(palette.ground)
+        .child(
+            div()
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(buttons(false))
+                .child(buttons(true))
+                .child(pieces_of_a_pane(palette))
+                .child(
+                    row()
+                        .gap_8()
+                        .child(float(Level::Pop, "popover"))
+                        .child(float(Level::Sheet, "sheet")),
+                ),
+        )
+}
+
+/// The gallery's heads, groups and what stands in them.
+#[cfg(debug_assertions)]
+fn pieces_of_a_pane(palette: Palette) -> Div {
+    let mark = |shape, color| status_mark(shape, color, palette);
+    let marks = div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(mark(MarkShape::Dot, palette.ok))
+        .child(mark(MarkShape::Dot, palette.accent))
+        .child(mark(MarkShape::Ring, palette.ok))
+        .child(mark(MarkShape::Triangle, palette.warn))
+        .child(kit_link("piece link".into(), "A Link"));
+    let name = |words: &'static str| div().w(px(140.)).text_size(rems(TYPE_LABEL)).child(words);
+    let heads: Vec<(SharedString, Length)> = vec![
+        ("Group".into(), px(140.).into()),
+        ("Runs".into(), px(140.).into()),
+    ];
+    let views: [(&str, &str, Option<Tip>); 3] = [
+        ("piece list", "List", Some(tip_of("List", None))),
+        ("piece board", "Board", None),
+        ("piece build", "Build", None),
+    ];
+    let head = pane_head("piece", "Agent Groups", palette)
+        .back("Decide", |_, _, _| {})
+        .quiet("4 groups, 2 at work, and words that are the first to go")
+        .trail(segmented("piece views", &views, 1, |_, _, _| {}))
+        .trail(button_bezel("piece new", "New Group\u{2026}"));
+    let settings = group("piece settings", palette)
+        .child(setting_row(
+            "piece setting one",
+            "Reduce Motion",
+            Some("What opens stands at once."),
+            switch("piece one", true, Some(tip_words("On")), |_, _, _| {}),
+            true,
+            palette,
+        ))
+        .child(setting_row(
+            "piece setting two",
+            "Start at Login",
+            None,
+            switch("piece two", false, None, |_, _, _| {}),
+            false,
+            palette,
+        ));
+    let table = group("piece table", palette)
+        .child(group_heads(heads, palette))
+        .child(
+            group_row("piece row one", true, palette)
+                .child(name("builders"))
+                .child(marks),
+        )
+        .child(group_row("piece row two", false, palette).child(name("reviewers")));
+    let glyph = Icon::new(IconName::Inbox)
+        .size(px(32.))
+        .text_color(palette.faint)
+        .into_any_element();
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(div().mx(px(-PANE_SIDE)).child(head))
+        .child(measure(
+            FORM_WIDTH,
+            false,
+            div()
+                .child(section_label("piece", "General", palette))
+                .child(settings)
+                .child(div().pt_2().child(setting_note(
+                    "piece note",
+                    "What this sends stands here whole, however long it is, since it is what the person agrees to.",
+                    palette,
+                )))
+                .child(section_label("piece table", "Agents", palette))
+                .child(table),
+        ))
+        .child(code_block(
+            "piece code",
+            "yardr serve --home /Users/jo/.yardr --at 127.0.0.1:4780",
+            true,
+            palette,
+        ))
+        .child(div().h(px(220.)).child(empty_state(
+            "piece empty",
+            glyph,
+            "Nothing Waits for You",
+            "What a crew asks of you comes here.",
+            Some(button_bezel("piece empty button", "Show Answered")),
+            palette,
+        )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_button_that_is_off_has_no_colour_of_its_own() {
+        let (live, off) = (gpui::black(), gpui::black().opacity(0.5));
+        let red = gpui::rgb(0xb01e2b);
+        assert_eq!(word_color(live, live, red), red.into());
+        assert_eq!(word_color(off, live, red), off);
+    }
+
+    #[test]
+    fn a_tip_says_its_title_its_key_and_its_sentence() {
+        let tip = tip_of("Undo", Some("\u{2318}Z".into()));
+        assert_eq!(
+            tip_text(&tip),
+            ("Undo".into(), Some("\u{2318}Z".into()), None)
+        );
+        assert_eq!(tip_said(&tip), "Undo (\u{2318}Z)");
+        let tip = tip.help("Writes back the group as it was.");
+        assert_eq!(
+            tip_text(&tip).2.as_deref(),
+            Some("Writes back the group as it was.")
+        );
+        assert_eq!(
+            tip_said(&tip),
+            "Undo (\u{2318}Z) \u{b7} Writes back the group as it was."
+        );
+        // What is no command names no key.
+        let tip = tip_words("Read from the yard a minute ago");
+        assert_eq!(
+            tip_text(&tip),
+            ("Read from the yard a minute ago".into(), None, None)
+        );
+        assert_eq!(tip_said(&tip), "Read from the yard a minute ago");
+    }
 }

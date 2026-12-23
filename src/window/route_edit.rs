@@ -1,7 +1,7 @@
 //! The Routing page's edits (the Agents view's third entry, `agents.rs`):
-//! Edit links… on a route's band and New route… in the pane's head, each in
+//! Edit Links… on a route's band and New Route… in the pane's head, each in
 //! the Edit panel a group's Edit… floats (`agents::edit_shell`), and Delete
-//! route… in the popover that asks before what cannot be undone
+//! Route… in the popover that asks before what cannot be undone
 //! (`agents::confirm_popover`). Each writes at once by `PutRoute`, with
 //! `weighed` (the panel or the popover is the person's gate: no card, no
 //! unlock), and the yard's answer is kept as one step of undo, which ⌘Z
@@ -9,63 +9,118 @@
 //! functions here, tested with no screen.
 
 use gpui::{
-    App, Context, Div, Entity, Focusable, FontWeight, InteractiveElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rems,
+    App, Context, Div, Entity, Focusable, FontWeight, InteractiveElement, ParentElement, Styled,
+    Window, div, prelude::*, px, rems,
 };
 use gpui_kit::component::{
-    Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
+    IconName, Sizable as _,
     input::{InputEvent, InputState, TextareaState},
 };
 
 use super::Footplate;
 use super::agents::{
-    EDIT_KEY, EditShell, confirm_popover, edit_line, edit_shell, routed, shown_stage, undo_key,
+    CONFIRM_TALL, EDIT_KEY, EDIT_TALL, EditShell, Question, UNDO_KEY, WHY_TALL, confirm_popover,
+    edit_line, edit_lines, edit_shell, form, routed, shown_stage, takes_words,
 };
+use super::commands::{self, Id};
+use super::keys::{MAC, Row, row, spell};
+use super::metrics::CONTROL_ROW_H;
+use super::providers::{Lamp, lamp};
 use super::ui::{
-    Choice, Picker, SEARCH_AT, input as kit_input, select as kit_select, textarea as kit_textarea,
+    self, Choice, Picker, SEARCH_AT, Tip, input as kit_input, select as kit_select,
+    textarea as kit_textarea, tip_words, tipped,
 };
 use super::yard::YardEntry;
 use crate::api::{Route, RouteChange, RouteLink, RouteOp, WAIT, links_body};
-use crate::model::Model;
+use crate::model::{Model, Notice, NoticeAct, Undo};
 use crate::select;
-use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_META};
 
-/// What the Delete route… popover asks.
-pub(crate) const DELETE_QUESTION: &str =
-    "Delete this route? Beads it takes go to the next route that matches.";
+/// What the Delete Route… popover asks: which route goes, by what it takes,
+/// since the popover may stand over another's row in a low window.
+pub(crate) fn delete_question(route: &Route) -> String {
+    format!(
+        "Delete the route that takes {}? Beads it takes go to the next route that matches.",
+        takes_words(route)
+    )
+}
 
 /// What the Edit panel's foot says over Save on a route: every change of a
 /// route moves where the stage's beads go and what they cost, so each is
 /// sent `weighed`.
 pub(crate) const ROUTE_WEIGHT_LINE: &str = "code: changes where the stage's beads go";
 
-/// The key that deletes a route, as its menu and the key hint bar write
-/// it: ⌘⌫ on macOS, Ctrl+Backspace elsewhere.
-pub(crate) fn delete_key() -> &'static str {
-    match cfg!(target_os = "macos") {
-        true => "\u{2318}\u{232b}",
-        false => "Ctrl+Backspace",
-    }
-}
+/// The key that deletes a route, which its menu names.
+pub(crate) const DELETE_KEY: &str = "secondary-backspace";
 
-/// The key that opens New route…, as the head's button's tip and the key
-/// hint bar write it.
-pub(crate) const NEW_KEY: &str = "N";
+/// The key that opens New Route…, which the key hint bar names.
+pub(crate) const NEW_KEY: &str = "n";
+
+/// What a route's panel says at its foot where it stands with a change in it
+/// and is shown in place of the one asked for.
+const FINISH_FIRST: &str = "Finish or cancel this edit first";
 
 /// What a link's group picker says before a group is picked.
-const NO_GROUP: &str = "pick a group";
+const NO_GROUP: &str = "Choose Group";
 
-/// What the chain's end is called where it names none: a bead no link
-/// takes goes on to the next route that matches.
-const END_NONE: &str = "nothing";
+/// The two ends of a chain, each the word its selector ends in, its label
+/// and what it does with a bead no link takes.
+const ENDS: [(&str, &str, &str); 2] = [
+    (WAIT, "Wait", "The bead waits until a link takes it"),
+    (
+        "nothing",
+        "Next Route",
+        "The bead goes on to the next route that matches",
+    ),
+];
 
 /// The panel, in pixels: wider than a group's, since each link holds a
 /// picker, a condition and its remove mark on one line, and a condition
 /// runs long (`Weekly<target+10,machine.load<80,…`).
 const ROUTE_WIDE: f32 = 600.;
 const PICKER_WIDE: f32 = 170.;
-const MARK: f32 = 26.;
+
+/// The room of a link's remove mark, in rems, which a chain of one keeps
+/// empty.
+const MARK: f32 = CONTROL_ROW_H / 16.;
+
+/// A delete or an undo that did not go, as the route's row says it and the
+/// popover at its ⋯ says it whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RouteFault {
+    NotDeleted,
+    NotPutBack,
+    /// No answer came: it may have been done, and the routes are read again.
+    Unsure,
+}
+
+impl RouteFault {
+    /// What a write that did not go left, from whether it was an undo and
+    /// whether the yard said no.
+    fn of(undoing: bool, refused: bool) -> RouteFault {
+        match (refused, undoing) {
+            (false, _) => RouteFault::Unsure,
+            (true, true) => RouteFault::NotPutBack,
+            (true, false) => RouteFault::NotDeleted,
+        }
+    }
+
+    fn short(self) -> &'static str {
+        match self {
+            RouteFault::NotDeleted => "Not deleted",
+            RouteFault::NotPutBack => "Not put back",
+            RouteFault::Unsure => "May not have changed",
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            RouteFault::NotDeleted => "The route was not deleted",
+            RouteFault::NotPutBack => "The route was not put back",
+            RouteFault::Unsure => "The route may not have changed",
+        }
+    }
+}
 
 /// A route's chain as the panel edits it: each link's group and condition
 /// in order (the first is the route's own group), and whether it ends in
@@ -87,6 +142,18 @@ pub(crate) fn chain_of(route: &Route) -> Chain {
         chain.links.push((group.to_string(), when.to_string()));
     }
     chain
+}
+
+/// The chain the panel opens over: the route's as read, or for New Route…
+/// one link with nothing in it.
+fn chain_opened(read: Option<&Route>) -> Chain {
+    match read {
+        Some(route) => chain_of(route),
+        None => Chain {
+            links: vec![(String::new(), String::new())],
+            wait: false,
+        },
+    }
 }
 
 /// A route of `stage` with `chain` (each condition trimmed) and the filters
@@ -180,9 +247,9 @@ fn edit_body(route: &Route) -> serde_json::Value {
     })
 }
 
-/// The call the panel's Save makes: for Edit links… (`read`, the route as
+/// The call the panel's Save makes: for Edit Links… (`read`, the route as
 /// the page read it) a `set` of the new chain held to the one read, none
-/// where the chain is the same; for New route… an `add` of `now`.
+/// where the chain is the same; for New Route… an `add` of `now`.
 pub(crate) fn route_call(read: Option<&Route>, now: &Route) -> Option<RouteCall> {
     match read {
         Some(read) => (!same_chain(read, now)).then(|| RouteCall {
@@ -210,6 +277,32 @@ pub(crate) fn delete_call(read: &Route) -> RouteCall {
         route: None,
         edit: None,
         expect: Some(read.chain_body()),
+    }
+}
+
+/// What Routing's foot says while its last change can still be taken back
+/// and the window draws no key hints, as `agents::group_undo_line` says a
+/// group's: what the one undo puts back, by the change it was, and by
+/// which key.
+pub(crate) fn route_undo_line(op: RouteOp, key: &str) -> String {
+    let words = match op {
+        RouteOp::Set => "The route's change can be taken back",
+        RouteOp::Add => "The new route can be taken out again",
+        RouteOp::Rm => "The deleted route can be put back",
+    };
+    format!("{words} with {key}")
+}
+
+/// What the toast says once the yard has done `op`, or once an undo has put
+/// it back.
+fn route_done(op: RouteOp, undone: bool) -> &'static str {
+    match (op, undone) {
+        (RouteOp::Set, false) => "Route changed",
+        (RouteOp::Add, false) => "Route added",
+        (RouteOp::Rm, false) => "Route deleted",
+        (RouteOp::Set, true) => "The route is as it was",
+        (RouteOp::Add, true) => "The new route is taken out again",
+        (RouteOp::Rm, true) => "The route is put back",
     }
 }
 
@@ -290,7 +383,7 @@ pub(crate) struct LinkDraft {
     pub when: Entity<TextareaState>,
 }
 
-/// The New route… panel's filters, each a field of the window's: a bead
+/// The New Route… panel's filters, each a field of the window's: a bead
 /// type, a label and a priority, empty for none.
 pub(crate) struct RouteFilters {
     pub bead_type: Entity<InputState>,
@@ -319,9 +412,9 @@ impl RouteFilters {
             field
         };
         RouteFilters {
-            bead_type: make("any type", window, cx),
-            label: make("no label", window, cx),
-            priority: make("any priority", window, cx),
+            bead_type: make("Any type", window, cx),
+            label: make("Any label", window, cx),
+            priority: make("Any priority", window, cx),
         }
     }
 
@@ -338,10 +431,10 @@ pub(crate) struct RouteFields {
     generation: u64,
 }
 
-/// A route's panel while it stands: Edit links… over the route as read
-/// (`read`), or New route… (none) for the stage shown, the links as edited,
+/// A route's panel while it stands: Edit Links… over the route as read
+/// (`read`), or New Route… (none) for the stage shown, the links as edited,
 /// whether the chain ends in `wait`, a link whose picker is asked to open
-/// once the panel stands drawn (`+ else`, shots), whether the save is with
+/// once the panel stands drawn (Add Link, shots), whether the save is with
 /// the yard, and what the foot says of the last save that did not go, in
 /// red where the yard refused it.
 #[derive(Clone)]
@@ -359,9 +452,24 @@ pub(crate) struct RouteDraft {
 }
 
 impl RouteDraft {
-    /// The route the panel is over, by id; none for New route….
+    /// The route the panel is over, by id; none for New Route….
     pub fn id(&self) -> Option<&str> {
         self.read.as_ref().map(|route| route.id.as_str())
+    }
+}
+
+/// The chain as the panel's links and its end stand now.
+fn chain_now(draft: &RouteDraft, cx: &App) -> Chain {
+    Chain {
+        links: (draft.links.iter())
+            .map(|link| {
+                (
+                    link.group.clone(),
+                    condition_line(&link.when.read(cx).value()),
+                )
+            })
+            .collect(),
+        wait: draft.wait,
     }
 }
 
@@ -412,7 +520,7 @@ impl Footplate {
             let input = TextareaState::new(window, cx)
                 .auto_grow(1, 3)
                 .submit_on_enter(true)
-                .placeholder("always");
+                .placeholder("Always");
             match initial.is_empty() {
                 true => input,
                 false => input.default_value(initial),
@@ -434,7 +542,7 @@ impl Footplate {
         field
     }
 
-    /// The panel opens over `read` (Edit links…) or empty for `stage` (New
+    /// The panel opens over `read` (Edit Links…) or empty for `stage` (New
     /// route…), its links each a field of their own. Nothing where the
     /// window is not the operator's.
     fn open_route_panel(
@@ -448,13 +556,7 @@ impl Footplate {
         if !self.model.as_ref().is_some_and(Model::is_operator) {
             return;
         }
-        let chain = match read.as_ref() {
-            Some(route) => chain_of(route),
-            None => Chain {
-                links: vec![(String::new(), String::new())],
-                wait: false,
-            },
-        };
+        let chain = chain_opened(read.as_ref());
         let links = (chain.links.iter())
             .map(|(group, when)| LinkDraft {
                 group: group.clone(),
@@ -478,17 +580,25 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Edit links… on a route: its panel floats under its band's ⋯.
+    /// Edit Links… on a route: its panel floats under its band's ⋯.
     pub(crate) fn edit_route(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting_route_shown(Some(id), cx) {
+            return;
+        }
         if let Some((route, stage)) = self.shown_route(id) {
             self.open_route_panel(Some(route), stage, window, cx);
+            // Opened by its key from a row scrolled away: the row comes back.
+            self.agents_group_scroll_to = Some(id.to_string());
         }
     }
 
-    /// New route…: the panel floats under the head's button, with the
+    /// New Route…: the panel floats under the head's button, with the
     /// filters over the links, for the stage shown.
     pub(crate) fn new_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.yard_entry() != YardEntry::Routing {
+            return;
+        }
+        if self.waiting_route_shown(None, cx) {
             return;
         }
         if let Some(stage) = self.routing_stage() {
@@ -496,22 +606,61 @@ impl Footplate {
         }
     }
 
+    /// The panel that holds a change is shown at its stage in place of the
+    /// one `asked` for, a route's or none for a new one: one stands at a
+    /// time, and nothing typed is dropped for another's opening. It says so
+    /// at its foot, which a notice would stand under, where it is not the one
+    /// asked for; what the yard refused of it stays there. Whether there was
+    /// one.
+    fn waiting_route_shown(&mut self, asked: Option<&str>, cx: &mut Context<Self>) -> bool {
+        if !self.route_edit_changed(cx) {
+            return false;
+        }
+        let Some(draft) = self.agents_route_editing.as_mut() else {
+            return false;
+        };
+        if draft.id() != asked && draft.said.is_none() {
+            draft.said = Some((FINISH_FIRST.to_string(), false));
+        }
+        let (stage, id) = (draft.stage.clone(), draft.id().map(str::to_string));
+        self.agents_stage = Some(stage);
+        self.agents_row_to = true;
+        self.agents_band = None;
+        self.agents_group_scroll_to = id;
+        cx.notify();
+        true
+    }
+
+    /// Whether a route's panel is in view: one stands open, and so does its
+    /// stage on Routing. One that was left with changes in it waits there.
+    pub(crate) fn route_panel_shown(&self) -> bool {
+        self.routes_walked()
+            && (self.agents_route_editing.as_ref())
+                .is_some_and(|draft| self.routing_stage().as_deref() == Some(draft.stage.as_str()))
+    }
+
+    /// Whether the open panel holds a change, or its save is with the yard:
+    /// a change that could not be saved as it stands is one too.
+    pub(crate) fn route_edit_changed(&self, cx: &App) -> bool {
+        let Some(draft) = self.agents_route_editing.as_ref() else {
+            return false;
+        };
+        let mut was = chain_opened(draft.read.as_ref());
+        for (_, when) in &mut was.links {
+            *when = condition_line(when);
+        }
+        let filtered = draft.read.is_none()
+            && (self.agents_route_filters.all().iter())
+                .any(|field| !field.read(cx).value().trim().is_empty());
+        draft.sending || filtered || chain_now(draft, cx) != was
+    }
+
     /// The panel's route as it stands: the links as picked and typed, the
-    /// end, and for New route… the filters typed. None where it cannot be
+    /// end, and for New Route… the filters typed. None where it cannot be
     /// saved as it stands (a link with no group, a priority not a number).
     pub(crate) fn route_now(&self, cx: &App) -> Option<Route> {
         let draft = self.agents_route_editing.as_ref()?;
-        let chain = Chain {
-            links: (draft.links.iter())
-                .map(|link| {
-                    (
-                        link.group.clone(),
-                        condition_line(&link.when.read(cx).value()),
-                    )
-                })
-                .collect(),
-            wait: draft.wait,
-        };
+        let chain = chain_now(draft, cx);
         let filter_values = match draft.read {
             Some(_) => None,
             None => Some(
@@ -561,6 +710,15 @@ impl Footplate {
         cx.notify();
     }
 
+    /// The panel goes though nobody pressed anything: the yard answered
+    /// (`agents.rs`'s `let_group_edit_go`).
+    pub(crate) fn let_route_edit_go(&mut self, cx: &mut Context<Self>) {
+        match self.route_panel_shown() {
+            true => self.shut_route_edit(None, cx),
+            false => self.agents_route_editing = None,
+        }
+    }
+
     /// Whether the focus stands in one of the route panel's fields: the
     /// keys are then the window's usual, and a space or an `r` is text.
     pub(crate) fn route_field_focused(&self, window: &Window, cx: &App) -> bool {
@@ -584,7 +742,7 @@ impl Footplate {
     /// At the start of each frame where a route's Edit panel stands: the
     /// kit's group Selects made per link where missing or the panel's links
     /// changed, given each link's choices and chosen group, and any link
-    /// asked open (`+ else`, shots) opened once the panel stands drawn.
+    /// asked open (Add Link, shots) opened once the panel stands drawn.
     pub(crate) fn sync_route_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.agents_shown() {
             return;
@@ -643,7 +801,7 @@ impl Footplate {
             fields.links[at].sync(items, &chosen, make_link(at), window, cx);
         }
         // A list asked open opens in the frame that draws its panel, which
-        // is one whose ⋯ or New route… button was drawn before (`kit_hang`).
+        // is one whose ⋯ or New Route… button was drawn before (`kit_hang`).
         let drawn = self.panel_spots.drawn(&panel_selector);
         let asked = (self.agents_route_editing.as_mut())
             .filter(|_| drawn)
@@ -659,8 +817,7 @@ impl Footplate {
     /// The link of the open route panel whose group picker stands open, if
     /// one does.
     pub(crate) fn route_list_open(&self, cx: &App) -> Option<usize> {
-        let fields = self.agents_route_fields.as_ref()?;
-        self.agents_route_editing.as_ref()?;
+        let fields = (self.agents_route_fields.as_ref()).filter(|_| self.route_panel_shown())?;
         fields.links.iter().position(|picker| picker.is_open(cx))
     }
 
@@ -685,7 +842,7 @@ impl Footplate {
         cx.notify();
     }
 
-    /// `+ else`: one more link at the chain's end, before its `wait`, with
+    /// Add Link: one more link at the chain's end, before its `wait`, with
     /// its group to pick and no condition, its picker opening once drawn.
     fn add_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.agents_route_editing.is_none() {
@@ -704,14 +861,19 @@ impl Footplate {
     }
 
     /// A link's remove mark: it goes, but for the first while it is the
-    /// only one, since a route takes its beads to a group.
-    fn remove_link(&mut self, at: usize, cx: &mut Context<Self>) {
+    /// only one, since a route takes its beads to a group. Keys that were in
+    /// it, or on its mark, are the window's again, so that Esc and Return
+    /// still answer; another field of the panel keeps them.
+    fn remove_link(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(draft) = self.agents_route_editing.as_mut()
             && draft.links.len() > 1
             && at < draft.links.len()
         {
             draft.links.remove(at);
             draft.open_asked = None;
+            if !self.route_field_focused(window, cx) {
+                window.focus(&self.focus, cx);
+            }
             cx.notify();
         }
     }
@@ -761,12 +923,22 @@ impl Footplate {
                         // nothing to put back, so it replaces the undo
                         // with none.
                         this.agents_route_saved = undo_call(op, &change).map(|_| (op, change));
+                        this.route_toast(op, cx);
                         if mine {
-                            this.shut_route_edit(None, cx);
+                            this.let_route_edit_go(cx);
                         }
                     }
                     Err(err) => {
                         let said = route_failed_words(&err);
+                        // As a group's save that did not go is said.
+                        if !(mine && this.route_panel_shown()) {
+                            let (words, refused) = &said;
+                            let words = match refused {
+                                true => format!("the route was not saved: {words}"),
+                                false => format!("the route may not have changed: {words}"),
+                            };
+                            this.notice_in(session, words, cx);
+                        }
                         if mine && let Some(draft) = this.agents_route_editing.as_mut() {
                             draft.sending = false;
                             draft.said = Some(said);
@@ -779,7 +951,7 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Delete route…: its popover stands at the band's ⋯, asking nothing of
+    /// Delete Route…: its popover stands at the band's ⋯, asking nothing of
     /// the yard yet.
     pub(crate) fn confirm_delete_route(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.shown_route(id).is_none() {
@@ -787,6 +959,9 @@ impl Footplate {
         }
         self.next_act();
         self.agents_route_confirm = Some(id.to_string());
+        // The question stands at its route's row, which its key and the menu
+        // bar reach scrolled away.
+        self.agents_group_scroll_to = Some(id.to_string());
         cx.notify();
     }
 
@@ -803,7 +978,7 @@ impl Footplate {
             return;
         };
         self.next_act();
-        self.put_route_at_band(id.to_string(), delete_call(&route), false, cx);
+        self.put_route_at_band(id.to_string(), delete_call(&route), None, cx);
     }
 
     /// ⌘Z (Ctrl+Z) on Routing: the last save, add or delete put back, once,
@@ -812,6 +987,8 @@ impl Footplate {
     /// has none).
     pub(crate) fn undo_route_save(&mut self, cx: &mut Context<Self>) {
         self.drop_stale_route_undo();
+        // An offer whose change is gone goes too, rather than do nothing.
+        self.route_toast_done(cx);
         let Some((op, change)) = self.agents_route_saved.take() else {
             return;
         };
@@ -824,17 +1001,37 @@ impl Footplate {
             RouteOp::Rm => change.was.id.clone(),
             _ => change.is.id.clone(),
         };
-        self.put_route_at_band(band, call, true, cx);
+        self.put_route_at_band(band, call, Some(op), cx);
     }
 
-    /// A delete or an undo: sent at once; what it did stands as the undo
-    /// of a delete (an undo leaves none), and a refusal or no answer is kept
-    /// for the band `band` to say.
+    /// The toast of a change the yard made, with Undo while one stands.
+    fn route_toast(&mut self, op: RouteOp, cx: &mut Context<Self>) {
+        let done = Notice::done(route_done(op, false).into());
+        let done = match self.agents_route_saved.is_some() {
+            true => done.with(NoticeAct::Undo(Undo::Route)),
+            false => done,
+        };
+        self.say_in(self.session, done, cx);
+    }
+
+    /// The toast that offers to take a route's change back goes once it has
+    /// been, by whichever way.
+    fn route_toast_done(&mut self, cx: &mut Context<Self>) {
+        let offers = (self.model.as_ref())
+            .is_some_and(|m| m.notice.act == Some(NoticeAct::Undo(Undo::Route)));
+        if offers {
+            self.notice(String::new(), cx);
+        }
+    }
+
+    /// A delete, or the undo of what `undone` did: sent at once; what it did
+    /// stands as the undo of a delete (an undo leaves none), and a refusal or
+    /// no answer is kept for the row `band` to say.
     fn put_route_at_band(
         &mut self,
         band: String,
         call: RouteCall,
-        undoing: bool,
+        undone: Option<RouteOp>,
         cx: &mut Context<Self>,
     ) {
         let op = call.op;
@@ -848,18 +1045,26 @@ impl Footplate {
                     return;
                 }
                 this.change_in(session, cx, |m| m.route_put_read(&answered));
-                match answered {
-                    Ok(change) if !undoing => {
+                match (answered, undone) {
+                    (Ok(change), None) => {
                         this.agents_route_saved = Some((op, change));
+                        this.route_toast(op, cx);
                     }
-                    Ok(_) => {}
-                    Err(err) => {
-                        let (words, _) = route_failed_words(&err);
-                        let heading = match undoing {
-                            true => "The route was not put back".to_string(),
-                            false => "The route was not deleted".to_string(),
-                        };
-                        this.agents_route_failed = Some((band, heading, words));
+                    (Ok(_), Some(undone)) => {
+                        let words = route_done(undone, true).to_string();
+                        this.say_in(session, Notice::done(words), cx);
+                    }
+                    (Err(err), _) => {
+                        let (words, refused) = route_failed_words(&err);
+                        let fault = RouteFault::of(undone.is_some(), refused);
+                        // The toast's Undo can be pressed from any view:
+                        // where Routing is not drawn, it is said there.
+                        if !this.routes_walked() {
+                            let said = format!("{}: {words}", fault.heading());
+                            this.notice_in(session, said, cx);
+                        }
+                        this.agents_group_scroll_to = Some(band.clone());
+                        this.agents_route_failed = Some((band, fault, words));
                     }
                 }
                 cx.notify();
@@ -879,14 +1084,20 @@ impl Footplate {
             .is_some_and(|routes| undo_stands(*op, change, routes));
         if !stands {
             self.agents_route_saved = None;
+            // The toast that offered it says only what was done.
+            if let Some(model) = self.model.as_mut()
+                && model.notice.act == Some(NoticeAct::Undo(Undo::Route))
+            {
+                model.notice.act = None;
+            }
         }
     }
 
     /// Enter on Routing: the panel's Save where one stands, the popover's
-    /// Delete where it stands, else Edit links… on the route walked to (or
+    /// Delete where it stands, else Edit Links… on the route walked to (or
     /// whose menu stands open).
     pub(crate) fn route_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.agents_route_editing.is_some() {
+        if self.route_panel_shown() {
             return self.save_route_edit(cx);
         }
         if let Some(id) = self.agents_route_confirm.clone() {
@@ -897,50 +1108,59 @@ impl Footplate {
         }
     }
 
-    /// ⌘⌫ (Ctrl+Backspace) on Routing: Delete route… on the route walked to.
+    /// ⌘⌫ (Ctrl+Backspace) on Routing: Delete Route… on the route walked to.
     pub(crate) fn walked_delete_route(&mut self, cx: &mut Context<Self>) {
         if let Some((route, _)) = self.acted_route() {
             self.confirm_delete_route(&route.id, cx);
         }
     }
 
+    /// What Routing's foot keeps of its key hint bar where the window draws
+    /// none (`agents.rs`'s `undo_promise`): that the last change can be
+    /// taken back, and by which key, exactly while the bar would name that
+    /// undo, with neither the panel nor the popover standing.
+    pub(crate) fn route_undo_promise(&self) -> Option<String> {
+        if self.route_panel_shown() || self.agents_route_confirm.is_some() {
+            return None;
+        }
+        (self.agents_route_saved.as_ref())
+            .map(|(op, _)| route_undo_line(*op, &spell(UNDO_KEY, MAC)))
+    }
+
     /// Routing's key hint bar, each key with its word: while the panel
     /// stands its keys alone (esc cancels, and Enter saves once it can), and
     /// while the popover does esc and Enter's Delete; else the walk, the
-    /// menu, the group, the Edit and New route…, with the undo of the last
+    /// menu, the group, the Edit and New Route…, with the undo of the last
     /// change while it can be taken back.
-    pub(crate) fn route_bar_keys(&self, cx: &App) -> Vec<(&'static str, String)> {
-        if self.agents_route_editing.is_some() {
-            let mut keys = vec![("esc", "cancel".to_string())];
+    pub(crate) fn route_bar_keys(&self, cx: &App) -> Vec<Row> {
+        if self.route_panel_shown() {
+            let mut keys = vec![row("escape", "cancel", MAC)];
             if self.route_save_call(cx).is_some() {
-                keys.push((EDIT_KEY, "save".to_string()));
+                keys.push(row(EDIT_KEY, "save", MAC));
             }
             return keys;
         }
         if self.agents_route_confirm.is_some() {
-            return vec![
-                ("esc", "cancel".to_string()),
-                (EDIT_KEY, "delete".to_string()),
-            ];
+            return vec![row("escape", "cancel", MAC), row(EDIT_KEY, "delete", MAC)];
         }
         let mut keys = if self.route_ids().is_empty() {
             Vec::new()
         } else {
             vec![
-                ("\u{2191}\u{2193}", "route".to_string()),
-                (".", "menu".to_string()),
-                ("G", "its group".to_string()),
-                (EDIT_KEY, "edit links".to_string()),
-                (NEW_KEY, "new route".to_string()),
+                row("\u{2191}\u{2193}", "route", MAC),
+                row(".", "menu", MAC),
+                row("g", "its group", MAC),
+                row(EDIT_KEY, "edit links", MAC),
+                row(NEW_KEY, "new route", MAC),
             ]
         };
         if self.agents_route_saved.is_some() {
-            keys.push((undo_key(), "undo".to_string()));
+            keys.push(row(UNDO_KEY, "undo", MAC));
         }
         keys
     }
 
-    /// The Edit links… panel the band of the route `id` floats from its ⋯
+    /// The Edit Links… panel the band of the route `id` floats from its ⋯
     /// while it stands, by the kit's anchored layer (`agents::kit_hang`).
     pub(crate) fn route_band_panel(
         &self,
@@ -962,27 +1182,34 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let spot = format!("agents route {id} edit");
         if self.agents_route_confirm.as_deref() == Some(id) {
+            let (route, _) = self.shown_route(id)?;
             let deleted = id.to_string();
             return Some(confirm_popover(
-                format!("agents route {id} confirm"),
+                Question::new(
+                    format!("agents route {id} confirm"),
+                    delete_question(&route),
+                    self.panel_spots.hang(&spot, CONFIRM_TALL),
+                ),
                 "delete",
-                DELETE_QUESTION.to_string(),
                 "Delete",
+                true,
                 palette,
                 cx,
                 Footplate::cancel_delete_route,
                 move |this, cx| this.delete_route(&deleted, cx),
             ));
         }
-        if let Some((_, heading, words)) =
+        if let Some((_, fault, words)) =
             (self.agents_route_failed.as_ref()).filter(|(band, _, _)| band == id)
         {
             return Some(super::agents::why_panel(
                 format!("agents route {id}"),
-                heading.clone(),
+                fault.heading().to_string(),
                 words,
                 None,
+                self.panel_spots.hang(&spot, WHY_TALL),
                 palette,
                 cx,
             ));
@@ -990,34 +1217,53 @@ impl Footplate {
         None
     }
 
+    /// What the row of the route `id` says of its last act that did not go.
+    pub(crate) fn route_fault(&self, id: &str) -> Option<&'static str> {
+        let (_, fault, _) =
+            (self.agents_route_failed.as_ref()).filter(|(band, _, _)| band == id)?;
+        Some(fault.short())
+    }
+
     /// The words of a delete or an undo that did not go whose route has no
-    /// band to say them at (an undo of a delete, whose route is gone): a
-    /// line over the page, in red, until the next act.
+    /// row to say them at (an undo of a delete, whose route is gone): what
+    /// happened with a fault's mark, then the yard's words, over the page
+    /// until the next act.
     pub(crate) fn route_failed_line(&self, ids: &[String], palette: Palette) -> Option<Div> {
-        let (_, heading, words) =
+        let (_, fault, words) =
             (self.agents_route_failed.as_ref()).filter(|(band, _, _)| !ids.contains(band))?;
         Some(
             div()
                 .debug_selector(|| "agents route failed".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.warn)
-                .child(format!("{heading}: {words}")),
+                .flex_none()
+                .pb_3()
+                .flex()
+                .flex_col()
+                .text_size(rems(TYPE_BODY))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_color(palette.warn)
+                        .child(lamp(Lamp::Failed, palette))
+                        .child(fault.heading()),
+                )
+                .child(div().pl_4().text_color(palette.faint).child(words.clone())),
         )
     }
 
-    /// The head's New route… button on Routing, with the panel floating
-    /// under it while New route… stands open.
+    /// The head's New Route… button on Routing, with the panel floating
+    /// under it while New Route… stands open.
     pub(crate) fn new_route_button(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
-        let button = Button::new("agents new route")
-            .outline()
-            .label("New route\u{2026}")
-            .debug_selector(|| "agents new route".to_string())
-            .min_h(px(28.))
-            .py_0()
-            .text_size(rems(TYPE_META))
-            .on_click(cx.listener(|this, _, window, cx| this.new_route(window, cx)));
+        let selector = "agents new route";
+        let button = tipped(
+            ui::button_bezel(selector, "New Route\u{2026}"),
+            selector,
+            commands::tip(Id::YardNewRoute),
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.new_route(window, cx)));
         let panel = (self.agents_route_editing.as_ref())
-            .filter(|draft| draft.read.is_none())
+            .filter(|draft| draft.read.is_none() && self.route_panel_shown())
             .cloned()
             .and_then(|draft| self.route_panel(&draft, palette, cx));
         super::agents::kit_hang(
@@ -1028,11 +1274,12 @@ impl Footplate {
         )
     }
 
-    /// The `agents-routing-edit`, `agents-routing-edit-pick` and
-    /// `agents-routing-delete` shots: the seventh band's Edit links… panel
-    /// open as read (with its first group picker open in `-pick`), or its
-    /// Delete route… popover, as a press would leave either (a shot has no
-    /// pointer). Posed once, when the routes are first read.
+    /// The `agents-routing-edit`, `agents-routing-edit-pick`,
+    /// `agents-routing-add` and `agents-routing-delete` shots: the seventh
+    /// row's Edit Links… panel open as read (with its first group picker open
+    /// in `-pick`), New Route…'s, or the row's Delete Route… popover, as a
+    /// press would leave each (a shot has no pointer). Posed once, when the
+    /// routes are first read.
     #[cfg(debug_assertions)]
     pub(crate) fn shot_route_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The shot's yard is a unix one's alone.
@@ -1049,6 +1296,9 @@ impl Footplate {
                         draft.open_asked = Some(0);
                     }
                 }
+                Ok("agents-routing-add") if self.agents_route_editing.is_none() => {
+                    self.new_route(window, cx);
+                }
                 Ok("agents-routing-delete") if self.agents_route_confirm.is_none() => {
                     self.confirm_delete_route(id, cx)
                 }
@@ -1060,11 +1310,12 @@ impl Footplate {
     }
 
     /// The route's panel (the Edit panel a group's Edit… floats): for New
-    /// route… the filters first, then each link a line of its own (its
-    /// group the kit's Select, its condition a field, its remove mark), and
-    /// the chain's end, `wait` or nothing, with `+ else` beside it; at its
-    /// foot the chain as it was → as it is, the weight line, what the last
-    /// save that did not go says, and Cancel and Save. None until its kit
+    /// Route… the filters first, then each link a line of its own under the
+    /// heads of its two fields (its group the kit's Select, its condition a
+    /// field, its remove mark), and what a bead no link takes does, with Add
+    /// Link beside it; at its foot the chain as it was → as it is, the
+    /// weight line, what the last save that did not go says, and Cancel and
+    /// Save. The keys go round its controls (`agents::form`). None until its kit
     /// Selects are made, at the start of the frame (`sync_route_fields`).
     fn route_panel(
         &self,
@@ -1093,6 +1344,22 @@ impl Footplate {
             }
         }
         let only = draft.links.len() == 1;
+        // What the two fields of a link are, said once over the first.
+        let head = |words: &'static str| div().text_size(rems(TYPE_META)).child(words);
+        lines = lines.child(
+            edit_line(
+                "",
+                div()
+                    .flex()
+                    .gap_1p5()
+                    .text_color(palette.faint)
+                    .child(head("Group").flex_none().w(px(PICKER_WIDE)))
+                    .child(head("Condition")),
+                palette,
+            )
+            // Nearer to the fields it names than those are to each other.
+            .mb(px(-6.)),
+        );
         for (at, link) in draft.links.iter().enumerate() {
             let picker = format!("agents edit link {at}");
             let column = div()
@@ -1107,28 +1374,26 @@ impl Footplate {
                 .min_w_0()
                 .text_size(rems(TYPE_CODE))
                 .when_some(mono.clone(), |el, mono| el.font_family(mono))
-                .child(kit_textarea(&link.when));
-            let remove_selector = format!("agents edit link {at} remove");
-            let removable = !only;
+                // As high as the picker beside it at one line.
+                .child(kit_textarea(&link.when).small().py(px(3.)));
+            // A chain of one has none to remove.
             let remove = div()
-                .id(SharedString::from(remove_selector.clone()))
-                .debug_selector(move || remove_selector.clone())
                 .flex_none()
-                .size(px(MARK))
-                .rounded(px(4.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(rems(TYPE_LABEL))
-                .map(|el| match removable {
-                    true => el
-                        .text_color(palette.faint)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(palette.hover).text_color(palette.text))
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_link(at, cx))),
-                    false => el.text_color(palette.disabled),
-                })
-                .child("\u{00d7}");
+                .w(rems(MARK))
+                .pt_1()
+                .children((!only).then(|| {
+                    ui::focus_ring(
+                        ui::in_row(ui::button_symbol(
+                            format!("agents edit link {at} remove"),
+                            IconName::Close,
+                            tip_words("Remove Link"),
+                        )),
+                        palette,
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.remove_link(at, window, cx)),
+                    )
+                }));
             let control = div()
                 .flex()
                 .items_start()
@@ -1136,40 +1401,29 @@ impl Footplate {
                 .child(column)
                 .child(condition)
                 .child(remove);
-            lines = lines.child(edit_line(
-                if at == 0 { "Group" } else { "Else" },
+            lines = lines.child(edit_lines(
+                if at == 0 { "First" } else { "Then" },
                 control,
                 palette,
             ));
         }
-        let more = Button::new("agents edit else")
-            .outline()
-            .label("+ else")
-            .debug_selector(|| "agents edit else".to_string())
-            .min_h(px(26.))
-            .py_0()
-            .text_size(rems(TYPE_META))
+        let more = ui::focus_ring(ui::button_bezel("agents edit else", "Add Link"), palette)
             .on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx)));
-        let end = ButtonGroup::new("agents edit end")
-            .outline()
-            .small()
-            .children(
-                [(WAIT, true), (END_NONE, false)]
-                    .into_iter()
-                    .map(|(word, wait)| {
-                        let selector = format!("agents edit end {word}");
-                        Button::new(SharedString::from(selector.clone()))
-                            .label(word)
-                            .selected(draft.wait == wait)
-                            .tab_stop(false)
-                            .debug_selector(move || selector.clone())
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.set_route_end(wait, cx)),
-                            )
-                    }),
-            );
+        let ends = ENDS.map(|(word, label, says)| {
+            let selector = format!("agents edit end {word}");
+            (selector, label, tip_words(says))
+        });
+        let ends: Vec<(&str, &str, Option<Tip>)> = (ends.iter())
+            .map(|(selector, label, tip)| (selector.as_str(), *label, Some(tip.clone())))
+            .collect();
+        let end = ui::segmented(
+            "agents edit end",
+            &ends,
+            usize::from(!draft.wait),
+            cx.listener(|this, at: &usize, _, cx| this.set_route_end(*at == 0, cx)),
+        );
         lines = lines.child(edit_line(
-            "End",
+            "If none",
             div()
                 .flex()
                 .items_center()
@@ -1192,9 +1446,14 @@ impl Footplate {
             Some(id) => format!("agents route {id} edit"),
             None => "agents route new edit".to_string(),
         };
-        Some(
+        Some(form(
             edit_shell(
                 EditShell {
+                    title: match draft.read {
+                        Some(_) => "Edit Links".to_string(),
+                        None => "New Route".to_string(),
+                    },
+                    hang: self.panel_spots.hang(&selector, EDIT_TALL),
                     selector,
                     wide: ROUTE_WIDE,
                     changes,
@@ -1209,9 +1468,8 @@ impl Footplate {
                 palette,
                 cx,
             )
-            .text_size(rems(TYPE_CODE))
             .font_weight(FontWeight::NORMAL),
-        )
+        ))
     }
 }
 
@@ -1268,6 +1526,19 @@ mod tests {
         assert!(words.contains("the routes are read again"));
     }
 
+    /// The question before a route goes names the route by what it takes.
+    #[test]
+    fn a_delete_names_the_route_it_deletes() {
+        assert_eq!(
+            delete_question(&route("r7", "builders", "", &[])),
+            "Delete the route that takes label difficulty:3? Beads it takes go to the next \
+             route that matches."
+        );
+        let mut plain = route("r9", "builders", "", &[]);
+        plain.label = None;
+        assert!(delete_question(&plain).starts_with("Delete the route that takes a plain task?"));
+    }
+
     /// The panel reads a chain up to its `wait`, and writes it back with the
     /// conditions trimmed and the `wait` last; a link with no group, or a
     /// priority that is no number, cannot be saved.
@@ -1308,8 +1579,33 @@ mod tests {
         );
     }
 
-    /// Edit links… sends a `set` of the new chain held to the one read, and
-    /// nothing where the chain is the same; New route… an `add`; Delete an
+    /// With no key hint bar the foot still says that Routing's last change
+    /// can be taken back: what the undo puts back, by the change it was,
+    /// and the key after it, on a Mac and elsewhere.
+    #[test]
+    fn the_foot_says_what_the_undo_puts_back_and_its_key_for_each_change() {
+        assert_eq!(
+            route_undo_line(RouteOp::Set, "\u{2318}Z"),
+            "The route's change can be taken back with \u{2318}Z"
+        );
+        assert_eq!(
+            route_undo_line(RouteOp::Add, "Ctrl+Z"),
+            "The new route can be taken out again with Ctrl+Z"
+        );
+        assert_eq!(
+            route_undo_line(RouteOp::Rm, "Ctrl+Z"),
+            "The deleted route can be put back with Ctrl+Z"
+        );
+        // Each names the key the bar named, whatever the change.
+        for op in [RouteOp::Set, RouteOp::Add, RouteOp::Rm] {
+            for (mac, key) in [(true, "\u{2318}Z"), (false, "Ctrl+Z")] {
+                assert!(route_undo_line(op, &spell(UNDO_KEY, mac)).ends_with(key));
+            }
+        }
+    }
+
+    /// Edit Links… sends a `set` of the new chain held to the one read, and
+    /// nothing where the chain is the same; New Route… an `add`; Delete an
     /// `rm` held to the chain read. Each undo is the one call the answer
     /// names, and a `set` that changed nothing has none.
     #[test]

@@ -2951,7 +2951,7 @@ fn run(
     }
     let _ = conn.set_poll(POLL);
     if conn.send_text(&hello).is_err() {
-        let _ = tell.send(Update::Refused("the session could not be started".into()));
+        let _ = tell.send(Update::Refused("The session could not be started".into()));
         return;
     }
     say("voice session started");

@@ -1,46 +1,46 @@
 //! The Yard view's own: the entries its list column holds and which of
 //! them a window lists, the head of the open yard over them, and the pages
 //! that came from the settings, where a row changes with the open yard.
-//! The view itself, its tile and the operator's three pages (Providers,
-//! Agent groups and Routing) are [`super::agents`]'s.
+//! The view itself, its tile and two of the operator's pages (Agent Groups
+//! and Routing) are [`super::agents`]'s, Providers is
+//! [`super::providers`]'s, and Teammates, Grants and Pair a Phone are
+//! [`super::access`]'s.
 //!
 //! An entry is listed where at least one of its rows is drawn for the
-//! window, by each row's own condition ([`listed`]): Connection for every
-//! window, the yard away or not, the operator's three where the yard
-//! answers and serves Providers to the window, Telemetry where it answers
-//! and serves the telemetry calls to it, and Start at login for a yard of
-//! this machine whose system has a service manager, the yard away or not.
+//! window, by each row's own condition ([`listed`]): Agents & You and
+//! Connection for every window, the yard away or not; what is drawn from the
+//! yard's answers where it answers, or did in this run and is asked again;
+//! and Start at Login for a yard of this machine whose system has a service
+//! manager, the yard away or not.
 //! The entry shown is the one picked while it is listed, else the first
 //! listed ([`shown`]).
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div,
-    prelude::*, px, rems,
+    AnyElement, App, ClipboardItem, Context, Div, Focusable as _, FontWeight, SharedString,
+    Stateful, Window, div, prelude::*, px, rems,
 };
-use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
-    input::InputState,
-    tooltip::Tooltip,
-};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, input::InputState};
 
 use super::Footplate;
-use super::agents::{
-    BAND_GAP, CAPTION, CAPTION_LINE, GROUP_FACE, NAME_LINE, Tone, VALUE_LINE, band_shell,
-    failed_edge, name_column,
+use super::chrome::{fault_line, field_row, noted, setting_help, under_row};
+use super::keys::{MAC, spell};
+use super::metrics::{
+    AGENTS_LIST, BUILD_COLUMN, FORM_WIDTH, HEAD_INSET, HEAD_TRAIL, RADIUS_CONTROL, build_column,
+    pane_width_at,
 };
-use super::metrics::{AGENTS_LIST, BUILD_COLUMN, ROW_LAMP, ROW_LAMP_GAP, pane_width_at};
-use super::providers::{LAMP_GAP, Lamp, lamp, meta_line, quiet};
+use super::providers::meta_line;
 use super::state::SwitchFor;
-use super::ui::{input as kit_input, kit_link};
-use crate::api::{Address, Reach};
-use crate::model::{self, Effect, Model};
+use super::ui::{
+    band, button_bezel, button_plain, group, group_row, input as kit_input, measure, segmented,
+    setting_note, switch, text_measured, tip_of, tip_words, tipped, tipped_row, yard_mark,
+};
+use super::words::{begun, capital};
+use super::yards::status_line;
+use crate::api::{Address, Reach, TelemetryPreview};
+use crate::model::{self, Effect, Model, Selected};
 use crate::select;
 use crate::setup;
-use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, yard_color};
-
-/// The open yard's dot in the view's head: the switcher's rows' size.
-const YARD_DOT: f32 = 8.;
+use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
 
 /// The view's entries: the operator's providers, groups and routes, then
 /// what a yard's settings were on this machine. Which one shows is the
@@ -61,6 +61,15 @@ pub(crate) enum YardEntry {
     /// about them, read and set through the yardr of the yard's home, with
     /// the Shell cards switch under them.
     AgentsYou,
+    /// The people of the yard, with who stands where and their Invite.
+    Teammates,
+    /// What the yard's agents may call outside it, and who holds each.
+    Grants,
+    /// A pairing of one more device of the operator's.
+    PairPhone,
+    /// The yard's depots: the folders and repositories its work is done in,
+    /// added, changed and removed through the yardr of the yard's home.
+    Depots,
     /// Where the yard's web view and its live pages are reached from this
     /// machine: kept in footplate's own file, but each the open yard's.
     Connection,
@@ -75,26 +84,34 @@ pub(crate) enum YardEntry {
 
 impl YardEntry {
     /// The entries in the order the list has them.
-    pub const ALL: [YardEntry; 7] = [
+    pub const ALL: [YardEntry; 11] = [
         YardEntry::Providers,
         YardEntry::Groups,
         YardEntry::Routing,
         YardEntry::AgentsYou,
+        YardEntry::Teammates,
+        YardEntry::Grants,
+        YardEntry::PairPhone,
+        YardEntry::Depots,
         YardEntry::Connection,
         YardEntry::Telemetry,
         YardEntry::StartAtLogin,
     ];
 
-    /// The entry's name, as its row and its pane's head say it.
-    pub fn name(self) -> &'static str {
+    /// The entry's title, as its row and its pane's head say it.
+    pub fn title(self) -> &'static str {
         match self {
             YardEntry::Providers => "Providers",
-            YardEntry::Groups => "Agent groups",
+            YardEntry::Groups => "Agent Groups",
             YardEntry::Routing => "Routing",
-            YardEntry::AgentsYou => "Agents & you",
+            YardEntry::AgentsYou => "Agents & You",
+            YardEntry::Teammates => "Teammates",
+            YardEntry::Grants => "Grants",
+            YardEntry::PairPhone => "Pair a Phone",
+            YardEntry::Depots => "Depots",
             YardEntry::Connection => "Connection",
             YardEntry::Telemetry => "Telemetry",
-            YardEntry::StartAtLogin => "Start at login",
+            YardEntry::StartAtLogin => "Start at Login",
         }
     }
 
@@ -105,11 +122,116 @@ impl YardEntry {
             YardEntry::Groups => "groups",
             YardEntry::Routing => "routing",
             YardEntry::AgentsYou => "agents-you",
+            YardEntry::Teammates => "teammates",
+            YardEntry::Grants => "grants",
+            YardEntry::PairPhone => "pairing",
+            YardEntry::Depots => "depots",
             YardEntry::Connection => "connection",
             YardEntry::Telemetry => "telemetry",
             YardEntry::StartAtLogin => "start-at-login",
         }
     }
+
+    /// The pane of People & Access the entry shows, none for another's.
+    pub(crate) fn people(self) -> Option<Selected> {
+        match self {
+            YardEntry::Teammates => Some(Selected::Teammates),
+            YardEntry::Grants => Some(Selected::Grants),
+            YardEntry::PairPhone => Some(Selected::Pairing),
+            _ => None,
+        }
+    }
+
+    /// The entry of a pane of People & Access.
+    pub(crate) fn of_people(pane: &Selected) -> Option<YardEntry> {
+        Self::ALL
+            .into_iter()
+            .find(|entry| entry.people().as_ref() == Some(pane))
+    }
+
+    /// Whether the entry's row keeps the room of a line under its name while
+    /// it says none: the line comes with an answer, and the rows under it
+    /// must not move from the pointer then. The others have none to come and
+    /// stand at one line's height, and so does Agents & You for who is not
+    /// the yard's `operator`: its line is the operator's own settings.
+    pub(crate) fn keeps_line(self, operator: bool) -> bool {
+        match self {
+            YardEntry::Grants | YardEntry::PairPhone | YardEntry::Connection => false,
+            YardEntry::AgentsYou => operator,
+            _ => true,
+        }
+    }
+
+    /// The selector of the entry's row.
+    pub(crate) fn row(self) -> String {
+        match self.people() {
+            Some(_) => format!("row {}", self.key()),
+            None => format!("agents entry {}", self.key()),
+        }
+    }
+}
+
+/// The groups the list's entries stand in, by what they are about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Group {
+    /// What runs the work, and how it works with the person.
+    Agents,
+    /// Who and what has a way into the yard.
+    People,
+    /// The yard itself, and how this machine reaches it.
+    ThisYard,
+}
+
+impl Group {
+    pub(crate) const ALL: [Group; 3] = [Group::Agents, Group::People, Group::ThisYard];
+
+    /// The group's head in the list.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Group::Agents => "Agents",
+            Group::People => "People & Access",
+            Group::ThisYard => "This Yard",
+        }
+    }
+
+    /// The word the head's debug selector stands under.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Group::Agents => "yard-agents",
+            Group::People => "yard-people",
+            Group::ThisYard => "yard-this",
+        }
+    }
+
+    fn of(entry: YardEntry) -> Group {
+        match entry {
+            YardEntry::Providers
+            | YardEntry::Groups
+            | YardEntry::Routing
+            | YardEntry::AgentsYou => Group::Agents,
+            YardEntry::Teammates | YardEntry::Grants | YardEntry::PairPhone => Group::People,
+            YardEntry::Depots
+            | YardEntry::Connection
+            | YardEntry::Telemetry
+            | YardEntry::StartAtLogin => Group::ThisYard,
+        }
+    }
+}
+
+/// The entries of `listed` by their groups, each in the order it was in. A
+/// group with none of them is left out.
+pub(crate) fn grouped(listed: &[YardEntry]) -> Vec<(Group, Vec<YardEntry>)> {
+    let of = |group| {
+        let entries = listed.iter().copied();
+        entries
+            .filter(|entry| Group::of(*entry) == group)
+            .collect::<Vec<_>>()
+    };
+    Group::ALL
+        .into_iter()
+        .map(|group| (group, of(group)))
+        .filter(|(_, entries)| !entries.is_empty())
+        .collect()
 }
 
 /// What the entries' rows are drawn by: whether the yard answers now,
@@ -118,13 +240,19 @@ impl YardEntry {
 /// serves the telemetry calls to it (`Model::telemetry_offered`, which a
 /// hosted yard does to no request down the link), and whether the yard is
 /// one of this machine whose system the yardr of its home has not said
-/// has no service manager (`Footplate::login_offered`).
+/// has no service manager (`Footplate::login_offered`), whether the window
+/// is the operator's, and whether it is offered the pairing
+/// (`Model::pair_offered`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Facts {
-    pub live: bool,
+    /// The yard answers, or it did in this run and is asked again: what was
+    /// last seen of it still stands.
+    pub held: bool,
     pub providers: bool,
     pub telemetry: bool,
     pub login: bool,
+    pub operator: bool,
+    pub pairing: bool,
 }
 
 /// The entries the window lists, in the list's order: each where at least
@@ -133,9 +261,11 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
     YardEntry::ALL
         .into_iter()
         .filter(|entry| match entry {
-            // Each page is drawn from the yard's answers to the operator.
+            // Each page is drawn from the yard's answers to the operator,
+            // and stands as last seen while the yard reconnects, so that a
+            // moment's loss takes no form away.
             YardEntry::Providers | YardEntry::Groups | YardEntry::Routing => {
-                facts.live && facts.providers
+                facts.held && facts.providers
             }
             // Agents & you is read through the yardr of the yard's home,
             // which needs no answer from the yard, or says in a sentence
@@ -143,8 +273,15 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
             // for every window (of the one yard the environment names, each
             // as the line that says none is kept), and neither asks the yard.
             YardEntry::AgentsYou | YardEntry::Connection => true,
+            // Read by the yard's operator alone; a yard too old for one
+            // says so in its page.
+            YardEntry::Teammates | YardEntry::Grants => facts.held && facts.operator,
+            // So are the depots; those of a yard at an address are listed as
+            // the yard tells of them, and changed where it runs.
+            YardEntry::Depots => facts.held && facts.operator,
+            YardEntry::PairPhone => facts.held && facts.pairing,
             // The switch is drawn from the yard's answer to the operator.
-            YardEntry::Telemetry => facts.live && facts.telemetry,
+            YardEntry::Telemetry => facts.held && facts.telemetry,
             // The switch is drawn from the yardr of the yard's home, which
             // needs no answer from the yard: a stopped yard is started at
             // login as well as a running one.
@@ -183,7 +320,7 @@ pub(crate) fn agents_you_count(style: Option<usize>, shell_cards: Option<bool>) 
             false => "shell cards off".to_string(),
         }))
         .collect();
-    (!words.is_empty()).then(|| words.join(" \u{b7} "))
+    (!words.is_empty()).then(|| words.join(", "))
 }
 
 /// Telemetry's count line: where the switch stands, once the yard has said.
@@ -203,329 +340,171 @@ pub(crate) fn start_at_login_count(on: Option<bool>) -> Option<String> {
     })
 }
 
-/// The words of the head the view's list column starts with: the open
-/// yard's name as the switcher lists it, how it is reached where the
+/// What the yard's head says under the pointer after its act: the yard's
+/// name whole, since the head can cut it, how it is reached where the
 /// settings know (a yard the environment names is told whole in its name),
-/// and, for a window that is not the operator's, that it is not. The
-/// settings are across yards and have no such head, so it is what tells the
-/// two sheets apart.
-pub(crate) fn yard_head(name: String, reach: Option<String>, operator: bool) -> Vec<String> {
-    std::iter::once(name)
-        .chain(reach)
-        .chain((!operator).then(|| "you are not its operator".to_string()))
-        .collect()
+/// and how it stands.
+pub(crate) fn yard_head(name: String, reach: Option<String>, state: Option<String>) -> String {
+    let words: Vec<String> = std::iter::once(name).chain(reach).chain(state).collect();
+    words.join(" \u{b7} ")
 }
 
-/// A setting's name over the words that say what it does and its keys, as
-/// the settings and the Yard view's moved pages draw it.
-pub(crate) fn setting_head(name: String, keys: String, palette: Palette) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-        .child(div().text_sm().text_color(palette.faint).child(keys))
-}
+/// The labels a page has that another says too, or that stands in two rows.
+const WORKING_STYLE: &str = "Working style";
+const TELEMETRY: &str = "Telemetry";
+pub(crate) const LOGIN: &str = "Start at login";
+pub(crate) const WEB_VIEW: &str = "Web view";
 
-/// The names of the moved pages' bands that are no setting's own words.
-const STYLE: &str = "style";
-const ABOUT: &str = "about you";
-const INSTALL_ID: &str = "install id";
-const NEXT_REQUEST: &str = "next request";
-pub(crate) const LOGIN: &str = "start at login";
+/// What Connection says of the one yard the environment names.
+const UNKEPT: &str = "FOOTPLATE_YARD is set, and this window is of the one yard it names: its web view and its run base are not kept.";
 
-/// The most a moved page's name column takes, in rems: what is left goes to
-/// its fields and its controls, and a longer name ends in an ellipsis with
-/// its whole under the pointer.
-const NAMES_MOST: f32 = 16.;
-
-/// The least a band's value takes, in rems: a band with less room after its
-/// name takes its value to a line of its own, where a field stays a field.
-const VALUE_LEAST: f32 = 12.;
-
-/// One thing of a moved page as a band, as look.md's "Bands as rows" has
-/// it and the Agent groups page draws its own (`agents::piece_band`): its
-/// lamp, where it runs or not, its name in the code face with its state
-/// under it, then its value (a field, a control, a line), and at its right
-/// end what acts on it. What it says of an act stands under the face, in
-/// the band. Its help line is under the pointer on its name.
-pub(crate) struct Thing {
-    /// What the band's debug selector is.
-    pub selector: String,
-    pub name: String,
-    /// The name is a sentence, not a setting's: it is in the body's face
-    /// and takes the band's width, past the page's names' column.
-    pub sentence: bool,
-    /// The help line, under the pointer on the name.
-    pub tip: Option<String>,
-    pub lamp: Option<Lamp>,
-    /// The state under the name, in the meta role.
-    pub under: Option<AnyElement>,
-    pub tone: Tone,
-    /// What stands after the name: it takes the room the right end leaves.
-    pub value: Option<AnyElement>,
-    pub right: Vec<AnyElement>,
-    /// Lines under the face: what an act came to, a consent sentence.
-    pub below: Vec<AnyElement>,
-    /// The edge where it is not the tone's: red at half strength where the
-    /// band's last act failed.
-    pub edge: Option<gpui::Rgba>,
-}
-
-impl Thing {
-    pub(crate) fn new(selector: &str, name: &str, _palette: Palette) -> Thing {
-        Thing {
-            selector: selector.to_string(),
-            name: name.to_string(),
-            sentence: false,
-            tip: None,
-            lamp: None,
-            under: None,
-            tone: Tone::Plain,
-            value: None,
-            right: Vec::new(),
-            below: Vec::new(),
-            edge: None,
-        }
-    }
-
-    /// The thing with its help line under the pointer on its name.
-    pub(crate) fn tip(mut self, help: &str) -> Thing {
-        self.tip = Some(help.to_string());
-        self
-    }
-
-    /// The thing with only a quiet line in its value's place: what it is
-    /// not, or not yet.
-    pub(crate) fn quiet_value(mut self, words: &str, palette: Palette) -> Thing {
-        self.tone = Tone::Quiet;
-        self.value = Some(meta_line(words.to_string(), palette).into_any_element());
-        self
-    }
-}
-
-/// A moved page's name column, in rems: its longest name whole, up to
-/// [`NAMES_MOST`].
-pub(crate) fn page_names<'a>(
-    names: impl IntoIterator<Item = &'a str>,
-    mono: Option<&SharedString>,
-    cx: &App,
-) -> f32 {
-    name_column(names, NAMES_MOST, mono, cx).width
-}
-
-/// A value in the code face at the bands' one size, ending in an ellipsis
-/// where the band has no room for it, with its whole under the pointer.
-pub(crate) fn code_value(value: String, cx: &App) -> Div {
+/// A value in the code face, whole on as many lines as it takes.
+fn code_value(value: String, palette: Palette, cx: &App) -> Div {
     div()
         .min_w_0()
-        .truncate()
-        .overflow_hidden()
         .text_size(rems(TYPE_CODE))
-        .line_height(rems(VALUE_LINE))
+        .text_color(palette.faint)
         .when_some(select::mono(cx), |el, mono| el.font_family(mono))
         .child(value)
 }
 
-/// Draws a thing as its band, its name in a column `names` rems wide that
-/// every band of the page shares, so that what follows stands at one place.
-pub(crate) fn thing_band(
-    thing: Thing,
-    names: f32,
-    mono: Option<&SharedString>,
+/// The view's own pages, one column of `groups` as wide as a form.
+fn page_of(groups: impl IntoIterator<Item = Div>) -> Vec<Div> {
+    let groups = div().w_full().flex().flex_col().gap_5().children(groups);
+    vec![measure(FORM_WIDTH, false, groups).flex_none()]
+}
+
+/// The least width a typed field keeps beside what stands at its end, in
+/// rems: past that the buttons stand under it.
+const FIELD_LEAST: f32 = 15.;
+
+/// A setting that is typed: its label and what it is for, the field under
+/// them as wide as the row, and `acts` at the field's end.
+fn typed_row(
+    id: &str,
+    label: &str,
+    help: &str,
+    field: Div,
+    acts: Vec<AnyElement>,
+    first: bool,
     palette: Palette,
 ) -> Div {
-    let ink = match thing.tone {
-        Tone::Quiet | Tone::Spare => palette.faint,
-        Tone::Plain => palette.text,
-    };
-    let selector = thing.selector.clone();
-    let whole = thing.tip.unwrap_or_else(|| thing.name.clone());
-    let name = div()
-        .debug_selector({
-            let selector = format!("{selector} name");
-            move || selector.clone()
-        })
-        .min_w_0()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(ink)
-        .text_size(rems(TYPE_LABEL))
-        .line_height(rems(NAME_LINE))
-        .when(!thing.sentence, |el| {
-            el.truncate()
-                .overflow_hidden()
-                .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-        })
-        .child(thing.name);
-    // The lamp's room stands where a band has none, so that every name of
-    // the page starts at one place.
-    let lamp_cell = match thing.lamp {
-        Some(state) => lamp(state, palette),
-        None => div().flex_none().size(px(ROW_LAMP)),
-    };
-    let name_cell = div()
-        .id(SharedString::from(format!("{selector} name cell")))
-        .map(|cell| match thing.sentence {
-            true => cell.flex_1().min_w_0(),
-            false => cell.flex_none().w(rems(names)).max_w_full(),
-        })
-        .mr(px(BAND_GAP))
-        .flex()
-        .items_center()
-        .gap(px(LAMP_GAP))
-        .child(lamp_cell)
+    let row = group_row(id.to_string(), first, palette)
+        .flex_col()
+        .items_start()
+        .gap_2()
+        .py_3()
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(name)
-                .children(thing.under.map(|under| {
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .overflow_hidden()
-                        .text_size(rems(CAPTION))
-                        .line_height(rems(CAPTION_LINE))
-                        .text_color(palette.faint)
-                        .child(under)
-                })),
+                .w_full()
+                .text_size(rems(TYPE_LABEL))
+                .child(label.to_string())
+                .child(meta_line(help.to_string(), palette)),
         )
-        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
-    // What is under the face starts where the name does, after the lamp.
-    let indent = ROW_LAMP + ROW_LAMP_GAP + ROW_LAMP + LAMP_GAP;
-    let below = (!thing.below.is_empty()).then(|| {
-        div()
-            .pl(px(indent))
-            .pr_3()
-            .pb_3()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .text_color(ink)
-            .children(thing.below)
-    });
-    band_shell(selector, thing.tone, palette)
-        .when_some(thing.edge, |shell, edge| shell.border_color(edge))
         .child(
             div()
                 .w_full()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_y_1()
-                .pl(px(ROW_LAMP + ROW_LAMP_GAP))
-                .pr_3()
-                .py_1()
-                .min_h(px(GROUP_FACE))
-                .child(name_cell)
-                .children(thing.value.map(|value| {
-                    div()
-                        .flex_1()
-                        .min_w(rems(VALUE_LEAST))
-                        .mr(px(BAND_GAP))
-                        .flex()
-                        .items_center()
-                        .text_color(ink)
-                        .child(value)
-                }))
-                .when(!thing.right.is_empty(), |face| {
-                    face.child(
-                        div()
-                            .flex_none()
-                            .ml_auto()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .children(thing.right),
-                    )
+                .gap_2()
+                .child(field.flex_1().min_w(rems(FIELD_LEAST)))
+                .when(!acts.is_empty(), |el| {
+                    el.child(div().flex_none().ml_auto().flex().gap_2().children(acts))
                 }),
-        )
-        .children(below)
+        );
+    div().w_full().child(row)
 }
 
-/// What a Connection band is drawn from: the setting's key (`view` or
-/// `run`, which its selectors stand under), its name and help, its field,
-/// the address in effect, whether one is typed over the usual, and what a
-/// save came to.
+/// The Save at the end of a field that differs from what is kept, whose
+/// key is Return in the field.
+fn save_button(
+    id: &str,
+    busy: bool,
+    save: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let tip = tip_of("Save", Some(spell("enter", MAC)));
+    tipped(button_bezel(id.to_string(), "Save"), id, tip)
+        .disabled(busy)
+        .on_click(save)
+        .into_any_element()
+}
+
+/// What a Connection row is drawn from: the setting's key (`view` or
+/// `run`, which its selectors stand under), its label and what it is for,
+/// its field, what is typed in it and what is kept, the address in effect
+/// where there is one, and what a save came to.
 pub(crate) struct AddressRow<'a> {
     pub key: &'static str,
-    pub name: &'a str,
+    pub label: &'a str,
     pub help: &'a str,
     pub field: &'a gpui::Entity<InputState>,
-    pub effect: String,
-    pub overridden: bool,
+    pub typed: String,
+    pub kept: &'a str,
+    pub effect: Option<String>,
+    /// What stands for an address where none is in effect.
+    pub none: &'a str,
     pub said: Option<&'a String>,
 }
 
-/// A Connection band: the field after the name, with the address in effect
-/// under the name as its state, Save and, where one is typed, reset at the
-/// right end, and what a save came to under the face.
-pub(crate) fn address_thing(
+/// The words of the address in effect, where the field does not say it
+/// already: none where what is kept stands in the field and nothing else is
+/// typed over it, or where it is empty and its hint is that address.
+fn effect_words(typed: &str, kept: &str, effect: Option<&str>, none: &str) -> Option<String> {
+    let (typed, kept) = (typed.trim(), kept.trim());
+    let says_none = typed.is_empty() && effect.is_none();
+    (typed != kept || says_none).then(|| format!("In effect: {}", effect.unwrap_or(none)))
+}
+
+/// A Connection row: the field, Save while what is typed is not what is
+/// kept, Use Default where an address is kept, the address in effect under
+/// them, and what a save came to.
+pub(crate) fn address_row(
     row: AddressRow<'_>,
+    first: bool,
     palette: Palette,
     save: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     reset: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> Thing {
+) -> Div {
     let key = row.key;
-    let mut thing = Thing::new(&format!("{key} band"), row.name, palette).tip(row.help);
-    // The address in effect stands under the field, where an address of
-    // any length has the field's room, and not under the name.
-    thing.value = Some(
-        div()
-            .flex_1()
-            .min_w_0()
-            .py_1p5()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(meta_line("address".to_string(), palette).flex_none())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .max_w(rems(28.))
-                            .debug_selector(move || format!("{key} address"))
-                            .child(kit_input(row.field)),
-                    ),
-            )
-            .child(
-                meta_line(row.effect, palette)
-                    .debug_selector(move || format!("{key} effect"))
-                    .min_w_0()
-                    .truncate(),
-            )
-            .into_any_element(),
-    );
-    if row.overridden {
-        thing.right.push(
-            kit_link(format!("{key} reset"), "reset")
+    let mut acts = Vec::new();
+    if row.typed.trim() != row.kept.trim() {
+        acts.push(save_button(&format!("{key} save"), false, save));
+    }
+    if !row.kept.trim().is_empty() {
+        acts.push(
+            button_plain(format!("{key} reset"), "Use Default")
                 .on_click(reset)
                 .into_any_element(),
         );
     }
-    thing.right.push(
-        Button::new(SharedString::from(format!("{key} save")))
-            .outline()
-            .small()
-            .label("save (enter)")
-            .debug_selector(move || format!("{key} save"))
-            .on_click(save)
-            .into_any_element(),
-    );
-    thing.below.extend(row.said.map(|said| {
-        div()
-            .debug_selector(move || format!("{key} said"))
-            .child(said.clone())
-            .into_any_element()
-    }));
-    thing
+    let effect = effect_words(&row.typed, row.kept, row.effect.as_deref(), row.none);
+    let field = div()
+        .debug_selector(move || format!("{key} address"))
+        .child(kit_input(row.field));
+    typed_row(
+        &format!("{key} band"),
+        row.label,
+        row.help,
+        field,
+        acts,
+        first,
+        palette,
+    )
+    .children(effect.map(|words| {
+        let words = text_measured(&format!("{key} effect"), words);
+        under_row(
+            div()
+                .debug_selector(move || format!("{key} effect"))
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(words),
+        )
+    }))
+    .children(
+        row.said
+            .map(|said| under_row(fault_line(&format!("{key} said"), said.clone(), palette))),
+    )
 }
 
 impl Footplate {
@@ -535,13 +514,21 @@ impl Footplate {
         self.first_run.is_none() && (self.model.is_some() || self.down.is_some())
     }
 
+    /// Whether the open yard answers, or is away for the moment and asked
+    /// again ([`Footplate::reconnecting`]).
+    pub(crate) fn answers_or_tries(&self) -> bool {
+        self.down.is_none() || self.reconnecting()
+    }
+
     /// The entries the window lists now ([`listed`]).
     pub(crate) fn yard_entries(&self) -> Vec<YardEntry> {
         listed(Facts {
-            live: self.down.is_none(),
+            held: self.answers_or_tries(),
             providers: self.model.as_ref().is_some_and(Model::providers_offered),
             telemetry: self.telemetry_offered(),
             login: self.login_offered(),
+            operator: self.model.as_ref().is_some_and(Model::is_operator),
+            pairing: self.model.as_ref().is_some_and(Model::pair_offered),
         })
     }
 
@@ -609,68 +596,86 @@ impl Footplate {
         }
     }
 
-    /// The head of the open yard, at the top of the view's list column: a
-    /// dot in the yard's colour, as the chip and the switcher's rows have
-    /// it, its name, then under it in quiet words how it is reached and
-    /// whether the window is not its operator ([`yard_head`]). It holds no
-    /// control: it says which yard the entries below are about.
-    pub(crate) fn yard_head(&self, model: Option<&Model>, palette: Palette) -> Div {
-        let reach = match self.env.yard {
-            Some(_) => None,
-            None => self.settings.yard(&self.yard).map(Footplate::yard_reach),
-        };
-        // Before the yard has said who its operator is (a yard away since the
-        // window opened), the head does not say the window is not it.
-        let operator = model.is_none_or(Model::is_operator);
-        let mut words = yard_head(self.which_yard_short(), reach, operator).into_iter();
-        let name = words.next().unwrap_or_default();
-        // Each line is a row behind a box of the dot's width, so that the
-        // dot is centred on the name's line and the lines under it start
-        // where the name does.
-        let row = |mark: Option<Div>| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_none().size(px(YARD_DOT)).children(mark))
-        };
-        let dot = div()
-            .debug_selector(|| "yard head dot".to_string())
-            .size(px(YARD_DOT))
-            .rounded_full()
-            .bg(yard_color(&self.yard, palette.dark));
-        div()
-            .debug_selector(|| "yard head".to_string())
-            .flex_none()
-            .px_3()
-            .py_2p5()
-            .border_b_1()
-            .border_color(palette.line)
+    /// The head every list column starts with, on the window's top line
+    /// (`top` pixels): the open yard's button ([`Footplate::yard_button`]),
+    /// as wide as the widest column, so that where the head runs across a
+    /// whole pane the rest of the line is no button.
+    pub(crate) fn yard_head(&self, top: f32, palette: Palette, cx: &mut Context<Self>) -> Div {
+        band(top, palette)
+            .debug_selector(|| "list band".to_string())
             .flex()
-            .flex_col()
             .child(
-                row(Some(dot)).child(
-                    div()
-                        .debug_selector(|| "yard head name".to_string())
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .truncate()
-                        .text_size(rems(TYPE_LABEL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(name),
-                ),
+                self.yard_button(palette, cx)
+                    .flex_1()
+                    .max_w(px(build_column(self.settings.rem().into()))),
             )
-            .children(words.enumerate().map(|(n, line)| {
-                row(None).child(
-                    meta_line(line, palette)
-                        .debug_selector(move || format!("yard head line {n}"))
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .truncate(),
-                )
-            }))
+    }
+
+    /// The open yard's button where no list column stands to name it, for a
+    /// pane's head to start with; none where one does.
+    pub(crate) fn yard_lead(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        (!self.list_stands()).then(|| self.yard_button(palette, cx).into_any_element())
+    }
+
+    /// The status row under a head that starts with [`Footplate::yard_lead`]:
+    /// how the yard is, where no list column stands to say it.
+    pub(crate) fn lead_status(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        (!self.list_stands())
+            .then(|| self.status_row(palette, cx))
+            .flatten()
+    }
+
+    /// The open yard, as the button that opens another: its mark in its own
+    /// colour, as the switcher's rows have it, its name, and a chevron. Under
+    /// the pointer it says how the yard is reached and how it stands. The one
+    /// yard the environment names has no other to switch to: it is named
+    /// here, and is no button.
+    pub(crate) fn yard_button(&self, palette: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let switches = self.env.yard.is_none();
+        let reach = switches
+            .then(|| self.settings.yard(&self.yard).map(Footplate::yard_reach))
+            .flatten();
+        let name = self.which_yard_short();
+        let status = status_line(&self.switch_now(), &self.standing(), palette);
+        let state = yard_head(status.words, None, status.under.map(str::to_string));
+        let words = yard_head(name.clone(), reach, Some(state));
+        let tip = match switches {
+            true => tip_of("Switch Yard\u{2026}", Some(spell("secondary-y", MAC))).help(words),
+            false => tip_words(words),
+        };
+        let button = div()
+            .id("yard chip")
+            .debug_selector(|| "yard chip".to_string())
+            .min_w_0()
+            .pl(px(HEAD_INSET))
+            .pr(px(HEAD_TRAIL))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(yard_mark(&self.yard, palette).debug_selector(|| "yard head dot".to_string()))
+            .child(
+                div()
+                    .debug_selector(|| "yard head name".to_string())
+                    .min_w_0()
+                    .overflow_hidden()
+                    .truncate()
+                    .text_size(rems(TYPE_LABEL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
+            )
+            .when(switches, |button| {
+                button
+                    .child(
+                        gpui_kit::component::Icon::new(IconName::ChevronDown)
+                            .flex_none()
+                            .size(px(12.))
+                            .text_color(palette.faint),
+                    )
+                    .hover(|el| el.bg(palette.hover))
+                    .active(|el| el.bg(palette.pressed))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_switcher(window, cx)))
+            });
+        tipped_row(button, "yard chip", tip)
     }
 
     /// The Yard view where the list and the conversation stand: its own
@@ -707,313 +712,305 @@ impl Footplate {
     }
 
     /// Agents & you's page: how the yard's agents work with its operator,
-    /// and the line they know about them, each a band, with the Shell cards
-    /// band under them. A yard of this machine is read and set through the
+    /// and the line they know about you, with the Shell cards switch in a
+    /// group of its own. A yard of this machine is read and set through the
     /// yardr of its home; one at an address keeps its style and about line
     /// where it runs, and the page says whose they are, read-only. The Shell
-    /// cards row is live there only where Settings told the key. The page's
-    /// help line is under the pointer on the first band's name.
-    pub(crate) fn agents_you_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
-        let help = "how this yard's agents work with you, and the line they know about you";
-        let mono = select::mono(cx);
-        let switch_for = self.switch_for();
-        let operator = self.model.as_ref().is_some_and(Model::is_operator);
-        let names = page_names([STYLE, ABOUT, super::shellcards::NAME], mono.as_ref(), cx);
-        // The Shell cards band stands under the page's own, for the
-        // operator's window: it turns by the yard's call, so on a yard at
-        // an address when Settings told the key, as on one of this machine,
-        // where the page's own bands are read-only. An entry that names no
-        // yard home changes nothing.
-        let shell_cards = match &switch_for {
-            SwitchFor::Near(_) | SwitchFor::Far => self.shell_cards_row(names, palette, cx),
-            SwitchFor::NoHome => None,
-        };
-        let band = |thing: Thing| thing_band(thing, names, mono.as_ref(), palette);
-        let mut page = match switch_for {
-            SwitchFor::Far => vec![band(self.read_only_thing(help, palette))],
-            SwitchFor::Near(_) if !operator => vec![band(self.read_only_thing(help, palette))],
-            SwitchFor::NoHome => vec![
-                div().child(
-                    quiet(
-                        "agents no home",
-                        "this entry names no yard home: nothing is read or changed".to_string(),
-                        palette,
-                    )
-                    .id("agents no home")
-                    .tooltip(move |window, cx| Tooltip::new(help).build(window, cx)),
-                ),
-            ],
-            SwitchFor::Near(_) if !self.operator_read => {
-                // What a read came to instead of the yard's own, or why
-                // yardr is not there to run: either is tried again, at the
-                // band's right end.
-                let said = match (&self.operator_said, &self.switch_note) {
-                    (Some(said), _) => Some(said),
-                    (None, Some(note)) if self.switch_program.is_none() && !self.switch_reading => {
-                        Some(note)
-                    }
-                    (None, _) => None,
-                };
-                let mut thing = Thing::new("agents style band", STYLE, palette).tip(help);
-                match said {
-                    Some(said) => {
-                        thing.lamp = Some(Lamp::Failed);
-                        thing.edge = Some(failed_edge(palette));
-                        thing.value = Some(
-                            div()
-                                .debug_selector(|| "agents said".to_string())
-                                .child(said.clone())
-                                .into_any_element(),
-                        );
-                        thing.right.push(
-                            Button::new("agents again")
-                                .outline()
-                                .small()
-                                .label("try again")
-                                .debug_selector(|| "agents again".to_string())
-                                .on_click(cx.listener(|this, _, _, cx| this.operator_retry(cx)))
-                                .into_any_element(),
-                        );
-                    }
-                    None => {
-                        thing.tone = Tone::Quiet;
-                        thing.value = Some(
-                            meta_line(
-                                "asking yardr how agents work with you…".to_string(),
-                                palette,
-                            )
-                            .debug_selector(|| "agents asking".to_string())
-                            .into_any_element(),
-                        );
-                    }
-                }
-                vec![band(thing)]
-            }
-            SwitchFor::Near(_) => {
-                let chosen = self.operator_style;
-                let busy = self.operator_busy.is_some();
-                // The chosen style's own words are under the pointer on the
-                // styles, as the page's help is on the band's name.
-                let styles = div()
-                    .id("agents style help")
-                    .flex()
-                    .child(
-                        ButtonGroup::new("agents style")
-                            .outline()
-                            .small()
-                            .children(setup::STYLES.iter().enumerate().map(|(at, (key, _, _))| {
-                                Button::new(SharedString::from(format!("agents style {key}")))
-                                    .label(setup::style_name(at))
-                                    .selected(at == chosen)
-                                    .tab_stop(false)
-                                    .debug_selector(move || format!("agents style {key}"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.operator_style = at;
-                                        cx.notify();
-                                    }))
-                            }))
-                            .when(busy, |el| el.opacity(0.5)),
-                    )
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(setup::STYLES[chosen].2).build(window, cx)
-                    });
-                // The styles stand at the right end, as Start at login's
-                // switch does: a band with no room for them in its line
-                // takes them to a line of their own.
-                let mut style = Thing::new("agents style band", STYLE, palette).tip(help);
-                style.right.push(styles.into_any_element());
-                let mut about = Thing::new("agents about band", ABOUT, palette);
-                about.value = Some(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .max_w(rems(28.))
-                        .debug_selector(|| "agents about".to_string())
-                        .child(kit_input(&self.operator_about))
-                        .into_any_element(),
-                );
-                about.right.push(
-                    Button::new("agents save")
-                        .outline()
-                        .small()
-                        .label("save (enter)")
-                        .debug_selector(|| "agents save".to_string())
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.save_operator(cx)))
-                        .into_any_element(),
-                );
-                // What the save came to stands on the band it was of.
-                about.below.extend(self.operator_said.as_ref().map(|said| {
-                    div()
-                        .debug_selector(|| "agents said".to_string())
-                        .child(said.clone())
-                        .into_any_element()
-                }));
-                vec![band(style), band(about)]
-            }
-        };
-        page.extend(shell_cards);
-        page
-    }
-
-    /// The words a window that changes nothing of Agents & you reads in
-    /// its one band's name.
-    fn read_only_words(&self) -> String {
-        format!("Set by the operator on {}.", self.yard)
-    }
-
-    /// Agents & you's one band where its settings are the operator's
-    /// elsewhere: whose they are, with where they are changed and the
-    /// page's help under the pointer.
-    fn read_only_thing(&self, help: &str, palette: Palette) -> Thing {
-        let mut thing = Thing::new("agents read only", &self.read_only_words(), palette).tip(
-            &format!("{help}\nThey are changed on that machine, with yardr settings set."),
-        );
-        thing.sentence = true;
-        thing
-    }
-
-    /// Telemetry's page: the yard's switch and, while it is on, the install
-    /// id and the next request, each a band.
-    pub(crate) fn telemetry_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
-        let mono = select::mono(cx);
-        let name = format!("telemetry of {}", self.yard);
-        let names = page_names([name.as_str(), INSTALL_ID, NEXT_REQUEST], mono.as_ref(), cx);
-        self.telemetry_setting(name, palette, cx)
-            .into_iter()
-            .map(|thing| thing_band(thing, names, mono.as_ref(), palette))
-            .collect()
-    }
-
-    /// Start at login's page: its one band, the switch at its right end,
-    /// its help line under the pointer on its name, and its faint note
-    /// under it.
-    pub(crate) fn start_at_login_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
-        let mono = select::mono(cx);
-        let names = page_names([LOGIN], mono.as_ref(), cx);
-        vec![thing_band(
-            self.login_card(palette, cx),
-            names,
-            mono.as_ref(),
-            palette,
-        )]
-    }
-
-    /// Connection's page: the yard's web view and its run base, a band each.
-    pub(crate) fn connection_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
-        let mono = select::mono(cx);
-        let (view, run) = match self.settings.yard(&self.yard) {
-            Some(entry) => (
-                format!("web view of {}", entry.name),
-                format!("run base of {}", entry.name),
-            ),
-            None => ("web view".to_string(), "run base".to_string()),
-        };
-        let names = page_names([view.as_str(), run.as_str()], mono.as_ref(), cx);
-        [
-            self.view_setting(view, palette, cx),
-            self.run_setting(run, palette, cx),
-        ]
-        .into_iter()
-        .map(|thing| thing_band(thing, names, mono.as_ref(), palette))
-        .collect()
-    }
-
-    /// The shown yard's web view, on the Yard view's Connection, as a band
-    /// named `name`: the field its base address is typed in, the address in
-    /// effect under it, Save and reset at its right end, and what a typed
-    /// one that is none says under it; what keeps it is under the pointer
-    /// on its name. A yard reached by pairing opens its pages once this
-    /// names the address that yard's view is reached by. Of the one yard
-    /// the environment names no address is kept.
-    pub(crate) fn view_setting(
+    /// cards switch turns there only where Settings told the key. The styles
+    /// are `listed` one under the other where the pane has no room for them
+    /// side by side.
+    pub(crate) fn agents_you_page(
         &self,
-        name: String,
+        listed: bool,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Thing {
-        let Some(entry) = self.settings.yard(&self.yard).cloned() else {
-            return Thing::new("view band", &name, palette).quiet_value(
-                "FOOTPLATE_YARD is set, and this window is of the one yard it names: its web view is not kept",
-                palette,
-            );
+    ) -> Vec<Div> {
+        let switch_for = self.switch_for();
+        let operator = self.model.as_ref().is_some_and(Model::is_operator);
+        // It turns by the yard's call, so on a yard at an address too, where
+        // the page's own rows are read-only. An entry that names no yard
+        // home changes nothing.
+        let shell_cards = match &switch_for {
+            SwitchFor::Near(_) | SwitchFor::Far => self.shell_cards_row(palette, cx),
+            SwitchFor::NoHome => None,
         };
+        let page = match switch_for {
+            SwitchFor::NoHome => setting_note(
+                "agents no home",
+                "This entry names no yard home: nothing is read or changed.",
+                palette,
+            ),
+            SwitchFor::Near(_) if operator => self.operator_group(listed, palette, cx),
+            SwitchFor::Far | SwitchFor::Near(_) => {
+                setting_note("agents read only", self.read_only_words(), palette)
+            }
+        };
+        page_of(std::iter::once(page).chain(shell_cards))
+    }
+
+    /// The group of the operator's own settings: the style, which is saved
+    /// as it is picked, and the line about them; or, before they are read,
+    /// what the read came to.
+    fn operator_group(&self, listed: bool, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let group = group("agents you", palette);
+        if !self.operator_read {
+            // Why they could not be read, or why yardr is not there to run:
+            // either is tried again.
+            let said = match (&self.operator_said, &self.switch_note) {
+                (Some(said), _) => Some(said),
+                (None, Some(note)) if self.switch_program.is_none() && !self.switch_reading => {
+                    Some(note)
+                }
+                (None, _) => None,
+            };
+            let row = |help: Option<AnyElement>, control: AnyElement| {
+                field_row(
+                    "agents style band",
+                    WORKING_STYLE,
+                    help,
+                    control,
+                    (true, false),
+                    palette,
+                )
+            };
+            return match said {
+                Some(said) => group
+                    .child(noted(row(
+                        None,
+                        button_bezel("agents again", "Try Again")
+                            .on_click(cx.listener(|this, _, _, cx| this.operator_retry(cx)))
+                            .into_any_element(),
+                    )))
+                    .child(under_row(fault_line("agents said", said.clone(), palette))),
+                None => group.child(row(
+                    Some(setting_help(
+                        "agents asking",
+                        "Asking yardr how agents work with you\u{2026}",
+                        palette,
+                    )),
+                    div().into_any_element(),
+                )),
+            };
+        }
+        let chosen = self.operator_style;
+        let busy = self.operator_busy.is_some();
+        let codes = setup::STYLES.map(|(key, ..)| format!("agents style {key}"));
+        let labels = codes
+            .iter()
+            .zip(setup::STYLES)
+            .map(|(code, (_, label, _))| (code.as_str(), label));
+        let styles = match listed {
+            true => {
+                let rows = labels.enumerate().map(|(at, (code, label))| {
+                    let selector = code.to_string();
+                    div()
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector)
+                        .min_h(rems(1.75))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded(px(RADIUS_CONTROL))
+                        .hover(|style| style.bg(palette.under_pointer(false)))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.pick_operator_style(at, cx)),
+                        )
+                        .child(
+                            Icon::new(IconName::Check)
+                                .xsmall()
+                                .flex_none()
+                                .when(at != chosen, |el| el.invisible()),
+                        )
+                        .child(label)
+                });
+                div()
+                    .debug_selector(|| "agents style list".to_string())
+                    .children(rows)
+                    .into_any_element()
+            }
+            false => {
+                let segments: Vec<_> = labels.map(|(code, label)| (code, label, None)).collect();
+                segmented(
+                    "agents style",
+                    &segments,
+                    chosen,
+                    cx.listener(|this, at: &usize, _, cx| this.pick_operator_style(*at, cx)),
+                )
+                .into_any_element()
+            }
+        };
+        let said = |about: bool| {
+            let said = self.operator_said.as_ref()?;
+            (self.operator_about_said == about).then(|| {
+                under_row(match self.operator_refused {
+                    true => fault_line("agents said", said.clone(), palette),
+                    false => setting_note("agents said", said.clone(), palette),
+                })
+            })
+        };
+        let mut acts = Vec::new();
+        if self.operator_about_typed(cx) {
+            acts.push(save_button(
+                "agents save",
+                busy,
+                cx.listener(|this, _, _, cx| this.save_operator_about(cx)),
+            ));
+        }
+        group
+            .child(
+                field_row(
+                    "agents style band",
+                    WORKING_STYLE,
+                    Some(setting_help(
+                        "agents style help",
+                        setup::STYLES[chosen].2,
+                        palette,
+                    )),
+                    div().when(busy, |el| el.opacity(0.5)).child(styles),
+                    (true, true),
+                    palette,
+                )
+                .py_3(),
+            )
+            .children(said(false))
+            .child(typed_row(
+                "agents about band",
+                "About you",
+                "One line that every agent of this yard knows about you",
+                div()
+                    .debug_selector(|| "agents about".to_string())
+                    .child(kit_input(&self.operator_about)),
+                acts,
+                false,
+                palette,
+            ))
+            .children(said(true))
+    }
+
+    /// The words a window that changes nothing of Agents & you reads.
+    fn read_only_words(&self) -> String {
+        format!(
+            "Set by the operator on {}, with yardr settings set.",
+            self.yard
+        )
+    }
+
+    /// Start at login's page: the one switch, with what it starts, and what
+    /// came of it.
+    pub(crate) fn start_at_login_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
+        page_of([self.login_card(palette, cx)])
+    }
+
+    /// Connection's page: the yard's web view and its run base. Of the one
+    /// yard the environment names neither is kept, and the page says so.
+    pub(crate) fn connection_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
+        if self.settings.yard(&self.yard).is_none() {
+            return page_of([setting_note("connection unkept", UNKEPT, palette)]);
+        }
+        let rows = group("connection rows", palette)
+            .children(self.view_setting(palette, cx))
+            .children(self.run_setting(palette, cx));
+        // Both are kept in this machine's settings: what keeps a change from
+        // the file is said here too.
+        let unkept = self
+            .unkept
+            .as_ref()
+            .map(|why| fault_line("connection said", format!("Not kept: {why}"), palette));
+        page_of(std::iter::once(rows).chain(unkept))
+    }
+
+    /// The shown yard's web view, on the Yard view's Connection. A yard
+    /// reached by pairing opens its pages once this names the address that
+    /// yard's view is reached by.
+    pub(crate) fn view_setting(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let entry = self.settings.yard(&self.yard)?;
         let help = match entry.usual_view(&self.env.socket) {
-            Some(_) => "Where a note's pages open. Default: the usual address.",
+            Some(_) => "Where a note's pages open",
             None => {
                 "Where a note's pages open. A yard behind the edge takes its browser address, https://<edge>/y/<name>/. Empty means no web view."
             }
         };
-        let overridden = !entry.web_view.trim().is_empty();
-        let effect = match entry.view(&self.env.socket) {
-            Some(base) => format!("in effect: {base}"),
-            None => "in effect: no web view".to_string(),
-        };
-        let effect = match overridden {
-            true => effect,
-            false => format!("{effect} · default"),
-        };
-        address_thing(
+        Some(address_row(
             AddressRow {
                 key: "view",
-                name: &name,
+                label: WEB_VIEW,
                 help,
                 field: &self.view,
-                effect,
-                overridden,
+                typed: self.view.read(cx).value().to_string(),
+                kept: &entry.web_view,
+                effect: entry.view(&self.env.socket).map(str::to_string),
+                none: "no web view",
                 said: self.view_said.as_ref(),
             },
+            true,
             palette,
             cx.listener(|this, _, window, cx| this.submit_view(window, cx)),
             cx.listener(|this, _, window, cx| this.usual_view(window, cx)),
-        )
+        ))
     }
 
-    /// The shown yard's run base, on the Yard view's Connection, as a band
-    /// named `name`: the field it is typed in, the address in effect under
-    /// it, Save and reset at its right end, and what a typed one that is
-    /// none says under it; what keeps it is under the pointer on its name.
-    /// Of the one yard the environment names none is kept.
-    pub(crate) fn run_setting(
-        &self,
-        name: String,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Thing {
-        let Some(entry) = self.settings.yard(&self.yard).cloned() else {
-            return Thing::new("run band", &name, palette).quiet_value(
-                "FOOTPLATE_YARD is set, and this window is of the one yard it names: its run base is not kept",
-                palette,
-            );
+    /// The shown yard's run base, on the Yard view's Connection.
+    pub(crate) fn run_setting(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let entry = self.settings.yard(&self.yard)?;
+        let base = match entry.run_base.trim() {
+            "" => self.run_usual(),
+            kept => kept.to_string(),
         };
-        let overridden = !entry.run_base.trim().is_empty();
-        let usual = self.run_usual();
-        let base = match overridden {
-            true => entry.run_base.trim().to_string(),
-            false => usual,
-        };
-        let effect = match base.is_empty() {
-            true => "in effect: no run base".to_string(),
-            false => format!("in effect: {base}"),
-        };
-        let effect = match overridden {
-            true => effect,
-            false => format!("{effect} · default"),
-        };
-        address_thing(
+        Some(address_row(
             AddressRow {
                 key: "run",
-                name: &name,
-                help: "Where a note's live pages run. Default: the web view's host.",
+                label: "Run base",
+                help: "Where a note's live pages run: the web view's host, unless another is set",
                 field: &self.run,
-                effect,
-                overridden,
+                typed: self.run.read(cx).value().to_string(),
+                kept: &entry.run_base,
+                effect: (!base.is_empty()).then_some(base),
+                none: "no run base",
                 said: self.run_said.as_ref(),
             },
+            false,
             palette,
             cx.listener(|this, _, window, cx| this.submit_run(window, cx)),
             cx.listener(|this, _, window, cx| this.usual_run(window, cx)),
-        )
+        ))
+    }
+
+    /// Whether the web view's field holds another address than is kept.
+    pub(crate) fn view_typed(&self, cx: &App) -> bool {
+        let kept = self.settings.yard(&self.yard).map(|yard| &yard.web_view);
+        kept.is_some_and(|kept| kept.trim() != self.view.read(cx).value().trim())
+    }
+
+    /// Whether the run base's field holds another address than is kept.
+    pub(crate) fn run_typed(&self, cx: &App) -> bool {
+        let kept = self.settings.yard(&self.yard).map(|yard| &yard.run_base);
+        kept.is_some_and(|kept| kept.trim() != self.run.read(cx).value().trim())
+    }
+
+    /// Esc in one of the view's typed fields: what is typed stays in it, and
+    /// leaving it this way keeps nothing, as Esc never did.
+    pub(crate) fn escape_yard_field(&mut self, window: &Window, cx: &App) {
+        self.yard_field_escaped = self.in_yard_field(window, cx);
+    }
+
+    /// Whether one of the view's typed fields has the keys.
+    pub(crate) fn in_yard_field(&self, window: &Window, cx: &App) -> bool {
+        [&self.view, &self.run, &self.operator_about]
+            .into_iter()
+            .any(|field| field.focus_handle(cx).is_focused(window))
+    }
+
+    /// Whether a field of the view that lost the keys was left by the person,
+    /// which keeps what is typed: not by Esc, and not by the window's going
+    /// behind another.
+    pub(crate) fn yard_field_left(&mut self, window: &Window) -> bool {
+        !std::mem::take(&mut self.yard_field_escaped) && window.is_window_active()
+    }
+
+    /// Whether the line about the operator is another than the yard keeps.
+    pub(crate) fn operator_about_typed(&self, cx: &App) -> bool {
+        self.operator_read
+            && self.operator_kept.note.trim() != self.operator_about.read(cx).value().trim()
     }
 
     /// Whether the Yard view lists Telemetry: the window runs as the shown
@@ -1040,199 +1037,206 @@ impl Footplate {
         }
     }
 
-    /// The yard's telemetry switch on the Yard view's Telemetry, for the
-    /// operator's window alone on a yard that serves the calls, as bands.
-    /// The switch's band, named `name`: its lamp and state, Turn on or Turn
-    /// off at its right end, and under it the consent words it is turned on
-    /// under, which stay in view as the Shell cards sentence does. While it
-    /// is on, the install id's band with a copy of it, and the next
-    /// request's with the payload as the yard returns it under it and the
-    /// deletion sentence, the last of the consent words, after it. Nothing
-    /// turns on without the press. Where the yard refused the change from
-    /// where the window reaches it, the state, the id and the payload stand
-    /// read-only, with the yard's web view to change the switch in at the
-    /// switch's band's end. Where the preview could not be read, why, with
-    /// try again.
-    pub(crate) fn telemetry_setting(
-        &self,
-        name: String,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<Thing> {
-        let switch =
-            Thing::new("telemetry band", &name, palette).tip("the yard's opt-in telemetry switch");
+    /// Telemetry's page, for the operator's window alone on a yard that
+    /// serves the calls. The switch with its state, and under it the consent
+    /// words it is turned on under, which stay in view as the Shell cards
+    /// sentence does. While it is on, the install id with a copy of it, and
+    /// the next request with how its data is deleted, the last of the
+    /// consent words, over the payload as the yard returns it. Nothing turns
+    /// on without the press. Where the yard refused the change from where
+    /// the window reaches it, the page says so first and the state, the id
+    /// and the payload stand read-only, with the yard's web view to change
+    /// the switch in. Where the preview could not be read, why, with Try
+    /// Again.
+    pub(crate) fn telemetry_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
         let Some(model) = self.model.as_ref() else {
-            return vec![switch.quiet_value("the yard is not open yet", palette)];
+            return page_of([setting_note(
+                "telemetry closed",
+                "The yard is not open yet.",
+                palette,
+            )]);
         };
+        let rows = group("telemetry rows", palette);
         let Some(preview) = model.telemetry_preview() else {
-            let said = model
-                .telemetry_notice()
-                .unwrap_or("reading the telemetry switch…");
-            let mut switch = switch;
-            switch.value = Some(
-                div()
-                    .debug_selector(|| "telemetry notice".to_string())
-                    .child(said.to_string())
-                    .into_any_element(),
-            );
-            switch.right.push(
-                Button::new("telemetry again")
-                    .outline()
-                    .small()
-                    .label("try again")
-                    .debug_selector(|| "telemetry again".to_string())
-                    .on_click(cx.listener(|this, _, _, cx| this.telemetry_retry(cx)))
-                    .into_any_element(),
-            );
-            return vec![switch];
+            let notice = model.telemetry_notice();
+            let row = |help: Option<AnyElement>| {
+                field_row(
+                    "telemetry band",
+                    TELEMETRY,
+                    help,
+                    button_bezel("telemetry again", "Try Again")
+                        .on_click(cx.listener(|this, _, _, cx| this.telemetry_retry(cx))),
+                    (true, false),
+                    palette,
+                )
+            };
+            return page_of([match notice {
+                Some(notice) => rows.child(noted(row(None))).child(under_row(fault_line(
+                    "telemetry notice",
+                    begun(notice),
+                    palette,
+                ))),
+                None => rows.child(row(Some(setting_help(
+                    "telemetry notice",
+                    "Reading the telemetry switch\u{2026}",
+                    palette,
+                )))),
+            }]);
         };
         let on = preview.telemetry == "on";
-        let mut switch = switch;
-        switch.lamp = Some(match (self.telemetry_said.is_some(), on) {
-            (true, _) => Lamp::Failed,
-            (false, true) => Lamp::Ok,
-            (false, false) => Lamp::Off,
-        });
-        switch.tone = match on {
-            true => Tone::Plain,
-            false => Tone::Quiet,
+        let read_only = model.telemetry_read_only();
+        let help = match self.telemetry_busy.filter(|_| !read_only) {
+            Some(turning) => setting_help(
+                "telemetry busy",
+                match turning {
+                    true => "Turning on\u{2026}",
+                    false => "Turning off\u{2026}",
+                },
+                palette,
+            ),
+            None => setting_help(
+                "telemetry state",
+                capital(&model::telemetry_state(preview)),
+                palette,
+            ),
         };
-        switch.under = Some(
-            div()
-                .debug_selector(|| "telemetry state".to_string())
-                .child(model::telemetry_state(preview))
-                .into_any_element(),
-        );
-        // The switch's buttons, or what its change is underway as, or the
-        // read-only sentence where the yard refused the change.
-        match (model.telemetry_read_only(), self.telemetry_busy) {
-            (true, _) => {
-                switch.right.push(
-                    meta_line(model::TELEMETRY_READ_ONLY.to_string(), palette)
-                        .debug_selector(|| "telemetry read only".to_string())
-                        .into_any_element(),
-                );
-                if let Some(url) = self.telemetry_page_url() {
-                    let open = self.means.open.clone();
-                    switch.right.push(
-                        kit_link("telemetry open".to_string(), "Open")
-                            .on_click(move |_, _, cx| (open)(&url, cx))
-                            .into_any_element(),
-                    );
-                }
-            }
-            (false, Some(turning)) => {
-                switch.right.push(
-                    meta_line(
-                        match turning {
-                            true => "Turning on…",
-                            false => "Turning off…",
-                        }
-                        .to_string(),
-                        palette,
-                    )
-                    .debug_selector(|| "telemetry busy".to_string())
-                    .into_any_element(),
-                );
-            }
-            (false, None) => {
-                let (id, label, turns) = match on {
-                    true => ("telemetry off", "Turn off", false),
-                    false => ("telemetry on", "Turn on", true),
+        let control = match (read_only, self.telemetry_page_url()) {
+            (false, _) => {
+                let tip = match on {
+                    true => "Turn Off",
+                    false => "Turn On",
                 };
-                switch.right.push(
-                    Button::new(id)
-                        .outline()
-                        .small()
-                        .label(label.to_string())
-                        .debug_selector(move || id.to_string())
-                        .on_click(cx.listener(move |this, _, _, cx| this.telemetry_turn(turns, cx)))
-                        .into_any_element(),
-                );
+                switch(
+                    "telemetry",
+                    self.telemetry_busy.unwrap_or(on),
+                    Some(tip_of(tip, None)),
+                    cx.listener(move |this, _: &bool, window, cx| {
+                        // The kit's Switch takes the focus with a press: the
+                        // window's keys go back to the window.
+                        window.focus(&this.focus, cx);
+                        this.telemetry_turn(!on, cx);
+                    }),
+                )
+                .into_any_element()
             }
-        }
-        // The consent words the switch is turned on under, as every surface
-        // shares them.
-        switch.below.push(
-            div()
-                .debug_selector(|| "telemetry consent".to_string())
-                .flex()
-                .flex_col()
-                .gap_2()
-                .text_sm()
-                .text_color(palette.faint)
-                .child(model::TELEMETRY_QUESTIONS.to_string())
-                .child(model::TELEMETRY_PROFILE.to_string())
-                .child(model::TELEMETRY_ID_SENTENCE.to_string())
-                .into_any_element(),
-        );
-        if let Some(said) = &self.telemetry_said {
-            switch.edge = Some(failed_edge(palette));
-            switch.below.push(
-                div()
-                    .debug_selector(|| "telemetry said".to_string())
-                    .text_color(palette.warn)
-                    .child(said.clone())
-                    .into_any_element(),
-            );
-        }
-        let mut things = vec![switch];
-        if !on {
-            return things;
-        }
-        if !preview.install_id.is_empty() {
+            (true, Some(url)) => {
+                let open = self.means.open.clone();
+                tipped(
+                    button_bezel("telemetry open", "Open"),
+                    "telemetry open",
+                    tip_words("Opens the yard's telemetry page in your browser"),
+                )
+                .on_click(move |_, _, cx| (open)(&url, cx))
+                .into_any_element()
+            }
+            (true, None) => div().into_any_element(),
+        };
+        let consent = div()
+            .debug_selector(|| "telemetry consent".to_string())
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(setting_note(
+                "telemetry questions",
+                model::TELEMETRY_QUESTIONS,
+                palette,
+            ))
+            .child(setting_note(
+                "telemetry profile",
+                model::TELEMETRY_PROFILE,
+                palette,
+            ))
+            .child(setting_note(
+                "telemetry id words",
+                model::TELEMETRY_ID_SENTENCE,
+                palette,
+            ));
+        let rows = rows
+            .child(noted(field_row(
+                "telemetry band",
+                TELEMETRY,
+                Some(help),
+                control,
+                (true, false),
+                palette,
+            )))
+            .children(
+                self.telemetry_said
+                    .clone()
+                    .map(|said| under_row(fault_line("telemetry said", said, palette))),
+            )
+            .child(under_row(consent));
+        let first = read_only
+            .then(|| setting_note("telemetry read only", model::TELEMETRY_READ_ONLY, palette));
+        let sent = on.then(|| self.telemetry_sent(preview, palette, cx));
+        page_of(first.into_iter().chain([rows]).chain(sent))
+    }
+
+    /// What a yard whose telemetry is on sends: the install id and the next
+    /// request.
+    fn telemetry_sent(
+        &self,
+        preview: &TelemetryPreview,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let named = !preview.install_id.is_empty();
+        let id = named.then(|| {
             let copied = self.telemetry_copied.as_deref() == Some(preview.install_id.as_str());
-            let mut id = Thing::new("telemetry id band", INSTALL_ID, palette);
-            id.value = Some(
-                code_value(preview.install_id.clone(), cx)
-                    .debug_selector(|| "telemetry id".to_string())
-                    .into_any_element(),
-            );
-            id.right.push(
-                Button::new("telemetry copy")
-                    .outline()
-                    .small()
-                    .label(match copied {
-                        true => "copied".to_string(),
-                        false => "copy".to_string(),
-                    })
-                    .debug_selector(|| "telemetry copy".to_string())
-                    .on_click(cx.listener(|this, _, _, cx| this.telemetry_copy(cx)))
-                    .into_any_element(),
-            );
-            things.push(id);
-        }
-        let mut next = Thing::new("telemetry next band", NEXT_REQUEST, palette);
-        next.value = Some(
-            code_value(model::telemetry_next_request(preview), cx)
-                .debug_selector(|| "telemetry next".to_string())
-                .into_any_element(),
-        );
-        next.below.push(match model::telemetry_payload(preview) {
+            field_row(
+                "telemetry id band",
+                "Install ID",
+                Some(
+                    code_value(preview.install_id.clone(), palette, cx)
+                        .debug_selector(|| "telemetry id".to_string())
+                        .into_any_element(),
+                ),
+                button_bezel(
+                    "telemetry copy",
+                    match copied {
+                        true => "Copied",
+                        false => "Copy",
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.telemetry_copy(cx))),
+                (true, false),
+                palette,
+            )
+        });
+        let batch = match model::telemetry_payload(preview) {
             Some(payload) => div()
                 .debug_selector(|| "telemetry payload".to_string())
                 .child(select::text(
                     select::key(("telemetry", "payload", &payload)),
                     super::ask::fenced(&payload),
                     &self.selection,
-                ))
-                .into_any_element(),
-            None => meta_line(model::telemetry_no_batch(&preview.no_batch), palette)
-                .debug_selector(|| "telemetry no batch".to_string())
-                .into_any_element(),
-        });
-        // How its data is deleted is the last of the consent words, said
-        // wherever a batch is previewed: in view, as the others are.
-        next.below.push(
-            div()
-                .debug_selector(|| "telemetry deletion".to_string())
-                .text_sm()
-                .text_color(palette.faint)
-                .child(model::TELEMETRY_DELETION.to_string())
-                .into_any_element(),
-        );
-        things.push(next);
-        things
+                )),
+            None => setting_note(
+                "telemetry no batch",
+                capital(&model::telemetry_no_batch(&preview.no_batch)),
+                palette,
+            ),
+        };
+        group("telemetry sent", palette)
+            .children(id)
+            .child(noted(field_row(
+                "telemetry next band",
+                "Next request",
+                Some(setting_help(
+                    "telemetry next",
+                    capital(&model::telemetry_next_request(preview)),
+                    palette,
+                )),
+                div(),
+                (!named, false),
+                palette,
+            )))
+            .child(under_row(setting_note(
+                "telemetry deletion",
+                model::TELEMETRY_DELETION,
+                palette,
+            )))
+            .child(under_row(batch))
     }
 
     /// Turns the yard's telemetry on or off, as the entry's button
@@ -1323,25 +1327,80 @@ mod tests {
     use super::*;
     use crate::settings;
 
+    /// Each entry stands in one group of the list and in the list's order,
+    /// whatever the window lists, and no group stands with nothing in it.
     #[test]
-    fn the_view_has_seven_entries_and_a_step_goes_round_the_ones_listed() {
+    fn every_entry_is_in_one_group() {
+        let all = grouped(&YardEntry::ALL);
         assert_eq!(
-            YardEntry::ALL.map(YardEntry::name),
+            all,
+            [
+                (
+                    Group::Agents,
+                    vec![
+                        YardEntry::Providers,
+                        YardEntry::Groups,
+                        YardEntry::Routing,
+                        YardEntry::AgentsYou,
+                    ]
+                ),
+                (
+                    Group::People,
+                    vec![
+                        YardEntry::Teammates,
+                        YardEntry::Grants,
+                        YardEntry::PairPhone,
+                    ],
+                ),
+                (
+                    Group::ThisYard,
+                    vec![
+                        YardEntry::Depots,
+                        YardEntry::Connection,
+                        YardEntry::Telemetry,
+                        YardEntry::StartAtLogin,
+                    ]
+                ),
+            ]
+        );
+        let flat = |groups: Vec<(Group, Vec<YardEntry>)>| -> Vec<YardEntry> {
+            groups
+                .into_iter()
+                .flat_map(|(_, entries)| entries)
+                .collect()
+        };
+        assert_eq!(flat(all), YardEntry::ALL, "a step goes down the list");
+        assert_eq!(
+            grouped(&[YardEntry::Connection]),
+            [(Group::ThisYard, vec![YardEntry::Connection])]
+        );
+        assert_eq!(grouped(&[]), []);
+        assert_ne!(Group::Agents.key(), Group::ThisYard.key());
+    }
+
+    #[test]
+    fn the_view_has_eleven_entries_and_a_step_goes_round_the_ones_listed() {
+        assert_eq!(
+            YardEntry::ALL.map(YardEntry::title),
             [
                 "Providers",
-                "Agent groups",
+                "Agent Groups",
                 "Routing",
-                "Agents & you",
+                "Agents & You",
+                "Teammates",
+                "Grants",
+                "Pair a Phone",
+                "Depots",
                 "Connection",
                 "Telemetry",
-                "Start at login"
+                "Start at Login"
             ]
         );
         assert_eq!(YardEntry::default(), YardEntry::Providers);
         let all = YardEntry::ALL;
         let mut entry = YardEntry::Providers;
         let mut seen = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..12 {
             entry = step(&all, entry, 1);
             seen.push(entry);
         }
@@ -1351,6 +1410,10 @@ mod tests {
                 YardEntry::Groups,
                 YardEntry::Routing,
                 YardEntry::AgentsYou,
+                YardEntry::Teammates,
+                YardEntry::Grants,
+                YardEntry::PairPhone,
+                YardEntry::Depots,
                 YardEntry::Connection,
                 YardEntry::Telemetry,
                 YardEntry::StartAtLogin,
@@ -1381,17 +1444,20 @@ mod tests {
     #[test]
     fn an_entry_is_listed_where_one_of_its_rows_is_drawn_for_the_window() {
         use YardEntry::{
-            AgentsYou, Connection, Groups, Providers, Routing, StartAtLogin, Telemetry,
+            AgentsYou, Connection, Depots, Grants, Groups, PairPhone, Providers, Routing,
+            StartAtLogin, Teammates, Telemetry,
         };
-        let facts = |live, providers, telemetry| Facts {
-            live,
+        let facts = |held, providers, telemetry| Facts {
+            held,
             providers,
             telemetry,
             login: false,
+            operator: false,
+            pairing: false,
         };
-        let near = |live, providers, telemetry| Facts {
+        let near = |held, providers, telemetry| Facts {
             login: true,
-            ..facts(live, providers, telemetry)
+            ..facts(held, providers, telemetry)
         };
         // An operator on a yard that serves Providers and Telemetry, and
         // answers.
@@ -1420,8 +1486,8 @@ mod tests {
         // is read through yardr on the yard's home, or is its sentence.
         assert_eq!(listed(facts(false, true, true)), [AgentsYou, Connection]);
         assert_eq!(listed(facts(false, false, false)), [AgentsYou, Connection]);
-        // A yard of this machine whose system has a service manager: all
-        // seven, Start at login last, and it stays while the yard is away.
+        // A yard of this machine whose system has a service manager: all of
+        // these, Start at login last, and it stays while the yard is away.
         assert_eq!(
             listed(near(true, true, true)),
             [
@@ -1438,6 +1504,25 @@ mod tests {
             listed(near(false, true, true)),
             [AgentsYou, Connection, StartAtLogin]
         );
+        // The people, what the agents may call and the depots are the
+        // operator's to read, the pairing where the yard is this machine's besides, and
+        // none of them while the yard is away.
+        let operator = |held, pairing| {
+            listed(Facts {
+                operator: true,
+                pairing,
+                ..facts(held, false, false)
+            })
+        };
+        assert_eq!(
+            operator(true, true),
+            [AgentsYou, Teammates, Grants, PairPhone, Depots, Connection]
+        );
+        assert_eq!(
+            operator(true, false),
+            [AgentsYou, Teammates, Grants, Depots, Connection]
+        );
+        assert_eq!(operator(false, true), [AgentsYou, Connection]);
     }
 
     /// The entry shown is the one chosen while it is listed, and else the
@@ -1460,13 +1545,13 @@ mod tests {
     fn entry_count_lines_say_what_their_rows_show() {
         assert_eq!(
             agents_you_count(Some(1), Some(false)).as_deref(),
-            Some("Show me \u{b7} shell cards off")
+            Some("Show Me, shell cards off")
         );
         assert_eq!(
             agents_you_count(Some(3), Some(true)).as_deref(),
-            Some("Just report \u{b7} shell cards on")
+            Some("Just Report, shell cards on")
         );
-        assert_eq!(agents_you_count(Some(0), None).as_deref(), Some("Guide me"));
+        assert_eq!(agents_you_count(Some(0), None).as_deref(), Some("Guide Me"));
         assert_eq!(
             agents_you_count(None, Some(false)).as_deref(),
             Some("shell cards off")
@@ -1480,27 +1565,54 @@ mod tests {
         assert_eq!(start_at_login_count(None), None);
     }
 
-    /// The view's head names the open yard as the switcher lists it, says
-    /// under it how the yard is reached, and tells a window that is not its
-    /// operator so: a yard of this machine, one paired at an address, and a
-    /// hosted yard of another account, which the person reaches as a member.
+    /// The address in effect is said where its field does not: over what is
+    /// typed and not kept, and where there is none.
     #[test]
-    fn the_head_names_the_yard_how_it_is_reached_and_a_window_that_is_not_its_operator() {
-        let head = |yard: &settings::Yard, operator: bool| {
-            yard_head(yard.title(), Some(Footplate::yard_reach(yard)), operator)
+    fn an_address_in_effect_is_said_where_its_field_does_not() {
+        let said =
+            |typed: &str, kept: &str, effect| effect_words(typed, kept, effect, "no web view");
+        let (usual, set) = ("http://localhost:8788", "https://my.yardr.dev/y/far/");
+        assert_eq!(said("", "", Some(usual)), None);
+        assert_eq!(said(set, set, Some(set)), None);
+        let in_effect = |base: &str| Some(format!("In effect: {base}"));
+        assert_eq!(said("http", "", Some(usual)), in_effect(usual));
+        assert_eq!(said("", set, Some(set)), in_effect(set));
+        assert_eq!(said("", "", None), in_effect("no web view"));
+        assert_eq!(said("http", "", None), in_effect("no web view"));
+    }
+
+    /// The head says under the pointer the yard's name as the switcher lists
+    /// it, how the yard is reached and how it stands, which tells a window
+    /// that is not its operator so: a yard of this machine, one paired at an
+    /// address, and a hosted yard of another account, which the person
+    /// reaches as a member.
+    #[test]
+    fn the_head_names_the_yard_how_it_is_reached_and_how_it_stands() {
+        let head = |yard: &settings::Yard, state: &str| {
+            yard_head(
+                yard.title(),
+                Some(Footplate::yard_reach(yard)),
+                Some(state.to_string()),
+            )
         };
         let near = settings::Yard {
             name: "this machine".into(),
             ..Default::default()
         };
-        assert_eq!(head(&near, true), ["this machine", "by this run's socket"]);
+        assert_eq!(
+            head(&near, "Stopped"),
+            "this machine \u{b7} this run's socket \u{b7} Stopped"
+        );
         let paired = settings::Yard {
             name: "airy".into(),
             address: "airy.local:8789".into(),
             token_file: "airy.token".into(),
             ..Default::default()
         };
-        assert_eq!(head(&paired, true), ["airy", "airy.local:8789"]);
+        assert_eq!(
+            head(&paired, "Running"),
+            "airy \u{b7} airy.local:8789 \u{b7} Running"
+        );
         let member = settings::Yard {
             name: "plantime".into(),
             address: "my.yardr.dev".into(),
@@ -1511,18 +1623,25 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            head(&member, false),
-            [
-                "plantime — member of ana's yard",
-                "my.yardr.dev · signed in as chris@example.com",
-                "you are not its operator",
-            ]
+            head(&member, "Running \u{b7} You are not its operator"),
+            "plantime — member of ana's yard \u{b7} my.yardr.dev · signed in as \
+             chris@example.com \u{b7} Running \u{b7} You are not its operator"
         );
         // A yard the environment names is told whole in its name, with no
         // reach of its own.
         assert_eq!(
-            yard_head("the yard at airy.local:8789".into(), None, false),
-            ["the yard at airy.local:8789", "you are not its operator"]
+            yard_head("the yard at airy.local:8789".into(), None, None),
+            "the yard at airy.local:8789"
         );
+    }
+
+    #[test]
+    fn agents_and_you_keeps_a_line_s_room_for_the_operator_alone() {
+        assert!(YardEntry::AgentsYou.keeps_line(true));
+        assert!(!YardEntry::AgentsYou.keeps_line(false));
+        for operator in [true, false] {
+            assert!(YardEntry::Telemetry.keeps_line(operator));
+            assert!(!YardEntry::Connection.keeps_line(operator));
+        }
     }
 }

@@ -1,41 +1,53 @@
-//! The yards' views: the switcher with its rows, each yard's card
-//! with its login switch and agents settings, pairing and signing in,
-//! and the away screen with the reconnecting strip.
+//! The yards' views: the switcher with its rows, the settings' row of each
+//! yard, pairing and signing in, the row under the open yard's name that says
+//! how it stands, and the away screen; and what the yardr of the open yard's
+//! home is asked for on the Yard view's pages, its operator settings and
+//! whether it starts at login.
 
 use std::path::Path;
 
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, Rgba, SharedString, Window, div, img,
-    prelude::*, px, rems,
+    AnyElement, Context, Div, Focusable, FontWeight, SharedString, Window, div, prelude::*, px,
+    relative, rems,
 };
-use gpui_kit::component::{
-    Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup, ButtonVariants as _},
-    tooltip::Tooltip,
-};
+use gpui_kit::component::{Icon, IconName, Sizable as _, button::Button};
 
 use super::Footplate;
-use super::agents::{MenuAct, MenuEntry, Tone, kit_hang, menu_frame_through};
-use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
-use super::keys::SECONDARY;
-use super::metrics::{RAIL, SWITCHER_MAX, SWITCHER_MIN};
-use super::number_key;
-use super::providers::Lamp;
-use super::state::{
-    Adding, Away, Counts, LoginDid, OperatorBusy, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
-    channel_of, code_of, pairing_failure, yard_of,
+use super::add_yard::in_dialog;
+use super::agents::{
+    CONFIRM_TALL, MenuAct, MenuEntry, Question, confirm_popover, dots_control, kit_hang,
+    kit_hang_aligned, menu_frame_through, menu_on_right_press,
 };
-use super::ui::{keys_hint, kit_link, set_input_value};
-use super::yard::{LOGIN, Thing};
+use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
+use super::chrome::{fault_line, field_row, noted, setting_help, under_row};
+use super::commands;
+use super::keys::{self, MAC, spell};
+use super::layer::Layer;
+use super::metrics::{
+    ALONE_WIDTH, HEAD_INSET, HEAD_TRAIL, LIST, PANE_HEAD, PANE_SIDE, RADIUS_CONTROL, RAIL,
+    ROW_LAMP, ROW_ONE, STATUS_ROW,
+};
+use super::number_key;
+use super::state::{
+    Adding, Away, Counts, Fix, FixAct, LoginDid, NOTHING_WAITS, OperatorBusy, Standing, Status,
+    SwitchBusy, SwitchFor, SwitchRead, SwitchState, YardIdentity, channel_of, code_of,
+    pairing_failure, yard_of,
+};
+use super::ui::{
+    self, Level, MarkShape, button_bezel, button_filled, button_plain, floating, group, group_row,
+    in_row, keys_hint, kit_link, measure, pane_head, scrolls, set_input_value, setting_note,
+    status_mark, text_measured, tip_of, tip_words, tipped, tipped_row, yard_mark,
+};
+use super::words::begun;
+use super::yard::LOGIN;
 use crate::api::{self, Address, Client};
 use crate::e2e;
 use crate::fetch;
 use crate::model::{self, Entry, Model};
 use crate::session;
-use crate::settings::{self, Section};
+use crate::settings;
 use crate::setup;
-use crate::theme::{Palette, yard_color};
-use crate::titlebar;
+use crate::theme::{LINE_QUESTION, Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_QUESTION};
 use crate::yard;
 
 impl Footplate {
@@ -88,7 +100,33 @@ impl Footplate {
             None => self.settings.yard(name).cloned().map(YardIdentity::Listed),
         }
     }
-    /// The switcher's list at the rail's head, or no longer: the yards
+
+    /// What the yard that is followed as `session` is called now: words that
+    /// were written in it for a card go back to it by that, where it was given
+    /// another name meanwhile. One followed no more has them by the name
+    /// `yard` it had, where what is listed there reaches the yard it `was`,
+    /// and none where it does not.
+    pub(crate) fn written_in(
+        &self,
+        session: u64,
+        yard: &str,
+        was: &Option<YardIdentity>,
+    ) -> Option<String> {
+        self.yard_in(session)
+            .or_else(|| (self.yard_identity(yard) == *was).then(|| yard.to_string()))
+    }
+
+    /// What the yard that is followed as `session` is called, the open one or
+    /// one that is held.
+    pub(crate) fn yard_in(&self, session: u64) -> Option<String> {
+        if session == self.session {
+            return Some(self.yard.clone());
+        }
+        let held = (self.held.iter()).find(|(_, held)| held.session == session);
+        held.map(|(name, _)| name.clone())
+    }
+
+    /// The switcher's list under the yard's name, or no longer: the yards
     /// the settings list, to open one of. While it shows, the window
     /// holds the keys, on the row of the open yard first. With one yard
     /// named by the environment there is nothing to switch between. A
@@ -108,9 +146,12 @@ impl Footplate {
             };
             return window.focus(&focus, cx);
         }
-        if self.env.yard.is_some() {
+        // Nor does the list open under what is asked for a yard.
+        if self.env.yard.is_some() || in_dialog(self.adding.as_ref()) {
             return;
         }
+        // Nor beside a question of the settings.
+        self.drop_removals();
         let yards = &self.settings.yards;
         let open = yards.iter().position(|yard| yard.name == self.yard);
         self.switching = Some(open.unwrap_or(0));
@@ -128,12 +169,8 @@ impl Footplate {
         // The listener is the frame's, drawn while the list stood: a press
         // that comes before the next frame finds the list shut, and must
         // not open it again.
-        if self.switching.is_none()
-            || self.show_keys
-            || self.about.is_some()
-            || self.image_open.is_some()
-            || self.screen_open.is_some()
-        {
+        let over = [Layer::Keys, Layer::About, Layer::Image, Layer::Screen];
+        if !self.stands(&[Layer::Switcher]) || self.stands(&over) {
             return;
         }
         cx.stop_propagation();
@@ -148,22 +185,32 @@ impl Footplate {
     }
     /// Shows the yard called `name` in place of the open one, as it stands:
     /// it was followed all along. It is the one to open at the next start.
-    /// The line has the focus, as when the window starts. The yard that is
-    /// open already stays as it is, unless it could not be opened: that is
-    /// tried again.
+    /// The keys are as on a row that is opened: the line's in a conversation,
+    /// and elsewhere the window's, so that a number picks on a card. Until a
+    /// yard has answered they are the line's, as when the window starts. The
+    /// yard that is open already stays as it is, unless it could not be
+    /// opened: that is tried again.
     pub(crate) fn switch_to(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.switching = None;
         self.shut_menu();
         cx.notify();
-        if self.pairing || self.env.yard.is_some() || self.settings.yard(name).is_none() {
+        if self.env.yard.is_some() || self.settings.yard(name).is_none() {
+            return;
+        }
+        let opens = name != self.yard || self.client.is_none();
+        // The yard a pairing comes to is opened: no other is while one is away.
+        if opens && self.pairing {
+            self.asking_again(window, cx);
             return;
         }
         window.focus(&self.line.focus_handle(cx), cx);
-        if name == self.yard && self.client.is_some() {
-            return;
+        if opens {
+            self.set(self.settings.clone().opening(name), cx);
+            self.reopen(cx);
         }
-        self.set(self.settings.clone().opening(name), cx);
-        self.reopen(cx);
+        if self.model.is_some() {
+            self.focus_row(window, cx);
+        }
     }
     /// What the status row at the list's head is for the open yard: its
     /// state with Start/Stop, or none.
@@ -280,14 +327,6 @@ impl Footplate {
         })
         .detach();
     }
-    /// What the switch's button says where there is no yardr: the offer,
-    /// and once an install failed, that it can be tried again.
-    fn switch_install_word(&self) -> &'static str {
-        match self.switch_note.as_deref() {
-            Some(fetch::NOT_THERE) => "install yardr",
-            _ => "try again",
-        }
-    }
     /// Runs yardr's installer for the switch, on the person's word, showing
     /// what it prints, and reads the switch with the yardr it left. A
     /// failure stands in the switch's note, in the installer's words.
@@ -397,26 +436,22 @@ impl Footplate {
         self.switch_busy = None;
         self.switch_troubles = Vec::new();
         self.switch_note = None;
+        self.login_said = None;
         self.switch_question = None;
     }
     /// Whether the open yard is proven to be a stopped one: its home
     /// holds a yard, and nothing answers there.
     pub(crate) fn yard_is_stopped(&self) -> bool {
-        self.down.is_some() && self.switch_status.is_some() && !self.answers_under_adding()
+        self.down.is_some() && self.switch_status.is_some()
     }
     /// Whether the open yard answered in this run and is away now, asked
     /// again every few seconds: its rows and its open row stay on screen
     /// as last seen, marked stale by the one quiet line, and its sends
     /// are held until it answers. A yard never reached, one that no
     /// longer lets this device in, and one that could not be opened keep
-    /// the away screen, which says what to do. So does one that answered
-    /// while a way's fields stood open: it is not away, but its screen
-    /// stands until the person leaves the fields.
+    /// the away screen, which says what to do.
     pub(crate) fn reconnecting(&self) -> bool {
-        self.down.is_some()
-            && self.model.is_some()
-            && self.away == Away::Trying
-            && !self.answered_while_adding
+        self.down.is_some() && self.model.is_some() && self.away == Away::Trying
     }
     /// Whether the open yard is a stopped one of this machine that is
     /// reconnecting: the last reading says neither its server nor its
@@ -429,24 +464,6 @@ impl Footplate {
                 self.switch_status.as_ref(),
                 Some(status) if !status.server_running() && !status.daemon_running()
             )
-    }
-    /// The quiet line where the list has no status row for it: a yard at
-    /// an address, while it is reconnecting. A yard of this machine says
-    /// it in the status row instead. A small strip at the top of the
-    /// conversation; after the reconnect it goes away with the state.
-    pub(crate) fn reconnect_strip(&self, palette: Palette) -> Option<impl IntoElement> {
-        (self.reconnecting() && matches!(self.switch_for(), SwitchFor::Far)).then(|| {
-            div()
-                .debug_selector(|| "reconnecting".to_string())
-                .flex_none()
-                .px_3()
-                .py_1()
-                .text_sm()
-                .text_color(palette.faint)
-                .border_b_1()
-                .border_color(palette.line)
-                .child("Reconnecting…")
-        })
     }
     /// Looks for the switch's yardr again, after there was none.
     pub(crate) fn switch_retry(&mut self, cx: &mut Context<Self>) {
@@ -476,6 +493,17 @@ impl Footplate {
         }
         self.switch_busy = Some(SwitchBusy::Login);
         self.switch_note = None;
+        self.login_said = None;
+        // What yardr could not start or install the last time is asked of it
+        // again, and is said no longer: the toast of it waits for no answer.
+        if on {
+            self.troubles_healed();
+            if let Some(model) = self.model.as_mut()
+                && model.notice.sent
+            {
+                model.notice = model::Notice::default();
+            }
+        }
         cx.notify();
         let (opening, running) = (self.opening, self.down.is_none());
         cx.spawn(async move |this, cx| {
@@ -495,31 +523,41 @@ impl Footplate {
                 this.switch_busy = None;
                 match did {
                     LoginDid::Checked(Ok(up)) => {
-                        let failed: Vec<String> = up
+                        let mut failed: Vec<String> = up
                             .login
                             .iter()
                             .filter(|unit| unit.error.is_some())
                             .map(|unit| unit.said())
                             .collect();
+                        // It starts a stopped yard as well: what did not
+                        // start is said as Start says it, and last, where
+                        // `troubles_healed` takes it off again.
+                        if !up.up {
+                            this.switch_troubles = up.not_started();
+                            if this.model.is_some() {
+                                failed.extend(this.switch_troubles.clone());
+                            }
+                        }
                         if !failed.is_empty() {
-                            this.notice(failed.join("\n"), cx);
+                            this.login_told(model::Notice::sent(failed.join("\n")), cx);
                         }
                     }
-                    LoginDid::Checked(Err(why)) => this.notice(why, cx),
+                    LoginDid::Checked(Err(why)) => {
+                        this.login_told(model::Notice::sent(why), cx);
+                    }
                     LoginDid::Unchecked(Ok(uninstalled)) => {
                         if uninstalled.removed && uninstalled.unloaded && running {
                             this.start_yard(cx);
                         }
-                        this.done(
-                            match uninstalled.removed {
-                                true => "The daemon's login service is removed. herdr's server still starts at login: its service is shared by every yard on this machine, and yardr removes it only once the yard is stopped.",
-                                false => "No login service was installed.",
-                            }
-                            .to_string(),
-                            cx,
-                        );
+                        let said = match uninstalled.removed {
+                            true => "The daemon's login service is removed. herdr's server still starts at login: its service is shared by every yard on this machine, and yardr removes it only once the yard is stopped.",
+                            false => "No login service was installed.",
+                        };
+                        this.login_told(model::Notice::done(said.to_string()), cx);
                     }
-                    LoginDid::Unchecked(Err(why)) => this.notice(why, cx),
+                    LoginDid::Unchecked(Err(why)) => {
+                        this.login_told(model::Notice::sent(why), cx);
+                    }
                 }
                 this.refresh_switch(cx);
                 cx.notify();
@@ -527,6 +565,14 @@ impl Footplate {
             .ok();
         })
         .detach();
+    }
+    /// Says what a change of "Start at login" came to: over the window, or
+    /// under the switch where no yard was read, since no toast stands then.
+    fn login_told(&mut self, notice: model::Notice, cx: &mut Context<Self>) {
+        match self.model.is_some() {
+            true => self.say_in(self.session, notice, cx),
+            false => self.login_said = Some(notice),
+        }
     }
     /// Reads Agents & you anew: the near yard's operator settings, as the
     /// setup reads doctor. Off the window's thread; an answer that comes
@@ -565,7 +611,9 @@ impl Footplate {
                         // Unset, or newer than this footplate: the setup's
                         // default, the most guidance.
                         this.operator_style = setup::style_at(&operator.style).unwrap_or(0);
-                        set_input_value(this.handle, &this.operator_about, operator.note, cx);
+                        let note = operator.note.clone();
+                        set_input_value(this.handle, &this.operator_about, note, cx);
+                        this.operator_kept = operator;
                         this.operator_read = true;
                     }
                     Err(why) => this.operator_said = Some(why),
@@ -576,10 +624,50 @@ impl Footplate {
         })
         .detach();
     }
-    /// Saves Agents & you: the chosen style and the line about the
-    /// operator. An emptied line unsets the note. What came of it stands
-    /// under the section: a change reaches the next session.
-    pub(crate) fn save_operator(&mut self, cx: &mut Context<Self>) {
+    /// A press on a style: it stands chosen and is saved at once, with the
+    /// line about the operator as the yard keeps it. While a save is
+    /// underway it waits for its end; the style that is kept asks nothing.
+    pub(crate) fn pick_operator_style(&mut self, at: usize, cx: &mut Context<Self>) {
+        let key = setup::STYLES[at].0;
+        if !self.operator_read || self.operator_busy == Some(OperatorBusy::Reading) {
+            return;
+        }
+        // The press can be what took the person out of the line about them,
+        // whose save is then on its way: the style follows it.
+        if self.operator_busy == Some(OperatorBusy::Saving) {
+            self.operator_style = at;
+            self.operator_next = Some(at);
+            cx.notify();
+            return;
+        }
+        if self.operator_kept.style == key {
+            return;
+        }
+        let settings = setup::OperatorSettings {
+            style: key.to_string(),
+            note: self.operator_kept.note.clone(),
+        };
+        self.save_operator(settings, false, cx);
+    }
+    /// Saves the line about the operator that is typed, with the style as it
+    /// stands. An emptied line unsets the note.
+    pub(crate) fn save_operator_about(&mut self, cx: &mut Context<Self>) {
+        let settings = setup::OperatorSettings {
+            style: setup::STYLES[self.operator_style].0.to_string(),
+            note: self.operator_about.read(cx).value().trim().to_string(),
+        };
+        self.save_operator(settings, true, cx);
+    }
+    /// Saves the operator's settings, `about` where it is the line that was
+    /// changed. What came of it stands under what was changed: a change
+    /// reaches the next session, and a refused style goes back to the one
+    /// the yard keeps, while a refused line stays as it was typed.
+    fn save_operator(
+        &mut self,
+        settings: setup::OperatorSettings,
+        about: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.operator_busy.is_some()
             || !self.operator_read
             || !self.model.as_ref().is_some_and(Model::is_operator)
@@ -589,26 +677,40 @@ impl Footplate {
         let Some(yardr) = self.switch_yardr() else {
             return;
         };
-        let style = setup::STYLES[self.operator_style].0.to_string();
-        let note = self.operator_about.read(cx).value().trim().to_string();
+        self.operator_style = setup::style_at(&settings.style).unwrap_or(0);
         self.operator_busy = Some(OperatorBusy::Saving);
         self.operator_said = None;
         cx.notify();
         let opening = self.opening;
         cx.spawn(async move |this, cx| {
-            let saved = cx
+            let (saved, settings) = cx
                 .background_executor()
-                .spawn(async move { yardr.set_operator(&style, &note) })
+                .spawn(async move {
+                    let saved = yardr.set_operator(&settings.style, &settings.note);
+                    (saved, settings)
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if this.opening != opening {
                     return;
                 }
                 this.operator_busy = None;
+                this.operator_about_said = about;
+                this.operator_refused = saved.is_err();
                 this.operator_said = Some(match saved {
-                    Ok(()) => "Saved. The next session picks it up.".to_string(),
-                    Err(why) => why,
+                    Ok(()) => {
+                        this.operator_kept = settings;
+                        "Saved. The next session picks it up.".to_string()
+                    }
+                    Err(why) => {
+                        this.operator_style =
+                            setup::style_at(&this.operator_kept.style).unwrap_or(0);
+                        why
+                    }
                 });
+                if let Some(at) = this.operator_next.take() {
+                    this.pick_operator_style(at, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -633,6 +735,8 @@ impl Footplate {
         self.operator_busy = None;
         self.operator_read = false;
         self.operator_said = None;
+        self.operator_kept = setup::OperatorSettings::default();
+        self.operator_next = None;
         // The Shell cards switch's confirm and change are that yard's.
         self.shell_cards_confirm = false;
         self.shell_cards_busy = None;
@@ -649,9 +753,14 @@ impl Footplate {
         self.agents_route_confirm = None;
         self.agents_route_saved = None;
         self.agents_route_failed = None;
+        // The depots, with what is asked for one, are that yard's.
+        self.depots.reset();
         // The Providers switch is scoped to that yard too; its late answer
         // is ignored with the old session, so do not carry its pulled state.
         self.providers_pulled = None;
+        // The Invite form goes with what was typed: the card would be filed
+        // in the yard shown now, whose keys it would hold unseen.
+        self.shut_invite(None, cx);
     }
 
     /// The open yard is another: what Telemetry said of the last is gone
@@ -663,7 +772,7 @@ impl Footplate {
         self.telemetry_copied = None;
     }
     /// The device of the yard called `name` is to be paired again: the
-    /// settings, with a code to type for that yard's address. From where a
+    /// dialog, with a code to type for that yard's address. From where a
     /// yard said this device is not let in, it is the open one.
     pub(crate) fn pair_again(
         &mut self,
@@ -671,21 +780,13 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pairing || self.signing_in {
+        if self.asking_again(window, cx) {
             return;
         }
-        if !self.settings_open {
-            self.toggle_settings(window, cx);
-        }
-        // The code is typed in the yards section, whatever stood open.
-        self.pick_section(Section::Yards, cx);
-        self.shut_menu();
-        self.adding = Some(Adding::Again(name.unwrap_or_else(|| self.yard.clone())));
-        self.yard_said = None;
         self.code
             .update(cx, |input, cx| input.set_value("", window, cx));
-        window.focus(&self.code.focus_handle(cx), cx);
-        cx.notify();
+        let name = name.unwrap_or_else(|| self.yard.clone());
+        self.ask_yard(Adding::Again(name), &self.code.clone(), window, cx);
     }
     /// Opens the member yard's pairing form for a QR the operator opened on
     /// the yard's own screen. A pairing opened by the edge cannot give the
@@ -696,13 +797,13 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pairing || self.signing_in || self.env.yard.is_some() {
+        if self.env.yard.is_some() {
             return;
         }
         self.pair_again(Some(name.to_string()), window, cx);
     }
     /// The hosted yard called `name` is to be signed in again: the
-    /// settings, with the Kratos account's email and password to type for
+    /// dialog, with the Kratos account's email and password to type for
     /// that yard's address. From where the edge no longer knows the
     /// session, it is the open one. The email stands filled where the yard
     /// names its account.
@@ -712,17 +813,9 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pairing || self.signing_in || self.env.yard.is_some() {
+        if self.env.yard.is_some() || self.asking_again(window, cx) {
             return;
         }
-        if !self.settings_open {
-            self.toggle_settings(window, cx);
-        }
-        // The account is typed in the yards section, whatever stood open.
-        self.pick_section(Section::Yards, cx);
-        self.shut_menu();
-        self.adding = Some(Adding::SignInAgain(name.to_string()));
-        self.yard_said = None;
         let account = self
             .settings
             .yard(name)
@@ -732,8 +825,8 @@ impl Footplate {
             .update(cx, |input, cx| input.set_value(&account, window, cx));
         self.password
             .update(cx, |input, cx| input.set_value("", window, cx));
-        window.focus(&self.email.focus_handle(cx), cx);
-        cx.notify();
+        let asked = Adding::SignInAgain(name.to_string());
+        self.ask_yard(asked, &self.email.clone(), window, cx);
     }
     /// Sends the code that is typed to the yard it is for, and opens that
     /// yard as the device the code was for: a yard that is added, at the
@@ -914,6 +1007,7 @@ impl Footplate {
         // would be pinned for nothing.
         let pake = session.is_some() && channel.is_none();
         self.pairing = true;
+        self.yard_asking = Some(adding.clone());
         self.yard_said = None;
         cx.spawn(async move |this, cx| {
             let answer = cx
@@ -1026,12 +1120,12 @@ impl Footplate {
                 .await;
             this.update(cx, |this, cx| {
                 this.pairing = false;
+                this.yard_asking = None;
                 cx.notify();
                 match answer {
                     Ok(said) => {
                         // The code is used up.
                         set_input_value(this.handle, &this.code, String::new(), cx);
-                        this.yard_said = Some(said);
                         this.shut_adding(cx);
                         // Pairing took place in the captured yard, but
                         // ordinary settings (size, look, notifications)
@@ -1092,13 +1186,14 @@ impl Footplate {
                                 _ => None,
                             };
                             this.reopen_anew(again, cx);
+                            this.yard_came_to(model::Notice::done(said), cx);
                         } else {
-                            this.yard_said = Some(
+                            this.yard_came_to(model::Notice::fault(
                                 "The yard paired this device, but its settings entry is no longer there. Add it again or remove the device at the yard: yardr user device rm <user> <device>".to_string(),
-                            );
+                            ), cx);
                         }
                     }
-                    Err(why) => this.yard_said = Some(why),
+                    Err(why) => this.yard_came_to(model::Notice::fault(why), cx),
                 }
             })
             .ok();
@@ -1185,8 +1280,7 @@ impl Footplate {
         };
         let email = self.email.read(cx).value().trim().to_string();
         if email.is_empty() {
-            self.yard_said =
-                Some("An email is wanted: the Kratos account to sign in as.".to_string());
+            self.yard_said = Some("An email is wanted: your account's at the host.".to_string());
             return;
         }
         // The masked field gives up the password before the request starts,
@@ -1195,10 +1289,11 @@ impl Footplate {
         self.password
             .update(cx, |input, cx| input.set_value("", window, cx));
         if password.is_empty() {
-            self.yard_said = Some("A password is wanted: the Kratos account's.".to_string());
+            self.yard_said = Some("A password is wanted: your account's at the host.".to_string());
             return;
         }
         self.signing_in = true;
+        self.yard_asking = Some(adding.clone());
         self.yard_said = None;
         cx.spawn(async move |this, cx| {
             let answer = cx
@@ -1223,6 +1318,7 @@ impl Footplate {
                 .await;
             this.update(cx, |this, cx| {
                 this.signing_in = false;
+                this.yard_asking = None;
                 cx.notify();
                 // The password is sent: it stands in no field any longer,
                 // whatever the sign-in came to.
@@ -1230,7 +1326,7 @@ impl Footplate {
                 let (account, handle) = match answer {
                     Ok(signed) => signed,
                     Err(why) => {
-                        this.yard_said = Some(why);
+                        this.yard_came_to(model::Notice::fault(why), cx);
                         return;
                     }
                 };
@@ -1259,27 +1355,31 @@ impl Footplate {
                             Some((settings, name)) => {
                                 this.set(settings, cx);
                                 this.reopen(cx);
-                                this.adding = Some(Adding::Again(name));
-                                this.yard_said = Some(format!(
-                                    "Signed in as {account}: now pair this device with the full QR from the yard's own screen."
-                                ));
-                                let focus = this.code.focus_handle(cx);
-                                let handle = this.handle;
-                                // Afterwards: the window is not to be had
-                                // while the sign-in's answer is still on
-                                // its way.
-                                cx.defer(move |cx| {
-                                    let _ = handle.update(cx, |_, window, cx| {
-                                        window.focus(&focus, cx)
+                                // Where the fields were left meanwhile the
+                                // yard's own screen offers to pair.
+                                if this.adding == Some(Adding::Hosted) {
+                                    this.adding = Some(Adding::Again(name));
+                                    let focus = this.code.focus_handle(cx);
+                                    let handle = this.handle;
+                                    // Afterwards: the window is not to be
+                                    // had while the sign-in's answer is
+                                    // still on its way.
+                                    cx.defer(move |cx| {
+                                        let _ = handle.update(cx, |_, window, cx| {
+                                            window.focus(&focus, cx)
+                                        });
                                     });
-                                });
+                                }
+                                this.yard_came_to(model::Notice::done(format!(
+                                    "Signed in as {account}: now pair this device with the full QR from the yard's own screen."
+                                )), cx);
                             }
                             None => {
-                                this.yard_said = Some(
+                                this.shut_adding(cx);
+                                this.yard_came_to(model::Notice::fault(
                                     "Signed in, but its settings entry is no longer there. Add the yard again."
                                         .to_string(),
-                                );
-                                this.shut_adding(cx);
+                                ), cx);
                             }
                         }
                     }
@@ -1302,18 +1402,19 @@ impl Footplate {
                             });
                         match next {
                             Some(settings) => {
-                                this.yard_said = Some(format!("Signed in as {account}."));
                                 this.shut_adding(cx);
                                 this.set(settings, cx);
                                 // The session it was opened with is not
                                 // the edge's any more: the yard is opened
                                 // with the new one.
                                 this.reopen_anew(Some(name), cx);
+                                let said = format!("Signed in as {account}.");
+                                this.yard_came_to(model::Notice::done(said), cx);
                             }
                             None => {
-                                this.yard_said = Some(format!(
+                                this.yard_came_to(model::Notice::fault(format!(
                                     "Signed in, but the yard {name} is no longer a hosted yard of the list. Add it again."
-                                ));
+                                )), cx);
                             }
                         }
                     }
@@ -1334,9 +1435,26 @@ impl Footplate {
                 format!("{} · signed in as {}", yard.address, yard.account)
             }
             (true, _) => yard.address.clone(),
-            (false, true) => "by this run's socket".to_string(),
+            (false, true) => "this run's socket".to_string(),
             (false, false) => yard.socket.clone(),
         }
+    }
+    /// What a yard's row says before how it is reached: that this device is
+    /// sealed to it, or paired with it, which it is only where it has a token
+    /// of it. A yard of this machine is the usual one, and is not said to be.
+    fn yard_kind(&self, yard: &settings::Yard) -> Option<&'static str> {
+        let file = self.kept.as_deref();
+        match (yard.sealed(file), yard.kind()) {
+            (true, _) => Some("Sealed to this yard"),
+            (false, "local") => None,
+            (false, _) if !yard.has_token(file) => Some("Not paired"),
+            (false, _) => Some("Paired"),
+        }
+    }
+    /// Whether the window has more than one yard to tell apart: only then is
+    /// a yard named beside what is of it.
+    pub(crate) fn several_yards(&self) -> bool {
+        self.env.yard.is_none() && self.settings.yards.len() > 1
     }
     /// What the settings say of a yard of the list after its name and its
     /// kind: that it is not reached, with the short why, that it is the
@@ -1367,146 +1485,101 @@ impl Footplate {
     /// the list as a card with its name, its kind, its reach and what
     /// waits in it, and the fields of one that is added. With a yard
     /// named by the environment there is that one alone, to pair again.
-    pub(crate) fn talk_yards(
-        &self,
-        setting: impl Fn(String, String) -> Div,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let faint = |text: String| div().text_sm().text_color(palette.faint).child(text);
-        let mut yard = setting(
-            "yards".to_string(),
-            format!(
-                "the window shows {} · {SECONDARY}+y lists them · {SECONDARY}+1 to 9 opens one",
-                self.which_yard()
-            ),
-        )
-        .child(
+    pub(crate) fn talk_yards(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let quiet = |text: String| {
             div()
-                .debug_selector(|| "pairing gives".to_string())
-                .text_sm()
-                .child(PAIRING_GIVES),
-        );
-        match &self.env.yard {
-            Some(address) => {
-                yard = yard
-                    .child(faint(format!(
-                        "FOOTPLATE_YARD is set, and this window is of the one yard it names: {address}. The yards of the settings are for a start without it."
-                    )))
-                    .child(div().flex().child(
-                        Button::new("yard again")
-                            .primary()
-                            .label("pair again")
-                            .debug_selector(|| "yard again".to_string())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.pair_again(None, window, cx)
-                            })),
-                    ));
-            }
-            None => {
-                for listed in &self.settings.yards {
-                    yard = yard.child(self.yard_card(listed, palette, cx));
-                }
-                yard = yard.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        // A yard of this machine is reached by its socket,
-                        // which Windows has not.
-                        .children(cfg!(unix).then(|| {
-                            Button::new("add near")
-                                .outline()
-                                .label("add a yard of this machine")
-                                .debug_selector(|| "add near".to_string())
-                                .when(self.adding == Some(Adding::Near), |el| el.bg(palette.open))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.add_yard(Adding::Near, window, cx)
-                                }))
-                        }))
-                        .child(
-                            Button::new("add far")
-                                .outline()
-                                .label("add a yard at an address")
-                                .debug_selector(|| "add far".to_string())
-                                .when(self.adding == Some(Adding::Far), |el| el.bg(palette.open))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.add_yard(Adding::Far, window, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("add hosted")
-                                .outline()
-                                .label("add a hosted yard")
-                                .debug_selector(|| "add hosted".to_string())
-                                .when(self.adding == Some(Adding::Hosted), |el| {
-                                    el.bg(palette.open)
-                                })
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.add_yard(Adding::Hosted, window, cx)
-                                })),
-                        ),
-                );
-            }
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.faint)
+                .child(text)
+        };
+        let shown = match self.hints() {
+            true => format!(
+                "This window shows {}. {} lists the yards; {} to 9 opens one.",
+                self.which_yard(),
+                spell("secondary-y", MAC),
+                spell("secondary-1", MAC)
+            ),
+            false => format!("This window shows {}.", self.which_yard()),
+        };
+        let page =
+            div().flex().flex_col().gap_3().child(quiet(shown)).child(
+                setting_note("pairing gives", PAIRING_GIVES, palette).text_color(palette.text),
+            );
+        // What came of the last change, once nothing is asked for any more:
+        // while something is, it is said there.
+        let said = (self.yard_said.as_ref())
+            .filter(|_| self.adding.is_none())
+            .map(|said| self.yard_told(said, palette));
+        if let Some(address) = &self.env.yard {
+            return page
+                .child(quiet(format!(
+                    "FOOTPLATE_YARD is set, and this window is of the one yard it names: {address}. The yards of the settings are for a start without it."
+                )))
+                .child(div().flex().child(
+                    button_bezel("yard again", "Pair Again\u{2026}").on_click(
+                        cx.listener(|this, _, window, cx| this.pair_again(None, window, cx)),
+                    ),
+                ))
+                .children(said);
         }
-        yard.children(self.yard_asked(palette, cx))
+        let mut rows = group("yards", palette);
+        for (place, listed) in self.settings.yards.iter().enumerate() {
+            rows = rows.child(self.yard_card(listed, place == 0, palette, cx));
+        }
+        let add = tipped(
+            button_bezel("yard add", "Add Yard\u{2026}")
+                .on_click(cx.listener(|this, _, window, cx| this.open_add_yard(window, cx))),
+            "yard add",
+            commands::tip(commands::Id::NewYard),
+        );
+        page.child(rows)
+            .child(div().flex().child(add))
+            .children(said)
     }
-    /// One yard of the list as a card: its name, its kind, its reach and
-    /// what waits in it, with Open where it is not the open one and a ⋯
-    /// menu holding pair again, rename and remove (and the sign-in again
-    /// of a hosted yard). Where the yard is renamed, the form stands in
-    /// its card, where its menu stood. Nothing on a card is a setting of
-    /// the yard: start at login is the Yard view's.
+    /// The row of one yard of the settings: its name, what kind it is and how
+    /// it is reached, how it stands and what waits in it, then what opens it,
+    /// pairs this device with it where it is another account's, and its ⋯. A
+    /// yard that is renamed is renamed in place.
     pub(crate) fn yard_card(
         &self,
         listed: &settings::Yard,
+        first: bool,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> impl IntoElement {
         let name = listed.name.clone();
         let open = name == self.yard;
+        let away = self.unreached.contains_key(&name);
         let state = self.yard_state(listed);
-        let count = (state == "open").then(|| self.yard_waits(&name));
-        let reach = match (listed.is_far(), listed.socket.is_empty()) {
-            (true, _) if listed.is_hosted() && !listed.account.is_empty() => {
-                format!("{} · signed in as {}", listed.address, listed.account)
-            }
-            (true, _) => listed.address.clone(),
-            (false, true) => "by this run's socket".to_string(),
-            (false, false) => listed.socket.clone(),
-        };
-        let mut actions = div().flex_none().flex().items_center().gap_2();
+        // What waits is said where something does.
+        let count = (state == "open")
+            .then(|| self.yard_waits(&name))
+            .filter(|count| count != NOTHING_WAITS);
+        let kind = self.yard_kind(listed);
+        let mut acts = div().flex_none().flex().items_center().gap_2();
         if !open {
-            let at = format!("yard open {name}");
-            actions = actions.child(
-                Button::new(SharedString::from(at.clone()))
-                    .outline()
-                    .label("open")
-                    .debug_selector(move || at.clone())
-                    .on_click(cx.listener({
-                        let name = name.clone();
-                        move |this, _, window, cx| this.switch_to(&name, window, cx)
-                    })),
+            acts = acts.child(
+                in_row(button_bezel(format!("yard open {name}"), "Open")).on_click(cx.listener({
+                    let name = name.clone();
+                    move |this, _, window, cx| this.switch_to(&name, window, cx)
+                })),
             );
         }
         // A yard of another account's is paired by its member alone: the
         // button is theirs, beside the yard.
         if listed.member().is_some() {
-            let at = format!("yard pair this {name}");
-            actions = actions.child(
-                Button::new(SharedString::from(at.clone()))
-                    .primary()
-                    .label("pair this device")
-                    .debug_selector(move || at.clone())
-                    .on_click(cx.listener({
-                        let name = name.clone();
-                        move |this, _, window, cx| this.pair_this_device(&name, window, cx)
-                    })),
+            acts = acts.child(
+                in_row(button_bezel(
+                    format!("yard pair this {name}"),
+                    self.pair_label(listed),
+                ))
+                .on_click(cx.listener({
+                    let name = name.clone();
+                    move |this, _, window, cx| this.pair_this_device(&name, window, cx)
+                })),
             );
         }
-        // The ⋯ and, while it stands open, its kit menu hung under it, as
-        // the Agents and Decide bands hang theirs.
+        // The ⋯ and, while it stands open, its kit menu hung under it.
         let at = format!("yard menu {name}");
         let key = format!("yard {name}");
         let menu = (self.providers_menu.as_deref() == Some(key.as_str()))
@@ -1516,183 +1589,236 @@ impl Footplate {
                 let spot = self.panel_spots.spot(&at);
                 menu_frame_through(format!("{at} list"), popup, spot, cx)
             });
-        let dots = div().relative().flex_none().child(
-            Button::new(SharedString::from(at.clone()))
-                .outline()
-                .label("…")
-                .debug_selector({
-                    let at = at.clone();
-                    move || at.clone()
-                })
-                .tooltip("Yard actions")
-                .on_click(cx.listener({
-                    let name = name.clone();
-                    move |this, _, _, cx| this.toggle_menu(&name, cx)
-                })),
-        );
-        actions = actions.child(kit_hang(dots, at, &self.panel_spots, menu));
-        let mut card = div()
-            .debug_selector({
+        // Remove… asks where the menu stood.
+        let removal = (self.yard_removing.as_ref())
+            .filter(|asked| asked.yard == name)
+            .map(|asked| {
                 let name = name.clone();
-                move || format!("yard row {name}")
-            })
-            .rounded_lg()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.side)
-            .p_3()
+                confirm_popover(
+                    Question::new(
+                        format!("yard removal {name}"),
+                        asked.question.clone(),
+                        self.panel_spots.hang(&at, CONFIRM_TALL),
+                    )
+                    .body(asked.goes.clone()),
+                    "remove",
+                    "Remove",
+                    true,
+                    palette,
+                    cx,
+                    Self::keep_yard,
+                    move |this, cx| this.remove_yard(&name, cx),
+                )
+            });
+        let dots = dots_control(
+            at.clone(),
+            menu.is_some() || removal.is_some(),
+            cx.listener({
+                let name = name.clone();
+                move |this, _, _, cx| this.toggle_menu(&name, cx)
+            }),
+        );
+        let dots = tipped_row(
+            div()
+                .id(SharedString::from(format!("{at} tip")))
+                .child(dots),
+            &format!("{at} tip"),
+            tip_words("Yard Actions"),
+        );
+        acts = acts.child(kit_hang(
+            div().relative().flex_none().child(dots),
+            at,
+            &self.panel_spots,
+            removal.or(menu),
+        ));
+        let reach = match kind {
+            Some(kind) => format!("{kind} \u{b7} {}", Self::yard_reach(listed)),
+            None => begun(&Self::yard_reach(listed)),
+        };
+        let reached = format!("yard reach {name}");
+        let second = div()
+            .w_full()
+            .min_w_0()
             .flex()
-            .flex_col()
-            .gap_2()
+            .items_center()
+            .gap_1()
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child(tipped_row(
+                div()
+                    .id(SharedString::from(reached.clone()))
+                    .debug_selector({
+                        let selector = reached.clone();
+                        move || selector.clone()
+                    })
+                    .min_w_0()
+                    .truncate()
+                    .child(reach.clone()),
+                &reached,
+                tip_words(reach),
+            ))
+            .children((!away && state != NOTHING_WAITS).then(|| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap_1()
+                    .child("\u{b7}")
+                    .child(state.clone())
+            }))
+            .children(count.map(|count| {
+                let selector = format!("yard count {name}");
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap_1()
+                    .child("\u{b7}")
+                    .child(div().debug_selector(move || selector.clone()).child(count))
+            }));
+        // What keeps the window from it has a line of its own, whole.
+        let kept_out = away.then(|| {
+            div()
+                .w_full()
+                .flex()
+                .items_start()
+                .gap_1()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.warn)
+                .child(on_first_line(TYPE_META).child(status_mark(
+                    MarkShape::Triangle,
+                    palette.warn,
+                    palette,
+                )))
+                .child(div().min_w_0().child(state))
+        });
+        // Where the words would have no room beside the buttons, these take
+        // a line of their own.
+        let line = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .child(yard_mark(&name, palette))
             .child(
                 div()
+                    .flex_1()
+                    .min_w(rems(YARD_WORDS))
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .flex_col()
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .text_size(rems(TYPE_LABEL))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(listed.title()),
+                    )
+                    .child(second)
+                    .children(kept_out),
+            )
+            .child(acts.ml_auto());
+        let renamed = matches!(&self.adding, Some(Adding::Rename(at)) if *at == name);
+        let row = group_row(format!("yard row {name}"), first, palette).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(line)
+                .when(renamed, |el| {
+                    el.child(
+                        div()
+                            .key_context(keys::FORM_CONTEXT)
+                            .pl(px(ROW_LAMP + 12.))
+                            .pb_1()
                             .flex()
                             .flex_col()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(listed.title()),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_sm()
-                                            .text_color(palette.faint)
-                                            .child(match listed.sealed(self.kept.as_deref()) {
-                                                true => "sealed to this yard",
-                                                false => listed.kind(),
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_right()
-                                            .text_sm()
-                                            .text_color(palette.faint)
-                                            .child(state),
-                                    ),
-                            ),
+                            .gap_2()
+                            .children(self.rename_asked(&name, palette, cx)),
                     )
-                    .child(actions),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .truncate()
-                    .child(reach),
-            );
-        if let Some(count) = count {
-            card = card.child(
-                div()
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("yard count {name}")
-                    })
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .text_right()
-                    .child(count),
-            );
-        }
-        if matches!(&self.adding, Some(Adding::Rename(at)) if *at == name) {
-            card = card.children(self.rename_asked(&name, palette, cx));
-        }
-        card
+                }),
+        );
+        menu_on_right_press(row, key, cx)
     }
     /// "Start at login" on the Yard view's Start at login, which is listed
-    /// for a yard of this machine alone (`Footplate::login_offered`), as
-    /// its one band: the yard's daemon starts at login, and herdr's server
-    /// with it, by the one service every yard on this machine shares. On is
-    /// the yard starting at login, both halves, with its lamp lit. A yard at
-    /// an address starts nothing on this machine, so it has no such entry.
-    /// The switch stands at the band's right end, its help line under the
-    /// pointer on the name and on the switch, and under the face one faint
-    /// line for what came of a switch.
-    pub(crate) fn login_card(&self, palette: Palette, cx: &mut Context<Self>) -> Thing {
-        let mut thing = Thing::new("login band", LOGIN, palette);
-        match self.switch_status.as_ref() {
+    /// for a yard of this machine alone (`Footplate::login_offered`): the
+    /// yard's daemon starts at login, and herdr's server with it, by the one
+    /// service every yard on this machine shares. On is the yard starting at
+    /// login, both halves. A yard at an address starts nothing on this
+    /// machine, so it has no such entry. The switch has its help under its
+    /// label, and what yardr said under the row.
+    pub(crate) fn login_card(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let quiet = |words: &str| setting_help("login help", words.to_string(), palette);
+        let mut unread = false;
+        let (help, control) = match self.switch_status.as_ref() {
             Some(status) if status.daemon_service().supported => {
                 let on = status.starts_at_login();
-                let help = self.login_help(status);
-                thing.tip = Some(help.clone());
-                thing.lamp = Some(match on {
-                    true => Lamp::Ok,
-                    false => Lamp::Off,
-                });
-                thing.tone = match on {
-                    true => Tone::Plain,
-                    false => Tone::Quiet,
+                let tip = match on {
+                    true => "Turn Off",
+                    false => "Turn On",
                 };
-                thing.right.push(
-                    div()
-                        .id("login help")
-                        .child(ButtonGroup::new("login").outline().small().children(
-                            [("off", false), ("on", true)].map(|(name, want)| {
-                                Button::new(SharedString::from(format!("login {name}")))
-                                    .label(name)
-                                    .selected(want == on)
-                                    .tab_stop(false)
-                                    .debug_selector(move || format!("login {name}"))
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| this.set_login(want, cx)),
-                                    )
-                            }),
-                        ))
-                        .when(self.switch_busy.is_some(), |el| el.opacity(0.5))
-                        .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
-                        .into_any_element(),
-                );
+                let busy = self.switch_busy.is_some();
+                let control = div().when(busy, |el| el.opacity(0.5)).child(ui::switch(
+                    "login",
+                    on,
+                    Some(tip_of(tip, None)),
+                    cx.listener(move |this, _: &bool, window, cx| {
+                        // The kit's Switch takes the focus with a press:
+                        // the window's keys go back to the window.
+                        window.focus(&this.focus, cx);
+                        this.set_login(!on, cx);
+                    }),
+                ));
+                (self.login_help(status), control)
             }
-            Some(_) => {
-                thing = thing.quiet_value(
-                    "this system has no service manager yardr writes to: nothing starts at login",
-                    palette,
-                );
-            }
+            Some(_) => (
+                "This system has no service manager yardr writes to: nothing starts at login"
+                    .to_string(),
+                div(),
+            ),
             None => {
-                thing = thing.quiet_value(
-                    match (&self.switch_note, self.switch_reading) {
-                        (Some(_), false) => "yardr could not be read.",
-                        _ => "asking yardr what starts at login…",
-                    },
-                    palette,
-                );
+                unread = self.switch_note.is_some() && !self.switch_reading;
+                let words = match unread {
+                    true => "yardr could not be read",
+                    false => "Asking yardr what starts at login\u{2026}",
+                };
+                (words.to_string(), div())
             }
-        }
-        thing.below.extend(self.switch_note.as_ref().map(|note| {
-            div()
-                .debug_selector(|| "switch note".to_string())
-                .text_sm()
-                .text_color(palette.faint)
-                .truncate()
-                .child(note.clone())
-                .into_any_element()
-        }));
-        thing
+        };
+        let row = field_row(
+            "login band",
+            LOGIN,
+            Some(quiet(&help)),
+            control,
+            (true, false),
+            palette,
+        );
+        let note = self.switch_note.as_ref().map(|note| {
+            under_row(match unread {
+                true => fault_line("switch note", note.clone(), palette),
+                false => setting_note("switch note", note.clone(), palette),
+            })
+        });
+        let said = self.login_said.as_ref().map(|said| {
+            under_row(match said.fault {
+                true => fault_line("login said", said.text.clone(), palette),
+                false => setting_note("login said", said.text.clone(), palette),
+            })
+        });
+        group("login rows", palette)
+            .child(match note.is_some() || said.is_some() {
+                true => noted(row),
+                false => row,
+            })
+            .children(said)
+            .children(note)
     }
     /// The one line of help under "start at login". Where the yard is
     /// stopped and the switch is off, switching on starts the yard now
     /// as well as at every login (`up --login` starts a stopped yard),
     /// so it says so before the click.
     pub(crate) fn login_help(&self, status: &setup::Status) -> String {
-        let help = "the yard's daemon and herdr's shared server start at login";
+        let help = "The yard's daemon and herdr's shared server start at login";
         // While the switch is busy a click starts nothing, so the help
         // names only login then.
         match !status.starts_at_login() && self.yard_is_stopped() && self.switch_busy.is_none() {
@@ -1700,148 +1826,250 @@ impl Footplate {
             false => help.to_string(),
         }
     }
-    /// The status row at each mode's list head. A yard at an address has
-    /// none: its processes are elsewhere. "Start at login" is a switch of
-    /// the Yard view, with the faint line for what came of a switch beside
-    /// it there.
-    pub(crate) fn switch_rows(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.first_run.is_some() {
-            return Vec::new();
+    /// How the open yard stands. What the window is doing with it comes
+    /// first, then whether it is away and why, then what the last reading of
+    /// this machine's yardr says. A stopped yard reads as stopped while it
+    /// reconnects too: the reading says what to start.
+    pub(crate) fn switch_now(&self) -> SwitchState {
+        let answers = self.yard_answers();
+        let short = |else_: &str| {
+            let why = self.unreached.get(&self.yard).copied();
+            why.unwrap_or(else_).to_string()
+        };
+        match (self.switch_for(), self.away) {
+            (SwitchFor::NoHome, _) => return SwitchState::NoHome,
+            (SwitchFor::Far, _) if answers => return SwitchState::Far,
+            (SwitchFor::Far, Away::Out) => {
+                return SwitchState::NotLetIn(short(session::PAIR_AGAIN));
+            }
+            (SwitchFor::Far, Away::SignedOut) => {
+                return SwitchState::SignedOut(short(session::SIGN_IN_AGAIN));
+            }
+            (SwitchFor::Far, _) if self.reconnecting() => return SwitchState::Reconnecting,
+            (SwitchFor::Far, Away::Stopped) if self.env.yard.is_none() && self.client.is_none() => {
+                return match self.settings.yard(&self.yard).filter(|yard| yard.is_far()) {
+                    Some(_) => SwitchState::NoToken(self.down.clone().unwrap_or_default()),
+                    None => SwitchState::Far,
+                };
+            }
+            (SwitchFor::Far, _) => return SwitchState::Far,
+            (SwitchFor::Near(_), _) => {}
         }
-        match self.switch_for() {
-            SwitchFor::Far => Vec::new(),
-            SwitchFor::NoHome => vec![
-                div()
-                    .debug_selector(|| "switch no home".to_string())
-                    .text_size(rems(0.8))
-                    .text_color(palette.faint)
-                    .child("the entry names no yard home")
-                    .into_any_element(),
-            ],
-            SwitchFor::Near(_) => vec![self.switch_state(palette, cx)],
+        match self.switch_busy {
+            Some(SwitchBusy::Starting) => return SwitchState::Starting,
+            Some(SwitchBusy::Stopping) => return SwitchState::Stopping,
+            Some(SwitchBusy::Installing) => return SwitchState::Installing,
+            _ => {}
+        }
+        let no_yardr = self.switch_program.is_none() && self.switch_note.is_some();
+        match self.switch_status.as_ref() {
+            _ if self.stopped_while_reconnecting() => SwitchState::Stopped,
+            _ if self.reconnecting() => SwitchState::Reconnecting,
+            _ if no_yardr => SwitchState::NoYardr { running: answers },
+            _ if answers => SwitchState::Running,
+            _ if !self.switch_troubles.is_empty() => {
+                SwitchState::Troubles(self.switch_troubles.join("; "))
+            }
+            _ if self.switch_program.is_none() => SwitchState::Unread,
+            _ if self.switch_noyard => SwitchState::NoYard,
+            None => SwitchState::Unread,
+            // Processes without a socket: half started, or half stopped.
+            // Start repairs it, and is safe to repeat.
+            Some(status) if status.server_running() || status.daemon_running() => {
+                SwitchState::HalfStarted
+            }
+            Some(_) => SwitchState::Stopped,
         }
     }
-    /// The one status row: a coloured dot, the yard's state, and
-    /// Start/Stop as a quiet text button at the right end. Running where
-    /// it answers, Starting and Stopping while it is started or stopped,
-    /// Stopped where nothing runs, or what the last start could not
-    /// start, in yardr's words. A stopped yard reads Stopped while it
-    /// reconnects too: the reading says what to start. Where the yard
-    /// answered in this run and is away now, and the reading says
-    /// something still runs or none says yet, the row is the one quiet
-    /// line that says so, Reconnecting with a grey dot, and Start stands
-    /// where a reading knows what to start.
-    pub(crate) fn switch_state(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let running = self.model.is_some() && (self.down.is_none() || self.answers_under_adding());
-        let (state, dot, button): (String, Rgba, Option<(&str, &str)>) = match self.switch_busy {
-            Some(SwitchBusy::Starting) => ("Yard starting…".to_string(), palette.accent, None),
-            Some(SwitchBusy::Stopping) => ("Yard stopping…".to_string(), palette.accent, None),
-            Some(SwitchBusy::Installing) => ("Installing yardr…".to_string(), palette.accent, None),
-            _ if self.stopped_while_reconnecting() => (
-                "Yard stopped".to_string(),
-                palette.faint,
-                Some(("switch start", "Start")),
-            ),
-            _ if self.reconnecting() => (
-                "Reconnecting…".to_string(),
-                palette.faint,
-                match (self.switch_yardr().is_some(), self.switch_note.is_some()) {
-                    (true, _) => Some(("switch start", "Start")),
-                    (false, true) => Some(("switch try again", self.switch_install_word())),
-                    (false, false) => None,
-                },
-            ),
-            _ if self.switch_program.is_none() && self.switch_note.is_some() => match running {
-                true => (
-                    "Yard running · yardr is not installed".to_string(),
-                    palette.warn,
-                    Some(("switch try again", self.switch_install_word())),
-                ),
-                false => (
-                    "yardr is not installed".to_string(),
-                    palette.warn,
-                    Some(("switch try again", self.switch_install_word())),
-                ),
-            },
-            _ if running => (
-                "Yard running".to_string(),
-                palette.ok,
-                Some(("switch stop", "Stop")),
-            ),
-            _ if !self.switch_troubles.is_empty() => (
-                self.switch_troubles.join("; "),
-                palette.warn,
-                Some(("switch start", "Start")),
-            ),
-            _ if self.switch_program.is_none() => ("…".to_string(), palette.faint, None),
-            _ if self.switch_noyard => ("No yard".to_string(), palette.faint, None),
-            _ => match self.switch_status.as_ref() {
-                None => ("…".to_string(), palette.faint, None),
-                // Processes without a socket: half started, or half
-                // stopped. Start repairs it, and is safe to repeat.
-                Some(status) if status.server_running() || status.daemon_running() => (
-                    "Yard starting…".to_string(),
-                    palette.accent,
-                    Some(("switch start", "Start")),
-                ),
-                Some(_) => (
-                    "Yard stopped".to_string(),
-                    palette.faint,
-                    Some(("switch start", "Start")),
-                ),
-            },
+    /// Whether the open yard answers now.
+    pub(crate) fn yard_answers(&self) -> bool {
+        self.model.is_some() && self.down.is_none()
+    }
+    /// What the status row's words need beside the state.
+    pub(crate) fn standing(&self) -> Standing<'_> {
+        Standing {
+            operator: self.model.as_ref().is_none_or(Model::is_operator),
+            near: !matches!(self.switch_for(), SwitchFor::Far),
+            answers: self.yard_answers(),
+            listed: self.env.yard.is_none(),
+            yardr: self.switch_yardr().is_some(),
+            note: self.switch_note.as_deref(),
+        }
+    }
+    /// What the row under the yard's head says, if anything: in the Yard
+    /// view always, elsewhere only what is news. The screen of a yard that
+    /// is away says all of it itself, with the button for it, so there is no
+    /// row over that screen. A first run has the yard in hand, and no row.
+    pub(crate) fn status_shown(&self, palette: Palette) -> Option<Status> {
+        if self.first_run.is_some() {
+            return None;
+        }
+        let (state, standing) = (self.switch_now(), self.standing());
+        if (self.agents_shown() && !self.settings_open) || self.switch_question.is_some() {
+            return Some(status_line(&state, &standing, palette));
+        }
+        let told = self.down.is_some() && !self.reconnecting() && !self.sheet_open();
+        match state {
+            _ if told => None,
+            state => status_news(&state, &standing, palette),
+        }
+    }
+    /// The status row: one line under the yard's head, with the state's
+    /// mark, its words and the one act that answers it, and under it what
+    /// that means for this window, where it takes a sentence.
+    pub(crate) fn status_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let status = self.status_shown(palette)?;
+        let (shape, color) = status.mark;
+        let selector = status.selector;
+        let words = div()
+            .id(selector)
+            .debug_selector(move || selector.to_string())
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .truncate()
+            .child(status.words);
+        let words = match status.tip {
+            Some(whole) => tipped_row(words, selector, tip_words(whole)),
+            None => words,
         };
-        let mut row = div()
-            .debug_selector(|| "switch state".to_string())
+        // Under the words, not under their mark.
+        let under = status.under.map(|under| {
+            div()
+                .debug_selector(|| "switch under".to_string())
+                .w_full()
+                .max_w(rems(LIST / 16.))
+                .pl(px(ROW_LAMP + 8.))
+                .pb_1p5()
+                .text_color(palette.faint)
+                .child(text_measured("switch under", under))
+        });
+        // Nobody was asked yet: the yard runs on, and Stop… is the way.
+        let let_go = self.stop_let_go_shown().then(|| {
+            div()
+                .debug_selector(|| "stop let go".to_string())
+                .w_full()
+                .max_w(rems(LIST / 16.))
+                .pl(px(ROW_LAMP + 8.))
+                .pb_1p5()
+                .text_color(palette.faint)
+                .child(STOP_LET_GO)
+        });
+        // No wider than a list column, so that the button stands by its words
+        // where the row runs across a whole pane.
+        let said = div()
+            .flex_none()
+            .h(rems(STATUS_ROW / 16.))
+            // The line under the row takes no height of its own.
+            .mb(px(-1.))
+            .w_full()
+            .max_w(rems(LIST / 16.))
             .flex()
             .items_center()
             .gap_2()
-            .child(
-                div()
-                    .debug_selector(|| "switch dot".to_string())
-                    .size(rems(0.5))
-                    .rounded_full()
-                    .bg(dot)
-                    .flex_none(),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(rems(0.8))
-                    .truncate()
-                    .when(state == "Reconnecting…", |el| {
-                        el.debug_selector(|| "reconnecting".to_string())
-                    })
-                    .child(state),
-            );
-        if let Some((id, text)) = button {
-            let button = Button::new(id)
-                .ghost()
-                .small()
-                .label(text.to_string())
-                .debug_selector(move || id.to_string())
-                .flex_none();
-            row = row.child(match id {
-                "switch start" => {
-                    button.on_click(cx.listener(|this, _, _, cx| this.start_yard(cx)))
-                }
-                "switch stop" => button.on_click(cx.listener(|this, _, _, cx| this.stop_yard(cx))),
-                _ => button.on_click(cx.listener(|this, _, _, cx| this.install_yardr(cx))),
-            });
-        }
-        row.into_any_element()
+            .child(status_mark(shape, color, palette).debug_selector(|| "switch dot".to_string()))
+            .child(words)
+            .children(status.fix.map(|fix| {
+                in_row(button_bezel(fix.selector, fix.label))
+                    .flex_none()
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.perform_fix(fix.act, window, cx)
+                        }),
+                    )
+            }))
+            // The question a stop asks hangs from its button.
+            .children(self.stop_float(palette, cx));
+        Some(
+            div()
+                .debug_selector(|| "status row".to_string())
+                .flex_none()
+                .w_full()
+                .pl(px(HEAD_INSET))
+                .pr(px(HEAD_TRAIL))
+                .border_b_1()
+                .border_color(palette.line)
+                .flex()
+                .flex_col()
+                .text_size(rems(TYPE_META))
+                .child(said)
+                .children(under)
+                .children(let_go),
+        )
     }
-    /// The switcher's list as a popover to the right of the rail's head:
-    /// a row for each yard of the settings, on two lines. The first has
-    /// the yard's dot in its colour, its name, its kind, its waiting
-    /// count right-aligned in one column and its number key; the second
-    /// its address, dimmer. A yard that is not reached carries no count:
-    /// the second line says why in red, with the button that rights it
-    /// beside it. A click opens a yard, as Enter does on the row the
-    /// arrows are on; the footer's key opens the settings' yards. A press
-    /// outside it shuts it, as esc does. It stands over whatever the
-    /// window shows.
+    /// Does what the status row's button says: the one place a fix is done,
+    /// wherever the button stands.
+    pub(crate) fn perform_fix(&mut self, act: FixAct, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.yard.clone();
+        match act {
+            FixAct::Start => self.start_yard(cx),
+            FixAct::Stop => self.stop_yard(cx),
+            FixAct::Install => self.install_yardr(cx),
+            FixAct::TryNow => match self.following_stop.as_ref() {
+                // It is still followed: the wait before the next try ends,
+                // and its rows stay as last seen.
+                Some(following) => following.try_now(),
+                None => self.reopen_anew(Some(&name), cx),
+            },
+            FixAct::SignIn => self.sign_in_again(&name, window, cx),
+            FixAct::PairAgain => self.pair_again(None, window, cx),
+            FixAct::PairThis => self.pair_this_device(&name, window, cx),
+        }
+    }
+    /// What hangs from the row of "Stop…" where the question before stopping
+    /// is asked: it stands at the row's start, so that the question is over
+    /// the view it was asked in and not over the rail, and takes no room.
+    pub(crate) fn stop_float(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        const AT: &str = "stop question at";
+        let down = self.switch_question.as_ref()?;
+        let hang = self.panel_spots.hang(AT, STOP_TALL);
+        let question = self.stop_question(down, hang, palette, cx);
+        let start = div().absolute().top_0().bottom_0().left_2().w_0();
+        Some(kit_hang_aligned(
+            start,
+            AT.to_string(),
+            &self.panel_spots,
+            Some(question),
+            gpui_kit::base::Align::Start,
+        ))
+    }
+    /// `body` with the open yard's head over it, on the window's top line,
+    /// and the status row under that: a place with no list column beside it,
+    /// which would name no yard else. `selector` is the head's.
+    pub(crate) fn under_yard_head(
+        &self,
+        selector: &'static str,
+        body: impl IntoElement,
+        top: f32,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            // On the rail's ground, as a list column's head is, so that the
+            // traffic lights stand over one ground.
+            .child(
+                self.yard_head(top, palette, cx)
+                    .debug_selector(move || selector.to_string())
+                    .bg(palette.side),
+            )
+            .children(self.status_row(palette, cx).map(|row| row.bg(palette.side)))
+            .child(body)
+            .into_any_element()
+    }
+    /// The switcher's list, which hangs under the yard's name: a row for each
+    /// yard of the settings, on two lines. The first has the yard's mark in
+    /// its colour, its name, what waits as a number, a check on the open one
+    /// and its number key, the last three each in a column of its own; the
+    /// second what kind of yard it is and how it is reached, dimmer. A yard
+    /// that is not reached carries no count: the second line says why, with
+    /// its mark and the button that rights it. A click opens a yard, as Enter
+    /// does on the row the arrows are on; the foot's row opens Add Yard….
+    /// A press outside it shuts it, as esc does.
     pub(crate) fn switcher(
         &self,
         at: usize,
@@ -1849,246 +2077,72 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut list = div().flex().flex_col().flex_none().py_1();
-        for (place, yard) in self.settings.yards.iter().enumerate() {
-            let name = yard.name.clone();
-            let open = name == self.yard;
-            let why = self.unreached.get(&yard.name).copied();
-            let counts = match open {
-                true => self.model.as_ref(),
-                false => self.held.get(&name).and_then(|held| held.model.as_ref()),
-            }
-            .map(Counts::of);
-            // A yard that is not reached carries no count, since its
-            // second line says why. Every reached yard carries its
-            // waiting number, including the open one; its tooltip says
-            // the kinds in words. The number keys stand last, so the
-            // counts' right edges stand in one column.
-            let count = div()
-                .id(SharedString::from(format!("switch count {name}")))
-                .debug_selector({
-                    let name = name.clone();
-                    move || format!("switch count {name}")
-                })
-                .flex_none()
-                .text_right()
-                .text_color(palette.faint);
-            let count = match (why, counts) {
-                (None, Some(counts)) => {
-                    let (number, words) = counts.switcher();
-                    count
-                        .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
-                        // What waits reads in text rust; a yard with
-                        // nothing waiting keeps its dim zero.
-                        .when(counts.waiting() > 0, |el| {
-                            el.text_color(palette.text_accent)
-                        })
-                        .child(number)
-                }
-                _ => count,
-            };
-            let mut second = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                // The dot's room, so the line stands under the name.
-                .child(div().flex_none().size(px(8.)));
-            match why {
-                Some(why) => {
-                    second = second.child(
-                        div()
-                            .debug_selector({
-                                let name = yard.name.clone();
-                                move || format!("switch why {name}")
-                            })
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(palette.warn)
-                            .child(format!("not reached: {why}")),
-                    );
-                    // The button that rights it: signing in again where
-                    // the session is what is out, else pairing again for
-                    // a yard at an address, as the away screen offers
-                    // them. A click rights the yard instead of opening it.
-                    if why == session::SIGN_IN_AGAIN {
-                        let again = name.clone();
-                        let sel = format!("switch sign in {name}");
-                        second = second.child(
-                            Button::new(SharedString::from(sel.clone()))
-                                .primary()
-                                .label("sign in again")
-                                .debug_selector(move || sel.clone())
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.switching = None;
-                                    this.sign_in_again(&again, window, cx);
-                                }))
-                                .flex_none(),
-                        );
-                    } else if yard.is_far() {
-                        let again = name.clone();
-                        let sel = format!("switch again {name}");
-                        second = second.child(
-                            Button::new(SharedString::from(sel.clone()))
-                                .primary()
-                                .label("pair again")
-                                .debug_selector(move || sel.clone())
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.switching = None;
-                                    this.pair_again(Some(again.clone()), window, cx);
-                                }))
-                                .flex_none(),
-                        );
-                    }
-                }
-                None => {
-                    second = second.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(palette.faint)
-                            .child(Self::yard_reach(yard)),
-                    );
-                }
-            }
-            list = list.child(
+        let rows: Vec<AnyElement> = (self.settings.yards.iter().enumerate())
+            .map(|(place, yard)| {
+                self.switcher_row(place, yard, place == at, palette, cx)
+                    .into_any_element()
+            })
+            .collect();
+        let room = window.viewport_size();
+        // Its keys in words stand under the last row while the window draws
+        // key hints.
+        let foot = div()
+            .flex_none()
+            .p_1()
+            .border_t_1()
+            .border_color(palette.line)
+            .flex()
+            .flex_col()
+            .child(
                 div()
-                    .id(SharedString::from(format!("switch {name}")))
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("switch {name}")
-                    })
-                    .mx_1()
+                    .id("switch add")
+                    .debug_selector(|| "switch add".to_string())
+                    .h(rems(ROW_ONE / 16.))
                     .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_sm()
+                    .rounded(px(RADIUS_CONTROL))
                     .flex()
-                    .flex_col()
-                    .when(place == at, |el| el.bg(palette.open))
-                    .hover(|style| style.bg(palette.hover))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.switch_to(&name, window, cx)),
-                    )
+                    .items_center()
+                    .gap_2()
+                    .hover(|el| el.bg(palette.under_pointer(false)))
+                    .active(|el| el.bg(palette.pressed))
                     .child(
                         div()
+                            .flex_none()
+                            .size(px(ROW_LAMP))
                             .flex()
-                            .flex_row()
                             .items_center()
-                            .gap_2()
-                            // The yard's dot, in its colour: the row's
-                            // name reads with it, as the rail's chip and
-                            // a card's header do.
-                            .child(
-                                div()
-                                    .debug_selector({
-                                        let name = yard.name.clone();
-                                        move || format!("switch dot {name}")
-                                    })
-                                    .flex_none()
-                                    .size(px(8.))
-                                    .rounded_full()
-                                    .bg(yard_color(&yard.name, palette.dark)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .when(open, |el| el.font_weight(FontWeight::SEMIBOLD))
-                                    .child(yard.title()),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector({
-                                        let name = yard.name.clone();
-                                        move || format!("switch kind {name}")
-                                    })
-                                    .flex_none()
-                                    .px_1()
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(palette.line)
-                                    .text_xs()
-                                    .text_color(palette.faint)
-                                    .child(match yard.sealed(self.kept.as_deref()) {
-                                        true => "sealed to this yard",
-                                        false => yard.kind(),
-                                    }),
-                            )
-                            .child(count)
-                            .child(
-                                div()
-                                    .debug_selector({
-                                        let name = yard.name.clone();
-                                        move || format!("switch key {name}")
-                                    })
-                                    .flex_none()
-                                    .text_xs()
-                                    .text_color(palette.faint)
-                                    .child(number_key(place).unwrap_or_default()),
-                            ),
+                            .justify_center()
+                            .child(Icon::new(IconName::Plus).xsmall()),
                     )
-                    .child(second),
-            );
-        }
-        // The footer's hint on one line: the hints elide where the list
-        // is narrower than them, and the actions stand last, unshrunk,
-        // so "+ add a yard" and "? all keys" are always on it. One
-        // line, since a wrapping footer inside a content-sized list
-        // mis-measures: on Linux at the largest text size the footer
-        // stood one line tall with its last child laid out on a
-        // second, past the list's edge.
-        list = list.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .px_3()
-                .py_1()
-                .text_xs()
-                .text_color(palette.faint)
-                .debug_selector(|| "switch hint".to_string())
-                .child(
-                    // No grow: the hints stand left, as ever, and only
-                    // give way where the list is narrower than them.
+                    .child(div().flex_1().child("Add Yard\u{2026}"))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(spell("secondary-n", MAC)),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.open_add_yard(window, cx))),
+            )
+            .when(self.hints(), |el| {
+                el.child(
                     div()
-                        .min_w_0()
-                        .truncate()
-                        .child("↑↓ move · ↵ open · esc close ·"),
-                )
-                .child(kit_link("switch add".to_string(), "+ add a yard").on_click(
-                    cx.listener(|this, _, window, cx| this.add_yard_from_switcher(window, cx)),
-                ))
-                .child(
-                    div()
+                        .debug_selector(|| "switch hint".to_string())
+                        .px_2()
+                        .py_1()
                         .flex()
-                        .flex_row()
-                        .flex_none()
                         .items_center()
                         .gap_1()
-                        .child("·")
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(div().min_w_0().truncate().child(format!(
+                            "\u{2191}\u{2193} move \u{b7} {} open \u{b7} {} close \u{b7}",
+                            spell("enter", MAC),
+                            spell("escape", MAC)
+                        )))
                         .child(keys_hint("keys hint switch", cx).flex_none()),
-                ),
-        );
-        // The list between its narrowest and its widest, capped at the
-        // window's width less the rail and 8 pixels' margin each side, so
-        // it never runs past the window's edge. In rems, with the text.
-        let rem = f32::from(window.rem_size());
-        let avail = (f32::from(window.viewport_size().width) - (RAIL + 16.)).max(0.) / rem;
-        let max = avail.min(SWITCHER_MAX);
-        let min = SWITCHER_MIN.min(max);
-        // Level with the chip, which stands below the title bar's room
-        // where the content reaches up into it.
-        let top = titlebar::inset(self.means.titlebar.is_some(), window.is_fullscreen());
+                )
+            });
         // The switcher-shut shot shuts the list as a press outside it
         // does, a breath after it was drawn, for the shot script to see
         // it stand first. A debug build's alone, as the states are.
@@ -2105,26 +2159,230 @@ impl Footplate {
             })
             .detach();
         }
-        div()
+        let list = div()
             .absolute()
             .left(px(RAIL + 8.))
-            .top(px(8. + top))
-            .min_w(rems(min))
-            .max_w(rems(max))
+            // Under the yard's name, which opens it.
+            .top(px(PANE_HEAD + 4.))
+            .w(rems(SWITCHER_WIDE / 16.))
+            // Inside the window, whatever the text's size and however many
+            // yards there are: the rows scroll, and the foot stays.
+            .max_w((room.width - px(RAIL + 16.)).max(px(0.)))
+            .max_h((room.height - px(PANE_HEAD + 12.)).max(px(0.)))
             .debug_selector(|| "switcher".to_string())
             // The list's blank spots, its margin and its padding, are the
             // list's: a press there is no press on the row of the column
             // under it. The rows and buttons stand in front of this, and
             // keep their clicks, their hover and their tooltips.
             .occlude()
-            .rounded_lg()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.ground)
+            .text_size(rems(TYPE_LABEL))
+            .text_color(palette.text)
+            .flex()
+            .flex_col()
             .on_mouse_down_out(
                 cx.listener(|this, _, window, cx| this.press_outside_switcher(window, cx)),
             )
-            .child(list)
+            .child(
+                div()
+                    .id("switch rows")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_1()
+                    .flex()
+                    .flex_col()
+                    .children(rows),
+            )
+            .child(foot);
+        floating(list, Level::Pop, palette)
+    }
+    /// What pairing this device with `yard` is called: again only where the
+    /// device has a token of it.
+    pub(crate) fn pair_label(&self, yard: &settings::Yard) -> &'static str {
+        match yard.has_token(self.kept.as_deref()) {
+            true => "Pair Again\u{2026}",
+            false => PAIR_DEVICE,
+        }
+    }
+    /// One yard of the switcher, `place` in it, the one the arrows are on
+    /// where `chosen`.
+    fn switcher_row(
+        &self,
+        place: usize,
+        yard: &settings::Yard,
+        chosen: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let name = yard.name.clone();
+        let named = |selector: String| move || selector.clone();
+        // The list floats, so its chosen row is lit as a menu's is, and the
+        // words on it in a colour read on that shade.
+        let lit = Palette {
+            open: palette.lit(),
+            ..palette
+        };
+        let ink = |colour| match chosen {
+            true => palette.on_lit(colour),
+            false => colour,
+        };
+        let open = name == self.yard;
+        let why = self.unreached.get(&yard.name).copied();
+        let counts = match open {
+            true => self.model.as_ref(),
+            false => self.held.get(&name).and_then(|held| held.model.as_ref()),
+        }
+        .map(Counts::of);
+        // What waits in a yard that is reached, the open one too, as a number
+        // with its kinds in words under the pointer; nothing where nothing
+        // waits.
+        let count = div()
+            .id(SharedString::from(format!("switch count {name}")))
+            .debug_selector(named(format!("switch count {name}")))
+            .flex_none()
+            .text_right()
+            .text_color(ink(palette.text_accent));
+        let count = match (why, counts) {
+            (None, Some(counts)) if counts.waiting() > 0 => {
+                let (number, words) = counts.switcher();
+                tipped_row(count, &format!("switch count {name}"), tip_words(words)).child(number)
+            }
+            _ => count,
+        };
+        let kind = |mark: &str| {
+            let kind = self.yard_kind(yard)?;
+            Some(
+                div()
+                    .debug_selector(named(format!("switch kind {name}")))
+                    .flex_none()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(text_measured(
+                        &format!("switch kind {name}"),
+                        format!("{kind}{mark}"),
+                    )),
+            )
+        };
+        let second = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_size(rems(TYPE_META));
+        let second = match why {
+            Some(why) => second
+                .child(status_mark(MarkShape::Triangle, palette.warn, palette))
+                .child(
+                    div()
+                        .debug_selector(named(format!("switch why {name}")))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(ink(palette.warn))
+                        .child(format!("Not reached: {why}")),
+                )
+                .children(self.switcher_fix(yard, why, cx)),
+            None => second
+                .text_color(palette.faint)
+                .children(kind(" \u{b7}"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(begun(&Self::yard_reach(yard))),
+                ),
+        };
+        div()
+            .id(SharedString::from(format!("switch {name}")))
+            .debug_selector({
+                let selector = format!("switch {name}");
+                move || selector.clone()
+            })
+            .flex_none()
+            .w_full()
+            .min_h(px(SWITCHER_ROW))
+            .px_2()
+            .py(px(5.))
+            .rounded(px(RADIUS_CONTROL))
+            .flex()
+            .items_start()
+            .gap_2()
+            .when(chosen, |el| el.bg(lit.open))
+            .hover(|style| style.bg(lit.under_pointer(chosen)))
+            .active(|style| style.bg(palette.pressed))
+            .on_click(cx.listener({
+                let name = name.clone();
+                move |this, _, window, cx| this.switch_to(&name, window, cx)
+            }))
+            // The yard's mark, in its colour, as the head's button has it.
+            .child(on_first_line(TYPE_BODY).child(
+                yard_mark(&yard.name, palette).debug_selector(named(format!("switch dot {name}"))),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(open, |el| el.font_weight(FontWeight::SEMIBOLD))
+                                    .child(yard.title()),
+                            )
+                            .children(why.and_then(|_| kind("")))
+                            .child(count)
+                            .child(div().flex_none().size(rems(0.75)).children(open.then(|| {
+                                Icon::new(IconName::Check).xsmall().text_color(palette.text)
+                            })))
+                            .child(
+                                div()
+                                    .debug_selector(named(format!("switch key {name}")))
+                                    .flex_none()
+                                    .min_w(rems(1.25))
+                                    .text_right()
+                                    .text_size(rems(TYPE_META))
+                                    .text_color(palette.faint)
+                                    .child(number_key(place).unwrap_or_default()),
+                            ),
+                    )
+                    .child(second),
+            )
+    }
+    /// The button that rights a yard that is not reached: signing in again
+    /// where the session is what is out, else pairing again for a yard at an
+    /// address, as the away screen offers them. A click on it rights the yard
+    /// and does not open it.
+    fn switcher_fix(
+        &self,
+        yard: &settings::Yard,
+        why: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Button> {
+        let name = yard.name.clone();
+        let signs = why == session::SIGN_IN_AGAIN;
+        let (what, label) = match signs {
+            true => ("sign in", "Sign In Again\u{2026}"),
+            false if yard.is_far() => ("again", self.pair_label(yard)),
+            false => return None,
+        };
+        let button = in_row(button_bezel(format!("switch {what} {name}"), label)).flex_none();
+        Some(button.on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.switching = None;
+            match signs {
+                true => this.sign_in_again(&name, window, cx),
+                false => this.pair_again(Some(name.clone()), window, cx),
+            }
+        })))
     }
     /// The away screen's first line where the yard was reached before and
     /// is not now: which yard, and why in a word or two.
@@ -2132,46 +2390,62 @@ impl Footplate {
         let short = self.unreached.get(&self.yard).copied()?;
         Some(format!("{} · {short}", self.which_yard_short()))
     }
-    /// The away screen's first words: a yard that is only stopped says
-    /// that, with where to start it; where no yard was ever made, one
-    /// plain sentence says so and what to do, with no socket, no error
-    /// and no yardr command in it; anywhere else the telling stands.
-    pub(crate) fn away_lead(&self, why: &str) -> String {
-        if self.yard_is_stopped() {
-            return "This yard is stopped. Start it with Start, at the top of the list."
-                .to_string();
+    /// What the away screen is about, of all it can say.
+    pub(crate) fn away_as(&self) -> AwayAs {
+        let tried = self.unreached.contains_key(&self.yard);
+        match self.switch_now() {
+            SwitchState::Starting => AwayAs::Starting,
+            SwitchState::HalfStarted => AwayAs::Silent,
+            SwitchState::Stopping => AwayAs::Stopping,
+            _ if self.away == Away::Trying && !tried => AwayAs::Looking,
+            _ if self.yard_is_stopped() => AwayAs::Stopped,
+            _ if self.sets_up_here() => AwayAs::NoneMade,
+            _ => AwayAs::Away,
         }
-        if self.sets_up_here() {
-            return "No yard has been made here yet — set one up.".to_string();
+    }
+    /// The away screen's words under its title: none where the yard is only
+    /// stopped, which the title says whole; one plain sentence where none was
+    /// ever made, with no socket, no error and no yardr command in it;
+    /// anywhere else the telling, as it was sent.
+    pub(crate) fn away_lead(&self, why: &str) -> Option<String> {
+        match self.away_as() {
+            AwayAs::Looking | AwayAs::Stopped => None,
+            AwayAs::NoneMade => Some(NONE_MADE.to_string()),
+            AwayAs::Starting | AwayAs::Stopping | AwayAs::Silent | AwayAs::Away => {
+                Some(why.to_string())
+            }
         }
-        why.to_string()
     }
     /// Enter for the away screen's details: where no yard was made and no
     /// way's fields are open, they open, or shut again. Anywhere else the
     /// key is a field's, the line's or the switcher's, and this takes
     /// nothing: it answers beside those, and never stops the key.
     pub(crate) fn away_details_key(&mut self, cx: &mut Context<Self>) {
-        if self.down.is_none()
-            || self.adding.is_some()
-            || self.settings_open
-            || self.feedback.is_some()
-            || self.first_run.is_some()
-            || self.switching.is_some()
-            || !self.sets_up_here()
-        {
+        let shows = self.layer_over() == Some(Layer::Away);
+        if !shows || self.adding.is_some() || !self.sets_up_here() {
             return;
         }
         self.toggle_away_details(cx);
     }
-    /// The away screen's details line, where no yard was ever made: shut
+    /// The away screen's one disclosure, where no yard was ever made: shut
     /// at first, it opens on a click or Enter.
-    pub(crate) fn away_details_line(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.away_details;
-        kit_link(
-            "away details".to_string(),
-            format!("{} details", if open { "▾" } else { "▸" }),
+    pub(crate) fn away_details_line(&self, cx: &mut Context<Self>) -> Div {
+        let chevron = match self.away_details {
+            true => IconName::ChevronDown,
+            false => IconName::ChevronRight,
+        };
+        let line = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(Icon::new(chevron).xsmall())
+            .child("Details");
+        div().flex().child(
+            in_row(button_plain("away details", ""))
+                .child(line)
+                .ml(px(-8.))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_away_details(cx))),
         )
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_away_details(cx)))
     }
     /// What the open details hold: the error and where it was looked for,
     /// as they stood on the screen before.
@@ -2197,243 +2471,274 @@ impl Footplate {
                     .child(place)
             }))
     }
-    /// No yard: which, and why in a word or two, then why in words, where
-    /// it was looked for, and whether it is tried again. Where no yard
-    /// was ever made the words are one plain sentence, and the socket,
-    /// the error and the hint at yardr status hide under details, shut at
-    /// first; "set up a yard here" is the first way, and the marked one.
-    /// A yard that no longer lets this device in is not: the device is
-    /// paired again from here. One whose session the edge no longer lets
-    /// in says to sign in again, and pairing is not offered. A yard that
-    /// is only stopped says that, and points at Start at the top of the
-    /// list. It stands beside the rail, whose head opens another yard;
-    /// the one yard the environment names has no other. Under the words
-    /// are the ways to a yard from here, which are
-    /// the settings' own: each asks for what the settings ask for a yard
-    /// that is added, in the same fields, and opens the yard it adds.
-    /// Where the yard answers under a way's open fields, one line says so
-    /// in place of whether it is tried again, with the key that opens it.
+    /// The screen of a yard that is away, one column alone beside the rail:
+    /// how it stands, why as it was sent, what the window does next and where
+    /// it looked; then the one act that rights it, filled, with the others
+    /// and Add Yard… beside it. The one yard the environment names has no
+    /// other.
+    ///
+    /// Where no yard was ever made the socket, the error and the hint at
+    /// yardr status hide under Details, and setting one up is the act.
     pub(crate) fn away(
         &self,
         why: &str,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let place = self.client.as_ref().map(Client::place);
+        let about = self.away_as();
+        let state = self.switch_now();
+        let status = status_line(&state, &self.standing(), palette);
         let alone = self.env.yard.is_some();
-        let setup_here = self.sets_up_here();
-        let again = match self.away {
-            Away::Trying => {
-                "footplate tries again, waiting longer between tries.".to_string()
-            }
-            Away::Out => {
-                "footplate does not ask again until this device has a token again.".to_string()
-            }
-            Away::SignedOut => {
-                "footplate does not ask again until signed in again.".to_string()
-            }
+        let none_made = about == AwayAs::NoneMade;
+        let looking = about == AwayAs::Looking;
+        let quiet = |words: String| div().text_color(palette.faint).child(words);
+
+        let (shape, color) = match about {
+            AwayAs::Looking | AwayAs::NoneMade => (MarkShape::Ring, palette.disabled),
+            _ => status.mark,
+        };
+        let title = div()
+            .id("away why")
+            .debug_selector(|| "away why".to_string())
+            .min_w_0()
+            .text_size(rems(TYPE_QUESTION))
+            .line_height(relative(LINE_QUESTION))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(away_title(about, &self.which_yard_short()));
+        let title = match self.away_why() {
+            Some(told) => tipped_row(title, "away why", tip_words(told)),
+            None => title,
+        };
+        let head = div()
+            .flex()
+            .items_start()
+            .gap_3()
+            .child(
+                div()
+                    .flex_none()
+                    .h(rems(TYPE_QUESTION * LINE_QUESTION))
+                    .flex()
+                    .items_center()
+                    .child(status_mark(shape, color, palette)),
+            )
+            .child(title);
+        let words = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(head)
+            .children(
+                self.away_lead(why)
+                    .map(|lead| quiet(lead).debug_selector(|| "away lead".to_string())),
+            )
+            .children(self.away_said(&state, &status, palette))
+            .children((!looking).then(|| quiet(self.away_next(alone))))
+            .children(
+                (!none_made && !looking)
+                    .then(|| self.client.as_ref().map(Client::place))
+                    .flatten()
+                    .map(quiet),
+            )
+            .children(none_made.then(|| self.away_details_line(cx)))
+            .children((none_made && self.away_details).then(|| {
+                let place = self.client.as_ref().map(Client::place);
+                self.away_details_body(why, place, palette)
+            }));
+
+        // What came of the last pairing, sign-in or yard that went, once
+        // nothing is asked for any more: no toast stands without a yard.
+        let said = (self.yard_said.as_ref())
+            .filter(|_| self.adding.is_none())
+            .map(|said| self.yard_told(said, palette));
+        let acts = (!looking).then(|| self.away_acts(about, status.fix, alone, cx));
+
+        // Centred by its margins, which let go where the window is too low for
+        // it: the screen scrolls then, from its first line.
+        let column = measure(
+            ALONE_WIDTH,
+            true,
+            div()
+                .debug_selector(|| "away column".to_string())
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(words)
+                .children(said)
+                .children(acts),
+        )
+        .my_auto()
+        .flex_none();
+        scrolls(
+            div()
+                .id("away")
+                .debug_selector(|| "away".to_string())
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.away_scroll)
+                .flex()
+                .flex_col()
+                .p(px(PANE_SIDE))
+                .text_size(rems(TYPE_BODY))
+                .child(column),
+            &self.away_scroll,
+        )
+    }
+
+    /// What the window does next about a yard that is away.
+    fn away_next(&self, alone: bool) -> String {
+        match self.away {
+            Away::Trying => "footplate tries again, waiting longer between tries.",
+            Away::Out => "footplate does not ask again until this device has a token again.",
+            Away::SignedOut => "footplate does not ask again until signed in again.",
             Away::Stopped if alone => {
                 "footplate does not try again: the settings open a yard, and so does the next start."
-                    .to_string()
             }
             Away::Stopped => {
                 "footplate does not try again: the switcher opens another yard, and so do the settings."
-                    .to_string()
             }
-        };
-        let answers = self.answers_under_adding();
-        let pair_again =
-            self.client.as_ref().is_some_and(Client::is_remote) && self.away != Away::SignedOut;
-        let sign_in_again = self.env.yard.is_none()
-            && self
-                .settings
-                .yard(&self.yard)
-                .is_some_and(|yard| yard.is_hosted());
-        div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_8()
-            .child(img(self.icon.clone()).size(rems(4.5)))
-            .child(
-                // The words in the ways' own column, so the whole block
-                // is centred as one and the ways stand on the text's
-                // left edge. Three divs, as the ways have it below: the
-                // max stands on a block of its own, so the column under
-                // it has its width before its texts measure.
-                div().w_full().child(
-                    div().max_w(rems(32.5)).mx_auto().child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .children(self.away_why().map(|told| {
-                                div()
-                                    .debug_selector(|| "away why".to_string())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(told)
-                            }))
-                            .children((!answers).then(|| {
-                                div()
-                                    .debug_selector(|| "away lead".to_string())
-                                    .child(self.away_lead(why))
-                            }))
-                            // Where no yard was ever made the socket, the error and
-                            // the hint at yardr status hide under details, shut at
-                            // first; anywhere else they stand as they did.
-                            .children(setup_here.then(|| self.away_details_line(cx)))
-                            .children(
-                                (setup_here && self.away_details)
-                                    .then(|| self.away_details_body(why, place.clone(), palette)),
-                            )
-                            .children(
-                                (!setup_here)
-                                    .then(|| place.clone())
-                                    .flatten()
-                                    .map(|place| div().text_color(palette.faint).child(place)),
-                            )
-                            // Where the yard answers under a way's open fields,
-                            // one line says so, with the key that opens it, in
-                            // place of whether it is tried again.
-                            .children(answers.then(|| {
-                                div()
-                                    .debug_selector(|| "away answers".to_string())
-                                    .text_color(palette.faint)
-                                    .child("This yard answers again: esc opens it.")
-                            }))
-                            .children(
-                                (!answers).then(|| div().text_color(palette.faint).child(again)),
-                            ),
-                    ),
-                ),
-            )
-            // The ways to a yard: one entry each, and a further way is one
-            // more. The environment's yard is the one there is, and has
-            // none.
-            .when(!alone, |el| {
-                // A yard on this machine is reached by its socket, which
-                // Windows has not: the first way is left out there.
-                let ways = [
-                    ("way near", "open a yard on this machine", Adding::Near),
-                    ("way far", "pair with a yard at an address", Adding::Far),
-                    ("way hosted", "open a hosted yard", Adding::Hosted),
-                ]
-                .into_iter()
-                .filter(|(_, _, adding)| cfg!(unix) || *adding != Adding::Near);
-                el.child(
-                    // Three divs: the max stands on a block of its own, so
-                    // the column under it has its width before its texts
-                    // measure. A flex column with the max itself measures
-                    // them at full width and keeps one line's height once
-                    // the max clamps it, and the help spills over the row
-                    // under the ways.
-                    div().w_full().child(
-                        div().max_w(rems(32.5)).mx_auto().child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    // The ways stand one to a line, not beside
-                                    // each other: a wrapping row under the
-                                    // column's width keeps the height of one line
-                                    // and spills the rest over whatever stands
-                                    // under it.
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .items_start()
-                                        .gap_2()
-                                        // The first way makes the yard that is
-                                        // not there: this run's, and no other. It
-                                        // stands filled, as the one to take.
-                                        .children(setup_here.then(|| {
-                                            Button::new("way here")
-                                                .primary()
-                                                .label("set up a yard here")
-                                                .debug_selector(|| "way here".to_string())
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.set_up_here(window, cx)
-                                                }))
-                                        }))
-                                        .children(ways.map(|(id, text, adding)| {
-                                            Button::new(id)
-                                                .outline()
-                                                .label(text.to_string())
-                                                .debug_selector(move || id.to_string())
-                                                .when(self.adding == Some(adding.clone()), |el| {
-                                                    el.bg(palette.open)
-                                                })
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        this.add_yard(adding.clone(), window, cx)
-                                                    },
-                                                ))
-                                        })),
-                                )
-                                .children(self.yard_asked(palette, cx)),
-                        ),
-                    ),
-                )
-            })
-            // The actions stand in their own row under the ways, in the
-            // ways' own column, so no button ever stands on a way's
-            // lines. Apart from the ways on purpose: pairing rights the
-            // yard that is away, where a way opens another. A yard at
-            // an address that is away for whatever reason: the device
-            // can be paired again, which is what helps when the yard no
-            // longer knows it. Where the session is what is out,
-            // pairing again helps nothing, so it is not offered. A hosted
-            // yard that is away: its session can be
-            // signed in again, which is what helps when the edge no
-            // longer knows it. The one yard the environment names is
-            // reached direct, and is signed in nowhere.
-            .when(pair_again || sign_in_again, |el| {
-                el.child(
-                    // Two divs, not one, as reading_column has it:
-                    // `w_full` with `max_w` keeps the height its text
-                    // has at full width once the max clamps it.
-                    div().w_full().child(
-                        div()
-                            .max_w(rems(32.5))
-                            .mx_auto()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .children(pair_again.then(|| {
-                                Button::new("pair again")
-                                    .primary()
-                                    .label("pair again")
-                                    .debug_selector(|| "pair again".to_string())
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.pair_again(None, window, cx)
-                                    }))
-                            }))
-                            .children(sign_in_again.then(|| {
-                                Button::new("sign in again")
-                                    .primary()
-                                    .label("sign in again")
-                                    .debug_selector(|| "sign in again".to_string())
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        let name = this.yard.clone();
-                                        this.sign_in_again(&name, window, cx)
-                                    }))
-                            })),
-                    ),
-                )
-            })
+        }
+        .to_string()
     }
+
+    /// What this machine's yardr said that the title does not: what went
+    /// wrong in starting the yard, or that there is no yardr to start it.
+    fn away_said(&self, state: &SwitchState, status: &Status, palette: Palette) -> Option<Div> {
+        let failed = match state {
+            SwitchState::Troubles(_) => true,
+            SwitchState::NoYardr { .. } => status.tip.is_some(),
+            SwitchState::NoHome | SwitchState::Installing => false,
+            _ => return None,
+        };
+        // The whole of it, where the status row has room for its first words.
+        let whole = status.tip.clone().unwrap_or_else(|| status.words.clone());
+        let selector = status.selector;
+        Some(
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .children(failed.then(|| {
+                    on_first_line(TYPE_BODY).child(status_mark(
+                        MarkShape::Triangle,
+                        palette.warn,
+                        palette,
+                    ))
+                }))
+                .child(
+                    div()
+                        .debug_selector(move || selector.to_string())
+                        .min_w_0()
+                        .child(whole),
+                ),
+        )
+    }
+
+    /// The buttons that right the yard that is away: first the one that
+    /// answers how it stands, filled, then pairing and signing in again where
+    /// either may help. A yard at an address can have the device paired again, which is what helps when it
+    /// no longer knows it; where the session is what is out that helps
+    /// nothing, and is not offered. A hosted yard can be signed in to again.
+    /// The one the environment names (`alone`) is signed in to nowhere, and
+    /// has no other beside it. Last stands the way to another yard.
+    fn away_acts(
+        &self,
+        about: AwayAs,
+        fix: Option<Fix>,
+        alone: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut acts: Vec<Fix> = Vec::new();
+        let busy = matches!(
+            self.switch_busy,
+            Some(SwitchBusy::Starting | SwitchBusy::Stopping | SwitchBusy::Installing)
+        );
+        let none_made = about == AwayAs::NoneMade;
+        acts.extend(fix);
+        if acts.is_empty() && !none_made && !busy && self.away == Away::Trying {
+            acts.push(Fix {
+                label: "Try Now",
+                selector: "away try",
+                act: FixAct::TryNow,
+            });
+        }
+        let pairs =
+            self.client.as_ref().is_some_and(Client::is_remote) && self.away != Away::SignedOut;
+        let hosted = self.env.yard.is_none()
+            && (self.settings.yard(&self.yard)).is_some_and(|yard| yard.is_hosted());
+        for (offered, label, selector, act) in [
+            (pairs, "Pair Again\u{2026}", "pair again", FixAct::PairAgain),
+            (
+                hosted,
+                "Sign In Again\u{2026}",
+                "sign in again",
+                FixAct::SignIn,
+            ),
+        ] {
+            if offered && !acts.iter().any(|fix| fix.selector == selector) {
+                acts.push(Fix {
+                    label,
+                    selector,
+                    act,
+                });
+            }
+        }
+        let mut filled = true;
+        let mut one = |id: &'static str, label: &'static str| match std::mem::take(&mut filled) {
+            true => button_filled(id, label),
+            false => button_bezel(id, label),
+        };
+        // This run's yard that is not there is made here, and no other. One
+        // whose setup was left is made and does not run, or its start did not
+        // end: that is gone on with.
+        let here = match about {
+            AwayAs::NoneMade => Some("Set Up a Yard Here"),
+            AwayAs::Stopped | AwayAs::Silent if self.continues_setup(cx) => Some("Continue Setup"),
+            _ => None,
+        };
+        let here = here.map(|label| {
+            one("way here", label)
+                .on_click(cx.listener(|this, _, window, cx| this.set_up_here(window, cx)))
+        });
+        let add = (!alone).then(|| {
+            tipped(
+                button_bezel("way add", "Add Yard\u{2026}")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_add_yard(window, cx))),
+                "way add",
+                commands::tip(commands::Id::NewYard),
+            )
+        });
+        let acts: Vec<Button> = acts
+            .into_iter()
+            .map(
+                |Fix {
+                     label,
+                     selector,
+                     act,
+                 }| {
+                    one(selector, label).on_click(
+                        cx.listener(move |this, _, window, cx| this.perform_fix(act, window, cx)),
+                    )
+                },
+            )
+            .collect();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .children(here)
+            .children(acts)
+            .children(add)
+    }
+
     /// The yard row open: the notices, oldest first, and no line to type
     /// in. One key marks one read, and with shift every one, as the button
-    /// in the row's head does while a notice is unread.
+    /// in the row's head does while a notice is unread. The head says how many
+    /// are where it has the room (`counted`); the list's row says it always.
     pub(crate) fn talk_yard(
         &self,
         model: &Model,
+        counted: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -2443,35 +2748,34 @@ impl Footplate {
             .h_full()
             .flex()
             .flex_col()
+            // Its cards have the keys a conversation's have.
+            .key_context(super::keys::THREAD_CONTEXT)
             .debug_selector(|| "yard pane".to_string());
         let unread = model.notices().iter().filter(|n| !n.read).count();
-        let head = div()
-            .p_3()
-            .border_b_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("yard"))
-                    .when(unread > 0, |el| {
-                        el.child(
-                            Button::new("mark all read").outline().label(format!("mark {unread} read (X)"))
-                                .debug_selector(|| "mark all read".to_string())
-                                .on_click(cx.listener(|this, _, _, cx| this.dismiss_all(cx))),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child("What the yard reports, apart from every conversation, and mail from anyone who has no row."),
-            );
+        // The one `x` marks, and its button with it.
+        let oldest = model.notices().iter().find(|n| !n.read).map(|n| n.seq);
+        let mut head = pane_head("yard", "Yard Notices", palette);
+        if let Some(lead) = self.yard_lead(palette, cx) {
+            head = head.lead(lead);
+        }
+        if unread > 0 {
+            if counted {
+                head = head.quiet(format!("{unread} unread"));
+            }
+            head = head.trail(tipped(
+                button_bezel("mark all read", "Mark All Read")
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_all(cx))),
+                "mark all read",
+                tip_of("Mark All Read", Some(spell("shift-x", MAC))),
+            ));
+        }
+        // What stands here is said where a person asks, under the pointer on
+        // the head.
+        let head = tipped_row(
+            div().id("yard about").flex_none().w_full().child(head),
+            "yard about",
+            tip_words(YARD_ABOUT),
+        );
         // Its notices and the mail it sent itself, in the order they came.
         enum Said {
             Notice(model::YardNotice),
@@ -2495,13 +2799,15 @@ impl Footplate {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.conversation)
-            .p_4()
+            .px(px(PANE_SIDE))
+            .py_4()
             .flex()
             .flex_col()
             .gap_3();
         let list = if said.is_empty() {
             list.child(
                 div()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child("No notices. The yard reports here what you subscribe to."),
             )
@@ -2514,7 +2820,12 @@ impl Footplate {
                         // reads under another's name here: every one carries
                         // its own.
                         entry.head = true;
-                        return self.entry(entry, palette, cx).into_any_element();
+                        // On the notices' own edge, past the room of their
+                        // marks.
+                        return div()
+                            .ml_4()
+                            .child(self.entry(entry, palette, cx))
+                            .into_any_element();
                     }
                 };
                 // The notice carries the first 500 characters of a hook
@@ -2538,23 +2849,47 @@ impl Footplate {
                     )
                 })
                 .unwrap_or_default();
+                let marks = (Some(seq) == oldest).then(|| {
+                    tipped(
+                        in_row(button_plain(format!("notice read {seq}"), "Mark Read"))
+                            .flex_none()
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.change(cx, Model::dismiss)),
+                            ),
+                        &format!("notice read {seq}"),
+                        tip_of("Mark Read", Some(spell("x", MAC))),
+                    )
+                });
+                let mark = match n.read {
+                    true => div().flex_none().size(px(ROW_LAMP)),
+                    false => status_mark(MarkShape::Dot, palette.accent, palette),
+                };
                 div()
                     .flex()
                     .flex_col()
                     .child(
                         div()
+                            .min_h(rems(NOTICE_HEAD))
                             .flex()
+                            .items_center()
                             .gap_2()
+                            .child(mark)
+                            // A hook's delivery is of no bead.
+                            .children((!n.bead.is_empty()).then(|| {
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(n.bead.clone())
+                            }))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .text_size(rems(TYPE_META))
                                     .text_color(palette.faint)
                                     .child(model::clock(&n.at, &chrono::Local)),
                             )
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(n.bead.clone()),
-                            ),
+                            .children(marks),
                     )
                     .child(
                         div()
@@ -2598,40 +2933,322 @@ impl Footplate {
         // line and run past the pane's right edge at the window's floor. No
         // flex_1, which would push the hint to the right edge. The row keeps
         // its own text size and padding, so it does not call `keys_row`.
-        let keys = div()
-            .debug_selector(|| "keys text yard".to_string())
-            .min_w_0()
-            .child("x marks one notice read, X all of them; mail is read when shown here");
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(list)
-            .child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap_1()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(keys)
-                    .child("·")
-                    .child(keys_hint("keys hint yard", cx)),
+        // Where the window draws no key hints the keys and the
+        // cheatsheet's hint go, and what the line promises of the mail
+        // stays, quiet, where the line stood.
+        let hints = self.hints();
+        let keys = match hints {
+            true => div()
+                .debug_selector(|| "keys text yard".to_string())
+                .min_w_0()
+                .child(format!("{}. {YARD_MAIL_READ}", yard_keys(MAC))),
+            false => div()
+                .debug_selector(|| "promise yard".to_string())
+                .min_w_0()
+                .child(YARD_MAIL_READ),
+        };
+        pane.child(head).child(list).child(
+            div()
+                .px(px(PANE_SIDE))
+                .py_2()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_baseline()
+                .gap_1()
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.faint)
+                .child(keys)
+                .when(hints, |el| {
+                    el.child("·").child(keys_hint("keys hint yard", cx))
+                }),
+        )
+    }
+}
+
+/// What the away screen says under its title where no yard was ever made.
+pub(crate) const NONE_MADE: &str =
+    "Set one up on this machine, or open one that is already running somewhere.";
+
+/// What the screen of a yard that is away is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AwayAs {
+    /// The first try has not ended: nothing is known yet.
+    Looking,
+    Starting,
+    Stopping,
+    Stopped,
+    /// Its processes run and nothing answers at its socket: a start or a stop
+    /// that did not end.
+    Silent,
+    /// Nothing answers at this run's own socket, and no yard was made there.
+    NoneMade,
+    /// Any other yard that is not reached.
+    Away,
+}
+
+/// The title of that screen, for the yard the list calls `yard`.
+pub(crate) fn away_title(about: AwayAs, yard: &str) -> String {
+    let yard = match yard == settings::HERE {
+        true => "This machine\u{2019}s yard",
+        false => yard,
+    };
+    match about {
+        AwayAs::Looking => "Looking for the yard".to_string(),
+        AwayAs::Starting => format!("{yard} is starting"),
+        AwayAs::Stopping => format!("{yard} is stopping"),
+        AwayAs::Stopped => format!("{yard} is stopped"),
+        AwayAs::Silent => format!("{yard} does not answer"),
+        AwayAs::NoneMade => "No yard has been made here yet".to_string(),
+        AwayAs::Away => format!("{yard} is away"),
+    }
+}
+
+/// How the yard stands, in the words and the mark of the status row, with the
+/// one act that answers it. The Yard view says it always.
+pub(crate) fn status_line(state: &SwitchState, standing: &Standing, palette: Palette) -> Status {
+    let fix = |label, selector, act| {
+        Some(Fix {
+            label,
+            selector,
+            act,
+        })
+    };
+    let start = || fix("Start", "switch start", FixAct::Start);
+    let install = || {
+        let label = match standing.note {
+            Some(fetch::NOT_THERE) => "Install yardr",
+            _ => "Try Again",
+        };
+        fix(label, "switch try again", FixAct::Install)
+    };
+    // Whether what stands in yardr's way is a failure, not that it was never
+    // installed.
+    let failed = standing.note.is_some_and(|note| note != fetch::NOT_THERE);
+    let rests = (MarkShape::Ring, palette.disabled);
+    let runs = (MarkShape::Dot, palette.ok);
+    let asks = (MarkShape::Dot, palette.accent);
+    let fails = (MarkShape::Triangle, palette.warn);
+    let said = |words: &str, mark, fix| Status {
+        words: words.to_string(),
+        under: None,
+        selector: "switch state",
+        mark,
+        tip: None,
+        fix,
+    };
+    // Said of a yard that runs.
+    let guest = (!standing.operator).then_some("You are not its operator");
+    match state {
+        SwitchState::Running => Status {
+            under: guest,
+            ..said(
+                "Running",
+                runs,
+                fix("Stop\u{2026}", "switch stop", FixAct::Stop),
             )
+        },
+        SwitchState::Far if standing.answers => Status {
+            under: guest,
+            ..said("Running", runs, None)
+        },
+        SwitchState::Far => said(
+            "Not reached",
+            rests,
+            fix("Try Now", "away try", FixAct::TryNow),
+        ),
+        SwitchState::Starting => said("Starting\u{2026}", rests, None),
+        SwitchState::HalfStarted => said("Not answering", rests, start()),
+        SwitchState::Stopping => said("Stopping\u{2026}", rests, None),
+        SwitchState::Installing => said("Installing yardr\u{2026}", rests, None),
+        SwitchState::Stopped => said("Stopped", rests, start()),
+        SwitchState::Unread => said("\u{2026}", rests, None),
+        SwitchState::NoYard => said("No yard", rests, None),
+        SwitchState::NoHome => Status {
+            selector: "switch no home",
+            ..said("The entry names no yard home", rests, None)
+        },
+        SwitchState::Troubles(words) => Status {
+            tip: Some(words.clone()),
+            ..said(words, fails, start())
+        },
+        SwitchState::NoYardr { running } => Status {
+            under: guest.filter(|_| *running),
+            tip: match standing.note.filter(|_| failed) {
+                Some(note) => Some(note.to_string()),
+                None => (*running && !standing.operator)
+                    .then(|| "yardr is not installed on this machine".to_string()),
+            },
+            ..said(
+                match running {
+                    // Whose window it is comes first: the button says what
+                    // is missing.
+                    true if !standing.operator => "Running",
+                    true => "Running \u{b7} yardr is not installed",
+                    false => "yardr is not installed",
+                },
+                if failed { fails } else { asks },
+                install(),
+            )
+        },
+        SwitchState::Reconnecting => Status {
+            selector: "reconnecting",
+            ..said(
+                "Reconnecting\u{2026}",
+                rests,
+                match standing.near {
+                    false => fix("Try Now", "away try", FixAct::TryNow),
+                    true if standing.yardr => start(),
+                    true if standing.note.is_some() => install(),
+                    true => None,
+                },
+            )
+        },
+        SwitchState::SignedOut(why) => said(
+            why,
+            asks,
+            standing
+                .listed
+                .then(|| fix("Sign In Again\u{2026}", "sign in again", FixAct::SignIn))
+                .flatten(),
+        ),
+        SwitchState::NotLetIn(why) => said(
+            why,
+            asks,
+            standing
+                .listed
+                .then(|| fix("Pair Again\u{2026}", "pair again", FixAct::PairAgain))
+                .flatten(),
+        ),
+        SwitchState::NoToken(why) => Status {
+            tip: Some(why.clone()),
+            ..said(
+                NOT_PAIRED,
+                asks,
+                fix(PAIR_DEVICE, "pair this", FixAct::PairThis),
+            )
+        },
+    }
+}
+
+/// The same where the row stands only for news: nothing of a yard that runs,
+/// of one elsewhere that there is nothing to say of, or before the first
+/// reading.
+pub(crate) fn status_news(
+    state: &SwitchState,
+    standing: &Standing,
+    palette: Palette,
+) -> Option<Status> {
+    match state {
+        SwitchState::Running | SwitchState::Far | SwitchState::Unread => None,
+        state => Some(status_line(state, standing, palette)),
+    }
+}
+
+/// How a yard at an address stands that this device has no token for: why is
+/// a paragraph, which the away screen says whole and the row's tooltip too.
+const NOT_PAIRED: &str = "Not paired";
+
+/// The act that answers it, by one name wherever it stands: short enough for
+/// [`NOT_PAIRED`] to be read beside it in a list column.
+const PAIR_DEVICE: &str = "Pair Device\u{2026}";
+
+/// What stands under Stop… once a stop was let go of before its question was
+/// asked: nothing was stopped, and how it is asked for.
+const STOP_LET_GO: &str = "Not stopped: Stop\u{2026} asks first";
+
+/// About how high the question before stopping stands, in pixels: what says
+/// on which side of its button it hangs.
+const STOP_TALL: f32 = 260.;
+
+/// How wide the switcher is and how low a row of it, in pixels at the usual
+/// text size.
+const SWITCHER_WIDE: f32 = 320.;
+const SWITCHER_ROW: f32 = 44.;
+
+/// What a mark stands in at the start of words that may wrap, whose type is
+/// `size`: as high as their first line at every text size, the mark in its
+/// middle.
+pub(crate) fn on_first_line(size: f32) -> Div {
+    div()
+        .flex_none()
+        .h(rems(size * crate::select::LEADING))
+        .flex()
+        .items_center()
+}
+
+/// The least a settings' yard keeps for its words beside its buttons, in
+/// rems.
+const YARD_WORDS: f32 = 9.;
+
+/// The least height of a notice's first line, in rems: with its button or
+/// without.
+const NOTICE_HEAD: f32 = 1.5;
+
+/// What the yard's notices are, under the pointer on their head.
+const YARD_ABOUT: &str =
+    "What the yard reports, apart from every conversation, and mail from anyone who has no row.";
+
+/// The keys of the yard row's foot, which mark its notices read: a key
+/// hint, drawn while the window draws them.
+fn yard_keys(mac: bool) -> String {
+    format!(
+        "{} marks one notice read, {} all of them",
+        spell("x", mac),
+        spell("shift-x", mac)
+    )
+}
+
+/// What the yard row's foot promises after its keys, which stays in view
+/// where they go: mail the yard sent is read by being shown, with no key.
+pub(crate) const YARD_MAIL_READ: &str = "Mail is read when shown here";
+
+/// The question before the yard `listed` is taken off the list: what goes
+/// with it from this device, its token's file and its session's (`files`) and
+/// what is written for it and not sent (`unsent`), what coming back takes, and
+/// that the yard itself stays.
+pub(crate) fn removal(
+    listed: &settings::Yard,
+    files: (bool, bool),
+    unsent: bool,
+) -> super::state::Removal {
+    let name = match listed.name == settings::HERE {
+        true => "this machine\u{2019}s yard",
+        false => &listed.name,
+    };
+    let files = match files {
+        (true, true) => {
+            "This device\u{2019}s token and its sign-in go with it, so coming back needs signing in and pairing again. "
+        }
+        (true, false) => {
+            "This device\u{2019}s token goes with it, so coming back needs pairing again. "
+        }
+        (false, true) => {
+            "This device\u{2019}s sign-in goes with it, so coming back needs signing in again. "
+        }
+        (false, false) => "",
+    };
+    let unsent = match unsent {
+        true => "What you wrote for it and have not sent goes too. ",
+        false => "",
+    };
+    super::state::Removal {
+        yard: listed.name.clone(),
+        question: format!("Remove {name} from the list?"),
+        goes: format!("{files}{unsent}The yard itself stays as it is."),
     }
 }
 
 /// The entries of the ⋯ menu on the card of the yard `listed`, in the
 /// order the card offered them: pair again (a far yard paired by no
-/// member), sign in again (a hosted one), rename and remove.
-pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
+/// member), sign in again (a hosted one) and rename; then, apart, remove,
+/// which asks first. `pair` is what pairing with it is called.
+pub(crate) fn yard_card_entries(listed: &settings::Yard, pair: &str) -> Vec<MenuEntry> {
     let name = listed.name.clone();
     let entry = |what: &str, label: &str, act: MenuAct| MenuEntry {
         selector: format!("yard {what} {name}"),
         label: label.to_string(),
-        separated: false,
+        separated: what == "remove",
         danger: what == "remove",
         disabled: false,
         act,
@@ -2641,7 +3258,7 @@ pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
         let name = name.clone();
         entries.push(entry(
             "again",
-            "pair again",
+            pair,
             Box::new(move |this, window, cx| this.pair_again(Some(name.clone()), window, cx)),
         ));
     }
@@ -2649,21 +3266,268 @@ pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
         let name = name.clone();
         entries.push(entry(
             "sign in",
-            "sign in again",
+            "Sign In Again\u{2026}",
             Box::new(move |this, window, cx| this.sign_in_again(&name, window, cx)),
         ));
     }
     let renamed = name.clone();
     entries.push(entry(
         "rename",
-        "rename",
+        "Rename\u{2026}",
         Box::new(move |this, window, cx| this.rename_start(&renamed, window, cx)),
     ));
     let removed = name.clone();
     entries.push(entry(
         "remove",
-        "remove",
-        Box::new(move |this, _, cx| this.remove_yard(&removed, cx)),
+        "Remove\u{2026}",
+        Box::new(move |this, window, cx| {
+            if !this.asking_again(window, cx) {
+                this.ask_remove_yard(&removed, cx);
+            }
+        }),
     ));
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A yard of this machine that answers its operator, with a yardr.
+    fn standing() -> Standing<'static> {
+        Standing {
+            operator: true,
+            near: true,
+            answers: true,
+            listed: true,
+            yardr: true,
+            note: None,
+        }
+    }
+
+    fn palette() -> Palette {
+        Palette::of(crate::theme::Look::Light, gpui::WindowAppearance::Light)
+    }
+
+    /// The away screen's title names the yard and how it stands, and the
+    /// entry every list begins with is no name of a yard.
+    #[test]
+    fn the_away_screen_s_title_says_which_yard_and_how_it_stands() {
+        let titles = |yard: &str| {
+            [
+                AwayAs::Looking,
+                AwayAs::Starting,
+                AwayAs::Stopping,
+                AwayAs::Stopped,
+                AwayAs::Silent,
+                AwayAs::NoneMade,
+                AwayAs::Away,
+            ]
+            .map(|about| away_title(about, yard))
+        };
+        assert_eq!(
+            titles("shop"),
+            [
+                "Looking for the yard",
+                "shop is starting",
+                "shop is stopping",
+                "shop is stopped",
+                "shop does not answer",
+                "No yard has been made here yet",
+                "shop is away",
+            ]
+        );
+        assert_eq!(
+            titles(settings::HERE)[3],
+            "This machine\u{2019}s yard is stopped"
+        );
+    }
+
+    /// Every state says itself, and offers the one act that answers it or
+    /// none.
+    #[test]
+    fn every_state_of_the_yard_has_its_words_and_its_one_act() {
+        use FixAct::*;
+        let why = || "away".to_string();
+        for (state, words, act) in [
+            (SwitchState::Running, "Running", Some(Stop)),
+            (SwitchState::Starting, "Starting\u{2026}", None),
+            (SwitchState::HalfStarted, "Not answering", Some(Start)),
+            (SwitchState::Stopping, "Stopping\u{2026}", None),
+            (SwitchState::Installing, "Installing yardr\u{2026}", None),
+            (SwitchState::Stopped, "Stopped", Some(Start)),
+            (
+                SwitchState::Reconnecting,
+                "Reconnecting\u{2026}",
+                Some(Start),
+            ),
+            (SwitchState::Unread, "\u{2026}", None),
+            (SwitchState::NoYard, "No yard", None),
+            (SwitchState::NoHome, "The entry names no yard home", None),
+            (SwitchState::Troubles(why()), "away", Some(Start)),
+            (
+                SwitchState::NoYardr { running: true },
+                "Running \u{b7} yardr is not installed",
+                Some(Install),
+            ),
+            (
+                SwitchState::NoYardr { running: false },
+                "yardr is not installed",
+                Some(Install),
+            ),
+            (SwitchState::SignedOut(why()), "away", Some(SignIn)),
+            (SwitchState::NotLetIn(why()), "away", Some(PairAgain)),
+            (SwitchState::NoToken(why()), NOT_PAIRED, Some(PairThis)),
+            (SwitchState::Far, "Running", None),
+        ] {
+            let status = status_line(&state, &standing(), palette());
+            assert_eq!(status.words, words, "{state:?}");
+            assert_eq!(status.fix.map(|fix| fix.act), act, "{state:?}");
+        }
+        let unpaired = status_line(&SwitchState::NoToken(why()), &standing(), palette());
+        assert_eq!(unpaired.fix.map(|fix| fix.label), Some(PAIR_DEVICE));
+        // A yard elsewhere is asked again, since nothing here starts it.
+        let far = Standing {
+            near: false,
+            answers: false,
+            ..standing()
+        };
+        for state in [SwitchState::Far, SwitchState::Reconnecting] {
+            let status = status_line(&state, &far, palette());
+            assert_eq!(status.fix.map(|fix| fix.act), Some(TryNow), "{state:?}");
+        }
+        // The environment's yard is paired and signed in elsewhere.
+        let env = Standing {
+            listed: false,
+            ..standing()
+        };
+        for state in [SwitchState::SignedOut(why()), SwitchState::NotLetIn(why())] {
+            assert_eq!(status_line(&state, &env, palette()).fix, None, "{state:?}");
+        }
+        // A window that is not the operator's says so beside a running yard.
+        let guest = Standing {
+            operator: false,
+            ..standing()
+        };
+        let under = |state: &SwitchState, of: &Standing| status_line(state, of, palette()).under;
+        for state in [
+            SwitchState::Running,
+            SwitchState::Far,
+            SwitchState::NoYardr { running: true },
+        ] {
+            let status = status_line(&state, &guest, palette());
+            assert_eq!(status.words, "Running");
+            assert_eq!(status.under, Some("You are not its operator"), "{state:?}");
+            assert_eq!(under(&state, &standing()), None, "{state:?}");
+        }
+        for state in [
+            SwitchState::Stopped,
+            SwitchState::NoYardr { running: false },
+        ] {
+            assert_eq!(under(&state, &guest), None, "{state:?}");
+        }
+    }
+
+    /// The question before a yard is taken off the list says what goes from
+    /// this device and no more: nothing of a token that is not footplate's,
+    /// nothing unsent where there is none, and always that the yard stays.
+    #[test]
+    fn a_yard_s_removal_says_what_goes_with_it() {
+        let far = settings::Yard::far("far", "https://far.example", "yard-far.token");
+        for (files, unsent, goes) in [
+            ((false, false), false, "The yard itself stays as it is."),
+            (
+                (true, false),
+                false,
+                "This device\u{2019}s token goes with it, so coming back needs pairing again. The yard itself stays as it is.",
+            ),
+            (
+                (true, true),
+                false,
+                "This device\u{2019}s token and its sign-in go with it, so coming back needs signing in and pairing again. The yard itself stays as it is.",
+            ),
+            (
+                (false, true),
+                true,
+                "This device\u{2019}s sign-in goes with it, so coming back needs signing in again. What you wrote for it and have not sent goes too. The yard itself stays as it is.",
+            ),
+        ] {
+            let asked = removal(&far, files, unsent);
+            assert_eq!(asked.yard, "far");
+            assert_eq!(asked.question, "Remove far from the list?");
+            assert_eq!(asked.goes, goes);
+        }
+        let here = settings::Yard::near(settings::HERE, "");
+        assert_eq!(
+            removal(&here, (false, false), false).question,
+            "Remove this machine\u{2019}s yard from the list?"
+        );
+    }
+
+    /// The button says Install where yardr was never there, and Try Again
+    /// after an install that failed, whose words are under the pointer.
+    #[test]
+    fn a_missing_yardr_is_installed_or_tried_again() {
+        for (note, label, tip) in [
+            (fetch::NOT_THERE, "Install yardr", None),
+            ("no net", "Try Again", Some("no net")),
+        ] {
+            let standing = Standing {
+                yardr: false,
+                note: Some(note),
+                ..standing()
+            };
+            let state = SwitchState::NoYardr { running: false };
+            let status = status_line(&state, &standing, palette());
+            assert_eq!(status.fix.map(|fix| fix.label), Some(label));
+            assert_eq!(status.tip.as_deref(), tip);
+            let again = status_line(&SwitchState::Reconnecting, &standing, palette());
+            assert_eq!(again.fix.map(|fix| fix.label), Some(label));
+        }
+    }
+
+    /// The row stands under the yard's name only where there is news: none
+    /// for a yard that runs, one elsewhere with nothing to say of it, or one
+    /// not read yet.
+    #[test]
+    fn a_status_row_only_for_news() {
+        let why = || "away".to_string();
+        for (state, news) in [
+            (SwitchState::Running, false),
+            (SwitchState::Far, false),
+            (SwitchState::Unread, false),
+            (SwitchState::NoToken(why()), true),
+            (SwitchState::NoHome, true),
+            (SwitchState::Starting, true),
+            (SwitchState::Stopping, true),
+            (SwitchState::Installing, true),
+            (SwitchState::Stopped, true),
+            (SwitchState::Reconnecting, true),
+            (SwitchState::NoYardr { running: true }, true),
+            (SwitchState::Troubles(why()), true),
+            (SwitchState::NoYard, true),
+            (SwitchState::HalfStarted, true),
+            (SwitchState::SignedOut(why()), true),
+            (SwitchState::NotLetIn(why()), true),
+        ] {
+            let shown = status_news(&state, &standing(), palette());
+            assert_eq!(shown.is_some(), news, "{state:?}");
+        }
+    }
+
+    /// The yard row's foot says its keys and then when mail is read, as
+    /// one line while the window draws its key hints; what it promises of
+    /// the mail names no key, and stands alone where it draws none. The key
+    /// that marks one notice read and the one that marks them all are the
+    /// same letter: the second says its shift.
+    #[test]
+    fn the_yard_row_s_foot_is_its_keys_then_what_it_promises_of_mail() {
+        for (mac, all) in [(true, "⇧X"), (false, "Shift+X")] {
+            assert_eq!(
+                format!("{}. {YARD_MAIL_READ}", yard_keys(mac)),
+                format!("X marks one notice read, {all} all of them. Mail is read when shown here")
+            );
+        }
+        assert_eq!(YARD_MAIL_READ, "Mail is read when shown here");
+    }
 }

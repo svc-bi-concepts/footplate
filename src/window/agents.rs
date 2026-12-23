@@ -1,163 +1,146 @@
-//! The rail's Agents item and the view it opens: the yard's providers, its
-//! agent groups and its default routes, each read as full-width bands, one
-//! under another, in a list column of the entries the window can use and
-//! the chosen entry's pane beside it, as Decide's panes stand beside its
-//! list. The item is a word at the rail's foot with one mark, a dot where
-//! something needs the person. The view is configuration, not a mode of
-//! work: a group switch changes its limit, and Connection edits this
-//! machine's web view and run base settings for the open yard.
+//! The rail's Yard item and the view it opens, which the code calls the
+//! Agents view: a list column of the pages the window can use, and the
+//! chosen page beside it, as Decide's card stands beside its list. The item
+//! stands at the rail's foot with one mark, a dot where something needs the
+//! person. The view is configuration, not a mode of work: a group's switch
+//! changes its limit, and Connection edits this machine's web view and run
+//! base settings for the open yard.
 //!
-//! "Providers" is the page of [`super::providers`]; "Agent groups" and
-//! "Routing" are this module's. A band is [`piece_band`]: the piece's name,
-//! its fields each read as a small caption over its value, and at its right
-//! end, empty here, the room a later bead puts its ⋯ and Edit in. "Agent
-//! groups" has one band for each group the yard's `Groups` call answers that
-//! an agent runs in (runner `herdr`), in the store's order, then a short
+//! "Providers" is the page of [`super::providers`]; "Agent Groups" and
+//! "Routing" are this module's. Their rows stand in one container, a line
+//! between two of them ([`page_group`], [`page_row`]), under the heads of
+//! their columns; the code calls such a row a band, as in `agents_band`, the
+//! one the keys act on. "Agent Groups" has a row for each group the yard's
+//! `Groups` call answers that an agent runs in (runner `herdr`), in the
+//! store's order, with its ⋯ and its switch at the end, then a short
 //! "Crew" section from `Providers`. "Routing" has the yard defaults of
 //! `Routes` (the routes with no depot) that name an agent group, by stage in
 //! the order `Flows` serves its stages: the stages are rows under the entry
-//! in the list column, and the page is the one picked, each route a band
+//! in the list column, and the page is the one picked, each route a row
 //! whose links are read left to right, each saying what the yard says it
 //! would do with a bead now (`Routes`' `now`), and the head says who takes a
 //! plain task. The rules are plain functions of the reads, tested with no
 //! screen.
 
-use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DismissEvent, Div, Entity,
-    FocusHandle, Focusable, FontWeight, MouseDownEvent, Pixels, SharedString, Stateful,
-    Subscription, WeakEntity, Window, canvas, deferred, div, font, prelude::*, px, rems,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DismissEvent, Div, ElementId,
+    Entity, FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
+    ScrollHandle, SharedString, Size, Stateful, Subscription, WeakEntity, Window, canvas, deferred,
+    div, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
-    ActiveTheme, Disableable, IconName, Selectable, Sizable, ThemeStyled, WindowExt as _,
+    ActiveTheme, Disableable, IconName, Selectable, Sizable, WindowExt as _,
     button::{Button, ButtonVariants},
     input::{InputEvent, InputState},
     kbd::Kbd,
     menu::{PopupMenu, PopupMenuItem},
     switch::Switch,
-    tag::Tag,
-    tooltip::Tooltip,
 };
 
-use super::Footplate;
-use super::chrome::row_shell;
-use super::keys::SECONDARY;
+use super::add_yard::in_dialog;
+use super::chrome::{RAIL_AWAY, rail_tile, row_shell, setting_stacks};
+use super::keys::{FORM_CONTEXT, MAC, Row, row, spell};
+use super::layer::Layer;
 use super::metrics::{
-    RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT,
-    ledger_fits,
+    AGENTS_LIST, HEAD_INSET, LIST_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_FLOAT, ROW_LAMP, ROW_TWO,
+    TABLE_MAX, ledger_fits, pane_width_at,
 };
+use super::motion;
 use super::providers::{
-    ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PANE_HEAD, PageActs, Use, blocks,
-    counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
-    quiet, when,
+    ASKING, DEFAULT_MODEL, Lamp, Next, PageActs, Use, blocks, counted, crew, kind_fix, label, lamp,
+    ledger_layout, meta_line, provider_bar_keys, provider_menu_entries, providers_available, quiet,
+    when,
 };
-use super::ui::{Choice, Picker, input as kit_input, kit_link, select as kit_select};
-use super::yard::{YardEntry, step};
+use super::ui::{
+    self, Choice, Picker, Tip, input as kit_input, promise_row, select as kit_select, tip_of,
+    tip_words, tipped_row, yard_glyph,
+};
+use super::words::{begun, capital};
+use super::yard::{self, YardEntry, step};
+use super::{FocusNext, FocusPrevious, Footplate};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
-use crate::model::{self, Mode, Model, Need, StepCard};
-use crate::select;
+use crate::model::{self, Model, Need, Notice, NoticeAct, StepCard, Undo};
+use crate::select::{self, Tooltip};
 use crate::settings::Section;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
+use crate::theme::{
+    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE, veiled,
+};
 
 /// What a group's prompt says where it names none.
-const NO_PROMPT: &str = "none";
+const NO_PROMPT: &str = "No prompt";
 
-/// What the Agent groups entry says of a yard with no agent group.
-const NO_GROUPS: &str = "This yard has no agent groups yet";
+/// What a paused group says under its name.
+const PAUSED: &str = "Paused";
+
+/// What the Agent Groups page says of a yard with no agent group.
+const NO_GROUPS: &str = "This yard has no agent groups yet.";
 
 /// What the Routing entry says of a yard with no default route.
-const NO_ROUTES: &str = "This yard has no default routes yet";
-
-/// What the Routing entry says of a yard whose lines route their own beads
-/// and which has no yard-wide route: how many there are, then where they
-/// are read, around the word that opens Lines.
-pub(crate) fn in_lines_words(own: LineRoutes) -> String {
-    format!(
-        "No yard-wide routes. Each line has its own: {} in {}. Open a line under",
-        counted(own.routes, "route", "routes"),
-        counted(own.lines, "line", "lines"),
-    )
-}
-const IN_LINES_END: &str = "to see who works each station.";
+const NO_ROUTES: &str = "This yard has no default routes yet.";
 
 /// The heading over the crew members, who run a harness and are no group's.
 const CREW: &str = "Crew";
+/// What became of a change whose group or route the yard no longer has.
+const NOT_SAVED: &str = "your change was not saved";
 
 /// The runner of a group whose sessions an agent runs in: the groups the
-/// Agent groups entry lists. A script's (`exec`), a person's (`manual`) and
+/// Agent Groups entry lists. A script's (`exec`), a person's (`manual`) and
 /// a peer's are not listed there.
 pub(crate) const AGENT_RUNNER: &str = "herdr";
-
-/// The gap between a band's cells, in pixels: 2 below the design's 14 to
-/// keep the longest group name whole at the comparison window's width.
-pub(crate) const BAND_GAP: f32 = 12.;
-
-/// A field's caption over its value, in rems: the design's 11 pixels, a
-/// step under the meta size, so that it is read as the value's label. The
-/// lines of a band's text are the design's too, in rems (14 for a caption,
-/// 17 for a value, 18 for a name): gpui's own is taller, and a band of two
-/// lines would stand higher than the design's.
-pub(crate) const CAPTION: f32 = 11. / 16.;
-pub(crate) const CAPTION_LINE: f32 = 14. / 16.;
-pub(crate) const VALUE_LINE: f32 = 17. / 16.;
-pub(crate) const NAME_LINE: f32 = 18. / 16.;
 
 /// The room at a band's right end, in rems: an agent group's ⋯ and its
 /// switch with the gap between them (28, 10 and the kit's small switch, 28).
 /// A band that has neither (a crew member's) keeps it empty, so that its
 /// columns stand where a group's do.
-const BAND_END: f32 = (DOTS + END_GAP + SWITCH_WIDE) / 16.;
+pub(crate) const BAND_END: f32 = (DOTS + END_GAP + SWITCH_WIDE) / 16.;
 
 /// A band's ⋯ room, in pixels, and the gap between it and the switch.
 const DOTS: f32 = 28.;
-const END_GAP: f32 = 10.;
+pub(crate) const END_GAP: f32 = 10.;
 
 /// A band's switch width, in pixels: the kit's small `Switch` (28 by 16).
 const SWITCH_WIDE: f32 = 28.;
 
-/// A group's band, in pixels: its face at least this high inside its edge,
-/// with this much above and under its line, and the gap between two bands
-/// (look.md's 48 high with 6 between).
-pub(crate) const GROUP_FACE: f32 = 46.;
-const GROUP_PAD: f32 = 0.;
-pub(crate) const BANDS_GAP: f32 = 6.;
-
-/// The least name column of the Agent groups page, in rems: the frame's
-/// lamp and name cells (26 and 196 pixels) less the 4 pixels more of left
-/// padding than the frame's band has and the 12 of the gap after the
-/// column, so that its columns stand where the frame's do while the band
-/// has the room.
-const GROUP_NAMES: f32 = (26. + 196. - 16.) / 16.;
+/// The gap between two bands of a page whose bands stand apart. The rows of one container have
+/// none: a line parts them.
+const CARDS_GAP: f32 = 6.;
 
 /// The popover a refused pull opens at the switch, and the menu of a ⋯, in
 /// pixels: the popover's width, and how far under its control each hangs,
 /// clear of the notch.
 pub(crate) const WHY_WIDE: f32 = 290.;
 const HANG: f32 = 10.;
+const HANG_MARGIN: f32 = 8.;
+
+/// About how high a popover is, in pixels, which says on which side of its
+/// control it will stand ([`PanelSpots::hang`]): one that says why, one that
+/// asks, and one with fields.
+pub(crate) const WHY_TALL: f32 = 110.;
+pub(crate) const CONFIRM_TALL: f32 = 120.;
+pub(crate) const EDIT_TALL: f32 = 330.;
 
 /// The key hint bar at the page's foot, in pixels (look.md's 32).
 pub(crate) const FOOT_HIGH: f32 = 32.;
 
-/// The columns of a band's fields, in order, each by the label that names
-/// it and its width in rems. Every value is typed as the yard has it, in the
-/// code face at one size, so that the values of a band stand on one baseline.
-/// The widths are the page's, the same for every band, sized to leave the
-/// longest group name its room at the 1200 window; a longer field value
-/// ends in gpui's ellipsis and keeps its whole under the pointer.
-const COLUMNS: [(&str, f32); 3] = [("Harness", 5.75), ("Model", 13.25), ("Prompt", 7.5)];
-
-/// A manual group's members stand over the model's and the prompt's
-/// columns, which a manual group has none of.
-const MEMBERS: &str = "Members";
+/// The columns of an agent group's row: the least each has, and its share of
+/// what the row has over those, so that they stand in one place down the
+/// page at every width. The name's holds the mark before it.
+const COLUMNS: [(&str, f32, f32); 4] = [
+    ("Name", 12.5, 0.34),
+    ("Harness", 6., 0.1),
+    ("Model", 13., 0.32),
+    ("Prompt", 9., 0.24),
+];
 
 /// A field's label and display value, with the whole value where the words
 /// shown are only its name.
@@ -183,13 +166,21 @@ impl Field {
 /// What the item says under the pointer: its name with its key, and how
 /// many kinds need the person where any do; where the yard is away, that
 /// in the modes' tiles' words, after its name, since it still opens.
-pub(crate) fn tip(live: bool, needing: usize) -> String {
-    let named = format!("Yard ({SECONDARY}+shift+y)");
-    match (live, needing) {
-        (false, _) => format!("{named}: the yard is away"),
-        (true, 0) => named,
-        (true, 1) => format!("{named}: 1 needs you"),
-        (true, n) => format!("{named}: {n} need you"),
+pub(crate) fn tip(live: bool, needing: usize, pairing: bool) -> Tip {
+    let named = tip_of("Yard", Some(spell("secondary-shift-y", MAC)));
+    let mut says = Vec::new();
+    match needing {
+        0 => {}
+        1 => says.push("1 needs you".to_string()),
+        n => says.push(format!("{n} need you")),
+    }
+    if pairing {
+        says.push("a phone is being paired".to_string());
+    }
+    match (live, says.is_empty()) {
+        (false, _) => named.help(RAIL_AWAY),
+        (true, true) => named,
+        (true, false) => named.help(says.join(" \u{b7} ")),
     }
 }
 
@@ -207,60 +198,37 @@ pub(crate) fn asking(out: bool, read: bool, notice: bool) -> bool {
 }
 
 /// The line under the Providers entry's name: how many providers are in
-/// use and how many things need the person.
-pub(crate) fn providers_count(in_use: usize, needing: usize) -> String {
-    let used = match in_use {
-        0 => "none in use".to_string(),
-        n => format!("{n} in use"),
+/// use and how many things need the person. None where there is neither.
+pub(crate) fn providers_count(in_use: usize, needing: usize) -> Option<String> {
+    let used = (in_use > 0).then(|| format!("{in_use} in use"));
+    let need = match needing {
+        0 => None,
+        1 => Some("1 needs you".to_string()),
+        n => Some(format!("{n} need you")),
     };
-    match needing {
-        0 => used,
-        1 => format!("{used} \u{b7} 1 needs you"),
-        n => format!("{used} \u{b7} {n} need you"),
-    }
+    joined(used, need)
 }
 
-/// The line under the Agent groups entry's name: how many groups, and how
-/// many of them are paused.
-pub(crate) fn groups_count(groups: usize, paused: usize) -> String {
-    match (groups, paused) {
-        (0, _) => "none".to_string(),
-        (n, 0) => counted(n, "group", "groups"),
-        (n, p) => format!("{} \u{b7} {p} paused", counted(n, "group", "groups")),
-    }
+/// The line under the Agent Groups entry's name, and the quiet words of its
+/// page's head: how many groups, and how many of them are paused. None for a
+/// yard with no group, which the page says.
+pub(crate) fn groups_count(groups: usize, paused: usize) -> Option<String> {
+    let all = (groups > 0).then(|| counted(groups, "group", "groups"));
+    joined(all, (paused > 0).then(|| format!("{paused} paused")))
 }
 
-/// The line under the Routing entry's name, and the one pill of its head:
-/// the yard's own routes, the ones every depot without its own follows; or,
-/// where the lines have them all (`own`), how many those are.
-pub(crate) fn routes_count(routes: usize, own: Option<LineRoutes>) -> String {
-    match (routes, own) {
-        (0, Some(own)) => format!("none yard-wide \u{b7} {} in lines", own.routes),
-        (0, None) => "the yard default \u{b7} none".to_string(),
-        (n, _) => format!("the yard default \u{b7} {}", counted(n, "route", "routes")),
-    }
+/// The line under the Routing entry's name: the yard's own routes, the ones
+/// every depot without its own follows. None where it has none.
+pub(crate) fn routes_count(routes: usize) -> Option<String> {
+    (routes > 0).then(|| counted(routes, "default route", "default routes"))
 }
 
-/// The routes of a yard that has them on its lines alone: how many, and on
-/// how many lines.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LineRoutes {
-    routes: usize,
-    lines: usize,
-}
-
-/// The lines' own routes among `routes`, a line being the depot a route
-/// names; none where the yard has a yard-wide route, whoever it goes to, or
-/// no route at all.
-pub(crate) fn line_routes(routes: &[Route]) -> Option<LineRoutes> {
-    if routes.is_empty() || routes.iter().any(Route::is_default) {
-        return None;
+/// Two parts of a count line in one, where there are two.
+fn joined(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first}, {second}")),
+        (first, second) => first.or(second),
     }
-    let lines: BTreeSet<&str> = routes.iter().filter_map(|r| r.depot.as_deref()).collect();
-    Some(LineRoutes {
-        routes: routes.len(),
-        lines: lines.len(),
-    })
 }
 
 /// Whether a group is paused. An agent group is paused by its limit of 0
@@ -320,7 +288,7 @@ pub(crate) fn may_not_have_changed(name: &str) -> String {
     format!("{name} may not have changed; reading it again")
 }
 
-/// The command the menu's Copy command puts on the clipboard. The name is
+/// The command the menu's Copy Command puts on the clipboard. The name is
 /// the yard's text and the command is pasted into a shell, so a name with
 /// anything but letters, digits and `._-` is single-quoted (and one that
 /// begins with `-` is, so it is never taken as a flag).
@@ -388,33 +356,37 @@ pub(crate) fn walk<'a>(names: &[&'a str], at: Option<&str>, by: isize) -> Option
 
 /// The menu's items, each with its key (look.md: a key written ⌘ on macOS
 /// reads Ctrl elsewhere): Edit… first, which Enter opens on the band walked
-/// to, then Edit prompt…, which opens the prompt's editor
+/// to, then Edit Prompt…, which opens the prompt's editor
 /// (`group_prompt.rs`) and stands disabled for a group that names none.
 pub(crate) fn menu_items() -> [(&'static str, &'static str, String); 3] {
-    let copy = match cfg!(target_os = "macos") {
-        true => "\u{2318}C".to_string(),
-        false => "Ctrl+C".to_string(),
-    };
     [
-        ("edit", "Edit\u{2026}", EDIT_KEY.to_string()),
+        ("edit", "Edit\u{2026}", spell(EDIT_KEY, MAC)),
         // No key: it is the menu's alone.
-        ("prompt", "Edit prompt\u{2026}", String::new()),
-        ("copy", "Copy command", copy),
+        ("prompt", "Edit Prompt\u{2026}", String::new()),
+        ("copy", "Copy Command", spell("secondary-c", MAC)),
     ]
 }
 
-/// The key that opens a band's Edit, as its menu and the key hint bar
-/// write it.
-pub(crate) const EDIT_KEY: &str = "\u{23ce}";
+/// The key that opens a band's Edit, which its menu and the key hint bar
+/// name.
+pub(crate) const EDIT_KEY: &str = "enter";
 
-/// The key that undoes the last save of a group's settings, as the key hint
-/// bar writes it: ⌘Z on macOS, Ctrl+Z elsewhere.
-pub(crate) fn undo_key() -> &'static str {
-    match cfg!(target_os = "macos") {
-        true => "\u{2318}Z",
-        false => "Ctrl+Z",
-    }
+/// The key that undoes the last save of a group's settings, or Routing's
+/// last change, which the key hint bar names, and the line that stands in
+/// the bar's place.
+pub(crate) const UNDO_KEY: &str = "secondary-z";
+
+/// What the Agent groups page's foot says while the last save of a group's
+/// settings can still be taken back and the window draws no key hints: the
+/// bar named that undo, and with no bar nothing else would say that the
+/// save can be put back, or by which key.
+pub(crate) fn group_undo_line(group: &str, key: &str) -> String {
+    format!("The change to {group} can be taken back with {key}")
 }
+
+/// The selector of the quiet line a page's foot keeps of its key hint bar
+/// where the window draws none: that the last save can be taken back.
+pub(crate) const UNDO_PROMISE: &str = "promise agents undo";
 
 /// What the Edit panel's foot says over Save where the change is weighty:
 /// more than an effort alone or a limit alone changes what each session of
@@ -667,7 +639,7 @@ impl Pick {
 /// with the yard, and what the foot says of the last save that did not go,
 /// in red where the yard refused it. `open_asked` is a picker whose list is
 /// to open once the panel is drawn: the shot's, which has no pointer.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GroupDraft {
     /// Distinguishes this open from a later edit of the same group, whose
     /// draft a pending save must not close or mark as refused.
@@ -870,37 +842,6 @@ pub(crate) fn routed(model: &Model) -> Vec<(&str, Vec<&Route>)> {
     )
 }
 
-/// The Routing entry's line where the lines have the routes: its words, with
-/// "Lines" the link that leaves the sheet for them, as the rail's tile does.
-/// Each word is a piece of its own, so that the line wraps round the link as
-/// prose does, at any width.
-fn in_lines(own: LineRoutes, palette: Palette, cx: &mut Context<Footplate>) -> Div {
-    let words = |text: &str| {
-        text.split_whitespace()
-            .map(str::to_string)
-            .collect::<Vec<_>>()
-    };
-    div()
-        .debug_selector(|| "agents routes in lines".to_string())
-        .flex()
-        .flex_wrap()
-        .items_baseline()
-        .gap_x_1()
-        .text_size(rems(TYPE_META))
-        .text_color(palette.faint)
-        .children(words(&in_lines_words(own)))
-        .child(
-            kit_link(
-                "agents routes lines open".to_string(),
-                Mode::Timetable.label(),
-            )
-            .on_click(
-                cx.listener(|this, _, window, cx| this.set_mode(Mode::Timetable, window, cx)),
-            ),
-        )
-        .children(words(IN_LINES_END))
-}
-
 /// The stage the Routing entry shows: the one picked, where the routes
 /// still have it, else the first they have; none where they have none.
 pub(crate) fn shown_stage<'a>(
@@ -1037,25 +978,26 @@ impl LinkState {
     /// judge.
     pub fn words(&self) -> Option<String> {
         match self {
-            LinkState::Takes => Some("takes now".to_string()),
-            LinkState::Held(words) if words.is_empty() => Some("held".to_string()),
-            LinkState::Held(words) => Some(format!("held \u{b7} {words}")),
-            LinkState::Paused => Some("paused".to_string()),
-            LinkState::UsedUp(until) if until.is_empty() => Some("used up".to_string()),
-            LinkState::UsedUp(until) => Some(format!("used up until {until}")),
-            LinkState::Unknown => Some("not known now".to_string()),
+            LinkState::Takes => Some("Takes now".to_string()),
+            LinkState::Held(words) if words.is_empty() => Some("Held".to_string()),
+            LinkState::Held(words) => Some(format!("Held \u{b7} {words}")),
+            LinkState::Paused => Some(PAUSED.to_string()),
+            LinkState::UsedUp(until) if until.is_empty() => Some("Used up".to_string()),
+            LinkState::UsedUp(until) => Some(format!("Used up until {until}")),
+            LinkState::Unknown => Some("Not known now".to_string()),
             LinkState::Quiet | LinkState::Unread => None,
         }
     }
 
-    /// The link's lamp (the frame's T1: a lamp is state, and the only
-    /// colour a link carries): green where it takes, red where it is held
-    /// or used up, hollow where it is paused or not known, none where the
-    /// yard does not judge it.
+    /// The link's mark: a dot where it takes, the fault's where its
+    /// provider's limit is used up, and a ring where it is held, paused or
+    /// not known, since a route that holds as it was written to is no fault;
+    /// none where the yard does not judge it.
     pub fn lamp(&self) -> Option<Lamp> {
         match self {
             LinkState::Takes => Some(Lamp::Ok),
-            LinkState::Held(_) | LinkState::UsedUp(_) => Some(Lamp::Failed),
+            LinkState::UsedUp(_) => Some(Lamp::Failed),
+            LinkState::Held(_) => Some(Lamp::Next),
             LinkState::Paused => Some(Lamp::Paused),
             LinkState::Unknown => Some(Lamp::Off),
             LinkState::Quiet | LinkState::Unread => None,
@@ -1141,23 +1083,24 @@ pub(crate) enum PlainTask {
 }
 
 impl PlainTask {
-    /// The head's pill.
+    /// The words of the page's head, and of the stage's row under the
+    /// pointer.
     pub fn words(&self) -> String {
         match self {
-            PlainTask::Takes(group) => format!("a plain task: \u{2192} {group}"),
-            PlainTask::NotKnown => "a plain task: not known".to_string(),
-            PlainTask::Waits => "a plain task: waits".to_string(),
-            PlainTask::NoRoute => "a plain task: no route".to_string(),
+            PlainTask::Takes(group) => format!("a plain task goes to {group}"),
+            PlainTask::NotKnown => "who takes a plain task is not known".to_string(),
+            PlainTask::Waits => "a plain task waits".to_string(),
+            PlainTask::NoRoute => "no route takes a plain task".to_string(),
         }
     }
 
-    /// The pill's lamp and the stage row's: green where a group takes it,
-    /// red where it waits, hollow where that is not known or no route
-    /// takes it.
+    /// The mark of the stage's row: a dot where a group takes it, else a
+    /// ring. A task that waits does so as its route was written, which is no
+    /// fault of the yard's.
     pub fn lamp(&self) -> Lamp {
         match self {
             PlainTask::Takes(_) => Lamp::Ok,
-            PlainTask::Waits => Lamp::Failed,
+            PlainTask::Waits => Lamp::Next,
             PlainTask::NotKnown | PlainTask::NoRoute => Lamp::Off,
         }
     }
@@ -1166,7 +1109,7 @@ impl PlainTask {
 /// Who takes a plain task among a stage's `routes`, in the order the yard
 /// tries them: the first route that sets no filter, as the yard picks it,
 /// and what its `now` ends at. None where the yard says nothing of now (one
-/// from before `now`), so that the head draws no pill.
+/// from before `now`), so that the head says nothing of it.
 pub(crate) fn plain_task(routes: &[&Route]) -> Option<PlainTask> {
     if routes.iter().all(|route| route.now.is_empty()) {
         return None;
@@ -1184,7 +1127,17 @@ pub(crate) fn plain_task(routes: &[&Route]) -> Option<PlainTask> {
     }
 }
 
-/// The group a route's Show its group opens Agent groups at: the first of
+/// The quiet words of the Routing page's head: how many routes the stage
+/// has, and who takes a plain task in it now where the yard says.
+pub(crate) fn stage_words(routes: &[&Route]) -> String {
+    let count = counted(routes.len(), "route", "routes");
+    match plain_task(routes) {
+        Some(answer) => format!("{count}, {}", answer.words()),
+        None => count,
+    }
+}
+
+/// The group a route's Show Group opens Agent groups at: the first of
 /// its links that is one of `agents`, the bands Agent groups draws, else
 /// its first group.
 pub(crate) fn route_group<'a>(route: &'a Route, agents: &[String]) -> &'a str {
@@ -1195,7 +1148,7 @@ pub(crate) fn route_group<'a>(route: &'a Route, agents: &[String]) -> &'a str {
         .unwrap_or(&route.group)
 }
 
-/// The command a route's Copy command puts on the clipboard: the stage's
+/// The command a route's Copy Command puts on the clipboard: the stage's
 /// routes as the yard lists them.
 pub(crate) fn route_command(stage: &str) -> String {
     format!("yardr route list --stage {}", shell_word(stage))
@@ -1208,339 +1161,428 @@ pub(crate) fn route_menu_key(route: &str) -> String {
 }
 
 /// The route menu's items, each with its key and whether a separator
-/// stands over it: Show its group and Copy command, then Edit links…,
-/// which Enter opens on the route walked to, and over a separator Delete
-/// route…, in red, whose popover asks first.
+/// stands over it: Show Group and Copy Command, then Edit Links…, which
+/// Enter opens on the route walked to, and over a separator Delete Route…,
+/// in red, whose popover asks first.
 pub(crate) fn route_menu_items() -> [(&'static str, &'static str, String, bool); 4] {
-    let copy = match cfg!(target_os = "macos") {
-        true => "\u{2318}C".to_string(),
-        false => "Ctrl+C".to_string(),
-    };
     [
-        ("group", "Show its group", "G".to_string(), false),
-        ("copy", "Copy command", copy, false),
-        ("edit", "Edit links\u{2026}", EDIT_KEY.to_string(), false),
+        ("group", "Show Group", spell("g", MAC), false),
+        ("copy", "Copy Command", spell("secondary-c", MAC), false),
+        ("edit", "Edit Links\u{2026}", spell(EDIT_KEY, MAC), false),
         (
             "delete",
-            "Delete route\u{2026}",
-            super::route_edit::delete_key().to_string(),
+            "Delete Route\u{2026}",
+            spell(super::route_edit::DELETE_KEY, MAC),
             true,
         ),
     ]
 }
 
-/// How a band stands among the others.
+/// How a row of a page stands among the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Tone {
-    /// A piece in use: the raised ground.
-    Plain,
-    /// A piece that is paused or off: the raised ground, its words quiet
-    /// (look.md: a paused or off band's words are faint).
-    Quiet,
-    /// A kind the yard can bring in and does not run: the window's ground
-    /// inside a dashed edge.
-    Spare,
+pub(crate) enum RowState {
+    Rest,
+    /// Its menu or its panel stands open.
+    Chosen,
+    /// The keys act on it: walked to, or pressed.
+    Walked,
 }
 
-/// A band's shell: full width, in the ground and edge its tone gives. The
-/// face goes inside it, and under the face whatever the piece holds besides
-/// (a route's ladder, the menu of a provider's row).
-pub(crate) fn band_shell(selector: String, tone: Tone, palette: Palette) -> Div {
-    let shell = div()
-        .debug_selector(move || selector.clone())
-        .relative()
-        .flex_none()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded(px(RADIUS_CARD))
-        .border_1()
-        .overflow_hidden();
-    match tone {
-        Tone::Plain => shell.bg(palette.raised).border_color(palette.line),
-        Tone::Quiet => shell.bg(palette.raised).border_color(palette.line),
-        Tone::Spare => shell.border_color(palette.strong).border_dashed(),
+impl RowState {
+    pub(crate) fn of(walked: bool, open: bool) -> RowState {
+        match (walked, open) {
+            (true, _) => RowState::Walked,
+            (false, true) => RowState::Chosen,
+            (false, false) => RowState::Rest,
+        }
     }
 }
 
-/// One piece of the Agents view as a band: its name at the left, in the code
-/// face, with its lamp before it where it has one and a line under it where
-/// there is one, each field as a small caption over its value, and at the
-/// right end what the piece offers, which a band that only reads leaves
-/// empty. The fields stand in the page's columns ([`COLUMNS`]), and wrap to
-/// a line of their own where the pane has no room for them in one.
-pub(crate) struct Piece<'a> {
-    /// What the band's debug selectors stand under.
-    pub selector: String,
-    /// The piece's name: a group's, a crew member's, a route's filters.
-    pub name: &'a str,
-    /// The name's column, the same in every band of the page and as wide
-    /// as the page's longest name needs where the band has the room
-    /// ([`name_column`]); none where the name has the band's width (a
-    /// route's).
-    pub width: Option<NameColumn>,
-    pub lamp: Option<Lamp>,
-    /// A line in quiet words under the name.
-    pub under: Option<String>,
-    pub tone: Tone,
-    /// Each field's label and its value.
-    pub fields: Vec<Field>,
-    /// The face's least height and the room over and under its line, in
-    /// pixels.
-    pub height: (f32, f32),
-    pub right: Option<AnyElement>,
-    /// The band's edge where it is not its tone's: the accent where the
-    /// keys walked to it, red at half strength where its last act failed.
-    pub edge: Option<gpui::Rgba>,
+/// The container the rows of a page stand in, as wide as the pane and never
+/// so wide that the eye loses a row between two cells.
+pub(crate) fn page_group(id: &str, palette: Palette) -> Div {
+    ui::group(id, palette)
+        .flex_none()
+        .max_w(rems(TABLE_MAX / 16.))
 }
 
-/// A page's name column: its width in rems (holding the longest name whole
-/// where the band has the room, else the room left to it).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct NameColumn {
-    pub width: f32,
+/// A row of a [`page_group`]: [`ui::group_row`] filled as `state` has it,
+/// with a bar at its leading edge where the keys act on it (`{selector}
+/// walked`). `takes` says that it takes a press, which the pointer over it
+/// then shows. The first and the last round their fill inside the container's
+/// corners.
+pub(crate) fn page_row(
+    selector: String,
+    (first, last): (bool, bool),
+    state: RowState,
+    takes: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    let walked = format!("{selector} walked");
+    let chosen = state != RowState::Rest;
+    ui::group_row(selector, first, palette)
+        .py(px(ROW_PAD))
+        .when(first, |el| el.rounded_t(px(RADIUS_CARD - 1.)))
+        .when(last, |el| el.rounded_b(px(RADIUS_CARD - 1.)))
+        .when(chosen, |el| el.bg(palette.open))
+        .when(takes, |el| {
+            el.hover(move |style| style.bg(palette.under_pointer(chosen)))
+                .active(move |style| {
+                    style.bg(match chosen {
+                        true => veiled(palette.pressed, palette.open),
+                        false => palette.pressed,
+                    })
+                })
+        })
+        .when(state == RowState::Walked, |el| {
+            el.child(
+                div()
+                    .debug_selector(move || walked)
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(WALK_BAR))
+                    .bg(palette.accent),
+            )
+        })
 }
 
-/// The least name column, in rems: a lamp and a dozen chars.
-const NAME_LEAST: f32 = 7.;
+/// The room over and under a row's words, which keeps one of two lines at
+/// the height of one of one, and the bar of the row the keys act on, in
+/// pixels.
+const ROW_PAD: f32 = 6.;
+const WALK_BAR: f32 = 2.;
 
-/// The name column of a page whose longest name is `longest` chars, each
-/// `share` of a rem at a rem's size, in a band that leaves `room` rems for
-/// it: the lamp and its gap, then the longest name whole, where that fits;
-/// else the room (and no less than [`NAME_LEAST`]), where gpui's `truncate()`
-/// ends a longer name in an ellipsis and the whole stands under the pointer.
-/// A band that put a long name whole past its room would wrap its fields to
-/// a line of their own, in every band of the page.
-pub(crate) fn fit_names(longest: usize, share: f32, room: f32) -> NameColumn {
-    let lamp = (ROW_LAMP + LAMP_GAP) / 16. + 0.25;
-    let char_width = share * TYPE_LABEL;
-    let whole = lamp + longest as f32 * char_width;
-    let width = match whole <= room {
-        true => whole,
-        false => room.max(NAME_LEAST),
+/// How far a page scrolls so that a row stands in its room, the top and the
+/// bottom of each: not at all where it does, and to the row's top where the
+/// room is less than the row.
+fn into_view((top, bottom): (f32, f32), (above, below): (f32, f32)) -> f32 {
+    match (top < above, bottom > below) {
+        (false, true) => (below - bottom).max(above - top),
+        (true, _) => above - top,
+        (false, false) => 0.,
+    }
+}
+
+/// Moves `scroll` by as little as brings the row that stands at `row` in view,
+/// or to its top for the `first` one, which comes with what stands over it.
+fn bring(scroll: &ScrollHandle, first: bool, row: Bounds<Pixels>, window: &Window) {
+    let room = scroll.bounds();
+    let by = into_view(
+        (row.top().into(), row.bottom().into()),
+        (room.top().into(), room.bottom().into()),
+    );
+    let at = scroll.offset();
+    let to = match first {
+        true => px(0.),
+        false => at.y + px(by),
     };
-    NameColumn { width }
+    if to != at.y {
+        scroll.set_offset(gpui::point(at.x, to));
+        window.request_animation_frame();
+    }
 }
 
-/// The room a group's band leaves its name in a pane `pane` rems wide: what
-/// the pane's sides, the band's own, its fields' columns, the gaps between
-/// its parts and its right end do not take.
-pub(crate) fn name_room(pane: f32) -> f32 {
-    let columns: f32 = COLUMNS.iter().map(|(_, width)| width).sum();
-    pane - 3. - 30. / 16. - columns - (COLUMNS.len() + 1) as f32 * BAND_GAP / 16. - BAND_END
+/// What stands in the chosen row of a list for the one frame after it was
+/// chosen by a key or from another place: it brings the row in view
+/// ([`bring`]).
+pub(crate) fn brings_in_view(scroll: &ScrollHandle, first: bool) -> impl IntoElement + use<> {
+    let scroll = scroll.clone();
+    canvas(
+        move |row: Bounds<Pixels>, window, _| bring(&scroll, first, row, window),
+        |_, _, _, _| (),
+    )
+    .absolute()
+    .inset_0()
 }
 
-/// The name column of a page whose bands name `names` in a band with `room`
-/// rems for it ([`fit_names`]): the code face's every char is as wide as
-/// another, and the text system says how wide, so that the column is what
-/// the face draws.
-pub(crate) fn name_column<'a>(
-    names: impl IntoIterator<Item = &'a str>,
-    room: f32,
-    mono: Option<&SharedString>,
-    cx: &App,
-) -> NameColumn {
-    let longest = names
-        .into_iter()
-        .map(|name| name.chars().count())
-        .max()
-        .unwrap_or(0);
-    fit_names(longest, mono_share(mono, cx), room)
+/// `room` shared out among `columns`, each its least and its share of what
+/// is over them, in one unit. None where the room is less than the leasts.
+pub(crate) fn share_out<const N: usize>(room: f32, columns: [(f32, f32); N]) -> Option<[f32; N]> {
+    let least: f32 = columns.iter().map(|(least, _)| least).sum();
+    let shares: f32 = columns.iter().map(|(_, share)| share).sum();
+    let over = room - least;
+    (over >= 0.).then(|| columns.map(|(least, share)| least + over * share / shares))
 }
 
-/// A field of a band: its caption over its value, in a cell `width` rems
-/// wide that ends a longer value in gpui's ellipsis with its whole behind
-/// the pointer. Every value is in the code face at one size, on one baseline.
-fn field_cell(
-    selector: &str,
-    field: Field,
-    width: f32,
-    ink: gpui::Rgba,
+/// How the rows of the Agent Groups page stand in a pane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GroupLayout {
+    /// One line: the widths of the name, the harness, the model and the
+    /// prompt, in rems, under heads said once.
+    Line([f32; 4]),
+    /// Two lines: the name and the controls, then the harness, the model and
+    /// the prompt in these widths.
+    Two([f32; 3]),
+    /// Three lines, where the columns have no room: the model, the longest of
+    /// the three, has the last to itself, so that every row is as high.
+    Three,
+}
+
+/// [`GroupLayout`] for a pane `pane` pixels wide at the text size `rem`, on
+/// one line where `line` ([`ledger_fits`]) says it has the room. The longest
+/// name is `longest` chars, which has what the row has over before any other
+/// column does.
+fn group_layout(pane: f32, rem: f32, line: bool, longest: usize) -> GroupLayout {
+    let [name, harness, model, prompt] = COLUMNS.map(|(_, least, share)| (least, share));
+    let inside = ((pane - 2. * PANE_SIDE) / rem).min(TABLE_MAX / 16.) - (2. + 2. * ROW_SIDE) / rem;
+    let one = inside - BAND_END - 4. * CELL_GAP;
+    let others = harness.0 + model.0 + prompt.0;
+    let whole = MARK_ROOM + longest as f32 * NAME_CHAR * TYPE_LABEL;
+    let name = (whole.min(one - others).max(name.0), name.1);
+    if let Some(widths) = line
+        .then(|| share_out(one, [name, harness, model, prompt]))
+        .flatten()
+    {
+        return GroupLayout::Line(widths);
+    }
+    match share_out(inside - MARK_ROOM - 2. * CELL_GAP, [harness, model, prompt]) {
+        Some(widths) => GroupLayout::Two(widths),
+        None => GroupLayout::Three,
+    }
+}
+
+/// About how wide a char of a name is, as a share of its size: more than the
+/// window's face needs for the lower case and dashes names are in.
+const NAME_CHAR: f32 = 0.6;
+
+/// The room at a row's sides, as [`ui::group_row`] has it, in pixels.
+const ROW_SIDE: f32 = 16.;
+
+/// In rems: the gap between two cells, the box a row's mark stands in, and
+/// that box with the gap after it.
+pub(crate) const CELL_GAP: f32 = 0.75;
+pub(crate) const MARK_BOX: f32 = ROW_LAMP / 16.;
+pub(crate) const MARK_ROOM: f32 = MARK_BOX + CELL_GAP;
+
+/// The line of the words beside a name, in rems: it has as much under its
+/// baseline as the name's 1.25 has, at the two sizes.
+const UNDER_BESIDE: f32 = 1.25 - 0.7 * (TYPE_LABEL - TYPE_META);
+
+/// An agent group or a crew member as a row of its page.
+struct GroupRow<'a> {
+    /// What the row's debug selectors stand under.
+    selector: String,
+    name: &'a str,
+    mark: Lamp,
+    /// The words under the name, and whether they are of a fault.
+    under: Option<(&'static str, bool)>,
+    /// Its words are quiet: the group is paused.
+    quiet: bool,
+    fields: Vec<Field>,
+    /// Its controls, or the empty room of one that has none.
+    end: AnyElement,
+    /// It takes a press.
+    takes: bool,
+    state: RowState,
+    /// Whether it is the first and the last of its container.
+    ends: (bool, bool),
+}
+
+/// Draws a [`GroupRow`]: a mark by shape, the name in the window's face, what
+/// it runs in cells, and the controls at the end.
+fn group_row_drawn(
+    row: GroupRow<'_>,
+    layout: GroupLayout,
     mono: Option<&SharedString>,
     palette: Palette,
-) -> AnyElement {
-    let whole = field.tooltip.unwrap_or_else(|| field.value.clone());
-    let label = field.label;
-    let selector = format!("{selector} {}", label.to_lowercase());
-    let value_selector = format!("{selector} value");
-    let text = div()
-        .debug_selector(move || value_selector.clone())
-        .min_w_0()
-        .truncate()
-        .overflow_hidden()
-        .text_color(ink)
-        .text_size(rems(TYPE_CODE))
-        .line_height(rems(VALUE_LINE))
-        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-        .child(field.value);
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex_none()
-        .w(rems(width))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .text_size(rems(CAPTION))
-                .line_height(rems(CAPTION_LINE))
-                .text_color(palette.faint)
-                .whitespace_nowrap()
-                .child(label.to_string()),
-        )
-        .child(text)
-        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
-        .into_any_element()
-}
-
-/// Draws a piece as its band: the shell, with the face as its only child, so
-/// that a piece that holds more (a route's ladder) goes under it.
-pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette: Palette) -> Div {
-    let ink = match piece.tone {
-        Tone::Quiet | Tone::Spare => palette.faint,
-        Tone::Plain => palette.text,
+) -> Stateful<Div> {
+    let selector = row.selector;
+    let ink = match row.quiet {
+        true => palette.faint,
+        false => palette.text,
     };
-    let selector = piece.selector.clone();
-    let text_selector = format!("{selector} name text");
+    let (text_selector, name_selector) =
+        (format!("{selector} name text"), format!("{selector} name"));
     let name = div()
-        .debug_selector(move || text_selector.clone())
+        .debug_selector(move || text_selector)
         .min_w_0()
         .truncate()
-        .overflow_hidden()
-        .font_weight(FontWeight::MEDIUM)
         .text_color(ink)
         .text_size(rems(TYPE_LABEL))
-        .line_height(rems(NAME_LINE))
-        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-        .child(piece.name.to_string());
-    let whole = piece.name.to_string();
+        .line_height(rems(1.25))
+        .child(row.name.to_string());
+    let one = matches!(layout, GroupLayout::Line(_));
+    let under = row.under.map(|(words, fault)| {
+        let selector = format!("{selector} under");
+        div()
+            .debug_selector(move || selector)
+            .flex_none()
+            .whitespace_nowrap()
+            .text_size(rems(TYPE_META))
+            // Beside the name it stands on the name's baseline: gpui sets the
+            // two by their boxes, whose feet are the same way under them.
+            .line_height(rems(match one {
+                true => 1.,
+                false => UNDER_BESIDE,
+            }))
+            .text_color(match fault {
+                true => palette.warn,
+                false => palette.faint,
+            })
+            .child(words)
+    });
+    let whole = row.name.to_string();
     let name_cell = div()
-        .id(SharedString::from(format!("{selector} name")))
-        .debug_selector({
-            let selector = format!("{selector} name");
-            move || selector.clone()
-        })
+        .id(SharedString::from(name_selector.clone()))
+        .debug_selector(move || name_selector)
+        .min_w_0()
         .flex()
         .items_center()
-        .gap(px(LAMP_GAP))
-        .map(|cell| match piece.width {
-            Some(column) => cell.flex_none().w(rems(column.width)).max_w_full(),
-            None => cell.flex_1().min_w_0(),
+        .gap(rems(CELL_GAP))
+        .map(|cell| match layout {
+            GroupLayout::Line([width, ..]) => cell.flex_none().w(rems(width)),
+            _ => cell.flex_1(),
         })
-        .children(piece.lamp.map(|state| lamp(state, palette)))
         .child(
+            div()
+                .flex_none()
+                .w(rems(MARK_BOX))
+                .child(lamp(row.mark, palette)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .map(|el| match one {
+                    true => el.flex_1().flex_col(),
+                    false => el.items_end().gap_2(),
+                })
+                .child(name)
+                .children(under),
+        )
+        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
+    let widths = match layout {
+        GroupLayout::Line([_, harness, model, prompt]) => Some([harness, model, prompt]),
+        GroupLayout::Two(widths) => Some(widths),
+        GroupLayout::Three => None,
+    };
+    let three = widths.is_none();
+    let cells = row.fields.into_iter().map(|field| {
+        let width = widths.map(|[harness, model, prompt]| match field.label {
+            "Harness" => harness,
+            "Model" => model,
+            "Prompt" => prompt,
+            // Members, which stand over the model's and the prompt's.
+            _ => model + CELL_GAP + prompt,
+        });
+        let harness = COLUMNS[1].1;
+        let width = width.or((field.label == "Harness").then_some(harness));
+        let last = three && field.label == "Model";
+        // Under the name they are what it is made of, and quieter than it.
+        let ink = match one {
+            true => ink,
+            false => palette.faint,
+        };
+        (
+            last,
+            field_cell(&selector, field, width, ink, mono, palette),
+        )
+    });
+    let (last, cells): (Vec<_>, Vec<_>) = cells.partition(|(last, _)| *last);
+    let (last, cells) = [last, cells]
+        .map(|cells| cells.into_iter().map(|(_, cell)| cell))
+        .into();
+    let shell = page_row(selector.clone(), row.ends, row.state, row.takes, palette);
+    match one {
+        true => shell.child(name_cell).children(cells).child(row.end),
+        false => shell.child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(name)
-                .children(piece.under.map(|words| {
-                    let selector = format!("{selector} under");
+                .gap_0p5()
+                .child(
                     div()
-                        .debug_selector(move || selector.clone())
-                        .text_size(rems(CAPTION))
-                        .line_height(rems(CAPTION_LINE))
-                        .whitespace_nowrap()
-                        .text_color(palette.faint)
-                        .child(words)
-                })),
-        )
-        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
-    // The fields in their columns: one a band has none of is an empty cell
-    // where another follows it, so that the next stands where it does in
-    // every band, and the members of a manual group stand over the two
-    // columns they take the place of.
-    let mut fields = piece.fields;
-    let mut take = |label: &str| {
-        fields
-            .iter()
-            .position(|field| field.label == label)
-            .map(|at| fields.remove(at))
-    };
-    let members = take(MEMBERS);
-    let mut values: Vec<Option<Field>> = COLUMNS.iter().map(|(label, _)| take(label)).collect();
-    debug_assert!(fields.is_empty(), "a field with no column: {fields:?}");
-    let end = values
-        .iter()
-        .rposition(Option::is_some)
-        .map_or(0, |at| at + 1)
-        .max(if members.is_some() { 3 } else { 0 });
-    let mut cells = Vec::new();
-    let mut at = 0;
-    while at < end {
-        let (label, width) = COLUMNS[at];
-        match (&members, values[at].take()) {
-            (Some(words), _) if label == "Model" => {
-                let (_, next) = COLUMNS[at + 1];
-                cells.push(field_cell(
-                    &selector,
-                    words.clone(),
-                    width + BAND_GAP / 16. + next,
-                    ink,
-                    mono,
-                    palette,
-                ));
-                at += 2;
-                continue;
-            }
-            (_, Some(field)) => cells.push(field_cell(&selector, field, width, ink, mono, palette)),
-            (_, None) => cells.push(div().flex_none().w(rems(width)).into_any_element()),
-        }
-        at += 1;
+                        .flex()
+                        .items_center()
+                        .gap(rems(CELL_GAP))
+                        .child(name_cell)
+                        .child(row.end),
+                )
+                .child(
+                    div()
+                        .pl(rems(MARK_ROOM))
+                        .flex()
+                        .gap_x(rems(CELL_GAP))
+                        .children(cells),
+                )
+                .when(three, |el| {
+                    el.child(div().pl(rems(MARK_ROOM)).flex().children(last))
+                }),
+        ),
     }
-    let (least, pad) = piece.height;
-    band_shell(selector, piece.tone, palette)
-        .when_some(piece.edge, |shell, edge| shell.border_color(edge))
+}
+
+/// The heads of the page's columns, over its first row where the rows are of
+/// one line. The name's stands over the names and not over their marks.
+fn group_heads_drawn(layout: GroupLayout, palette: Palette) -> Option<Div> {
+    let GroupLayout::Line(widths) = layout else {
+        return None;
+    };
+    let mut cells = vec![(SharedString::default(), rems(MARK_BOX).into())];
+    for ((words, ..), width) in COLUMNS.into_iter().zip(widths) {
+        let width = match words {
+            "Name" => width - MARK_ROOM,
+            _ => width,
+        };
+        cells.push((words.into(), rems(width).into()));
+    }
+    Some(ui::group_heads(cells, palette))
+}
+
+/// A cell of a row: the value alone, since its column's head says what it is,
+/// or its file's extension and its maker's name do. It ends in an ellipsis
+/// where the column is narrower, and the whole stands under the pointer. A
+/// model and a file are in the code face; a harness, and the words for none,
+/// are the window's.
+fn field_cell(
+    selector: &str,
+    field: Field,
+    width: Option<f32>,
+    ink: gpui::Rgba,
+    mono: Option<&SharedString>,
+    palette: Palette,
+) -> AnyElement {
+    let none = [DEFAULT_MODEL, NO_PROMPT].contains(&field.value.as_str());
+    let code = !none && field.label != "Harness";
+    let whole = field.tooltip.unwrap_or_else(|| field.value.clone());
+    let selector = format!("{selector} {}", field.label.to_lowercase());
+    let value_selector = format!("{selector} value");
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
+        .map(|el| match width {
+            Some(width) => el.flex_none().w(rems(width)),
+            // The rest of its line, and no more.
+            None => el.flex_1().min_w_0(),
+        })
         .child(
             div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_y_1()
-                .pl(px(ROW_LAMP + ROW_LAMP_GAP))
-                .pr_3()
-                .py(px(pad))
-                .min_h(px(least))
-                // The gap after each cell is its own margin: gpui's layout
-                // places the items of a wrapping row with no column gap and
-                // still takes the gaps out of the right end's auto margin,
-                // which then stood short of the band's edge.
-                .child(name_cell.mr(px(BAND_GAP)))
-                .children(
-                    cells
-                        .into_iter()
-                        .map(|cell| div().flex_none().mr(px(BAND_GAP)).child(cell)),
-                )
-                .children(
-                    piece
-                        .right
-                        .map(|right| div().flex_none().ml_auto().child(right)),
-                ),
+                .debug_selector(move || value_selector)
+                .min_w_0()
+                .truncate()
+                .text_color(match none {
+                    true => palette.faint,
+                    false => ink,
+                })
+                .text_size(rems(TYPE_CODE))
+                .line_height(rems(1.25))
+                .when_some(mono.filter(|_| code).cloned(), |el, mono| {
+                    el.font_family(mono)
+                })
+                .child(field.value),
         )
+        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+        .into_any_element()
 }
 
 /// The room a band that only reads keeps at its right end for the controls
 /// that edit it ([`BAND_END`]).
 fn end_room() -> AnyElement {
     div().flex_none().w(rems(BAND_END)).into_any_element()
-}
-
-/// A page's heading over its bands: a name in the section role, and what is
-/// counted under it in quiet words.
-fn heading(selector: String, name: &str, count: String, palette: Palette) -> Div {
-    let head = div()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(rems(TYPE_LABEL))
-        .child(name.to_string());
-    div()
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_baseline()
-        .gap_2p5()
-        .child(head)
-        .child(meta_line(count, palette))
 }
 
 /// What a page knows of the read it draws: whether it is out, whether any
@@ -1550,32 +1592,6 @@ struct Read<'a> {
     read: bool,
     notice: Option<&'a str>,
     unserved: bool,
-}
-
-/// The quiet read lines that stand before a Groups result in the scroll:
-/// `read_lines` adds the same rows before the bands do.
-fn read_line_count(read: &Read<'_>) -> usize {
-    if read.unserved {
-        return 1;
-    }
-    usize::from(asking(read.out, read.read, read.notice.is_some()))
-        + usize::from(read.notice.is_some())
-}
-
-/// The child index of a group row in the Groups page's tracked scroll.
-pub(crate) fn group_scroll_item(model: &Model, name: &str) -> Option<usize> {
-    let groups = model.groups()?;
-    let group = groups
-        .iter()
-        .filter(|group| agent_group(group))
-        .position(|group| group.name == name)?;
-    let read = Read {
-        out: model.groups_asking(),
-        read: true,
-        notice: model.groups_notice(),
-        unserved: model.groups_unserved(),
-    };
-    Some(read_line_count(&read) + group)
 }
 
 /// The quiet lines a list read leaves above its bands: that the yard is
@@ -1598,7 +1614,7 @@ fn read_lines(
         body = body.child(quiet(selector, ASKING.to_string(), palette).mb(px(extra_gap)));
     }
     if let Some(notice) = read.notice {
-        body = body.child(quiet("agents notice", notice.to_string(), palette).mb(px(extra_gap)));
+        body = body.child(quiet("agents notice", begun(notice), palette).mb(px(extra_gap)));
     }
     body
 }
@@ -1624,9 +1640,8 @@ impl Footplate {
             return;
         }
         self.agents_open = opening;
-        // What a page left of its last act goes with the view.
-        self.next_provider_act();
-        self.agents_band = None;
+        self.agents_row_to = opening;
+        self.leave_page(cx);
         // One sheet stands at a time.
         self.settings_open = false;
         self.pages.open = false;
@@ -1648,14 +1663,139 @@ impl Footplate {
         cx.notify();
     }
 
+    /// The page that showed is left, for another or with the view, and
+    /// `yard_entry` is the one that shows from here on: what the last act
+    /// left goes, and the walk with it. An Edit panel with a change in it, or
+    /// whose save is with the yard, waits for its page to be back instead:
+    /// nothing typed goes with a press that did not ask for it.
+    pub(crate) fn leave_page(&mut self, cx: &App) {
+        let group = (self.group_edit_changed(cx))
+            .then(|| self.agents_editing.take())
+            .flatten();
+        let route = (self.route_edit_changed(cx))
+            .then(|| self.agents_route_editing.take())
+            .flatten();
+        self.next_provider_act();
+        self.agents_editing = group;
+        self.agents_route_editing = route;
+        self.agents_band = None;
+        // The row it hangs from comes in view with it.
+        self.agents_group_scroll_to = match self.yard_entry() {
+            YardEntry::Groups => (self.agents_editing.as_ref()).map(|draft| draft.group.clone()),
+            YardEntry::Routing => (self.agents_route_editing.as_ref())
+                .and_then(|draft| draft.id())
+                .map(str::to_string),
+            _ => None,
+        };
+    }
+
+    /// The keys act on the row `name` of the page that was come to, which
+    /// comes in view; not where an Edit panel waited on that page, which has
+    /// the keys and whose own row does.
+    fn arrive_at(&mut self, name: Option<String>) {
+        if !self.group_panel_shown() && !self.route_panel_shown() {
+            self.agents_group_scroll_to = name.clone();
+            self.agents_band = name;
+        }
+    }
+
+    /// The yard was read again: an Edit panel whose group, route or stage it
+    /// no longer has is let go of, as there is no row for it to hang from and
+    /// nothing to save it to. It would hold its page's keys with nothing
+    /// drawn. What was changed in it is said not to be saved.
+    pub(crate) fn drop_lost_panels(&mut self, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let group = (self.agents_editing.as_ref())
+            .filter(|draft| {
+                let read = model.groups();
+                let there = |group: &Group| group.name == draft.group && agent_group(group);
+                !draft.sending && read.is_some_and(|groups| !groups.iter().any(there))
+            })
+            .map(|draft| draft.group.clone());
+        let route = (self.agents_route_editing.as_ref())
+            .filter(|draft| {
+                let there = |routes: &[&Route]| {
+                    (draft.id()).is_none_or(|id| routes.iter().any(|route| route.id == id))
+                };
+                let read = model.routes().is_some() && model.groups().is_some();
+                !draft.sending
+                    && read
+                    && !(routed(model).iter())
+                        .any(|(stage, routes)| *stage == draft.stage && there(routes))
+            })
+            .map(|draft| match draft.read {
+                Some(_) => format!("the route you were editing in {} is gone", draft.stage),
+                None => format!("{} has no routes any more", draft.stage),
+            });
+        if let Some(name) = group {
+            if self.group_edit_changed(cx) {
+                let gone = format!("{name} is no group of this yard any more");
+                self.notice(format!("{gone}: {NOT_SAVED}"), cx);
+            }
+            self.let_group_edit_go(cx);
+        }
+        if let Some(gone) = route {
+            if self.route_edit_changed(cx) {
+                self.notice(format!("{gone}: {NOT_SAVED}"), cx);
+            }
+            self.let_route_edit_go(cx);
+        }
+    }
+
+    /// The Edit panel goes though nobody pressed anything: the yard answered.
+    /// In view it leaves the keys to its page; one that waits holds none, and
+    /// the person has them elsewhere, in a letter perhaps.
+    fn let_group_edit_go(&mut self, cx: &mut Context<Self>) {
+        match self.group_panel_shown() {
+            true => self.shut_group_edit(None, cx),
+            false => self.agents_editing = None,
+        }
+    }
+
+    /// Whether a group's Edit panel is in view: one stands open, and so does
+    /// its page. One that was left with changes in it waits there.
+    pub(crate) fn group_panel_shown(&self) -> bool {
+        self.agents_editing.is_some() && self.agent_groups_shown()
+    }
+
+    /// Whether the group's Edit panel holds a change, or its save is with the
+    /// yard.
+    fn group_edit_changed(&self, cx: &App) -> bool {
+        (self.agents_editing.as_ref())
+            .zip(self.draft_now(cx))
+            .is_some_and(|(draft, now)| draft.sending || now != draft.read)
+    }
+
+    /// Whether a press at `at` that shuts the Edit panel in view would take a
+    /// change with it that the press did not ask to drop: one on the rail or
+    /// the list is on its way to another page, and the panel waits.
+    fn press_leaves_page(&self, at: Point<Pixels>, window: &Window, cx: &App) -> bool {
+        let wide = window.viewport_size().width;
+        let pane = pane_width_at(AGENTS_LIST, wide, window.rem_size().into());
+        at.x < wide - px(pane) && (self.group_edit_changed(cx) || self.route_edit_changed(cx))
+    }
+
+    /// Whether something stands over the Edit panel in view, Go to… or the
+    /// shortcuts: a press is its own then, and shuts no panel under it.
+    fn over_panel(&self) -> bool {
+        self.covered() || self.app_menu.is_open() || self.show_keys || self.about.is_some()
+    }
+
     /// Whether the Agent groups entry stands in the view: its keys walk its
     /// bands and pull their switches.
     pub(crate) fn agent_groups_shown(&self) -> bool {
         self.agents_shown() && self.yard_entry() == YardEntry::Groups
     }
 
+    /// Whether the Providers entry stands in the view.
+    pub(crate) fn providers_shown(&self) -> bool {
+        self.agents_shown() && self.yard_entry() == YardEntry::Providers
+    }
+
     /// The names of the bands the keys walk, in the page's order.
-    fn agent_group_names(&self) -> Vec<String> {
+    pub(crate) fn agent_group_names(&self) -> Vec<String> {
         (self
             .model
             .as_ref()
@@ -1684,7 +1824,11 @@ impl Footplate {
                 .map(|band| band.key)
                 .collect(),
             YardEntry::Routing => self.route_ids(),
+            YardEntry::Depots => self.depot_names(),
             YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => Vec::new(),
@@ -1720,15 +1864,18 @@ impl Footplate {
         Some(((*route).clone(), stage.to_string()))
     }
 
-    /// ↑ and ↓ on Routing: the route before or after the one walked to,
-    /// the first or the last where none is, and no further past either end.
-    pub(crate) fn step_routes(&mut self, by: isize, cx: &mut Context<Self>) {
+    /// ↑ and ↓ on Routing and on Depots: the row before or after the one
+    /// walked to, the first or the last where none is, and no further past
+    /// either end.
+    pub(crate) fn step_rows(&mut self, by: isize, cx: &mut Context<Self>) {
         self.next_act();
-        let names = self.route_ids();
+        let names = self.walked_names(self.yard_entry());
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         if let Some(band) = walk(&names, self.agents_band.as_deref(), by) {
             self.agents_band = Some(band.to_string());
         }
+        // Its row comes in view as it is walked to.
+        self.agents_group_scroll_to = self.agents_band.clone();
         cx.notify();
     }
 
@@ -1749,7 +1896,7 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Copy command on a route: `yardr route list --stage <stage>` on the
+    /// Copy Command on a route: `yardr route list --stage <stage>` on the
     /// clipboard.
     pub(crate) fn copy_route_command(&mut self, stage: &str, cx: &mut Context<Self>) {
         self.next_act();
@@ -1761,15 +1908,10 @@ impl Footplate {
     /// and scrolled into view: Show its groups on a provider and Show its
     /// group on a route.
     pub(crate) fn show_group(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.next_act();
         self.agents_entry = YardEntry::Groups;
-        self.agents_band = Some(name.to_string());
-        self.agents_group_scroll_to = Some(name.to_string());
-        if let Some(index) = (self.model.as_ref()).and_then(|model| group_scroll_item(model, name))
-        {
-            self.agents_group_scroll_to = None;
-            self.agents_groups_scroll.scroll_to_top_of_item(index);
-        }
+        self.agents_row_to = true;
+        self.leave_page(cx);
+        self.arrive_at(Some(name.to_string()));
         cx.notify();
     }
 
@@ -1779,8 +1921,8 @@ impl Footplate {
     /// on an entry with bands the walk stands on its first band, or its last
     /// coming back.
     pub(crate) fn step_agents(&mut self, by: isize, cx: &mut Context<Self>) {
-        // Tab stays in an open Edit panel: the walk would shut it.
-        if self.agents_editing.is_some() {
+        // Tab stays in an open Edit panel (`step`): the walk would shut it.
+        if self.group_panel_shown() || self.route_panel_shown() {
             return;
         }
         self.next_act();
@@ -1788,21 +1930,25 @@ impl Footplate {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         if let Some(band) = walk(&names, self.agents_band.as_deref(), by) {
             self.agents_band = Some(band.to_string());
+            // Its row comes in view as it is walked to.
+            self.agents_group_scroll_to = Some(band.to_string());
             cx.notify();
             return;
         }
         self.agents_entry = step(&self.yard_entries(), self.yard_entry(), by.signum());
+        self.agents_row_to = true;
+        self.leave_page(cx);
         let names = self.walked_names(self.yard_entry());
-        self.agents_band = match by < 0 {
+        self.arrive_at(match by < 0 {
             false => names.first().cloned(),
             true => names.last().cloned(),
-        };
+        });
         cx.notify();
     }
 
     /// The band the keys act on: the one walked to, else the one whose menu
     /// stands open, on the entry shown.
-    fn acted_band(&self) -> Option<String> {
+    pub(crate) fn acted_band(&self) -> Option<String> {
         let names = self.walked_names(self.yard_entry());
         self.agents_band
             .clone()
@@ -1869,6 +2015,10 @@ impl Footplate {
             }
             YardEntry::Groups
             | YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
+            | YardEntry::Depots
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => {}
@@ -1887,7 +2037,11 @@ impl Footplate {
             YardEntry::Providers => self.toggle_providers_menu(&name, cx),
             YardEntry::Groups => self.toggle_group_menu(&name, cx),
             YardEntry::Routing => self.toggle_route_menu(&name, cx),
+            YardEntry::Depots => self.toggle_depot_menu(&name, cx),
             YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => {}
@@ -1905,11 +2059,14 @@ impl Footplate {
     }
 
     /// ⌘⌫ (Ctrl+Backspace) on Providers: the walked band's Remove sign-in…,
-    /// where it offers one; on Routing the walked route's Delete route…;
+    /// where it offers one; on Routing the walked route's Delete Route…;
     /// either popover asks before anything goes.
     pub(crate) fn walked_remove(&mut self, cx: &mut Context<Self>) {
         if self.yard_entry() == YardEntry::Routing {
             return self.walked_delete_route(cx);
+        }
+        if self.yard_entry() == YardEntry::Depots {
+            return self.walked_remove_depot(cx);
         }
         if self.yard_entry() != YardEntry::Providers {
             return;
@@ -1932,6 +2089,11 @@ impl Footplate {
     /// walked band's command, as its menu's item; false where no band is
     /// walked to, and the window's own copy goes on.
     pub(crate) fn copy_walked(&mut self, cx: &mut Context<Self>) -> bool {
+        // A panel or a question over the bands is no band's to be copied
+        // from, and what is written in it stays.
+        if !matches!(self.layer_over(), Some(Layer::Yard | Layer::Menu)) {
+            return false;
+        }
         if self.agents_shown()
             && let Some((_, stage)) = self.acted_route()
         {
@@ -2022,23 +2184,23 @@ impl Footplate {
     /// once something changed); else the walk, the pull and the Edit, with
     /// the undo of the last save, naming its group, while it can be taken
     /// back.
-    pub(crate) fn group_bar_keys(&self, cx: &App) -> Vec<(&'static str, String)> {
+    pub(crate) fn group_bar_keys(&self, cx: &App) -> Vec<Row> {
         if let Some(draft) = self.agents_editing.as_ref() {
             let changed =
                 (self.draft_now(cx)).is_some_and(|now| group_edit(&draft.read, &now).is_some());
-            let mut keys = vec![("esc", "cancel".to_string())];
+            let mut keys = vec![row("escape", "cancel", MAC)];
             if changed {
-                keys.push((EDIT_KEY, "save".to_string()));
+                keys.push(row(EDIT_KEY, "save", MAC));
             }
             return keys;
         }
         let mut keys = vec![
-            ("tab", "switch".to_string()),
-            ("space", "pull".to_string()),
-            (EDIT_KEY, "edit".to_string()),
+            row("tab", "switch", MAC),
+            row("space", "pull", MAC),
+            row(EDIT_KEY, "edit", MAC),
         ];
         if let Some(saved) = self.agents_saved.as_ref() {
-            keys.push((undo_key(), format!("undo {}", saved.is.name)));
+            keys.push(row(UNDO_KEY, &format!("undo {}", saved.is.name), MAC));
         }
         keys
     }
@@ -2046,7 +2208,8 @@ impl Footplate {
     /// Enter on Agent groups: the Edit panel's Save where one stands open,
     /// else the Edit of the band walked to (or whose menu stands open).
     pub(crate) fn edit_walked(&mut self, cx: &mut Context<Self>) {
-        if !self.agent_groups_shown() {
+        // Nor under a prompt's editor, which may keep a panel of its own.
+        if !self.agent_groups_shown() || self.group_prompt_shown() {
             return;
         }
         if self.agents_editing.is_some() {
@@ -2104,7 +2267,7 @@ impl Footplate {
     /// The Edit panel's settings as they stand: the draft's, with the
     /// effort typed in its field once the field holds this panel's, where
     /// the Effort is a field (a picked level is the draft's already).
-    fn draft_now(&self, cx: &App) -> Option<Settings> {
+    pub(crate) fn draft_now(&self, cx: &App) -> Option<Settings> {
         let draft = self.agents_editing.as_ref()?;
         let typed = (self.agents_fields.as_ref())
             .filter(|_| self.edit_effort_levels().is_none())
@@ -2220,8 +2383,7 @@ impl Footplate {
 
     /// The picker of the Edit panel whose list stands open, if one does.
     pub(crate) fn group_list_open(&self, cx: &App) -> Option<Pick> {
-        let fields = self.agents_fields.as_ref()?;
-        self.agents_editing.as_ref()?;
+        let fields = (self.agents_fields.as_ref()).filter(|_| self.group_panel_shown())?;
         PICKS
             .into_iter()
             .find(|pick| fields.picker(*pick).is_open(cx))
@@ -2342,12 +2504,27 @@ impl Footplate {
                         // the requested values. That answer has no change
                         // to undo, so replace the previous undo with none.
                         this.agents_saved = undo_edit(&change).map(|_| change);
+                        let saved = Notice::done(format!("{group} saved"));
+                        let saved = match this.agents_saved.is_some() {
+                            true => saved.with(NoticeAct::Undo(Undo::Group)),
+                            false => saved,
+                        };
+                        this.say_in(session, saved, cx);
                         if mine {
-                            this.shut_group_edit(None, cx);
+                            this.let_group_edit_go(cx);
                         }
                     }
                     Err(err) => {
                         let (words, refused) = save_failed_words(&err);
+                        // The panel says it at its foot. Where it is not in
+                        // view the person is told where they are.
+                        if !(mine && this.group_panel_shown()) {
+                            let said = match refused {
+                                true => format!("{group} was not saved: {words}"),
+                                false => format!("{group}: {words}"),
+                            };
+                            this.notice_in(session, said, cx);
+                        }
                         if mine && let Some(draft) = this.agents_editing.as_mut() {
                             draft.sending = false;
                             draft.said = Some((words, refused));
@@ -2370,8 +2547,10 @@ impl Footplate {
     pub(crate) fn undo_group_save(&mut self, cx: &mut Context<Self>) {
         self.drop_stale_undo();
         let Some(change) = self.agents_saved.take() else {
+            cx.notify();
             return;
         };
+        self.group_toast_done(cx);
         self.next_act();
         let Some(edit) = undo_edit(&change) else {
             cx.notify();
@@ -2391,8 +2570,19 @@ impl Footplate {
                     return;
                 }
                 this.change_in(session, cx, |m| m.group_settings_read(&answered));
+                if answered.is_ok() {
+                    let words = format!("{group} is as it was");
+                    this.say_in(session, Notice::done(words), cx);
+                }
                 if let Err(err) = answered {
                     let (words, refused) = save_failed_words(&err);
+                    // The toast's Undo can be pressed from any view: where
+                    // the group's row is not drawn, the refusal is said there.
+                    if !this.agent_groups_shown() {
+                        let said = format!("{group} was not put back: {words}");
+                        this.notice_in(session, said, cx);
+                    }
+                    this.agents_group_scroll_to = Some(group.clone());
                     this.agents_undo_failed = Some((group, words));
                     if !refused {
                         this.change_in(session, cx, Model::reread_groups);
@@ -2402,6 +2592,16 @@ impl Footplate {
             },
         );
         cx.notify();
+    }
+
+    /// The toast that offers to take a group's save back goes once it has
+    /// been, by whichever way, or cannot be any more.
+    fn group_toast_done(&mut self, cx: &mut Context<Self>) {
+        let offers = (self.model.as_ref())
+            .is_some_and(|m| m.notice.act == Some(NoticeAct::Undo(Undo::Group)));
+        if offers {
+            self.notice(String::new(), cx);
+        }
     }
 
     /// The undo of the last save stands only while the group reads as that
@@ -2417,20 +2617,43 @@ impl Footplate {
             .is_some_and(|group| Settings::of(group) == Settings::of(&saved.is));
         if !stands {
             self.agents_saved = None;
+            // The toast that offered it says only what was saved.
+            if let Some(model) = self.model.as_mut()
+                && model.notice.act == Some(NoticeAct::Undo(Undo::Group))
+            {
+                model.notice.act = None;
+            }
         }
     }
 
     /// The `agents-groups-edit` shot: builders' Edit panel open, its model
     /// changed to the frame's other Claude model, as a press would leave it
     /// (a shot has no pointer); `agents-groups-edit-model` the same with
-    /// its Model's list open over the panel. Posed once, when the groups
-    /// are first read.
+    /// its Model's list open over the panel; and `agents-groups-saved`, the
+    /// page after builders' limit was saved, which its foot says can be
+    /// taken back. Posed once, when the groups are first read.
     #[cfg(debug_assertions)]
     pub(crate) fn shot_group_edit(&mut self, cx: &mut Context<Self>) {
         let state = std::env::var("FOOTPLATE_SHOT");
         let open = match state.as_deref() {
             Ok("agents-groups-edit") => false,
             Ok("agents-groups-edit-model") => true,
+            Ok("agents-groups-saved") => {
+                let groups = self.model.as_ref().and_then(|model| model.groups());
+                let is = groups.and_then(|all| all.iter().find(|group| group.name == "builders"));
+                self.agents_saved = is.map(|is| GroupChange {
+                    was: Group {
+                        limit: is.limit - 1,
+                        ..is.clone()
+                    },
+                    is: is.clone(),
+                });
+                if let Some(model) = self.model.as_mut() {
+                    model.notice =
+                        Notice::done("builders saved".into()).with(NoticeAct::Undo(Undo::Group));
+                }
+                return;
+            }
             _ => return,
         };
         if self.agents_editing.is_some() {
@@ -2443,23 +2666,20 @@ impl Footplate {
         }
     }
 
-    /// Copy command: `yardr group show <name>` on the clipboard.
+    /// Copy Command: `yardr group show <name>` on the clipboard.
     pub(crate) fn copy_group_command(&mut self, name: &str, cx: &mut Context<Self>) {
         self.next_act();
         cx.write_to_clipboard(ClipboardItem::new_string(group_command(name)));
         cx.notify();
     }
 
-    /// The rail's Yard, directly above the gear and under Feedback where that
-    /// is offered (Feedback opens a form and is no place, so it stands over
-    /// the two places), for every window with a yard open: its word alone, in the size of the
-    /// labels under the other tiles, as Feedback's is, and for the same
-    /// reason: a tile with a glyph would not leave the foot room at the
-    /// window's least height. Its one mark is a small dot in the accent at
-    /// the tile's top right, where a kind needs the person; else the word is
-    /// as quiet as the gear's. It stays live while the yard is away, since
-    /// the view lists what needs no answer then, but with no dot: what it
-    /// last read says nothing of a yard that cannot be asked.
+    /// The rail's Yard, at its foot over Settings, for every window with a
+    /// yard open: its glyph over its word, as every tile of the rail. Its one
+    /// mark is a small dot in the accent at the tile's top right, where a
+    /// kind needs the person or a phone is being paired. It stays live while
+    /// the yard is away, since the view lists what needs no answer then, but
+    /// with no dot: what it last read says nothing of a yard that cannot be
+    /// asked.
     pub(crate) fn agents_tile(
         &self,
         needing: usize,
@@ -2467,43 +2687,19 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let live = self.down.is_none();
-        let words = tip(live, needing);
-        div()
-            .id("agents")
-            .debug_selector(|| "agents tile".to_string())
-            .w(px(RAIL_TILE))
-            .rounded_md()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .py_1()
-            .mt_1()
-            .when(self.agents_shown(), |el| el.bg(palette.open))
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_agents(window, cx)))
-            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
-            .child(
-                div()
-                    .debug_selector(|| "agents tile label".to_string())
-                    .flex_none()
-                    .text_size(px(RAIL_LABEL))
-                    .text_color(palette.faint)
-                    .child("Yard"),
-            )
-            // The mark: the mode badges' accent, with no count. It stands
-            // clear of the word's last letter, in the tile's corner.
-            .children(marked(live, needing).then(|| {
-                div()
-                    .debug_selector(|| "agents tile dot".to_string())
-                    .absolute()
-                    .top(px(2.))
-                    .right(px(2.))
-                    .size(px(RAIL_DOT))
-                    .rounded_full()
-                    .bg(palette.accent)
-            }))
+        let pairing = live && self.phone_pairing().is_some();
+        rail_tile(
+            "agents tile",
+            yard_glyph(palette.text).into_any_element(),
+            "Yard",
+            self.agents_shown(),
+            // The view stands while the yard is away, so the tile is a press.
+            true,
+            (marked(live, needing) || pairing).then_some(palette.accent),
+            tip(live, needing, pairing),
+            palette,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_agents(window, cx)))
     }
 
     /// The view's list: the entries the window lists ([`Footplate::yard_entries`])
@@ -2519,8 +2715,7 @@ impl Footplate {
     /// body: that one tracks the handle which keeps where the modes' lists
     /// stood, and a list of three rows would take that to the top, so the
     /// list of the mode under the view would stand there when it is shut.
-    /// Over them stands the head of the open yard ([`Footplate::yard_head`]),
-    /// which does not scroll.
+    /// Over them stands the head every list column starts with.
     pub(crate) fn agents_list(
         &self,
         model: Option<&Model>,
@@ -2544,164 +2739,185 @@ impl Footplate {
             match entry {
                 YardEntry::Providers => model
                     .providers()
-                    .map(|providers| providers_count(blocks(providers).len(), needing)),
-                YardEntry::Groups => model.groups().map(|groups| {
+                    .and_then(|providers| providers_count(blocks(providers).len(), needing)),
+                YardEntry::Groups => model.groups().and_then(|groups| {
                     let (agents, paused) = agent_counts(groups, status);
                     groups_count(agents, paused)
                 }),
-                YardEntry::Routing => model.routes().map(|routes| {
-                    let listed = stages.iter().map(|(_, routes)| routes.len()).sum();
-                    routes_count(listed, line_routes(routes))
+                YardEntry::Routing => model.routes().and_then(|_| {
+                    routes_count(stages.iter().map(|(_, routes)| routes.len()).sum())
                 }),
+                YardEntry::Teammates | YardEntry::Grants | YardEntry::PairPhone => {
+                    self.people_words(entry, model)
+                }
+                YardEntry::Depots => self.depots_words(model),
                 YardEntry::AgentsYou
                 | YardEntry::Connection
                 | YardEntry::Telemetry
                 | YardEntry::StartAtLogin => None,
             }
         };
+        // A pairing that is open says so at its group's head, where the
+        // rail's dot leads.
+        let pairing = self.phone_pairing().is_some();
         let shown = self.yard_entry();
+        // Of an entry and the row chosen under it, that row alone is filled.
+        let staged = shown == YardEntry::Routing && !stages.is_empty();
+        let operator = model.is_some_and(Model::is_operator);
         let mut rows: Vec<AnyElement> = Vec::new();
-        for entry in self.yard_entries() {
-            let id = format!("agents entry {}", entry.key());
-            let count_selector = format!("{id} count");
+        // The filled row, chosen by a key or from another place, comes in
+        // view, the first with its head.
+        let to_row = |filled: bool, first: bool| {
+            (filled && self.agents_row_to).then(|| brings_in_view(&self.agents_rows, first))
+        };
+        for (group, entries) in yard::grouped(&self.yard_entries()) {
             rows.push(
-                row_shell(id, shown == entry, palette)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.agents_entry = entry;
-                        // A menu or a popover stands over its band: it goes
-                        // with the entry, and so does the walk.
-                        this.next_provider_act();
-                        this.agents_band = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(rems(TYPE_LABEL))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(entry.name()),
-                            )
-                            .children(count(entry).map(|words| {
-                                meta_line(words, palette)
-                                    .debug_selector(move || count_selector.clone())
-                            })),
-                    )
-                    .when(entry == YardEntry::Providers && dot, |el| {
-                        el.child(
+                ui::section_label(group.key(), group.title(), palette)
+                    .px(px(HEAD_INSET))
+                    .when(group == yard::Group::People && pairing, |el| {
+                        el.flex().items_center().justify_between().child(
                             div()
-                                .debug_selector(|| "agents entry dot".to_string())
+                                .debug_selector(|| "row pairing dot".to_string())
                                 .flex_none()
-                                .size(px(RAIL_DOT))
+                                // Under the dot of the rows, whose ground is
+                                // set in from the column's edge.
+                                .mr(px(LIST_INSET))
+                                .size(px(ROW_LAMP))
                                 .rounded_full()
                                 .bg(palette.accent),
                         )
                     })
                     .into_any_element(),
             );
-            if entry == YardEntry::Routing && shown == YardEntry::Routing {
-                let shown = shown_stage(&stages, self.agents_stage.as_deref());
-                let mono = select::mono(cx);
-                for (stage, routes) in &stages {
-                    rows.push(
-                        self.stage_row(stage, routes, Some(*stage) == shown, &mono, palette, cx)
-                            .into_any_element(),
-                    );
+            for entry in entries {
+                let id = entry.row();
+                let count_selector = format!("{id} count");
+                let filled = shown == entry && !(staged && entry == YardEntry::Routing);
+                let words = count(entry).map(|words| capital(&words));
+                let two = words.is_some() || entry.keeps_line(operator);
+                // The line under the name is cut where the column is too
+                // narrow for it, so the row says it whole under the pointer.
+                let row = row_shell(id.clone(), filled, palette);
+                let row = match &words {
+                    Some(words) => tipped_row(row, &id, tip_words(words.clone())),
+                    None => row,
+                };
+                let in_view = to_row(filled, rows.len() == 1);
+                rows.push(
+                    row.when(two, |el| el.min_h(px(ROW_TWO)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.agents_entry = entry;
+                            // A menu or a popover stands over its band: it
+                            // goes with the entry, and so does the walk.
+                            this.leave_page(cx);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(rems(TYPE_LABEL))
+                                        .child(entry.title()),
+                                )
+                                .children(words.map(|words| {
+                                    meta_line(words, palette)
+                                        .truncate()
+                                        .debug_selector(move || count_selector)
+                                })),
+                        )
+                        .when(entry == YardEntry::Providers && dot, |el| {
+                            el.child(
+                                div()
+                                    .debug_selector(|| "agents entry dot".to_string())
+                                    .flex_none()
+                                    .size(px(ROW_LAMP))
+                                    .rounded_full()
+                                    .bg(palette.accent),
+                            )
+                        })
+                        .children(in_view)
+                        .into_any_element(),
+                );
+                if entry == YardEntry::Routing && staged {
+                    let shown = shown_stage(&stages, self.agents_stage.as_deref());
+                    for (stage, routes) in &stages {
+                        let shown = Some(*stage) == shown;
+                        rows.push(
+                            self.stage_row(stage, routes, shown, palette, cx)
+                                .children(to_row(shown, false))
+                                .into_any_element(),
+                        );
+                    }
                 }
             }
         }
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(self.yard_head(model, palette))
-            .child(
-                div()
-                    .id("agents rows")
-                    .debug_selector(|| "agents rows".to_string())
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .py_1()
-                    .children(rows),
-            )
+        ui::scrolls(
+            div()
+                .id("agents rows")
+                .debug_selector(|| "agents rows".to_string())
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.agents_rows)
+                .pb_2()
+                .children(rows),
+            &self.agents_rows,
+        )
     }
 
-    /// A stage's row under "Routing": its name as the flows have it, in the
-    /// code face after the lamp of who takes a plain task there now (none
-    /// from a yard before `now`), and its count of routes at the right;
-    /// filled where it is the stage shown, and a press shows it.
+    /// A stage's row under "Routing", set in under its entry: the mark of
+    /// who takes a plain task there now (none from a yard before `now`),
+    /// which the row says in words under the pointer, the stage's name as the
+    /// flows have it, and how many routes it has; filled where it is the
+    /// stage shown, and a press shows it.
     fn stage_row(
         &self,
         stage: &str,
         routes: &[&Route],
         shown: bool,
-        mono: &Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = format!("agents stage {stage}");
         let count_selector = format!("{id} count");
         let lamp_selector = format!("{id} lamp");
-        let state = plain_task(routes).map(|answer| answer.lamp());
+        let answer = plain_task(routes);
         let picked = stage.to_string();
-        div()
-            .id(SharedString::from(id.clone()))
-            .debug_selector(move || id.clone())
-            .mx_1()
-            .mb(px(1.))
-            .pl(px(SUB_ROW_INDENT))
-            .pr_2p5()
-            .py_1()
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .cursor_pointer()
-            .text_size(rems(TYPE_CODE))
-            .when_some(mono.clone(), |el, mono| el.font_family(mono))
-            .text_color(match shown {
-                true => palette.text,
-                false => palette.faint,
-            })
-            .when(shown, |el| el.bg(palette.open))
-            .when(!shown, |el| el.hover(|style| style.bg(palette.hover)))
+        let row = row_shell(id.clone(), shown, palette);
+        let row = match &answer {
+            Some(answer) => tipped_row(row, &id, tip_words(capital(&answer.words()))),
+            None => row,
+        };
+        row.pl(px(STAGE_INDENT))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.agents_stage = Some(picked.clone());
-                // A menu or the walk stands on a band of the stage left.
-                this.next_provider_act();
-                this.agents_band = None;
+                // A menu or the walk stands on a row of the stage left.
+                this.leave_page(cx);
                 cx.notify();
+            }))
+            .children(answer.map(|answer| {
+                let state = answer.lamp();
+                let selector = format!("{lamp_selector} {state:?}");
+                lamp(state, palette).debug_selector(move || selector.clone())
             }))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(state.map(|state| {
-                        let selector = format!("{lamp_selector} {state:?}");
-                        lamp(state, palette).debug_selector(move || selector.clone())
-                    }))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .overflow_hidden()
-                            .child(stage.to_string()),
-                    ),
+                    .truncate()
+                    .text_size(rems(TYPE_LABEL))
+                    .child(stage.to_string()),
             )
             .child(
                 div()
                     .debug_selector(move || count_selector.clone())
                     .flex_none()
+                    .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .child(routes.len().to_string()),
             )
@@ -2729,6 +2945,10 @@ impl Footplate {
     ) -> Div {
         let entry = self.yard_entry();
         let narrow = !ledger_fits(pane, rem);
+        // People & Access are panes of their own, with their own heads.
+        if let (Some(people), Some(model)) = (entry.people(), model) {
+            return self.talk_people(model, &people, (pane, rem), palette, cx);
+        }
         // Agents & you's page and Connection's are no read of the yard: they
         // stand with no model, as while the yard is away, and have no counts
         // and no keys.
@@ -2742,13 +2962,17 @@ impl Footplate {
             )
             | (_, None) => {
                 let (entry, page) = match entry {
-                    YardEntry::AgentsYou => (entry, self.agents_you_page(palette, cx)),
+                    YardEntry::AgentsYou => {
+                        let listed = setting_stacks(pane, rem);
+                        (entry, self.agents_you_page(listed, palette, cx))
+                    }
                     YardEntry::Telemetry => (entry, self.telemetry_page(palette, cx)),
                     YardEntry::StartAtLogin => (entry, self.start_at_login_page(palette, cx)),
                     _ => (YardEntry::Connection, self.connection_page(palette, cx)),
                 };
-                let body = self.pane_body(entry, narrow).children(page);
-                return self.pane_frame(entry, Vec::new(), Vec::new(), body, None, narrow, palette);
+                let body = self.pane_body(entry).children(page);
+                let head = ui::pane_head("agents", entry.title(), palette);
+                return self.pane_frame(head, body, None);
             }
             (_, Some(model)) => model,
         };
@@ -2756,70 +2980,42 @@ impl Footplate {
         let needing = model.providers_needing(&now.with_timezone(&Utc));
         let providers = model.providers();
         let status = model.provider_status();
-        // The head's counts, as the list says them: a count of nothing is not
-        // drawn, but for the first, which says what the pane is of.
-        let mut pills: Vec<Div> = Vec::new();
-        match entry {
-            // The Providers head's pills count the bands its page draws, and
-            // come with them, below.
-            YardEntry::Providers => {}
-            YardEntry::Groups => {
-                if let Some(groups) = model.groups() {
-                    let (agents, paused) = agent_counts(groups, status);
-                    pills.push(count_pill(
-                        "agents pill on".into(),
-                        agents - paused,
-                        Lamp::Ok,
-                        palette,
-                    ));
-                    pills.push(count_pill(
-                        "agents pill paused".into(),
-                        paused,
-                        Lamp::Paused,
-                        palette,
-                    ));
-                }
+        let mut head = ui::pane_head("agents", entry.title(), palette);
+        if let (YardEntry::Groups, Some(groups)) = (entry, model.groups()) {
+            let (agents, paused) = agent_counts(groups, status);
+            if let Some(words) = groups_count(agents, paused) {
+                head = head.quiet(words);
             }
-            YardEntry::Routing
-            | YardEntry::AgentsYou
-            | YardEntry::Connection
-            | YardEntry::Telemetry
-            | YardEntry::StartAtLogin => {}
         }
-        // Beside the title, on Routing: the stage shown in the code face and
-        // who takes a plain task in it now (the frame's H4); at the right,
-        // how many routes it has.
-        let mut beside: Vec<Div> = Vec::new();
-        if self.yard_entry() == YardEntry::Routing {
+        if entry == YardEntry::Providers {
+            head = match needing.len() {
+                0 => head,
+                1 => head.quiet("1 needs you"),
+                n => head.quiet(format!("{n} need you")),
+            };
+        }
+        // On Routing the head stands at the stage shown, whose way there is
+        // its crumb, with how many routes it has and who takes a plain task
+        // in it now.
+        if entry == YardEntry::Routing {
             let stages = routed(model);
             let shown = shown_stage(&stages, self.agents_stage.as_deref());
             if let Some((stage, routes)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) {
-                beside.push(
-                    div()
-                        .debug_selector(|| "agents head stage".to_string())
-                        .flex_none()
-                        .text_size(rems(TYPE_TITLE))
-                        .text_color(palette.faint)
-                        .when_some(select::mono(cx), |el, mono| el.font_family(mono))
-                        .child(stage.to_string()),
-                );
-                if let Some(answer) = plain_task(routes) {
-                    beside.push(answer_pill(&answer, palette).ml_1p5());
-                }
-                pills.push(
-                    div()
-                        .debug_selector(|| "agents routes count".to_string())
-                        .flex_none()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(counted(routes.len(), "route", "routes")),
-                );
+                head = ui::pane_head("agents", "", palette)
+                    .lead(stage_crumbs(entry.title(), stage, palette))
+                    .quiet(stage_words(routes));
                 if model.is_operator() {
-                    pills.push(self.new_route_button(palette, cx).ml_2p5());
+                    head = head.trail(self.new_route_button(palette, cx));
                 }
             }
         }
-        let body = self.pane_body(entry, narrow);
+        if entry == YardEntry::Depots {
+            head = head.tip(super::depots::depots_tip());
+            if let Some(button) = self.depots_button(cx) {
+                head = head.trail(button);
+            }
+        }
+        let body = self.pane_body(entry);
         let body = match entry {
             YardEntry::Providers => {
                 // The quiet line, over what was read or alone before any
@@ -2837,28 +3033,31 @@ impl Footplate {
                     body = body.child(quiet("providers asking", ASKING.to_string(), palette));
                 }
                 if let Some(notice) = model.providers_notice() {
-                    body = body.child(quiet("providers notice", notice.to_string(), palette));
+                    body = body.child(quiet("providers notice", begun(notice), palette));
                 }
                 if let Some(notice) = model.provider_status_notice() {
-                    body = body.child(quiet(
-                        "providers status notice",
-                        notice.to_string(),
-                        palette,
-                    ));
+                    body = body.child(quiet("providers status notice", begun(notice), palette));
                 }
                 let failed = self.providers_failed.as_ref().and_then(|(kind, step)| {
                     let words = model.provider_step_refused(kind)?;
                     Some((kind.as_str(), *step, words))
                 });
-                let (body, counts) = providers_available(
+                providers_available(
                     body,
                     model,
                     &needing,
                     providers,
                     status,
-                    narrow,
+                    ledger_layout(pane, rem),
                     PageActs {
-                        open: self.providers_menu.as_deref(),
+                        open: self
+                            .providers_menu
+                            .as_deref()
+                            .filter(|key| self.menu_at_dots(key)),
+                        pressed: self
+                            .providers_menu
+                            .as_deref()
+                            .filter(|key| self.menu_at_pointer(key)),
                         menu: self.open_menu.as_ref().map(|open| &open.menu),
                         spots: &self.panel_spots,
                         confirm: self.providers_confirm.as_deref(),
@@ -2866,82 +3065,101 @@ impl Footplate {
                         pulled: self.providers_pulled.as_ref(),
                         focused: self.agents_band.as_deref(),
                     },
+                    |key, first, cx| {
+                        (self.agents_group_scroll_to.as_deref() == Some(key)).then(|| {
+                            self.brought_in_view(&self.agents_providers_scroll, first, cx)
+                                .into_any_element()
+                        })
+                    },
                     palette,
                     cx,
-                );
-                // The head's count pills (the frame's H1): green, red and
-                // hollow, adding up to the bands.
-                // Each pill's selector carries its number, so that a test
-                // reads the count the head draws.
-                if providers.is_some() || counts != LampCounts::default() {
-                    for (word, count, state) in [
-                        ("on", counts.green, Lamp::Ok),
-                        ("red", counts.red, Lamp::Failed),
-                        ("off", counts.hollow, Lamp::Off),
-                    ] {
-                        pills.push(count_pill(
-                            format!("providers pill {word} {count}"),
-                            count,
-                            state,
-                            palette,
-                        ));
-                    }
-                }
-                body
+                )
             }
-            YardEntry::Groups => self.groups_page(body, model, pane / rem, palette, cx),
-            YardEntry::Routing => self.routing_page(body, model, palette, cx),
+            YardEntry::Groups => {
+                let names = (model.groups().unwrap_or_default().iter())
+                    .filter(|group| agent_group(group))
+                    .map(|group| group.name.chars().count());
+                let layout = group_layout(pane, rem, !narrow, names.max().unwrap_or(0));
+                self.groups_page(body, model, layout, palette, cx)
+            }
+            YardEntry::Routing => self.routing_page(body, model, !narrow, palette, cx),
+            YardEntry::Depots => self.depots_page(body, model, (pane, rem), palette, cx),
             YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => body,
         };
-        // The key hint bar: the keys that act on the page, where any does.
+        // The key hint bar: the keys that act on the page, where any does,
+        // while the window draws its key hints. Where it draws none the
+        // pane's body has the bar's height, and the cheatsheet has the keys;
+        // what the bar said that is no key hint, that the last save can
+        // still be taken back, stays as a quiet line where the bar stood.
         let foot = match entry {
+            _ if !self.hints() => self
+                .undo_promise(entry, model)
+                .map(|words| undo_foot(words, palette)),
             YardEntry::Groups => (model.groups())
                 .is_some_and(|groups| groups.iter().any(agent_group))
-                .then(|| {
-                    let keys = self.group_bar_keys(cx);
-                    let keys: Vec<(&str, &str)> = keys
-                        .iter()
-                        .map(|(key, word)| (*key, word.as_str()))
-                        .collect();
-                    key_bar(&keys, narrow, palette)
-                }),
-            YardEntry::Providers => (!self.provider_band_acts().is_empty()).then(|| {
-                key_bar(
-                    &[
-                        ("tab", "switch"),
-                        ("space", "pull"),
-                        (".", "menu"),
-                        ("G", "its groups"),
-                    ],
-                    narrow,
-                    palette,
-                )
-            }),
+                .then(|| key_bar(&self.group_bar_keys(cx), palette)),
+            YardEntry::Providers => {
+                let acts = self.provider_band_acts();
+                let keys = provider_bar_keys(&acts, self.acted_band().as_deref(), MAC);
+                (!keys.is_empty()).then(|| key_bar(&keys, palette))
+            }
             YardEntry::Routing => (!self.walked_names(YardEntry::Routing).is_empty()
-                || self.agents_route_editing.is_some()
+                || self.route_panel_shown()
                 || self.agents_route_saved.is_some())
-            .then(|| {
-                let keys = self.route_bar_keys(cx);
-                let keys: Vec<(&str, &str)> = keys
-                    .iter()
-                    .map(|(key, word)| (*key, word.as_str()))
-                    .collect();
-                key_bar(&keys, narrow, palette)
-            }),
+            .then(|| key_bar(&self.route_bar_keys(cx), palette)),
+            YardEntry::Depots => {
+                let keys = self.depot_bar_keys();
+                (!keys.is_empty()).then(|| key_bar(&keys, palette))
+            }
             YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => None,
         };
-        self.pane_frame(entry, beside, pills, body, foot, narrow, palette)
+        let foot = foot.map(|foot| self.foot_clear(foot));
+        self.pane_frame(head, body, foot)
+    }
+
+    /// What the page's foot keeps of its key hint bar where the window draws
+    /// none: that the last save can still be taken back, and by which key.
+    /// It stands exactly while the bar would name that undo: the page lists
+    /// what its keys act on, and no panel or popover stands open with keys
+    /// of its own. A save's undo is one press of that key and nothing else
+    /// in the window, so with neither a bar nor this line a person would
+    /// not know that a save just made can be put back.
+    fn undo_promise(&self, entry: YardEntry, model: &Model) -> Option<String> {
+        match entry {
+            YardEntry::Groups => {
+                let listed = (model.groups()).is_some_and(|groups| groups.iter().any(agent_group));
+                let saved = self.agents_saved.as_ref()?;
+                (listed && self.agents_editing.is_none())
+                    .then(|| group_undo_line(&saved.is.name, &spell(UNDO_KEY, MAC)))
+            }
+            YardEntry::Routing => self.route_undo_promise(),
+            YardEntry::Depots => self.depot_undo_promise(),
+            YardEntry::Providers
+            | YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
+            | YardEntry::Connection
+            | YardEntry::Telemetry
+            | YardEntry::StartAtLogin => None,
+        }
     }
 
     /// The scrolling column an entry's page stands in. Each entry's has an
     /// id of its own, so that a scroll in one is not carried to the other.
-    fn pane_body(&self, entry: YardEntry, narrow: bool) -> Stateful<Div> {
+    fn pane_body(&self, entry: YardEntry) -> Stateful<Div> {
         div()
             .id(("agents pane", entry as usize))
             .debug_selector(|| "agents pane".to_string())
@@ -2949,54 +3167,31 @@ impl Footplate {
             .min_h_0()
             .min_w_0()
             .overflow_y_scroll()
-            .when(entry == YardEntry::Groups, |el| {
-                el.track_scroll(&self.agents_groups_scroll)
+            .map(|el| match entry {
+                YardEntry::Groups => el.track_scroll(&self.agents_groups_scroll),
+                YardEntry::Providers => el.track_scroll(&self.agents_providers_scroll),
+                YardEntry::Routing => el.track_scroll(&self.agents_routes_scroll),
+                YardEntry::Depots => el.track_scroll(&self.depots.scroll),
+                _ => el,
             })
-            .when(narrow, |el| el.px_3p5().py_4())
-            .when(!narrow, |el| el.px_6().py_5())
+            .px(px(PANE_SIDE))
+            .py_5()
             .flex()
             .flex_col()
-            .gap_4()
-            // Every page of bands but Providers', whose bands stand further
-            // apart in its frame.
-            .when(entry != YardEntry::Providers, |el| el.gap(px(BANDS_GAP)))
+            // The rows of the groups, of the providers and of a stage's routes
+            // stand in one container, and each other page's bands apart.
+            .map(|el| match entry {
+                YardEntry::Groups
+                | YardEntry::Providers
+                | YardEntry::Routing
+                | YardEntry::Depots => el,
+                _ => el.gap(px(CARDS_GAP)),
+            })
     }
 
-    /// The pane round an entry's page: the head with its name, what stands
-    /// beside it and its pills at the right, the page, and its key hint bar
-    /// where it has one.
-    #[allow(clippy::too_many_arguments)]
-    fn pane_frame(
-        &self,
-        entry: YardEntry,
-        beside: Vec<Div>,
-        pills: Vec<Div>,
-        body: Stateful<Div>,
-        foot: Option<Div>,
-        narrow: bool,
-        palette: Palette,
-    ) -> Div {
-        let head = div()
-            .h(px(PANE_HEAD))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .when(narrow, |el| el.px_3p5())
-            .when(!narrow, |el| el.px_6())
-            .border_b_1()
-            .border_color(palette.line)
-            .child(
-                div()
-                    .debug_selector(|| "agents head".to_string())
-                    .flex_none()
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(entry.name()),
-            )
-            .children(beside)
-            .child(div().flex_1())
-            .children(pills);
+    /// The pane round an entry's page: its head, the page, and its key hint
+    /// bar where it has one.
+    fn pane_frame(&self, head: ui::PaneHead, body: Stateful<Div>, foot: Option<Div>) -> Div {
         div()
             .debug_selector(|| "agents content".to_string())
             .flex_1()
@@ -3004,43 +3199,37 @@ impl Footplate {
             .h_full()
             .flex()
             .flex_col()
-            .children(self.reconnect_strip(palette))
             .child(head)
             .child(body)
             .children(foot)
     }
 }
 
-/// A count of the page head, as look.md's head has it: a lamp and its
-/// number in the meta role, green for what runs and a hollow ring for what
-/// is paused (`● 14  ○ 9`).
-fn count_pill(selector: String, count: usize, state: Lamp, palette: Palette) -> Div {
+/// The page's foot where the window draws no key hints and the last save
+/// can still be taken back: the one sentence of the bar that is no key
+/// hint, as a quiet line (`ui::promise_row`) under the bar's hairline and
+/// in its place. A bar high, and taller where a narrow pane wraps the line.
+fn undo_foot(words: String, palette: Palette) -> Div {
     div()
-        .debug_selector(move || selector.clone())
         .flex_none()
+        .min_h(px(FOOT_HIGH))
         .flex()
         .items_center()
-        .gap_1p5()
-        .text_size(rems(TYPE_META))
-        .text_color(palette.faint)
-        .child(lamp(state, palette))
-        .child(count.to_string())
+        .px(px(PANE_SIDE))
+        .border_t_1()
+        .border_color(palette.line)
+        .child(promise_row(words, UNDO_PROMISE, palette).min_w_0())
 }
 
 /// The page's foot (look.md's key hint bar): one line under a hairline,
 /// each key that acts on the page now in a kit `Kbd` with its word after it.
-fn key_bar(keys: &[(&str, &str)], narrow: bool, palette: Palette) -> Div {
-    key_bar_of("agents", keys, narrow, palette)
+fn key_bar(keys: &[Row], palette: Palette) -> Div {
+    key_bar_of("agents", keys, palette)
 }
 
 /// A page's key hint bar, its selectors under `page` (`<page> keys`, and
-/// `<page> key <key>` for each): the Agents view's and Decide's.
-pub(crate) fn key_bar_of(
-    page: &'static str,
-    keys: &[(&str, &str)],
-    narrow: bool,
-    palette: Palette,
-) -> Div {
+/// `<page> key <code>` for each): the Agents view's and Decide's.
+pub(crate) fn key_bar_of(page: &'static str, keys: &[Row], palette: Palette) -> Div {
     div()
         .debug_selector(move || format!("{page} keys"))
         .overflow_hidden()
@@ -3049,21 +3238,20 @@ pub(crate) fn key_bar_of(
         .flex()
         .items_center()
         .gap_4()
-        .when(narrow, |el| el.px_3p5())
-        .when(!narrow, |el| el.px_6())
+        .px(px(PANE_SIDE))
         .border_t_1()
         .border_color(palette.line)
         .text_size(rems(TYPE_META))
         .text_color(palette.faint)
-        .children(keys.iter().map(|(key, word)| {
-            let selector = format!("{page} key {key}");
+        .children(keys.iter().map(|key| {
+            let selector = format!("{page} key {}", key.code);
             div()
                 .debug_selector(move || selector.clone())
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(Kbd::label(key.to_string()))
-                .child(word.to_string())
+                .child(Kbd::label(key.keys.clone()))
+                .child(key.what.clone())
         }))
 }
 
@@ -3075,7 +3263,7 @@ const FIT_GAP: f32 = 8.;
 /// whole, from the end, never half a key: the keys wrap in a box one bar
 /// high, and the lines past the first are clipped. Decide's bar, whose keys
 /// may outrun a narrow pane; the caller may add what stands at its right.
-pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette: Palette) -> Div {
+pub(crate) fn key_bar_fitted(page: &'static str, keys: &[Row], palette: Palette) -> Div {
     div()
         .debug_selector(move || format!("{page} keys"))
         .overflow_hidden()
@@ -3098,8 +3286,8 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette:
                 .flex()
                 .flex_wrap()
                 .gap_x(px(FIT_GAP))
-                .children(keys.iter().map(|(key, word)| {
-                    let selector = format!("{page} key {key}");
+                .children(keys.iter().map(|key| {
+                    let selector = format!("{page} key {}", key.code);
                     div()
                         .debug_selector(move || selector.clone())
                         .flex_none()
@@ -3107,92 +3295,168 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette:
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(Kbd::label(key.to_string()))
-                        .child(word.to_string())
+                        .child(Kbd::label(key.keys.clone()))
+                        .child(key.what.clone())
                 })),
         )
 }
 
-/// The popover that asks before what cannot be undone, at the control that
-/// opened it (look.md: confirm only what cannot be undone, as a popover):
-/// the one question, with Cancel and the act in red, which acts at once.
-/// Cancel and a press outside it call `cancel`, asking nothing; the act
-/// calls `confirm`. Its selectors stand under `selector` (`<selector>
-/// cancel`, `<selector> <word>`). Remove sign-in… and Delete route… are
-/// this one popover.
+/// What a popover asks: the name its selectors stand under, the question in
+/// words, and where it hangs ([`PanelSpots::hang`]). It is [`WHY_WIDE`] wide
+/// and holds its question alone, but where a caller says otherwise.
+pub(crate) struct Question {
+    selector: String,
+    question: String,
+    body: Option<AnyElement>,
+    wide: f32,
+    hang: Hang,
+    held: bool,
+}
+
+impl Question {
+    pub(crate) fn new(selector: String, question: String, hang: Hang) -> Question {
+        Question {
+            selector,
+            question,
+            body: None,
+            wide: WHY_WIDE,
+            hang,
+            held: false,
+        }
+    }
+
+    /// Whether the act waits: it is drawn off, and the question stands.
+    pub(crate) fn held(mut self, held: bool) -> Question {
+        self.held = held;
+        self
+    }
+
+    /// Another width, in pixels.
+    pub(crate) fn wide(mut self, wide: f32) -> Question {
+        self.wide = wide;
+        self
+    }
+
+    /// What stands under the question, where one string does not say it all.
+    pub(crate) fn body(mut self, body: impl IntoElement) -> Question {
+        self.body = Some(body.into_any_element());
+        self
+    }
+}
+
+/// The popover that asks before what cannot be undone or needs the person's
+/// word, at the control that opened it (look.md: confirm only what cannot be
+/// undone, as a popover): the one question, with Cancel and the act, which
+/// acts at once: in red where it takes something away (`danger`), filled
+/// where it does not. Cancel and a press outside it call `cancel`, asking
+/// nothing; the act calls `confirm`. Its selectors stand under the
+/// question's (`<selector> cancel`, `<selector> <word>`). Remove sign-in…,
+/// Delete Route… and Shell cards' Turn on… are this one popover.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn confirm_popover(
-    selector: String,
+    ask: Question,
     word: &'static str,
-    question: String,
     verb: &'static str,
+    danger: bool,
     palette: Palette,
     cx: &mut Context<Footplate>,
     cancel: fn(&mut Footplate, &mut Context<Footplate>),
     confirm: impl Fn(&mut Footplate, &mut Context<Footplate>) + 'static,
 ) -> Div {
-    let cancel_selector = format!("{selector} cancel");
-    let act_selector = format!("{selector} {word}");
+    let act = format!("{} {word}", ask.selector);
+    let act = match danger {
+        true => ui::button_danger(act, verb, palette),
+        false => ui::button_filled(act, verb),
+    }
+    .disabled(ask.held);
     let buttons = div()
         .flex()
         .justify_end()
         .gap_2()
         .child(
-            Button::new(SharedString::from(cancel_selector.clone()))
-                .debug_selector(move || cancel_selector.clone())
-                .outline()
-                .label("Cancel")
+            ui::button_bezel(format!("{} cancel", ask.selector), "Cancel")
                 .on_click(cx.listener(move |this, _, _, cx| cancel(this, cx))),
         )
-        .child(
-            Button::new(SharedString::from(act_selector.clone()))
-                .debug_selector(move || act_selector.clone())
-                .danger()
-                .label(verb)
-                .on_click(cx.listener(move |this, _, _, cx| confirm(this, cx))),
-        );
-    question_box(selector, question, buttons, palette, cx, cancel)
+        .child(act.on_click(cx.listener(move |this, _, _, cx| confirm(this, cx))));
+    question_box(ask, buttons, palette, cx, cancel)
 }
 
+/// A question over `buttons`, floating from the control it is about. A
+/// press outside it calls `cancel`.
 pub(crate) fn question_box(
-    selector: String,
-    question: String,
+    ask: Question,
     buttons: Div,
     palette: Palette,
     cx: &mut Context<Footplate>,
     cancel: fn(&mut Footplate, &mut Context<Footplate>),
 ) -> Div {
-    div()
-        .debug_selector(move || selector.clone())
-        .occlude()
-        .popover_style(cx)
-        .w(px(WHY_WIDE))
-        .px_3()
-        .py_2p5()
+    let selector = ask.selector;
+    let id = SharedString::from(selector.clone());
+    let words = div()
+        .id("words")
+        .min_h_0()
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .gap_2p5()
+        .text_color(palette.text)
+        // Over more than a sentence the question is its title.
+        .child(
+            div()
+                .flex_none()
+                .when(ask.body.is_some(), |el| {
+                    el.font_weight(FontWeight::SEMIBOLD)
+                })
+                .child(ask.question),
+        )
+        .children(ask.body.map(|body| div().flex_none().child(body)));
+    let el = div()
+        .debug_selector(move || selector.clone())
+        .occlude()
+        .w(px(ask.wide))
+        .flex()
+        .flex_col()
+        .gap_2p5()
+        .px_3()
+        .py_2p5()
         .text_size(rems(TYPE_BODY))
         .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
             cancel(this, cx);
             cx.stop_propagation();
         }))
-        .child(div().text_color(palette.text).child(question))
-        .child(buttons)
+        .child(words)
+        .child(buttons.flex_none());
+    popped(el, id, ask.hang, palette, cx)
 }
 
-/// The "Agent groups" entry: a band for each group an agent runs in, in the
-/// store's order, each with its ⋯ and its switch at its right end, then the
-/// crew members under a heading of their own, each with its harness and its
-/// model. The names stand in one column as wide as the longest needs, and
-/// no narrower than the frame's, where the pane, `pane` rems wide, has the
-/// room. Where the yard has neither, one quiet line says so.
+/// `el` as a popover that hangs as `hang` says (look.md's float): its
+/// ground and lift, no higher and no wider than the window leaves, so that
+/// what of it scrolls does, and entering toward its control. Its frame is
+/// `el`'s own, in an element that keeps its place while it enters.
+pub(crate) fn popped(
+    el: Div,
+    id: impl Into<ElementId>,
+    hang: Hang,
+    palette: Palette,
+    cx: &App,
+) -> Div {
+    let el = ui::floating(el, ui::Level::Pop, palette)
+        .max_w(hang.most.width)
+        .max_h(hang.most.height);
+    div().child(motion::enter(el, id, motion::Kind::Pop, hang.side, cx))
+}
+
 impl Footplate {
+    /// The "Agent Groups" page: a row for each group an agent runs in, in the
+    /// store's order, each with its ⋯ and its switch at its right end, then
+    /// the crew members under a heading of their own, each with its harness
+    /// and its model, in the columns `layout` has the room for. Where the
+    /// yard has neither, the page says so.
     fn groups_page(
         &self,
         body: Stateful<Div>,
         model: &Model,
-        pane: f32,
+        layout: GroupLayout,
         palette: Palette,
         cx: &mut Context<Footplate>,
     ) -> Stateful<Div> {
@@ -3220,27 +3484,29 @@ impl Footplate {
             .iter()
             .filter(|group| agent_group(group))
             .collect();
-        if model.groups().is_some() && groups.is_empty() {
-            body = body.child(quiet("agents groups none", NO_GROUPS.to_string(), palette));
-        }
-        // The crew members run a harness too, and are no group's: a short
-        // section at the end, one band each. They stand in what `Providers`
-        // answers, so a yard that has not answered shows none.
+        // The crew members run a harness too, and are no group's: a section
+        // of their own at the end, in the same columns. They stand in what
+        // `Providers` answers, so a yard that has not answered shows none.
         let crew = providers.map(crew).unwrap_or_default();
-        let room = name_room(pane);
-        let mut width = name_column(
-            groups
-                .iter()
-                .map(|group| group.name.as_str())
-                .chain(crew.iter().map(|used| used.name)),
-            room,
-            mono.as_ref(),
-            cx,
-        );
-        width.width = width.width.max(GROUP_NAMES.min(room));
-        let bands: Vec<AnyElement> = groups
+        if model.groups().is_some() && groups.is_empty() {
+            body = body.child(match crew.is_empty() {
+                true => ui::empty_state(
+                    "agents groups none",
+                    ui::bot_glyph(32., palette.faint).into_any_element(),
+                    "No Agent Groups",
+                    NO_GROUPS,
+                    None,
+                    palette,
+                ),
+                false => quiet("agents groups none", NO_GROUPS.to_string(), palette),
+            });
+        }
+        let count = groups.len();
+        let rows: Vec<AnyElement> = groups
             .iter()
-            .map(|group| {
+            .enumerate()
+            .map(|(place, group)| {
+                let name = group.name.clone();
                 let on = switch_on(group, status, self.agents_pulled.as_ref());
                 let failed = (self.agents_failed.as_ref())
                     .map(|(name, words, _)| (name, words))
@@ -3248,74 +3514,151 @@ impl Footplate {
                         .agents_undo_failed
                         .as_ref()
                         .map(|(name, words)| (name, words)))
-                    .filter(|(name, _)| **name == group.name)
+                    .filter(|(failed, _)| **failed == name)
                     .map(|(_, words)| words.as_str());
                 let fix =
                     failed.and_then(|_| group_fix(group, providers, &needing, status, &cards));
-                let focused = self.agents_band.as_deref() == Some(group.name.as_str());
-                let right = self.group_end(group, on, failed, fix, palette, cx);
-                piece_band(
-                    Piece {
-                        selector: format!("agents group {}", group.name),
+                let key = menu_key(&name);
+                let walked = self.agents_band.as_deref() == Some(name.as_str());
+                let open = self.menu_at_pointer(&key)
+                    || self.menu_at_dots(&key)
+                    || (self.agents_editing.as_ref()).is_some_and(|draft| draft.group == name);
+                let end = self.group_end(group, on, failed, fix, palette, cx);
+                let row = group_row_drawn(
+                    GroupRow {
+                        selector: format!("agents group {name}"),
                         name: &group.name,
-                        width: Some(width),
-                        lamp: Some(match (failed.is_some(), on) {
+                        mark: match (failed.is_some(), on) {
                             (true, _) => Lamp::Failed,
                             (false, true) => Lamp::Ok,
                             (false, false) => Lamp::Paused,
-                        }),
-                        under: (!on).then(|| "paused".to_string()),
-                        tone: match on {
-                            true => Tone::Plain,
-                            false => Tone::Quiet,
                         },
+                        under: match (failed.is_some(), on) {
+                            (true, _) => Some((self.refused_short(&name, on), true)),
+                            (false, true) => None,
+                            (false, false) => Some((PAUSED, false)),
+                        },
+                        quiet: !on,
                         fields: group_fields(group, providers),
-                        height: (GROUP_FACE, GROUP_PAD),
-                        right: Some(right),
-                        edge: match (failed.is_some(), focused) {
-                            (true, _) => Some(failed_edge(palette)),
-                            (false, true) => Some(palette.accent),
-                            (false, false) => None,
-                        },
+                        end,
+                        takes: true,
+                        state: RowState::of(walked, open),
+                        ends: (
+                            place == 0 && !matches!(layout, GroupLayout::Line(_)),
+                            place + 1 == count,
+                        ),
                     },
+                    layout,
                     mono.as_ref(),
                     palette,
                 )
-                .into_any_element()
+                .when(
+                    self.agents_group_scroll_to.as_deref() == Some(name.as_str()),
+                    |row| {
+                        row.child(self.brought_in_view(&self.agents_groups_scroll, place == 0, cx))
+                    },
+                )
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    match event.click_count() {
+                        1 => this.press_row(&name, cx),
+                        2 => this.edit_group(&name, cx),
+                        // The rest of a quick run is not a press of its own.
+                        _ => {}
+                    }
+                }));
+                menu_on_right_press(row, key, cx).into_any_element()
             })
             .collect();
-        body = body.children(bands);
-        if !crew.is_empty() {
+        if !rows.is_empty() {
             body = body.child(
-                heading(
-                    "agents crew".to_string(),
-                    CREW,
-                    counted(crew.len(), "member", "members"),
-                    palette,
-                )
-                .mt_2p5(),
+                page_group("agents groups", palette)
+                    .children(group_heads_drawn(layout, palette))
+                    .children(rows),
             );
-            body = body.children(crew.into_iter().enumerate().map(|(index, used)| {
-                piece_band(
-                    Piece {
-                        selector: format!("agents crew {}", used.name),
-                        name: used.name,
-                        width: Some(width),
-                        lamp: Some(Lamp::Ok),
-                        under: None,
-                        tone: Tone::Plain,
-                        fields: crew_fields(&used),
-                        height: (GROUP_FACE, GROUP_PAD),
-                        right: Some(end_room()),
-                        edge: None,
-                    },
-                    mono.as_ref(),
-                    palette,
+        }
+        if !crew.is_empty() {
+            let count = crew.len();
+            let (headed, line) = (groups.is_empty(), matches!(layout, GroupLayout::Line(_)));
+            body = body
+                .child(
+                    div()
+                        .debug_selector(|| "agents crew".to_string())
+                        .flex_none()
+                        .child(ui::section_label("agents-crew", CREW, palette)),
                 )
-                .when(index == 0, |el| el.mt_2p5())
-            }));
+                .child(
+                    page_group("agents crew rows", palette)
+                        // Said once on the page: over the groups where there
+                        // are any.
+                        .children(group_heads_drawn(layout, palette).filter(|_| headed))
+                        .children(crew.into_iter().enumerate().map(|(place, used)| {
+                            group_row_drawn(
+                                GroupRow {
+                                    selector: format!("agents crew {}", used.name),
+                                    name: used.name,
+                                    mark: Lamp::Ok,
+                                    under: None,
+                                    quiet: false,
+                                    fields: crew_fields(&used),
+                                    end: end_room(),
+                                    takes: false,
+                                    state: RowState::Rest,
+                                    ends: (place == 0 && !(headed && line), place + 1 == count),
+                                },
+                                layout,
+                                mono.as_ref(),
+                                palette,
+                            )
+                        })),
+                );
         }
         body
+    }
+
+    /// A press on a row: the keys act on it from here on.
+    fn press_row(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.next_act();
+        self.agents_band = Some(name.to_string());
+        cx.notify();
+    }
+
+    /// What stands in the row asked for (`show_group`, a walk) for the frame
+    /// it is first drawn in: it moves its page's `scroll` by as little as
+    /// brings the row in view, and is then done. The `first` one comes with
+    /// what stands over it, the columns' heads.
+    pub(crate) fn brought_in_view(
+        &self,
+        scroll: &ScrollHandle,
+        first: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let scroll = scroll.clone();
+        let view = cx.entity().downgrade();
+        canvas(
+            move |row: Bounds<Pixels>, window, cx| {
+                bring(&scroll, first, row, window);
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |this, _| this.agents_group_scroll_to = None);
+                });
+            },
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// The words under the name of a group whose last act failed: where it
+    /// stands, which the popover at its switch says whole.
+    pub(crate) fn refused_short(&self, name: &str, on: bool) -> &'static str {
+        match (
+            self.agents_undo_failed.as_ref(),
+            self.agents_failed.as_ref(),
+        ) {
+            (Some((undone, _)), _) if undone == name => "Not put back",
+            (_, Some((lost, _, true))) if lost == name => "May not have changed",
+            _ if on => "Still running",
+            _ => "Still paused",
+        }
     }
 
     /// What the popover at a group's switch says first: for an undo the yard
@@ -3349,9 +3692,10 @@ impl Footplate {
     ) -> AnyElement {
         let name = group.name.clone();
         let key = menu_key(&name);
-        // The ⋯ stands selected while its menu or its band's Edit panel does.
+        // The ⋯ stands selected while its menu or its band's Edit panel does
+        // under it.
         let editing = (self.agents_editing.as_ref()).filter(|draft| draft.group == name);
-        let open = self.providers_menu.as_deref() == Some(key.as_str());
+        let open = self.menu_at_dots(&key);
         let dots = dots_control(
             format!("agents group {name} menu"),
             open || editing.is_some(),
@@ -3392,12 +3736,26 @@ impl Footplate {
                 self.refused_heading(&name, on),
                 words,
                 fix,
+                self.panel_spots
+                    .hang(&format!("agents group {name} why"), WHY_TALL),
                 palette,
                 cx,
             )
         });
         let switch = kit_hang(
-            div().relative().flex_none().child(switch),
+            // The kit's Switch takes the focus with a press of either button;
+            // a right press on it is nobody's, and gives the keys back.
+            div()
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, window, cx| {
+                        window.focus(&this.focus, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .relative()
+                .flex_none()
+                .child(switch),
             format!("agents group {name} why"),
             &self.panel_spots,
             why,
@@ -3409,6 +3767,8 @@ impl Footplate {
             .items_center()
             .justify_end()
             .gap(px(END_GAP))
+            // A press on a control is not the row's.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(dots)
             .child(switch)
             .into_any_element()
@@ -3422,7 +3782,11 @@ pub(crate) const EDIT_LABEL: f32 = 64.;
 
 /// One line of the Edit panel: its label in the meta role, `faint`, in a
 /// column of its own, and the control or value beside it in the label role.
-pub(crate) fn edit_line(label: &'static str, control: impl IntoElement, palette: Palette) -> Div {
+pub(crate) fn edit_line(
+    label: impl IntoElement,
+    control: impl IntoElement,
+    palette: Palette,
+) -> Div {
     div()
         .flex()
         .items_center()
@@ -3444,15 +3808,27 @@ pub(crate) fn edit_line(label: &'static str, control: impl IntoElement, palette:
         )
 }
 
+/// How high the kit's fields stand at one line.
+const FIELD_LINE: gpui::Rems = rems(2.);
+
+/// [`edit_line`] of a control that can be more lines high than one: its label
+/// stands at the first of them.
+pub(crate) fn edit_lines(label: &'static str, control: impl IntoElement, palette: Palette) -> Div {
+    let first = div().h(FIELD_LINE).flex().items_center().child(label);
+    edit_line(first, control, palette).items_start()
+}
+
 /// What an Edit panel is made of besides its lines (a group's and a
-/// route's are the one panel): what its selectors stand under, its width,
-/// the rows of its foot (each change by its label, as it was and as it is),
+/// route's are the one panel): what its selectors stand under, its title
+/// (what it edits), where it hangs, its width, the rows of its foot (each change by its label, as it was and as it is),
 /// the weight line where the save is weighty, what the last save that did
 /// not go says (in red where the yard refused it), whether Save takes a
 /// press, whether a save is with the yard, and what Save and Cancel (or
 /// esc, or a press outside) do.
 pub(crate) struct EditShell {
     pub selector: String,
+    pub title: String,
+    pub hang: Hang,
     pub wide: f32,
     pub changes: Vec<(&'static str, String, String)>,
     pub weight: Option<&'static str>,
@@ -3464,12 +3840,13 @@ pub(crate) struct EditShell {
 }
 
 /// The Edit panel, floating from the control that opened it (look.md's
-/// float, by [`kit_hang`]) on the kit's popover surface: `lines` under one
-/// another, then its foot: each change as it was → as it is, what the last
-/// save that did not go says, the weight line, and Cancel and Save, the
-/// kit's outline and primary buttons, Save disabled while the shell says it
-/// takes no press and loading while a save is with the yard. A press
-/// outside it shuts it with nothing saved.
+/// float, by [`kit_hang`]): its title, `lines` under one another, which
+/// scroll where the window has no room for them, then its foot: each change
+/// as it was → as it is, what the last save that did not go says, the
+/// weight line, and Cancel and Save, the filled one, disabled while the
+/// shell says it takes no press and loading while a save is with the yard.
+/// A press outside it shuts it with nothing saved, but for one on the rail or
+/// the list, which leaves the page: what was changed waits there.
 pub(crate) fn edit_shell(
     shell: EditShell,
     lines: Div,
@@ -3504,34 +3881,30 @@ pub(crate) fn edit_shell(
     let weight = shell.weight.map(|line| {
         div()
             .debug_selector(|| "agents edit weight".to_string())
-            .text_size(rems(TYPE_META))
+            .text_size(rems(TYPE_BODY))
             .text_color(palette.faint)
             .child(line)
     });
     let said = shell.said.map(|(words, refused)| {
         div()
             .debug_selector(|| "agents edit said".to_string())
-            .text_size(rems(TYPE_META))
+            .text_size(rems(TYPE_BODY))
             .text_color(match refused {
                 true => palette.warn,
                 false => palette.faint,
             })
             .child(words)
     });
+    let told = changes.len() > 0 || said.is_some();
     let (save_act, cancel_act) = (shell.save, shell.cancel);
-    let save = Button::new("agents edit save")
-        .debug_selector(|| "agents edit save".to_string())
-        .primary()
-        .label("Save")
+    let save = ui::focus_ring(ui::button_filled("agents edit save", "Save"), palette)
         .disabled(!shell.can_save)
         .loading(shell.sending)
         .on_click(cx.listener(move |this, _, _, cx| save_act(this, cx)));
-    let cancel = Button::new("agents edit cancel")
-        .debug_selector(|| "agents edit cancel".to_string())
-        .outline()
-        .label("Cancel")
+    let cancel = ui::focus_ring(ui::button_bezel("agents edit cancel", "Cancel"), palette)
         .on_click(cx.listener(move |this, _, window, cx| cancel_act(this, Some(window), cx)));
     let foot = div()
+        .flex_none()
         .flex()
         .flex_col()
         .gap_1p5()
@@ -3539,8 +3912,21 @@ pub(crate) fn edit_shell(
         .py_2p5()
         .border_t_1()
         .border_color(palette.line)
-        .children(changes)
-        .children(said)
+        .children(told.then(|| {
+            // As many words as the yard sent: past half of the panel's
+            // room they scroll, and what saves and what cancels stay in
+            // view, as the weight line does.
+            div()
+                .id("told")
+                .flex_none()
+                .max_h(shell.hang.most.height * 0.5)
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .children(changes)
+                .children(said)
+        }))
         .children(weight)
         .child(
             div()
@@ -3552,46 +3938,157 @@ pub(crate) fn edit_shell(
                 .child(save),
         );
     let selector = shell.selector;
-    div()
+    let id = SharedString::from(selector.clone());
+    let title_selector = format!("{selector} title");
+    let title = div()
+        .debug_selector(move || title_selector.clone())
+        .flex_none()
+        .px_3p5()
+        .pt_3()
+        .truncate()
+        .text_size(rems(TYPE_SECTION))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.text)
+        .child(shell.title);
+    let el = div()
         .debug_selector(move || selector.clone())
         .occlude()
-        .popover_style(cx)
         .w(px(shell.wide))
         .flex()
         .flex_col()
         .text_color(palette.faint)
-        .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-            // A press outside the panel shuts its open list first, which
-            // the list's own press outside does (look.md: innermost first),
-            // and the panel stays. The list floats past the panel's edge,
-            // so a press on it is outside the panel too. The panel is drawn
-            // before the kit's list, so it hears the press first, while the
-            // list still stands.
-            if this.group_list_open(cx).is_none() && this.route_list_open(cx).is_none() {
-                cancel_act(this, None, cx);
-            }
-        }))
-        .child(lines.flex().flex_col().gap_2p5().px_3p5().py_3())
-        .child(foot)
+        .on_mouse_down_out(
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                // Two quick presses on a row open its panel: a third is the end
+                // of that run and no press outside.
+                if event.click_count > 2 {
+                    return;
+                }
+                // A press outside the panel shuts its open list first, which
+                // the list's own press outside does (look.md: innermost first),
+                // and the panel stays. The list floats past the panel's edge,
+                // so a press on it is outside the panel too. The panel is drawn
+                // before the kit's list, so it hears the press first, while the
+                // list still stands.
+                if this.group_list_open(cx).is_none()
+                    && this.route_list_open(cx).is_none()
+                    && !this.over_panel()
+                    && !this.press_leaves_page(event.position, window, cx)
+                {
+                    cancel_act(this, None, cx);
+                }
+            }),
+        )
+        .child(title)
+        .child(
+            lines
+                .id("lines")
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_2p5()
+                .px_3p5()
+                .pt_2p5()
+                .pb_3(),
+        )
+        .child(foot);
+    popped(el, id, shell.hang, palette, cx)
 }
 
 /// Where each control an Edit panel floats from stood when last drawn, in
 /// the window, by the panel's selector: the kit's anchored layer places a
 /// panel by its control's bounds, as the kit's Select places its list by
-/// its field's.
+/// its field's. And how large the window was then, which bounds the panel.
 #[derive(Clone, Default)]
-pub(crate) struct PanelSpots(Rc<RefCell<HashMap<String, Bounds<Pixels>>>>);
+pub(crate) struct PanelSpots {
+    at: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    room: Rc<Cell<Size<Pixels>>>,
+    /// How far down a Mac's traffic lights keep the window's top, nothing
+    /// where it has none.
+    lights: Rc<Cell<Pixels>>,
+}
+
+/// How a popover hangs from its control: on which side of it, and the most
+/// it may measure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Hang {
+    pub side: motion::Side,
+    pub most: Size<Pixels>,
+}
+
+/// How far what floats stays from the window's edges, together 16 a side.
+const FLOAT_MARGIN: f32 = 16.;
+
+/// How a popover about `tall` pixels high hangs from the control at `at` in
+/// a window of `room`: under it where that has room for it, else over it
+/// where that has, else where there is more, as the kit's layer places it
+/// ([`kit_hang`]).
+fn hang_in(at: Bounds<Pixels>, room: Size<Pixels>, tall: f32) -> Hang {
+    let edge = px(HANG_MARGIN);
+    let (above, below) = (at.top() - edge, room.height - edge - at.bottom());
+    let side = match () {
+        _ if px(tall) <= below => motion::Side::Below,
+        _ if px(tall) <= above || below < above => motion::Side::Above,
+        _ => motion::Side::Below,
+    };
+    let most = room.map(|side| (side - px(2. * FLOAT_MARGIN)).max(px(0.)));
+    Hang { side, most }
+}
 
 impl PanelSpots {
+    /// The window measures `room`, told at the start of each frame.
+    pub(crate) fn stand_in(&self, room: Size<Pixels>) {
+        self.room.set(room);
+    }
+
+    /// Whether traffic lights stand over the window's top, told at the start
+    /// of each frame: they are drawn over all that floats, so what hangs
+    /// from a control keeps under them.
+    pub(crate) fn under_lights(&self, there: bool) {
+        self.lights.set(match there {
+            true => px(crate::titlebar::LIGHTS + HANG_MARGIN),
+            false => px(0.),
+        });
+    }
+
+    /// What the window measured at the start of this frame.
+    pub(crate) fn window(&self) -> Size<Pixels> {
+        self.room.get()
+    }
+
     /// Whether the control for `selector` has stood drawn, so its floating
     /// panel draws in the current frame.
     pub(crate) fn drawn(&self, selector: &str) -> bool {
-        self.0.borrow().contains_key(selector)
+        self.at.borrow().contains_key(selector)
     }
 
     /// Where the control for `selector` stood when last drawn, if it has.
     pub(crate) fn spot(&self, selector: &str) -> Option<Bounds<Pixels>> {
-        self.0.borrow().get(selector).copied()
+        self.at.borrow().get(selector).copied()
+    }
+
+    /// How the panel for `selector`, about `tall` pixels high, hangs from
+    /// its control. The panel is not drawn before the control has been
+    /// ([`kit_hang`]), so what is said of one that has not is never seen.
+    pub(crate) fn hang(&self, selector: &str, tall: f32) -> Hang {
+        let (at, room) = (self.spot(selector).unwrap_or_default(), self.room.get());
+        // The kit's layer has the lights' foot for the window's top edge.
+        let edge = px(HANG_MARGIN);
+        let lights = self.lights.get().max(edge) - edge;
+        let up = gpui::point(px(0.), lights);
+        let under = gpui::size(room.width, room.height - lights);
+        let Hang { side, .. } = hang_in(at - up, under, tall);
+        let mut most = hang_in(at, room, tall).most;
+        most.height = most.height.min((under.height - 2. * edge).max(px(0.)));
+        Hang { side, most }
+    }
+
+    /// The same for one that stands beside its control
+    /// ([`kit_hang_beside`]), which has the window's whole height.
+    pub(crate) fn hang_beside(&self, selector: &str, tall: f32) -> Hang {
+        let at = self.spot(selector).unwrap_or_default();
+        hang_in(at, self.room.get(), tall)
     }
 }
 
@@ -3619,16 +4116,54 @@ pub(crate) fn kit_hang_aligned(
     panel: Option<Div>,
     align: Align,
 ) -> Div {
-    let at = spots.0.borrow().get(&selector).copied();
+    kit_hang_placed(control, selector, spots, panel, Placement::Bottom, align)
+}
+
+/// [`kit_hang`] for a control at the window's left edge: the panel stands at
+/// its right, their feet level, so that it grows upward from there.
+pub(crate) fn kit_hang_beside(
+    control: Div,
+    selector: String,
+    spots: &PanelSpots,
+    panel: Option<Div>,
+) -> Div {
+    kit_hang_placed(
+        control,
+        selector,
+        spots,
+        panel,
+        Placement::Right,
+        Align::End,
+    )
+}
+
+fn kit_hang_placed(
+    control: Div,
+    selector: String,
+    spots: &PanelSpots,
+    panel: Option<Div>,
+    placement: Placement,
+    align: Align,
+) -> Div {
+    let at = spots.spot(&selector);
     let wanted = panel.is_some();
+    // One that grows upward from the window's side does so to its top.
+    let top = match placement {
+        Placement::Right => px(0.),
+        _ => spots.lights.get(),
+    };
+    let mut within = Bounds::new(gpui::point(px(0.), top), spots.window());
+    within.size.height -= top;
     let spots = spots.clone();
     control
         .child(
             canvas(
                 move |bounds, window, _| {
+                    let room = window.viewport_size();
+                    let resized = spots.room.replace(room) != room;
                     let moved =
-                        spots.0.borrow_mut().insert(selector.clone(), bounds) != Some(bounds);
-                    if moved && wanted {
+                        spots.at.borrow_mut().insert(selector.clone(), bounds) != Some(bounds);
+                    if (moved || resized) && wanted {
                         window.request_animation_frame();
                     }
                 },
@@ -3640,14 +4175,77 @@ pub(crate) fn kit_hang_aligned(
         .when_some(panel.zip(at), |el, (panel, at)| {
             el.child(deferred(
                 Positioner::side(at)
-                    .placement(Placement::Bottom)
+                    .placement(placement)
                     .align(align)
                     .offset(px(HANG))
-                    .margin(px(8.))
+                    .margin(px(HANG_MARGIN))
+                    .boundary(within)
                     .occlude()
                     .child(panel),
             ))
         })
+}
+
+/// The menu `menu` at the pointer, `point` in the window, by the kit's
+/// anchored layer, which [`kit_hang`] hangs one from its control by. The
+/// layer takes the point for a control of no size and stands the menu at its
+/// right, their tops level: the menu's top left corner is at the point.
+/// Where the window has no room for it there the layer stands it at the
+/// point's left, and near the window's foot it moves up as far as it must,
+/// so that the menu is whole inside the window, 8 pixels from its edges, and
+/// the point is on the menu's edge and never over one of its items. The
+/// window under it keeps its place while the menu stands: the wheel scrolls
+/// nothing, so that the menu stays by the row it was opened on.
+pub(crate) fn kit_hang_at(
+    point: Point<Pixels>,
+    menu: AnyElement,
+    window: &Window,
+) -> impl IntoElement {
+    let room = window.viewport_size();
+    // A pointer stands between pixels too, and the layer draws the menu on
+    // whole ones: from one, what it covers is what it draws.
+    let point = point.map(|edge| edge.floor());
+    deferred(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(room.width)
+            .h(room.height)
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .child(
+                Positioner::side(Bounds::new(point, Size::default()))
+                    .placement(Placement::Right)
+                    .align(Align::Start)
+                    .margin(px(8.))
+                    .occlude()
+                    .child(menu),
+            ),
+    )
+}
+
+/// `row` opening its own ⋯ menu, the one `key` names, at the pointer by a
+/// right press on it. A control that stands in the row keeps such a press
+/// for itself by [`own_press`].
+pub(crate) fn menu_on_right_press<E: InteractiveElement>(
+    row: E,
+    key: String,
+    cx: &mut Context<Footplate>,
+) -> E {
+    row.on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            this.open_menu_at(key.clone(), event.position, window, cx)
+        }),
+    )
+}
+
+/// `control` in a row that opens its menu by a right press
+/// ([`menu_on_right_press`]): a right press on the control is not the
+/// row's. It does what it did, nothing: a kit control has seen to the keys
+/// by then, and the press ends here.
+pub(crate) fn own_press<E: InteractiveElement>(control: E) -> E {
+    control.on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
 }
 
 impl Footplate {
@@ -3693,11 +4291,7 @@ impl Footplate {
             Some(_) => picker(Pick::Effort),
         };
         let step = |selector: &'static str, glyph: &'static str| {
-            Button::new(selector)
-                .debug_selector(move || selector.to_string())
-                .outline()
-                .small()
-                .label(glyph)
+            ui::focus_ring(ui::in_row(ui::button_bezel(selector, glyph)), palette)
         };
         let limit = div()
             .flex()
@@ -3723,15 +4317,51 @@ impl Footplate {
                 step("agents edit limit more", "+")
                     .on_click(cx.listener(|this, _, _, cx| this.step_limit(1, cx))),
             );
+        // The prompt's file by its name, the path whole under the pointer; its
+        // text is edited in the page, with the yardmaster beside it.
+        let whole = draft.prompt.clone();
+        let named = !draft.prompt.is_empty();
         let prompt = div()
-            .debug_selector(|| "agents edit prompt".to_string())
-            .text_size(rems(TYPE_CODE))
-            .text_color(palette.faint)
-            .truncate()
-            .when_some(mono.clone(), |el, mono| el.font_family(mono))
-            .child(match draft.prompt.is_empty() {
-                true => NO_PROMPT.to_string(),
-                false => draft.prompt.clone(),
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .id("agents edit prompt")
+                    .debug_selector(|| "agents edit prompt".to_string())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(rems(TYPE_CODE))
+                    .text_color(match named {
+                        true => palette.text,
+                        false => palette.faint,
+                    })
+                    .when_some(mono.clone().filter(|_| named), |el, mono| {
+                        el.font_family(mono)
+                    })
+                    .child(prompt_words(&draft.prompt))
+                    .when(named, |el| {
+                        el.tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+                    }),
+            )
+            .when(named, |el| {
+                let name = name.clone();
+                el.child(
+                    ui::focus_ring(
+                        ui::in_row(ui::button_plain(
+                            "agents edit prompt text",
+                            "Edit Prompt\u{2026}",
+                        )),
+                        palette,
+                    )
+                    // Its words end where the fields over it do.
+                    .mr(px(-8.))
+                    .disabled(draft.sending)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.edit_panel_prompt(&name, window, cx);
+                    })),
+                )
             });
         let lines = div()
             .child(edit_line("Model", picker(Pick::Model), palette))
@@ -3739,9 +4369,13 @@ impl Footplate {
             .child(edit_line("# Agents", limit, palette))
             .child(edit_line("Login", picker(Pick::Login), palette))
             .child(edit_line("Prompt", prompt, palette));
-        Some(edit_shell(
+        Some(form(edit_shell(
             EditShell {
+                hang: self
+                    .panel_spots
+                    .hang(&format!("agents group {name} edit"), EDIT_TALL),
                 selector: format!("agents group {name} edit"),
+                title: format!("Edit {name}"),
                 wide: EDIT_WIDE,
                 changes: edit_rows(&draft.read, &now),
                 weight: (edit.as_ref().is_some_and(|edit| edit.weighed)).then_some(WEIGHT_LINE),
@@ -3754,19 +4388,50 @@ impl Footplate {
             lines,
             palette,
             cx,
-        ))
+        )))
+    }
+}
+
+/// `el` as a form: Tab and Shift+Tab go round its own controls while one of
+/// them has the keys, and Return and space are that control's.
+pub(crate) fn form(el: Div) -> Div {
+    el.key_context(FORM_CONTEXT)
+        .on_action(|_: &FocusNext, window, cx| step_form(true, window, cx))
+        .on_action(|_: &FocusPrevious, window, cx| step_form(false, window, cx))
+}
+
+/// The keys go to the next control of the form that stands, or the one
+/// before, round its ends. The window's own order has the controls outside
+/// the form too, which are passed over.
+pub(crate) fn step_form(ahead: bool, window: &mut Window, cx: &mut App) {
+    // No window has as many controls as this: a form without one, or one not
+    // drawn yet, ends the search, and the keys are where they were.
+    let was = window.focused(cx);
+    for _ in 0..500 {
+        match ahead {
+            true => window.focus_next(cx),
+            false => window.focus_prev(cx),
+        }
+        let inside = window.context_stack();
+        if inside.iter().any(|at| at.contains(FORM_CONTEXT)) {
+            return;
+        }
+    }
+    if let Some(was) = was {
+        window.focus(&was, cx);
     }
 }
 
 /// A band's ⋯ control: the kit's small ghost icon Button with the ellipsis
-/// glyph, selected while its menu or its band's panel/popover stands open.
+/// glyph, selected while its menu or its band's panel/popover stands open
+/// under it. A right press on it is not its row's ([`own_press`]).
 pub(crate) fn dots_control(
     selector: String,
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let marker = selector.clone();
-    div()
+    own_press(div())
         .relative()
         .flex_none()
         .child(
@@ -3811,24 +4476,19 @@ pub(crate) struct OpenMenu {
     pub key: String,
     signature: Vec<(String, String, bool, bool, bool)>,
     pub menu: Entity<PopupMenu>,
+    /// What has the keys once it shuts: the window for one that hangs from
+    /// its ⋯, and for one at the pointer what had them at the press.
+    back: FocusHandle,
     focused: bool,
-    _sub: Subscription,
-}
-
-/// The kit `PopupMenu` entity currently built for `Footplate::picture_menu`.
-pub(crate) struct OpenPictureMenu {
-    pub hash: String,
-    pub name: String,
-    pub menu: Entity<PopupMenu>,
-    previous_focus: FocusHandle,
     _sub: Subscription,
 }
 
 /// Builds a kit `PopupMenuItem` from a [`MenuEntry`]. `PopupMenuItem::new`
 /// cannot carry a debug selector, so every item uses `PopupMenuItem::element`
 /// with `.accessibility_label(label)`; `PopupMenuItem::danger()` is a no-op
-/// on `ElementItem`, so destructive items set `cx.theme().danger` on the text
-/// when enabled.
+/// on `ElementItem`, so destructive items set the error red on the text when
+/// enabled, as it reads on the lit row too ([`Palette::on_lit`]), which the
+/// item is not told of.
 fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
     let MenuEntry {
         selector,
@@ -3839,8 +4499,9 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
         ..
     } = entry;
     let shown = label.clone();
-    PopupMenuItem::element(move |_, cx| {
+    PopupMenuItem::element(move |window, cx| {
         let selector = selector.clone();
+        let palette = Palette::now(window, cx);
         div()
             .debug_selector(move || selector.clone())
             .flex_1()
@@ -3848,7 +4509,9 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .when(danger && !disabled, |el| el.text_color(cx.theme().danger))
+            .when(danger && !disabled, |el| {
+                el.text_color(palette.on_lit(palette.warn))
+            })
             .child(shown.clone())
     })
     .accessibility_label(label)
@@ -3858,9 +4521,12 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
     })
 }
 
-/// Wraps a kit `PopupMenu` for [`kit_hang`]: carries the menu's debug selector
-/// (`<selector> list`) and stops left-presses outside it from reaching controls
-/// underneath once the menu's own `on_mouse_down_out` dismisses it.
+/// Wraps a kit `PopupMenu` for [`kit_hang`] and [`kit_hang_at`]: carries the
+/// menu's debug selector (`<selector> list`, or `menu at <key>`), shuts it on
+/// a press outside it and stops that press from reaching the controls
+/// underneath, once the menu's own `on_mouse_down_out` dismisses it. A right
+/// press goes on, so that one on another row opens that row's menu, as a
+/// picture's does.
 pub(crate) fn menu_frame(
     selector: String,
     menu: Entity<PopupMenu>,
@@ -3868,9 +4534,11 @@ pub(crate) fn menu_frame(
 ) -> Div {
     div()
         .debug_selector(move || selector.clone())
-        .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+        .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
             this.providers_menu = None;
-            cx.stop_propagation();
+            if event.button != MouseButton::Right {
+                cx.stop_propagation();
+            }
             cx.notify();
         }))
         .child(menu)
@@ -3936,12 +4604,13 @@ pub(crate) fn switch_control(
     let switch = Switch::new(id)
         .checked(on)
         .small()
-        .tooltip(tip)
         .tab_stop(false)
         .when_some(on_click, |el, click| el.on_click(click));
     div()
+        .id(SharedString::from(format!("{selector} tip")))
         .flex_none()
         .debug_selector(move || selector.clone())
+        .tooltip(tip_words(tip).build())
         .child(div().debug_selector(move || state.clone()).child(switch))
 }
 
@@ -3951,28 +4620,121 @@ pub(crate) fn menu_key(group: &str) -> String {
     format!("group {group}")
 }
 
-/// A band's edge where its last act failed: red at half strength over the
-/// raised ground (look.md's failure at the row).
-pub(crate) fn failed_edge(palette: Palette) -> gpui::Rgba {
-    mix(palette.warn, 0.55, palette.raised)
+/// The point a menu stands at in this frame: `kept`, the one a right press
+/// left, while the menu it was left for is the open one, `open` by its key.
+/// None where no menu is open, and where another took its place since the
+/// last frame, whose menu `built` was: that one hangs from its own ⋯.
+fn point_kept(
+    kept: Option<Point<Pixels>>,
+    open: Option<&str>,
+    built: Option<&str>,
+) -> Option<Point<Pixels>> {
+    let open = open?;
+    kept.filter(|_| built.is_none_or(|built| built == open))
 }
 
 impl Footplate {
-    /// The open kit `PopupMenu` for `key`, if `sync_menus` has built it.
+    /// A right press on the row whose ⋯ menu `key` names, `at` in the
+    /// window: that menu, the same entries, stands at the pointer in place
+    /// of whatever menu stood. The press is spent on it, so that no row
+    /// round this one opens its own and the window does not take the keys.
+    /// Where the row has no menu nothing opens, and the press goes on.
+    pub(crate) fn open_menu_at(
+        &mut self,
+        key: String,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.next_act();
+        self.drop_menu(window, cx);
+        self.menu_select_first = false;
+        self.providers_menu = Some(key.clone());
+        self.menu_point = Some(at);
+        if self.open_menu_spec(&key).is_some() {
+            window.prevent_default();
+            cx.stop_propagation();
+        } else {
+            self.providers_menu = None;
+            self.menu_point = None;
+        }
+        cx.notify();
+    }
+
+    /// Whether the menu `key` names stands open at the pointer: its row
+    /// says so by its edge, since its ⋯ holds no menu then.
+    pub(crate) fn menu_at_pointer(&self, key: &str) -> bool {
+        self.menu_point.is_some() && self.providers_menu.as_deref() == Some(key)
+    }
+
+    /// Whether the menu `key` names stands open under its ⋯, which stands
+    /// pressed for it.
+    pub(crate) fn menu_at_dots(&self, key: &str) -> bool {
+        self.menu_point.is_none() && self.providers_menu.as_deref() == Some(key)
+    }
+
+    /// The menu that stands at the pointer, where one does: the window's
+    /// one layer for it, over whatever shows, so that a row draws none.
+    pub(crate) fn menu_at_layer(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let at = self.menu_point?;
+        let open = self.open_menu.as_ref()?;
+        let menu = menu_frame(format!("menu at {}", open.key), open.menu.clone(), cx);
+        Some(kit_hang_at(at, menu.into_any_element(), window).into_any_element())
+    }
+
+    /// The open kit `PopupMenu` for `key` to hang from its ⋯, if
+    /// `sync_menus` has built it; none while it stands at the pointer, where
+    /// the window's own layer draws it.
     pub(crate) fn open_menu_for(&self, key: &str) -> Option<Entity<PopupMenu>> {
         self.open_menu
             .as_ref()
-            .filter(|open| open.key == key)
+            .filter(|open| open.key == key && self.menu_point.is_none())
             .map(|open| open.menu.clone())
+    }
+
+    /// The kit `PopupMenu` built last goes, and the keys it holds, or gave
+    /// back as it shut, go to what had them before it. Where that is drawn
+    /// no more, a field of a panel the same press shut, the window has them.
+    pub(crate) fn drop_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(old) = self.open_menu.take() else {
+            return;
+        };
+        let held = old.menu.focus_handle(cx).contains_focused(window, cx);
+        if held || old.back.is_focused(window) {
+            let back = match self.focus.contains(&old.back, window) {
+                true => old.back,
+                false => self.focus.clone(),
+            };
+            window.focus(&back, cx);
+        }
     }
 
     /// The entries and `panel_spots` key of the ⋯ menu currently named by
     /// `providers_menu`, if that menu stands on the visible view.
     fn open_menu_spec(&self, key: &str) -> Option<(String, Vec<MenuEntry>)> {
+        // A picture's and a letter's stand at the pointer alone, whatever
+        // view shows them.
+        if let Some(menu) = self.picture_menu.as_ref()
+            && menu.key() == key
+        {
+            return Some((key.to_string(), super::bead::picture_menu_entries(menu)));
+        }
+        if let Some(seq) = key.strip_prefix("letter ") {
+            let entries = self.letter_menu_entries(seq.parse().ok()?)?;
+            return Some((key.to_string(), entries));
+        }
         if self.agents_shown() {
             match self.yard_entry() {
                 YardEntry::Groups => {
                     let name = key.strip_prefix("group ")?;
+                    // A group the yard dropped has no band to have a menu.
+                    if !self.agent_group_names().iter().any(|held| held == name) {
+                        return None;
+                    }
                     let group = name.to_string();
                     // A group that names no prompt has none to edit.
                     let no_prompt = !(self.model.as_ref())
@@ -4058,7 +4820,14 @@ impl Footplate {
                     let entries = provider_menu_entries(&acts, out, &model.step_cards());
                     return Some((format!("providers menu {key}"), entries));
                 }
+                YardEntry::Depots => {
+                    let name = key.strip_prefix("depot ")?;
+                    return Some((format!("depot {name} edit"), self.depot_menu(name)?));
+                }
                 YardEntry::AgentsYou
+                | YardEntry::Teammates
+                | YardEntry::Grants
+                | YardEntry::PairPhone
                 | YardEntry::Connection
                 | YardEntry::Telemetry
                 | YardEntry::StartAtLogin => {}
@@ -4072,34 +4841,40 @@ impl Footplate {
             let listed = self.settings.yard(name)?;
             return Some((
                 format!("yard menu {name}"),
-                super::yards::yard_card_entries(listed),
+                super::yards::yard_card_entries(listed, self.pair_label(listed)),
             ));
         }
         if let Some(card) = self.decide_menu_card() {
-            // Only closed bands draw `band_dots` and host a floating `PopupMenu`;
-            // the open band has no ⋯ button (`.` uses Footplate's own keys).
-            let is_open = self.model.as_ref().is_some_and(|m| {
-                let cards = m.decide_cards();
-                m.open_card(&cards)
-                    .and_then(|at| cards.get(at))
-                    .is_some_and(|open| {
-                        super::decide::card_key(open) == super::decide::card_key(&card)
-                    })
-            });
-            if !is_open {
-                let spot = format!("decide band {} menu", super::decide::card_key(&card));
-                let entries = super::decide::decide_menu_entries(&card);
-                return Some((spot, entries));
-            }
+            // It hangs from the ⋯ on the open card's quiet line, or stands at
+            // the pointer over a row, which has none.
+            return Some((
+                super::asks::CARD_MENU.to_string(),
+                super::decide::decide_menu_entries(&card),
+            ));
         }
         None
     }
 
     /// At the start of each frame: keeps the kit `PopupMenu` entities for
-    /// `providers_menu` and `picture_menu` in sync with footplate's open
+    /// `providers_menu` in sync with footplate's open
     /// state, focusing each when it opens and restoring focus when dropped.
+    /// A ⋯ menu a right press opened stands at its point while it is the
+    /// open one ([`point_kept`]), and else hangs from its ⋯.
     pub(crate) fn sync_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 1. ⋯ menus (`providers_menu`).
+        // A picture's menu always stands where the pointer was, also where
+        // the press moved it from another's; shut, or with another menu in
+        // its place, it is gone.
+        self.menu_point = match self.picture_menu.as_ref() {
+            Some(menu) if self.providers_menu.as_ref() == Some(&menu.key()) => Some(menu.at),
+            _ => {
+                self.picture_menu = None;
+                point_kept(
+                    self.menu_point,
+                    self.providers_menu.as_deref(),
+                    self.open_menu.as_ref().map(|open| open.key.as_str()),
+                )
+            }
+        };
         let spec = self.providers_menu.clone().and_then(|key| {
             self.open_menu_spec(&key)
                 .map(|(spot, entries)| (key, spot, entries))
@@ -4107,11 +4882,12 @@ impl Footplate {
         match spec {
             None => {
                 self.menu_select_first = false;
-                if let Some(old) = self.open_menu.take()
-                    && old.menu.focus_handle(cx).contains_focused(window, cx)
-                {
-                    window.focus(&self.focus, cx);
+                // One at the pointer whose row is gone is shut for good: it
+                // does not come back under the ⋯ of a row that comes back.
+                if self.menu_point.take().is_some() {
+                    self.providers_menu = None;
                 }
+                self.drop_menu(window, cx);
             }
             Some((key, spot, entries)) => {
                 let signature: Vec<_> = entries
@@ -4132,26 +4908,41 @@ impl Footplate {
                     .is_some_and(|open| open.key == key && open.signature == signature);
                 if !same {
                     let view = cx.entity().downgrade();
-                    let menu = build_popup_menu(entries, self.focus.clone(), view, window, cx);
+                    // At the pointer the keys go back to what had them, which
+                    // a menu built again in its place (its entries changed)
+                    // knows from the one before it.
+                    let back = self
+                        .menu_point
+                        .and_then(|_| match self.open_menu.as_ref() {
+                            Some(open) => Some(open.back.clone()),
+                            None => window.focused(cx),
+                        })
+                        .unwrap_or_else(|| self.focus.clone());
+                    let menu = build_popup_menu(entries, back.clone(), view, window, cx);
                     let entity_key = key.clone();
-                    let sub =
-                        cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, _, cx| {
+                    let sub = cx.subscribe_in(
+                        &menu,
+                        window,
+                        move |this, _, _: &DismissEvent, window, cx| {
                             if this.providers_menu.as_deref() == Some(entity_key.as_str()) {
                                 this.providers_menu = None;
-                                this.open_menu = None;
+                                this.menu_point = None;
                                 this.menu_select_first = false;
+                                this.drop_menu(window, cx);
                                 cx.notify();
                             }
-                        });
+                        },
+                    );
                     self.open_menu = Some(OpenMenu {
                         key,
                         signature,
                         menu,
+                        back,
                         focused: false,
                         _sub: sub,
                     });
                 }
-                if self.panel_spots.drawn(&spot)
+                if (self.menu_point.is_some() || self.panel_spots.drawn(&spot))
                     && let Some(open) = self.open_menu.as_mut()
                 {
                     if !open.focused {
@@ -4170,78 +4961,32 @@ impl Footplate {
                 }
             }
         }
-
-        // 2. Picture right-click menu (`picture_menu`).
-        let pic = self
-            .picture_menu
-            .as_ref()
-            .map(|p| (p.hash.clone(), p.name.clone()));
-        match pic {
-            None => {
-                if let Some(old) = self.open_picture_menu.take()
-                    && old.menu.focus_handle(cx).contains_focused(window, cx)
-                {
-                    window.focus(&old.previous_focus, cx);
-                }
-            }
-            Some((pic_hash, pic_name)) => {
-                let same = self
-                    .open_picture_menu
-                    .as_ref()
-                    .is_some_and(|open| open.hash == pic_hash && open.name == pic_name);
-                if !same {
-                    let previous_focus = self
-                        .open_picture_menu
-                        .as_ref()
-                        .map(|old| old.previous_focus.clone())
-                        .or_else(|| window.focused(cx))
-                        .unwrap_or_else(|| self.focus.clone());
-                    let (hash, name) = (pic_hash.clone(), pic_name.clone());
-                    let entries = vec![MenuEntry {
-                        selector: "image menu save".to_string(),
-                        label: "Save image".to_string(),
-                        separated: false,
-                        danger: false,
-                        disabled: false,
-                        act: Box::new(move |this, _, cx| {
-                            this.picture_menu = None;
-                            this.save_picture(&hash, &name, cx);
-                        }),
-                    }];
-                    let view = cx.entity().downgrade();
-                    let menu = build_popup_menu(entries, previous_focus.clone(), view, window, cx);
-                    let entity_hash = pic_hash.clone();
-                    let sub =
-                        cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, _, cx| {
-                            if this
-                                .picture_menu
-                                .as_ref()
-                                .is_some_and(|p| p.hash == entity_hash)
-                            {
-                                this.shut_picture_menu(cx);
-                            }
-                        });
-                    menu.read(cx).focus_handle(cx).focus(window, cx);
-                    self.open_picture_menu = Some(OpenPictureMenu {
-                        hash: pic_hash,
-                        name: pic_name,
-                        menu,
-                        previous_focus,
-                        _sub: sub,
-                    });
-                }
-            }
-        }
     }
 
     /// At the start of each frame: keeps the kit's modal `Dialog` in sync with
     /// footplate's own `about` and `feedback` state.
     pub(crate) fn sync_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A dialog is drawn over the cheatsheet, which none is opened under
+        // (`toggle_keys`): one that comes over it takes its place, and has
+        // the keys.
+        if self.stands(&[
+            Layer::About,
+            Layer::Feedback,
+            Layer::Adding,
+            Layer::DepotForm,
+        ]) {
+            self.show_keys = false;
+        }
         // Bare test windows without the kit's Root have no dialog layer.
         if window.root::<gpui_kit::base::Root>().flatten().is_none() {
+            self.sync_adding(window, cx);
+            self.sync_depot_form(window, cx);
             return;
         }
-        let want = self.about.is_some() || self.feedback.is_some();
+        let want = self.about.is_some()
+            || self.feedback.is_some()
+            || in_dialog(self.adding.as_ref())
+            || self.depots.form.is_some();
         let open = window.has_active_dialog(cx);
         if want && !open {
             let weak = cx.entity().downgrade();
@@ -4260,17 +5005,31 @@ impl Footplate {
                     return dialog;
                 };
                 let palette = Palette::now(window, cx);
+                // A dialog is a sheet: the kit has no slot for its ground,
+                // its edge or its corners.
+                let dialog = dialog
+                    .bg(palette.float)
+                    .border_color(palette.ring)
+                    .rounded(px(RADIUS_FLOAT));
                 let this = view.read(cx);
                 if let Some(about) = this.about.as_ref() {
                     this.about_dialog(dialog, about, weak.clone(), palette, window)
                 } else if let Some(form) = this.feedback.as_ref() {
                     this.feedback_dialog(dialog, form, weak.clone(), palette, window, cx)
+                } else if in_dialog(this.adding.as_ref()) {
+                    this.yard_dialog(dialog, weak.clone(), palette, window)
+                } else if let Some(form) = this.depots.form.as_ref() {
+                    this.depot_dialog(dialog, form, weak.clone(), palette, window)
                 } else {
                     dialog
                 }
             });
-            if let Some(focus) = focus_message {
-                window.focus(&focus, cx);
+            // A yard's fields have the keys back from the dialog, which takes
+            // them as it opens.
+            match focus_message {
+                Some(focus) => window.focus(&focus, cx),
+                None if self.about.is_none() => window.blur(cx),
+                None => {}
             }
         } else if !want && open {
             window.close_dialog(cx);
@@ -4278,6 +5037,9 @@ impl Footplate {
                 window.focus(&self.focus, cx);
             }
         }
+        self.sync_feedback(window, cx);
+        self.sync_adding(window, cx);
+        self.sync_depot_form(window, cx);
     }
 }
 
@@ -4292,15 +5054,12 @@ pub(crate) fn why_panel(
     heading: String,
     words: &str,
     fix: Option<(String, Next, String)>,
+    hang: Hang,
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Div {
     let fix = fix.map(|(kind, next, label)| {
-        let fix_selector = format!("{selector} fix");
-        let button = Button::new(SharedString::from(fix_selector.clone()))
-            .debug_selector(move || fix_selector.clone())
-            .outline()
-            .label(label);
+        let button = ui::button_bezel(format!("{selector} fix"), label);
         match next.card {
             Some((bead, ask)) => button.on_click(cx.listener(move |this, _, _, cx| {
                 this.next_act();
@@ -4317,10 +5076,10 @@ pub(crate) fn why_panel(
     });
     let panel_selector = format!("{selector} why");
     let words_selector = format!("{selector} why words");
-    div()
+    let id = SharedString::from(panel_selector.clone());
+    let el = div()
         .debug_selector(move || panel_selector.clone())
         .occlude()
-        .popover_style(cx)
         .w(px(WHY_WIDE))
         .px_3()
         .py_2p5()
@@ -4331,92 +5090,110 @@ pub(crate) fn why_panel(
         .text_size(rems(TYPE_BODY))
         .child(
             div()
-                .font_weight(FontWeight::MEDIUM)
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_size(rems(TYPE_LABEL))
                 .text_color(palette.warn)
                 .child(heading),
         )
         .child(
             div()
+                .id("words")
                 .debug_selector(move || words_selector.clone())
+                .min_h_0()
+                .max_w_full()
+                .overflow_y_scroll()
                 .text_color(palette.text)
                 .child(words.to_string()),
         )
-        .children(fix.map(|button| div().pt_1().child(button)))
+        .children(fix.map(|button| div().flex_none().pt_1().child(button)));
+    popped(el, id, hang, palette, cx)
 }
 
-/// What a route band's number stands in, and its "Takes" column at the
-/// least and at the most, in pixels (the frame's 26 and 150): the column is
-/// as wide as the stage's longest words need between the two, so that the
-/// links stand in one place in every band of the page.
-const ROUTE_NUM: f32 = 26.;
-const TAKES_LEAST: f32 = 150.;
-const TAKES_MOST: f32 = 260.;
+/// Where a stage's row under "Routing" starts its mark, in pixels inside the
+/// row: its name stands clear of the entry's it is under.
+const STAGE_INDENT: f32 = 24.;
 
-/// The gap between a route's links, either side of the `›` (the frame's
-/// 10), and between a link's lamp and its group (9).
+/// What a route's number stands in, and its "Takes" column at the least and
+/// at the most, in rems: the column is as wide as the stage's longest words
+/// need between the two, so that the links stand in one place in every row of
+/// the page.
+const ROUTE_NUM: f32 = 1.25;
+const TAKES_LEAST: f32 = 9.;
+const TAKES_MOST: f32 = 16.;
+
+/// The gap between two links of a route, either side of the `›`, and between
+/// a link's mark and its group, in pixels.
 const LINKS_GAP: f32 = 10.;
-const LINK_LAMP_GAP: f32 = 9.;
+const LINK_MARK_GAP: f32 = 8.;
 
-/// A route band's right end, in pixels: its ⋯ in the frame's 40.
-const ROUTE_END: f32 = 40.;
-
-/// The advance of one char of the code face at a rem, as a share of it; a
-/// face that cannot say has the common share of a mono face.
-fn mono_share(mono: Option<&SharedString>, cx: &App) -> f32 {
-    let system = cx.text_system();
-    let face = font(mono.cloned().unwrap_or_else(|| ".SystemUIFont".into()));
-    let rem = px(16.);
-    system
-        .em_advance(system.resolve_font(&face), rem)
-        .map_or(0.6, |advance| f32::from(advance) / f32::from(rem))
+/// The "Takes" column of a stage whose longest words are `longest` chars, in
+/// rems, between the least and the most.
+pub(crate) fn takes_column(longest: usize) -> f32 {
+    (longest as f32 * NAME_CHAR * TYPE_LABEL).clamp(TAKES_LEAST, TAKES_MOST)
 }
 
-/// The "Takes" column of a stage whose longest words are `longest` chars,
-/// each `share` of a rem at the code size: its width in pixels, between the
-/// least and the most.
-pub(crate) fn takes_column(longest: usize, share: f32) -> f32 {
-    let char_width = share * TYPE_CODE * 16.;
-    (longest as f32 * char_width + 12.).clamp(TAKES_LEAST, TAKES_MOST)
+/// The head of the Routing page at a stage: `Routing › new`.
+fn stage_crumbs(page: &'static str, stage: &str, palette: Palette) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_size(rems(TYPE_TITLE))
+        .child(
+            div()
+                .debug_selector(|| "agents title".to_string())
+                .flex_none()
+                .text_color(palette.faint)
+                .child(page),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.faint)
+                .child("\u{203a}"),
+        )
+        .child(
+            div()
+                .debug_selector(|| "agents head stage".to_string())
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(stage.to_string()),
+        )
 }
 
-/// One link of a route's band: its lamp, its group in the code face and
-/// the line of what the yard says it would do now under it, in red where
-/// it is held or used up; a link past the last one the yard judges stands
-/// quiet with neither lamp nor line. Under the pointer, its condition and
-/// the yard's why.
-fn route_link(
-    selector: String,
-    rung: &Rung<'_>,
-    mono: Option<&SharedString>,
-    palette: Palette,
-) -> Stateful<Div> {
-    let why_ink = mix(palette.warn, 0.75, palette.text);
+/// One link of a route's row: its mark, its group and the line of what the
+/// yard says it would do now under it; a link past the last one the yard
+/// judges stands quiet with neither. Under the pointer, its condition and the
+/// yard's why.
+fn route_link(selector: String, rung: &Rung<'_>, palette: Palette) -> Stateful<Div> {
     let state_selector = format!("{selector} state");
     let tip = link_tip(rung.when, rung.why);
     div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
-        .flex_none()
+        .min_w_0()
         .flex()
         .items_center()
-        .gap(px(LINK_LAMP_GAP))
+        .gap(px(LINK_MARK_GAP))
         .children(rung.state.lamp().map(|state| lamp(state, palette)))
         .child(
             div()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .child(
                     div()
-                        .whitespace_nowrap()
+                        .truncate()
                         .text_size(rems(TYPE_LABEL))
-                        .line_height(rems(VALUE_LINE))
-                        .font_weight(FontWeight::MEDIUM)
+                        .line_height(rems(1.25))
                         .text_color(match rung.state {
                             LinkState::Quiet => palette.faint,
                             _ => palette.text,
                         })
-                        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
                         .child(rung.group.to_string()),
                 )
                 .children(rung.state.words().map(|words| {
@@ -4424,11 +5201,10 @@ fn route_link(
                     div()
                         .debug_selector(move || state_selector.clone())
                         .child(div().debug_selector(move || says.clone()).child(words))
-                        .whitespace_nowrap()
-                        .text_size(rems(CAPTION))
-                        .line_height(rems(CAPTION_LINE))
+                        .text_size(rems(TYPE_META))
+                        .line_height(rems(1.))
                         .text_color(match rung.state {
-                            LinkState::Held(_) | LinkState::UsedUp(_) => why_ink,
+                            LinkState::UsedUp(_) => palette.warn,
                             _ => palette.faint,
                         })
                 })),
@@ -4463,132 +5239,77 @@ fn route_link(
         })
 }
 
-/// The pill of the Routing page's head (the frame's H4): who takes a plain
-/// task in the stage now, its lamp first, in a small outline `Tag`.
-fn answer_pill(answer: &PlainTask, palette: Palette) -> Div {
-    let tag = Tag::custom(
-        palette.raised.into(),
-        palette.text.into(),
-        palette.strong.into(),
-    )
-    .outline()
-    .rounded_full()
-    .small()
-    .gap_1p5()
-    .whitespace_nowrap()
-    .child(lamp(answer.lamp(), palette))
-    .child(
-        div()
-            .debug_selector({
-                let words = format!("agents plain {}", answer.words());
-                move || words.clone()
-            })
-            .child(answer.words()),
-    );
-    div()
-        .debug_selector(|| "agents plain".to_string())
-        .flex_none()
-        .child(tag)
+/// How the rows of the Routing page stand in a pane.
+#[derive(Clone, Copy)]
+enum RouteLayout {
+    /// One line: what the route takes in this width, in rems, then its links,
+    /// under heads said once.
+    Line(f32),
+    /// Two: what it takes, then its links under it.
+    Two,
 }
 
 impl Footplate {
-    /// A route as its band (the frame's H3): its number in the order the
-    /// yard tries it, "Takes" over what it takes, its links left to right
-    /// with a `›` between, and its ⋯ at the right end with its menu
-    /// floating under it while it stands open. The keys' edge is the
-    /// accent's.
+    /// A route as a row: its number in the order the yard tries it, what it
+    /// takes, its links left to right with a `›` between, and its ⋯. A press
+    /// has the keys act on it and a second at once opens Edit Links…; its
+    /// menu, its panel and its popover float from the ⋯, and nothing of the
+    /// page moves for them.
     fn route_band(
         &self,
-        place: usize,
+        (place, count): (usize, usize),
         route: &Route,
-        takes: f32,
-        mono: Option<&SharedString>,
+        layout: RouteLayout,
         palette: Palette,
         cx: &mut Context<Footplate>,
-    ) -> Div {
+    ) -> AnyElement {
         let id = route.id.clone();
         let selector = format!("agents route {id}");
-        let open = self.providers_menu.as_deref() == Some(route_menu_key(&id).as_str());
-        let focused = self.agents_band.as_deref() == Some(id.as_str());
-        let at = chrono::Local::now();
-        let rungs = ladder(route, &at);
-        let mut links = div()
+        let key = route_menu_key(&id);
+        let rungs = ladder(route, &chrono::Local::now());
+        let links = div()
             .debug_selector({
                 let selector = format!("{selector} links");
                 move || selector.clone()
             })
-            .flex_1()
             .min_w_0()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_y_1();
-        for (at, rung) in rungs.iter().enumerate() {
-            if at > 0 {
-                links = links.child(
-                    div()
-                        .flex_none()
-                        .mx(px(LINKS_GAP))
-                        .text_size(rems(TYPE_LABEL))
-                        .text_color(palette.faint)
-                        .child("\u{203a}"),
-                );
-            }
-            links = links.child(route_link(
-                format!("{selector} link {at}"),
-                rung,
-                mono,
-                palette,
-            ));
-        }
-        let words = takes_words(route);
-        let whole = words.clone();
-        let takes_cell = div()
-            .id(SharedString::from(format!("{selector} takes")))
-            .debug_selector({
-                let selector = format!("{selector} takes");
-                move || selector.clone()
-            })
-            .flex_none()
-            .w(px(takes))
-            .pr_3()
-            .flex()
-            .flex_col()
-            .child(
+            .gap_y_1()
+            .children(rungs.iter().enumerate().map(|(at, rung)| {
+                // The `›` goes with the link it leads to, so that a line
+                // never ends in one.
                 div()
-                    .text_size(rems(CAPTION))
-                    .line_height(rems(CAPTION_LINE))
-                    .text_color(palette.faint)
-                    .child("Takes"),
-            )
-            .child(
-                div()
-                    .debug_selector({
-                        let selector = format!("{selector} takes value");
-                        move || selector.clone()
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .when(at > 0, |el| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .mx(px(LINKS_GAP))
+                                .text_size(rems(TYPE_LABEL))
+                                .text_color(palette.faint)
+                                .child("\u{203a}"),
+                        )
                     })
-                    .min_w_0()
-                    .truncate()
-                    .overflow_hidden()
-                    .text_size(rems(TYPE_CODE))
-                    .line_height(rems(VALUE_LINE))
-                    .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-                    .child(words),
-            )
-            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
-        // The ⋯ stands selected while its menu, its band's panel or its
-        // popover does.
-        let key = route_menu_key(&id);
+                    .child(route_link(format!("{selector} link {at}"), rung, palette))
+            }));
+        // The ⋯ stands selected while its menu, its row's panel or its
+        // popover does under it.
         let panel = self.route_band_panel(&id, palette, cx);
         let float = self.route_band_float(&id, palette, cx);
-        let menu = open
+        let menu = self
+            .menu_at_dots(&key)
             .then(|| self.open_menu_for(&key))
             .flatten()
             .map(|popup| menu_frame(format!("{selector} menu list"), popup, cx));
-        let filled = open || panel.is_some() || float.is_some();
+        let floats = panel.is_some() || float.is_some();
+        let open = self.providers_menu.as_deref() == Some(key.as_str()) || floats;
         let dots = dots_control(
             format!("{selector} menu"),
-            filled,
+            self.menu_at_dots(&key) || floats,
             cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.toggle_route_menu(&id, cx)
@@ -4596,56 +5317,137 @@ impl Footplate {
         );
         let end = div()
             .flex_none()
-            .w(px(ROUTE_END))
-            .flex()
-            .justify_end()
+            // A press on a control is not the row's.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(kit_hang(
                 dots,
                 format!("agents route {id} edit"),
                 &self.panel_spots,
                 panel.or(float).or(menu),
             ));
-        band_shell(selector.clone(), Tone::Plain, palette)
-            .when(open, |el| el.bg(palette.hover).border_color(palette.strong))
-            .when(focused, |el| el.border_color(palette.accent))
-            .child(
+        let number = div()
+            .flex_none()
+            .w(rems(ROUTE_NUM))
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child((place + 1).to_string());
+        let words = takes_words(route);
+        let one = matches!(layout, RouteLayout::Line(_));
+        let value = div()
+            .debug_selector({
+                let selector = format!("{selector} takes value");
+                move || selector.clone()
+            })
+            .min_w_0()
+            .truncate()
+            .text_size(rems(TYPE_LABEL))
+            .line_height(rems(1.25))
+            .child(match one {
+                true => capital(&words),
+                false => words.clone(),
+            });
+        // The last act on it that did not go, which the popover at its ⋯
+        // says whole.
+        let failed = self.route_fault(&id).map(|words| {
+            let selector = format!("{selector} under");
+            div()
+                .debug_selector(move || selector)
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(LINK_MARK_GAP))
+                .text_size(rems(TYPE_META))
+                .line_height(rems(1.))
+                .text_color(palette.warn)
+                .child(lamp(Lamp::Failed, palette))
+                .child(words)
+        });
+        let takes = div()
+            .id(SharedString::from(format!("{selector} takes")))
+            .debug_selector({
+                let selector = format!("{selector} takes");
+                move || selector.clone()
+            })
+            .min_w_0()
+            .flex()
+            .map(|el| match layout {
+                RouteLayout::Line(width) => el.flex_none().w(rems(width)).flex_col(),
+                // The column has no head to say it, so the row does.
+                RouteLayout::Two => el.flex_1().items_center().gap_1().child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(TYPE_LABEL))
+                        .line_height(rems(1.25))
+                        .text_color(palette.faint)
+                        .child("Takes"),
+                ),
+            })
+            .child(value)
+            .children(failed)
+            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx));
+        let walked = self.agents_band.as_deref() == Some(id.as_str());
+        let row = page_row(
+            selector,
+            (place == 0 && !one, place + 1 == count),
+            RowState::of(walked, open),
+            true,
+            palette,
+        );
+        let row = match one {
+            true => row
+                .child(number)
+                .child(takes)
+                .child(links.flex_1())
+                .child(end),
+            false => row.items_start().child(number.pt(px(5.))).child(
                 div()
-                    .w_full()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .min_h(px(GROUP_FACE))
-                    .py_1()
-                    .px_3()
+                    .flex_col()
+                    .gap_0p5()
                     .child(
                         div()
-                            .flex_none()
-                            .w(px(ROUTE_NUM))
-                            .text_size(rems(CAPTION))
-                            .text_color(palette.faint)
-                            .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-                            .child((place + 1).to_string()),
+                            .flex()
+                            .items_center()
+                            .gap(rems(CELL_GAP))
+                            .child(takes)
+                            .child(end),
                     )
-                    .child(takes_cell)
-                    .child(links)
-                    .child(end),
+                    .child(links),
+            ),
+        };
+        let row = row
+            .when(
+                self.agents_group_scroll_to.as_deref() == Some(id.as_str()),
+                |row| row.child(self.brought_in_view(&self.agents_routes_scroll, place == 0, cx)),
             )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                match event.click_count() {
+                    1 => this.press_row(&id, cx),
+                    2 => this.edit_route(&id, window, cx),
+                    // The rest of a quick run is not a press of its own.
+                    _ => {}
+                }
+            }));
+        menu_on_right_press(row, key, cx).into_any_element()
     }
 
     /// The "Routing" entry: one stage's routes, the stage picked under the
-    /// entry in the list column (`picked`, else the first), each a band, in
-    /// the order the yard tries them. The routes are the yard's own that
-    /// name an agent group, by stage in the order the flows serve their
-    /// stages. Where the yard has none, a line says so, and where its lines
-    /// have their own, how many and that they are under Lines. The stage and
-    /// who takes a plain task in it stand in the pane's head.
+    /// entry in the list column (`picked`, else the first), each a row of one
+    /// table, in the order the yard tries them, on one `line` where the pane
+    /// has the room. The routes are the yard's own that name an agent group,
+    /// by stage in the order the flows serve their stages. Where the yard has
+    /// none, the page says so. The stage and who takes a plain task in it
+    /// stand in the pane's head.
     fn routing_page(
         &self,
         body: Stateful<Div>,
         model: &Model,
+        line: bool,
         palette: Palette,
         cx: &mut Context<Footplate>,
     ) -> Stateful<Div> {
-        let mono = select::mono(cx);
         let mut body = read_lines(
             body,
             "agents asking",
@@ -4657,33 +5459,57 @@ impl Footplate {
                 unserved: model.routes_unserved(),
             },
             palette,
-            0.,
+            10.,
         );
         let stages = routed(model);
-        if let Some(routes) = model.routes().filter(|_| stages.is_empty()) {
-            body = body.child(match line_routes(routes) {
-                Some(own) => in_lines(own, palette, cx),
-                None => quiet("agents routes none", NO_ROUTES.to_string(), palette),
-            });
-        }
         let shown = shown_stage(&stages, self.agents_stage.as_deref());
-        let Some((_, rows)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) else {
-            return body;
-        };
-        let longest = rows
-            .iter()
+        let rows = (stages.iter())
+            .find(|(stage, _)| Some(*stage) == shown)
+            .map(|(_, rows)| rows.as_slice())
+            .unwrap_or_default();
+        let ids: Vec<String> = rows.iter().map(|route| route.id.clone()).collect();
+        body = body.children(self.route_failed_line(&ids, palette));
+        if rows.is_empty() {
+            return match model.routes().is_some() {
+                true => body.child(ui::empty_state(
+                    "agents routes none",
+                    ui::track_glyph_at(32., palette.faint).into_any_element(),
+                    "No Routes",
+                    NO_ROUTES,
+                    None,
+                    palette,
+                )),
+                false => body,
+            };
+        }
+        let longest = (rows.iter())
             .map(|route| takes_words(route).chars().count())
             .max()
             .unwrap_or(0);
-        let takes = takes_column(longest, mono_share(mono.as_ref(), cx));
-        let ids: Vec<String> = rows.iter().map(|route| route.id.clone()).collect();
-        body = body.children(self.route_failed_line(&ids, palette));
-        let bands: Vec<Div> = rows
-            .iter()
-            .enumerate()
-            .map(|(place, route)| self.route_band(place, route, takes, mono.as_ref(), palette, cx))
+        let layout = match line {
+            true => RouteLayout::Line(takes_column(longest)),
+            false => RouteLayout::Two,
+        };
+        let heads = match layout {
+            RouteLayout::Line(takes) => Some(ui::group_heads(
+                vec![
+                    (SharedString::default(), rems(ROUTE_NUM).into()),
+                    ("Takes".into(), rems(takes).into()),
+                    ("Goes To".into(), rems(TAKES_LEAST).into()),
+                ],
+                palette,
+            )),
+            RouteLayout::Two => None,
+        };
+        let count = rows.len();
+        let bands: Vec<AnyElement> = (rows.iter().enumerate())
+            .map(|(place, route)| self.route_band((place, count), route, layout, palette, cx))
             .collect();
-        body.children(bands)
+        body.child(
+            page_group("agents routes", palette)
+                .children(heads)
+                .children(bands),
+        )
     }
 }
 
@@ -4768,23 +5594,74 @@ mod tests {
         }
     }
 
+    /// A popover hangs under its control where the window has the room, over
+    /// it where only that has, and where neither has on the side with more;
+    /// it is at most the window less 16 on each side.
+    #[test]
+    fn a_popover_hangs_where_the_window_has_room_for_it() {
+        let room = gpui::size(px(1000.), px(600.));
+        let hang = |top: f32, tall: f32| {
+            let at = Bounds::new(gpui::point(px(900.), px(top)), gpui::size(px(24.), px(24.)));
+            hang_in(at, room, tall)
+        };
+        assert_eq!(hang(40., 330.).side, motion::Side::Below);
+        assert_eq!(hang(450., 120.).side, motion::Side::Above);
+        assert_eq!(hang(440., 120.).side, motion::Side::Below);
+        assert_eq!(hang(200., 580.).side, motion::Side::Below);
+        assert_eq!(hang(400., 580.).side, motion::Side::Above);
+        assert_eq!(hang(40., 330.).most, gpui::size(px(968.), px(568.)));
+        // No window is so small that a float has less than nothing.
+        let none = hang_in(Bounds::default(), gpui::size(px(10.), px(10.)), 120.);
+        assert_eq!(none.most, gpui::size(px(0.), px(0.)));
+    }
+
+    /// Under a Mac's traffic lights the room over a control ends at them, for
+    /// the side a popover stands on and for its height alike. One beside its
+    /// control has the window's whole height.
+    #[test]
+    fn a_popover_has_no_room_over_the_lights() {
+        let spots = PanelSpots::default();
+        spots.stand_in(gpui::size(px(624.), px(418.)));
+        let at = Bounds::new(
+            gpui::point(px(600.), px(250.)),
+            gpui::size(px(24.), px(24.)),
+        );
+        spots.at.borrow_mut().insert("dots".into(), at);
+        assert_eq!(spots.hang("dots", 230.).side, motion::Side::Above);
+        assert_eq!(spots.hang("dots", 230.).most.height, px(386.));
+        spots.under_lights(true);
+        // Of 213 over it and 136 under it the kit takes the more.
+        assert_eq!(spots.hang("dots", 230.).side, motion::Side::Above);
+        assert_eq!(spots.hang("dots", 230.).most.height, px(373.));
+        assert_eq!(spots.hang_beside("dots", 230.).most.height, px(386.));
+        // 163 over it and 186 under it: over it but for the lights.
+        let at = at - gpui::point(px(0.), px(50.));
+        spots.at.borrow_mut().insert("dots".into(), at);
+        assert_eq!(spots.hang("dots", 190.).side, motion::Side::Below);
+        spots.under_lights(false);
+        assert_eq!(spots.hang("dots", 190.).side, motion::Side::Above);
+    }
+
     #[test]
     fn the_item_says_how_many_kinds_need_the_person_and_marks_it_for_a_live_yard_only() {
         // Its name, and the key that opens it.
-        assert_eq!(tip(true, 0), format!("Yard ({SECONDARY}+shift+y)"));
-        assert_eq!(
-            tip(true, 1),
-            format!("Yard ({SECONDARY}+shift+y): 1 needs you")
-        );
-        assert_eq!(
-            tip(true, 3),
-            format!("Yard ({SECONDARY}+shift+y): 3 need you")
-        );
+        let key = match MAC {
+            true => "⇧⌘Y",
+            false => "Ctrl+Shift+Y",
+        };
+        let said = |live, needing| crate::window::ui::tip_text(&tip(live, needing, false));
+        let named = |help: Option<&str>| {
+            (
+                "Yard".to_string(),
+                Some(key.to_string()),
+                help.map(str::to_string),
+            )
+        };
+        assert_eq!(said(true, 0), named(None));
+        assert_eq!(said(true, 1), named(Some("1 needs you")));
+        assert_eq!(said(true, 3), named(Some("3 need you")));
         // A yard that is away says so, whatever it last read.
-        assert_eq!(
-            tip(false, 3),
-            format!("Yard ({SECONDARY}+shift+y): the yard is away")
-        );
+        assert_eq!(said(false, 3), named(Some("The yard is away")));
         assert!(marked(true, 1) && !marked(true, 0) && !marked(false, 2));
     }
 
@@ -4803,38 +5680,19 @@ mod tests {
 
     #[test]
     fn the_list_counts_what_each_entry_holds_in_quiet_words() {
-        assert_eq!(providers_count(0, 0), "none in use");
-        assert_eq!(providers_count(5, 0), "5 in use");
-        assert_eq!(providers_count(5, 1), "5 in use \u{b7} 1 needs you");
-        assert_eq!(providers_count(2, 3), "2 in use \u{b7} 3 need you");
-        assert_eq!(groups_count(0, 0), "none");
-        assert_eq!(groups_count(1, 0), "1 group");
-        assert_eq!(groups_count(12, 2), "12 groups \u{b7} 2 paused");
-        // The yard's routes: none at all, the lines' own alone, yard-wide.
-        assert_eq!(routes_count(0, None), "the yard default \u{b7} none");
-        let own = |id: &str, depot: &str| Route {
-            depot: Some(depot.into()),
-            ..route(id, "new", "builders")
-        };
-        let mut routes = vec![own("r-1", "web"), own("r-2", "web"), own("r-3", "api")];
-        assert_eq!(line_routes(&[]), None);
-        let lines = line_routes(&routes).unwrap();
-        assert_eq!(
-            routes_count(0, Some(lines)),
-            "none yard-wide \u{b7} 3 in lines"
-        );
-        assert_eq!(
-            in_lines_words(lines),
-            "No yard-wide routes. Each line has its own: 3 routes in 2 lines. Open a line under"
-        );
-        assert_eq!(
-            in_lines_words(line_routes(&routes[..1]).unwrap()),
-            "No yard-wide routes. Each line has its own: 1 route in 1 line. Open a line under"
-        );
-        routes.push(route("r-4", "new", "builders"));
-        assert_eq!(line_routes(&routes), None);
-        assert_eq!(routes_count(1, None), "the yard default \u{b7} 1 route");
-        assert_eq!(routes_count(13, None), "the yard default \u{b7} 13 routes");
+        let words = |said: Option<String>| said.unwrap_or_default();
+        assert_eq!(words(providers_count(5, 0)), "5 in use");
+        assert_eq!(words(providers_count(5, 1)), "5 in use, 1 needs you");
+        assert_eq!(words(providers_count(2, 3)), "2 in use, 3 need you");
+        assert_eq!(words(providers_count(0, 1)), "1 needs you");
+        assert_eq!(words(groups_count(1, 0)), "1 group");
+        assert_eq!(words(groups_count(12, 2)), "12 groups, 2 paused");
+        assert_eq!(words(routes_count(1)), "1 default route");
+        assert_eq!(words(routes_count(13)), "13 default routes");
+        // Nothing to count is not said: the entry's page says it.
+        assert_eq!(providers_count(0, 0), None);
+        assert_eq!(groups_count(0, 0), None);
+        assert_eq!(routes_count(0), None);
     }
 
     /// An agent group is paused by its limit of 0 alone, remembered or not
@@ -4919,7 +5777,7 @@ mod tests {
             "the kind the yard lists it under"
         );
         assert_eq!(fields[1].value, DEFAULT_MODEL);
-        assert_eq!(fields[2].value, "none");
+        assert_eq!(fields[2].value, "No prompt");
         assert_eq!(fields[2].tooltip, None);
         // A herdr group the yard lists under no kind has its runner.
         assert_eq!(group_fields(&bare, None)[0].value, "herdr");
@@ -5009,7 +5867,7 @@ mod tests {
             (
                 "codex",
                 crate::model::ProviderStep::SignIn,
-                "Sign in to Codex\u{2026}"
+                "Sign In to Codex\u{2026}"
             )
         );
         // Not installed, with a file to fetch: Install.
@@ -5022,7 +5880,7 @@ mod tests {
         providers.kinds[0].ways = vec!["Claude subscription".into()];
         let defaults = herdr("defaults", "", "", "", 1);
         let fix = group_fix(&defaults, Some(&providers), &[], None, &[]).unwrap();
-        assert_eq!(fix.2, "Sign in to Claude Code\u{2026}");
+        assert_eq!(fix.2, "Sign In to Claude Code\u{2026}");
         // Signed in: nothing to offer.
         providers.kinds[0].signed_in = "Claude subscription".into();
         assert_eq!(group_fix(&defaults, Some(&providers), &[], None, &[]), None);
@@ -5054,7 +5912,7 @@ mod tests {
         );
         assert_eq!(prompt_words("C:\\yardr\\roles\\jo.md"), "jo.md");
         assert_eq!(prompt_words("builder.md"), "builder.md");
-        assert_eq!(prompt_words(""), "none");
+        assert_eq!(prompt_words(""), "No prompt");
         // The crew members, the kinds in the yard's order.
         let providers = providers();
         let listed = crew(&providers);
@@ -5170,9 +6028,9 @@ mod tests {
                 .map(|rung| rung.state.words())
                 .collect::<Vec<_>>(),
             [
-                Some("paused".to_string()),
-                Some("held \u{b7} Weekly over pace".to_string()),
-                Some("paused".to_string()),
+                Some("Paused".to_string()),
+                Some("Held \u{b7} Weekly over pace".to_string()),
+                Some("Paused".to_string()),
             ]
         );
         assert_eq!(drawn[1].why, weekly);
@@ -5199,7 +6057,7 @@ mod tests {
                 ("opus-builders", "5h<90", LinkState::Quiet),
             ]
         );
-        assert_eq!(drawn[0].2.words().as_deref(), Some("not known now"));
+        assert_eq!(drawn[0].2.words().as_deref(), Some("Not known now"));
         assert_eq!(drawn[0].2.lamp(), Some(Lamp::Off));
         assert_eq!((drawn[1].2.words(), drawn[1].2.lamp()), (None, None));
         assert_eq!(ladder(&waits, &at)[0].why, unknown);
@@ -5303,28 +6161,73 @@ mod tests {
         );
     }
 
-    /// A page's names stand whole in a column as wide as the longest needs,
-    /// where the band leaves it the room; past that the column is the room
-    /// (and no less than `NAME_LEAST`), so that no band wraps its fields under
-    /// its name.
+    /// The groups' cells stand in one place down the page: on one line where
+    /// the pane has the room, on two where it has not, and wrapped where the
+    /// second has no room for three columns either, at every text size.
     #[test]
-    fn the_name_column_holds_the_longest_name_where_the_band_has_the_room() {
-        // A mono face's char is 0.6 of a rem: 13 chars at the name size.
-        let short = fit_names(13, 0.6, 20.);
-        assert!((short.width - (17. / 16. + 0.25 + 13. * 0.6 * TYPE_LABEL)).abs() < 1e-4);
-        // A long name in a narrow room: the room.
-        let long = fit_names(34, 0.6, 10.);
-        assert_eq!(long.width, 10.);
-        // No room at all: the least column.
-        assert_eq!(fit_names(34, 0.6, 2.).width, NAME_LEAST);
-        // The room of a band in the pane a 1200 window leaves beside the
-        // view's 220 list: enough for the 34-character name in the shot.
-        let room = name_room((1200. - 64. - 220.) / 16.);
-        assert!(room * 16. > 290. && room * 16. < 310., "{}", room * 16.);
-        assert!(fit_names(34, 0.62, room).width <= room);
-        // A pane twice as wide holds the longest name whole.
-        let wide = name_room(1900. / 16.);
-        assert!(fit_names(34, 0.6, wide).width < wide);
+    fn the_cells_of_a_group_s_row_have_the_same_columns_down_the_page() {
+        let at = |pane: f32, rem: f32| group_layout(pane, rem, ledger_fits(pane, rem), 0);
+        let filled = |widths: &[f32], pane: f32, rem: f32, chrome: f32| {
+            let inside = (pane - 48.) / rem - 34. / rem - chrome;
+            assert!((widths.iter().sum::<f32>() - inside).abs() < 1e-3);
+        };
+        // The pane of the window as it opens, at the usual size.
+        let GroupLayout::Line(widths) = at(996., 16.) else {
+            panic!("{:?}", at(996., 16.));
+        };
+        filled(&widths, 996., 16., BAND_END + 4. * CELL_GAP);
+        assert!(
+            widths
+                .iter()
+                .zip(COLUMNS)
+                .all(|(width, (_, least, _))| *width >= least)
+        );
+        // A longer file name than any of the yard's own stands whole.
+        assert!(widths[3] * 16. > 18. * 0.6 * TYPE_CODE * 16.);
+        // The window at 960, and as it opens with the text at 20.
+        for (pane, rem) in [(676., 16.), (996., 20.)] {
+            let GroupLayout::Two(widths) = at(pane, rem) else {
+                panic!("{:?}", at(pane, rem));
+            };
+            filled(&widths, pane, rem, MARK_ROOM + 2. * CELL_GAP);
+        }
+        assert_eq!(at(340., 16.), GroupLayout::Three);
+        // A long name takes what the row has over, and never what another
+        // column needs.
+        let GroupLayout::Line(long) = group_layout(996., 16., true, 60) else {
+            panic!("no line");
+        };
+        filled(&long, 996., 16., BAND_END + 4. * CELL_GAP);
+        assert!(long[0] > widths[0]);
+        assert!(
+            long.iter()
+                .zip(COLUMNS)
+                .all(|(width, (_, least, _))| *width >= least - 1e-3)
+        );
+        // Past the widest a table is, a wider pane changes nothing.
+        assert_eq!(at(1200., 16.), at(2400., 16.));
+    }
+
+    /// A row that is walked to comes in view by the least the page can
+    /// scroll, and one that is in view leaves the page where it is.
+    #[test]
+    fn a_row_is_brought_in_view_by_as_little_as_does() {
+        let room = (100., 500.);
+        assert_eq!(into_view((120., 168.), room), 0.);
+        assert_eq!(into_view((452., 500.), room), 0.);
+        assert_eq!(into_view((480., 528.), room), -28.);
+        assert_eq!(into_view((60., 108.), room), 40.);
+        // A row higher than the room stands at its top.
+        assert_eq!(into_view((120., 620.), room), -20.);
+    }
+
+    /// Where the keys act stands over what is open.
+    #[test]
+    fn a_row_the_keys_act_on_says_so_first() {
+        assert_eq!(RowState::of(false, false), RowState::Rest);
+        assert_eq!(RowState::of(false, true), RowState::Chosen);
+        assert_eq!(RowState::of(true, false), RowState::Walked);
+        assert_eq!(RowState::of(true, true), RowState::Walked);
     }
 
     /// The Routing entry lists a route where a link of it names an agent
@@ -5355,8 +6258,8 @@ mod tests {
     }
 
     /// Each state the yard says reads in the drawing's words with its lamp:
-    /// green where it takes, red where it is held or used up (with the
-    /// reset in local time), hollow where it is paused or not known; a state
+    /// a dot where it takes, a fault's where it is used up (with the reset in
+    /// local time), a ring where it is held, paused or not known; a state
     /// this window does not know reads as not known.
     #[test]
     fn a_link_says_what_the_yard_says_it_would_do_now_with_its_lamp() {
@@ -5376,7 +6279,7 @@ mod tests {
         let takes = state("takes", "", "");
         assert_eq!(
             (takes.words().as_deref(), takes.lamp()),
-            (Some("takes now"), Some(Lamp::Ok))
+            (Some("Takes now"), Some(Lamp::Ok))
         );
         let held = state(
             "held",
@@ -5385,13 +6288,13 @@ mod tests {
         );
         assert_eq!(
             (held.words().as_deref(), held.lamp()),
-            (Some("held \u{b7} Weekly over pace"), Some(Lamp::Failed))
+            (Some("Held \u{b7} Weekly over pace"), Some(Lamp::Next))
         );
-        assert_eq!(state("held", "", "").words().as_deref(), Some("held"));
+        assert_eq!(state("held", "", "").words().as_deref(), Some("Held"));
         let paused = state("paused", "", "");
         assert_eq!(
             (paused.words().as_deref(), paused.lamp()),
-            (Some("paused"), Some(Lamp::Paused))
+            (Some("Paused"), Some(Lamp::Paused))
         );
         let until = when(&resets, &at);
         assert!(!until.is_empty());
@@ -5399,13 +6302,13 @@ mod tests {
         assert_eq!(used, LinkState::UsedUp(until.clone()));
         assert_eq!(
             (used.words(), used.lamp()),
-            (Some(format!("used up until {until}")), Some(Lamp::Failed))
+            (Some(format!("Used up until {until}")), Some(Lamp::Failed))
         );
-        assert_eq!(state("used_up", "", "").words().as_deref(), Some("used up"));
+        assert_eq!(state("used_up", "", "").words().as_deref(), Some("Used up"));
         let unknown = state("unknown", "the limits of builders were not known", "");
         assert_eq!(
             (unknown.words().as_deref(), unknown.lamp()),
-            (Some("not known now"), Some(Lamp::Off))
+            (Some("Not known now"), Some(Lamp::Off))
         );
         assert_eq!(state("rerouted", "", ""), LinkState::Unknown);
     }
@@ -5509,15 +6412,15 @@ mod tests {
             now(WAIT, "waits", ""),
         ]);
         assert_eq!(plain_task(&[&urgent, &waits]), Some(PlainTask::Waits));
-        assert_eq!(PlainTask::Waits.words(), "a plain task: waits");
-        assert_eq!(PlainTask::Waits.lamp(), Lamp::Failed);
+        assert_eq!(PlainTask::Waits.words(), "a plain task waits");
+        assert_eq!(PlainTask::Waits.lamp(), Lamp::Next);
         // A chain that runs out with none taking waits too.
         let ran_out = plain(vec![held.clone(), now("muse-builders", "paused", "")]);
         assert_eq!(plain_task(&[&ran_out]), Some(PlainTask::Waits));
         let takes = plain(vec![now("builders", "takes", "")]);
         let answer = plain_task(&[&urgent, &takes]).unwrap();
         assert_eq!(answer, PlainTask::Takes("builders".into()));
-        assert_eq!(answer.words(), "a plain task: \u{2192} builders");
+        assert_eq!(answer.words(), "a plain task goes to builders");
         assert_eq!(answer.lamp(), Lamp::Ok);
         let unknown = plain(vec![now(
             "builders",
@@ -5527,7 +6430,7 @@ mod tests {
         let answer = plain_task(&[&unknown]).unwrap();
         assert_eq!(
             (answer.words().as_str(), answer.lamp()),
-            ("a plain task: not known", Lamp::Off)
+            ("who takes a plain task is not known", Lamp::Off)
         );
         // The first plain route is the one the yard picks.
         assert_eq!(
@@ -5537,12 +6440,40 @@ mod tests {
         let answer = plain_task(&[&urgent]).unwrap();
         assert_eq!(
             (answer.words().as_str(), answer.lamp()),
-            ("a plain task: no route", Lamp::Off)
+            ("no route takes a plain task", Lamp::Off)
         );
         // A yard from before `now`: no answer at all.
         let old = route("r-old", "new", "builders");
         assert_eq!(plain_task(&[&old]), None);
         assert_eq!(plain_task(&[]), None);
+    }
+
+    /// A menu at the pointer keeps its point while it is the one open, and
+    /// no other menu takes it over.
+    #[test]
+    fn a_menu_s_point_is_kept_for_the_menu_it_was_left_for_alone() {
+        let at = gpui::point(px(320.), px(240.5));
+        // The right press's own menu, in the frame that builds it and in
+        // those that follow.
+        assert_eq!(point_kept(Some(at), Some("group builders"), None), Some(at));
+        assert_eq!(
+            point_kept(Some(at), Some("group builders"), Some("group builders")),
+            Some(at)
+        );
+        // Another menu took its place, from its own dots: it hangs there.
+        assert_eq!(
+            point_kept(Some(at), Some("group reviewers"), Some("group builders")),
+            None
+        );
+        // None is open: whatever shut it, the point goes with it.
+        assert_eq!(point_kept(Some(at), None, Some("group builders")), None);
+        assert_eq!(point_kept(Some(at), None, None), None);
+        // No right press left one.
+        assert_eq!(point_kept(None, Some("group builders"), None), None);
+        assert_eq!(
+            point_kept(None, Some("group builders"), Some("group builders")),
+            None
+        );
     }
 
     /// A route's menu opens Agent groups at the first of its groups that
@@ -5565,20 +6496,38 @@ mod tests {
         assert_eq!(
             route_menu_items().map(|(word, label, _, separated)| (word, label, separated)),
             [
-                ("group", "Show its group", false),
-                ("copy", "Copy command", false),
-                ("edit", "Edit links\u{2026}", false),
-                ("delete", "Delete route\u{2026}", true)
+                ("group", "Show Group", false),
+                ("copy", "Copy Command", false),
+                ("edit", "Edit Links\u{2026}", false),
+                ("delete", "Delete Route\u{2026}", true)
             ]
         );
         assert_eq!(route_menu_items()[0].2, "G");
-        // The Takes column holds the frame's 150 at the least, the stage's
-        // longest words where they need more, and no more than its most.
-        let width = takes_column(10, 0.6);
+        // The Takes column holds the stage's longest words where they need
+        // more than its least, and no more than its most.
+        let width = takes_column(10);
         assert_eq!(width, TAKES_LEAST);
-        let width = takes_column(30, 0.6);
+        let width = takes_column(30);
         assert!(width > TAKES_LEAST && width < TAKES_MOST, "{width}");
-        assert_eq!(takes_column(80, 0.6), TAKES_MOST);
+        assert_eq!(takes_column(80), TAKES_MOST);
+    }
+
+    /// With no key hint bar the foot still says that a group's last save
+    /// can be taken back: the group it changed, as the bar named it, and
+    /// the key after the words, on a Mac and elsewhere.
+    #[test]
+    fn the_foot_says_which_group_s_save_can_be_taken_back_and_by_which_key() {
+        assert_eq!(
+            group_undo_line("builders", "\u{2318}Z"),
+            "The change to builders can be taken back with \u{2318}Z"
+        );
+        assert_eq!(
+            group_undo_line("gpt-reviewers", "Ctrl+Z"),
+            "The change to gpt-reviewers can be taken back with Ctrl+Z"
+        );
+        for (mac, key) in [(true, "\u{2318}Z"), (false, "Ctrl+Z")] {
+            assert!(group_undo_line("builders", &spell(UNDO_KEY, mac)).ends_with(key));
+        }
     }
 
     /// A save sends the changed settings alone, each held to the value read

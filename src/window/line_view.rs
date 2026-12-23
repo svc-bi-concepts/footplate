@@ -1,20 +1,25 @@
 //! Installed presentations share the Lines selection and the native bead drawer.
-use super::metrics::DRAWER_WIDTH;
+use super::keys::{MAC, row, spell};
+use super::metrics::{DRAWER_WIDTH, RADIUS_CONTROL};
 use super::{
     Footplate,
     agents::key_bar_fitted,
-    ask::section_head,
+    arrivals::depots_head,
     renderer::{Painted, Request, Screen, Snapshot, Worker},
+    ui::{
+        MarkShape, button_bezel, button_symbol, in_row, pane_head, status_mark, tip_of, tip_words,
+        tipped,
+    },
 };
 use crate::api::{Flow, FlowDepot};
 use crate::model::{FlowView, Mode, Model, Selected};
 use crate::plugins::{self, Plugin};
-use crate::theme::{Palette, TYPE_META, TYPE_TITLE};
+use crate::select;
+use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 use gpui::{
-    Context, Div, FontWeight, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div,
-    prelude::*, px, rems,
+    Context, Div, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div, prelude::*, px, rems,
 };
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::{assets::IconName, component::Disableable};
 use serde_json::json;
 use std::{
     sync::Arc,
@@ -64,16 +69,7 @@ pub(super) fn actions(root: Div, cx: &mut Context<Footplate>) -> Div {
         .on_action(cx.listener(|this, _: &PanRight, _, cx| this.panel.pan(64., 0., cx)))
         .on_action(cx.listener(|this, _: &PanUp, _, cx| this.panel.pan(0., -64., cx)))
         .on_action(cx.listener(|this, _: &PanDown, _, cx| this.panel.pan(0., 64., cx)))
-        .on_action(cx.listener(|this, _: &FitLine, _, cx| {
-            let p = &mut this.panel;
-            if p.failure.is_some() {
-                p.reset();
-            } else {
-                p.camera = FIT;
-                p.send();
-            }
-            cx.notify();
-        }))
+        .on_action(cx.listener(|this, _: &FitLine, _, cx| this.fit_line(cx)))
         .on_action(cx.listener(|this, _: &OpenWagon, window, cx| {
             if this.panel.can_open()
                 && let Some(frame) = &this.panel.painted
@@ -220,7 +216,7 @@ impl Panel {
             self.waiting = worker.jobs.force_send(job).is_ok();
         }
     }
-    fn zoom(&mut self, at: [f32; 2], dy: f32, cx: &mut Context<Footplate>) {
+    pub(super) fn zoom(&mut self, at: [f32; 2], dy: f32, cx: &mut Context<Footplate>) {
         let next = zoomed(self.camera, at, dy);
         if self.camera != next && self.requested.is_some() {
             self.camera = next;
@@ -436,6 +432,7 @@ impl Footplate {
         });
         self.panel.reset();
         self.panel.plugin = Some(plugin);
+        self.row_to.set(true);
         cx.notify();
     }
 
@@ -447,17 +444,19 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut list = self.list_body().child(section_head(
-            "Depots",
-            model.depots().len().to_string(),
-            palette,
-        ));
+        let mut list = self.list_body().child(depots_head(palette));
         for depot in model.depots() {
             list = list
                 .child(self.depot_tree_row(model, depot, palette, cx))
                 .children(self.open_depot_flows(model, depot, palette, cx));
         }
-        self.column(list, palette, top, window, cx)
+        self.column(
+            super::ui::scrolls(list, &self.rows),
+            palette,
+            top,
+            window,
+            cx,
+        )
     }
 
     pub(super) fn step_panel(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -584,6 +583,18 @@ impl Footplate {
         });
         panel.send();
     }
+    /// Fits the line in the pane, or draws a view that failed again: `0`,
+    /// and "Try Again" under a failed view's reason.
+    pub(super) fn fit_line(&mut self, cx: &mut Context<Self>) {
+        let p = &mut self.panel;
+        if p.failure.is_some() {
+            p.reset();
+        } else {
+            p.camera = FIT;
+            p.send();
+        }
+        cx.notify();
+    }
     fn step_wagon(&mut self, next: bool, cx: &mut Context<Self>) {
         let Some(p) = &self.panel.painted else {
             return;
@@ -605,7 +616,7 @@ impl Footplate {
         let panel = &self.panel;
         let selected = selection(model);
         let title = match selected {
-            Some((d, Some(f))) => format!("{}  /  {}", d.name, Self::flow_label(d, f)),
+            Some((d, Some(f))) => format!("{} › {}", d.name, Self::flow_label(d, f)),
             Some((d, None)) => d.name.clone(),
             None => panel.plugin.as_ref().unwrap().label.clone(),
         };
@@ -613,59 +624,71 @@ impl Footplate {
         let count = frame.map_or(0, |p| {
             p.wagons.len() + p.overflow.iter().map(|(n, _)| n).sum::<usize>()
         });
-        let mut keys = vec![("tab", "switch")];
+        let mut keys = vec![row("tab", "switch", MAC)];
         if count > 0 && self.drawer.is_none() {
-            keys.push(("← →", "wagon"));
+            keys.push(row("← →", "wagon", MAC));
         }
         if panel.can_open() && panel.cursor.is_some() && self.drawer.is_none() {
-            keys.push(("enter", "open bead"));
+            keys.push(row("enter", "open bead", MAC));
         }
         if self.drawer.is_none() && frame.is_some() {
-            keys.extend([("±", "zoom"), ("0", "fit"), ("shift ← ↑ ↓ →", "pan")]);
+            keys.extend([
+                row("±", "zoom", MAC),
+                row("0", "fit", MAC),
+                row("shift-← ↑ ↓ →", "pan", MAC),
+            ]);
         }
-        if panel.failure.is_some() && plugins::supported().is_ok() {
-            keys.push(("0", "retry"));
+        let failed = panel.failure.is_some() && plugins::supported().is_ok();
+        if failed {
+            keys.push(row("0", "retry", MAC));
         }
-        let head = div()
-            .flex_none()
-            .h(px(52.))
-            .px_6()
-            .flex()
-            .items_center()
-            .gap_2()
-            .border_b_1()
-            .border_color(palette.line)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .children(
-                frame
-                    .and_then(|p| panel.cursor.and_then(|i| p.wagons.get(i)))
-                    .map(|(id, _)| {
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.link)
-                            .child(id.clone())
-                    }),
-            )
-            .children(frame.map(|_| {
-                div()
-                    .flex_none()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(format!(
-                        "{count} {}",
-                        if count == 1 { "wagon" } else { "wagons" }
-                    ))
-            }));
+        // What the view shows, and which wagon the keys stand at.
+        let at = frame
+            .and_then(|p| panel.cursor.and_then(|i| p.wagons.get(i)))
+            .map(|(id, _)| id.clone());
+        let quiet = frame.map(|_| {
+            let count = format!("{count} {}", if count == 1 { "wagon" } else { "wagons" });
+            match at {
+                Some(at) => format!("{count} \u{b7} {at}"),
+                None => count,
+            }
+        });
+        let mut head = pane_head("line view", title, palette);
+        if let Some(yard) = self.yard_lead(palette, cx) {
+            head = head.lead(yard);
+        }
+        if let Some(quiet) = quiet {
+            head = head.quiet(quiet);
+        }
+        // While a bead's drawer stands beside the view its keys are the
+        // drawer's, so the tips say none.
+        let key = |key: &str| self.drawer.is_none().then(|| spell(key, MAC));
+        let still = frame.is_none();
+        let zoom = |id: &'static str, icon: IconName, title: &'static str, k: &str, dy: f32| {
+            button_symbol(id, icon, tip_of(title, key(k)))
+                .disabled(still)
+                .tab_stop(false)
+                .on_click(cx.listener(move |this, _, _, cx| this.panel.zoom([0., 0.], dy, cx)))
+        };
+        let head = head.trail(
+            div()
+                .flex()
+                .gap_1()
+                .child(zoom(
+                    "view zoom out",
+                    IconName::ZoomOut,
+                    "Zoom Out",
+                    "-",
+                    -100.,
+                ))
+                .child(zoom("view zoom in", IconName::ZoomIn, "Zoom In", "+", 100.))
+                .child(
+                    button_symbol("view fit", IconName::Scan, tip_of("Zoom to Fit", key("0")))
+                        .disabled(still && !failed)
+                        .tab_stop(false)
+                        .on_click(cx.listener(|this, _, _, cx| this.fit_line(cx))),
+                ),
+        );
         let entity = cx.weak_entity();
         let last = panel.screen;
         let centre = panel.centre;
@@ -780,7 +803,7 @@ impl Footplate {
                         .truncate()
                         .text_size(rems(TYPE_META))
                         .text_color(palette.text)
-                        .rounded_md()
+                        .rounded(px(RADIUS_CONTROL))
                         .bg(palette.raised)
                         .border_1()
                         .border_color(palette.strong)
@@ -820,13 +843,12 @@ impl Footplate {
                         .top(pos.y - h / 2.)
                         .w(w)
                         .h(h)
-                        .rounded_md()
-                        .when(panel.can_open(), |el| el.cursor_pointer())
+                        .rounded(px(RADIUS_CONTROL))
                         .border_2()
                         .border_color(gpui::transparent_black())
-                        .when(picked, |el| el.border_color(palette.link))
-                        .hover(move |s| s.border_color(palette.link))
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .when(picked, |el| el.border_color(palette.accent))
+                        .when(!picked, |el| el.hover(|s| s.border_color(palette.strong)))
+                        .tooltip(tip_words(tip).build())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if this.panel.can_open() {
@@ -843,24 +865,65 @@ impl Footplate {
                 .as_deref()
                 .or_else(|| plugins::supported().err())
                 .unwrap_or_else(|| match selected {
-                    None if model.depots().is_empty() => "No depots",
-                    None => "Select a depot",
+                    None if model.depots().is_empty() => "There are no depots yet.",
+                    None => "Choose a depot to see its line.",
                     Some((d, _)) if !d.error.is_empty() => d.error.as_str(),
-                    _ if panel.requested.is_none() => "No stages",
+                    _ if panel.requested.is_none() => "This flow has no stages.",
                     _ => "Drawing the line…",
                 });
+            // What went wrong has its mark; what is only so has none.
+            let wrong = panel.failure.is_some()
+                || plugins::supported().is_err()
+                || selected.is_some_and(|(d, _)| !d.error.is_empty());
+            // The words wrap in a narrow pane, the mark on their first line.
+            let status = div()
+                .debug_selector(|| "line view status".into())
+                .min_w_0()
+                .max_w_full()
+                .flex()
+                .items_start()
+                .gap_2()
+                .when(wrong, |el| {
+                    el.text_color(palette.text).child(
+                        div()
+                            .flex_none()
+                            .h(select::line_of(TYPE_BODY))
+                            .flex()
+                            .items_center()
+                            .child(status_mark(MarkShape::Triangle, palette.warn, palette)),
+                    )
+                })
+                .child(div().min_w_0().child(status.to_string()));
+            // A failed view can be drawn again, as Zoom to Fit does. While a
+            // bead's drawer stands beside the view, `0` is not the view's.
+            let again = failed.then(|| {
+                let (id, label) = ("line view retry", "Try Again");
+                in_row(match key("0") {
+                    Some(key) => tipped(button_bezel(id, label), id, tip_of(label, Some(key))),
+                    None => button_bezel(id, label),
+                })
+                .tab_stop(false)
+                .on_click(cx.listener(|this, _, _, cx| this.fit_line(cx)))
+            });
             body = body
                 .flex()
                 .items_center()
                 .justify_center()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .px_4()
-                .text_center()
-                .child(
-                    div()
-                        .debug_selector(|| "line view status".into())
-                        .child(status.to_string()),
-                );
+                .child(match again {
+                    None => status,
+                    Some(button) => div()
+                        .min_w_0()
+                        .max_w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .child(status)
+                        .child(button),
+                });
         }
         div()
             .flex_1()
@@ -869,6 +932,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .child(head)
+            .children(self.lead_status(palette, cx))
             .child(
                 div()
                     .flex_1()
@@ -877,7 +941,12 @@ impl Footplate {
                     .overflow_hidden()
                     .child(body),
             )
-            .child(key_bar_fitted("line view", &keys, palette))
+            // The key hint bar, while the window draws its key hints: where
+            // it draws none the picture has the bar's height.
+            .children(
+                self.hints()
+                    .then(|| self.foot_clear(key_bar_fitted("line view", &keys, palette))),
+            )
     }
 }
 

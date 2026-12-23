@@ -219,6 +219,34 @@ esac
 [ ! -e "$tmp/many-text" ] || fail "several states at a text size made the directory"
 [ ! -e "$MOCK_LOG" ] || fail "several states at a text size reached docker"
 
+# The switches reach every footplate the run launches, each in its own
+# variable, and empty where nobody asked for it.
+grep -F -q "FOOTPLATE_SHOT_TEXT= FOOTPLATE_SHOT_OTHER= FOOTPLATE_SHOT_HINTS= FOOTPLATE_SHOT=plain " "$tmp/log-many" \
+    || fail "a run asked for no switch named one"
+export MOCK_LOG=$tmp/log-switches
+PATH="$tmp/bin:$PATH" FOOTPLATE_SHOT_TEXT=18 FOOTPLATE_SHOT_OTHER=1 FOOTPLATE_SHOT_HINTS=1 \
+    "$script" plain lines "$tmp/switches" >/dev/null
+for st in plain lines; do
+    grep -F -q "FOOTPLATE_SHOT_TEXT=18 FOOTPLATE_SHOT_OTHER=1 FOOTPLATE_SHOT_HINTS=1 FOOTPLATE_SHOT=$st " "$MOCK_LOG" \
+        || fail "the switches did not reach the $st state"
+done
+
+# A switch worded awry is refused by its name before any container is
+# touched, since its value goes into a line of shell there; so is the
+# pointer, which scripts/shot-png.sh alone puts over the window.
+export MOCK_LOG=$tmp/log-switch-bogus
+for bogus in TEXT=10 TEXT=21 "TEXT=18; true" "OTHER=1; true" HINTS=0 "HOVER=rail chat" PRESS=1; do
+    rc=0
+    err=$(env "FOOTPLATE_SHOT_$bogus" PATH="$tmp/bin:$PATH" "$script" plain "$tmp/shot-switch.png" 2>&1) || rc=$?
+    [ "$rc" -eq 2 ] || fail "a switch of $bogus exited $rc, not 2: $err"
+    case "$err" in
+        "shot-linux.sh: "*"FOOTPLATE_SHOT_${bogus%%=*} "*) ;;
+        *) fail "a switch of $bogus said: $err" ;;
+    esac
+    [ ! -e "$tmp/shot-switch.png" ] || fail "a switch of $bogus wrote its file"
+    [ ! -e "$MOCK_LOG" ] || fail "a switch of $bogus reached docker"
+done
+
 # settings_given <state> <look> <text>: shoots the state against the stub,
 # with the look and the text size asked for (either may be empty), then runs
 # the lines of the container's script that make the shot's directories and
@@ -270,7 +298,7 @@ esac
 # stands, with exit 2) are given none, with a look asked for or not: the
 # switcher and the state that shuts it, which have long been so, and now
 # away, signedout, screen-hosted, the page-unset shots and the edge shots.
-for st in switcher switcher-shut away signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
+for st in switcher switcher-shut away signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-depots-far yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
     got=$(settings_given "$st" dark "")
     [ -z "$got" ] || fail "$st at a look was given a settings file: $got"
     got=$(settings_given "$st" "" "")
@@ -281,7 +309,7 @@ done
 # the edge shots, which have no text reader, is refused at once and in
 # words, before anything is written or any container is touched; another
 # state is not.
-for st in away signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
+for st in away signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-depots-far yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
     export MOCK_LOG=$tmp/log-$st-text
     rc=0
     err=$(PATH="$tmp/bin:$PATH" SHOT_TEXT=16 "$script" "$st" "$tmp/shot-$st-text.png" 2>&1) || rc=$?

@@ -3,12 +3,12 @@
 //! providers as `ProviderStatus` does, read, with a row's steps asked of the
 //! yard. "Providers" is what is available: what needs the person first (a
 //! sign-in lost, a usage window used up, a kind whose agent lists no models),
-//! then one band for each provider that a group or crew member burns, on
-//! one line: its name and plan, its usage windows, and at its right end each
-//! kind that reaches it (the models its agent lists behind the pointer) and
-//! its steps, one as a button and several behind a "…" whose menu floats
-//! over the page; then the kinds not in use as dashed bands of their own, and
-//! one line for the kinds the yard cannot bring in. The
+//! then a row for each provider that a group or crew member burns: its name
+//! and plan, its usage windows, each kind that reaches it (the models its
+//! agent lists behind the pointer) and how much it is used, with its ⋯ menu
+//! and its switch at the end, and what needs the person whole under them;
+//! then the kinds not in use, a group of their own, and one line for the
+//! kinds the yard cannot bring in. The
 //! rail's item, the list column and the other two pages are
 //! [`super::agents`]'s. The rows are plain functions of the reads, tested
 //! with no screen; the model decides what needs the person
@@ -18,79 +18,58 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, Rgba, SharedString, Stateful, div, prelude::*,
+    AnyElement, Context, Div, Entity, MouseButton, Rgba, SharedString, Stateful, div, prelude::*,
     px, relative, rems,
 };
-use gpui_kit::component::{
-    Disableable as _, Sizable as _, button::Button, menu::PopupMenu, tag::Tag, tooltip::Tooltip,
-};
+use gpui_kit::component::{Disableable as _, menu::PopupMenu};
 
 use super::Footplate;
 use super::agents::{
-    BAND_GAP, MenuEntry, PanelSpots, Tone, band_shell, confirm_popover, dots_control, failed_edge,
-    kit_hang, menu_frame, switch_control, why_panel,
+    BAND_END, CELL_GAP, CONFIRM_TALL, END_GAP, Hang, MARK_BOX, MARK_ROOM, MenuEntry, PanelSpots,
+    Question, RowState as RowFill, WHY_TALL, confirm_popover, dots_control, kit_hang, menu_frame,
+    menu_on_right_press, own_press, page_group, page_row, switch_control, why_panel,
 };
-use super::metrics::{LAMP_LINE_OFFSET, ROW_LAMP};
-use super::ui::{kit_link, text_measured};
+use super::keys::{Row, row};
+use super::metrics::{PANE_SIDE, TABLE_MAX, ledger_fits};
+use super::ui::{self, status_mark, text_measured};
+use super::words::{lamp_color, lamp_shape};
 use super::yard::YardEntry;
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
 use crate::model::{self, Model, Need, ProviderStep, StepCard};
-use crate::select;
-use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, mix};
+use crate::select::{self, Tooltip};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
 
 /// What a group's or a crew member's model says where it names none: the
 /// harness's own default applies.
 pub(crate) const DEFAULT_MODEL: &str = "harness default";
 
 /// The one quiet line while the yard is asked, over what was read or alone.
-pub(crate) const ASKING: &str = "asking the yard";
+pub(crate) const ASKING: &str = "Asking the yard";
 
 /// What a provider's block says where the source could not read its usage:
 /// the source's own words stand behind the pointer.
-const USAGE_NOT_READ: &str = "usage not read";
+const USAGE_NOT_READ: &str = "Usage not read";
 
 /// What a provider's usage says where the yard has its answers and none
 /// tells of a window: the source read it, and the provider knows of no limit.
-const NO_LIMITS: &str = "no limits known";
+const NO_LIMITS: &str = "No limits known";
 
-/// What a row signed in and on that no stage uses says.
-const UNSTAGED: &str = "no stage uses it yet";
+/// What a row signed in and on that no stage uses says, alone and after the
+/// name of the one kind of several it is said of.
+const UNSTAGED: &str = "No stage uses it yet";
+const UNSTAGED_AFTER: &str = "no stage uses it yet";
 
 /// What stands for a step whose card is open: a press opens it.
-const IN_DECIDE: &str = "in Decide \u{2192}";
+const OPEN_IN_DECIDE: &str = "Open in Decide";
 
-/// What a row's harness says where it is not on the yard's machine and the
-/// yard has the file to install it from.
-const INSTALLS_HERE: &str = "the yard can install it on this machine";
+/// What a kind says that is not on the yard's machine and that the yard has
+/// the file to install from.
+const NOT_INSTALLED: &str = "Not installed, the yard can install it on this machine";
 
-/// The divider over the rows of the kinds the yard can bring in.
-const NOT_IN_USE: &str = "Not in use";
-
-/// The height of a row's step button, in pixels: a ledger row's line and a
-/// little, not a card's.
-const STEP_BUTTON: f32 = 26.;
-
-/// A provider band's name block, in rems: the lamp, the name with its plan,
-/// and "as of" or the cause under them (the design's 200). Every band of the
-/// page has it, so that the windows begin in one place down the page. A
-/// pane with no room for it (`narrow`) lets it take what the line leaves.
-pub(crate) const WHO_WIDTH: f32 = 12.5;
-
-/// The gap between two lamps of a band under "Not in use", in pixels.
-const WINDOW_GAP: f32 = 14.;
-
-/// The least room of a band's right end, in rems: its groups' count, its ⋯
-/// and its switch with their gaps (the frame's 1fr at 1200, about 150).
-/// [`LEDGER_LEAST`](super::metrics::LEDGER_LEAST) adds it to the cells.
-pub(crate) const END_LEAST: f32 = 150. / 16.;
-
-/// The pane's head, in pixels: as high as the list column's head beside it.
-pub(crate) const PANE_HEAD: f32 = 44.;
-
-/// The gap between a row's lamp and its text, in pixels.
-pub(crate) const LAMP_GAP: f32 = 9.;
+/// The label over the kinds the yard can bring in.
+const NOT_IN_USE: &str = "Not in Use";
 
 /// A kind's name for people: the harness's label, its kind where the yard
 /// sent none.
@@ -235,9 +214,9 @@ pub(crate) fn not_in_use(providers: &Providers) -> Vec<&ProviderKind> {
 pub(crate) fn ways_words(ways: &[String]) -> &'static str {
     let key = |way: &String| way.to_lowercase().ends_with("key");
     match (ways.iter().any(|way| !key(way)), ways.iter().any(key)) {
-        (true, true) => "subscription or key",
-        (true, false) => "subscription",
-        (false, true) => "key",
+        (true, true) => "Subscription or key",
+        (true, false) => "Subscription",
+        (false, true) => "Key",
         (false, false) => "",
     }
 }
@@ -581,7 +560,7 @@ where
 /// limits, so that its row has no windows: not a thing that needs the
 /// person, and said in the yard's own terms of what is missing.
 pub(crate) fn no_usage_line(kind: &ProviderKind) -> String {
-    format!("no source of this yard reads {}'s limits", label(kind))
+    format!("No source of this yard reads {}'s limits", label(kind))
 }
 
 /// Whether the status says no source reads the limits of `kind`.
@@ -833,68 +812,38 @@ pub(crate) fn quiet(selector: &'static str, words: String, palette: Palette) -> 
     meta_line(words, palette).debug_selector(move || selector.to_string())
 }
 
-/// The edge of what is drawn in the accent's outline (the "need you" pill, a
-/// chip of a kind that needs the person): the accent short of its full
-/// strength over the raised ground, so that it is an edge and not a fill.
-pub(crate) fn tint_edge(palette: Palette) -> Rgba {
-    mix(palette.accent, 0.45, palette.raised)
+/// A row's state lamp, in the shapes and colours every lamp of the window
+/// has.
+pub(crate) fn lamp(state: Lamp, palette: Palette) -> Div {
+    let word = lamp_word(state);
+    let color = lamp_color(word, palette).unwrap_or(palette.disabled);
+    status_mark(lamp_shape(word), color, palette)
 }
 
-/// A row's state lamp. The accent ring marks a next step or a warning.
-pub(crate) fn lamp(state: Lamp, palette: Palette) -> Div {
-    let dot = div().flex_none().size(px(ROW_LAMP)).rounded_full();
+/// The lamp of `words::lamp_color` a row's state burns: what needs the person
+/// is lit, and what is off, paused or only next is at rest, with what it
+/// wants in words beside it.
+fn lamp_word(state: Lamp) -> &'static str {
     match state {
-        Lamp::Ok => dot.bg(palette.ok),
-        Lamp::Failed => dot.bg(palette.warn),
-        Lamp::Paused | Lamp::Off => dot.border_1().border_color(palette.disabled),
-        Lamp::Next => dot.border_1().border_color(palette.accent),
+        Lamp::Ok => "moving",
+        Lamp::Failed => "fault",
+        Lamp::Needs => "you",
+        Lamp::Paused | Lamp::Off | Lamp::Next => "turn",
     }
 }
 
 /// What a row's lamp says. A step's lamp is green where the step is done,
-/// in the accent's outline where it is the row's next, and hollow otherwise.
+/// and a ring otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lamp {
     Ok,
     /// The row's last act failed: red, as look.md has a failure at the row.
     Failed,
+    /// It works, and something of it needs the person.
+    Needs,
     Paused,
     Off,
     Next,
-}
-
-/// A pill of the pane's head: a count in a small outline `Tag`, quiet; with
-/// the green lamp before it for what is in use, or in the accent for what
-/// needs the person.
-pub(crate) fn pill(
-    selector: &'static str,
-    words: String,
-    green: bool,
-    needs: bool,
-    palette: Palette,
-) -> Div {
-    let fg = match needs {
-        true => palette.text_accent,
-        false => palette.faint,
-    };
-    let border = match needs {
-        true => tint_edge(palette),
-        false => palette.strong,
-    };
-    let tag = Tag::custom(palette.ground.into(), fg.into(), border.into())
-        .outline()
-        .rounded_full()
-        .small()
-        .gap_1p5()
-        .whitespace_nowrap()
-        .when(green, |el| {
-            el.child(div().flex_none().size(px(7.)).rounded_full().bg(palette.ok))
-        })
-        .child(words);
-    div()
-        .debug_selector(move || selector.to_string())
-        .flex_none()
-        .child(tag)
 }
 
 /// A count of things as a pill says it: `1 group`, `2 groups`.
@@ -903,29 +852,6 @@ pub(crate) fn counted(n: usize, one: &str, many: &str) -> String {
         1 => format!("1 {one}"),
         n => format!("{n} {many}"),
     }
-}
-
-/// A harness's chip: its label in a small outline `Tag`, in the accent's
-/// outline where the row's need is about it.
-fn chip(selector: String, words: String, needs: bool, palette: Palette) -> Div {
-    let fg = match needs {
-        true => palette.text_accent,
-        false => palette.text,
-    };
-    let border = match needs {
-        true => tint_edge(palette),
-        false => palette.strong,
-    };
-    let tag = Tag::custom(palette.hover.into(), fg.into(), border.into())
-        .outline()
-        .rounded_full()
-        .small()
-        .whitespace_nowrap()
-        .child(words);
-    div()
-        .debug_selector(move || selector.clone())
-        .flex_none()
-        .child(tag)
 }
 
 /// What a window says under the pointer: its whole label and when it resets,
@@ -939,89 +865,35 @@ pub(crate) fn window_tip(shown: &WindowRow) -> String {
     }
 }
 
-/// A band's name block: `WHO_WIDTH` wide where the pane has the room
-/// (`narrow` false), so that what follows begins in one place down the page,
-/// else as wide as the line leaves it.
-fn who(narrow: bool) -> Div {
-    let block = div().flex().items_start().gap(px(LAMP_GAP)).min_w_0();
-    match narrow {
-        false => block.flex_none().w(rems(WHO_WIDTH)),
-        true => block.flex_1(),
-    }
-}
-
-/// The words of a name block, beside its lamp: as wide as the block leaves
-/// them where it has its width. A width of their own, and not a share of the
-/// block's, is what a cause that wraps is measured at as well as drawn at:
-/// as a share of a block on a line that wraps, gpui measured it narrower
-/// than it drew it, and the band stood a line taller than its words.
-fn who_words(narrow: bool) -> Div {
-    let words = div().min_w_0().flex().flex_col();
-    match narrow {
-        false => words
-            .flex_none()
-            .w(rems(WHO_WIDTH - (ROW_LAMP + LAMP_GAP) / 16.)),
-        true => words.flex_1(),
-    }
-}
-
-/// A band's cause under its name, in the accent: a line for each of its
-/// parts (the causes and what each says of itself, which `cause_line` joins
-/// by a middle dot), none wrapped, and the whole under the pointer. Wrapped
-/// in the name block, gpui measured a cause a line taller than it drew it
-/// on the Mac, and the band stood that much taller than its words.
-pub(crate) fn cause_parts(words: &str) -> Vec<String> {
-    words
-        .split(" \u{b7} ")
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-fn cause_lines(selector: String, words: String, palette: Palette) -> Stateful<Div> {
-    let parts = cause_parts(&words);
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .min_w_0()
-        .w_full()
-        .flex()
-        .flex_col()
-        .text_size(rems(TYPE_META))
-        .text_color(palette.text_accent)
-        .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
-        .children(
-            parts
-                .into_iter()
-                .map(|part| div().min_w_0().truncate().overflow_hidden().child(part)),
-        )
-}
-
-/// The frame's measures of a provider's band, in rems where text sets them
-/// (the frame's pixels over 16): the lamp's cell, the name's, the windows'
-/// (three windows of `WINDOW_CELL` and their gaps) and the harness's. A
-/// window holds its bar, the gap after it and `used up` in the code face,
-/// the widest amount it says: at the frame's 116 the words ran over the
-/// next window on a Mac (footplate-4ffe).
-const LAMP_CELL: f32 = 26. / 16.;
+/// The widths of the page's columns, in rems: the name's at the least, the
+/// usage's (three windows and their gaps), the harness's and the count's of
+/// who burns the provider. A window holds its bar, the gap after it and
+/// `used up`, the widest amount it says: a cell too narrow for the words ran
+/// them over the next window on a Mac (footplate-4ffe).
 const NAME_CELL: f32 = 150. / 16.;
-const WINDOWS_CELL: f32 = 432. / 16.;
+const WINDOWS_CELL: f32 = 412. / 16.;
 const WINDOW_CELL: f32 = 132. / 16.;
 const HARNESS_CELL: f32 = 116. / 16.;
+const USES_CELL: f32 = 88. / 16.;
 
-/// The cells of a band's line together, with the gap after the name's, in
-/// rems, for the least pane that holds it
+/// The least room of the usage where the row is stacked, in rems: two
+/// windows, each as wide as its bar and `used up`.
+const USAGE_LEAST: f32 = 232. / 16.;
+
+/// The least room of a cause beside its button, in rems.
+const CAUSE_LEAST: f32 = 12.;
+
+/// The cells of a row's line together, with the gap after each, in rems, and
+/// the room of its end after them, for the least pane that holds it
 /// ([`LEDGER_LEAST`](super::metrics::LEDGER_LEAST)).
 pub(crate) const BAND_CELLS: f32 =
-    LAMP_CELL + NAME_CELL + BAND_GAP / 16. + WINDOWS_CELL + HARNESS_CELL;
+    MARK_ROOM + NAME_CELL + WINDOWS_CELL + HARNESS_CELL + 3. * CELL_GAP;
+pub(crate) const END_LEAST: f32 = USES_CELL + CELL_GAP + BAND_END;
 
-/// A band's face, in pixels: at least as high as the frame's band inside
-/// its edge (52 with the edge), padded 12 at each side.
-const BAND_FACE: f32 = 50.;
+/// The room at a row's sides with its container's edges, in rems.
+pub(crate) const ROW_EDGES: f32 = (2. * ui::GROUP_SIDE + 2.) / 16.;
 
-/// A caption over a value, and the value's line, in rems (the frame's 11
-/// over 14, and 17).
-const CAPTION: f32 = 11. / 16.;
+/// The line of a window's caption and of a value, in rems.
 const CAPTION_LINE: f32 = 14. / 16.;
 const VALUE_LINE: f32 = 17. / 16.;
 
@@ -1036,9 +908,6 @@ const TICK_OVER: f32 = 4.;
 /// where the yard would have it by now.
 pub(crate) const OVER_PACE: &str = "over pace";
 
-/// What stands over a band's line where it has no window to draw.
-const LIMITS: &str = "Limits";
-
 /// One usage window, as it stands inline in its band (the frame's H2): its
 /// label over a grey bar of how far it is used with a tick in the ink where
 /// the yard would have it by now, and the percent after it; the reset is
@@ -1047,6 +916,7 @@ const LIMITS: &str = "Limits";
 fn window_line(
     shown: &WindowRow,
     selector: String,
+    layout: LedgerLayout,
     mono: Option<&SharedString>,
     palette: Palette,
 ) -> Stateful<Div> {
@@ -1089,7 +959,10 @@ fn window_line(
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .flex_none()
-        .w(rems(WINDOW_CELL))
+        .map(|el| match layout {
+            LedgerLayout::Line(_) => el.w(rems(WINDOW_CELL)),
+            LedgerLayout::Stacked => el.min_w(rems((USAGE_LEAST - 0.5) / 2.)),
+        })
         .flex()
         .flex_col()
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -1102,7 +975,10 @@ fn window_line(
                     .whitespace_nowrap()
                     .text_size(rems(TYPE_CODE))
                     .line_height(rems(VALUE_LINE))
-                    .when_some(mono.cloned(), |el, mono| el.font_family(mono))
+                    // `used up` is words, and narrower in the window's face.
+                    .when_some(mono.filter(|_| !shown.used_up).cloned(), |el, mono| {
+                        el.font_family(mono)
+                    })
                     .child(shown.amount()),
             ),
         )
@@ -1114,7 +990,7 @@ fn caption(words: impl Into<SharedString>, palette: Palette) -> Div {
         .min_w_0()
         .truncate()
         .overflow_hidden()
-        .text_size(rems(CAPTION))
+        .text_size(rems(TYPE_META))
         .line_height(rems(CAPTION_LINE))
         .text_color(palette.faint)
         .child(words.into())
@@ -1156,12 +1032,16 @@ pub(crate) struct BandActs {
 }
 
 impl BandActs {
-    /// Whether the band holds `kind`, for its switch, its turns or its
-    /// removes.
-    fn holds(&self, kind: &str) -> bool {
-        self.switch.as_ref().is_some_and(|(held, _)| held == kind)
-            || self.turns.iter().any(|(held, ..)| held == kind)
-            || self.removes.iter().any(|(held, _)| held == kind)
+    /// Whether it is a row of a provider in use, whose limits can be asked
+    /// again.
+    fn in_use(&self) -> bool {
+        self.key.starts_with("block ")
+    }
+
+    /// Whether the row has a menu: every one in use, and one not in use
+    /// whose sign-in can be removed.
+    pub(crate) fn has_menu(&self) -> bool {
+        self.in_use() || !self.removes.is_empty()
     }
 }
 
@@ -1273,14 +1153,14 @@ pub(crate) fn remove_question(label: &str) -> String {
 /// since it files a card: the kind named where the band holds several.
 pub(crate) fn sign_in_words(label: &str, several: bool) -> String {
     match several {
-        true => format!("Sign in to {label} again\u{2026}"),
-        false => "Sign in again\u{2026}".to_string(),
+        true => format!("Sign In to {label} Again\u{2026}"),
+        false => "Sign In Again\u{2026}".to_string(),
     }
 }
 
 /// The menu item that opens that popover, ending in "…" since it asks.
 pub(crate) fn remove_words(label: &str) -> String {
-    format!("Remove {label}'s sign-in\u{2026}")
+    format!("Remove {label}'s Sign-In\u{2026}")
 }
 
 /// The fix a refused step's popover offers for a kind: the step it needs
@@ -1297,7 +1177,7 @@ pub(crate) fn kind_fix(
     let words = match next.step {
         ProviderStep::Install => format!("Install {}\u{2026}", label(kind)),
         ProviderStep::SignIn | ProviderStep::SignInAgain => {
-            format!("Sign in to {}\u{2026}", label(kind))
+            format!("Sign In to {}\u{2026}", label(kind))
         }
         _ => return None,
     };
@@ -1346,8 +1226,8 @@ enum Extra {
         label: String,
         next: Next,
     },
-    /// The kind is signed in and no stage uses it: a line and a way to
-    /// Build. `label` names it where the band has several kinds.
+    /// The kind is signed in and no stage uses it: a line. `label` names it
+    /// where the row has several kinds.
     Unstaged { kind: String, label: Option<String> },
 }
 
@@ -1395,7 +1275,7 @@ fn band_lamp(needs: &[&Need], red: bool, off: bool) -> Lamp {
     {
         Lamp::Failed
     } else if !needs.is_empty() {
-        Lamp::Next
+        Lamp::Needs
     } else if off {
         Lamp::Off
     } else {
@@ -1406,14 +1286,9 @@ fn band_lamp(needs: &[&Need], red: bool, off: bool) -> Lamp {
 pub(crate) fn cause_color(first: Option<&Need>, palette: Palette) -> Rgba {
     match first {
         Some(Need::ModelsUnknown(_)) => palette.text_accent,
-        _ => mix(palette.warn, 0.75, palette.text),
+        _ => palette.warn,
     }
 }
-
-/// How much faster than the words beside it a band's plan gives up its
-/// room: gpui shares a line's shortfall by each item's width times this, so
-/// at a thousand the cause keeps its words until the plan is all but gone.
-const PLAN_SHRINK: f32 = 1000.;
 
 /// The words under the pointer on a band's name: the name, its plan whole
 /// where it has one (the line under the name may cut it), then the whole
@@ -1430,19 +1305,37 @@ fn name_tip(head: &str, plan: Option<&str>, cause: Option<&str>, told: &str) -> 
     }
 }
 
-/// A band's name cell: the provider's name in the code face, and under it
-/// its plan, with `over pace` in red where a window is, or the first cause
-/// where something needs the person (the whole of it under the pointer),
-/// and the lines its kinds have to say.
+/// How a row of the page stands: on one line under heads said once, its
+/// name's cell this wide, in rems; or, where the pane has no room for the
+/// line, the name over what the row holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LedgerLayout {
+    Line(f32),
+    Stacked,
+}
+
+/// [`LedgerLayout`] for a pane `pane` pixels wide at the text size `rem`:
+/// the name has what the row has over.
+pub(crate) fn ledger_layout(pane: f32, rem: f32) -> LedgerLayout {
+    if !ledger_fits(pane, rem) {
+        return LedgerLayout::Stacked;
+    }
+    let inside = ((pane - 2. * PANE_SIDE) / rem).min(TABLE_MAX / 16.) - ROW_EDGES;
+    LedgerLayout::Line(NAME_CELL + (inside - BAND_CELLS - END_LEAST).max(0.))
+}
+
+/// A row's name cell: its mark, the provider's name, and under it its plan,
+/// with `over pace` where a window is. What needs the person stands whole
+/// under the row's cells ([`row_lines`]).
 #[allow(clippy::too_many_arguments)]
 fn name_cell<Tz: TimeZone>(
     row: &Ledger<'_>,
+    state: Lamp,
     over: bool,
-    narrow: bool,
+    layout: LedgerLayout,
     providers: &Providers,
     now: &DateTime<Tz>,
-    lines: Vec<AnyElement>,
-    mono: Option<&SharedString>,
+    quiet: bool,
     palette: Palette,
 ) -> Stateful<Div>
 where
@@ -1450,148 +1343,155 @@ where
 {
     let head = row.head.to_string();
     let named = |what: &str| format!("providers {what} {head}");
-    let first = row.needs.first().copied();
-    let warning = matches!(first, Some(Need::ModelsUnknown(_)));
-    let cause = (!row.needs.is_empty()).then(|| cause_line(&row.needs, providers, now));
-    let mut under = div()
-        .min_w_0()
-        .flex()
-        // A lister's reason can fill several lines. Beside it the plan
-        // shrank to nothing and its separator stood alone.
-        .map(|el| match warning {
-            true => el.flex_col(),
-            false => el.items_baseline().gap_1(),
-        })
-        .text_size(rems(CAPTION))
-        .line_height(rems(CAPTION_LINE))
-        .text_color(palette.faint)
-        .whitespace_nowrap()
-        .overflow_hidden();
     let plan = row.plan();
-    if let Some(plan) = plan {
-        let selector = named("plan");
-        // Cut with an ellipsis where the cell is too narrow for it, and
-        // first: the words beside it are what the person must read, so
-        // the plan gives up its room long before they give up theirs.
-        under = under.child(
-            div()
-                .debug_selector(move || selector.clone())
-                .min_w_0()
-                .flex_shrink(PLAN_SHRINK)
-                .truncate()
-                .overflow_hidden()
-                .child(plan.to_string()),
-        );
-    }
-    let shown = match (&cause, over) {
-        (Some(cause), _) => Some((
-            named("cause"),
-            match first {
-                Some(need @ Need::ModelsUnknown(_)) => need_words(need, providers, now),
-                _ => cause_parts(cause).into_iter().next().unwrap_or_default(),
-            },
-        )),
-        (None, true) => Some((named("over"), OVER_PACE.to_string())),
-        (None, false) => None,
-    };
-    if let Some((selector, words)) = shown {
-        if plan.is_some() && !warning {
-            under = under.child("\u{b7}");
-        }
-        let words = text_measured(&selector, words);
-        under = under.child(
-            div()
-                .debug_selector(move || selector.clone())
-                .min_w_0()
-                .map(|el| match warning {
-                    true => el.whitespace_normal().line_clamp(3).text_ellipsis(),
-                    false => el.truncate().overflow_hidden(),
-                })
-                .text_color(cause_color(first, palette))
-                .child(words),
-        );
-    }
-    let told = row.told(now);
-    let tip = name_tip(&head, plan, cause.as_deref(), &told);
+    let cause = (!row.needs.is_empty()).then(|| cause_line(&row.needs, providers, now));
+    let under = (plan.is_some() || over).then(|| {
+        div()
+            .min_w_0()
+            .flex()
+            .items_baseline()
+            .gap_1()
+            .text_size(rems(TYPE_META))
+            .line_height(rems(1.))
+            .text_color(palette.faint)
+            .whitespace_nowrap()
+            .children(plan.map(|plan| {
+                let selector = named("plan");
+                div()
+                    .debug_selector({
+                        let selector = selector.clone();
+                        move || selector.clone()
+                    })
+                    .min_w_0()
+                    .truncate()
+                    .child(text_measured(&selector, super::usage::account_tag(plan)))
+            }))
+            .when(plan.is_some() && over, |el| el.child("\u{b7}"))
+            .when(over, |el| {
+                let selector = named("over");
+                el.child(
+                    div()
+                        .debug_selector(move || selector.clone())
+                        .flex_none()
+                        .text_color(palette.warn)
+                        .child(OVER_PACE),
+                )
+            })
+    });
+    let tip = name_tip(&head, plan, cause.as_deref(), &row.told(now));
     let selector = named("name");
     let cell = div();
     #[cfg(all(debug_assertions, unix))]
     let cell = crate::shot::model_tip(cell, &head, "agents-models-unknown");
-    cell.id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .min_w_0()
-        .flex()
-        .flex_col()
-        // Narrow, the name takes what the line leaves but no less than its
-        // frame's cell: with no floor the line always seemed to fit, so a
-        // right end too wide for it squeezed the name instead of wrapping.
-        .map(|el| match narrow {
-            false => el.flex_none().w(rems(NAME_CELL)),
-            true => el.flex_1().min_w(rems(NAME_CELL)),
-        })
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(
-            div()
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .text_size(rems(TYPE_LABEL))
-                .line_height(rems(VALUE_LINE))
-                .font_weight(FontWeight::MEDIUM)
-                .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-                .child(head.clone()),
-        )
-        .child(under)
-        .children(lines)
+    named_cell(
+        cell.id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone()),
+        (state, named("dot")),
+        &head,
+        under,
+        layout,
+        quiet,
+        palette,
+    )
+    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
-/// The control of a step: its button, or, where its card is open, "in
-/// Decide" as a link that opens the card. While a step is `out` every
-/// button is inert, since the yard is asked one at a time. `key` is what its
-/// selectors stand under: the kind, for the band's next step, and the kind
-/// and the step's word for another. A Remove opens its popover and asks
-/// nothing yet.
+/// The first cell of a row, `cell`: a mark, `name` in the window's face, and
+/// what stands `under` it. `mark` is the lamp and its debug selector.
+fn named_cell(
+    cell: Stateful<Div>,
+    (state, dot): (Lamp, String),
+    name: &str,
+    under: Option<Div>,
+    layout: LedgerLayout,
+    quiet: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    let shape = format!("{} {state:?}", dot.replacen("dot", "lamp", 1));
+    cell.min_w_0()
+        .flex()
+        .items_center()
+        .gap(rems(CELL_GAP))
+        .map(|el| match layout {
+            LedgerLayout::Line(width) => el.flex_none().w(rems(MARK_ROOM + width)),
+            LedgerLayout::Stacked => el.flex_1(),
+        })
+        .child(
+            div()
+                .flex_none()
+                .w(rems(MARK_BOX))
+                .debug_selector(move || shape.clone())
+                .child(lamp(state, palette).debug_selector(move || dot.clone())),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(rems(TYPE_LABEL))
+                        .line_height(rems(1.25))
+                        .text_color(match quiet {
+                            true => palette.faint,
+                            false => palette.text,
+                        })
+                        .child(name.to_string()),
+                )
+                .children(under),
+        )
+}
+
+/// The button of a step, or, where its card is open, the one that opens the
+/// card in Decide. While a step is `out` every button is inert, since the
+/// yard is asked one at a time.
 fn step_control(
-    key: &str,
     kind: &str,
     next: &Next,
     words: String,
     out: bool,
-    _palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> AnyElement {
     if let Some((bead, ask)) = next.card.clone() {
-        return kit_link(format!("providers in decide {key}"), IN_DECIDE)
-            .on_click(cx.listener(move |this, _, _, cx| this.open_card(bead.clone(), ask, cx)))
-            .into_any_element();
+        return ui::in_row(ui::button_bezel(
+            format!("providers in decide {kind}"),
+            OPEN_IN_DECIDE,
+        ))
+        .on_click(cx.listener(move |this, _, _, cx| this.open_card(bead.clone(), ask, cx)))
+        .into_any_element();
     }
     let step = next.step;
     let named = kind.to_string();
-    let selector = format!("providers step {key}");
-    Button::new(SharedString::from(selector.clone()))
-        .outline()
-        .label(words)
-        .debug_selector(move || selector.clone())
-        .flex_none()
-        .min_h(px(STEP_BUTTON))
-        .py_0()
-        .text_size(rems(TYPE_META))
+    ui::in_row(ui::button_bezel(format!("providers step {kind}"), words))
         .disabled(out)
-        .on_click(cx.listener(move |this, _, _, cx| match step {
-            ProviderStep::Remove => this.confirm_remove(&named, cx),
-            _ => {
-                this.next_provider_act();
-                this.change(cx, |m| m.provider_step(&named, step));
-            }
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.next_provider_act();
+            this.change(cx, |m| m.provider_step(&named, step));
         }))
         .into_any_element()
 }
 
-/// The entries of a Providers band's ⋯ menu (for the kit's `PopupMenu`):
-/// Show its groups and Ask its limits again, then, under a separator,
-/// Turn off or Turn on each kind of a band of several, Sign in again… for
-/// each kind the yard can sign in (`in Decide →` where its card is open
-/// among `cards`, which opens it), and Remove <Label>'s sign-in… in red for
-/// each kind that can.
+/// The words of a step's button, which files a card and so ends in "…": the
+/// kind named where the row has several to sign in.
+fn step_words(step: ProviderStep, label: &str, several: bool) -> String {
+    match (step, several) {
+        (ProviderStep::Install, _) => "Install\u{2026}".to_string(),
+        (ProviderStep::SignInAgain, _) => sign_in_words(label, several),
+        (ProviderStep::SignIn, _) => "Sign In\u{2026}".to_string(),
+        (ProviderStep::Off | ProviderStep::On | ProviderStep::Remove, _) => {
+            step.label().to_string()
+        }
+    }
+}
+
+/// The entries of a Providers row's ⋯ menu (for the kit's `PopupMenu`):
+/// Show Groups and Refresh Limits, then, under a separator, Turn Off or Turn
+/// On each kind of a row of several, Sign In Again… for each kind the yard
+/// can sign in (Open in Decide where its card is open among `cards`), and
+/// Remove <Label>'s Sign-In… in red for each kind that can.
 pub(crate) fn provider_menu_entries(
     acts: &BandActs,
     out: bool,
@@ -1603,17 +1503,17 @@ pub(crate) fn provider_menu_entries(
         let key = key.clone();
         entries.push(MenuEntry {
             selector: format!("providers menu item {key} groups"),
-            label: "Show its groups".to_string(),
+            label: "Show Groups".to_string(),
             separated: false,
             danger: false,
             disabled: false,
             act: Box::new(move |this, _, cx| this.show_provider_groups(&key, cx)),
         });
     }
-    if key.starts_with("block ") {
+    if acts.in_use() {
         entries.push(MenuEntry {
             selector: format!("providers menu item {key} limits"),
-            label: "Ask its limits again".to_string(),
+            label: "Refresh Limits".to_string(),
             separated: false,
             danger: false,
             disabled: false,
@@ -1623,16 +1523,14 @@ pub(crate) fn provider_menu_entries(
     let mut need_sep = !entries.is_empty();
     for (kind, label, on) in &acts.turns {
         let (kind, on) = (kind.clone(), *on);
-        let step = if on {
-            ProviderStep::Off
-        } else {
-            ProviderStep::On
+        let (step, turn) = match on {
+            true => (ProviderStep::Off, "Turn Off"),
+            false => (ProviderStep::On, "Turn On"),
         };
-        let words = format!("{} {label}", step.label());
         let separated = std::mem::take(&mut need_sep);
         entries.push(MenuEntry {
             selector: format!("providers menu item {kind} {}", step.word()),
-            label: words,
+            label: format!("{turn} {label}"),
             separated,
             danger: false,
             disabled: out,
@@ -1645,7 +1543,7 @@ pub(crate) fn provider_menu_entries(
         if let Some((bead, ask)) = next(kind, ProviderStep::SignIn, cards).card {
             entries.push(MenuEntry {
                 selector,
-                label: IN_DECIDE.to_string(),
+                label: OPEN_IN_DECIDE.to_string(),
                 separated,
                 danger: false,
                 disabled: false,
@@ -1678,16 +1576,56 @@ pub(crate) fn provider_menu_entries(
     entries
 }
 
-/// The popover of Remove <Label>'s sign-in…, at the control that opened it:
+/// The keys of the page's hint bar: Tab, which walks the rows; what the row
+/// walked to answers, and no key it does not; and ⌘R, which is the page's.
+/// None where the page has no row to walk.
+pub(crate) fn provider_bar_keys(acts: &[BandActs], walked: Option<&str>, mac: bool) -> Vec<Row> {
+    if acts.is_empty() {
+        return Vec::new();
+    }
+    let mut keys = vec![row("tab", "switch", mac)];
+    if let Some(band) = walked.and_then(|key| acts.iter().find(|band| band.key == key)) {
+        if let Some((_, on)) = band.switch {
+            let turn = match on {
+                true => "turn off",
+                false => "turn on",
+            };
+            keys.push(row("space", turn, mac));
+        }
+        if band.has_menu() {
+            keys.push(row(".", "menu", mac));
+        }
+        if !band.groups.is_empty() {
+            keys.push(row("g", "groups", mac));
+        }
+        if !band.removes.is_empty() {
+            keys.push(row("secondary-backspace", "remove sign-in", mac));
+        }
+    }
+    keys.push(row("secondary-r", "refresh limits", mac));
+    keys
+}
+
+/// The popover of Remove <Label>'s Sign-In…, at the control that opened it:
 /// the one question, with Cancel and Remove in red, which acts at once. A
 /// press outside it shuts it, asking nothing.
-fn confirm_panel(kind: &str, label: &str, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+fn confirm_panel(
+    kind: &str,
+    label: &str,
+    hang: Hang,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Div {
     let removed = kind.to_string();
     confirm_popover(
-        format!("providers {kind} confirm"),
+        Question::new(
+            format!("providers {kind} confirm"),
+            remove_question(label),
+            hang,
+        ),
         "remove",
-        remove_question(label),
         "Remove",
+        true,
         palette,
         cx,
         |this, cx| {
@@ -1698,202 +1636,132 @@ fn confirm_panel(kind: &str, label: &str, palette: Palette, cx: &mut Context<Foo
     )
 }
 
-/// The quiet line of a kind signed in and on that no stage uses:
-/// `no stage uses it yet`, plain words with nowhere to go.
-fn unstaged_line(kind: &str, label: Option<&str>, palette: Palette) -> AnyElement {
-    let words = match label {
-        Some(label) => format!("{label}: {UNSTAGED}"),
-        None => UNSTAGED.to_string(),
-    };
-    let selector = format!("providers unstaged {kind}");
-    div()
-        .debug_selector(move || selector.clone())
-        .child(meta_line(words, palette))
-        .into_any_element()
-}
-
-/// A band's extras as drawn: each step's control, for the band's right end,
-/// and the lines, for under its name.
-fn extras_drawn(
-    extras: &[Extra],
+/// The lines under a row's cells, the row's width: what needs the person,
+/// whole on as many lines as it takes, with the step that mends it at its
+/// end (of a list of models that failed, asking for it again, inert while
+/// the yard is asked); and a kind signed in and on that no stage uses. None
+/// where it has nothing to say.
+fn row_lines(
+    row: &Ledger<'_>,
+    cause: Option<(String, String)>,
     out: bool,
+    asking: bool,
     palette: Palette,
     cx: &mut Context<Footplate>,
-) -> (Vec<AnyElement>, Vec<AnyElement>) {
-    let steps = extras
+) -> Vec<AnyElement> {
+    let steps = row
+        .extras
         .iter()
         .filter(|extra| matches!(extra, Extra::Step { .. }))
         .count();
     let (mut buttons, mut lines) = (Vec::new(), Vec::new());
-    for extra in extras {
+    for extra in &row.extras {
         match extra {
-            Extra::Step { kind, label, next } => {
-                let words = match steps {
-                    1 => next.step.label().to_string(),
-                    _ => format!("Sign in {label} again"),
-                };
-                buttons.push(
-                    step_control(kind, kind, next, words, out, palette, cx).into_any_element(),
-                );
-            }
+            Extra::Step { kind, label, next } => buttons.push(step_control(
+                kind,
+                next,
+                step_words(next.step, label, steps > 1),
+                out,
+                cx,
+            )),
             Extra::Unstaged { kind, label } => {
-                lines.push(unstaged_line(kind, label.as_deref(), palette))
+                let words = match label {
+                    Some(label) => format!("{label}: {UNSTAGED_AFTER}"),
+                    None => UNSTAGED.to_string(),
+                };
+                let selector = format!("providers unstaged {kind}");
+                lines.push(
+                    meta_line(words, palette)
+                        .debug_selector(move || selector.clone())
+                        .into_any_element(),
+                )
             }
         }
     }
-    (buttons, lines)
+    // One read asks every agent of the yard for its models.
+    let unlisted = row.needs.iter().find_map(|need| match need {
+        Need::ModelsUnknown(kind) => Some(&kind.kind),
+        _ => None,
+    });
+    buttons.extend(unlisted.map(|kind| {
+        let again = ui::button_bezel(format!("providers list again {kind}"), "Try Again");
+        ui::in_row(again)
+            .disabled(out || asking)
+            .on_click(cx.listener(|this, _, _, cx| this.change(cx, Model::ask_providers)))
+            .into_any_element()
+    }));
+    let first = row.needs.first().copied();
+    let mut all = Vec::new();
+    if cause.is_some() || !buttons.is_empty() {
+        all.push(cause_row(cause, buttons, cause_color(first, palette)).into_any_element());
+    }
+    all.extend(lines);
+    all
 }
 
-/// A band of a kind the yard can bring in and does not run, under "Not in
-/// use": its state, and what needs the person of it (a sign-in lost).
+/// A row's cause and the buttons that mend it, on one line where the row has
+/// the room for both. `cause` is its debug selector and its words.
+fn cause_row(cause: Option<(String, String)>, buttons: Vec<AnyElement>, color: Rgba) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(rems(CELL_GAP))
+        .gap_y_1()
+        .children(cause.map(|(selector, words)| {
+            let words = text_measured(&selector, words);
+            div()
+                .debug_selector(move || selector.clone())
+                .flex_1()
+                .min_w(rems(CAUSE_LEAST))
+                .text_size(rems(TYPE_BODY))
+                .text_color(color)
+                .child(words)
+        }))
+        .when(!buttons.is_empty(), |el| {
+            el.child(
+                // A press on a button, of either side, is no press on the row.
+                own_press(div())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .flex_none()
+                    .ml_auto()
+                    .flex()
+                    .gap_2()
+                    .children(buttons),
+            )
+        })
+}
+
+/// What a kind the yard can bring in says of how far it is, in one sentence
+/// where the usage of a row in use stands.
+fn offer_words(state: &RowState) -> &'static str {
+    // A sign-in that was lost is none, whatever the kind still names.
+    let lost = matches!(&state.next, Some(next) if next.step == ProviderStep::SignInAgain);
+    match (state.installed, state.signed_in && !lost, state.unstaged) {
+        (false, ..) => NOT_INSTALLED,
+        (true, false, _) => "Installed, not signed in",
+        (true, true, true) => "Signed in, no stage uses it yet",
+        (true, true, false) => "Signed in, turned off",
+    }
+}
+
+/// A kind the yard can bring in and does not run, a row under "Not in Use":
+/// its state, and what needs the person of it (a sign-in lost).
 struct Offer<'a> {
     kind: &'a ProviderKind,
     state: RowState,
     needs: Vec<&'a Need<'a>>,
 }
 
-/// An offer's name block: a hollow lamp (red where its sign-in was lost or
-/// its last step was refused), the maker quiet, and under it how the kind
-/// signs in, or the cause in the accent.
-fn offer_cell<Tz: TimeZone>(
-    offer: &Offer<'_>,
-    failed: bool,
-    narrow: bool,
-    providers: &Providers,
-    now: &DateTime<Tz>,
-    palette: Palette,
-) -> Div
-where
-    Tz::Offset: Display,
-{
-    let kind = offer.kind;
-    let name = match kind.provider.is_empty() {
-        true => label(kind).to_string(),
-        false => kind.provider.clone(),
-    };
-    let word = kind.kind.clone();
-    let under = match offer.needs.is_empty() {
-        true => {
-            let ways = ways_words(&kind.ways);
-            (!ways.is_empty()).then(|| {
-                let word = word.clone();
-                meta_line(ways.to_string(), palette)
-                    .debug_selector(move || format!("providers ways {word}"))
-                    .into_any_element()
-            })
-        }
-        false => Some(
-            cause_lines(
-                format!("providers cause {word}"),
-                cause_line(&offer.needs, providers, now),
-                palette,
-            )
-            .into_any_element(),
-        ),
-    };
-    let state = band_lamp(&offer.needs, failed, true);
-    who(narrow)
-        .child(
-            lamp(state, palette)
-                .mt(px(LAMP_LINE_OFFSET))
-                .debug_selector({
-                    let word = word.clone();
-                    move || format!("providers dot {word}")
-                }),
-        )
-        .child(
-            who_words(narrow)
-                .child(
-                    div()
-                        .debug_selector({
-                            let word = word.clone();
-                            move || format!("providers offer name {word}")
-                        })
-                        .text_size(rems(TYPE_LABEL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.faint)
-                        .child(name),
-                )
-                .children(under),
-        )
-}
-
-/// An offer's steps, where a band in use has its windows: the three lamps
-/// with their words, installed, signed in and in use, each green where it is
-/// so, the next step's in the accent's outline and the rest hollow; that
-/// the yard can install it here, where it is not installed; and where the
-/// kind is signed in and on and no stage uses it, that line.
-fn offer_steps(offer: &Offer<'_>, palette: Palette) -> Div {
-    let kind = &offer.kind.kind;
-    let state = &offer.state;
-    let next_lamp = state.next.as_ref().and_then(|next| match next.step {
-        ProviderStep::Install => Some(0),
-        ProviderStep::SignIn | ProviderStep::SignInAgain => Some(1),
-        // The menu's steps are never the next one, and no lamp is theirs.
-        ProviderStep::Off | ProviderStep::On | ProviderStep::Remove => None,
-    });
-    let lamps = [
-        ("installed", state.installed),
-        ("signed in", state.signed_in),
-        ("in use", state.in_use),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(n, (words, lit))| {
-        let shown = match (next_lamp == Some(n), lit) {
-            (true, _) => Lamp::Next,
-            (false, true) => Lamp::Ok,
-            (false, false) => Lamp::Off,
-        };
-        let selector = format!("providers lamp {kind} {words}");
-        div()
-            .debug_selector(move || selector.clone())
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .child(lamp(shown, palette))
-            .child(
-                div()
-                    .text_size(rems(TYPE_META))
-                    .text_color(match lit {
-                        true => palette.text,
-                        false => palette.faint,
-                    })
-                    .whitespace_nowrap()
-                    .child(words),
-            )
-    });
-    let name = kind.clone();
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x(px(WINDOW_GAP))
-        .gap_y_1()
-        .min_w_0()
-        .children(lamps)
-        .when(offer.kind.installed == Some(false), |el| {
-            el.child(
-                meta_line(INSTALLS_HERE.to_string(), palette)
-                    .debug_selector(move || format!("providers installs {name}")),
-            )
-        })
-        .when(state.next.is_none() && state.unstaged, |el| {
-            el.child(unstaged_line(kind, None, palette))
-        })
-}
-
-/// A band's usage, between the name and the harness (the frame's H2): each
-/// window of each answer, a login's name before its windows' labels where
-/// the band has several answers (in words, never the hash of a key); and
-/// where it has no window to draw, "Limits" over the line that says why:
-/// the source could not read it (its words behind the pointer), the
-/// answers tell of no window, or no source reads it. Windows past the
-/// cell's three wrap under them.
+/// A row's usage: each window of each answer, a login's name before its
+/// windows' labels where the row has several answers (in words, never the
+/// hash of a key), and where it has no window to draw, why: the source could
+/// not read it (its words under the pointer), the answers tell of no window,
+/// or no source reads it. Windows past the cell's three wrap under them.
 fn usage_cell<Tz: TimeZone>(
     row: &Ledger<'_>,
-    narrow: bool,
+    layout: LedgerLayout,
     now: &DateTime<Tz>,
     mono: Option<&SharedString>,
     palette: Palette,
@@ -1901,7 +1769,7 @@ fn usage_cell<Tz: TimeZone>(
 where
     Tz::Offset: Display,
 {
-    let mut windows = div().flex().flex_wrap().gap_x_1().gap_y_1().min_w_0();
+    let mut windows: Vec<Stateful<Div>> = Vec::new();
     let mut said: Vec<(String, String, Option<String>)> = Vec::new();
     let logins = row.limits.len() > 1;
     for (at, limits) in row.limits.iter().enumerate() {
@@ -1924,9 +1792,10 @@ where
             if logins {
                 shown.label = format!("{} {}", login_words(&limits.login), shown.label);
             }
-            windows = windows.child(window_line(
+            windows.push(window_line(
                 &shown,
                 format!("{} {n}", named("window")),
+                layout,
                 mono,
                 palette,
             ));
@@ -1948,127 +1817,142 @@ where
             ));
         }
     }
-    // Narrow, the windows stack, and the cell keeps one window's width: a
-    // cell let shrink to nothing, beside a right end that keeps its own,
-    // drew its windows over the harness. Its margin keeps a gap before the
-    // harness, which the wide cell's three windows leave room for: at one
-    // window's width `used up` stood flush against "Harness" (footplate-4ffe).
-    let cell = div().min_w_0().flex().flex_col().map(|el| match narrow {
-        false => el.flex_none().w(rems(WINDOWS_CELL)),
-        true => el.flex_1().min_w(rems(WINDOW_CELL)).mr_3(),
-    });
-    // The lines wrap between words inside the cell: one kept on a line ran
-    // out of a narrow cell into the harness (footplate-4ffe).
-    let lines = (!said.is_empty()).then(|| {
-        div()
-            .min_w_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(caption(LIMITS, palette))
-            .children(said.into_iter().map(|(selector, words, tip)| {
-                let words = text_measured(&format!("{selector} words"), words);
-                let line = div()
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
-                    .text_size(rems(TYPE_CODE))
-                    .line_height(rems(VALUE_LINE))
-                    .text_color(palette.faint)
-                    .child(words);
-                match tip {
-                    Some(tip) => {
-                        line.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    }
-                    None => line,
+    usage_room(layout)
+        .flex()
+        .flex_col()
+        .gap_1()
+        .when(!windows.is_empty(), |el| {
+            el.child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x_2()
+                    .gap_y_1()
+                    .children(windows),
+            )
+        })
+        .children(said.into_iter().map(|(selector, words, tip)| {
+            let words = text_measured(&format!("{selector} words"), words);
+            let line = div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector.clone())
+                .min_w_0()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(words);
+            match tip {
+                Some(tip) => {
+                    line.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 }
-            }))
-    });
-    cell.child(windows).children(lines)
+                None => line,
+            }
+        }))
 }
 
-/// A band's harness cell: "Harness" over the labels of the kinds that
-/// reach the provider, in the code face; the models each lists, or why it
-/// lists none, under the pointer.
-fn harness_cell(
-    row: &Ledger<'_>,
-    mono: Option<&SharedString>,
-    palette: Palette,
-) -> Option<Stateful<Div>> {
-    let block = row.block?;
-    let labels: Vec<&str> = block.kinds.iter().map(|kind| label(kind)).collect();
-    let whole = labels.join(", ");
-    let tip: Vec<_> = block.kinds.iter().map(|kind| models_tip(kind)).collect();
+/// The room of the usage column: its width on one line, and what the line
+/// leaves where the row is stacked, two windows at the least.
+fn usage_room(layout: LedgerLayout) -> Div {
+    div().min_w_0().map(|el| match layout {
+        LedgerLayout::Line(_) => el.flex_none().w(rems(WINDOWS_CELL)),
+        LedgerLayout::Stacked => el.flex_1().min_w(rems(USAGE_LEAST)),
+    })
+}
+
+/// A row's harnesses: the labels of the kinds that reach the provider; the
+/// models each lists, or why it lists none, under the pointer.
+fn harness_cell(row: &Ledger<'_>, layout: LedgerLayout, palette: Palette) -> Stateful<Div> {
+    let kinds = row.block.map(|block| block.kinds.as_slice());
+    let kinds = kinds.unwrap_or_default();
+    let labels: Vec<&str> = kinds.iter().map(|kind| label(kind)).collect();
+    let tip: Vec<_> = kinds.iter().map(|kind| models_tip(kind)).collect();
     let selector = format!("providers harness {}", row.head);
     let cell = div();
     #[cfg(all(debug_assertions, unix))]
     let cell = crate::shot::model_tip(cell, row.head, "agents-models-earlier");
-    Some(
-        cell.id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .flex_none()
-            .w(rems(HARNESS_CELL))
-            .flex()
-            .flex_col()
-            .tooltip(move |window, cx| {
-                let tip = tip.clone();
-                Tooltip::element(move |_, _| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(tip.iter().map(|(models, earlier)| {
-                            div()
-                                .child(models.clone())
-                                .when_some(earlier.clone(), |el, words| {
-                                    el.child(div().text_color(palette.faint).child(words))
-                                })
-                        }))
+    harness_room(cell, layout)
+        .id(SharedString::from(selector.clone()))
+        .when(!kinds.is_empty(), |el| {
+            el.debug_selector(move || selector.clone())
+                .tooltip(move |window, cx| {
+                    let tip = tip.clone();
+                    Tooltip::element(move |_, _| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .children(tip.iter().map(|(models, earlier)| {
+                                div().child(models.clone()).when_some(
+                                    earlier.clone(),
+                                    |el, words| {
+                                        el.child(div().text_color(palette.faint).child(words))
+                                    },
+                                )
+                            }))
+                    })
+                    .build(window, cx)
                 })
-                .build(window, cx)
-            })
-            .child(caption("Harness", palette))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .overflow_hidden()
-                    .text_size(rems(TYPE_CODE))
-                    .line_height(rems(VALUE_LINE))
-                    .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-                    .child(whole),
-            ),
-    )
+        })
+        .child(div().min_w_0().truncate().child(labels.join(", ")))
 }
 
-/// What stands inside a provider's band: one line of its cells in the
-/// frame's padding, which wraps where the band has no room for it.
-fn face() -> Div {
-    div()
-        .w_full()
+/// The harness column's cell, at the size of its words.
+fn harness_room(cell: Div, layout: LedgerLayout) -> Div {
+    cell.flex_none()
+        .min_w_0()
+        .text_size(rems(TYPE_CODE))
+        .line_height(rems(VALUE_LINE))
+        .map(|el| match layout {
+            LedgerLayout::Line(_) => el.w(rems(HARNESS_CELL)),
+            // A long list of them ends at the row's edge.
+            LedgerLayout::Stacked => el.max_w_full(),
+        })
+}
+
+/// The column that counts who burns the provider, a line for each part of
+/// its words.
+fn uses_cell(uses: Option<(String, String)>, layout: LedgerLayout, palette: Palette) -> Div {
+    let cell = div().flex_none().map(|el| match layout {
+        LedgerLayout::Line(_) => el.w(rems(USES_CELL)).flex_col(),
+        LedgerLayout::Stacked => el.gap_x_1p5(),
+    });
+    let Some((selector, words)) = uses else {
+        return cell;
+    };
+    let parts: Vec<String> = words.split(" \u{b7} ").map(str::to_string).collect();
+    cell.debug_selector(move || selector.clone())
         .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_y_1p5()
-        .px_3()
-        .py_1()
-        .min_h(px(BAND_FACE))
+        .text_size(rems(TYPE_META))
+        .line_height(rems(VALUE_LINE))
+        .text_color(palette.faint)
+        .whitespace_nowrap()
+        .children(parts)
 }
 
-/// The lamp's cell at a band's left (the frame's 26).
-fn lamp_cell(state: Lamp, selector: String, palette: Palette) -> Div {
-    div()
-        .flex_none()
-        .w(rems(LAMP_CELL))
-        .flex()
-        .items_center()
-        .child(lamp(state, palette).debug_selector(move || selector.clone()))
+/// The heads of the page's columns, over its first row where the rows stand
+/// on one line. The name's stands over the names and not their marks.
+fn ledger_heads(layout: LedgerLayout, palette: Palette) -> Option<Div> {
+    let LedgerLayout::Line(name) = layout else {
+        return None;
+    };
+    let cells = [
+        ("", MARK_BOX),
+        ("Provider", name),
+        ("Usage", WINDOWS_CELL),
+        ("Harness", HARNESS_CELL),
+        ("Used By", USES_CELL),
+    ];
+    let cells = cells.map(|(words, width)| (words.into(), rems(width).into()));
+    Some(ui::group_heads(cells.into(), palette).debug_selector(|| "providers heads".to_string()))
 }
 
-/// What the page keeps of its acts, for the bands it draws: the band whose
-/// menu stands open, the kind whose Remove asks, the kind whose last step
+/// What the page keeps of its acts, for the rows it draws: the row whose
+/// menu stands open under its ⋯, the one whose menu a right press opened at
+/// the pointer, the kind whose Remove asks, the kind whose last step
 /// failed with the step and the yard's words, the kind pulled and its way,
-/// the band the keys walked to, and whether a step is out.
+/// and the row the keys walked to.
 pub(crate) struct PageActs<'a> {
     pub open: Option<&'a str>,
+    pub pressed: Option<&'a str>,
     pub menu: Option<&'a Entity<PopupMenu>>,
     pub spots: &'a PanelSpots,
     pub confirm: Option<&'a str>,
@@ -2077,38 +1961,45 @@ pub(crate) struct PageActs<'a> {
     pub focused: Option<&'a str>,
 }
 
-/// How many bands of the page stand green, red and hollow, for the head's
-/// count pills (the frame's H1): they add up to the bands.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct LampCounts {
-    pub green: usize,
-    pub red: usize,
-    pub hollow: usize,
-}
-
-impl LampCounts {
-    fn count(&mut self, state: Lamp) {
-        match state {
-            Lamp::Ok => self.green += 1,
-            Lamp::Failed => self.red += 1,
-            Lamp::Paused | Lamp::Off | Lamp::Next => self.hollow += 1,
-        }
+impl PageActs<'_> {
+    /// How the row of `acts` stands: walked to, or with its menu or its
+    /// question open.
+    fn row_state(&self, acts: Option<&BandActs>) -> RowFill {
+        let Some(acts) = acts else {
+            return RowFill::Rest;
+        };
+        let key = Some(acts.key.as_str());
+        let asks = self
+            .confirm
+            .is_some_and(|kind| acts.removes.iter().any(|(held, _)| held == kind));
+        RowFill::of(
+            self.focused == key,
+            self.open == key || self.pressed == key || asks,
+        )
     }
 }
 
 impl Footplate {
     /// Each act on the Providers page ends what the last one left: a
-    /// refused step's popover, a confirm, an open menu.
+    /// refused step's popover, a confirm, an open menu, and the Edit panel
+    /// that stands in view. One that waits on another page is none of its.
     pub(crate) fn next_provider_act(&mut self) {
         self.agents_failed = None;
         self.agents_undo_failed = None;
-        self.agents_editing = None;
-        self.agents_route_editing = None;
+        if self.group_panel_shown() {
+            self.agents_editing = None;
+        }
+        if self.route_panel_shown() {
+            self.agents_route_editing = None;
+        }
         self.agents_route_confirm = None;
         self.agents_route_failed = None;
+        self.depots.confirm = None;
+        self.depots.failed = None;
         self.providers_failed = None;
         self.providers_confirm = None;
         self.providers_menu = None;
+        self.menu_point = None;
         self.agents_group_scroll_to = None;
     }
 
@@ -2116,10 +2007,19 @@ impl Footplate {
     /// one at a time, as the yard card's does.
     pub(crate) fn toggle_providers_menu(&mut self, key: &str, cx: &mut Context<Self>) {
         let open = self.providers_menu.as_deref() == Some(key);
+        let holds =
+            (self.provider_band_acts().iter()).any(|band| band.key == key && band.has_menu());
         self.next_provider_act();
-        if !open {
+        if !open && holds {
             self.providers_menu = Some(key.to_string());
         }
+        cx.notify();
+    }
+
+    /// A press on a row: the keys act on it from here on.
+    fn press_provider(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.next_provider_act();
+        self.agents_band = Some(key.to_string());
         cx.notify();
     }
 
@@ -2243,6 +2143,7 @@ impl Footplate {
             Some(group) => self.show_group(&group, cx),
             None => {
                 self.agents_entry = YardEntry::Groups;
+                self.agents_row_to = true;
                 self.agents_band = None;
                 cx.notify();
             }
@@ -2257,15 +2158,13 @@ impl Footplate {
     }
 }
 
-/// A band's right end: its uses, then what it offers (its steps' buttons,
-/// its ⋯ with the menu or the confirm floating under it, its switch with a
-/// refused step's popover floating under it), each control holding what
-/// floats from it.
+/// A row's controls at its end: its ⋯ with the menu or the question floating
+/// under it, and its switch with a refused step's popover under that; the
+/// popover hangs from the end itself, `end_spot`, where the row has neither.
 #[allow(clippy::too_many_arguments)]
-fn band_end(
-    spot_key: String,
-    uses: Option<(String, String)>,
-    buttons: Vec<AnyElement>,
+fn row_end(
+    end_spot: String,
+    step: Option<AnyElement>,
     acts: Option<&BandActs>,
     on: Option<bool>,
     page: &PageActs<'_>,
@@ -2274,105 +2173,147 @@ fn band_end(
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Div {
-    // Grows to push to the line's right, but from the width of what it
-    // holds: a zero basis (`flex_1`) always fit the line, so it never
-    // wrapped and its content spilled left over the harness.
     let mut end = div()
-        .flex_grow_1()
-        .flex_shrink_0()
+        .flex_none()
+        .min_w(rems(BAND_END))
         .flex()
         .items_center()
         .justify_end()
-        .gap_2p5();
-    if let Some((selector, words)) = uses {
-        end = end.child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .child(caption("\u{a0}", palette))
-                .child(
-                    div()
-                        .debug_selector(move || selector.clone())
-                        .text_size(rems(TYPE_CODE))
-                        .line_height(rems(VALUE_LINE))
-                        .text_color(palette.faint)
-                        .whitespace_nowrap()
-                        .child(words),
-                ),
-        );
-    }
-    end = end.children(buttons);
+        .gap(px(END_GAP))
+        // A press on a control is not the row's.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(step.map(|step| own_press(div()).flex_none().child(step)));
     let mut why = why;
-    if let Some(acts) = acts {
-        let key = acts.key.clone();
+    if let Some(acts) = acts.filter(|acts| acts.has_menu()) {
+        let spot = format!("providers menu {}", acts.key);
         let open = page.open == Some(acts.key.as_str());
         let confirm = page.confirm.and_then(|kind| {
-            acts.removes
-                .iter()
-                .find(|(held, _)| held == kind)
-                .map(|(kind, label)| confirm_panel(kind, label, palette, cx))
+            let (kind, label) = acts.removes.iter().find(|(held, _)| held == kind)?;
+            let hang = page.spots.hang(&spot, CONFIRM_TALL);
+            Some(confirm_panel(kind, label, hang, palette, cx))
         });
         let menu = open
             .then_some(page.menu.cloned())
             .flatten()
             .map(|popup| menu_frame(format!("providers menu list {}", acts.key), popup, cx));
         let dots = dots_control(
-            format!("providers menu {key}"),
+            spot.clone(),
             open,
             cx.listener({
-                let key = key.clone();
+                let key = acts.key.clone();
                 move |this, _, _, cx| this.toggle_providers_menu(&key, cx)
             }),
         );
-        let switch_why = on.is_some().then(|| why.take()).flatten();
-        let dots_float = confirm.or(menu).or_else(|| why.take());
-        end = end.child(kit_hang(
-            dots,
-            format!("providers menu {key}"),
-            page.spots,
-            dots_float,
-        ));
-        if let (Some(on), Some((kind, _))) = (on, acts.switch.as_ref()) {
-            let kind_key = kind.clone();
-            let kind = kind.clone();
-            let tip = match on {
-                true => "on: pull to turn it off".to_string(),
-                false => "off: pull to turn it on".to_string(),
-            };
-            let selector = format!("providers switch {kind}");
-            let click = (!out).then(|| {
-                cx.listener(move |this, _: &bool, window, cx| {
-                    // The kit's Switch focuses itself on click even with
-                    // tab_stop(false); returning focus keeps Agents keys active
-                    // when Tab leaves this entry.
-                    window.focus(&this.focus, cx);
-                    this.pull_provider(&kind, !on, cx);
-                })
-            });
-            let switch = switch_control(selector, on, tip, click);
-            end = end.child(kit_hang(
-                div().relative().flex_none().child(switch),
-                format!("providers switch {kind_key}"),
-                page.spots,
-                switch_why,
-            ));
-        }
+        let float = confirm
+            .or(menu)
+            .or_else(|| on.is_none().then(|| why.take()).flatten());
+        end = end.child(kit_hang(dots, spot, page.spots, float));
     }
-    kit_hang(end.relative(), spot_key, page.spots, why)
+    if let (Some(on), Some((kind, _))) = (on, acts.and_then(|acts| acts.switch.as_ref())) {
+        let spot = format!("providers switch {kind}");
+        let tip = match on {
+            true => "Turn Off",
+            false => "Turn On",
+        };
+        let click = (!out).then(|| {
+            let kind = kind.clone();
+            cx.listener(move |this, _: &bool, window, cx| {
+                // The kit's Switch focuses itself on click even with
+                // tab_stop(false); returning focus keeps Agents keys active
+                // when Tab leaves this entry.
+                window.focus(&this.focus, cx);
+                this.pull_provider(&kind, !on, cx);
+            })
+        });
+        let switch = switch_control(spot.clone(), on, tip.to_string(), click);
+        end = end.child(kit_hang(
+            // The kit's Switch takes the focus with a press of either button;
+            // a right press on it is nobody's, and gives the keys back.
+            div()
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, window, cx| {
+                        window.focus(&this.focus, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .relative()
+                .flex_none()
+                .child(switch),
+            spot,
+            page.spots,
+            why.take(),
+        ));
+    }
+    kit_hang(end.relative(), end_spot, page.spots, why)
 }
 
-/// The "Providers" entry's bands: one for each provider that a kind in use
-/// reaches, in one row of the frame's cells: its lamp, its name with its
-/// plan, its usage windows, its harness, and at its right end its groups,
-/// its ⋯ and its switch; then a band for each thing that needs the person
-/// and stands in no provider's band; then, under "Not in use", a band for
-/// each kind the yard can bring in, with its three lamps and its next step;
-/// and the kinds it cannot on a quiet line under them. Before the read of
-/// `Providers`, the page holds the bands of the needs alone, which the
-/// status says. Where the pane is `narrow` the cells take what the line
-/// leaves, and a band wraps. `page` is what the window keeps of the page's
-/// acts. It answers the bands' lamps counted, for the head's pills.
+/// What the page draws a row of, whatever stands in it: its selector, how
+/// it stands, its acts and whether it is the first and the last of its group.
+struct Shell<'a> {
+    selector: String,
+    acts: Option<&'a BandActs>,
+    fill: RowFill,
+    ends: (bool, bool),
+}
+
+/// A row of the page: `cells` on one line, or the first and the `end` over
+/// the others where it is stacked, and `lines` under them, the row's width.
+/// A press on it has the keys act on it, and a right press opens its menu.
+fn ledger_row(
+    shell: Shell<'_>,
+    (name, cells, end): (AnyElement, Vec<AnyElement>, AnyElement),
+    lines: Vec<AnyElement>,
+    layout: LedgerLayout,
+    scroll: Option<AnyElement>,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> AnyElement {
+    let line = || div().w_full().flex().items_center().gap(rems(CELL_GAP));
+    let under = || div().w_full().pl(rems(MARK_ROOM));
+    let inside = div().flex_1().min_w_0().flex().flex_col().gap_1();
+    let inside = match layout {
+        LedgerLayout::Line(_) => inside.child(line().child(name).children(cells).child(end)),
+        LedgerLayout::Stacked => inside.child(line().child(name).child(end)).child(
+            under()
+                .flex()
+                .flex_wrap()
+                .items_end()
+                .gap_x(rems(CELL_GAP))
+                .gap_y_1()
+                .children(cells),
+        ),
+    };
+    let inside = inside.children(lines.into_iter().map(|line| under().child(line)));
+    let row = page_row(
+        shell.selector,
+        shell.ends,
+        shell.fill,
+        shell.acts.is_some(),
+        palette,
+    )
+    .child(inside)
+    .children(scroll);
+    let Some(acts) = shell.acts else {
+        return row.into_any_element();
+    };
+    let key = acts.key.clone();
+    let row = row.on_click(cx.listener(move |this, _, _, cx| this.press_provider(&key, cx)));
+    match acts.has_menu() {
+        true => menu_on_right_press(row, acts.key.clone(), cx).into_any_element(),
+        false => row.into_any_element(),
+    }
+}
+
+/// The "Providers" entry's page: a row for each provider that a kind in use
+/// reaches, its mark, its name with its plan, its usage windows, its harness,
+/// who burns it, its ⋯ and its switch, and under them what needs the person;
+/// then a row for each thing that needs the person and is of no provider's
+/// row; then, under "Not in Use", a row for each kind the yard can bring in,
+/// with how far it is and its next step; and the kinds it cannot on a quiet
+/// line under them. Before the read of `Providers`, the page holds the rows
+/// of the needs alone, which the status says. `page` is what the window keeps
+/// of the page's acts, and `scroll` what brings a row in view, by its key.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn providers_available(
     body: Stateful<Div>,
@@ -2380,11 +2321,12 @@ pub(crate) fn providers_available(
     needing: &[Need<'_>],
     providers: Option<&Providers>,
     status: Option<&ProviderStatus>,
-    narrow: bool,
+    layout: LedgerLayout,
     page: PageActs<'_>,
+    scroll: impl Fn(&str, bool, &mut Context<Footplate>) -> Option<AnyElement>,
     palette: Palette,
     cx: &mut Context<Footplate>,
-) -> (Stateful<Div>, LampCounts) {
+) -> Stateful<Div> {
     let now = chrono::Local::now();
     let mono = select::mono(cx);
     let none = Providers::default();
@@ -2396,7 +2338,6 @@ pub(crate) fn providers_available(
     let paused: Vec<&str> = status
         .map(|status| status.paused.iter().map(|p| p.group.as_str()).collect())
         .unwrap_or_default();
-    let mut counts = LampCounts::default();
     let offers: Vec<Offer> = not_in_use(known)
         .into_iter()
         .map(|kind| Offer {
@@ -2411,8 +2352,8 @@ pub(crate) fn providers_available(
         })
         .collect();
     let (by_block, alone) = needs_by_block(&blocks, needing, known, status);
-    // A sign-in lost of a kind that has a band under "Not in use" stands in
-    // that band, and not in one of its own as well.
+    // A sign-in lost of a kind that has a row under "Not in Use" stands in
+    // that row, and not in one of its own as well.
     let alone: Vec<Ledger> = alone
         .into_iter()
         .filter(|need| {
@@ -2440,7 +2381,7 @@ pub(crate) fn providers_available(
         .collect();
     let mut rows: Vec<(Ledger, Option<&BandActs>)> = Vec::new();
     for ((block, needs), band) in blocks.iter().zip(by_block).zip(&acts) {
-        // What the band offers of its kinds: "Sign in again" for each whose
+        // What the row offers of its kinds: "Sign In Again…" for each whose
         // sign-in was lost, and the line of each signed in that no stage
         // uses.
         let several = block.kinds.len() > 1;
@@ -2484,8 +2425,8 @@ pub(crate) fn providers_available(
         ));
     }
     rows.extend(alone.into_iter().map(|row| (row, None)));
-    // The popover of a refused step, for the band that holds its kind.
-    let why_for = |kinds: &[&ProviderKind], cx: &mut Context<Footplate>| -> Option<Div> {
+    // The popover of a refused step, for the row that holds its kind.
+    let why_for = |kinds: &[&ProviderKind], end: &str, cx: &mut Context<Footplate>| {
         let (kind, step, words) = page.failed?;
         let held = kinds.iter().find(|held| held.kind == kind)?;
         Some(why_panel(
@@ -2493,14 +2434,17 @@ pub(crate) fn providers_available(
             stayed(label(held), step),
             words,
             kind_fix(held, needing, status, &cards),
+            page.spots.hang(end, WHY_TALL),
             palette,
             cx,
         ))
     };
+    let headed = matches!(layout, LedgerLayout::Line(_));
     let mut body = body;
     if !rows.is_empty() {
-        let mut bands = div().flex_none().flex().flex_col().gap_1p5();
-        for (row, band) in &rows {
+        let count = rows.len();
+        let mut drawn = Vec::new();
+        for (place, (row, band)) in rows.iter().enumerate() {
             let kinds: Vec<&ProviderKind> = match row.block {
                 Some(block) => block.kinds.clone(),
                 None => row
@@ -2533,169 +2477,158 @@ pub(crate) fn providers_available(
             });
             let over = row.over(&now);
             let state = band_lamp(&row.needs, failed || over, off);
-            counts.count(state);
-            let (buttons, lines) = extras_drawn(&row.extras, out, palette, cx);
-            let why = why_for(&kinds, cx);
-            let focused = band.is_some_and(|band| page.focused == Some(band.key.as_str()));
             let head = row.head.to_string();
             let selector = match (row.block, row.needs.first()) {
                 (None, Some(need)) => format!("providers need {}", need_key(need)),
                 _ => format!("providers block {head}"),
             };
             let end_spot = format!("{selector} end");
-            let shell = band_shell(
-                selector,
-                match off {
-                    true => Tone::Quiet,
-                    false => Tone::Plain,
-                },
-                palette,
-            )
-            .map(|shell| match (failed, focused) {
-                (true, _) => shell.border_color(failed_edge(palette)),
-                (false, true) => shell.border_color(palette.accent),
-                (false, false) => shell,
-            });
+            let why = why_for(&kinds, &end_spot, cx);
             let uses = row
                 .block
                 .map(|block| (format!("providers uses {head}"), band_uses(block, &paused)));
-            let mut line = face()
-                .child(lamp_cell(state, format!("providers dot {head}"), palette))
-                .child(
-                    name_cell(
-                        row,
-                        over,
-                        narrow,
-                        known,
-                        &now,
-                        lines,
-                        mono.as_ref(),
-                        palette,
-                    )
-                    // The line wraps, so its cells carry their gaps as margins:
-                    // with none the red cause ran flush into the first window's
-                    // label (footplate-rraf). `piece_band` gives its names the same.
-                    .mr(px(BAND_GAP)),
+            let cause = (!row.needs.is_empty()).then(|| {
+                (
+                    format!("providers cause {head}"),
+                    cause_line(&row.needs, known, &now),
                 )
-                .child(usage_cell(row, narrow, &now, mono.as_ref(), palette));
-            if let Some(harness) = harness_cell(row, mono.as_ref(), palette) {
-                line = line.child(harness);
+            });
+            // Its place in its columns is kept where one row stands under
+            // another's heads, and no empty cell where it is stacked.
+            let mut cells = Vec::new();
+            if headed || !row.limits.is_empty() || !row.unread.is_empty() {
+                cells
+                    .push(usage_cell(row, layout, &now, mono.as_ref(), palette).into_any_element());
             }
-            line = line.child(band_end(
-                end_spot, uses, buttons, *band, on, &page, why, out, palette, cx,
+            if headed || row.block.is_some() {
+                cells.push(harness_cell(row, layout, palette).into_any_element());
+                cells.push(uses_cell(uses, layout, palette).into_any_element());
+            }
+            let name = name_cell(row, state, over, layout, known, &now, off, palette);
+            let end = row_end(end_spot, None, *band, on, &page, why, out, palette, cx);
+            drawn.push(ledger_row(
+                Shell {
+                    selector,
+                    acts: *band,
+                    fill: page.row_state(*band),
+                    ends: (place == 0 && !headed, place + 1 == count),
+                },
+                (name.into_any_element(), cells, end.into_any_element()),
+                row_lines(row, cause, out, model.providers_asking(), palette, cx),
+                layout,
+                band.and_then(|band| scroll(&band.key, place == 0, cx)),
+                palette,
+                cx,
             ));
-            bands = bands.child(
-                shell
-                    .when(off, |el| el.text_color(palette.faint))
-                    .child(line),
-            );
         }
-        body = body.child(bands);
+        body = body.child(
+            page_group("providers rows", palette)
+                .children(ledger_heads(layout, palette))
+                .children(drawn),
+        );
     }
     if !offers.is_empty() {
-        // The heading: where the bands in use end and the kinds the yard can
-        // bring in start, over bands of their own.
         body = body.child(
             div()
                 .debug_selector(|| "providers not in use".to_string())
-                .text_size(rems(TYPE_META))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.faint)
-                .child(NOT_IN_USE),
+                .flex_none()
+                .child(ui::section_label("providers-spare", NOT_IN_USE, palette)),
         );
-        let mut bands = div().flex_none().flex().flex_col().gap_1p5();
-        for offer in &offers {
+        let count = offers.len();
+        let mut drawn = Vec::new();
+        for (place, offer) in offers.iter().enumerate() {
             let word = offer.kind.kind.clone();
+            let band = acts.iter().find(|band| band.key == format!("offer {word}"));
             let failed = page.failed.is_some_and(|(kind, ..)| kind == word);
-            let needs = !offer.needs.is_empty();
-            counts.count(band_lamp(&offer.needs, failed, true));
-            let focused = page.focused == Some(format!("offer {word}").as_str());
-            let shell =
-                band_shell(format!("providers offer {word}"), Tone::Spare, palette).map(|shell| {
-                    match (failed || needs, focused) {
-                        (true, _) => shell.border_color(failed_edge(palette)),
-                        (false, true) => shell.border_color(palette.accent),
-                        (false, false) => shell,
-                    }
-                });
-            let mut end = vec![
-                chip(
-                    format!("providers chip {word}"),
-                    label(offer.kind).to_string(),
-                    false,
-                    palette,
-                )
-                .into_any_element(),
-            ];
-            // Remove sign-in…, the one step of a kind no group runs, as a
-            // button of its own, with its popover under it.
-            let removes = acts
-                .iter()
-                .find(|band| band.key == format!("offer {word}"))
-                .is_some_and(|band| band.holds(&word));
-            if removes {
-                let confirm = (page.confirm == Some(word.as_str()))
-                    .then(|| confirm_panel(&word, label(offer.kind), palette, cx));
-                let next = next(&word, ProviderStep::Remove, &cards);
-                end.push(
-                    kit_hang(
-                        div().relative().flex_none().child(step_control(
-                            &format!("{word} remove"),
-                            &word,
-                            &next,
-                            "Remove sign-in\u{2026}".to_string(),
-                            out,
-                            palette,
-                            cx,
-                        )),
-                        format!("providers offer {word} remove"),
-                        page.spots,
-                        confirm,
-                    )
-                    .into_any_element(),
-                );
-            }
-            end.extend(offer.state.next.as_ref().map(|next| {
+            let end_spot = format!("providers offer {word} end");
+            let why = why_for(&[offer.kind], &end_spot, cx);
+            let step = offer.state.next.as_ref().map(|next| {
                 step_control(
                     &word,
-                    &word,
                     next,
-                    next.step.label().to_string(),
+                    step_words(next.step, label(offer.kind), false),
                     out,
-                    palette,
                     cx,
                 )
-                .into_any_element()
-            }));
-            let why = why_for(&[offer.kind], cx);
-            bands = bands.child(
-                shell.child(
-                    face()
-                        .gap_x_4()
-                        .child(offer_cell(offer, failed, narrow, known, &now, palette))
-                        .child(offer_steps(offer, palette).flex_1())
-                        .child(kit_hang(
-                            div()
-                                .relative()
-                                .flex_none()
-                                .ml_auto()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .children(end),
-                            format!("providers offer {word} end"),
-                            page.spots,
-                            why,
-                        )),
+            });
+            let ways = ways_words(&offer.kind.ways);
+            let under = (!ways.is_empty()).then(|| {
+                let word = word.clone();
+                meta_line(ways.to_string(), palette)
+                    .line_height(rems(1.))
+                    .debug_selector(move || format!("providers ways {word}"))
+            });
+            let said = offer_words(&offer.state);
+            let name = named_cell(
+                div()
+                    .id(SharedString::from(format!("providers offer name {word}")))
+                    .debug_selector({
+                        let word = word.clone();
+                        move || format!("providers offer name {word}")
+                    }),
+                (
+                    band_lamp(&offer.needs, failed, true),
+                    format!("providers dot {word}"),
                 ),
+                match offer.kind.provider.as_str() {
+                    "" => label(offer.kind),
+                    maker => maker,
+                },
+                under,
+                layout,
+                true,
+                palette,
             );
+            let state =
+                usage_room(layout).child(meta_line(said.to_string(), palette).debug_selector({
+                    let word = word.clone();
+                    move || match said == NOT_INSTALLED {
+                        true => format!("providers installs {word}"),
+                        false => format!("providers state {word}"),
+                    }
+                }));
+            let harness = harness_room(div(), layout)
+                .text_color(palette.faint)
+                .child(label(offer.kind).to_string());
+            let end = row_end(end_spot, step, band, None, &page, why, out, palette, cx)
+                .when(headed, |el| el.flex_1());
+            let lines = (!offer.needs.is_empty()).then(|| {
+                let cause = (
+                    format!("providers cause {word}"),
+                    cause_line(&offer.needs, known, &now),
+                );
+                let color = cause_color(offer.needs.first().copied(), palette);
+                cause_row(Some(cause), Vec::new(), color).into_any_element()
+            });
+            drawn.push(ledger_row(
+                Shell {
+                    selector: format!("providers offer {word}"),
+                    acts: band,
+                    fill: page.row_state(band),
+                    ends: (place == 0, place + 1 == count),
+                },
+                (
+                    name.into_any_element(),
+                    vec![state.into_any_element(), harness.into_any_element()],
+                    end.into_any_element(),
+                ),
+                lines.into_iter().collect(),
+                layout,
+                band.and_then(|band| scroll(&band.key, place == 0 && rows.is_empty(), cx)),
+                palette,
+                cx,
+            ));
         }
-        body = body.child(bands);
+        body = body.child(page_group("providers spare rows", palette).children(drawn));
     }
     if let Some(providers) = providers {
         let idle = idle(providers);
         if !idle.is_empty() {
-            body = body.child(quiet("providers idle", idle_line(&idle), palette));
+            body = body.child(
+                quiet("providers idle", idle_line(&idle), palette)
+                    .pt_3()
+                    .px(px(ui::GROUP_SIDE)),
+            );
         }
         if providers.kinds.is_empty() {
             body = body.child(quiet(
@@ -2705,7 +2638,7 @@ pub(crate) fn providers_available(
             ));
         }
     }
-    (body, counts)
+    body
 }
 
 #[cfg(test)]
@@ -3102,13 +3035,13 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Show its groups",
-                "Ask its limits again",
-                "Turn off claude",
-                "Turn off opencode",
-                "Sign in to claude again\u{2026}",
-                "Sign in to opencode again\u{2026}",
-                "Remove claude's sign-in\u{2026}",
+                "Show Groups",
+                "Refresh Limits",
+                "Turn Off claude",
+                "Turn Off opencode",
+                "Sign In to claude Again\u{2026}",
+                "Sign In to opencode Again\u{2026}",
+                "Remove claude's Sign-In\u{2026}",
             ]
         );
         assert_eq!(
@@ -3116,19 +3049,19 @@ mod tests {
             [
                 (
                     "providers menu item block word codex groups".to_string(),
-                    "Show its groups".to_string(),
+                    "Show Groups".to_string(),
                     false,
                     false
                 ),
                 (
                     "providers menu item block word codex limits".to_string(),
-                    "Ask its limits again".to_string(),
+                    "Refresh Limits".to_string(),
                     false,
                     false
                 ),
                 (
                     "providers menu item codex sign_in".to_string(),
-                    "Sign in again\u{2026}".to_string(),
+                    "Sign In Again\u{2026}".to_string(),
                     true,
                     false
                 ),
@@ -3140,7 +3073,7 @@ mod tests {
             items(&acts[1], true, &open)[2],
             (
                 "providers menu item codex sign_in".to_string(),
-                "in Decide \u{2192}".to_string(),
+                OPEN_IN_DECIDE.to_string(),
                 true,
                 false
             )
@@ -3148,7 +3081,7 @@ mod tests {
         // Another step's card does not stand for it.
         assert_eq!(
             items(&acts[1], false, &[card("codex", "install", 7)])[2].1,
-            "Sign in again\u{2026}"
+            "Sign In Again\u{2026}"
         );
         // The words.
         assert_eq!(stayed("Codex", ProviderStep::Off), "Codex stayed on");
@@ -3157,7 +3090,7 @@ mod tests {
             stayed("Kimi", ProviderStep::Remove),
             "Kimi stayed signed in"
         );
-        assert_eq!(remove_words("Kimi"), "Remove Kimi's sign-in\u{2026}");
+        assert_eq!(remove_words("Kimi"), "Remove Kimi's Sign-In\u{2026}");
         assert_eq!(
             remove_question("Kimi"),
             "Remove Kimi's sign-in from the yard? This deletes its key and signs it out. It cannot be undone."
@@ -3268,16 +3201,16 @@ mod tests {
         let ways = |ways: &[&str]| ways.iter().map(|way| way.to_string()).collect::<Vec<_>>();
         assert_eq!(
             ways_words(&ways(&["ChatGPT", "API key"])),
-            "subscription or key"
+            "Subscription or key"
         );
         assert_eq!(
             ways_words(&ways(&[
                 "Claude subscription",
                 "Anthropic Console (API usage billing)"
             ])),
-            "subscription"
+            "Subscription"
         );
-        assert_eq!(ways_words(&ways(&["API key"])), "key");
+        assert_eq!(ways_words(&ways(&["API key"])), "Key");
         assert_eq!(ways_words(&[]), "");
     }
 
@@ -3621,12 +3554,12 @@ mod tests {
         assert!(!unread_by_sources(&ProviderStatus::default(), pi));
         assert_eq!(
             no_usage_line(&kind("codex", "Codex", "OpenAI", true)),
-            "no source of this yard reads Codex's limits"
+            "No source of this yard reads Codex's limits"
         );
         // A yard that sent no label is named by the kind.
         assert_eq!(
             no_usage_line(&kind("agy", "", "", true)),
-            "no source of this yard reads agy's limits"
+            "No source of this yard reads agy's limits"
         );
     }
 
@@ -3926,18 +3859,6 @@ mod tests {
             need_head(&Need::ModelsUnknown(&silent), &providers),
             "opencode"
         );
-        // Under the name a cause stands a line for each of its parts, none
-        // wrapped; gpui's `truncate()` ends a long part where the block ends.
-        assert_eq!(
-            cause_parts("Claude Code sign-in lost 2h ago \u{b7} crew shaper"),
-            ["Claude Code sign-in lost 2h ago", "crew shaper"]
-        );
-        assert_eq!(
-            cause_parts("5h used up until 16:08"),
-            ["5h used up until 16:08"]
-        );
-        let long = "a very long cause ".repeat(4);
-        assert_eq!(cause_parts(&long), [long]);
     }
 
     /// What needs the person stands in the row of each provider it is
@@ -4032,7 +3953,11 @@ mod tests {
             cause_line(&[&needing[3], &needing[6]], &providers, &now),
             "5h used up until 14:21 \u{b7} opencode lists no models: no lister"
         );
-        assert_eq!(band_lamp(&[&needing[6]], false, false), Lamp::Next);
+        assert_eq!(band_lamp(&[&needing[6]], false, false), Lamp::Needs);
+        assert_eq!(
+            (lamp_word(Lamp::Needs), lamp_word(Lamp::Next)),
+            ("you", "turn")
+        );
         assert_eq!(band_lamp(&[&needing[6]], true, false), Lamp::Failed);
         assert_eq!(
             band_lamp(&[&needing[0], &needing[6]], false, false),
@@ -4170,7 +4095,7 @@ mod tests {
 
     /// A window's cell holds its bar, the gap after it (8 pixels, gpui's
     /// `gap_2`) and `used up` in the code face at a Mac's 0.6 em a glyph,
-    /// and the windows' cell holds three of them and their 18 pixel gaps.
+    /// and the windows' cell holds three of them and the gaps between them.
     /// The test platform's text does not show the overflow; a Mac shot does
     /// (footplate-4ffe).
     #[test]
@@ -4182,6 +4107,112 @@ mod tests {
             WINDOW_CELL * 16.,
             BAR_WIDE + 8. + words
         );
-        assert_eq!(WINDOWS_CELL, 3. * WINDOW_CELL + 2. * 18. / 16.);
+        assert_eq!(WINDOWS_CELL, 3. * WINDOW_CELL + 2. * 0.5);
+    }
+
+    /// The bar under the page names the keys that act on the row walked to
+    /// and no other, and Refresh Limits, which is the page's.
+    #[test]
+    fn the_bar_names_what_acts_on_the_row_walked_to() {
+        let keys = |acts: &[BandActs], walked: Option<&str>| {
+            let words: Vec<_> = provider_bar_keys(acts, walked, true)
+                .into_iter()
+                .map(|key| key.what)
+                .collect();
+            words
+        };
+        let mut codex = BandActs {
+            key: "block word codex".into(),
+            groups: vec!["codex-workers".into()],
+            switch: Some(("codex".into(), true)),
+            turns: Vec::new(),
+            sign_ins: Vec::new(),
+            removes: vec![("codex".into(), "Codex".into())],
+        };
+        assert!(keys(&[], None).is_empty());
+        assert_eq!(keys(&[codex.clone()], None), ["switch", "refresh limits"]);
+        assert_eq!(
+            keys(&[codex.clone()], Some("another")),
+            ["switch", "refresh limits"]
+        );
+        assert_eq!(
+            keys(&[codex.clone()], Some("block word codex")),
+            [
+                "switch",
+                "turn off",
+                "menu",
+                "groups",
+                "remove sign-in",
+                "refresh limits"
+            ]
+        );
+        codex.switch = Some(("codex".into(), false));
+        codex.removes.clear();
+        assert_eq!(
+            keys(&[codex.clone()], Some("block word codex")),
+            ["switch", "turn on", "menu", "groups", "refresh limits"]
+        );
+    }
+
+    /// A kind that is not in use says how far it is in one sentence, and its
+    /// button says the step, with the kind named where a row has several.
+    #[test]
+    fn a_kind_not_in_use_says_how_far_it_is_and_its_step() {
+        let none: [Need; 0] = [];
+        let words = |kind: &ProviderKind| offer_words(&row_state(kind, &none, None, &[]));
+        assert_eq!(words(&bringable(false, true, "")), NOT_INSTALLED);
+        assert_eq!(
+            words(&bringable(true, true, "")),
+            "Installed, not signed in"
+        );
+        assert_eq!(
+            words(&bringable(true, true, "ChatGPT")),
+            "Signed in, no stage uses it yet"
+        );
+        // Its sign-in was lost: the row says no other than its cause.
+        let codex = bringable(true, true, "ChatGPT");
+        let lost = [Need::SignedOut {
+            kind: &codex.kind,
+            at: "",
+            who: String::new(),
+        }];
+        assert_eq!(
+            offer_words(&row_state(&codex, &lost, None, &[])),
+            "Installed, not signed in"
+        );
+        assert_eq!(
+            step_words(ProviderStep::Install, "Codex", true),
+            "Install\u{2026}"
+        );
+        assert_eq!(
+            step_words(ProviderStep::SignIn, "Codex", false),
+            "Sign In\u{2026}"
+        );
+        assert_eq!(
+            step_words(ProviderStep::SignInAgain, "Codex", false),
+            "Sign In Again\u{2026}"
+        );
+        assert_eq!(
+            step_words(ProviderStep::SignInAgain, "Codex", true),
+            "Sign In to Codex Again\u{2026}"
+        );
+    }
+
+    /// The columns stand while the pane holds them, the name taking what is
+    /// over up to the width a table grows to, and a narrower pane or larger
+    /// text stacks the row.
+    #[test]
+    fn a_row_is_on_one_line_where_the_pane_holds_its_columns() {
+        let LedgerLayout::Line(name) = ledger_layout(996., 16.) else {
+            panic!("996 holds a line");
+        };
+        assert!(name >= NAME_CELL);
+        let LedgerLayout::Line(wide) = ledger_layout(1100., 16.) else {
+            panic!("1100 holds a line");
+        };
+        assert!(wide > name);
+        assert_eq!(ledger_layout(2000., 16.), ledger_layout(3000., 16.));
+        assert_eq!(ledger_layout(916., 16.), LedgerLayout::Stacked);
+        assert_eq!(ledger_layout(996., 20.), LedgerLayout::Stacked);
     }
 }

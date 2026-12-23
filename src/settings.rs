@@ -5,7 +5,9 @@
 //! on macOS, `%APPDATA%\footplate\settings.json` on Windows,
 //! `$XDG_CONFIG_HOME/footplate/settings.json` elsewhere (`~/.config` when
 //! that is not set). It is footplate's to write, on every change; a file
-//! that is missing or that it cannot read is today's look.
+//! that is missing or that it cannot read is today's look. The frame the
+//! window was left in is kept there too ([`Frame`]), once it was moved or
+//! resized.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -35,6 +37,14 @@ pub const TEXT_MAX: u8 = 20;
 pub const VOICE_IDLE: u8 = 5;
 pub const VOICE_IDLE_MIN: u8 = 1;
 pub const VOICE_IDLE_MAX: u8 = 60;
+
+/// Whether the window draws its key hints where the person has not chosen
+/// (`Settings::key_hints` is none): on no system, a Mac (`mac`) or another.
+/// Each has every key in its menus, in the Keyboard Shortcuts and under the
+/// pointer. One line, so that the design chooses otherwise in one place.
+pub fn key_hints_default(_mac: bool) -> bool {
+    false
+}
 
 /// What the one yard is called that a file names none for: this machine's,
 /// by this run's socket.
@@ -170,6 +180,13 @@ impl Yard {
             return false;
         };
         matches!(yard::channel_for(&token, &address), Ok(Some(_)))
+    }
+
+    /// Whether this device has a token of this yard: whether the file it is
+    /// kept in is there. Nothing of it is read, so one of another yard's
+    /// counts too.
+    pub fn has_token(&self, file: Option<&Path>) -> bool {
+        self.is_far() && yard::token_path(&self.token_file, file).is_ok_and(|path| path.is_file())
     }
 
     /// A hosted yard of another account, one the account is a member of, as
@@ -351,7 +368,7 @@ impl Section {
     /// The section's name, as the side list shows it.
     pub fn title(self) -> &'static str {
         match self {
-            Section::ThisWindow => "This window",
+            Section::ThisWindow => "General",
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
             Section::Yards => "Yards",
@@ -367,12 +384,76 @@ impl Section {
     }
 }
 
+/// The window's frame as it was left, which the next start opens it in
+/// (window/place.rs): where it stood and how large, in the pixels and from
+/// the origin the system gives a window's frame in, the display it stood
+/// on, and whether it filled that display. Of a window that filled it, the
+/// frame is the one it goes back to when it no longer does.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// The display it stood on, by the uuid the system gives the display.
+    /// Empty where the system gives none, and the frame is then looked for
+    /// by where it stood.
+    pub uuid: String,
+    pub state: FrameState,
+}
+
+impl Frame {
+    /// Whether a window can stand in it: every number finite, and both
+    /// sides more than nothing.
+    pub fn stands(&self) -> bool {
+        [self.x, self.y, self.width, self.height]
+            .iter()
+            .all(|number| number.is_finite())
+            && self.width > 0.
+            && self.height > 0.
+    }
+}
+
+/// How the window stood in its display when it was left: as a window, or
+/// filling the display in one of the two ways a system has for that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FrameState {
+    Windowed,
+    Maximized,
+    Fullscreen,
+}
+
+/// A kept frame read whole or not at all. One that lacks a value, holds
+/// one of another kind or names a state there is none of is none kept,
+/// and the window opens as on a first launch: the rest of the file is
+/// read all the same, where a refusal here would lose every setting in it
+/// ([`Settings::read`]).
+fn whole_frame<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Frame>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value::<Frame>(value)
+        .ok()
+        .filter(Frame::stands))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "Kept")]
 pub struct Settings {
     /// The size of the window's text, in pixels.
     pub text: u8,
     pub look: Look,
+    /// Whether the window draws its key hints: the hint bars at a pane's
+    /// foot, the key caps in buttons and the "? all keys" links. None until
+    /// the person chooses, which is the system's default
+    /// ([`key_hints_default`]), and left out of the file until then, so
+    /// that a file from before the setting is as it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_hints: Option<bool>,
+    /// Whether the person hid the list column, so that the pane has its
+    /// room (`metrics::list_shown` says where it is shown all the same).
+    /// Left out of the file while it is shown.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sidebar_hidden: bool,
     /// The yards the window can show, in the order the switcher lists
     /// them: never none. They are left out of the file while they are the
     /// one yard nobody chose, so the file of a person who never chose is
@@ -450,6 +531,35 @@ pub struct Settings {
     /// of the file while it is the first, as the modes are.
     #[serde(skip_serializing_if = "Section::is_first")]
     pub section: Section,
+    /// The window's frame as it was left. None, and left out of the file,
+    /// until the window was moved or resized: the window then opens as on
+    /// a first launch, and the file of a person who never moved it is as
+    /// it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<Frame>,
+}
+
+/// Puts `text` in the place of what `file` holds, by a file beside it that
+/// is moved over it: whoever reads it finds the old text whole or the new.
+/// It is the file a write would find: the one a link leads to, which stays
+/// a link, with the mode it has. One that is not there yet, or that takes
+/// no writing, is not replaced, nor is one whose directory takes no other
+/// file.
+fn replace(file: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write as _;
+    let held = fs::OpenOptions::new().write(true).open(file)?.metadata()?;
+    let file = fs::canonicalize(file)?;
+    let beside = file.with_extension(format!("json.{}", std::process::id()));
+    let moved = (|| {
+        let mut new = fs::File::create(&beside)?;
+        new.set_permissions(held.permissions())?;
+        new.write_all(text.as_bytes())?;
+        fs::rename(&beside, &file)
+    })();
+    if moved.is_err() {
+        let _ = fs::remove_file(&beside);
+    }
+    moved
 }
 
 fn is_on(on: &bool) -> bool {
@@ -477,6 +587,8 @@ fn nobody_chose(yards: &[Yard]) -> bool {
 struct Kept {
     text: u8,
     look: Look,
+    key_hints: Option<bool>,
+    sidebar_hidden: bool,
     yards: Vec<Yard>,
     open: String,
     modes: BTreeMap<String, Mode>,
@@ -492,6 +604,8 @@ struct Kept {
     voice_name: String,
     voice_microphone: String,
     section: Section,
+    #[serde(deserialize_with = "whole_frame")]
+    window: Option<Frame>,
     web_view: String,
     run_base: String,
 }
@@ -501,6 +615,8 @@ impl Default for Kept {
         Kept {
             text: TEXT,
             look: Look::Auto,
+            key_hints: None,
+            sidebar_hidden: false,
             yards: Vec::new(),
             open: String::new(),
             modes: BTreeMap::new(),
@@ -516,6 +632,7 @@ impl Default for Kept {
             voice_name: String::new(),
             voice_microphone: String::new(),
             section: Section::default(),
+            window: None,
             web_view: String::new(),
             run_base: String::new(),
         }
@@ -584,6 +701,8 @@ impl From<Kept> for Settings {
             yards,
             text: kept.text,
             look: kept.look,
+            key_hints: kept.key_hints,
+            sidebar_hidden: kept.sidebar_hidden,
             open,
             modes: kept.modes,
             timetable_seen: kept.timetable_seen,
@@ -596,6 +715,7 @@ impl From<Kept> for Settings {
             voice_name: kept.voice_name,
             voice_microphone: kept.voice_microphone,
             section: kept.section,
+            window: kept.window,
         }
     }
 }
@@ -691,6 +811,8 @@ impl Default for Settings {
         Settings {
             text: TEXT,
             look: Look::Auto,
+            key_hints: None,
+            sidebar_hidden: false,
             yards: vec![Yard::near(HERE, "")],
             open: String::new(),
             modes: BTreeMap::new(),
@@ -704,6 +826,7 @@ impl Default for Settings {
             voice_name: String::new(),
             voice_microphone: String::new(),
             section: Section::default(),
+            window: None,
         }
     }
 }
@@ -732,13 +855,17 @@ impl Settings {
     }
 
     /// Keeps them in `file`, whose directory is made when it is not there.
+    /// The file is replaced whole ([`replace`]), so that a footplate killed
+    /// as it writes leaves what was kept and never an empty file. Where it
+    /// cannot be replaced it is written in place, and what refuses that is
+    /// what the person is told.
     pub fn write(&self, file: &Path) -> io::Result<()> {
         if let Some(dir) = file.parent() {
             fs::create_dir_all(dir)?;
         }
         let mut text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
         text.push('\n');
-        fs::write(file, text)
+        replace(file, &text).or_else(|_| fs::write(file, text))
     }
 
     /// Whether closing the window hides footplate, which then goes on
@@ -1060,6 +1187,25 @@ impl Settings {
         credential_file
     }
 
+    /// Whether the file of the token of the yard called `name`, and that of
+    /// its session, would go with it from the list, as
+    /// [`Settings::without`] takes them. Nothing is changed.
+    pub fn goes_with(&self, name: &str, file: Option<&Path>) -> (bool, bool) {
+        let Some(yard) = self.yard(name).filter(|yard| yard.is_far()) else {
+            return (false, false);
+        };
+        let goes = |held: &str, managed: fn(&Path) -> bool| {
+            yard::is_bare(held) && yard::token_path(held, file).is_ok_and(|path| managed(&path))
+        };
+        (
+            self.shares(name, file).is_none()
+                && goes(&yard.token_file, yard::is_managed_token_file),
+            yard.is_hosted()
+                && self.session_shares(name, file).is_none()
+                && goes(&yard.session_file, yard::is_managed_session_file),
+        )
+    }
+
     /// Without the yard called `name`, and what became of its token's
     /// file and its session's file. Each is deleted only where it is a
     /// bare name beside the settings, footplate wrote it, and no other
@@ -1308,6 +1454,170 @@ mod tests {
         };
         set.write(&file).unwrap();
         assert_eq!(Settings::read(&file), set);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "{\n  \"text\": 17,\n  \"look\": \"dark\"\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_change_replaces_the_file_and_leaves_nothing_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        for text in [15, 17, 14] {
+            let set = Settings {
+                text,
+                ..Settings::default()
+            };
+            set.write(&file).unwrap();
+            assert_eq!(Settings::read(&file), set);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+    }
+
+    /// Whoever holds the old file finds its text whole after a change: it
+    /// was never cut short to be written again, so that a footplate killed
+    /// on the way leaves it as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_never_cuts_the_old_file_short_and_keeps_its_mode_and_its_link() {
+        use std::io::Read as _;
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let (config, dotfiles) = (dir.path().join("footplate"), dir.path().join("dotfiles"));
+        let (file, kept) = (config.join("settings.json"), dotfiles.join("window.conf"));
+        for folder in [&config, &dotfiles] {
+            fs::create_dir(folder).unwrap();
+        }
+        symlink(&kept, &file).unwrap();
+        let set = |text| Settings {
+            text,
+            ..Settings::default()
+        };
+        // The link leads to no file yet, and the first write makes it.
+        set(15).write(&file).unwrap();
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o640)).unwrap();
+
+        let mut before = fs::File::open(&kept).unwrap();
+        set(17).write(&file).unwrap();
+        let mut old = String::new();
+        before.read_to_string(&mut old).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&old).unwrap(), set(15));
+
+        // The link is one still, and what it leads to has the change, in
+        // the mode it had.
+        assert_eq!(fs::read_link(&file).unwrap(), kept);
+        assert_eq!(Settings::read(&kept), set(17));
+        let mode = fs::metadata(&kept).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+        for folder in [&config, &dotfiles] {
+            assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+        }
+    }
+
+    /// A file that cannot be replaced is written in place where a write
+    /// can, and is refused, as it was, where no write can.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_replaced_is_written_in_place_or_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+        // No file mode holds root: what is refused below for another
+        // person would be written.
+        if yard::running_as_root() {
+            eprintln!("skipped: root (euid 0) is not held by a file's mode");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("footplate");
+        let file = folder.join("settings.json");
+        let mode = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let set = |text| Settings {
+            text,
+            ..Settings::default()
+        };
+        set(15).write(&file).unwrap();
+
+        // A directory that takes no other file.
+        mode(&folder, 0o500);
+        let written = set(17).write(&file);
+        mode(&folder, 0o700);
+        written.unwrap();
+        assert_eq!(Settings::read(&file), set(17));
+
+        // A file its person let nobody write.
+        mode(&file, 0o400);
+        let refused = set(18).write(&file).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(Settings::read(&file), set(17));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn hints_default_by_system() {
+        // Off on both: a Mac has its menu bar, and the other systems the
+        // window's own menu, with every key in it.
+        assert!(!key_hints_default(true));
+        assert!(!key_hints_default(false));
+    }
+
+    #[test]
+    fn a_hidden_sidebar_is_kept_and_one_that_is_shown_is_left_out_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        Settings::default().write(&file).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("sidebar_hidden"), "{text}");
+        assert!(!Settings::read(&file).sidebar_hidden);
+        let hidden = Settings {
+            sidebar_hidden: true,
+            ..Settings::default()
+        };
+        hidden.write(&file).unwrap();
+        assert_eq!(Settings::read(&file), hidden);
+    }
+
+    #[test]
+    fn key_hints_are_left_out_of_the_file_until_chosen_and_kept_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        // Nobody chose: the file says nothing of it, and reads as none.
+        assert_eq!(Settings::default().key_hints, None);
+        Settings::default().write(&file).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("key_hints"), "{text}");
+        assert_eq!(Settings::read(&file).key_hints, None);
+        // Either choice is kept, off as well as on, right after the look.
+        for chosen in [false, true] {
+            let set = Settings {
+                key_hints: Some(chosen),
+                ..Settings::default()
+            };
+            set.write(&file).unwrap();
+            assert_eq!(
+                fs::read_to_string(&file).unwrap(),
+                format!(
+                    "{{\n  \"text\": 14,\n  \"look\": \"auto\",\n  \"key_hints\": {chosen}\n}}\n"
+                )
+            );
+            assert_eq!(Settings::read(&file), set);
+            assert_eq!(Settings::read(&file).key_hints, Some(chosen));
+        }
+        // A file from before the setting loads as it did, with no choice
+        // made, and is written back without one.
+        fs::write(&file, "{\n  \"text\": 17,\n  \"look\": \"dark\"\n}\n").unwrap();
+        let old = Settings::read(&file);
+        assert_eq!(
+            old,
+            Settings {
+                text: 17,
+                look: Look::Dark,
+                ..Settings::default()
+            }
+        );
+        assert_eq!(old.key_hints, None);
+        old.write(&file).unwrap();
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
             "{\n  \"text\": 17,\n  \"look\": \"dark\"\n}\n"
@@ -2373,7 +2683,11 @@ mod tests {
         }
 
         // A bare name beside the settings, and no other yard's: deleted.
-        // The open yard removed leaves the first to open.
+        // The open yard removed leaves the first to open. What is to go is
+        // told before, and is what goes.
+        assert_eq!(set.goes_with("plantime", Some(&file)), (true, false));
+        assert_eq!(set.goes_with("shop", Some(&file)), (false, false));
+        assert_eq!(set.goes_with(HERE, Some(&file)), (false, false));
         let (less, left, _) = set.clone().without("plantime", Some(&file));
         assert_eq!(left, TokenLeft::Deleted(beside("yard-plantime.token")));
         assert!(!beside("yard-plantime.token").exists() && beside("yard.token").exists());
@@ -2466,6 +2780,7 @@ mod tests {
             )
             .unwrap();
 
+        assert_eq!(set.goes_with("external", Some(&file)), (false, false));
         let (less, left, _) = set.without("external", Some(&file));
         assert_eq!(left, TokenLeft::Unmanaged(token.clone()));
         assert_eq!(
@@ -2498,6 +2813,7 @@ mod tests {
             )
             .unwrap();
         let south = set.yard("south").unwrap();
+        assert!(!south.has_token(Some(&file)));
         let mac = set.yard("mac").unwrap();
         assert!(!south.sealed(Some(&file)));
         // A channel key kept beside the hosted yard's token seals it;
@@ -2522,6 +2838,10 @@ mod tests {
         .unwrap();
         assert!(south.sealed(Some(&file)));
         assert!(!mac.sealed(Some(&file)));
+        // Only the device's token pairs it: another file of the yard's does
+        // not, and a yard of this machine has none.
+        assert!(south.has_token(Some(&file)) && !mac.has_token(Some(&file)));
+        assert!(!Yard::near(HERE, "").has_token(Some(&file)));
         // Removing the yard takes its channel key with its token's.
         let (less, _, _) = set.without("south", Some(&file));
         assert!(less.yard("south").is_none());
@@ -2555,6 +2875,8 @@ mod tests {
         crate::yard::keep_session_token(&beside("yard-south.session"), "kratos-dev-kept").unwrap();
 
         // Both files footplate's own: both go, and both are said.
+        assert_eq!(set.goes_with("south", Some(&file)), (true, true));
+        assert_eq!(set.goes_with("mac", Some(&file)), (false, false));
         let (less, token, session) = set.clone().without("south", Some(&file));
         assert_eq!(token, TokenLeft::Deleted(beside("yard-south.token")));
         assert_eq!(session, TokenLeft::Deleted(beside("yard-south.session")));
@@ -3079,5 +3401,195 @@ mod tests {
         assert_eq!(file_under_appdata(Some(OsString::from("Roaming"))), None);
         assert_eq!(file_under_appdata(Some(OsString::new())), None);
         assert_eq!(file_under_appdata(None), None);
+    }
+
+    /// A frame as a window is left in: on a display the system names.
+    fn a_frame() -> Frame {
+        Frame {
+            x: 135.,
+            y: 77.5,
+            width: 1200.,
+            height: 800.,
+            uuid: "37d8832a-2d66-02ca-b9f7-8f30a301b230".to_string(),
+            state: FrameState::Windowed,
+        }
+    }
+
+    #[test]
+    fn the_window_s_frame_is_written_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        // A window never moved keeps none, and the file says nothing of it:
+        // the file of a person who never moved the window is as it was.
+        assert_eq!(Settings::default().window, None);
+        Settings::default().write(&file).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("window"));
+        assert_eq!(Settings::read(&file).window, None);
+        // Moved, the frame stands after everything else in the file, each
+        // of its values under its own name.
+        let set = Settings {
+            look: Look::Dark,
+            window: Some(a_frame()),
+            ..Settings::default()
+        };
+        set.write(&file).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "{\n  \"text\": 14,\n  \"look\": \"dark\",\n  \"window\": {\n    \"x\": 135.0,\n    \
+             \"y\": 77.5,\n    \"width\": 1200.0,\n    \"height\": 800.0,\n    \
+             \"uuid\": \"37d8832a-2d66-02ca-b9f7-8f30a301b230\",\n    \
+             \"state\": \"windowed\"\n  }\n}\n"
+        );
+        assert_eq!(Settings::read(&file), set);
+        // Each state by its own word, and a display the system gave no
+        // uuid for as an empty one.
+        for (state, word) in [
+            (FrameState::Windowed, "windowed"),
+            (FrameState::Maximized, "maximized"),
+            (FrameState::Fullscreen, "fullscreen"),
+        ] {
+            let set = Settings {
+                window: Some(Frame {
+                    uuid: String::new(),
+                    state,
+                    ..a_frame()
+                }),
+                ..Settings::default()
+            };
+            set.write(&file).unwrap();
+            let text = fs::read_to_string(&file).unwrap();
+            assert!(text.contains(&format!("\"state\": \"{word}\"")), "{text}");
+            assert!(text.contains("\"uuid\": \"\""), "{text}");
+            assert_eq!(Settings::read(&file), set, "{word}");
+        }
+    }
+
+    #[test]
+    fn a_file_from_before_the_frame_loads_as_it_did() {
+        // A file an older footplate wrote names no frame: every setting
+        // in it reads as before, and what is written back names none.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let old = "{\n  \"text\": 17,\n  \"look\": \"dark\"\n}\n";
+        fs::write(&file, old).unwrap();
+        let read = Settings::read(&file);
+        assert_eq!(
+            read,
+            Settings {
+                text: 17,
+                look: Look::Dark,
+                ..Settings::default()
+            }
+        );
+        assert_eq!(read.window, None);
+        read.write(&file).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), old);
+    }
+
+    #[test]
+    fn a_broken_or_partial_frame_is_none_kept_and_the_rest_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let whole =
+            r#"{"x": 10, "y": 20, "width": 900, "height": 700, "uuid": "", "state": "maximized"}"#;
+        // Whole, it is read, whole numbers and all, with whatever else an
+        // older or a newer footplate wrote beside its values.
+        fs::write(&file, format!(r#"{{"text": 17, "window": {whole}}}"#)).unwrap();
+        assert_eq!(
+            Settings::read(&file),
+            Settings {
+                text: 17,
+                window: Some(Frame {
+                    x: 10.,
+                    y: 20.,
+                    width: 900.,
+                    height: 700.,
+                    uuid: String::new(),
+                    state: FrameState::Maximized,
+                }),
+                ..Settings::default()
+            }
+        );
+        let with_more = whole.replace("}", r#", "scale": 2}"#);
+        fs::write(&file, format!(r#"{{"window": {with_more}}}"#)).unwrap();
+        assert!(Settings::read(&file).window.is_some());
+        // Anything less is none kept, so the window opens as on a first
+        // launch, and the settings beside it are read all the same.
+        for broken in [
+            // A value is missing.
+            r#"{"x": 10, "y": 20, "width": 900, "height": 700, "uuid": ""}"#,
+            r#"{"x": 10, "y": 20, "width": 900, "uuid": "", "state": "windowed"}"#,
+            r#"{"width": 900, "height": 700}"#,
+            r#"{}"#,
+            // A value of another kind.
+            r#"{"x": "10", "y": 20, "width": 900, "height": 700, "uuid": "", "state": "windowed"}"#,
+            r#"{"x": 10, "y": 20, "width": 900, "height": null, "uuid": "", "state": "windowed"}"#,
+            r#"{"x": 10, "y": 20, "width": 900, "height": 700, "uuid": 7, "state": "windowed"}"#,
+            // A state there is none of.
+            r#"{"x": 10, "y": 20, "width": 900, "height": 700, "uuid": "", "state": "tiled"}"#,
+            // A frame nothing stands in.
+            r#"{"x": 10, "y": 20, "width": 0, "height": 700, "uuid": "", "state": "windowed"}"#,
+            r#"{"x": 10, "y": 20, "width": 900, "height": -700, "uuid": "", "state": "windowed"}"#,
+            // Not a frame at all.
+            "null",
+            "true",
+            "\"1200x800\"",
+            "[10, 20, 900, 700]",
+        ] {
+            fs::write(
+                &file,
+                format!(r#"{{"text": 17, "look": "dark", "window": {broken}}}"#),
+            )
+            .unwrap();
+            assert_eq!(
+                Settings::read(&file),
+                Settings {
+                    text: 17,
+                    look: Look::Dark,
+                    ..Settings::default()
+                },
+                "{broken}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_stands_while_its_numbers_are_finite_and_its_sides_are_something() {
+        assert!(a_frame().stands());
+        // A window may stand left of or above its display's origin.
+        assert!(
+            Frame {
+                x: -1800.,
+                y: -40.,
+                ..a_frame()
+            }
+            .stands()
+        );
+        for not in [
+            Frame {
+                x: f32::NAN,
+                ..a_frame()
+            },
+            Frame {
+                y: f32::INFINITY,
+                ..a_frame()
+            },
+            Frame {
+                width: 0.,
+                ..a_frame()
+            },
+            Frame {
+                height: -1.,
+                ..a_frame()
+            },
+            Frame {
+                width: f32::NAN,
+                ..a_frame()
+            },
+        ] {
+            assert!(!not.stands(), "{not:?}");
+        }
     }
 }

@@ -1,5 +1,5 @@
 //! The Shell cards switch in the Yard view's Agents & you (`yard.rs`'s
-//! `agents_you_page`), as a band of that page: whether the yardmaster may
+//! `agents_you_page`), in a group of its own: whether the yardmaster may
 //! file a card that runs one shell command on the yard's machine. It stands as the yard tells it
 //! (`Model::shell_cards`), for the operator's window alone, since the yard
 //! tells it to no one else. Off goes at once; on is weighty, so the switch
@@ -13,33 +13,26 @@
 use gpui::{Context, Div, ParentElement, Styled, div, prelude::*};
 
 use super::Footplate;
-use super::agents::{Tone, confirm_popover, failed_edge, kit_hang, switch_control};
-use super::providers::Lamp;
+use super::agents::{CONFIRM_TALL, Question, confirm_popover, kit_hang, switch_control};
+use super::chrome::{fault_line, field_row, noted, setting_help, under_row};
 use super::state::SwitchFor;
-use super::yard::{Thing, thing_band};
+use super::ui::{group, setting_note};
 use crate::model::{SHELL_CARDS, SHELL_CARDS_SENTENCE};
-use crate::select;
 use crate::theme::Palette;
 
 /// The key the switch's place is kept by among the window's floated panels.
 const SPOT: &str = "shell cards switch spot";
 
-/// The band's name.
+/// The row's label.
 pub(crate) const NAME: &str = "Shell cards";
 
 impl Footplate {
-    /// The band under Agents & you, or none where it is not drawn
-    /// ([`Footplate::shell_cards_shown`]), its name in a column `names` rems
-    /// wide as the page's others. A yard at an address that told the setting
-    /// has a live switch too; one that did not keeps its read-only state and
-    /// tip. The sentence stays on the band, since it is what the switch is
-    /// turned on under.
-    pub(crate) fn shell_cards_row(
-        &self,
-        names: f32,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    /// Its group on Agents & you, or none where it is not drawn
+    /// ([`Footplate::shell_cards_shown`]). A yard at an address that told the
+    /// setting has a live switch too; one that did not keeps its read-only
+    /// state, with where it is changed. The sentence stays under the switch,
+    /// since it is what the switch is turned on under.
+    pub(crate) fn shell_cards_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let on = self.shell_cards_shown()?;
         let model = self.model.as_ref()?;
         let can_turn = match self.switch_for() {
@@ -52,8 +45,8 @@ impl Footplate {
                 "shell cards switch".to_string(),
                 on,
                 match on {
-                    true => "Turn off".to_string(),
-                    false => "Turn on…".to_string(),
+                    true => "Turn Off".to_string(),
+                    false => "Turn On…".to_string(),
                 },
                 Some(cx.listener(move |this, _: &bool, window, cx| {
                     // The kit's Switch focuses itself on a click: the
@@ -64,10 +57,14 @@ impl Footplate {
             );
             let popover = self.shell_cards_confirm.then(|| {
                 confirm_popover(
-                    "shell cards confirm".to_string(),
+                    Question::new(
+                        "shell cards confirm".to_string(),
+                        SHELL_CARDS_SENTENCE.to_string(),
+                        self.panel_spots.hang(SPOT, CONFIRM_TALL),
+                    ),
                     "turn on",
-                    SHELL_CARDS_SENTENCE.to_string(),
-                    "Turn on",
+                    "Turn On",
+                    false,
                     palette,
                     cx,
                     Footplate::shell_cards_cancel,
@@ -86,55 +83,40 @@ impl Footplate {
                 .debug_selector(|| "shell cards state".to_string())
                 .flex_none()
                 .child(match on {
-                    true => "on",
-                    false => "off",
+                    true => "On",
+                    false => "Off",
                 })
                 .into_any_element()
         };
-        let said = model.shell_cards_said();
-        let mut thing = Thing::new("shell cards", NAME, palette);
-        thing.lamp = Some(match (said.is_some(), on) {
-            (true, _) => Lamp::Failed,
-            (false, true) => Lamp::Ok,
-            (false, false) => Lamp::Off,
-        });
-        thing.tone = match on {
-            true => Tone::Plain,
-            false => Tone::Quiet,
+        let help = match (self.shell_cards_busy, can_turn) {
+            (Some(turning), _) => Some(setting_help(
+                "shell cards busy",
+                match turning {
+                    true => "Turning on\u{2026}",
+                    false => "Turning off\u{2026}",
+                },
+                palette,
+            )),
+            (None, false) => Some(setting_help(
+                "shell cards where",
+                format!(
+                    "Changed on {}, with yardr settings set {SHELL_CARDS}",
+                    self.yard
+                ),
+                palette,
+            )),
+            (None, true) => None,
         };
-        thing.edge = said.is_some().then(|| failed_edge(palette));
-        if !can_turn {
-            thing.tip = Some(format!(
-                "Changed on {}, with yardr settings set {SHELL_CARDS}.",
-                self.yard
-            ));
-        }
-        thing.under = self.shell_cards_busy.map(|turning| {
-            div()
-                .debug_selector(|| "shell cards busy".to_string())
-                .child(match turning {
-                    true => "Turning on…",
-                    false => "Turning off…",
-                })
-                .into_any_element()
-        });
-        thing.right.push(control);
-        thing.below.push(
-            div()
-                .debug_selector(|| "shell cards sentence".to_string())
-                .text_sm()
-                .text_color(palette.faint)
-                .child(SHELL_CARDS_SENTENCE)
-                .into_any_element(),
-        );
-        thing.below.extend(said.map(|said| {
-            div()
-                .debug_selector(|| "shell cards said".to_string())
-                .text_color(palette.warn)
-                .child(said.to_string())
-                .into_any_element()
-        }));
-        Some(thing_band(thing, names, select::mono(cx).as_ref(), palette))
+        let row = field_row("shell cards", NAME, help, control, (true, false), palette);
+        let sentence = setting_note("shell cards sentence", SHELL_CARDS_SENTENCE, palette);
+        Some(
+            group("shell cards group", palette)
+                .child(noted(row))
+                .children(model.shell_cards_said().map(|said| {
+                    under_row(fault_line("shell cards said", said.to_string(), palette))
+                }))
+                .child(under_row(sentence)),
+        )
     }
 
     /// Where the switch stands, where its row is drawn: for the operator's

@@ -20,11 +20,16 @@
 #   seconds  how long the window stands before the picture (default 4)
 #
 # SHOT_SIZE=<width>x<height> in the environment opens the window at that size
-# in pixels (the window's floor is 624x389; 1200x800 is the other usual one).
+# in pixels (the window's floor is 624x418; 1200x800 is the other usual one).
 # The window sizes itself, since a shot here drives no pointer to drag it
 # larger; empty is its usual 960x640. Every shot moves the real pointer beside
 # the window (never a corner or the Dock) so gpui-pre does not hover under
 # wherever the pointer happens to rest; anyone at this Mac will see it move.
+#
+# In the environment too, for any state: FOOTPLATE_SHOT_TEXT=<11 to 20> (the
+# text at that size), FOOTPLATE_SHOT_OTHER=1 (the window as a system that is
+# no Mac has it, so under a title bar of its own here) and
+# FOOTPLATE_SHOT_HINTS=1 (the key hints drawn).
 #
 # The display is woken if it sleeps and held awake for as long as this runs
 # (caffeinate -d -u). On a Mac that asks for no password a sleeping display is
@@ -119,8 +124,18 @@ chmod +x "$bin_dir/yardr"
 printf '%s\n' '{"yard": false, "machine": []}' > "$bin_dir/doctor.json"
 printf '%s\n' '[{"key": "operator_style", "value": "show", "from": "set"}, {"key": "operator_note", "value": "I review every merge myself", "from": "set"}]' > "$bin_dir/settings-get.json"
 # The yard starts at login on the yard-start-at-login-on shot alone.
+case "$state" in stopped|setup) up=false ;; *) up=true ;; esac
 case "$state" in yard-start-at-login-on) login=true ;; *) login=false ;; esac
-printf '%s\n' '{"home": "/tmp/shot-yard", "name": "shot", "operator": "Jo", "server": {"running": true, "cli_build": "shot"}, "daemon": {"running": true, "pid": 0, "service": {"supported": true, "manager": "launchd", "name": "dev.yardr.shot", "file": "/tmp/shot.plist", "installed": '"$login"', "loaded": false}}, "herdr_login_service": {"supported": true, "manager": "launchd", "name": "dev.herdr.shot", "file": "/tmp/shot-herdr.plist", "installed": '"$login"', "loaded": false}, "web": {"views": [], "service": {"supported": true, "manager": "launchd", "name": "dev.yardr.shot-web", "file": "/tmp/shot-web.plist", "installed": false, "loaded": false}}}' > "$bin_dir/status.json"
+printf '%s\n' '{"home": "/tmp/shot-yard", "name": "shot", "operator": "Jo", "server": {"running": '"$up"', "cli_build": "shot"}, "daemon": {"running": '"$up"', "pid": 0, "service": {"supported": true, "manager": "launchd", "name": "dev.yardr.shot", "file": "/tmp/shot.plist", "installed": '"$login"', "loaded": false}}, "herdr_login_service": {"supported": true, "manager": "launchd", "name": "dev.herdr.shot", "file": "/tmp/shot-herdr.plist", "installed": '"$login"', "loaded": false}, "web": {"views": [], "service": {"supported": true, "manager": "launchd", "name": "dev.yardr.shot-web", "file": "/tmp/shot-web.plist", "installed": false, "loaded": false}}}' > "$bin_dir/status.json"
+# The folders of the demo's depots (serve_depots in src/shot.rs), so that one
+# can be edited: empty repositories, and two plain folders.
+if [ "$state" = demo ]; then
+    mkdir -p "$T/home/Projects/drafts" "$T/home/Projects/notes"
+    for name in footplate signalbox yardr; do
+        git init -q "$T/home/Projects/$name"
+        git -C "$T/home/Projects/$name" symbolic-ref HEAD refs/heads/main
+    done
+fi
 # The look is the window's own setting, so the system's stays as it is. An
 # absolute XDG_CONFIG_HOME wins over ~/Library on macOS. A yard at an address
 # opens from the settings: one far yard, open, with the look in the same file,
@@ -131,7 +146,7 @@ case "$state" in
     far|settings-yards-rename)
         printf '{"yards": [{"name": "far", "address": "https://yard.example.net", "token_file": "far.token"}], "open": "far", "look": "%s"}\n' "$look" > "$T/config/footplate/settings.json"
         ;;
-    away|switcher|switcher-shut|switcher-member|member-pair|signedout|screen-hosted|pages-edge|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on) ;;
+    away|switcher|switcher-shut|switcher-member|member-pair|signedout|screen-hosted|pages-edge|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-depots-far|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on) ;;
     *)
         printf '{"look": "%s"}\n' "$look" > "$T/config/footplate/settings.json"
         ;;
@@ -257,6 +272,9 @@ env -i \
     PATH="$T/home/.local/bin:/usr/bin:/bin" \
     SHOT_LOOK="$look" \
     SHOT_SIZE="$size" \
+    FOOTPLATE_SHOT_TEXT="$shot_text" \
+    FOOTPLATE_SHOT_OTHER="$shot_other" \
+    FOOTPLATE_SHOT_HINTS="$shot_hints" \
     FOOTPLATE_SHOT="$state" \
     "$bin" > "$T/footplate.log" 2>&1 &
 pid=$!

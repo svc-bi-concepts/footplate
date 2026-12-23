@@ -103,18 +103,21 @@ use std::ffi::OsString;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{
-    App, AppContext, Bounds, Focusable, Menu, MenuItem, WeakEntity, WindowBounds, WindowOptions,
-    actions, px, size,
-};
+use gpui::{App, AppContext, Bounds, Focusable, WeakEntity, WindowBounds, WindowOptions, px, size};
 
-use crate::window::Footplate;
+use crate::settings::Settings;
+use crate::window::commands::{self, Bar};
+use crate::window::{Footplate, Quit};
 
 /// The application's name: the window's title, and what a desktop groups
 /// its windows under.
 const NAME: &str = "footplate";
 
-actions!(footplate, [Quit]);
+/// The application's keys: the window's, and the one that quits.
+fn bind_keys(cx: &mut App) {
+    window::bind_keys(cx);
+    cx.bind_keys([window::key("secondary-q", Quit, None, cx)]);
+}
 
 /// Whether the program was run only to say its version. It reads no other
 /// argument, since the window takes none.
@@ -159,7 +162,7 @@ fn attach_parent_console() {}
 // `IconName` outside them compiles and draws nothing. The whole catalog
 // (`AllAssets`) is 1,830 files for these few. A test walks the sources for
 // every `IconName::` and fails on one that loads nothing.
-gpui_kit::assets::icon_assets!(ExtraIcons, [AudioLines]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [AudioLines, Paperclip, Scan, ZoomIn, ZoomOut]);
 
 /// What the application loads its assets from: footplate's extra icons,
 /// then the kit's own.
@@ -279,8 +282,7 @@ fn main() {
         // The kit first: its own keys are bound there, and footplate's,
         // bound after, win where both bind one.
         theme::kit_init(cx);
-        window::bind_keys(cx);
-        cx.bind_keys([window::key("secondary-q", Quit, None, cx)]);
+        bind_keys(cx);
         #[cfg(not(windows))]
         cx.on_action(|_: &Quit, cx| cx.quit());
         #[cfg(windows)]
@@ -308,17 +310,10 @@ fn main() {
             })
             .detach();
         }
-        cx.set_menus(vec![Menu {
-            name: NAME.into(),
-            items: vec![
-                MenuItem::action("About footplate", window::OpenAbout),
-                MenuItem::separator(),
-                MenuItem::action("Settings…", window::OpenSettings),
-                MenuItem::separator(),
-                MenuItem::action("Quit footplate", Quit),
-            ],
-            disabled: false,
-        }]);
+        // The menus before there is a window, on the systems that draw a bar:
+        // the window tells them what it shows from its first frame. After the
+        // keys, which an item shows as they stand when it is set.
+        cx.set_menus(commands::gpui_menus(&Bar::first(window::MAC)));
         // The one window is the application: once it has closed, footplate
         // quits. Where closing hides instead (the window asks its view,
         // Footplate::closing_hides), it never closes, and only Quit quits.
@@ -363,16 +358,26 @@ fn main() {
         })
         .detach();
 
-        // A debug build's shot may ask for another size (SHOT_SIZE), as the
-        // floor and 1200 by 800 are shot on the Mac.
-        let (width, height) = usual_size();
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+        // The window opens in the frame it was left in, on the display it
+        // was left on, or on a first launch at a size that fits the display
+        // (window/place.rs). A debug build's shot opens at its own size in
+        // the middle of the display, as its pictures are taken: 960 by 640,
+        // or the size it asks for (SHOT_SIZE), as the floor and 1200 by 800
+        // are shot on the Mac.
+        let (window_bounds, display_id) = match shot_size() {
+            Some((width, height)) => (
+                WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx)),
                 None,
-                size(px(width), px(height)),
-                cx,
-            ))),
-            titlebar: Some(titlebar::options(cfg!(target_os = "macos"))),
+            ),
+            None => {
+                let kept = settings::file().and_then(|file| Settings::read(&file).window);
+                window::place::here(kept.as_ref(), cx)
+            }
+        };
+        let options = WindowOptions {
+            window_bounds: Some(window_bounds),
+            display_id,
+            titlebar: Some(titlebar::options(reaches_up())),
             // The 560 the list and the pane have between them, and the rail
             // beside them: every pane keeps its size. The height is what
             // the rail's foot needs for Providers, Feedback and the gear.
@@ -407,14 +412,27 @@ fn main() {
     });
 }
 
-/// The size the window opens at: 960 by 640, or in a debug build's shot the
-/// size `SHOT_SIZE` names.
-fn usual_size() -> (f32, f32) {
+/// The size a debug build's shot opens the window at: the one `SHOT_SIZE`
+/// names, else 960 by 640. None in every other run, whose window opens
+/// where `window::place` says.
+fn shot_size() -> Option<(f32, f32)> {
     #[cfg(all(debug_assertions, unix))]
     if let Some(asked) = shot::window_size() {
-        return asked;
+        return Some(asked);
     }
-    (960., 640.)
+    window::place::posed().then_some((960., 640.))
+}
+
+/// Whether the window's content reaches up into its title bar: on a Mac,
+/// but for a debug build's shot of the window as another system has it
+/// (`shot::Switches::other`), which stands under the title bar the system
+/// draws, so that no traffic light is over it.
+fn reaches_up() -> bool {
+    #[cfg(all(debug_assertions, unix))]
+    if shot::switches().other {
+        return false;
+    }
+    cfg!(target_os = "macos")
 }
 
 /// gpui's window options have no icon. On macOS a program that is no bundle
@@ -539,6 +557,28 @@ fn window_icon(_window: gpui::AnyWindowHandle, _cx: &mut App) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The key that quits still does, wherever the focus is, on a Mac and on
+    /// the other systems: the one binding of today that is not among the
+    /// window's, whose ledger is `src/window/tests/ledger.rs`.
+    #[gpui::test]
+    fn the_key_that_quits_still_stands(cx: &mut gpui::TestAppContext) {
+        use gpui::{OperatingSystem, PlatformInfo, PlatformTarget};
+        for os in [OperatingSystem::Mac, OperatingSystem::Linux] {
+            let mut cx = cx.new_app();
+            let target = PlatformTarget::Native;
+            cx.set_platform_info(PlatformInfo { os, target });
+            cx.update(|cx| {
+                bind_keys(cx);
+                let quit = window::key("secondary-q", Quit, None, cx);
+                let keymap = cx.key_bindings();
+                let keymap = keymap.borrow();
+                let (answers, _) = keymap.bindings_for_input(quit.keystrokes(), &[]);
+                let answers: Vec<&str> = answers.iter().map(|key| key.action().name()).collect();
+                assert_eq!(answers, ["footplate::Quit"], "on {os:?}");
+            });
+        }
+    }
 
     /// Every `IconName::` the sources name loads bytes from the source the
     /// application registers: one outside the kit's default set fails here,

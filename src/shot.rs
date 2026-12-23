@@ -16,175 +16,49 @@ use serde_json::{Value, json};
 use crate::fake::{Live, Posthog, Router, Yard};
 use crate::yard::Env;
 
-/// The states the window can be shot in, as `FOOTPLATE_SHOT` names them:
-/// the conversation with the yardmaster, chat with the sidebar's groups
-/// full: crew working and stopped, a linked yard's people, this yard's
-/// people, and unread notices, a long wrapped thread with an
-/// image under its newest mail, which holds the whole-text Markdown
-/// sample, a long conversation over three days, grouped by sender, with
-/// short links, a correction and a code block of one line, that
-/// conversation with the pointer posed on the code block, a letter under
-/// its head, that conversation with the pointer posed on the block
-/// itself too, so its copy control shows, that conversation with a
-/// letter's head scrolled to the list's top and the pointer posed on
-/// it, so its bar of reactions stops at the list's top, clear of the
-/// Screen control in the header, the yardmaster's conversation of 120
-/// mails, ninety of them unread and forty of those older than its newest
-/// fifty, with three of the assembly's unread after them, opened as the
-/// window reads back to the oldest unread mail, so that its row shows no
-/// count where the assembly's shows three, an open decision card of a plain
-/// ask, that card with a selection posed over its context, that card
-/// with one of jo's beads changed, so Lines carries its badge, an open
-/// card of a run ask, the frame's card (a short-command run ask with
-/// its moves row, its bead's thread and its image under it), that card
-/// with the bead's flow served for its head's stage dots, an open card of a teammate invite, the
-/// teammates view open on its row with a paired and a waiting
-/// teammate, a weighty run ask's card beside a routine one's,
-/// a weighty mapping ask's card beside a routine one's, a weighty run
-/// ask's card whose weight line carries a pack file's Trojan name, a yard that is
-/// stopped, a yard at an
-/// address, the settings on each of their sections, the voice section
-/// with a voice chosen and its list open, and with a microphone chosen
-/// among those a stand-in lists and its list open, the Yard view's
-/// Telemetry on with the install id and the next payload and off with
-/// the consent words, its Start at login off and on (the switch's state is
-/// the shot's yardr's, `scripts/shot-linux.sh` and `scripts/shot-mac.sh`), the yardmaster's conversation with a voice session
-/// standing in it, as a tap on the composer's Voice button makes one, so that
-/// the button is Stop, against a stand-in for OpenAI's socket with the
-/// caption of what the person has said (two asks, a pause between), and the
-/// same conversation with
-/// voice on and no session, the button saying Voice, and with a line typed
-/// in the composer, the button saying Send, the yards with a
-/// far yard's rename form open in its card, a running
-/// yard whose server is then stopped, shot reconnecting with a draft in
-/// the composer, its Send held, the same conversation with a screenshot of
-/// about 3 MB on its draft, posed as a send leaves it that a hosted yard from
-/// before the parts could not take through the edge: the attachment marked,
-/// and the reason in plain words over the line and in the notice, an open card whose note carries a page, an image and a file, that
-/// card on a yard with no web view set, its note carrying one page, with the sentence on its
-/// row, and several pages, with the sentence once under them, a
-/// mail with a page and an image, that mail's image open full size over
-/// the window, that mail with its page alone on a yard whose web view
-/// answers the edge's login, which no browser opening it carries the token
-/// for, so its row says it is behind a login and offers no Open, that mail
-/// with its page alone on a far yard whose web view is the browser's address
-/// at the edge, so its row carries Open, with the edge's query, and the
-/// settings' Connection of that far yard, the first
-/// screen's way to a yard at an address, with a
-/// pairing's http address refused under its fields, the
-/// conversation with one of a
-/// linked yard whose mail was refused over the hour, the first screen
-/// with a way's fields open after the yard answered, with the line that
-/// esc opens it, step 2 of setting up a yard here, posed with a
-/// canned doctor of two providers and their model offers, the first
-/// screen with the hosted way's fields open and filled, and the away
-/// screen of a hosted yard that is signed out, the away screen of a
-/// yard at an address that no longer lets the device in, with a way's
-/// fields open, the arrivals panel open
-/// on the arrivals row with its tracks, chips and the quiet depots
-/// folded, the departures board open under the toggle, one
-/// arrival's bead open from the panel, its body holding the whole-text
-/// Markdown sample, one
-/// depot's board open on its row with what landed under its landed
-/// station, the Lines pane against a yard too old to serve it, saying so in plain words, the grants view open on its
-/// row with a read, an update and an `--as` grant, and a source's named
-/// read call and update call, the Pair a phone pane open on its row
-/// with a pairing's QR, code and minutes left, a pairing run ask's card
-/// with the door its approval crosses, that approval's QR screen with
-/// its QR, code, minutes and End, and its ended state, an open card of a
-/// secret ask posed
-/// with a value typed, hidden and shown, that card with the yard's
-/// refusal of its answer, the card of a harness key's ask, which says where
-/// the value goes in the harness's words, an open card of a code card, a
-/// harness's device sign-in, with the code the yard holds drawn large under
-/// its question and the page to sign in on above it, the switcher's list open over four yards, one
-/// of them away, that list shut a second after it drew, as a click
-/// outside it shuts it, that list over an own and a member hosted yard,
-/// the member marked, the settings' yards with a member yard's pair this
-/// device pressed, while the operator holds a pairing open at the yard
-/// and the edge names its yard user, and with none open, the device
-/// paired as the member's yard user, the yardmaster's conversation naming an ask and
-/// two bead ids, the cheatsheet open over an open card, the About card open
-/// over the yardmaster's conversation, with the yardr the shot script
-/// keeps and with none kept, the Feedback form open over it, with a message
-/// typed, against a capture of this machine's that stands in for PostHog,
-/// and the
-/// yardmaster's conversation with the parties' reactions under three
-/// mails, with the bar of reactions to tap floating over one of them, the
-/// yardmaster's conversation with replies among its mails, each head saying
-/// which mail it answers, the
-/// yardmaster's conversation with the notice a flows view that did not
-/// answer leaves under the mail, the yardmaster's conversation with
-/// the bead its chip names open in the drawer beside it, the yard row
-/// open on a hook delivery whose photo the yard holds, with a document it
-/// did not take under the photo, the yardmaster's screen open over
-/// the window, as its Screen control opens it, that card on a
-/// hosted yard from before the yard served the screen down the link from
-/// its edge, which refuses the read as such, saying the screen is read on
-/// the yard's machine, with no Screen offered, that card on a yard that
-/// refuses the read in many words, which wrap inside it, and that card on a
-/// pane wider than the window, scrolled to the end of its lines.
-/// a mapping card ("Who is this?") that holds the mail of a sender no user maps,
-/// shown on the card above its options as an outside message the operator
-/// reads before a pick, the same card dealt with by "Let in, once" with the
-/// mail it released read whole under it, and the yard row open on a hook
-/// delivery read whole under its notice,
-/// the Decide list with three beads parked for jo's move under the open ask
-/// and the history folded, one of the parked beads open on its card with the
-/// moves the yard offers, and that card stood at its end, where the moves and
-/// the line for their note are, the Lines details of the first of those beads
-/// with the same moves under its body, those details stood at their end with
-/// the move back picked and its note typed, and the same details on a yard
-/// from before the call, which say in one line who moves the stage, the
-/// arrivals pane over the rich yard with the depot tree, the head's stats
-/// and the tracks, and yardr's default flow open from that tree as its
-/// list, a stage's context drawer open on its Group tab with a serving
-/// group marked, yardr's default flow open in Build, its line of five
-/// stages drawn as a track with the way back from review to new, and the
-/// same with a line of twelve whose runs the pane has no room for, folded,
-/// and one
-/// bead served ten plain moves, open on its card stood at its end, folded
-/// behind the one control and unfolded, and the Decide list on a yard whose
-/// yardr refuses the call that names its arguments, with the words that the
-/// yard is too old where the section would stand,
-/// The stopped yard answers nothing, as the refused one answers nowhere:
-/// both open on a yard that is down, as the posed setup does. The yard at
-/// an address is opened from the settings the shot script writes; the
-/// rename shot opens that same far yard, with its rename form open in
-/// its card; the
-/// signed-out yard from settings the state writes itself, against a
-/// throwaway config, with a session the edge no longer knows, and the
-/// hosted screen's yard from the same settings, with a session the
-/// edge still knows; the away
-/// yard from settings the state writes itself, against a throwaway
-/// config, with a device the yard no longer knows; the
-/// switcher's four yards, in both its states, from settings the state
-/// writes itself, with adventuretime open, this machine second, plantime
-/// live at its listener, and droplet away; the member switcher's own and
-/// member hosted yards, from settings the state writes itself, with this
-/// machine open; the
-/// settings open over a running yard, each state on its section;
-/// the page's card stands expanded at
-/// its end, with the web view taken as answering, so the row carries Open
-/// and run. The mail's conversation opens on the mail, with the web view
-/// taken as answering, so the row carries Open; a click on its image
-/// opens it over the window, and the image state serves the same mail
-/// with it open. The mail-refused state serves that mail with the web view
-/// taken as behind a login; the mail-edge state serves it from a far yard,
-/// whose settings the state writes itself with the edge's browser address as
-/// its web view, taken as answering, with no sandbox origin to ask (the
-/// edge serves none, and the shot calls no host); the
-/// yard-connection-edge state opens the Yard view of that far yard on its
-/// Connection. The
-/// undelivered conversation opens on the row the shot names,
-/// with the hour's line under the mail. The answered yard serves the
-/// yardmaster's conversation, as the running ones do; the window opens
-/// with the way's fields standing, so the yard answers under them. The
-/// script answers the switch's yardr for every state, so the status row
-/// draws the same on every shot.
+/// The states the window can be shot in, as `FOOTPLATE_SHOT` names them.
+/// docs/building.md says what each shows; here is how the yard behind some of
+/// them is made.
+///
+/// The stopped yard answers nothing, as the refused one answers nowhere: both
+/// open on a yard that is down, as the posed setup does. The yard at an
+/// address is opened from the settings the shot script writes; the rename shot
+/// opens that same far yard, with its name's field open in its row; the
+/// signed-out yard from settings the state writes itself, against a throwaway
+/// config, with a session the edge no longer knows, and the hosted screen's
+/// yard from the same settings, with a session the edge still knows; the away
+/// yard from settings the state writes itself, against a throwaway config,
+/// with a device the yard no longer knows; the switcher's four yards, in both
+/// its states, from settings the state writes itself, with adventuretime open,
+/// this machine second, plantime live at its listener, and droplet away; the
+/// member switcher's own and member hosted yards, from settings the state
+/// writes itself, with this machine open; the settings open over a running
+/// yard, each state on its section; the page's card stands expanded at its
+/// end, with the web view taken as answering, so the row carries Open and run.
+/// The mail's conversation opens on the mail, with the web view taken as
+/// answering, so the row carries Open; a click on its image opens it over the
+/// window, and the image state serves the same mail with it open. The
+/// mail-refused state serves that mail with the web view taken as behind a
+/// login; the mail-edge state serves it from a far yard, whose settings the
+/// state writes itself with the edge's browser address as its web view, taken
+/// as answering, with no sandbox origin to ask (the edge serves none, and the
+/// shot calls no host); the yard-connection-edge state opens the Yard view of
+/// that far yard on its Connection. The undelivered conversation opens on the
+/// row the shot names, with the hour's line under the mail. The answered yard
+/// serves the yardmaster's conversation, as the running ones do; the window
+/// opens with the way's fields standing, so the yard answers under them. The
+/// script answers the switch's yardr for every state, so the status row draws
+/// the same on every shot. Every state stands the window's key hints as a
+/// Mac's default has them (`settings::key_hints_default`, in
+/// `Footplate::watching`), whatever system draws it; the key-hints state is
+/// the decide-ask one with them on. The other-menu state is that one too, as a
+/// system with no menu bar has it, with the window's own menu open.
 pub const STATES: &[&str] = &[
     "yardmaster",
     "crew",
+    "rail-usage",
+    "crew-empty",
+    "crew-none",
     "thread",
     "column",
     "column-hover",
@@ -201,10 +75,20 @@ pub const STATES: &[&str] = &[
     "decide-triage",
     "decide-menu",
     "decide-ask",
+    "key-hints",
+    "other-menu",
+    "demo",
+    "pieces",
     "toast-done",
     "toast-fault",
+    "toast-answered",
+    "toast-undo",
+    "toast-moved",
+    "toast-kept",
     "decide-unfolded",
     "decide-run",
+    "decide-run-refused",
+    "behind",
     "decide-many",
     "decide-ask-long",
     "decide-none",
@@ -233,9 +117,15 @@ pub const STATES: &[&str] = &[
     "settings-appearance",
     "settings-yards",
     "settings-yards-rename",
+    "add-yard",
     "yard-agents-you",
     "yard-agents-you-member",
     "settings-notifications",
+    "yard-depots",
+    "yard-depots-add",
+    "yard-depots-edit",
+    "yard-depots-remove",
+    "yard-depots-far",
     "yard-connection",
     "yard-connection-edge",
     "settings-voice",
@@ -249,11 +139,14 @@ pub const STATES: &[&str] = &[
     "pages-preedit",
     "pages-checking",
     "pages-check-failed",
+    "pages-unread",
     "yard-telemetry-off",
     "yard-start-at-login",
     "yard-start-at-login-on",
     "yard-shell-cards",
     "yard-shell-cards-confirm",
+    "yard-stop",
+    "yard-stop-let-go",
     "yard-shell-cards-on",
     "yard-shell-cards-old",
     "yard-shell-cards-far",
@@ -293,6 +186,7 @@ pub const STATES: &[&str] = &[
     "old-lines",
     "grants",
     "pairing",
+    "pairing-new",
     "pair-ask",
     "pair-qr",
     "pair-ended",
@@ -312,6 +206,7 @@ pub const STATES: &[&str] = &[
     "inline-ask-weighty",
     "inline-ask-put",
     "inline-ask-plain",
+    "inline-ask-declining",
     "inline-ask-pictures",
     "inline-ask-several",
     "inline-ask-answered",
@@ -338,7 +233,9 @@ pub const STATES: &[&str] = &[
     "lines-lamps",
     "lines-flow",
     "lines-folded",
+    "lines-board-wide",
     "lines-view-refused",
+    "lines-view-failed",
     "settings-view-refused",
     "settings-catalog-missing",
     "settings-catalog-down",
@@ -347,11 +244,16 @@ pub const STATES: &[&str] = &[
     "lines-served",
     "lines-no-flow",
     "lines-no-flow-form",
+    "lines-no-flow-depot",
     "build-rest",
     "build-depots",
     "build-twelve",
     "build-agent",
     "build-agent-edit",
+    "build-rename",
+    "build-rename-refused",
+    "build-line-failed",
+    "build-worker",
     "build-command",
     "build-command-edit",
     "build-command-saved",
@@ -365,6 +267,7 @@ pub const STATES: &[&str] = &[
     "build-deleted-toast",
     "build-add-box",
     "build-add-new-group",
+    "build-add-refused",
     "build-added-toast",
     "build-new-line",
     "build-new-line-made",
@@ -372,6 +275,8 @@ pub const STATES: &[&str] = &[
     "crew-context",
     "crew-prime",
     "keys",
+    "quick",
+    "quick-typed",
     "about",
     "about-missing",
     "feedback",
@@ -381,13 +286,15 @@ pub const STATES: &[&str] = &[
     "agents-groups",
     "agents-groups-menu",
     "agents-groups-failed",
+    "agents-groups-saved",
     "agents-groups-edit",
     "agents-groups-edit-model",
+    "agents-prompt",
     "agents-routing",
-    "agents-routing-lines",
     "agents-routing-new",
     "agents-routing-edit",
     "agents-routing-edit-pick",
+    "agents-routing-add",
     "agents-routing-delete",
     "agents-windows",
     "agents-models-unknown",
@@ -898,6 +805,46 @@ fn provider_status_ledger_shot() -> String {
     .to_string()
 }
 
+/// The usage as a working yard tells it: Anthropic's weekly window and the one
+/// that counts for Fable alone, OpenAI's weekly, nothing of Moonshot or, with
+/// `third`, its window past its pace, and the machine's own load, which is no
+/// provider's and has no dial.
+fn usage_status_shot(third: bool) -> String {
+    let mut status: serde_json::Value =
+        serde_json::from_str(&provider_status_ledger_shot()).unwrap();
+    let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
+    let (plan, windows) = match third {
+        true => (
+            "Allegretto",
+            json!([{"label": "5h", "used_percent": 78, "target_percent": 60,
+                    "resets_at": at(95)}]),
+        ),
+        false => ("", json!([])),
+    };
+    status["result"]["limits"] = json!([
+        {"source": "aiquokka", "provider": "claude", "login": "ambient",
+         "at": at(-4), "plan": "max/default_claude_max_20x",
+         "windows": [
+            {"label": "Weekly", "used_percent": 45, "target_percent": 85,
+             "resets_at": at(60 * 10)},
+            {"label": "Weekly", "model": "Fable", "used_percent": 12,
+             "target_percent": 85, "resets_at": at(60 * 10)}],
+         "unknown": ""},
+        {"source": "aiquokka", "provider": "codex", "login": "ambient",
+         "at": at(-2), "plan": "prolite",
+         "windows": [
+            {"label": "Weekly", "used_percent": 25, "target_percent": 28,
+             "resets_at": at(60 * 130)}],
+         "unknown": ""},
+        {"source": "aiquokka", "provider": "kimi", "login": "ambient",
+         "at": at(-6), "plan": plan, "windows": windows, "unknown": ""},
+        {"source": "machine", "provider": "machine", "login": "",
+         "at": at(-1), "plan": "",
+         "windows": [{"label": "disk", "used_percent": 96}],
+         "unknown": ""}]);
+    status.to_string()
+}
+
 /// What the yard answers `ProviderStatus` in the Providers shots, with its
 /// times from now: the plans and usage windows the daemon told of Anthropic,
 /// OpenAI and GitHub, each window with its target, Moonshot's answer that
@@ -1366,19 +1313,6 @@ fn routes_shot() -> String {
     .to_string()
 }
 
-/// What the yard answers `Routes` in `agents-routing-lines`: 71 routes, each
-/// one of six depots' own, and no yard default.
-fn line_routes_shot() -> String {
-    let depots = ["yardr", "footplate", "web", "signalbox", "docs", "design"];
-    let routes: Vec<serde_json::Value> = (0..71)
-        .map(|n| {
-            json!({"id": format!("r-{n}"), "stage": "new", "depot": depots[n % depots.len()],
-                "group": "builders"})
-        })
-        .collect();
-    json!({"result": routes}).to_string()
-}
-
 /// The machine's conditions of the frame's routes, as the yard keeps them.
 const MACHINE: &str = "machine.load<80,machine.mem<90,machine.swap<80";
 
@@ -1395,8 +1329,8 @@ const WEEKLY_AT_PACE: &str =
 /// the frame's third band.
 pub(crate) const FRAME_ROUTE_MENU: &str = "jhbs7nzq0fwrx0tbfmwz";
 
-/// The id of the route whose Edit links… panel stands open in
-/// `agents-routing-edit`, and whose Delete route… popover in
+/// The id of the route whose Edit Links… panel stands open in
+/// `agents-routing-edit`, and whose Delete Route… popover in
 /// `agents-routing-delete`: the frame's seventh band, its longest chain.
 pub(crate) const FRAME_ROUTE_EDIT: &str = "5qkytjh1rn5s5wp4ya0g";
 
@@ -1599,7 +1533,10 @@ pub(super) fn command_home() -> Result<Option<&'static Path>, String> {
 /// asked of the real yard. A name it does not know is refused, before any
 /// window opens.
 pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
-    let state = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
+    let Ok(state) = std::env::var("FOOTPLATE_SHOT") else {
+        return (env, None);
+    };
+    read_switches();
     if state.is_empty() {
         return (env, None);
     }
@@ -1624,13 +1561,15 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-groups"
             | "agents-groups-menu"
             | "agents-groups-failed"
+            | "agents-groups-saved"
             | "agents-groups-edit"
             | "agents-groups-edit-model"
+            | "agents-prompt"
             | "agents-routing"
-            | "agents-routing-lines"
             | "agents-routing-new"
             | "agents-routing-edit"
             | "agents-routing-edit-pick"
+            | "agents-routing-add"
             | "agents-routing-delete"
             | "agents-windows"
             | "agents-models-unknown"
@@ -1672,6 +1611,114 @@ fn size_from(words: &str) -> Option<(f32, f32)> {
     let (width, height) = words.split_once('x')?;
     let (width, height): (u32, u32) = (width.parse().ok()?, height.parse().ok()?);
     (width > 0 && height > 0).then_some((width as f32, height as f32))
+}
+
+/// What draws any state another way, each asked of the environment on its
+/// own: the switches of the picture tool. None of them is a state's: the
+/// yard and what it serves are the same with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Switches {
+    /// `FOOTPLATE_SHOT_TEXT`: the size of the window's text, in pixels,
+    /// whatever the state's settings say.
+    pub(crate) text: Option<u8>,
+    /// `FOOTPLATE_SHOT_OTHER`: the window as a system that is no Mac has it,
+    /// under a title bar the desktop draws, so with no band at its top and
+    /// no traffic lights over it.
+    pub(crate) other: bool,
+    /// `FOOTPLATE_SHOT_HINTS`: the key hints drawn, as the `key-hints`
+    /// state has them.
+    pub(crate) hints: bool,
+}
+
+static SWITCHES: std::sync::OnceLock<Switches> = std::sync::OnceLock::new();
+
+/// The switches this run's shot was asked for: none in every other run.
+pub(crate) fn switches() -> Switches {
+    SWITCHES.get().copied().unwrap_or_default()
+}
+
+/// Reads the switches of a run that names a state, once, as it starts. One
+/// that is worded awry is refused before any window opens, as an unknown
+/// state is: a picture is never taken without what it was asked for.
+fn read_switches() {
+    let asked = |name: &str| std::env::var(name).unwrap_or_default();
+    match switches_from(
+        &asked("FOOTPLATE_SHOT_TEXT"),
+        &asked("FOOTPLATE_SHOT_OTHER"),
+        &asked("FOOTPLATE_SHOT_HINTS"),
+    ) {
+        Ok(switches) => SWITCHES
+            .set(Switches {
+                // Only another system has the window's own menu.
+                other: switches.other || asked("FOOTPLATE_SHOT") == "other-menu",
+                ..switches
+            })
+            .expect("one shot per run"),
+        Err(why) => {
+            eprintln!("footplate: {why}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// The switches as their three variables word them, else why not: a text
+/// size the settings could hold, and a 1 for each of the others. Empty, as
+/// the scripts pass one that nobody asked for, is off.
+fn switches_from(text: &str, other: &str, hints: &str) -> Result<Switches, String> {
+    use crate::settings::{TEXT_MAX, TEXT_MIN};
+
+    let text = match text {
+        "" => None,
+        words => match words.parse() {
+            Ok(size) if (TEXT_MIN..=TEXT_MAX).contains(&size) => Some(size),
+            _ => {
+                return Err(format!(
+                    "FOOTPLATE_SHOT_TEXT={words:?} is no text size: {TEXT_MIN} to {TEXT_MAX}"
+                ));
+            }
+        },
+    };
+    Ok(Switches {
+        text,
+        other: switched_on("FOOTPLATE_SHOT_OTHER", other)?,
+        hints: switched_on("FOOTPLATE_SHOT_HINTS", hints)?,
+    })
+}
+
+/// Whether the switch called `name` is on: 1 is, and empty is not.
+fn switched_on(name: &str, words: &str) -> Result<bool, String> {
+    match words {
+        "" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(format!("{name}={words:?} is no switch: 1, or left out")),
+    }
+}
+
+/// Where a picture's pointer stands. The picture harness alone reads it
+/// (`picture`, below), since no run on a screen moves the real one there.
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+struct Pointer {
+    /// `FOOTPLATE_SHOT_HOVER`: the debug selector of the element whose
+    /// middle it is over.
+    over: String,
+    /// `FOOTPLATE_SHOT_PRESS`: its left button is held down there.
+    press: bool,
+}
+
+/// The pointer as its two variables word it, none where nothing is asked,
+/// else why not: a press with no place to press is a mistake.
+#[cfg(test)]
+fn pointer_from(over: &str, press: &str) -> Result<Option<Pointer>, String> {
+    let press = switched_on("FOOTPLATE_SHOT_PRESS", press)?;
+    match over {
+        "" if press => Err("FOOTPLATE_SHOT_PRESS=1 needs FOOTPLATE_SHOT_HOVER to say where".into()),
+        "" => Ok(None),
+        over => Ok(Some(Pointer {
+            over: over.to_string(),
+            press,
+        })),
+    }
 }
 
 /// The capture the feedback shot sends to, which stands in for PostHog.
@@ -1840,6 +1887,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
             | "page-unset-many"
             | "mail-edge"
             | "yard-connection-edge"
+            | "yard-depots-far"
             | "yard-shell-cards-far"
             | "yard-shell-cards-far-confirm"
             | "yard-shell-cards-far-on"
@@ -1918,7 +1966,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
     if state == "reconnecting" {
         // The yard answers, the window reads it, and then its server is
         // stopped: the shot is the reconnecting state. The stop waits for
-        // the window's read of the open conversation, and a breath after
+        // the window's stream and its read of the open conversation, and a breath after
         // it for the reply to land, so the shot is the conversation as
         // last seen; past half a minute it stops anyway, and the shot is
         // whatever that is. The event before the stop only marks the
@@ -1927,16 +1975,16 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
         let yard = shot.yard.clone().expect("reconnecting starts a yard");
         std::thread::spawn(move || {
             for _ in 0..600 {
-                if !yard.asked("Conversation").is_empty() {
+                if !yard.asked("Conversation").is_empty() && !yard.streams_asked().is_empty() {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            std::thread::sleep(std::time::Duration::from_millis(1500));
+            std::thread::sleep(std::time::Duration::from_millis(400));
             yard.emit(
                 r#"{"seq": 99, "kind": "mail_read", "data": {"reader": "nobody", "through": 0}}"#,
             );
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::thread::sleep(std::time::Duration::from_millis(200));
             yard.stop();
         });
     }
@@ -2347,6 +2395,15 @@ fn switcher_adventuretime(yard: &Yard) {
              "ask": 3, "question": "Move them now?", "asker": "yardmaster",
              "since": "2026-10-10T10:00:00Z"}], "decided": []}}"#,
     );
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "bead-a",
+        r#"{"result": {"id": "bead-a", "title": "Move the links", "body": "", "stage": "decide",
+            "labels": [], "notes": [],
+            "asks": [{"ask": 3, "to": "jo", "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
+                      "question": "Move them now?", "context": [], "options": [], "state": "open"}]}}"#,
+    );
 }
 
 /// The plantime yard of the `switcher` shot: jo's, with twelve mails, so
@@ -2487,13 +2544,129 @@ pub(crate) fn view_refused() -> bool {
     )
 }
 
+/// Whether the state draws the window as one behind another, which no
+/// picture's window is.
+pub(crate) fn behind() -> bool {
+    std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("behind")
+}
+
+/// Whether the state stands an installed view in the pane: those two, and
+/// the one that fails on a system that could launch it, which the pane
+/// offers to draw again.
+pub(crate) fn view_open() -> bool {
+    view_refused() || std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-view-failed")
+}
+
+/// The yard to try the window by hand with: Build's flow and groups, Decide's
+/// cards and parked beads, the pages, a conversation and the providers' usage,
+/// all in one.
+fn populate_demo(yard: &Yard) {
+    populate(yard, "build-agent");
+    let waiting = decide_triage_shot(true);
+    parked_beads(yard, &waiting);
+    yard.answer("Waiting", &waiting);
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": decide_asks_shot(), "decided": []}}).to_string(),
+    );
+    decide_beads(yard, false);
+    serve_pages(yard, "pages");
+    yard.answer("Providers", &providers_ledger_shot());
+    yard.answer("ProviderStatus", &usage_status_shot(true));
+    serve_depots(yard);
+    yard.live();
+}
+
+/// The yard's depots as its local yardr lists them, each in a folder of the
+/// person's, with one more that is a plain folder and has no flow.
+fn serve_depots(yard: &Yard) {
+    let mut flows = yard
+        .scripted_result("Flows", None)
+        .expect("the shot's yard has flows");
+    let told = flows["depots"].as_array_mut().expect("depots");
+    told.push(
+        json!({"name": "notes", "kind": "dir", "travelling": 0, "flows": [],
+        "elsewhere": []}),
+    );
+    let home = std::env::var("HOME").unwrap_or_default();
+    let record = |depot: &serde_json::Value| {
+        let name = depot["name"].as_str().unwrap_or_default();
+        let git = depot["kind"] != "dir";
+        json!({"name": name, "path": format!("{home}/Projects/{name}"), "kind": depot["kind"],
+            "base": if git { "main" } else { "" }, "test": if git { "make check" } else { "" }})
+    };
+    yard.shot_depots(told.iter().map(record).collect());
+    yard.answer("Flows", &json!({ "result": flows }).to_string());
+}
+
+/// A bead for each parked row of `waiting`, so that every one of them opens.
+fn parked_beads(yard: &Yard, waiting: &str) {
+    let waiting: serde_json::Value = serde_json::from_str(waiting).expect("the rows are JSON");
+    for row in waiting["result"].as_array().into_iter().flatten() {
+        let bead = json!({"result": {"id": row["bead"], "title": row["title"], "body": "",
+            "stage": row["stage"], "labels": [], "notes": [], "asks": []}});
+        let id = row["bead"].as_str().unwrap_or_default();
+        yard.answer_for("Bead", "bead", id, &bead.to_string());
+    }
+}
+
+/// The beads under Decide's cards and its first parked rows, the core
+/// question's with its context told `long`.
+fn decide_beads(yard: &Yard, long: bool) {
+    yard.answer_for("Bead", "bead", "footplate-s5b9", &decide_issue_bead());
+    yard.answer_for("Bead", "bead", "yardr-26fw", &decide_first_parked_bead());
+    yard.answer_for("Bead", "bead", "yd-p1js", &decide_core_bead(long));
+    yard.answer_for("Bead", "bead", "yardr-qbhp", &decide_run_bead());
+    yard.answer_for("Bead", "bead", "yardr-55a8", &decide_use_bead());
+}
+
+/// The pages of `state`, the newest with its image and its file.
+fn serve_pages(yard: &Yard, state: &str) {
+    let html = shot_page_html(state);
+    yard.blob(IMAGE_HASH, IMAGE);
+    yard.blob(&crate::fetch::sha256(html), html);
+    yard.answer("Pages", &shot_page_rows(state));
+    yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(html));
+}
+
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
 fn populate(yard: &Yard, state: &str) {
+    if state == "demo" {
+        return populate_demo(yard);
+    }
+    let named = state;
     // These shots differ only in what the window opens over the same yard.
     let state = match state {
         "lines-lamps" => "lines-arrivals",
-        "lines-folded" | "lines-view-refused" | "settings-view-refused" => "lines-flow",
+        "lines-folded"
+        | "lines-board-wide"
+        | "lines-view-refused"
+        | "lines-view-failed"
+        | "settings-view-refused" => "lines-flow",
+        // That yard, with words typed on the question that is gone.
+        "toast-kept" => "decide-aside-gone",
+        // The decide-ask yard, drawn with the window's key hints on.
+        "key-hints" => "decide-ask",
+        // That yard, with the window's own menu open over the card.
+        "other-menu" => "decide-ask",
+        // The same yard, under Go to… as it opens, and with words typed.
+        "quick" | "quick-typed" => "decide-ask",
+        // The issues in triage, after the one before was dropped.
+        "toast-moved" => "decide-triage",
+        // The same yard's run, its approval refused.
+        "decide-run-refused" => "decide-run",
+        // The decide-run yard, in a window behind another one.
+        "behind" => "decide-run",
+        // The shared pieces, drawn beside a list that is full.
+        "pieces" => "crew",
+        // The crew's yard, with the panel of the providers' usage open.
+        "rail-usage" => "crew",
+        // Build over the same line, with what a refusal or a failed read
+        // leaves on it.
+        "build-rename-refused" => "build-rename",
+        "build-line-failed" => "build-agent",
+        "build-add-refused" => "build-add-new-group",
         _ => state,
     };
     // As the window's tests have it (window::tests::a_yard_of_jo): jo is
@@ -2529,6 +2702,15 @@ fn populate(yard: &Yard, state: &str) {
             200,
             r#"{"error": {"code": "not-found", "message": "user: not found"}}"#,
         );
+    }
+    // A state of each place has the providers' usage, for the dials at the
+    // rail's foot.
+    if matches!(
+        state,
+        "crew" | "decide-ask" | "lines-flow" | "pages" | "settings" | "reconnecting"
+    ) {
+        yard.answer("Providers", &providers_ledger_shot());
+        yard.answer("ProviderStatus", &usage_status_shot(true));
     }
     yard.answer(
         "Settings",
@@ -2721,6 +2903,19 @@ fn populate(yard: &Yard, state: &str) {
         // the track, and two more of the flows the timetable lists.
         if builds(state) {
             let line = build_line(state);
+            // A prompt's editor reads every other depot's line, to say where
+            // the prompt is used: two of them do not name it, and one cannot
+            // be read in the picture of the review.
+            for depot in ["footplate", "drafts", "signalbox"] {
+                let read = match (state, depot) {
+                    ("build-prompt-review", "signalbox") => {
+                        json!({"error": {"code": "error", "message": "the store is busy"}})
+                    }
+                    _ => json!({"result": {"depot": depot, "kind": "git", "flows": [],
+                        "crew": []}}),
+                };
+                yard.answer_for("Line", "depot", depot, &read.to_string());
+            }
             yard.shot_line(if state == "build-deleted-toast" {
                 build_line("build-rest")
             } else {
@@ -2842,12 +3037,13 @@ fn populate(yard: &Yard, state: &str) {
             | "pages-preedit"
             | "pages-checking"
             | "pages-check-failed"
+            | "pages-unread"
     ) {
-        let html = shot_page_html(state);
-        yard.blob(IMAGE_HASH, IMAGE);
-        yard.blob(&crate::fetch::sha256(html), html);
-        yard.answer("Pages", &shot_page_rows(state));
-        yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(html));
+        serve_pages(yard, state);
+    }
+    if state == "pages-unread" {
+        let locked = json!({"error": {"code": "error", "message": "the store is locked"}});
+        yard.answer("Pages", &locked.to_string());
     }
     match state {
         // The yard at an address is opened from the settings, not from
@@ -2880,15 +3076,22 @@ fn populate(yard: &Yard, state: &str) {
         | "pages-preedit"
         | "pages-checking"
         | "pages-check-failed"
+        | "pages-unread"
         | "settings"
         | "settings-appearance"
         | "settings-catalog-missing"
         | "settings-catalog-down"
         | "settings-yards"
         | "settings-yards-rename"
+        | "add-yard"
         | "yard-agents-you"
         | "yard-agents-you-member"
         | "settings-notifications"
+        | "yard-depots"
+        | "yard-depots-add"
+        | "yard-depots-edit"
+        | "yard-depots-remove"
+        | "yard-depots-far"
         | "yard-connection"
         | "yard-connection-edge"
         | "settings-voice"
@@ -2900,6 +3103,8 @@ fn populate(yard: &Yard, state: &str) {
         | "yard-start-at-login-on"
         | "yard-shell-cards"
         | "yard-shell-cards-confirm"
+        | "yard-stop"
+        | "yard-stop-let-go"
         | "yard-shell-cards-on"
         | "yard-shell-cards-old"
         | "yard-shell-cards-far"
@@ -2924,11 +3129,14 @@ fn populate(yard: &Yard, state: &str) {
         | "lines-served"
         | "lines-no-flow"
         | "lines-no-flow-form"
+        | "lines-no-flow-depot"
         | "build-rest"
         | "build-depots"
         | "build-twelve"
         | "build-agent"
         | "build-agent-edit"
+        | "build-rename"
+        | "build-worker"
         | "build-command"
         | "build-command-edit"
         | "build-command-saved"
@@ -2965,13 +3173,15 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-groups"
         | "agents-groups-menu"
         | "agents-groups-failed"
+        | "agents-groups-saved"
         | "agents-groups-edit"
         | "agents-groups-edit-model"
+        | "agents-prompt"
         | "agents-routing"
-        | "agents-routing-lines"
         | "agents-routing-new"
         | "agents-routing-edit"
         | "agents-routing-edit-pick"
+        | "agents-routing-add"
         | "agents-routing-delete"
         | "agents-windows"
         | "agents-models-unknown"
@@ -3075,41 +3285,10 @@ fn populate(yard: &Yard, state: &str) {
             // the first two). The three entries' own shots
             // read the yard's groups and routes as well, and the fresh yard
             // has none of either.
-            // Build's agent shot has the providers' usage too, so that
-            // the flow head's usage chip and its panel stand in it.
-            if state == "build-agent" {
+            // Build's agent shot has the providers' usage at the rail's foot.
+            if named == "build-agent" {
                 yard.answer("Providers", &providers_ledger_shot());
-                // The usage as a working yard tells it: Anthropic's
-                // weekly window and the one that counts for Fable alone,
-                // OpenAI's weekly, nothing of Moonshot, and the machine's
-                // own load, which is no provider's and has no dial.
-                let mut status: serde_json::Value =
-                    serde_json::from_str(&provider_status_ledger_shot()).unwrap();
-                let at = |minutes: i64| {
-                    (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339()
-                };
-                status["result"]["limits"] = json!([
-                    {"source": "aiquokka", "provider": "claude", "login": "ambient",
-                     "at": at(-4), "plan": "max/default_claude_max_20x",
-                     "windows": [
-                        {"label": "Weekly", "used_percent": 45, "target_percent": 85,
-                         "resets_at": at(60 * 10)},
-                        {"label": "Weekly", "model": "Fable", "used_percent": 12,
-                         "target_percent": 85, "resets_at": at(60 * 10)}],
-                     "unknown": ""},
-                    {"source": "aiquokka", "provider": "codex", "login": "ambient",
-                     "at": at(-2), "plan": "prolite",
-                     "windows": [
-                        {"label": "Weekly", "used_percent": 25, "target_percent": 28,
-                         "resets_at": at(60 * 130)}],
-                     "unknown": ""},
-                    {"source": "aiquokka", "provider": "kimi", "login": "ambient",
-                     "at": at(-6), "plan": "", "windows": [], "unknown": ""},
-                    {"source": "machine", "provider": "machine", "login": "",
-                     "at": at(-1), "plan": "",
-                     "windows": [{"label": "disk", "used_percent": 96}],
-                     "unknown": ""}]);
-                yard.answer("ProviderStatus", &status.to_string());
+                yard.answer("ProviderStatus", &usage_status_shot(false));
             }
             if state == "agents-ledger" {
                 yard.answer("Providers", &providers_ledger_shot());
@@ -3126,11 +3305,29 @@ fn populate(yard: &Yard, state: &str) {
                     "agents-routing-new"
                         | "agents-routing-edit"
                         | "agents-routing-edit-pick"
+                        | "agents-routing-add"
                         | "agents-routing-delete"
                 )
             {
                 yard.answer("Providers", &frame_providers_shot());
-                yard.answer("ProviderStatus", &frame_status_shot());
+                let mut status: serde_json::Value =
+                    serde_json::from_str(&frame_status_shot()).unwrap();
+                // The page's own picture has the dials at the rail's foot.
+                if state == "agents-groups" {
+                    let usage: serde_json::Value =
+                        serde_json::from_str(&usage_status_shot(true)).unwrap();
+                    // This status names no kind, by which the machine's own
+                    // load is told from a provider's: it is left out here.
+                    let limits: Vec<serde_json::Value> = usage["result"]["limits"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|limits| limits["source"] != "machine")
+                        .cloned()
+                        .collect();
+                    status["result"]["limits"] = json!(limits);
+                }
+                yard.answer("ProviderStatus", &status.to_string());
             } else if state.starts_with("agents") {
                 yard.answer("Providers", &providers_shot(state));
                 if state != "agents-pane" {
@@ -3149,12 +3346,14 @@ fn populate(yard: &Yard, state: &str) {
                 "agents-groups"
                 | "agents-groups-menu"
                 | "agents-groups-failed"
+                | "agents-groups-saved"
                 | "agents-groups-edit"
-                | "agents-groups-edit-model" => {
+                | "agents-groups-edit-model"
+                | "agents-prompt" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &routes_shot());
                     // Each depot's line names every agent group with its
-                    // prompt, so that Edit prompt… has a text to open over.
+                    // prompt, so that Edit Prompt… has a text to open over.
                     for depot in ["yardr", "footplate"] {
                         yard.answer_for("Line", "depot", depot, &group_prompts_line(depot));
                     }
@@ -3162,13 +3361,10 @@ fn populate(yard: &Yard, state: &str) {
                 "agents-routing-new"
                 | "agents-routing-edit"
                 | "agents-routing-edit-pick"
+                | "agents-routing-add"
                 | "agents-routing-delete" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &frame_routes_shot());
-                }
-                "agents-routing-lines" => {
-                    yard.answer("Groups", &groups_shot());
-                    yard.answer("Routes", &line_routes_shot());
                 }
                 "agents-fresh" => {
                     yard.answer("Groups", r#"{"result": []}"#);
@@ -3229,6 +3425,10 @@ fn populate(yard: &Yard, state: &str) {
                     r#"{"result": {"operator": "jo", "shell_cards": "true"}}"#,
                 ),
                 _ => {}
+            }
+            if state.starts_with("yard-depots") {
+                yard.answer("Providers", &providers_ledger_shot());
+                serve_depots(yard);
             }
             if state == "yard-telemetry-off" {
                 yard.answer(
@@ -3496,6 +3696,26 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
             yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"title": "Paint the barn", "stage": "new", "type": "task", "originator": "jo"}}"#);
+        }
+        "crew-empty" => {
+            // The yardmaster's conversation before a word is said in it.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+        }
+        "crew-none" => {
+            // A yard with no crew, no linked yard and no one but jo.
+            yard.answer("Crew", r#"{"result": []}"#);
+            yard.answer("Peers", r#"{"result": []}"#);
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
         }
         "plain" | "plain-select" | "lines" | "keys" => {
             yard.answer(
@@ -3940,6 +4160,7 @@ fn populate(yard: &Yard, state: &str) {
         | "inline-ask-weighty"
         | "inline-ask-put"
         | "inline-ask-plain"
+        | "inline-ask-declining"
         | "inline-ask-pictures"
         | "inline-ask-several"
         | "inline-ask-answered"
@@ -4002,7 +4223,7 @@ fn populate(yard: &Yard, state: &str) {
                         .to_string(),
                     );
                 }
-                "inline-ask-plain" => {
+                "inline-ask-plain" | "inline-ask-declining" => {
                     let default_at = at(120);
                     yard.answer(
                         "Conversation",
@@ -5330,7 +5551,8 @@ fn populate(yard: &Yard, state: &str) {
             );
         }
         "decide-triage" | "decide-menu" | "decide-ask" | "toast-done" | "toast-fault"
-        | "decide-unfolded" | "decide-run" | "decide-many" | "decide-ask-long" | "decide-none" => {
+        | "toast-answered" | "toast-undo" | "decide-unfolded" | "decide-run" | "decide-many"
+        | "decide-ask-long" | "decide-none" => {
             // Decide's rows and one-card pane on the yard's own cards of 3
             // Dec 2026: 36 issues in triage, or 33 of them with three asks,
             // including the core question, the security review's run with
@@ -5364,23 +5586,20 @@ fn populate(yard: &Yard, state: &str) {
                         "result": result, "failed": failed}}),
                 );
             }
+            if state == "toast-answered" {
+                decided.push(
+                    json!({"bead": "yardr-core", "ask": 31588, "state": "answered",
+                    "question": "Where is the core counted from?", "asker": "yardmaster",
+                    "option": 1, "option_label": "The norm pages",
+                    "since": days_ago(2), "answered_at": landed_at(0, 12)}),
+                );
+            }
             yard.answer(
                 "UserAsks",
                 &json!({"result": {"open": if asks { decide_asks_shot() } else { vec![] }, "decided": decided}})
                     .to_string(),
             );
-            if state != "decide-none" {
-                yard.answer_for("Bead", "bead", "footplate-s5b9", &decide_issue_bead());
-                yard.answer_for("Bead", "bead", "yardr-26fw", &decide_first_parked_bead());
-            }
-            yard.answer_for(
-                "Bead",
-                "bead",
-                "yd-p1js",
-                &decide_core_bead(state == "decide-ask-long"),
-            );
-            yard.answer_for("Bead", "bead", "yardr-qbhp", &decide_run_bead());
-            yard.answer_for("Bead", "bead", "yardr-55a8", &decide_use_bead());
+            decide_beads(yard, state == "decide-ask-long");
         }
         "frame" | "decide" => {
             // The frame at 960x640: the open card's bead with two asks,
@@ -5748,6 +5967,12 @@ fn populate(yard: &Yard, state: &str) {
                 served
             }
             "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
+            // Nothing holds approved's new name before the yard refuses it:
+            // no other flow has a stage called that.
+            _ if named == "build-rename-refused" => serde_json::from_str(
+                &(served.to_string()).replace(r#""stage":"approved""#, r#""stage":"agreed-on""#),
+            )
+            .unwrap(),
             // The drafts depot after its first line was made.
             "build-new-line-made" => {
                 let mut served = served;
@@ -5765,7 +5990,10 @@ fn populate(yard: &Yard, state: &str) {
         };
         yard.answer("Flows", &served.to_string());
     }
-    if matches!(state, "lines-no-flow" | "lines-no-flow-form") {
+    if matches!(
+        state,
+        "lines-no-flow" | "lines-no-flow-form" | "lines-no-flow-depot"
+    ) {
         // A yard set up and not yet given a line: its depots, no flow.
         let depot = |name: &str, kind: &str| json!({"name": name, "kind": kind, "travelling": 0, "flows": [], "elsewhere": []});
         yard.answer("Arrivals", r#"{"result": {"rows": []}}"#);
@@ -5945,6 +6173,10 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-twelve"
             | "build-agent"
             | "build-agent-edit"
+            | "build-rename"
+            | "build-rename-refused"
+            | "build-line-failed"
+            | "build-worker"
             | "build-command"
             | "build-command-edit"
             | "build-command-saved"
@@ -5958,6 +6190,7 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-deleted-toast"
             | "build-add-box"
             | "build-add-new-group"
+            | "build-add-refused"
             | "build-added-toast"
             | "build-new-line"
             | "build-new-line-made"
@@ -6200,6 +6433,8 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
         state,
         "build-agent"
             | "build-agent-edit"
+            | "build-rename"
+            | "build-worker"
             | "build-command"
             | "build-command-edit"
             | "build-command-saved"
@@ -7624,6 +7859,7 @@ mod tests {
                 | "pair-ended"
                 | "toast-done"
                 | "toast-fault"
+                | "toast-answered"
                 | "delivered-message"
                 | "decide-several-decided"
                 | "decide-default"
@@ -7631,7 +7867,7 @@ mod tests {
                 | "decide-default-change" => {
                     assert_eq!(history(&loaded).len(), 1, "{state}")
                 }
-                "decide-aside" | "decide-aside-decline" | "decide-aside-gone" => {
+                "decide-aside" | "decide-aside-decline" | "decide-aside-gone" | "toast-kept" => {
                     // Both rows stay put aside in the history; the gone
                     // state omits the question from the bead's read.
                     assert!(
@@ -7655,15 +7891,22 @@ mod tests {
                 | "pages-preedit"
                 | "pages-checking"
                 | "pages-check-failed"
+                | "pages-unread"
                 | "settings"
                 | "settings-appearance"
                 | "settings-catalog-missing"
                 | "settings-catalog-down"
                 | "settings-yards"
                 | "settings-yards-rename"
+                | "add-yard"
                 | "yard-agents-you"
                 | "yard-agents-you-member"
                 | "settings-notifications"
+                | "yard-depots"
+                | "yard-depots-add"
+                | "yard-depots-edit"
+                | "yard-depots-remove"
+                | "yard-depots-far"
                 | "yard-connection"
                 | "yard-connection-edge"
                 | "settings-voice"
@@ -7674,6 +7917,8 @@ mod tests {
                 | "yard-start-at-login"
                 | "yard-start-at-login-on"
                 | "yard-shell-cards"
+                | "yard-stop"
+                | "yard-stop-let-go"
                 | "yard-shell-cards-confirm"
                 | "yard-shell-cards-on"
                 | "yard-shell-cards-old"
@@ -7701,13 +7946,15 @@ mod tests {
                 | "agents-groups"
                 | "agents-groups-menu"
                 | "agents-groups-failed"
+                | "agents-groups-saved"
                 | "agents-groups-edit"
                 | "agents-groups-edit-model"
+                | "agents-prompt"
                 | "agents-routing"
-                | "agents-routing-lines"
                 | "agents-routing-new"
                 | "agents-routing-edit"
                 | "agents-routing-edit-pick"
+                | "agents-routing-add"
                 | "agents-routing-delete"
                 | "agents-windows"
                 | "agents-models-unknown"
@@ -7741,6 +7988,66 @@ mod tests {
                             state.ends_with("-on"),
                             "{state}"
                         );
+                    }
+                    // The depots of the demo change by the words footplate's
+                    // own commands say to yardr.
+                    if *state == "yard-depots" {
+                        let tmp = tempfile::tempdir().unwrap();
+                        let home = tmp
+                            .path()
+                            .join(format!("footplate-shot-{}-0", std::process::id()));
+                        fs::create_dir(&home).unwrap();
+                        std::os::unix::fs::symlink(yard.socket(), home.join("yard.sock")).unwrap();
+                        let program = tmp.path().join("yardr");
+                        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/shot-yardr.sh");
+                        let tmp_dir = tmp.path().display();
+                        fs::write(
+                            &program,
+                            format!(
+                                "#!/bin/sh\nHOME='{tmp_dir}' TMPDIR='{tmp_dir}' exec /bin/sh '{script}' \"$@\"\n"
+                            ),
+                        )
+                        .unwrap();
+                        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+                        let yardr = crate::setup::Yardr {
+                            program,
+                            home: None,
+                            path: "/usr/bin:/bin".into(),
+                            actor: Some("jo".into()),
+                        };
+                        let names = || -> Vec<String> {
+                            let depots = yardr.depots().unwrap();
+                            depots.into_iter().map(|depot| depot.name).collect()
+                        };
+                        assert_eq!(names(), ["footplate", "notes", "yardr"]);
+                        let web = yardr
+                            .clone_depot("web", "https://example.com/web", "")
+                            .unwrap();
+                        assert_eq!(
+                            (web.kind.as_str(), web.base.as_str()),
+                            ("git", "origin/main")
+                        );
+                        assert!(std::path::Path::new(&web.path).join(".git").is_dir());
+                        assert_eq!(yardr.depot_pointer("web").unwrap(), None);
+                        yardr.init_depot("web", "claude", "jo").unwrap();
+                        assert_eq!(
+                            yardr.depot_pointer("web").unwrap().as_deref(),
+                            Some("default")
+                        );
+                        yardr.point_depot("web", None).unwrap();
+                        assert_eq!(yardr.depot_pointer("web").unwrap(), None);
+                        let tested = crate::setup::Depot {
+                            test: "make test".into(),
+                            ..web
+                        };
+                        assert_eq!(yardr.put_depot(&tested).unwrap(), tested);
+                        assert_eq!(yardr.depot_now("web").unwrap(), tested);
+                        assert_eq!(names(), ["footplate", "notes", "web", "yardr"]);
+                        yardr.remove_depot("web").unwrap();
+                        assert_eq!(names(), ["footplate", "notes", "yardr"]);
+                        assert!(yardr.remove_depot("web").unwrap_err().contains("not found"));
+                        let told = yard.client().flows().unwrap();
+                        assert!(told.depots.iter().all(|depot| depot.name != "web"));
                     }
                     if *state == "yard-telemetry-off" {
                         let preview = loaded.telemetry.as_ref().unwrap();
@@ -8039,7 +8346,7 @@ mod tests {
                         "{state}"
                     );
                 }
-                "lines-no-flow" | "lines-no-flow-form" => {
+                "lines-no-flow" | "lines-no-flow-form" | "lines-no-flow-depot" => {
                     assert!(loaded.arrivals.rows.is_empty(), "{state}");
                     assert_eq!(loaded.flows.depots.len(), 3, "{state}");
                     assert!(
@@ -8051,7 +8358,9 @@ mod tests {
                 | "lines-lamps"
                 | "lines-flow"
                 | "lines-folded"
+                | "lines-board-wide"
                 | "lines-view-refused"
+                | "lines-view-failed"
                 | "settings-view-refused" => {
                     // The rich flows with a quiet flow on yardr, the
                     // arrivals board over the shared one, two open asks
@@ -8109,6 +8418,10 @@ mod tests {
                 | "build-twelve"
                 | "build-agent"
                 | "build-agent-edit"
+                | "build-rename"
+                | "build-rename-refused"
+                | "build-line-failed"
+                | "build-worker"
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-saved"
@@ -8122,6 +8435,7 @@ mod tests {
                 | "build-deleted-toast"
                 | "build-add-box"
                 | "build-add-new-group"
+                | "build-add-refused"
                 | "build-added-toast"
                 | "build-new-line"
                 | "build-new-line-made"
@@ -8133,6 +8447,7 @@ mod tests {
                             | "build-deleted-toast"
                             | "build-add-box"
                             | "build-add-new-group"
+                            | "build-add-refused"
                             | "build-added-toast"
                     ) {
                         for id in ["yd-zulu", "yd-alpha", "footplate-p512"] {
@@ -8207,9 +8522,7 @@ mod tests {
                             model
                                 .build_delete_held("yardr", &line.flows[0], "review")
                                 .as_deref(),
-                            Some(
-                                "3 beads are still in review. Move them to another station first."
-                            )
+                            Some("3 beads are still in review. Move them to another stage first.")
                         );
                     }
                     if *state == "build-delete-confirm" {
@@ -8300,13 +8613,9 @@ mod tests {
                             && r.stage == "approve"
                             && r.depot.as_deref() == Some("yardr")
                             && r.group == "approvers"));
-                        let wired = crate::model::insert_stage(
-                            &removed,
-                            "review",
-                            "approve",
-                            Some("merged"),
-                        )
-                        .unwrap();
+                        let wired =
+                            crate::model::insert_stage(&removed, "review", "approve", "merged")
+                                .unwrap();
                         let read = set(&wired);
                         let station = &read.flows[0].stages[3];
                         assert_eq!(station.stage, "approve");
@@ -8337,7 +8646,10 @@ mod tests {
                     let stops = crate::model::build_stops(stages, 7, &open);
                     let (exits, ways) = crate::model::build_routes(stages, &stops);
                     match *state {
-                        "build-deleted-toast" | "build-add-box" | "build-add-new-group" => {
+                        "build-deleted-toast"
+                        | "build-add-box"
+                        | "build-add-new-group"
+                        | "build-add-refused" => {
                             assert_eq!(stages.len(), 4);
                             assert_eq!(stages[2].next, ["merged", "new"]);
                             assert_eq!(stages[2].outcomes[0].to, "merged");
@@ -8475,7 +8787,16 @@ mod tests {
                     assert!(prompt.text.lines().count() > 30, "{state}");
                     assert_eq!(loaded.operator, "jo", "{state}");
                 }
-                "crew" => {
+                "crew-empty" => {
+                    assert_eq!(loaded.crew.len(), 2, "{state}");
+                    let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
+                    assert!(letters.is_empty(), "{state}");
+                }
+                "crew-none" => {
+                    assert!(loaded.crew.is_empty(), "{state}");
+                    assert!(loaded.peers.is_empty(), "{state}");
+                }
+                "crew" | "pieces" | "rail-usage" => {
                     // The sidebar's groups full: three crew with their
                     // states, three of the linked yard, two people, three
                     // unread notices, one open ask, and one of jo's beads
@@ -8602,7 +8923,7 @@ mod tests {
                     let bead = yard.client().bead("signalbox-cw5t").unwrap();
                     assert!(bead.asks[0].by_default, "{state}");
                 }
-                "decide-aside-gone" => {
+                "decide-aside-gone" | "toast-kept" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     let bead = yard.client().bead("bead-p").unwrap();
                     assert_eq!(bead.asks.len(), 1, "{state}");
@@ -8637,13 +8958,17 @@ mod tests {
                         );
                     }
                 }
-                "decide-triage" | "decide-menu" | "decide-ask" | "toast-done" | "toast-fault"
-                | "decide-unfolded" | "decide-run" | "decide-many" | "decide-ask-long"
-                | "decide-none" => {
+                "decide-triage" | "decide-menu" | "decide-ask" | "key-hints" | "other-menu"
+                | "quick" | "quick-typed" | "toast-done" | "toast-fault" | "toast-answered"
+                | "toast-undo" | "decide-unfolded" | "decide-run" | "decide-run-refused"
+                | "toast-moved" | "behind" | "decide-many" | "decide-ask-long" | "decide-none" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the
                     // three asks, the run's command one line.
-                    let asks = !matches!(*state, "decide-triage" | "decide-menu" | "decide-none");
+                    let asks = !matches!(
+                        *state,
+                        "decide-triage" | "toast-moved" | "decide-menu" | "decide-none"
+                    );
                     let parked = if *state == "decide-none" {
                         0
                     } else if asks {
@@ -8651,7 +8976,7 @@ mod tests {
                     } else {
                         36
                     };
-                    if state.starts_with("toast-") {
+                    if matches!(*state, "toast-done" | "toast-fault") {
                         let ran = loaded.asks.decided.as_ref().unwrap()[0]
                             .ran
                             .as_ref()
@@ -9105,6 +9430,7 @@ mod tests {
                 | "inline-ask-weighty"
                 | "inline-ask-put"
                 | "inline-ask-plain"
+                | "inline-ask-declining"
                 | "inline-ask-pictures"
                 | "inline-ask-several"
                 | "inline-ask-answered"
@@ -9448,6 +9774,12 @@ mod tests {
                     assert_eq!(loaded.pairing_notice, None, "{state}");
                     assert!(!loaded.pairing_too_old, "{state}");
                 }
+                "pairing-new" => {
+                    // No pairing open: the page is its form.
+                    assert_eq!(loaded.operator, "jo", "{state}");
+                    assert!(loaded.pairing.is_none(), "{state}");
+                    assert!(!loaded.pairing_too_old, "{state}");
+                }
                 "screen" => {
                     // The captured pane the overlay opens with: the call
                     // answers it, and it parses into styled lines.
@@ -9623,6 +9955,14 @@ mod tests {
                         "{state}"
                     );
                 }
+                "demo" => {
+                    // One yard with something in every place of the rail.
+                    assert_eq!(loaded.asks.open.len(), 3, "{state}");
+                    assert!(!loaded.parked.is_empty(), "{state}");
+                    assert!(!loaded.flows.depots.is_empty(), "{state}");
+                    assert!(yard.client().pages("jo").is_ok_and(|rows| !rows.is_empty()));
+                    assert!(yard.client().provider_status().is_ok(), "{state}");
+                }
                 _ => unreachable!("a state with no coverage: {state}"),
             }
         }
@@ -9650,6 +9990,62 @@ mod tests {
         }
     }
 
+    /// Each switch is asked for on its own, and is off where it is empty,
+    /// as the scripts pass one nobody asked for. One worded awry is refused
+    /// by its name, and no picture is taken without what it was asked for.
+    #[test]
+    fn a_shot_s_switches_are_each_on_or_refused_by_name() {
+        let off = Switches::default();
+        assert_eq!(switches_from("", "", ""), Ok(off));
+        for size in [11, 18, 20] {
+            assert_eq!(
+                switches_from(&size.to_string(), "", ""),
+                Ok(Switches {
+                    text: Some(size),
+                    ..off
+                })
+            );
+        }
+        assert_eq!(
+            switches_from("", "1", ""),
+            Ok(Switches { other: true, ..off })
+        );
+        assert_eq!(
+            switches_from("", "", "1"),
+            Ok(Switches { hints: true, ..off })
+        );
+        for (text, other, hints, named) in [
+            ("10", "", "", "FOOTPLATE_SHOT_TEXT=\"10\""),
+            ("21", "", "", "FOOTPLATE_SHOT_TEXT=\"21\""),
+            ("large", "", "", "FOOTPLATE_SHOT_TEXT=\"large\""),
+            ("", "0", "", "FOOTPLATE_SHOT_OTHER=\"0\""),
+            ("", "", "yes", "FOOTPLATE_SHOT_HINTS=\"yes\""),
+        ] {
+            let why = switches_from(text, other, hints).unwrap_err();
+            assert!(why.starts_with(named), "{why}");
+        }
+    }
+
+    /// A picture's pointer stands over the element it is given by name, and
+    /// presses it where it is told to. A press on nothing is refused.
+    #[test]
+    fn a_picture_s_pointer_is_over_what_it_names() {
+        assert_eq!(pointer_from("", ""), Ok(None));
+        for (press, down) in [("", false), ("1", true)] {
+            assert_eq!(
+                pointer_from("rail chat", press),
+                Ok(Some(Pointer {
+                    over: "rail chat".into(),
+                    press: down,
+                }))
+            );
+        }
+        for (over, press) in [("", "1"), ("rail chat", "down")] {
+            let why = pointer_from(over, press).unwrap_err();
+            assert!(why.starts_with("FOOTPLATE_SHOT_PRESS="), "{why}");
+        }
+    }
+
     #[test]
     fn screenshot_yards_use_private_directories_and_remove_them_on_drop() {
         use crate::setup::{Yardr, standin};
@@ -9664,6 +10060,11 @@ mod tests {
                 ..Default::default()
             };
             let program = standin::make(&dir.path().join(".local/bin"));
+            // A system looks a new program over the first time it is run,
+            // and on a busy machine that alone outlasts the wait for what a
+            // yardr's version is.
+            std::process::Command::new(&program).output().unwrap();
+            fs::remove_file(program.with_file_name("calls")).unwrap();
             let mut cli = Yardr {
                 program: machine.yardr().unwrap().0,
                 path: std::env::var_os("PATH").unwrap(),
@@ -9846,6 +10247,33 @@ mod tests {
         }
     }
 
+    /// Each shot script runs footplate in an environment of its own making,
+    /// so a switch it does not pass on is a picture without it. All three
+    /// pass the ones that draw the window another way, and the pointer's go
+    /// through the one that can pose it.
+    #[test]
+    fn the_shot_scripts_pass_the_switches_on() {
+        let png = include_str!("../scripts/shot-png.sh");
+        for switch in ["TEXT", "OTHER", "HINTS"] {
+            for (name, script) in [
+                ("shot-png.sh", png),
+                ("shot-mac.sh", include_str!("../scripts/shot-mac.sh")),
+                ("shot-linux.sh", include_str!("../scripts/shot-linux.sh")),
+            ] {
+                assert!(
+                    script.contains(&format!(" FOOTPLATE_SHOT_{switch}=")),
+                    "{name} does not pass FOOTPLATE_SHOT_{switch}"
+                );
+            }
+        }
+        for switch in ["HOVER", "PRESS"] {
+            assert!(
+                png.contains(&format!(" FOOTPLATE_SHOT_{switch}=")),
+                "shot-png.sh does not pass FOOTPLATE_SHOT_{switch}"
+            );
+        }
+    }
+
     /// The voice shot's stand-in makes a session as the window starts one,
     /// with the key the window gives it and a moment that is not past, and
     /// the person's words come once it stands: before it, the caption would
@@ -9889,5 +10317,222 @@ mod tests {
             "What's blocking the release And who owns it"
         );
         drop(voice);
+    }
+}
+
+/// The picture harness: a shot state drawn off screen and written as a PNG,
+/// with nothing put on the screen and no pointer moved, so a change that
+/// shows can be judged by the picture where the Mac's screen cannot be
+/// shot. scripts/shot-png.sh makes the same isolated run scripts/shot-mac.sh
+/// makes and starts this one test in it. The window is the real one, drawn
+/// by gpui's headless renderer (Metal, read back from a texture) with the
+/// Mac's own text system; what the system draws itself is not in it: the
+/// traffic lights, a web view's page. The window's own pointer stands where
+/// a picture asks for it ([`Pointer`]), told to this window alone.
+#[cfg(all(test, target_os = "macos"))]
+mod picture {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use gpui::{
+        AnyWindowHandle, AppContext as _, Bounds, Focusable as _, HeadlessAppContext, Modifiers,
+        MouseButton, PlatformHeadlessRenderer, TestAppContext, VisualTestContext, WindowBounds,
+        WindowOptions, px, size,
+    };
+
+    use super::Pointer;
+    use crate::window::Footplate;
+
+    /// The traffic lights, painted where macOS stands them over the window
+    /// (crate::titlebar: 14 across, 9 from the top and the left, 23 apart),
+    /// so that the picture shows what they cover. The system draws the real
+    /// ones, which no headless frame has. `width` is the window's, in
+    /// points: the picture's own width over it is the scale.
+    fn lights(image: &mut image::RgbaImage, width: f32) {
+        let scale = image.width() as f32 / width;
+        let radius = 7. * scale;
+        for (at, colour) in [[255, 95, 87], [254, 188, 46], [40, 200, 64]]
+            .into_iter()
+            .enumerate()
+        {
+            let (cx, cy) = ((16. + 23. * at as f32) * scale, 22. * scale);
+            let (left, right) = ((cx - radius) as u32, (cx + radius) as u32 + 1);
+            let (top, bottom) = ((cy - radius) as u32, (cy + radius) as u32 + 1);
+            for y in top..bottom.min(image.height()) {
+                for x in left..right.min(image.width()) {
+                    let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                    if dx * dx + dy * dy <= radius * radius {
+                        image.put_pixel(x, y, image::Rgba([colour[0], colour[1], colour[2], 255]));
+                    }
+                }
+            }
+        }
+    }
+
+    /// How long the window stands before its picture, in milliseconds,
+    /// where `SHOT_WAIT` names none: the fake yard's state, its reads and
+    /// the images a mail names are all in by then.
+    const WAIT_MS: u64 = 2500;
+
+    /// A step of the window's clock, and how many of them its pointer rests
+    /// where it was put, and a button under it is held: a second and a fifth
+    /// of one. gpui and the kit both wait half a second before a tooltip
+    /// shows.
+    const STEP: Duration = Duration::from_millis(20);
+    const REST_STEPS: usize = 50;
+    const PRESS_STEPS: usize = 10;
+
+    /// One step, on the window's clock and on the wall's: the yard answers
+    /// from threads of its own, which only the wall's moves on.
+    fn step(cx: &HeadlessAppContext) {
+        cx.run_until_parked();
+        cx.advance_clock(STEP);
+        std::thread::sleep(STEP);
+    }
+
+    /// The window drawn anew, whole, as it stands now.
+    fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .expect("the window draws");
+    }
+
+    /// Puts the window's pointer over the middle of the element `pointer`
+    /// names, as a hand does, and lets it rest until a tooltip shows; then
+    /// holds the left button down there, where it says so. An element that
+    /// is not in the window is refused by its name: the picture would be one
+    /// with no pointer in it. One that is covered, or scrolled out of its
+    /// pane, is not: gpui tells a test its bounds and not what is over them.
+    fn point(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pointer: Pointer) {
+        let Pointer { over, press } = pointer;
+        let selector: &'static str = over.leak();
+        draw(cx, window);
+        // An element's bounds are told, and a pointer is moved, by a window
+        // test's context alone: this one is over the harness's own window.
+        let mut hand = TestAppContext::single();
+        hand.app = cx.app.clone();
+        hand.background_executor = cx.background_executor.clone();
+        hand.foreground_executor = cx.foreground_executor.clone();
+        let mut hand = VisualTestContext::from_window(window, &hand);
+        let Some(bounds) = hand.debug_bounds(selector) else {
+            panic!("FOOTPLATE_SHOT_HOVER={selector:?} is not drawn in this state");
+        };
+        let at = bounds.center();
+        let shown = hand.update(|window, _| Bounds {
+            origin: Default::default(),
+            size: window.viewport_size(),
+        });
+        assert!(
+            shown.contains(&at),
+            "FOOTPLATE_SHOT_HOVER={selector:?} is out of the window, its middle at {at:?}"
+        );
+        hand.simulate_mouse_move(at, None, Modifiers::none());
+        (0..REST_STEPS).for_each(|_| step(cx));
+        if press {
+            hand.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            (0..PRESS_STEPS).for_each(|_| step(cx));
+        }
+    }
+
+    #[test]
+    #[ignore = "draws FOOTPLATE_SHOT to the PNG SHOT_OUT names; scripts/shot-png.sh runs it"]
+    fn a_shot_state_is_drawn_to_a_png() {
+        let out = std::env::var_os("SHOT_OUT").expect("SHOT_OUT names the PNG to write");
+        let wait = std::env::var("SHOT_WAIT")
+            .ok()
+            .and_then(|ms| ms.parse().ok())
+            .unwrap_or(WAIT_MS);
+        let (width, height) = super::window_size().unwrap_or((960., 640.));
+        let asked = |name: &str| std::env::var(name).unwrap_or_default();
+        let pointer = super::pointer_from(
+            &asked("FOOTPLATE_SHOT_HOVER"),
+            &asked("FOOTPLATE_SHOT_PRESS"),
+        )
+        .unwrap_or_else(|why| panic!("{why}"));
+        let env = crate::yard::Env::read();
+        let (env, _shot) = super::start_if_asked(env);
+        let as_a_mac = !super::switches().other;
+        let name = crate::session::login_name();
+
+        let mut cx = HeadlessAppContext::with_platform(
+            Arc::new(gpui_apple::AppleTextSystem::new()),
+            Arc::new(crate::AppAssets),
+            || {
+                let renderer = gpui_apple::metal_renderer::MetalHeadlessRenderer::new()?;
+                Ok(Some(Box::new(renderer) as Box<dyn PlatformHeadlessRenderer>))
+            },
+        );
+        // The yard is followed on threads of footplate's own, as in every
+        // window test: the scheduler lets them wake the window's tasks.
+        cx.allow_parking();
+        cx.update(|cx| {
+            crate::theme::kit_init(cx);
+            cx.set_reduce_motion(true);
+            crate::window::bind_keys(cx);
+        });
+        let (window, _view) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds {
+                            origin: Default::default(),
+                            size: size(px(width), px(height)),
+                        })),
+                        focus: true,
+                        show: false,
+                        ..Default::default()
+                    },
+                    cx,
+                    |window, cx| {
+                        let view = cx.new(|cx| {
+                            let mut view =
+                                Footplate::opened(env, name, crate::settings::file(), window, cx);
+                            if as_a_mac {
+                                view.reaching_up();
+                            }
+                            view
+                        });
+                        // Esc clears a card's words only once it has left
+                        // their line, so the keys are the window's then.
+                        let keys = match std::env::var("FOOTPLATE_SHOT").as_deref() {
+                            Ok("toast-undo") => view.focus_handle(cx),
+                            _ => view.read(cx).line().focus_handle(cx),
+                        };
+                        window.focus(&keys, cx);
+                        view
+                    },
+                )
+            })
+            .expect("the window opens");
+        cx.update_window(window, |_, window, _| window.activate_window())
+            .expect("the window is there");
+
+        // The clock goes at the wall's pace, so that what the window times
+        // (a reread, a toast) comes due as it does in a run.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(wait) {
+            step(&cx);
+        }
+        if let Some(pointer) = pointer {
+            point(&mut cx, window, pointer);
+        }
+        draw(&mut cx, window);
+        let image = cx
+            .capture_screenshot(window)
+            .expect("the headless renderer reads the frame back");
+        let mut image = image;
+        if as_a_mac {
+            lights(&mut image, width);
+        }
+        image.save(&out).expect("the PNG is written");
+        eprintln!(
+            "shot: {}x{} to {}",
+            image.width(),
+            image.height(),
+            std::path::Path::new(&out).display()
+        );
     }
 }

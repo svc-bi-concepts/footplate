@@ -884,7 +884,7 @@ pub struct LineStageFile {
     /// empty where the yard kept none, as for a file never replaced.
     #[serde(default)]
     pub prior_digest: String,
-    /// That text whole: what Restore prior text puts back.
+    /// That text whole: what Restore Prior Text… puts back.
     #[serde(default)]
     pub prior_text: String,
     /// `<path>: <why>` where the file's `## Ask` is broken. The yard saves
@@ -5540,7 +5540,8 @@ impl Client {
     /// file and the prompts of its groups and of the crew, whole. The
     /// operator's to read: on the socket the operator's alone, and over
     /// the listener a device of the operator's. Made when the context
-    /// drawer or Build stands on a depot anew, after a save or a copy, and
+    /// drawer or Build stands on a depot anew, after a save or a copy, where
+    /// an event says that a flow changed, right before Build writes a flow, and
     /// for each other depot of the yard, once, as a prompt's editor opens,
     /// to say where the prompt is used.
     pub fn line(&self, depot: &str) -> Result<Line> {
@@ -6975,7 +6976,7 @@ const READS: &[&str] = &[
 ];
 
 /// Whether the call `method` only reads.
-fn reads(method: &str) -> bool {
+pub(crate) fn reads(method: &str) -> bool {
     READS.contains(&method)
 }
 

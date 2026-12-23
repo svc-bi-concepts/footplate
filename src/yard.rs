@@ -657,6 +657,24 @@ pub(crate) fn voice_key_as(env: Option<String>, settings: Option<&Path>) -> Resu
         .map(|kept| kept.token)
 }
 
+/// Whether there is a voice key to start a session with: the environment's,
+/// or the file beside the settings. Nothing of either is read here: whether
+/// the key is one is said when a session is started with it.
+pub fn voice_key_stands(settings: Option<&Path>) -> bool {
+    // A test's machine may have a key of its own set.
+    let env = std::env::var("FOOTPLATE_OPENAI_KEY").ok();
+    voice_key_stands_as(env.filter(|_| !cfg!(test)), settings)
+}
+
+/// [`voice_key_stands`] with the environment's value `env`.
+fn voice_key_stands_as(env: Option<String>, settings: Option<&Path>) -> bool {
+    env.is_some_and(|key| !key.trim().is_empty())
+        || settings.is_some_and(|settings| {
+            fs::symlink_metadata(settings.with_file_name(VOICE_KEY_FILE))
+                .is_ok_and(|meta| meta.file_type().is_file())
+        })
+}
+
 /// The token `file` holds for the yard at `address`: refused and sent
 /// nowhere with another address than the one the file names, and bound
 /// to `address` where the file names none. `wrong` says a token of
@@ -2406,6 +2424,28 @@ mod tests {
             voice_key_as(None, Some(&settings)).unwrap(),
             "sk-voice-second-key"
         );
+    }
+
+    /// A key stands where the environment has one or the file is there, which
+    /// is not read for it: a blank one is none, and no home keeps none.
+    #[test]
+    fn a_voice_key_stands_where_the_environment_or_the_file_has_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        let env = |key: &str| Some(key.to_string());
+        assert!(!voice_key_stands_as(None, None));
+        for blank in [None, env(""), env("  \n ")] {
+            assert!(!voice_key_stands_as(blank, Some(&settings)));
+        }
+        assert!(voice_key_stands_as(env("sk-voice-env-key"), None));
+        // A folder of its name is no key; a file is, whatever it holds.
+        let file = dir.path().join(VOICE_KEY_FILE);
+        fs::create_dir(&file).unwrap();
+        assert!(!voice_key_stands_as(None, Some(&settings)));
+        fs::remove_dir(&file).unwrap();
+        fs::write(&file, "").unwrap();
+        assert!(voice_key_stands_as(None, Some(&settings)));
+        assert!(voice_key_stands_as(env(" "), Some(&settings)));
     }
 
     #[test]

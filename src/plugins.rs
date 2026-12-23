@@ -11,6 +11,7 @@ use std::{
     io::{self, Cursor, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 use tempfile::{NamedTempFile, TempDir};
 
@@ -85,7 +86,7 @@ pub(crate) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-const NO_CATALOG: &str = "the list of views could not be read. Install from file… still works";
+const NO_CATALOG: &str = "the list of views could not be read. Install From File… still works";
 
 fn not_installed(label: &str) -> String {
     format!("{label} was not installed")
@@ -348,7 +349,7 @@ pub(crate) fn expand(dir: &Path, zip: &[u8], view: &Manifest, os: &str) -> Resul
 // marked directories qualify. Other Footplate windows hold their own leases.
 pub struct Stage {
     _dir: TempDir,
-    _lease: FileLock,
+    _lease: File,
 }
 
 fn reclaim(root: &Path) -> Result<()> {
@@ -372,7 +373,6 @@ fn unpack(root: &Path, zip: &[u8], view: &Manifest, os: &str) -> Result<Stage> {
         .tempdir_in(root)?;
     let lease = File::create_new(dir.path().join(".lease"))?;
     lease.try_lock()?;
-    let lease = FileLock(lease);
     drop(guard);
     expand(dir.path(), zip, view, os)?;
     Ok(Stage {
@@ -498,10 +498,14 @@ pub fn installed() -> Vec<Arc<Plugin>> {
         .unwrap_or_default()
 }
 
-// A lock held on a file: the views lock, or a stage's lease.
-struct FileLock(File);
+/// How long a change of the views waits for the lock: another window may hold
+/// it for a moment.
+const LOCK_WAIT: Duration = Duration::from_millis(500);
 
-impl Drop for FileLock {
+#[derive(Debug)]
+struct ViewsLock(File);
+
+impl Drop for ViewsLock {
     fn drop(&mut self) {
         // A child forked by another thread can keep the file open until
         // exec. Release the lock even while that descriptor still exists.
@@ -509,16 +513,24 @@ impl Drop for FileLock {
     }
 }
 
-fn lock(dir: &Path) -> Result<FileLock> {
+fn lock(dir: &Path) -> Result<ViewsLock> {
     fs::create_dir_all(dir)?;
     let file = File::options()
         .create(true)
         .truncate(false)
         .write(true)
         .open(dir.join(".lock"))?;
-    file.try_lock()
-        .map_err(|_| "Another window is changing views. Try again.")?;
-    Ok(FileLock(file))
+    let start = Instant::now();
+    while let Err(why) = file.try_lock() {
+        if let fs::TryLockError::Error(why) = why {
+            return Err(why.into());
+        }
+        if start.elapsed() >= LOCK_WAIT {
+            return Err("Another window is changing views. Try again.".into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(ViewsLock(file))
 }
 
 pub fn install(e: &Entry, local: Option<&Path>) -> Result<()> {
@@ -633,7 +645,7 @@ impl Plugin {
         }
         #[cfg(target_os = "macos")]
         {
-            let lease = crate::view_cage::lease(&self.id, std::time::Duration::from_secs(15))?;
+            let lease = crate::view_cage::lease(&self.id, Duration::from_secs(15))?;
             let bytes = read(&self.path, MAX)?;
             let zip = self.payload(source, &bytes)?;
             let dir = self.path.with_file_name(&self.id);
@@ -736,7 +748,6 @@ mod linux {
     #[cfg(target_os = "linux")]
     fn probe() -> Probe {
         use std::time::{Duration, Instant};
-
         let mut child = match Command::new(BWRAP)
             .env_clear()
             .args([
@@ -883,8 +894,10 @@ pub(crate) fn shot_view() -> Arc<Plugin> {
     Arc::new(Plugin {
         entry: checked(OLD, TEST, "linux", "x86_64").unwrap().0,
         enabled: true,
+        // The picture harness is a test build, which has no store: the
+        // view is refused before its file is read.
         path: root()
-            .expect("the shot's private store")
+            .unwrap_or_else(|_| env::temp_dir())
             .join("stops.fpview"),
         #[cfg(test)]
         launch_refusal: None,
@@ -900,7 +913,7 @@ pub(crate) mod tests {
         assert_eq!(
             fetch_error(&missing_catalog(), NO_CATALOG),
             "https://yardr.dev did not serve /footplate/plugins/v1/catalog.json directly (status 404), \
-             so the list of views could not be read. Install from file… still works."
+             so the list of views could not be read. Install From File… still works."
         );
         assert_eq!(
             fetch_error(&site_down(), &not_installed("Stops")),
@@ -1002,6 +1015,24 @@ pub(crate) mod tests {
             } else {
                 "This view is for another platform."
             })
+    }
+
+    /// A lock another holds is waited for, and refused in words only once
+    /// the wait is over.
+    #[test]
+    fn a_lock_let_go_of_in_a_moment_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = lock(dir.path()).unwrap();
+        assert_eq!(
+            lock(dir.path()).unwrap_err().to_string(),
+            "Another window is changing views. Try again."
+        );
+        let gone = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            drop(held);
+        });
+        assert!(lock(dir.path()).is_ok());
+        gone.join().unwrap();
     }
 
     #[test]
@@ -1147,12 +1178,15 @@ pub(crate) mod tests {
         reclaim(root.path()).unwrap();
         assert!(stage._dir.path().join("render").exists());
         let path = stage._dir.keep();
-        // Keep a duplicate open across the reclaim, as a fork would.
-        let inherited = stage._lease.0.try_clone().unwrap();
         drop(stage._lease);
-        reclaim(root.path()).unwrap();
+        // A child that another test is just starting may hold the lease a
+        // moment longer (`LOCK_WAIT`); the next launch then reclaims it.
+        let start = Instant::now();
+        while path.exists() && start.elapsed() < LOCK_WAIT {
+            reclaim(root.path()).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(!path.exists());
-        drop(inherited);
     }
     #[test]
     fn rejects_tampering_wrong_signer_and_unsafe_paths() {

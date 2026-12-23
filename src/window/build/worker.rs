@@ -1,7 +1,8 @@
-//! A station belongs to one flow, but its routes belong to each depot.
+//! A stage belongs to one flow, but its routes belong to each depot.
+use super::add::{Refused, StationForm};
 use super::*;
 use crate::api::{FlowDepot, Group, Route, WAIT};
-use crate::model::{Notice, PreviousWorker, WorkerRestore};
+use crate::model::{Notice, NoticeAct, PreviousWorker, Undo, WorkerRestore};
 use crate::setup::Yardr;
 
 fn link(group: &str, when: &str) -> String {
@@ -248,7 +249,7 @@ struct ChangeWorker {
 }
 
 impl ChangeWorker {
-    fn apply(self, cli: &Yardr) -> Result<Notice, String> {
+    fn apply(self, cli: &Yardr) -> Result<Notice, Refused> {
         let mut undo = WorkerRestore {
             depot: self.pick.depot,
             stage: self.pick.stage,
@@ -270,7 +271,9 @@ impl ChangeWorker {
                 Ok(id) => undo.routes.push(inverse(&r, id, &undo.group)),
                 Err(why) => {
                     let mut message = format!("{depot}: {}.", why.trim_end_matches('.'));
+                    let mut half = false;
                     if let Err(error) = restore(cli, &undo) {
+                        half = true;
                         message.push_str(&format!(" {error}"));
                     } else if !undo.routes.is_empty() {
                         message.push_str(" Earlier routes restored.");
@@ -278,15 +281,18 @@ impl ChangeWorker {
                     if self.options.is_some() {
                         message.push_str(&format!(" The group {} stays.", undo.group));
                     }
-                    return Err(message);
+                    return Err(Refused {
+                        why: message,
+                        made: self.options.is_some().then(|| undo.group.clone()),
+                        half,
+                    });
                 }
             }
         }
-        Ok(Notice {
-            text: format!("{} now works {}.", undo.group, undo.stage),
-            restore_worker: Some(Box::new(undo)),
-            ..Notice::default()
-        })
+        Ok(
+            Notice::done(format!("{} now works {}", undo.group, undo.stage))
+                .with(NoticeAct::Undo(Undo::Worker(Box::new(undo)))),
+        )
     }
 }
 
@@ -294,31 +300,53 @@ pub(crate) struct WorkerEdit {
     pub(super) pick: BuildPick,
     pub(crate) fields: add::WorkerFields,
     current: String,
+    /// The shot that opens the list asks for it here: a list opens in the
+    /// frame after one that drew it.
+    #[cfg(debug_assertions)]
+    open_asked: bool,
 }
 
 impl WorkerEdit {
-    pub(super) fn picker(&self, palette: Palette, meta: String) -> Div {
+    /// What the picker says where its list has no row for who works the
+    /// stage: their name, which the yard told with the line, or that nobody
+    /// is chosen.
+    fn placeholder(&self) -> SharedString {
+        match self.current.is_empty() || self.fields.kind.is_some() {
+            true => "Choose a group".into(),
+            false => self.current.clone().into(),
+        }
+    }
+
+    /// Who works the stage, over `meta`. The Select is off where it is
+    /// `held`: while a write is with the yard, or by another form of the
+    /// panel, which `meta` names then.
+    pub(super) fn picker(&self, palette: Palette, meta: String, held: bool) -> Div {
         div()
             .flex_none()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(6.))
             .debug_selector(|| "build worker".into())
             .child(
                 div()
+                    .debug_selector(|| "build caption Who works it".to_string())
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .child("Who works it"),
             )
-            .child(kit_select(&self.fields.worker_list).placeholder("Choose a group"))
+            .child(self.fields.worker_select(self.placeholder(), held))
             .when(
                 self.fields.worker.is_empty() || self.fields.worker == self.current,
                 |el| {
                     el.child(
                         div()
+                            .debug_selector(|| match held {
+                                true => format!("build works held {meta}"),
+                                false => "build works meta".to_string(),
+                            })
                             .text_size(rems(TYPE_META))
                             .text_color(palette.faint)
-                            .child(meta),
+                            .child(meta.clone()),
                     )
                 },
             )
@@ -340,7 +368,7 @@ impl WorkerEdit {
             m.me(),
         )?;
         if edits.is_empty() {
-            return Err("This group already works the station.".into());
+            return Err("This group already works the stage.".into());
         }
         Ok(ChangeWorker {
             pick: self.pick.clone(),
@@ -352,7 +380,7 @@ impl WorkerEdit {
 }
 
 impl Footplate {
-    fn worker_stage(&self) -> Option<(&BuildPick, String)> {
+    pub(super) fn worker_stage(&self) -> Option<(&BuildPick, String)> {
         let pick = self.build_pick.as_ref()?;
         let m = self.model.as_ref()?;
         if !m.building()
@@ -375,7 +403,9 @@ impl Footplate {
 
     /// A press on a Type tile: Who works it lists that kind's groups alone,
     /// opened, and New group… makes one of that kind. A press on the
-    /// station's own type lists every kind again.
+    /// station's own type lists every kind again. Not while a write is with
+    /// the yard, whose answer is said where it was made, and not over what is
+    /// typed in another form of the panel, which has the keys then.
     pub(super) fn build_pick_kind(
         &mut self,
         runner: &'static str,
@@ -383,7 +413,13 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(edit) = &mut self.build_worker else {
+        if self.line_filing {
+            return;
+        }
+        if let Some((field, _)) = self.build_form_typed(cx) {
+            return self.build_keys_back(&field, window, cx);
+        }
+        let Some(edit) = self.build_worker.as_mut() else {
             return;
         };
         edit.fields.worker.clear();
@@ -396,33 +432,45 @@ impl Footplate {
 
     pub(super) fn sync_worker(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some((pick, current)) = self.worker_stage() else {
-            self.build_worker = None;
+            // Out of view, in another flow or another mode, what was chosen
+            // and typed waits for its stage; with another picked it goes.
+            self.build_worker
+                .take_if(|edit| self.build_pick.as_ref() != Some(&edit.pick));
             return;
         };
-        if self
+        let pick = pick.clone();
+        // Someone else may change who works the stage while another worker is
+        // chosen here and not saved: what was chosen and typed stays, over
+        // who works it now.
+        let chosen = (self.build_worker.as_mut()).filter(|edit| {
+            edit.pick == pick && !edit.fields.worker.is_empty() && edit.fields.worker != current
+        });
+        if let Some(edit) = chosen {
+            edit.current = current;
+        } else if self
             .build_worker
             .as_ref()
-            .is_none_or(|e| &e.pick != pick || e.current != current)
+            .is_none_or(|e| e.pick != pick || e.current != current)
         {
-            let pick = pick.clone();
             let fields = add::WorkerFields::new(w, cx);
-            cx.subscribe_in(
-                &fields.group,
-                w,
-                |this, _, event: &InputEvent, _, cx| match event {
+            // Return saves from each of the form's fields.
+            for input in [&fields.group, &fields.cmd] {
+                cx.subscribe_in(input, w, |this, _, event: &InputEvent, _, cx| match event {
                     InputEvent::PressEnter {
                         secondary: false,
                         shift: false,
                     } => this.save_worker(cx),
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => this.station_typed(cx),
                     _ => {}
-                },
-            )
-            .detach();
+                })
+                .detach();
+            }
             self.build_worker = Some(WorkerEdit {
                 pick,
                 fields,
                 current,
+                #[cfg(debug_assertions)]
+                open_asked: false,
             });
         }
         if let (Some(edit), Some(m)) = (&mut self.build_worker, &self.model) {
@@ -432,6 +480,10 @@ impl Footplate {
                 &edit.fields.worker
             };
             edit.fields.sync(m, chosen.clone(), w, cx);
+            #[cfg(debug_assertions)]
+            if std::mem::take(&mut edit.open_asked) {
+                edit.fields.worker_list.open_later(w, cx);
+            }
         }
     }
 
@@ -445,15 +497,28 @@ impl Footplate {
             return None;
         }
         let m = self.model.as_ref()?;
-        let mut block = edit
-            .fields
-            .new_group(div().flex().flex_col().gap_2(), m, palette, cx);
+        let mut block = edit.fields.new_group(
+            div()
+                .key_context(keys::FORM_CONTEXT)
+                .flex()
+                .flex_col()
+                .gap_2(),
+            m,
+            palette,
+            cx,
+        );
         let result = edit.prepare(m, cx);
-        let disabled = result.is_err() || self.line_filing || self.reconnecting();
-        if let Err(why) = result {
+        let disabled = result.is_err() || self.line_held() || self.reconnecting();
+        let sending = edit.fields.sending;
+        block = block.children(edit.fields.refusal(palette));
+        // What holds it is of what is typed, not of what is on its way.
+        if let Err(why) = result
+            && !why.is_empty()
+            && !sending
+        {
             block = block.child(
                 div()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.warn)
                     .child(why),
             );
@@ -461,31 +526,50 @@ impl Footplate {
         Some(
             block.child(
                 div()
+                    .relative()
+                    .children(self.build_foot_in_view())
                     .flex()
                     .justify_end()
                     .gap_2()
+                    .child(ui::button_bezel("build worker cancel", "Cancel").on_click(
+                        cx.listener(|this, _, window, cx| this.build_cancel_worker(window, cx)),
+                    ))
                     .child(
-                        Button::new("build worker cancel")
-                            .outline()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.build_worker = None;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("build worker save")
-                            .primary()
-                            .label("Save")
-                            .debug_selector(|| "build worker save".into())
-                            .disabled(disabled)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_worker(cx))),
+                        ui::button_filled(
+                            "build worker save",
+                            match sending {
+                                true => "Saving…",
+                                false => "Save",
+                            },
+                        )
+                        .disabled(disabled)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_worker(cx))),
                     ),
             ),
         )
     }
 
-    pub(super) fn station_cli(&self) -> Option<Yardr> {
+    /// Whether another worker is chosen for the picked stage and not saved:
+    /// its Cancel stands.
+    pub(crate) fn worker_chosen(&self) -> bool {
+        self.build_worker.as_ref().is_some_and(|edit| {
+            !edit.fields.worker.is_empty() && edit.fields.worker != edit.current
+        })
+    }
+
+    /// Cancel, or Esc: the stage keeps who works it, and the form lets go of
+    /// what was chosen and typed.
+    pub(crate) fn build_cancel_worker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.build_worker.take().is_some() {
+            window.focus(&self.focus.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    /// The switch's yardr as the person, where a write of who works a stage,
+    /// or of what it runs, may go: a save waits for the line to be read again
+    /// besides, and an undo, which goes by what was changed, does not.
+    pub(crate) fn station_cli(&self) -> Option<Yardr> {
         let m = self.model.as_ref()?;
         if self.line_filing || self.reconnecting() || !m.is_operator() || self.client.is_none() {
             return None;
@@ -496,6 +580,9 @@ impl Footplate {
     }
 
     fn save_worker(&mut self, cx: &mut Context<Self>) {
+        if self.line_held() {
+            return;
+        }
         let (Some(cli), Some(edit), Some(m), Some((pick, current))) = (
             self.station_cli(),
             &self.build_worker,
@@ -515,11 +602,10 @@ impl Footplate {
             return;
         };
         let operator = m.me().to_owned();
-        self.build_worker = None;
-        self.build_cmd = None;
         self.write_station(
             change.pick.depot.clone(),
             "Couldn’t change worker",
+            StationForm::Worker,
             move |client| {
                 let routes = client.routes().map_err(|e| e.to_string())?;
                 let flows = client.flows().map_err(|e| e.to_string())?;
@@ -536,7 +622,8 @@ impl Footplate {
                     return Err("The routes changed. Check them again.".into());
                 }
                 if change.options.is_some() && groups.iter().any(|g| g.name == change.group) {
-                    return Err(format!("There is already a group called {}.", change.group));
+                    let why = format!("There is already a group called {}.", change.group);
+                    return Err(why.into());
                 }
                 change.apply(&cli)
             },
@@ -551,6 +638,7 @@ impl Footplate {
         self.write_station(
             undo.depot.clone(),
             "Couldn’t undo",
+            StationForm::None,
             move |client| {
                 let routes = client.routes().map_err(|e| e.to_string())?;
                 for old in &undo.routes {
@@ -560,14 +648,59 @@ impl Footplate {
                             && r.chain_body() == old.expected
                             && r.depot.as_ref() == Some(&old.depot)
                     }) {
-                        return Err(format!("The route in {} changed.", old.depot));
+                        return Err(format!("The route in {} changed.", old.depot).into());
                     }
                 }
                 restore(&cli, &undo)?;
-                Ok(Notice::done(format!("Restored who works {}.", undo.stage)))
+                Ok(Notice::done(format!("Restored who works {}", undo.stage)))
             },
             cx,
         );
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Footplate {
+    /// Poses `build-rename` and `build-worker`: the panel on yardr's review
+    /// with its name being typed over, or the list of who can work it open.
+    pub(crate) fn shot_build_panel(
+        &mut self,
+        shot: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pick = BuildPick {
+            depot: "yardr".into(),
+            flow: "default".into(),
+            flow_type: String::new(),
+            stage: "review".into(),
+        };
+        let pick = BuildPick {
+            // Review holds beads, which hold its name before it is sent.
+            stage: match shot {
+                "build-rename-refused" => "approved".into(),
+                _ => pick.stage,
+            },
+            ..pick
+        };
+        self.build_pick = Some(pick.clone());
+        if shot.starts_with("build-rename") {
+            self.build_start_rename(pick, window, cx);
+            // A name the yard refused, as its answer leaves the field.
+            if shot == "build-rename-refused"
+                && let Some(open) = self.build_rename.as_mut()
+            {
+                open.field
+                    .update(cx, |f, cx| f.set_value("signed-off", window, cx));
+                open.said = Some("Not renamed: this yard is being updated.".into());
+            }
+            return;
+        }
+        self.sync_worker(window, cx);
+        if let Some(edit) = &mut self.build_worker {
+            edit.open_asked = true;
+        }
+        cx.notify();
     }
 }
 

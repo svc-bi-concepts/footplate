@@ -52,7 +52,7 @@ pub const ARRIVALS: &str = "arrivals";
 /// The timetable's row for the beads travelling with no flow: it stands
 /// last, and only while any travel. The details and the back link name
 /// it in lowercase, as the design quotes them (`no flow`).
-pub const NO_FLOW: &str = "No flow";
+pub const NO_FLOW: &str = "No Flow";
 
 /// What a window for the user `me` starts from, read at the seq `head`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -225,21 +225,20 @@ pub fn trusted(peers: &[Peer]) -> BTreeMap<String, String> {
     out
 }
 
-/// What the arrivals row says is in transit under it: the number, or
-/// that none is.
+/// What the arrivals row says is under way: the number, or that nothing
+/// is.
 fn transit_words(transit: usize) -> String {
     match transit {
-        0 => "none in transit".to_string(),
-        transit => format!("{transit} in transit"),
+        0 => "nothing under way".to_string(),
+        transit => format!("{transit} under way"),
     }
 }
 
-/// What a line's row says is in transit under it: the number, or that
-/// nothing is.
+/// What a line's row says is under way: the number, or that nothing is.
 fn line_transit_words(transit: usize) -> String {
     match transit {
-        0 => "nothing in transit".to_string(),
-        transit => format!("{transit} in transit"),
+        0 => "nothing under way".to_string(),
+        transit => format!("{transit} under way"),
     }
 }
 
@@ -416,6 +415,90 @@ pub struct Row {
     pub dot: Option<Dot>,
 }
 
+impl Row {
+    /// What stands under the name in the list: the words of [`Row::line`]
+    /// where they say more than the mark beside the name or than the row's
+    /// group does, else nothing, and the row is one line. A member that works
+    /// or idles is told by its mark; one that waits, is stopped or failed is
+    /// told in words as well, since a dot and a ring each stand for two of
+    /// those. A linked yard's own says its role alone: that it is a person or
+    /// crew stays in the row's tooltip with the rest of the line.
+    pub fn says(&self) -> Option<&str> {
+        match self.dot {
+            Some(Dot::Working | Dot::Idle) => None,
+            Some(Dot::Blocked | Dot::Stopped | Dot::Failed) => Some(&self.line),
+            None => ["crew member: ", "person: "]
+                .iter()
+                .find_map(|is| self.line.strip_prefix(is))
+                .filter(|role| !role.is_empty()),
+        }
+    }
+}
+
+/// What is said of whom the open conversation is with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct About {
+    pub who: Option<String>,
+    /// Who that is and whom the next mail goes to, where that is not plain.
+    pub goes: Option<String>,
+    /// What keeps mail from arriving, and the command that allows it.
+    pub held: Option<(String, Option<String>)>,
+}
+
+/// How the state of the person's last mail reads: whether it only stands
+/// there, or needs something of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    /// On its way, or there: its rest is in the tooltip.
+    Quiet,
+    /// It arrived and will not be read as things stand: why is in view.
+    Held,
+    /// It did not arrive: a fault, said as one.
+    Fault,
+}
+
+/// Where a mail the user sent stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Standing {
+    /// One or two words, which stand under the mail.
+    pub word: String,
+    /// The rest of it, empty where the word says all.
+    pub more: String,
+    /// The command that mends it, or that says why, where one does.
+    pub command: Option<String>,
+    pub weight: Weight,
+}
+
+impl Standing {
+    fn quiet(word: impl Into<String>, more: impl Into<String>) -> Self {
+        Standing {
+            word: word.into(),
+            more: more.into(),
+            command: None,
+            weight: Weight::Quiet,
+        }
+    }
+
+    /// Sent, to one who cannot read it until something is done.
+    fn held(more: String, command: Option<String>) -> Self {
+        Standing {
+            word: "Sent".to_string(),
+            more,
+            command,
+            weight: Weight::Held,
+        }
+    }
+
+    fn fault(more: String, command: Option<String>) -> Self {
+        Standing {
+            word: "Not Delivered".to_string(),
+            more,
+            command,
+            weight: Weight::Fault,
+        }
+    }
+}
+
 /// A mail of the open conversation, as it is shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -430,7 +513,7 @@ pub struct Entry {
     pub mine: bool,
     /// Where a mail the user sent stands. Mails that stand alike share one
     /// line, under the last of them.
-    pub standing: Option<String>,
+    pub standing: Option<Box<Standing>>,
     /// Whether the name and the time stand above it: the first of its
     /// sender's mails within five minutes that answer the same mail does,
     /// and the rest read under it.
@@ -781,9 +864,11 @@ pub enum Selected {
 
 impl Selected {
     /// The mode whose list holds the row: the conversations and the yard
-    /// row are chat's, the beads with open asks, the parked beads, the
-    /// dealt with, the grants, the teammates and the pairing are
-    /// decisions', the timetable's rows and a travelling bead timetable's.
+    /// row are chat's, the beads with open asks, the parked beads and the
+    /// dealt with are decisions', the timetable's rows and a travelling bead
+    /// timetable's. The grants, the teammates and the pairing are the Yard
+    /// view's and stand in no list ([`Model::show_people`]): decisions' is
+    /// what they were.
     pub fn mode(&self) -> Mode {
         match self {
             Selected::Conversation(_) | Selected::Yard => Mode::Chat,
@@ -1130,7 +1215,7 @@ pub struct WaitingDetail {
     /// The moves in the yard's order, each in the yard's words. None where
     /// `flow_error` stands.
     pub moves: Vec<WaitingMove>,
-    /// Whether the moves stand folded behind the one "Move to ..." control:
+    /// Whether the moves stand folded behind the one "Move To…" control:
     /// a long uniform list not yet unfolded.
     pub folded: bool,
     /// Why the bead's flow does not resolve, where it does not.
@@ -1196,8 +1281,8 @@ impl Outcome {
         match self {
             Outcome::Approved => "Approved",
             Outcome::Words => "Words",
-            Outcome::TakenBack => "Taken back",
-            Outcome::PutAside => "Put aside",
+            Outcome::TakenBack => "Taken Back",
+            Outcome::PutAside => "Put Aside",
             Outcome::Declined => "Declined",
         }
     }
@@ -1296,12 +1381,11 @@ pub enum OverviewFilter {
 }
 
 impl OverviewFilter {
-    /// The pill's word after its count, and the panel's "Nothing …." with
-    /// none to draw: the phone's words.
+    /// The panel's "Nothing …." where a filter has none to draw.
     pub fn words(self) -> &'static str {
         match self {
             OverviewFilter::Moving => "moving",
-            OverviewFilter::YourTurn => "your turn",
+            OverviewFilter::YourTurn => "waiting for you",
             OverviewFilter::Held => "held",
             OverviewFilter::Late => "late",
         }
@@ -1387,35 +1471,128 @@ pub struct ArrivalDetail {
 pub struct Notice {
     pub text: String,
     pub fault: bool,
+    /// Whether the whole line is another's, yardr's as it printed it: it is
+    /// then shown as it came, with no capital put to it.
+    pub sent: bool,
     pub approval: Option<ApprovalNotice>,
-    pub restore_flow: Option<Box<FlowRestore>>,
-    pub restore_worker: Option<Box<WorkerRestore>>,
-    pub restore_command: Option<Box<CommandRestore>>,
-    pub restore_line: Option<Box<LineRestore>>,
+    /// The one act it offers. A fault has none: it has Close.
+    pub act: Option<NoticeAct>,
 }
 
-/// A depot's new line, as its Undo needs it: the flow made, the one the
-/// depot was pointed at before (none where it was pointed at none) and what
-/// was open: a flow in Build, or the Overview.
+/// What a notice offers to do, one act at the most.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoticeAct {
+    /// The write is reversed, or words that a key cleared are put back.
+    Undo(Undo),
+    /// That very answer is opened again, where another pick replaces it.
+    Change { bead: String, ask: u64 },
+    /// Nothing can be changed any more: go and look.
+    Show(Show),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Undo {
+    /// Build: a stage added, deleted or renamed.
+    Flow(Box<FlowRestore>),
+    /// Build: who works a stage.
+    Worker(Box<WorkerRestore>),
+    /// Build: what a script's stage runs.
+    Command(Box<CommandRestore>),
+    /// Build: the new line a depot was given.
+    Line(Box<LineRestore>),
+    /// The Yard view: the last save of a group's settings.
+    Group,
+    /// The Yard view: the last change of a route.
+    Route,
+    /// The Yard view: the last save of a depot.
+    Depot,
+    /// The words Esc cleared from an ask's card. A secret never comes here.
+    Words {
+        bead: String,
+        ask: u64,
+        text: String,
+    },
+}
+
+/// Where a Show leads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Show {
+    Answer { bead: String, ask: u64 },
+    Bead(String),
+    Providers,
+    Teammates,
+}
+
+impl NoticeAct {
+    /// The words of its button.
+    pub fn label(&self) -> &'static str {
+        match self {
+            NoticeAct::Undo(_) => "Undo",
+            NoticeAct::Change { .. } => "Change\u{2026}",
+            NoticeAct::Show(_) => "Show",
+        }
+    }
+
+    /// The name of its button.
+    pub fn selector(&self) -> &'static str {
+        match self {
+            NoticeAct::Undo(Undo::Flow(_)) => "toast undo deletion",
+            NoticeAct::Undo(Undo::Worker(_)) => "toast undo worker",
+            NoticeAct::Undo(Undo::Command(_)) => "toast undo command",
+            NoticeAct::Undo(Undo::Line(_)) => "toast undo line",
+            NoticeAct::Undo(Undo::Group) => "toast undo group",
+            NoticeAct::Undo(Undo::Route) => "toast undo route",
+            NoticeAct::Undo(Undo::Depot) => "toast undo depot",
+            NoticeAct::Undo(Undo::Words { .. }) => "toast undo words",
+            NoticeAct::Change { .. } => "toast take back",
+            NoticeAct::Show(_) => "toast show",
+        }
+    }
+}
+
+impl Undo {
+    /// What it takes back, as Edit's Undo says it after "Undo".
+    pub fn name(&self) -> &'static str {
+        match self {
+            Undo::Flow(flow) if flow.added.is_some() => "Add Stage",
+            Undo::Flow(flow) if flow.renamed.is_some() => "Rename Stage",
+            Undo::Flow(_) => "Delete Stage",
+            Undo::Worker(_) => "Worker Change",
+            Undo::Command(_) => "Command Change",
+            Undo::Line(_) => "New Line",
+            Undo::Group => "Group Change",
+            Undo::Route => "Route Change",
+            Undo::Depot => "Depot Change",
+            Undo::Words { .. } => "Clear Draft",
+        }
+    }
+}
+
+/// A depot's new line, as its Undo needs it: the flow made and its stages as
+/// the yard read them then (by [`line_flow_json`]; empty where it told of
+/// none, and there is no Undo then), the flow the depot was pointed at before
+/// (none where it was pointed at none) and what was open: a flow in Build, the
+/// Overview or the depot's page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineRestore {
     pub depot: String,
     pub flow: String,
+    pub text: String,
     pub previous: Option<String>,
     pub back: Selected,
 }
 
 impl LineRestore {
     pub fn applied(self) -> Notice {
-        Notice {
-            text: format!("{} follows {} now.", self.depot, self.flow),
-            restore_line: Some(Box::new(self)),
-            ..Notice::default()
+        let notice = Notice::done(format!("{} follows {} now", self.depot, self.flow));
+        match self.text.is_empty() {
+            true => notice,
+            false => notice.with(NoticeAct::Undo(Undo::Line(Box::new(self)))),
         }
     }
 
     pub fn undone(&self) -> Notice {
-        Notice::done(format!("{} removed from {}.", self.flow, self.depot))
+        Notice::done(format!("{} removed from {}", self.flow, self.depot))
     }
 }
 
@@ -1432,15 +1609,12 @@ pub struct CommandRestore {
 
 impl CommandRestore {
     pub fn applied(self) -> Notice {
-        Notice {
-            text: format!("{} runs {} now.", self.group, self.is),
-            restore_command: Some(Box::new(self)),
-            ..Notice::default()
-        }
+        let text = format!("{} runs {} now", self.group, self.is);
+        Notice::done(text).with(NoticeAct::Undo(Undo::Command(Box::new(self))))
     }
 
     pub fn undone(&self) -> Notice {
-        Notice::done(format!("{} runs {} again.", self.group, self.was))
+        Notice::done(format!("{} runs {} again", self.group, self.was))
     }
 }
 
@@ -1495,14 +1669,10 @@ impl FlowRestore {
     pub fn applied(self) -> Notice {
         let text = match (&self.added, &self.renamed) {
             (Some(added), _) => added.message.clone(),
-            (None, Some(renamed)) => format!("{} renamed to {}.", renamed.from, self.stage),
-            (None, None) => format!("{} deleted.", self.stage),
+            (None, Some(renamed)) => format!("{} renamed to {}", renamed.from, self.stage),
+            (None, None) => format!("{} deleted", self.stage),
         };
-        Notice {
-            text,
-            restore_flow: Some(Box::new(self)),
-            ..Notice::default()
-        }
+        Notice::done(text).with(NoticeAct::Undo(Undo::Flow(Box::new(self))))
     }
 }
 
@@ -1522,10 +1692,26 @@ impl Notice {
         }
     }
 
+    /// What yardr said of its own failure, shown as it said it.
+    pub fn sent(text: String) -> Self {
+        Self {
+            sent: true,
+            ..Self::fault(text)
+        }
+    }
+
     pub fn done(text: String) -> Self {
         Self {
             text,
             ..Self::default()
+        }
+    }
+
+    /// The same notice, offering `act`. A fault offers none.
+    pub fn with(self, act: NoticeAct) -> Self {
+        Self {
+            act: (!self.fault).then_some(act),
+            ..self
         }
     }
 }
@@ -1550,7 +1736,7 @@ pub struct YardNotice {
 }
 
 /// One option of a card, numbered from 1, `you decide` last.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CardOption {
     pub number: u64,
     pub label: String,
@@ -1672,7 +1858,7 @@ pub struct DecisionDetail {
 
 /// One dealt with, as the open row shows it: the card with its pick, and
 /// the same options to pick again from there.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecidedDetail {
     pub bead: String,
     pub title: String,
@@ -2309,6 +2495,13 @@ struct Held {
     seen: u64,
 }
 
+impl Held {
+    /// Whether its call ended with no answer.
+    fn unsure(&self) -> bool {
+        matches!(self.sending, Sending::Unsure { .. })
+    }
+}
+
 /// A write a read of the yard says it took, after a call with no answer:
 /// the window takes back out what it kept of it (the words that came back
 /// to the line, the value kept in the field of a give).
@@ -2523,6 +2716,72 @@ impl<T: Clone> Listed<T> {
     }
 }
 
+/// The move a bead's pick was made of.
+#[derive(Debug, Clone)]
+struct PickedMove {
+    /// The stage it was offered in.
+    stage: String,
+    how: api::Move,
+    /// Whether the bead's own page offered it, and not the yard's queue of
+    /// parked beads: the page alone reads whether it is offered still.
+    on_page: bool,
+}
+
+/// What the person has chosen on a yard's cards and not sent, apart from the
+/// model it was chosen in: the picks, the asks they are declining, which of a
+/// bead's asks they turned to, and the open one. A yard that was lost and found
+/// has it in its next model, and so has one that is opened anew with another
+/// token or session ([`Model::take_over`]). It has nothing the yard said but the
+/// rows and the moves a pick is held to: no sign-in code, and nothing a call is made
+/// from. With it are the writes that got no answer, which the yard may have
+/// taken: what was chosen is not to be sent a second time before it says so.
+#[derive(Debug, Clone, Default)]
+pub struct Picks {
+    chosen: HashMap<(String, u64), u64>,
+    ticked: HashMap<(String, u64), Vec<u64>>,
+    changing: HashSet<(String, u64)>,
+    declines: HashSet<(String, u64)>,
+    current: HashMap<String, u64>,
+    open_ask: Option<(String, u64)>,
+    moves_picked: HashMap<String, PickedMove>,
+    moves_stood: HashMap<String, Option<(String, api::Move)>>,
+    moves_expanded: HashSet<String>,
+    /// The history's row of each ask that was picked on while it stood there:
+    /// a pick changes that answer, and no other.
+    dealt: HashMap<(String, u64), DecidedAsk>,
+    /// The writes whose call ended with no answer: never a value of a secret,
+    /// which a give is not held by.
+    unsure: HashMap<(String, u64), Held>,
+}
+
+impl Picks {
+    /// What was picked on the asks that `which` says, and nothing else.
+    fn on(&self, which: impl Fn(&(String, u64)) -> bool) -> Picks {
+        fn kept<V: Clone>(
+            all: &HashMap<(String, u64), V>,
+            which: &impl Fn(&(String, u64)) -> bool,
+        ) -> HashMap<(String, u64), V> {
+            (all.iter().filter(|(at, _)| which(at)))
+                .map(|(at, value)| (at.clone(), value.clone()))
+                .collect()
+        }
+        Picks {
+            chosen: kept(&self.chosen, &which),
+            ticked: kept(&self.ticked, &which),
+            changing: (self.changing.iter().filter(|at| which(at)))
+                .cloned()
+                .collect(),
+            dealt: kept(&self.dealt, &which),
+            ..Picks::default()
+        }
+    }
+
+    /// Whether anything is picked.
+    fn any(&self) -> bool {
+        !(self.chosen.is_empty() && self.ticked.is_empty() && self.changing.is_empty())
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Model {
     me: String,
@@ -2563,15 +2822,23 @@ pub struct Model {
     /// The yard has no Flows call: as above, for the flows half of the
     /// Lines view.
     flows_too_old: bool,
+    /// How often the yard said that a depot was added, changed or removed:
+    /// the Depots page reads its list again as this moves on.
+    depots_told: u64,
     /// The read of one depot's line, as `Line` answered it, for the
     /// context drawer and Build: none where neither asked for it, where
     /// the yard serves no such call to this window, and where the read
-    /// failed. It is read when either stands on a depot anew and after a
-    /// save or a copy, never with the state, and never on an event.
+    /// failed. It is read when either stands on a depot anew, after a save
+    /// or a copy, and where an event says that a flow changed, and never
+    /// with the state.
     line: Option<Line>,
     /// Why the line is empty, in the window's words; `None` where it
     /// was read, or the yard serves no such call here.
     line_notice: Option<String>,
+    /// The line held is from before a write, or a change made elsewhere,
+    /// that asked for it again: it is drawn, and nothing is written from it
+    /// ([`Model::line_now`]).
+    line_stale: bool,
     /// The yard has no Line call: one from before it. The call is not
     /// made again.
     line_unserved: bool,
@@ -2670,6 +2937,8 @@ pub struct Model {
     /// view. The grants pane says so, and no notice is raised. Grants
     /// read again clear it, as ones read at the start never set it.
     grants_too_old: bool,
+    /// Why the last read of the grants did not go.
+    grants_unread: Option<String>,
     /// Every teammate of the yard, as read: empty where the window is
     /// not the operator's, which reads none.
     teammates: Vec<Teammate>,
@@ -2741,6 +3010,9 @@ pub struct Model {
     /// line or No line. The list's open row and the details' back link
     /// while the bead is open.
     bead_from: Option<Selected>,
+    /// The conversation, the yard's notices or the card of Decide the open
+    /// bead's page was opened from; `None` for one opened from Lines.
+    bead_opener: Option<Selected>,
     /// The users of the yard by name, the window's own among them.
     users: Vec<String>,
     /// Each user's role as the yard read it (`operator`, `member`, or
@@ -2752,6 +3024,8 @@ pub struct Model {
     /// The list and pane the open row belongs to. A mode switch must not
     /// leave a row from another list selected when a queue update removes it.
     mode: Mode,
+    /// The pane of People & Access that shows ([`Model::people_pane`]).
+    people: Option<Selected>,
     selected: Option<Selected>,
     /// The conversation that was open last: the one opened again when the
     /// open row is gone, so that a decision dealt with leads back to where
@@ -2930,10 +3204,26 @@ pub struct Model {
     context: Option<ContextSubject>,
     /// The option chosen with a number key or the arrows, by bead and ask.
     chosen: HashMap<(String, u64), u64>,
+    /// The move a bead's pick (the one under no ask in `chosen`) was made
+    /// of, by bead: the pick is a number among the moves, and a row read
+    /// again may count them otherwise.
+    moves_picked: HashMap<String, PickedMove>,
+    /// The move that stood picked on a bead's card, with its stage, as the
+    /// person had it before them: none where none was. It is what a note
+    /// typed there was written for, so the one move that a stage offers
+    /// stands picked on that card only where it is this one
+    /// ([`Model::picked_move`]).
+    moves_stood: HashMap<String, Option<(String, api::Move)>>,
     /// The boxes ticked on an ask that takes several, by bead and ask, in
     /// card order, where the person ticked or unticked one: an ask with
     /// none here stands at its default ([`Model::ticks`]).
     ticked: HashMap<(String, u64), Vec<u64>>,
+    /// The asks the person began to decline, by bead and ask, until that is
+    /// left or the queue says that the ask was dealt with. It is the one mark
+    /// of it, kept with the yard and by no view: opening another card or
+    /// another yard, or losing this one, leaves no decline, and no unlock
+    /// passed late runs what is being declined, or was.
+    declines: HashSet<(String, u64)>,
     /// The asks whose card stands expanded, by bead and ask.
     expanded: HashSet<(String, u64)>,
     /// The cards taken by default whose Change stands open, by bead and
@@ -2946,8 +3236,17 @@ pub struct Model {
     /// The run asks whose carried texts stand shown, by bead and ask: the
     /// tap behind the yard's sentences.
     texts: HashSet<(String, u64)>,
-    /// Which ask of a bead with several the keys act on, by bead.
+    /// Which ask of a bead with several the person turned to, by bead.
     current: HashMap<String, u64>,
+    /// The ask of the open card, as the queue was read last. It stays the open
+    /// one, also where an older ask of its bead comes back, since what is typed
+    /// is typed for it: until a row of Decide is opened, this one anew or
+    /// another. It is kept while another view shows, for the way back.
+    open_ask: Option<(String, u64)>,
+    /// The picks a model before this one had on asks that are gone from the
+    /// open rows: the history says whether they were put aside or answered,
+    /// and is not read yet ([`Model::seat_picks`]).
+    picks_unread: Option<Box<Picks>>,
     /// The seq of the last `crew_status` applied to each crew member: a
     /// read of the yard that is older does not put an older status back.
     status_at: HashMap<String, u64>,
@@ -2982,6 +3281,10 @@ pub struct Model {
     /// The writes a read said the yard took, which the window has not
     /// taken back what it kept of yet ([`Model::take_taken`]).
     taken: Vec<Taken>,
+    /// The asks a read said were dealt with another way than a write of this
+    /// window's that got no answer, which the window has not told the person
+    /// of yet ([`Model::take_elsewhere`]).
+    elsewhere: Vec<(String, u64)>,
     /// The last ask answered here, which Take back opens again.
     pub last_answered: Option<(String, u64)>,
     /// The last outcome for this yard. Empty text leaves the window clear.
@@ -2994,9 +3297,9 @@ pub struct Model {
 type BeadPlace<'a> = (Option<&'a str>, Option<(&'a str, &'a str)>);
 
 impl Model {
-    /// The model of a state just read. `selected` is what was open before
-    /// the yard was lost, if any: it stays open when its row is still
-    /// there. Else the mode's own default is.
+    /// The model of a yard opened for the first time, for a test: nothing
+    /// unfolded, and a flow on its List.
+    #[cfg(test)]
     pub fn new(state: State, mode: Mode, selected: Option<Selected>) -> (Model, Vec<Effect>) {
         Self::new_returning(
             state,
@@ -3009,7 +3312,9 @@ impl Model {
         )
     }
 
-    /// The model of a state read when returning to a yard. The folded
+    /// The model of a state just read. `selected` is what was open before
+    /// the yard was lost or left, if any: it stays open when its row is
+    /// still there. Else the mode's own default is. The folded
     /// "Decided" list and the quiet lines must be open before `selected`
     /// is checked, since their rows do not exist in the order while
     /// folded.
@@ -3022,18 +3327,24 @@ impl Model {
         departures: bool,
         flow_view: FlowView,
     ) -> (Model, Vec<Effect>) {
-        let mut m = Self::of(
+        Self::of(
             state,
             decided_expanded,
             quiet_expanded,
             departures,
             flow_view,
-        );
-        m.mode = mode;
-        m.selected = m.row_in(mode, selected);
-        m.opened();
-        let effects = m.open();
-        (m, effects)
+        )
+        .opened_in(mode, selected)
+    }
+
+    /// The model with its row open in `mode`: `selected` where it is there,
+    /// and what opening it asks for.
+    fn opened_in(mut self, mode: Mode, selected: Option<Selected>) -> (Model, Vec<Effect>) {
+        self.mode = mode;
+        self.selected = self.row_in(mode, selected);
+        self.opened();
+        let effects = self.open();
+        (self, effects)
     }
 
     /// The model of a state just read of a yard the window does not show:
@@ -3064,9 +3375,11 @@ impl Model {
             flows: state.flows,
             arrivals_too_old: state.arrivals_too_old,
             flows_too_old: state.flows_too_old,
+            depots_told: 0,
             operator: state.operator,
             grants: state.grants,
             grants_too_old: state.grants_too_old,
+            grants_unread: state.grants_notice,
             teammates: state.teammates,
             teammates_too_old: state.teammates_too_old,
             near: state.near,
@@ -3130,9 +3443,7 @@ impl Model {
                 // A kept expansion makes dealt-with rows visible, but a
                 // saved row that disappeared falls back to the first card
                 // Decide's column stands, the newest that waits, an ask or a
-                // bead parked for a move alike, or none. The grants stand in
-                // the list, but never take a card's place: an answer must
-                // come back to a card, not jump aside.
+                // bead parked for a move alike, or none.
                 Mode::Decisions => order
                     .iter()
                     .find(|s| matches!(s, Selected::Decision(_) | Selected::Waiting(_)))
@@ -3141,11 +3452,23 @@ impl Model {
             })
     }
 
+    /// Decide shows one of its lists from here on: a card of the history that
+    /// stands in the pane is shut. A waiting card stays the open row under
+    /// the list, as Esc leads back to it.
+    pub fn shut_decided(&mut self) {
+        if matches!(self.selected, Some(Selected::Decided(_, _))) {
+            self.selected = None;
+        }
+    }
+
     /// The window shows another yard from here on: the open row is shut,
     /// and what arrives opens none. What it holds stays as it is, and goes
     /// on with the yard; what went wrong last was said while it showed.
     pub fn leave(&mut self) {
+        self.keep_open_ask();
         self.selected = None;
+        // Its pane of People & Access is read again when it is back.
+        self.people = None;
         // A yard that is held is not on the screen, and its card with it:
         // no sign-in code is kept for the window's return.
         self.login_codes.clear();
@@ -3153,6 +3476,10 @@ impl Model {
         // read must not keep the old yard's drawer current while it is held.
         self.context = None;
         self.build_read = None;
+        // Nor is the Yard view's prompt editor kept: the row that is open
+        // when the window is back has the line to type in, and no
+        // conversation beside an editor that is gone.
+        self.assist = None;
         self.drop_bead_moves();
         self.aside = true;
         self.notice = Notice::default();
@@ -3180,23 +3507,44 @@ impl Model {
         if self.flow_view == FlowView::default() {
             self.flow_view = flow_view;
         }
-        self.selected = self.row_in(mode, selected);
-        self.opened();
-        self.open()
+        self.stand_on(mode, selected)
     }
 
     /// Opens the mode's row: `selected` where it is still there, else the
     /// mode's own default. What the mode is opened on when the person
     /// steps to it.
     pub fn show(&mut self, mode: Mode, selected: Option<Selected>) -> Vec<Effect> {
+        self.keep_open_ask();
         self.mode = mode;
+        self.stand_on(mode, selected)
+    }
+
+    /// Decide is come back to on the very ask it was left on.
+    fn keep_open_ask(&mut self) {
+        self.open_ask = self.current_ask().or_else(|| self.open_ask.take());
+    }
+
+    /// The row a mode was left on is the open one again, or the mode's own
+    /// default: a card that was put aside and waits again since, among the ones
+    /// that wait.
+    fn stand_on(&mut self, mode: Mode, selected: Option<Selected>) -> Vec<Effect> {
+        let mut left = self.open_ask.clone();
+        let selected = match selected {
+            Some(Selected::Decided(bead, ask)) if self.asks_still(&bead, ask) => {
+                left = Some((bead.clone(), ask));
+                Some(Selected::Decision(bead))
+            }
+            selected => selected,
+        };
         self.selected = self.row_in(mode, selected);
         self.opened();
+        self.open_ask = left;
+        self.note_decide_place();
         self.open()
     }
 
     /// The model of a state read again after the yard was lost: what was
-    /// open stays open as in [`Model::new`], and the conversation to come
+    /// open stays open as in [`Model::new_returning`], and the conversation to come
     /// back to from a decision stays that one.
     pub fn resumed(&self, mut state: State, mode: Mode) -> (Model, Vec<Effect>) {
         let head = state.head;
@@ -3213,12 +3561,46 @@ impl Model {
         if !whole {
             state.asks.decided = Some(self.decided.clone());
         }
+        // The view stands as it stood: a flow in Build stays in Build, with
+        // the yardmaster's conversation beside it, and in Board in Board.
+        // But the folded "Decided" is shut again: until its history is read,
+        // it stands for the open card alone.
+        let mut found = match self.aside {
+            true => Model::new_aside(state),
+            false => Self::of(
+                state,
+                false,
+                self.quiet_expanded,
+                self.departures,
+                self.flow_view,
+            ),
+        };
+        found.room = self.room;
+        // A depot may have changed while the yard was away.
+        found.depots_told = self.depots_told + 1;
+        // The counts carry on before a row opens and reads, so that a late
+        // answer to the model that is gone is known as older than this one's.
+        found.line_generation = self.line_generation;
+        found.prime_generation = self.prime_generation;
+        found.bead_moves_generation = self.bead_moves_generation;
         // Of a yard the window does not show, no row is open afterwards
         // either.
+        let mut back = None;
         let (mut m, mut effects) = match self.aside {
-            true => (Model::new_aside(state), Vec::new()),
-            false => Model::new(state, mode, self.selected.clone()),
+            true => (found, Vec::new()),
+            false => {
+                let selected = match self.selected.clone() {
+                    Some(Selected::Decided(bead, ask)) if found.asks_still(&bead, ask) => {
+                        back = Some((bead.clone(), ask));
+                        Some(Selected::Decision(bead))
+                    }
+                    selected => selected,
+                };
+                found.opened_in(mode, selected)
+            }
         };
+        m.stand_beside(self, &mut effects);
+        m.carry_line(self, &effects);
         m.seeded = seeded;
         m.notice = self.notice.clone();
         m.last_answered = self.last_answered.clone();
@@ -3229,9 +3611,25 @@ impl Model {
         if m.bead_from.is_none() {
             m.bead_from = self.bead_from.clone();
         }
+        m.bead_opener = self.bead_opener.clone();
         // The stage groups of a flow's list the person folded stay folded: a
         // yard found again must not spring open the list they tidied.
         m.folded_stages = self.folded_stages.clone();
+        // So with what they unfolded, and with the history's chip and the
+        // overview's.
+        m.empty_open = self.empty_open.clone();
+        m.expanded = self.expanded.clone();
+        m.texts = self.texts.clone();
+        m.unfolded = self.unfolded.clone();
+        m.decided_folds = self.decided_folds.clone();
+        m.decided_chip = self.decided_chip;
+        m.overview_filter = self.overview_filter;
+        m.carry_moves(self);
+        m.carry_picks(self.picks());
+        if back.is_some() {
+            m.open_ask = back;
+            m.note_decide_place();
+        }
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
         m.reads.restarted();
@@ -3270,6 +3668,8 @@ impl Model {
         m.login_codes.clear();
         effects.retain(|effect| !matches!(effect, Effect::LoginCode { .. }));
         effects.extend(m.code_wanted());
+        // A page of People & Access stays shown, and is read again.
+        effects.extend(m.show_people(self.people.clone()));
         // The timetable's news and when it was last looked at carry
         // over, and what changed meanwhile is caught up with.
         m.timetable_news = self.timetable_news.clone();
@@ -3309,25 +3709,210 @@ impl Model {
         if whole {
             m.settle_writes(0);
         }
-        let unsure = |held: &Held| matches!(held.sending, Sending::Unsure { .. });
-        if m.sending
-            .values()
-            .any(|held| unsure(held) && !matches!(held.write, Write::Note { .. }))
-        {
-            effects.push(Effect::Asks(Width::Whole));
+        effects.extend(m.unsure_reads());
+        (m, effects)
+    }
+
+    /// The reads that say what became of the writes that got no answer: the
+    /// whole queue, and for a note, which leaves its ask open, the bead.
+    fn unsure_reads(&self) -> Vec<Effect> {
+        let unsure = || self.sending.iter().filter(|(_, held)| held.unsure());
+        let mut reads = Vec::new();
+        if unsure().any(|(_, held)| !matches!(held.write, Write::Note { .. })) {
+            reads.push(Effect::Asks(Width::Whole));
         }
-        let mut noted: Vec<&str> = m
-            .sending
-            .iter()
-            .filter(|(_, held)| unsure(held) && matches!(held.write, Write::Note { .. }))
+        let mut noted: Vec<&str> = unsure()
+            .filter(|(_, held)| matches!(held.write, Write::Note { .. }))
             .map(|((bead, _), _)| bead.as_str())
             .collect();
         noted.sort_unstable();
         noted.dedup();
-        effects.extend(noted.into_iter().map(|bead| Effect::Bead {
+        reads.extend(noted.into_iter().map(|bead| Effect::Bead {
             bead: bead.to_string(),
         }));
-        (m, effects)
+        reads
+    }
+
+    /// The model of a yard that was opened anew takes over what was chosen in
+    /// the one before it ([`Model::carry_picks`]), and the writes of that which
+    /// got no answer: their cards wait for what the yard says of them, as in a
+    /// yard that was lost and found, and what is read for that is the effects.
+    /// A model that was given no history reads the queue whole of itself
+    /// ([`Model::seed`]).
+    pub fn take_over(&mut self, mut picks: Picks) -> Vec<Effect> {
+        self.sending = std::mem::take(&mut picks.unsure);
+        for held in self.sending.values_mut() {
+            // Its reads are counted from the start: each is made after the
+            // call had ended.
+            held.sending = Sending::Unsure { after: 0 };
+        }
+        self.carry_picks(picks);
+        let mut reads = self.unsure_reads();
+        reads.retain(|read| self.seeded || !matches!(read, Effect::Asks(_)));
+        reads
+    }
+
+    /// What stood beside the open row in `before` stands beside it still:
+    /// the context drawer, where the row it follows is open yet, and the
+    /// Yard view's prompt editor. Each reads its line as opening it does.
+    /// One line is held at a time, so of the calls for one the last alone is
+    /// made: Build on the drawer's depot asks for it once.
+    fn stand_beside(&mut self, before: &Model, effects: &mut Vec<Effect>) {
+        let context =
+            (before.context.clone()).filter(|subject| subject.follows(self.selected.as_ref()));
+        let mut reads = match context {
+            Some(ContextSubject::Stage {
+                depot,
+                flow,
+                flow_type,
+                stage,
+            }) => self.open_context(&depot, &flow, &flow_type, &stage),
+            Some(ContextSubject::Crew { depot, member }) => self.open_crew_context(&depot, &member),
+            None => Vec::new(),
+        };
+        if let Some(depot) = before.assist.as_deref() {
+            reads.extend(self.open_assist(depot));
+        }
+        for read in reads {
+            if matches!(read, Effect::Line { .. }) {
+                effects.retain(|effect| !matches!(effect, Effect::Line { .. }));
+            }
+            if !effects.contains(&read) {
+                effects.push(read);
+            }
+        }
+    }
+
+    /// The moves on the open bead's own page, as the model of a yard that was
+    /// lost held them: they stay in view while they are read again, as after
+    /// an event of the bead, and what the yard answers takes their place. A
+    /// parked bead's came with the state.
+    fn carry_moves(&mut self, before: &Model) {
+        if let Some((bead, row)) = &before.bead_moves
+            && self.bead_moves_for.as_deref() == Some(bead)
+        {
+            self.bead_moves = Some((bead.clone(), row.clone()));
+        }
+    }
+
+    /// What the person has chosen on the cards, for the model that takes this
+    /// one's place.
+    pub fn picks(&self) -> Picks {
+        // What a model before this one had picked waits with it.
+        let mut picks = self.picks_unread.as_deref().cloned().unwrap_or_default();
+        picks.chosen.extend(self.chosen.clone());
+        picks.ticked.extend(self.ticked.clone());
+        picks.changing.extend(self.changing.iter().cloned());
+        for at in (self.chosen.keys().chain(self.ticked.keys())).chain(&self.changing) {
+            match self.dealt_row(at) {
+                Some(row) => picks.dealt.insert(at.clone(), row.clone()),
+                None => picks.dealt.remove(at),
+            };
+        }
+        picks.declines = self.declines.clone();
+        picks.current = self.current.clone();
+        picks.open_ask = self.current_ask().or_else(|| self.open_ask.clone());
+        picks.moves_picked = self.moves_picked.clone();
+        picks.moves_stood = self.moves_stood.clone();
+        if let Some(bead) = self.moves_open()
+            && let Some(stood) = self.move_standing(bead)
+        {
+            picks.moves_stood.entry(bead.to_string()).or_insert(stood);
+        }
+        picks.moves_expanded = self.moves_expanded.clone();
+        picks.unsure = (self.sending.iter())
+            .filter(|(_, held)| held.unsure())
+            .map(|(at, held)| (at.clone(), held.clone()))
+            .collect();
+        picks
+    }
+
+    /// What the person had chosen on the cards before the yard was lost, or
+    /// before it was opened anew, stands chosen: Enter sends what they picked,
+    /// and never the recommendation in its place.
+    fn carry_picks(&mut self, mut picks: Picks) {
+        self.moves_picked = std::mem::take(&mut picks.moves_picked);
+        self.moves_stood = std::mem::take(&mut picks.moves_stood);
+        self.declines = std::mem::take(&mut picks.declines);
+        self.drop_dealt_declines();
+        let expanded = std::mem::take(&mut picks.moves_expanded);
+        let current = std::mem::take(&mut picks.current);
+        self.open_ask = picks.open_ask.take();
+        self.seat_picks(picks);
+        // A long list of moves shows its pick, and makes it, only while it
+        // stands unfolded.
+        self.moves_expanded = (expanded.into_iter())
+            .filter(|bead| self.is_parked(bead) || self.moves_unread(bead))
+            .collect();
+        // Which of a bead's asks the keys act on, and with it where Decide
+        // stands among the cards.
+        self.current = (current.into_iter())
+            .filter(|(bead, ask)| self.asks_still(bead, *ask))
+            .collect();
+        self.note_decide_place();
+    }
+
+    /// Each pick of `picks` stands where the card it was made on does, but for
+    /// one made there since. An ask that is gone from the open rows may have
+    /// been put aside, which takes no pick off it, or answered, and only the
+    /// history says which: a pick on it waits for the next read of that.
+    fn seat_picks(&mut self, picks: Picks) {
+        let stand =
+            picks.on(|at| self.pick_stands(&picks.dealt, at) && !self.choice_made(&at.0, at.1));
+        let wait = picks
+            .on(|at| at.1 != 0 && !self.asks_still(&at.0, at.1) && self.dealt_row(at).is_none());
+        self.chosen.extend(stand.chosen);
+        self.ticked.extend(stand.ticked);
+        self.changing.extend(stand.changing);
+        for (bead, _) in picks.chosen.keys().filter(|(_, ask)| *ask == 0) {
+            self.seat_move(bead);
+        }
+        self.picks_unread = wait.any().then(|| Box::new(wait));
+    }
+
+    /// Whether the card a pick was made on is the one that stands now. An ask
+    /// that is open, or put aside, asks what it asked. One that was answered or
+    /// taken back meanwhile does not, unless it is the `dealt` row the pick was
+    /// made on, so that Enter changes no answer the person was never shown. A
+    /// move's pick stands with the move ([`Model::seat_move`]), once the bead's
+    /// moves are read: a parked bead's with the state, and those of a bead's
+    /// own page by a call of their own.
+    fn pick_stands(&self, dealt: &HashMap<(String, u64), DecidedAsk>, at: &(String, u64)) -> bool {
+        let (bead, ask) = at;
+        if *ask == 0 {
+            return self.moves_offered(bead).is_some() || self.moves_unread(bead);
+        }
+        let now = self.dealt_row(at);
+        self.listed_open(bead, *ask) || (now.is_some() && now == dealt.get(at))
+    }
+
+    /// The history's row of an ask.
+    fn dealt_row(&self, (bead, ask): &(String, u64)) -> Option<&DecidedAsk> {
+        (self.decided.iter()).find(|a| a.bead == *bead && a.ask == *ask)
+    }
+
+    /// Whether the ask is one of the open ones.
+    pub fn asks_still(&self, bead: &str, ask: u64) -> bool {
+        self.open.iter().any(|a| a.bead == bead && a.ask == ask)
+    }
+
+    /// The line and the prime that Build and the context drawer stand on, as
+    /// the model of a yard that was lost held them: each stays in view while
+    /// it is read again, as after a write, and the line is written from by
+    /// nothing until then.
+    fn carry_line(&mut self, before: &Model, effects: &[Effect]) {
+        for effect in effects {
+            match effect {
+                Effect::Line { depot, .. } if before.line_read_for(depot).is_some() => {
+                    self.line = before.line.clone();
+                    self.line_stale = true;
+                }
+                Effect::Prime { crew, .. } if before.prime_read_for(crew).is_some() => {
+                    self.prime = before.prime.clone();
+                }
+                _ => {}
+            }
+        }
     }
 
     /// The stamps of the reads made of the yard.
@@ -3639,10 +4224,8 @@ impl Model {
     /// Every row of one mode's list from the top: the conversations and
     /// the yard row in chat, the beads with open asks, then the beads
     /// parked for the person's move unless their section is folded, with
-    /// the dealt with the history draws when "Decided" stands open and the
-    /// grants with the teammates last
-    /// where the window is the operator's in decisions, with the pairing
-    /// after them where the yard is near too, the arrivals row, the
+    /// the dealt with the history draws when "Decided" stands open in
+    /// decisions, the arrivals row, the
     /// lines in the served order and No line last in timetable, while
     /// unassigned beads travel. A travelling bead is open from the board,
     /// a flow, Elsewhere or No line, and has no row here.
@@ -3684,13 +4267,6 @@ impl Model {
                 if self.decided_expanded {
                     for ask in self.drawn_decided() {
                         out.push(Selected::Decided(ask.bead.clone(), ask.ask));
-                    }
-                }
-                if self.is_operator() {
-                    out.push(Selected::Grants);
-                    out.push(Selected::Teammates);
-                    if self.near {
-                        out.push(Selected::Pairing);
                     }
                 }
             }
@@ -3955,8 +4531,15 @@ impl Model {
             _ => None,
         };
         let was_parked = open_bead.as_deref().is_some_and(|b| self.is_parked(b));
+        if let Some(bead) = self.moves_open().map(str::to_string) {
+            self.keep_move(&bead);
+        }
         self.parked = parked;
         self.waiting_too_old = false;
+        let beads: Vec<String> = self.parked.iter().map(|row| row.bead.clone()).collect();
+        for bead in beads {
+            self.seat_move(&bead);
+        }
         let mut effects = self.reselect();
         if let Some(bead) = open_bead {
             if self.is_parked(&bead) {
@@ -3996,6 +4579,114 @@ impl Model {
                 .filter(|(b, _)| b == bead)
                 .map(|(_, row)| row)
         })
+    }
+
+    /// The row that offers `bead`'s moves, whether or not an ask to the
+    /// viewer stands before them.
+    fn moves_offered(&self, bead: &str) -> Option<&Parked> {
+        self.parked.iter().find(|row| row.bead == bead).or_else(|| {
+            (self.bead_moves.as_ref())
+                .filter(|(b, _)| b == bead)
+                .map(|(_, row)| row)
+        })
+    }
+
+    /// Whether a pick of `bead`'s moves waits for a read of them that no
+    /// queue makes: they are the open page's own, which `BeadMoves` was asked
+    /// for, or they were when the move was picked and the page is not open
+    /// now (another row is, or another yard). Until the page reads them again
+    /// nothing says that the yard offers the move no more.
+    fn moves_unread(&self, bead: &str) -> bool {
+        self.bead_moves_for.as_deref() == Some(bead)
+            || self.moves_picked.get(bead).is_some_and(|m| m.on_page)
+    }
+
+    /// The pick of a bead's move, where its moves were read again: it stands
+    /// on the move that was picked, by whatever number that has now, and is
+    /// let go of where the yard offers that move no more, so that Enter makes
+    /// no other one. While they are still being read it is left as it was.
+    fn seat_move(&mut self, bead: &str) {
+        let key = (bead.to_string(), 0);
+        let Some(row) = self.moves_offered(bead) else {
+            return;
+        };
+        if !self.chosen.contains_key(&key) {
+            return;
+        }
+        let at = (self.moves_picked.get(bead))
+            .filter(|picked| picked.stage == row.stage)
+            .and_then(|picked| row.actions.iter().position(|how| *how == picked.how));
+        let on_page = !self.in_queue(bead);
+        match at {
+            Some(at) => {
+                self.chosen.insert(key, at as u64 + 1);
+                if let Some(picked) = self.moves_picked.get_mut(bead) {
+                    picked.on_page = on_page;
+                }
+            }
+            None => {
+                self.chosen.remove(&key);
+                self.moves_picked.remove(bead);
+            }
+        };
+    }
+
+    /// The bead whose card or page is open, where its moves stand.
+    fn moves_open(&self) -> Option<&str> {
+        match &self.selected {
+            Some(Selected::Waiting(bead) | Selected::Bead(bead)) => Some(bead),
+            _ => None,
+        }
+    }
+
+    /// The move that stands picked for `bead` now, with its stage: none where
+    /// no moves of it are known, whose card has no line for a note either, and
+    /// `Some(None)` where they are and none is picked.
+    fn move_standing(&self, bead: &str) -> Option<Option<(String, api::Move)>> {
+        let row = (self.moves_offered(bead)).filter(|row| !row.actions.is_empty())?;
+        let at = self.picked_in(row).and_then(|at| at.checked_sub(1));
+        Some(at.and_then(|at| Some((row.stage.clone(), row.actions.get(at)?.clone()))))
+    }
+
+    /// The moves of `bead` are about to be read again, or its card is left
+    /// with a note on it: what stands picked now is kept as what the person
+    /// had before them, but where that is kept already.
+    pub fn keep_move(&mut self, bead: &str) {
+        if !self.moves_stood.contains_key(bead)
+            && let Some(stood) = self.move_standing(bead)
+        {
+            self.moves_stood.insert(bead.to_string(), stood);
+        }
+    }
+
+    /// The card of `bead` is left with no note on it, or its move is made: it
+    /// is read anew when it is opened again, and the one move its stage offers
+    /// then stands picked.
+    pub fn forget_move(&mut self, bead: &str) {
+        self.moves_stood.remove(bead);
+    }
+
+    /// Whether the yard's queue of parked beads has `bead`, whatever stands
+    /// before its moves.
+    fn in_queue(&self, bead: &str) -> bool {
+        self.parked.iter().any(|row| row.bead == bead)
+    }
+
+    /// Picks the move `number` of the bead, counted from 1.
+    fn pick_move(&mut self, bead: &str, number: u64) {
+        let picked = self.moves_row(bead).and_then(|row| {
+            let at = usize::try_from(number).ok()?.checked_sub(1)?;
+            Some(PickedMove {
+                stage: row.stage.clone(),
+                how: row.actions.get(at)?.clone(),
+                on_page: !self.in_queue(bead),
+            })
+        });
+        if let Some(picked) = picked {
+            self.chosen.insert((bead.to_string(), 0), number);
+            self.moves_picked.insert(bead.to_string(), picked);
+            self.moves_stood.remove(bead);
+        }
     }
 
     /// Drops the open bead detail's per-bead moves and invalidates any read
@@ -4043,9 +4734,16 @@ impl Model {
             return;
         }
         self.bead_moves_too_old = false;
+        self.keep_move(bead);
         self.bead_moves = row
             .filter(|r| r.bead == bead)
             .map(|r| (bead.to_string(), r));
+        match self.bead_moves {
+            Some(_) => self.seat_move(bead),
+            None => {
+                self.clear_move(bead);
+            }
+        }
     }
 
     /// One bead's moves could not be read. A yard without `BeadMoves` has
@@ -4058,6 +4756,8 @@ impl Model {
         if bead_moves_too_old(err) {
             self.bead_moves = None;
             self.bead_moves_too_old = true;
+            self.clear_move(bead);
+            self.forget_move(bead);
         } else {
             self.notice = Notice::fault(format!("the bead's moves could not be read: {err}"));
         }
@@ -4149,7 +4849,7 @@ impl Model {
         })
     }
 
-    /// Whether the bead's moves stand folded behind the one "Move to ..."
+    /// Whether the bead's moves stand folded behind the one "Move To…"
     /// control: a long uniform list not yet unfolded. False where no move
     /// row is available for the person.
     pub fn moves_folded(&self, bead: &str) -> bool {
@@ -4171,16 +4871,35 @@ impl Model {
     /// row offers, from 1: the pick of a number key or the
     /// arrows, else the one move a row offers. Where several are offered
     /// and none is picked, Enter makes none: a move sends a bead on, and
-    /// a habit of Enter must not choose which. None while the moves stand
+    /// a habit of Enter must not choose which. Nor where somebody moved the
+    /// bead on under the open card and its new stage offers one move: what
+    /// was typed there was written for another. None while the moves stand
     /// folded: no move can be picked until they are unfolded.
     pub fn picked_move(&self, bead: &str) -> Option<usize> {
-        if self.moves_folded(bead) {
+        self.picked_in(self.moves_row(bead)?)
+    }
+
+    /// The move picked among those `row` offers, as [`Model::picked_move`]
+    /// says.
+    fn picked_in(&self, row: &Parked) -> Option<usize> {
+        if moves_fold(&row.actions) && !self.moves_expanded.contains(&row.bead) {
             return None;
         }
-        let row = self.moves_row(bead)?;
-        match self.chosen.get(&(bead.to_string(), 0)) {
-            Some(n) if (1..=row.actions.len() as u64).contains(n) => Some(*n as usize),
-            _ => (row.actions.len() == 1).then_some(1),
+        if let Some(n) = self.chosen.get(&(row.bead.clone(), 0))
+            && (1..=row.actions.len() as u64).contains(n)
+        {
+            return Some(*n as usize);
+        }
+        let [only] = row.actions.as_slice() else {
+            return None;
+        };
+        match self.moves_stood.get(&row.bead) {
+            None => Some(1),
+            Some(stood) => {
+                let stands =
+                    (stood.as_ref()).is_some_and(|(stage, how)| *stage == row.stage && how == only);
+                stands.then_some(1)
+            }
         }
     }
 
@@ -4193,13 +4912,7 @@ impl Model {
             self.expand_moves(bead);
             return;
         }
-        let last = match self.moves_row(bead) {
-            Some(row) => row.actions.len() as u64,
-            None => return,
-        };
-        if (1..=last).contains(&number) {
-            self.chosen.insert((bead.to_string(), 0), number);
-        }
+        self.pick_move(bead, number);
     }
 
     /// Moves the bead's pick with the arrows, around the ends: down from none
@@ -4223,12 +4936,14 @@ impl Model {
         } else {
             (at - 1 + by).rem_euclid(last) + 1
         };
-        self.chosen.insert((bead.to_string(), 0), next as u64);
+        self.pick_move(bead, next as u64);
     }
 
     /// Leaves the pick of the bead's move. Whether there was one: a
-    /// lone move stands picked all the same.
+    /// lone move stands picked all the same, but for one that the bead was
+    /// moved on to, which no Esc picks ([`Model::picked_move`]).
     pub fn clear_move(&mut self, bead: &str) -> bool {
+        self.moves_picked.remove(bead);
         self.chosen.remove(&(bead.to_string(), 0)).is_some()
     }
 
@@ -4253,6 +4968,9 @@ impl Model {
         before.reverse();
         let parked_at = before.iter().position(|b| b == bead);
         let had_bead_moves = self.bead_moves.as_ref().is_some_and(|(b, _)| b == bead);
+        // Made, it is picked no longer, on a page that was left meanwhile too.
+        self.clear_move(bead);
+        self.forget_move(bead);
         if parked_at.is_none() && !had_bead_moves {
             return Vec::new();
         }
@@ -4262,7 +4980,6 @@ impl Model {
         if had_bead_moves {
             self.drop_bead_moves();
         }
-        self.chosen.remove(&(bead.to_string(), 0));
         self.moves_expanded.remove(bead);
         let mut effects = Vec::new();
         if let Some(at) = parked_at
@@ -4630,8 +5347,8 @@ impl Model {
 
     /// Opens a flow in Build, where Lines still stands and the yard's flows
     /// as last read have it: the line of its depot is read anew where the
-    /// one held was read before the flow was made. The Undo of the yard's
-    /// first line goes back to the Overview, which only opens.
+    /// one held was read before the flow was made. The Undo of a depot's
+    /// first line goes back to the Overview or its page, which only open.
     pub fn open_line(&mut self, to: Selected) -> Vec<Effect> {
         if self.mode != Mode::Timetable {
             return Vec::new();
@@ -5077,7 +5794,15 @@ impl Model {
     pub fn grants(&mut self, grants: Vec<SourceGrant>) {
         self.grants = grants;
         self.grants_too_old = false;
+        self.grants_unread = None;
         self.grants_on_the_yard = false;
+    }
+
+    /// Why the last read of the grants did not go, where it did not: with no
+    /// row of an earlier one the grants pane says so, and not that no agent
+    /// may call a source.
+    pub fn grants_unread(&self) -> Option<&str> {
+        self.grants_unread.as_deref()
     }
 
     /// Whether the yard has no SourceGrants call: one from before the
@@ -5107,8 +5832,9 @@ impl Model {
     /// is raised. A yard that says the request came down the link has
     /// none to give this window: the pane says they are read on its
     /// machine, again with no notice. Anything else is said as a notice,
-    /// as ever.
+    /// as ever, and in the pane while it has no row to show.
     pub fn grants_failed(&mut self, err: &api::Error) {
+        self.grants_unread = None;
         match grants_too_old(err) {
             true => {
                 self.grants.clear();
@@ -5119,12 +5845,15 @@ impl Model {
                 self.grants_on_the_yard = true;
             }
             false => {
-                self.notice = Notice::fault(format!("the grants could not be read: {err}"));
+                let why = format!("the grants could not be read: {err}");
+                self.grants_unread = Some(why.clone());
+                self.notice = Notice::fault(why);
             }
         }
     }
 
     /// Every teammate of the yard, as read.
+    #[cfg(test)]
     pub fn teammate_records(&self) -> &[Teammate] {
         &self.teammates
     }
@@ -5397,6 +6126,21 @@ impl Model {
         self.line.as_ref().filter(|line| line.depot == depot)
     }
 
+    /// That line where nothing asked for it again since: what a write goes
+    /// by. While a read after a write is on its way, or has failed, the line
+    /// held stands as it was drawn ([`Model::line_read_for`]), and a write
+    /// made from it could put back what the last one changed.
+    pub fn line_now(&self, depot: &str) -> Option<&Line> {
+        self.line_read_for(depot).filter(|_| !self.line_stale)
+    }
+
+    /// Whether the line held was asked for again and no answer took its
+    /// place yet: it is being read, or the read failed
+    /// ([`Model::line_notice`]).
+    pub fn line_stale(&self) -> bool {
+        self.line_stale
+    }
+
     /// The newest event of the yard's stream this model has taken in: what
     /// the window marks a mail it sends with, so that only mail after it
     /// can be the answer.
@@ -5404,10 +6148,24 @@ impl Model {
         self.events_seen
     }
 
-    /// Why the line is empty, in the window's words; `None` where it
-    /// was read, or the yard serves no such call here.
+    /// Why the line could not be read, in the window's words: it is empty,
+    /// or the one held is from before. `None` where it was read, or the yard
+    /// serves no such call here.
     pub fn line_notice(&self) -> Option<&str> {
         self.line_notice.as_deref()
+    }
+
+    /// Whether no line stands, and no word of why: it is being read, as after
+    /// a yard was away.
+    pub fn line_reading(&self) -> bool {
+        self.line.is_none() && self.line_notice.is_none() && !self.line_unserved
+    }
+
+    /// Why, as the yard or the system said it, for where the window says in
+    /// its own words that the line could not be read.
+    pub fn line_why(&self) -> Option<&str> {
+        let notice = self.line_notice()?;
+        Some(notice.strip_prefix(LINE_UNREAD).unwrap_or(notice))
     }
 
     /// Whether the yard has no Line call: one from before it, which the
@@ -5429,6 +6187,18 @@ impl Model {
                 || self.assist.as_deref() == Some(depot))
     }
 
+    /// The depot whose line is held or on its way: the one the Yard view's
+    /// prompt editor stands on, else Build's, else the context drawer's.
+    fn line_depot(&self) -> Option<String> {
+        let build = match &self.selected {
+            Some(Selected::Flow(depot, _, _)) if self.building() => Some(depot.clone()),
+            _ => None,
+        };
+        (self.assist.clone())
+            .or(build)
+            .or_else(|| Some(self.context.as_ref()?.depot().to_string()))
+    }
+
     /// Whether Build stands on a flow of `depot`: the open row is the
     /// flow's pane and its head says Build.
     fn build_stands_on(&self, depot: &str) -> bool {
@@ -5443,6 +6213,7 @@ impl Model {
             return;
         }
         self.line = Some(line);
+        self.line_stale = false;
         self.line_notice = None;
         self.line_unserved = false;
     }
@@ -5450,7 +6221,8 @@ impl Model {
     /// The line could not be read. A yard without the call has none
     /// to show: the pane says it is too old, in no red, the window is
     /// not offered again, and no notice is raised. Anything else is
-    /// said in the pane, which opening tries again.
+    /// said in the pane, which opening tries again; a line held from before
+    /// stands, and is still written from by nothing.
     pub fn line_failed(&mut self, depot: &str, generation: u64, err: &api::Error) {
         if !self.line_read_is_current(depot, generation) {
             return;
@@ -5458,11 +6230,12 @@ impl Model {
         match line_too_old(err) {
             true => {
                 self.line = None;
+                self.line_stale = false;
                 self.line_notice = None;
                 self.line_unserved = true;
             }
             false => {
-                self.line_notice = Some(format!("the line could not be read: {err}"));
+                self.line_notice = Some(format!("{LINE_UNREAD}{err}"));
             }
         }
     }
@@ -5550,9 +6323,10 @@ impl Model {
     /// since; the view is not offered while `Providers` is refused, so its
     /// opening never asks then. Each `Providers` answer runs the yard's
     /// agents for up to 20 seconds, so only the window's becoming the
-    /// operator's, the yard's being read whole and the view's opening ask it,
-    /// and no event, clock or refresh does; the status is cheap and is asked
-    /// again on events ([`Model::status_changed`]).
+    /// operator's, the yard's being read whole, the view's opening and the
+    /// Try Again of a row whose models could not be listed ask it, and no
+    /// event, clock or refresh does; the status is cheap and is asked again on
+    /// events ([`Model::status_changed`]).
     pub fn ask_providers(&mut self) -> Vec<Effect> {
         if !self.is_operator() {
             return Vec::new();
@@ -6237,6 +7011,11 @@ impl Model {
         self.flows.depots.iter().find(|d| d.name == name)
     }
 
+    /// How often the yard said that a depot changed.
+    pub fn depots_told(&self) -> u64 {
+        self.depots_told
+    }
+
     /// The lines of the Flows view in the served order, travelling or
     /// not, as the panel draws their tracks.
     pub fn depots(&self) -> &[FlowDepot] {
@@ -6437,6 +7216,17 @@ impl Model {
             Some(Selected::Arrivals) => Selected::Arrivals,
             _ => Selected::Arrivals,
         }
+    }
+
+    /// Where the way back from a bead's page leads: the conversation, the
+    /// yard's notices or the card of Decide it was opened from, for as long
+    /// as that is there, else its row of Lines ([`Model::bead_back`]), which
+    /// is the one the list shows as open meanwhile.
+    pub fn bead_opened_from(&self) -> Selected {
+        self.bead_opener
+            .clone()
+            .filter(|sel| self.has_row(sel))
+            .unwrap_or_else(|| self.bead_back())
     }
 
     /// The arrivals row of the timetable list: with the yard-wide
@@ -6900,14 +7690,16 @@ impl Model {
             .and_then(|b| b.asks.iter().find(|a| a.ask == ask))
     }
 
-    /// Which ask of the bead the keys act on: the one chosen with a click,
-    /// else the oldest open one.
+    /// Which ask of the bead the keys act on: that of the card that is open
+    /// already, else the one chosen with a click, else the oldest open one.
     fn current_of(&self, bead: &str, asks: &[&OpenAsk]) -> u64 {
         let first = asks.first().map(|a| a.ask).unwrap_or(0);
-        self.current
-            .get(bead)
-            .copied()
-            .filter(|seq| asks.iter().any(|a| a.ask == *seq))
+        let stands = |ask: &u64| asks.iter().any(|a| a.ask == *ask);
+        let open = (self.open_ask.as_ref()).filter(|(of, _)| {
+            of == bead && matches!(&self.selected, Some(Selected::Decision(open)) if open == bead)
+        });
+        (open.map(|(_, ask)| *ask).filter(stands))
+            .or_else(|| self.current.get(bead).copied().filter(stands))
             .unwrap_or(first)
     }
 
@@ -7136,12 +7928,29 @@ impl Model {
                 .is_some_and(|f| f.state == "put aside")
     }
 
+    /// Whether the history alone has the ask put aside: the bead's read says
+    /// otherwise, and the queue doesn't have it back.
+    fn aside_gone(&self, bead: &str, ask: u64) -> bool {
+        let listed =
+            (self.decided.iter()).any(|a| a.bead == bead && a.ask == ask && a.state == "put aside");
+        listed && self.has_bead(bead) && !self.aside_open(bead, ask) && !self.asks_still(bead, ask)
+    }
+
     /// Whether the ask is dealt with: in the history, and not put aside
     /// with an early answer open ([`Model::aside_open`]). A dealt-with card
     /// takes only a new pick; an early answer takes the recommendation, as
     /// an open card does.
     fn dealt(&self, bead: &str, ask: u64) -> bool {
         self.decided.iter().any(|a| a.bead == bead && a.ask == ask) && !self.aside_open(bead, ask)
+    }
+
+    /// Whether the ask is dealt with and no other pick stands on it: words
+    /// go with that pick alone, and until then nothing is sent. One with no
+    /// options is changed by its words, which need none.
+    pub fn unchanged(&self, bead: &str, ask: u64) -> bool {
+        self.dealt(bead, ask)
+            && !self.choice_made(bead, ask)
+            && (self.bead_ask(bead, ask)).is_none_or(|full| !full.options.is_empty())
     }
 
     /// When the yard took the ask by default, where the answer that stands
@@ -7230,6 +8039,7 @@ impl Model {
     pub fn select_ask(&mut self, bead: &str, ask: u64) {
         if self.open.iter().any(|a| a.bead == bead && a.ask == ask) {
             self.current.insert(bead.to_string(), ask);
+            self.open_ask = None;
         }
     }
 
@@ -7268,6 +8078,33 @@ impl Model {
         } else {
             self.chosen.insert((bead.to_string(), ask), option);
         }
+        self.leave_decline_to_pick(bead, ask);
+    }
+
+    /// Whether the person picked on the ask themselves, or ticked: what its
+    /// recommendation stands as is no pick.
+    pub fn choice_made(&self, bead: &str, ask: u64) -> bool {
+        let at = (bead.to_string(), ask);
+        self.chosen.get(&at).is_some_and(|n| *n != 0) || self.ticked.contains_key(&at)
+    }
+
+    /// Whether the open ask's card shows a sign-in code.
+    pub fn shows_code(&self, bead: &str, ask: u64) -> bool {
+        (self.open.iter()).any(|a| a.bead == bead && a.ask == ask && a.shows_code)
+    }
+
+    /// What the window says once the yard took its own answer: what was
+    /// picked, in the options' words, or that it was answered.
+    pub fn answered_line(&self, bead: &str, ask: u64, picks: &[u64]) -> String {
+        let labels: Vec<String> = (self.bead_ask(bead, ask).into_iter())
+            .flat_map(|full| (1..).zip(&full.options))
+            .filter(|(number, _)| picks.contains(number))
+            .map(|(_, option)| plain(&option.label))
+            .collect();
+        match labels.is_empty() {
+            true => "Answered".to_string(),
+            false => format!("Answered: {}", labels.join(", ")),
+        }
     }
 
     /// Leaves the pick: nothing is chosen, and the boxes of an ask that
@@ -7279,8 +8116,8 @@ impl Model {
 
     /// The boxes ticked on an ask that takes several, in card order: as
     /// the person left them, else every recommended option of an open ask
-    /// and none of a decided one, which takes only a new pick. None on any
-    /// other ask.
+    /// and what a decided one was answered with, so that a pick is added to
+    /// the ones that stand. None on any other ask.
     pub fn ticks(&self, bead: &str, ask: u64) -> Vec<u64> {
         let Some(full) = self.bead_ask(bead, ask).filter(|full| full.several) else {
             return Vec::new();
@@ -7288,10 +8125,10 @@ impl Model {
         if let Some(ticks) = self.ticked.get(&(bead.to_string(), ask)) {
             return ticks.clone();
         }
-        if self.decided.iter().any(|a| a.bead == bead && a.ask == ask) {
-            return Vec::new();
+        match self.decided.iter().find(|a| a.bead == bead && a.ask == ask) {
+            Some(a) => decided_picks(a),
+            None => recommended(full),
         }
-        recommended(full)
     }
 
     /// Moves the chosen option with the arrows, around the ends: down from
@@ -7315,6 +8152,59 @@ impl Model {
             (at - 1 + by).rem_euclid(last as isize) + 1
         };
         self.chosen.insert(key, next as u64);
+        self.leave_decline_to_pick(bead, ask);
+    }
+
+    /// The person begins to decline the ask, or sends its decline.
+    pub fn begin_decline(&mut self, bead: &str, ask: u64) {
+        self.declines.insert((bead.to_string(), ask));
+    }
+
+    /// The decline of the ask is left: it is answered or approved again.
+    pub fn leave_decline(&mut self, bead: &str, ask: u64) {
+        self.declines.remove(&(bead.to_string(), ask));
+    }
+
+    /// A pick leaves a decline that waits for its words, and none that is with
+    /// the yard: refused, its words come back as a decline's. A run has none to
+    /// make: nothing but leaving the decline is a way back to what approves
+    /// it.
+    fn leave_decline_to_pick(&mut self, bead: &str, ask: u64) {
+        if self.run(bead, ask).is_none() && self.sending(bead, ask) != Some(Sending::Out) {
+            self.leave_decline(bead, ask);
+        }
+    }
+
+    /// Whether the ask is being declined: what an unlock passed late goes by.
+    /// It says so of a decline that is out, too, and of a secret's.
+    pub fn decline_begun(&self, bead: &str, ask: u64) -> bool {
+        self.declines.contains(&(bead.to_string(), ask))
+    }
+
+    /// Whether the ask's card waits for the words of its decline: that is what
+    /// it offers then, and nothing else. Not while the decline is out, when
+    /// the card says so; not on a secret, which is declined with no words; and
+    /// not where its card only reads, since the ask was dealt with, or is put
+    /// aside no longer ([`NO_LONGER_ASIDE`]). An ask that came back from there
+    /// is being declined still once the queue lists it.
+    pub fn declines(&self, bead: &str, ask: u64) -> bool {
+        self.decline_begun(bead, ask)
+            && self.sending(bead, ask) != Some(Sending::Out)
+            && self.secret(bead, ask).is_none()
+            && self.listed_open(bead, ask)
+            && !self.aside_gone(bead, ask)
+    }
+
+    /// The declines of asks that the history says were dealt with are over. One
+    /// that is gone from the open rows alone may have been put aside, which
+    /// ends no decline.
+    fn drop_dealt_declines(&mut self) {
+        let mut declines = std::mem::take(&mut self.declines);
+        declines.retain(|(bead, ask)| {
+            self.listed_open(bead, *ask)
+                || !(self.decided.iter()).any(|a| a.bead == *bead && a.ask == *ask)
+        });
+        self.declines = declines;
     }
 
     /// Expands the card in place to the bead's body, notes and about-beads,
@@ -7375,6 +8265,29 @@ impl Model {
         self.beads.contains_key(bead)
     }
 
+    /// Whether the open row is a bead's and the bead is not read yet: what
+    /// its card draws, its line among it, comes with the read.
+    pub fn row_reading(&self) -> bool {
+        match &self.selected {
+            Some(
+                Selected::Decision(bead)
+                | Selected::Waiting(bead)
+                | Selected::Decided(bead, _)
+                | Selected::Bead(bead),
+            ) => !self.has_bead(bead),
+            _ => false,
+        }
+    }
+
+    /// Whether an ask that stands open has no card in the conversation only
+    /// because its bead, or the mail it stands under, is not read yet.
+    pub fn card_reading(&self, bead: &str, ask: u64) -> bool {
+        let mail_read = self.thread().is_none_or(|sel| {
+            (self.sources(&sel).iter()).all(|source| self.loaded.contains(source))
+        });
+        self.asks_still(bead, ask) && !(mail_read && self.has_bead(bead))
+    }
+
     /// The bead could not be read: the card says why.
     pub fn bead_failed(&mut self, bead: &str, why: &str) {
         self.reading_beads.remove(bead);
@@ -7387,10 +8300,12 @@ impl Model {
     /// dealt with takes only a new pick: nothing is chosen by default, and
     /// Enter alone sends nothing, not even the recommendation. One taken
     /// back takes nothing at all: the yard refuses an answer to an ask that
-    /// is asked no more.
+    /// is asked no more. Nor does one that is put aside no longer
+    /// ([`NO_LONGER_ASIDE`]): its card draws no option, so a pick made while
+    /// it was would answer unseen.
     pub fn answer_action(&self, bead: &str, ask: u64, words: &str) -> Option<AnswerAction> {
         let full = self.bead_ask(bead, ask)?;
-        if self.taken_back(bead, ask) {
+        if self.taken_back(bead, ask) || self.aside_gone(bead, ask) {
             return None;
         }
         // A secret ask takes no words and no pick: its answer is typed in
@@ -7410,11 +8325,13 @@ impl Model {
         }
         // An ask that takes several answers with its boxes: two or more go
         // as picks, one as any pick does, and none leaves the words alone
-        // as a note, as on an ask with nothing recommended.
+        // as a note, as on an ask with nothing recommended. One dealt with
+        // sends nothing until a box is changed.
         if full.several {
             let ticks = self.ticks(bead, ask);
             let dealt = self.dealt(bead, ask);
             return match ticks.as_slice() {
+                _ if dealt && !self.choice_made(bead, ask) => None,
                 [] if dealt => None,
                 [] => (!words.is_empty()).then_some(AnswerAction::Note { words }),
                 [option] => Some(AnswerAction::Answer {
@@ -7534,9 +8451,7 @@ impl Model {
         } else {
             return Vec::new();
         }
-        self.chosen.remove(&(bead.to_string(), ask));
-        self.ticked.remove(&(bead.to_string(), ask));
-        self.changing.remove(&(bead.to_string(), ask));
+        self.drop_picks(&(bead.to_string(), ask));
         if let Some(full) = self
             .beads
             .get_mut(bead)
@@ -7551,6 +8466,14 @@ impl Model {
             bead: bead.to_string(),
         });
         effects
+    }
+
+    /// What was picked on the ask is dealt with: its card offers nothing of it
+    /// to send again.
+    fn drop_picks(&mut self, at: &(String, u64)) {
+        self.chosen.remove(at);
+        self.ticked.remove(at);
+        self.changing.remove(at);
     }
 
     /// What the ask asks for when it is a secret ask, open or dealt with.
@@ -7702,6 +8625,13 @@ impl Model {
             .as_ref()
     }
 
+    /// The open ask runs `command` from now on, as a read of the queue says.
+    #[cfg(test)]
+    pub fn reword_run(&mut self, bead: &str, ask: u64, command: &str) {
+        let row = (self.open.iter_mut()).find(|a| a.bead == bead && a.ask == ask);
+        row.and_then(|row| row.run.as_mut()).expect("a run").command = command.to_string();
+    }
+
     /// What the control on the ask's card approves: the command of a run
     /// ask that is open or put aside. One that was approved, declined or
     /// taken back has no control: a command runs once for one ask, and the
@@ -7826,6 +8756,21 @@ impl Model {
         std::mem::take(&mut self.taken)
     }
 
+    /// The asks a read said were dealt with another way while a write of this
+    /// window's on them had no answer, since last asked: that write did not
+    /// go, and the words it carried are with the ask.
+    pub fn take_elsewhere(&mut self) -> Vec<(String, u64)> {
+        std::mem::take(&mut self.elsewhere)
+    }
+
+    /// Whether a write of this window's on the ask is with the yard, or is
+    /// known to be taken and what was kept of it not yet taken out
+    /// ([`Model::take_taken`]).
+    pub fn unsettled(&self, bead: &str, ask: u64) -> bool {
+        self.sending(bead, ask).is_some()
+            || (self.taken.iter()).any(|taken| taken.bead == bead && taken.ask == ask)
+    }
+
     /// The queue was read whole, the read stamped `stamp`: what it says
     /// settles each write whose call ended with no answer, but a note, which
     /// the bead's notes settle ([`Model::settle_notes`]). What became of a
@@ -7843,7 +8788,9 @@ impl Model {
     ///   queue holds of a value. An approval's card says what ran, which is
     ///   what an answered call would have said ([`Model::notice`]).
     /// - One it has declined or taken back, or no longer has, was not
-    ///   written to from here, and its card says what became of it.
+    ///   written to from here, and its card says what became of it: another
+    ///   card is open by then, so the window says where the words are
+    ///   ([`Model::take_elsewhere`]).
     /// - One where it was, open or put aside (or answered otherwise, for a
     ///   pick or a give), was not recorded, where the read is newer than
     ///   the call's end: the writes returned are those, for the window to
@@ -7889,6 +8836,7 @@ impl Model {
                 }
                 Verdict::Elsewhere => {
                     self.sending.remove(&at);
+                    self.elsewhere.push(at);
                 }
             }
         }
@@ -7940,8 +8888,13 @@ impl Model {
     }
 
     /// The yard took the write of `at`: the wait is over, and the window is
-    /// to take back out what it kept of it.
+    /// to take back out what it kept of it. What was picked is let go of, as
+    /// where the call was answered, or the card would offer the answer it has
+    /// as a change of it.
     fn took(&mut self, at: &(String, u64), write: Write) {
+        if matches!(write, Write::Answer { .. } | Write::Decline) {
+            self.drop_picks(at);
+        }
         let words = self
             .sending
             .remove(at)
@@ -8082,17 +9035,18 @@ impl Model {
         if words.is_empty() && self.secret(bead, ask).is_none() {
             return Vec::new();
         }
-        let Some(at) = self
-            .open
-            .iter()
-            .position(|a| a.bead == bead && a.ask == ask)
-        else {
-            return Vec::new();
-        };
-        let open = self.open.remove(at);
-        self.decided.insert(
-            0,
-            DecidedAsk {
+        let open = (self.open.iter()).position(|a| a.bead == bead && a.ask == ask);
+        let open = open.map(|at| self.open.remove(at));
+        // One that was put aside, back in the queue since or not, has its row
+        // in the history already.
+        if let Some(dealt) = (self.decided.iter_mut())
+            .find(|a| a.bead == bead && a.ask == ask && a.state == "put aside")
+        {
+            dealt.state = "declined".to_string();
+            dealt.words = words;
+            dealt.return_at.clear();
+        } else if let Some(open) = open {
+            let declined = DecidedAsk {
                 bead: open.bead,
                 bead_title: open.bead_title,
                 topic: open.topic,
@@ -8121,9 +9075,12 @@ impl Model {
                 default_at: open.default_at,
                 by_default: false,
                 answered_at: String::new(),
-            },
-        );
-        self.chosen.remove(&(bead.to_string(), ask));
+            };
+            self.decided.insert(0, declined);
+        } else {
+            return Vec::new();
+        }
+        self.drop_picks(&(bead.to_string(), ask));
         let mut effects = self.reselect();
         effects.push(Effect::Asks(Width::Whole));
         effects.push(Effect::Bead {
@@ -8626,15 +9583,55 @@ impl Model {
             first = format!("{first}: {}", plain(&p.role));
         }
         let mut out = vec![first];
+        out.extend(match self.link_held(p) {
+            Some((why, Some(command))) => Some(format!("{why} {command}")),
+            Some((why, None)) => Some(why),
+            None => None,
+        });
+        out
+    }
+
+    /// What keeps mail from arriving at one of a linked yard, and the command
+    /// that allows it where one does.
+    fn link_held(&self, p: &Party) -> Option<(String, Option<String>)> {
         if !p.sends {
-            out.push(format!("This yard's link sends no mail to {0}. The operator allows it: yardr peer allow {0} --send mail", p.peer));
-        } else if !p.mail {
-            out.push(format!(
-                "{} takes no mail from this yard yet, so what you write is refused there.",
-                p.peer
+            return Some((
+                format!(
+                    "This yard's link sends no mail to {}. The operator allows it:",
+                    p.peer
+                ),
+                Some(format!("yardr peer allow {} --send mail", p.peer)),
             ));
         }
-        out
+        (!p.mail).then(|| {
+            (
+                format!(
+                    "{} takes no mail from this yard yet, so what you write is refused there.",
+                    p.peer
+                ),
+                None,
+            )
+        })
+    }
+
+    /// [`Model::about`] in its parts: who that is, which the pane's head says
+    /// quietly, and what stands in view under it.
+    pub fn about_parts(&self) -> About {
+        let first = self.about().into_iter().next();
+        let party = self.thread_name().and_then(|name| self.party(name));
+        let elsewhere = party.is_none()
+            && self
+                .thread()
+                .is_some_and(|sel| self.sources(&sel).len() > 1);
+        let (who, goes) = match elsewhere {
+            true => (None, first),
+            false => (first, None),
+        };
+        About {
+            who,
+            goes,
+            held: party.and_then(|p| self.link_held(p)),
+        }
     }
 
     /// The line above the conversation with a user of this yard, the
@@ -8801,14 +9798,19 @@ impl Model {
         out
     }
 
-    /// Cards that take keys in the list and whether they need a words field. Don't treat a
-    /// question still waiting on its bead as a words-only question.
+    /// Cards that take keys where they are met, and whether they need a words
+    /// field: those in the `rows` of the conversation or the yard row that
+    /// shows, or the open asks of the bead whose page does. Don't treat a question still waiting
+    /// on its bead as a words-only question.
     pub fn inline_cards<'a>(
         &'a self,
-        rows: &'a MailRows,
+        rows: Option<&'a MailRows>,
     ) -> impl Iterator<Item = (&'a OpenAsk, bool)> {
+        let page = self.bead_page();
         self.open.iter().filter_map(move |a| {
-            if !inline_open_ask(a) || rows.card_position(&(a.bead.clone(), a.ask)).is_none() {
+            let here = page == Some(a.bead.as_str())
+                || rows.is_some_and(|rows| rows.card_position(&(a.bead.clone(), a.ask)).is_some());
+            if !here || !inline_open_ask(a) {
                 return None;
             }
             let full = self.bead_ask(&a.bead, a.ask)?;
@@ -8818,6 +9820,25 @@ impl Model {
             let words = a.run.is_none();
             (full.secret.is_none() && full.identity.is_none()).then_some((a, words))
         })
+    }
+
+    /// The bead whose page is the open row, where no conversation stands with
+    /// it.
+    pub fn bead_page(&self) -> Option<&str> {
+        match self.selected.as_ref()? {
+            Selected::Bead(bead) if self.thread().is_none() => Some(bead),
+            _ => None,
+        }
+    }
+
+    /// The open asks of `bead` as an entry names them, for those that open in
+    /// Decide.
+    pub fn bead_previews(&self, bead: &str) -> Vec<AskPreview> {
+        let now = chrono::Local::now();
+        self.bead_open_asks(bead)
+            .into_iter()
+            .filter_map(|ask| self.ask_preview(bead, ask.ask, true, &now))
+            .collect()
     }
 
     /// Read the state at draw time. An answer can change it in place
@@ -9061,6 +10082,12 @@ impl Model {
         Some(self.mail_rows_of(&sel))
     }
 
+    /// The mail of the yard row as rows, which its cards are placed by; the
+    /// row itself draws them among its notices.
+    pub fn yard_rows(&self) -> MailRows {
+        self.mail_rows_of(&Selected::Yard)
+    }
+
     fn mail_rows_of(&self, sel: &Selected) -> MailRows {
         let names = self.sources(sel);
         let horizon = self.horizon(sel);
@@ -9126,7 +10153,8 @@ impl Model {
         // mentions once per layout, never by walking back from a visible row.
         let mut named = HashMap::new();
         let mut cards = Vec::new();
-        if matches!(sel, Selected::Conversation(_))
+        let conversation = matches!(sel, Selected::Conversation(_));
+        if (conversation || *sel == Selected::Yard)
             && !(self.open.is_empty() && self.decided.is_empty())
         {
             let known = self.known_beads();
@@ -9146,7 +10174,10 @@ impl Model {
                         .iter()
                         .map(|a| (&a.asker, &a.since, &a.bead, a.ask)),
                 )
-                .filter(|(asker, _, _, _)| names.contains(asker) && self.loaded.contains(*asker))
+                // The yard row has the cards its mail names and no more.
+                .filter(|(asker, _, _, _)| {
+                    conversation && names.contains(asker) && self.loaded.contains(*asker)
+                })
                 .filter_map(|(_, since, bead, ask)| {
                     let key = (bead.clone(), ask);
                     (!named.contains_key(&key) && seen.insert(key.clone()))
@@ -9199,7 +10230,7 @@ impl Model {
         let mine = self.own(&l.from, sel);
         // Where a mail stands is said under the person's last alone: the
         // answers under the ones before say what became of them.
-        let standing = (mine && rows.last_mine == Some(k)).then(|| self.standing(l));
+        let standing = (mine && rows.last_mine == Some(k)).then(|| Box::new(self.standing(l)));
         // What a reply answers is said only where it is not the mail just
         // above it, and then in that mail's first words.
         let answered = match k.checked_sub(1).map(|j| rows.letter(self, j).seq) {
@@ -9350,6 +10381,13 @@ impl Model {
                 .filter(|ask| &ask.bead == bead)
                 .map(|ask| (ask.bead.clone(), ask.ask))
                 .collect(),
+            // The cards its page answers.
+            Some(Selected::Bead(bead)) => self
+                .open
+                .iter()
+                .filter(|ask| &ask.bead == bead && inline_open_ask(ask))
+                .map(|ask| (ask.bead.clone(), ask.ask))
+                .collect(),
             _ => Vec::new(),
         };
         if asks.is_empty()
@@ -9404,52 +10442,81 @@ impl Model {
     /// Where a mail the user sent stands: read or not for a crew member,
     /// and for one of a linked yard its delivery, since that yard does not
     /// say what was read.
-    fn standing(&self, l: &Letter) -> String {
+    fn standing(&self, l: &Letter) -> Standing {
         if is_pending(l.seq) {
-            return "sending…".to_string();
+            return Standing::quiet("Sending…", "");
         }
         if let Some((_, peer)) = l.to.split_once('@') {
             return match l.delivery.as_str() {
-                "queued" => format!("queued for {peer}: the daemon delivers it"),
+                "queued" => {
+                    Standing::quiet(format!("Queued for {peer}"), "The daemon delivers it.")
+                }
                 "failed" => self.not_delivered(peer),
-                _ => format!("delivered to {peer}, which does not say when it is read"),
+                _ => Standing::quiet(
+                    "Delivered",
+                    format!("Delivered to {peer}, which does not say when it is read."),
+                ),
             };
         }
         if l.read {
-            return "read".to_string();
+            return Standing::quiet("Read", "");
         }
         let name = &l.to;
         let member = self.member(name);
         match member.map(state_of) {
-            Some("idle") => format!("sent; {name} is idle"),
-            Some("working") => format!("sent; {name} is working and reads mail when idle"),
-            Some("blocked") => format!("{name} waits at a prompt in its pane and cannot read mail"),
+            Some("idle") => Standing::quiet("Sent", format!("{name} is idle.")),
+            Some("working") => Standing::quiet(
+                "Sent",
+                format!("{name} is working and reads mail when idle."),
+            ),
+            Some("blocked") => Standing::held(
+                format!("{name} waits at a prompt in its pane and cannot read mail."),
+                None,
+            ),
             // Where the yard leads the login, the person answers it at the
             // asks: footplate's Decisions.
-            Some("not logged in") if member.is_some_and(|r| r.login_led) => format!(
-                "{name} is not logged in and cannot read mail: the yard leads its login, and waits for the operator at its asks (yardr asks)"
+            Some("not logged in") if member.is_some_and(|r| r.login_led) => Standing::held(
+                format!(
+                    "{name} is not logged in and cannot read mail: the yard leads its login, and waits for the operator at its asks (yardr asks)."
+                ),
+                None,
             ),
-            Some("not logged in") => format!("{name} is not logged in and cannot read mail"),
-            Some("not running") => format!("{name} is not running: yardr crew start {name}"),
-            Some("failed to start") => format!("{name} failed to start: yardr crew show {name}"),
-            _ => "sent".to_string(),
+            Some("not logged in") => Standing::held(
+                format!("{name} is not logged in and cannot read mail."),
+                None,
+            ),
+            Some("not running") => Standing::held(
+                format!("{name} is not running."),
+                Some(format!("yardr crew start {name}")),
+            ),
+            Some("failed to start") => Standing::held(
+                format!("{name} failed to start."),
+                Some(format!("yardr crew show {name}")),
+            ),
+            _ => Standing::quiet("Sent", ""),
         }
     }
 
     /// Why mail to the peer was not delivered: what the peer takes in an
     /// hour and when the hour ends, where the yard refused one of this
     /// yard's over the hour, else that the inbox says why.
-    fn not_delivered(&self, peer: &str) -> String {
+    fn not_delivered(&self, peer: &str) -> Standing {
         if let Some(hour) = self.hours.get(peer) {
             let end = hour.end();
             if !end.is_empty() {
-                return format!(
-                    "not delivered: {peer} takes {} mails an hour from this yard; send again after {end}",
-                    hour.limit
+                return Standing::fault(
+                    format!(
+                        "{peer} takes {} mails an hour from this yard. Send again after {end}.",
+                        hour.limit
+                    ),
+                    None,
                 );
             }
         }
-        "not delivered: yardr inbox says why".to_string()
+        Standing::fault(
+            "The yard's inbox says why.".to_string(),
+            Some("yardr inbox".to_string()),
+        )
     }
 
     /// Where what is typed goes, when a conversation is open. In the row
@@ -9501,7 +10568,7 @@ impl Model {
             || self.order().contains(sel)
     }
 
-    /// Opens a row of a list: a bead, one dealt with, the grants, a
+    /// Opens a row of a list: a bead, one dealt with, a
     /// conversation, the yard row, a timetable row, or one travelling bead
     /// from the board, a flow, Elsewhere or No line, which has no row of
     /// the list. A row that is not there changes nothing.
@@ -9525,6 +10592,25 @@ impl Model {
         // or been answered elsewhere.
         if let Some(bead) = &afresh {
             self.beads.remove(bead);
+        }
+        // The mode follows the row, as the window's does. But a card opened
+        // from a conversation leads back there once it is dealt with.
+        if (self.mode, sel.mode()) != (Mode::Chat, Mode::Decisions) {
+            self.mode = sel.mode();
+        }
+        // A bead opened from another bead's page leads back to where that
+        // one was opened from.
+        if matches!(sel, Selected::Bead(_)) && !matches!(self.selected, Some(Selected::Bead(_))) {
+            self.bead_opener = self.selected.clone().filter(|from| {
+                matches!(
+                    from,
+                    Selected::Conversation(_)
+                        | Selected::Yard
+                        | Selected::Decision(_)
+                        | Selected::Waiting(_)
+                        | Selected::Decided(_, _)
+                )
+            });
         }
         self.selected = Some(sel);
         self.opened();
@@ -9605,6 +10691,9 @@ impl Model {
     /// conversation is the one to come back to, and a timetable row is
     /// the one a travelling bead opened next comes back to.
     fn opened(&mut self) {
+        if matches!(self.selected, Some(Selected::Decision(_))) {
+            self.open_ask = None;
+        }
         self.see();
         self.note_decide_place();
         // A sign-in code is held for the row that shows it alone.
@@ -9628,6 +10717,9 @@ impl Model {
             (Some(Selected::Bead(open)), Some(for_bead)) if open == for_bead
         );
         if !keep {
+            if let Some(bead) = self.bead_moves_for.clone() {
+                self.keep_move(&bead);
+            }
             self.drop_bead_moves();
         }
     }
@@ -9711,23 +10803,6 @@ impl Model {
                 }
                 effects
             }
-            Some(Selected::Grants) => match self.is_operator() {
-                true if !self.grants_too_old => self.read_grants(),
-                false => Vec::new(),
-                true => Vec::new(),
-            },
-            // The pane lists every user, so the users are read with the
-            // teammates they are joined to.
-            Some(Selected::Teammates) => match self.is_operator() {
-                true if !self.teammates_too_old => vec![Effect::Teammates, Effect::Users],
-                false => Vec::new(),
-                true => Vec::new(),
-            },
-            Some(Selected::Pairing) => match self.pair_offered() {
-                true if !self.pairing_too_old => vec![Effect::Pairing],
-                false => Vec::new(),
-                true => Vec::new(),
-            },
             // A flow's pane in Build draws the depot's line, which the
             // drawer reads the same way.
             Some(Selected::Flow(_, _, _)) => self.read_build_line(),
@@ -9749,6 +10824,35 @@ impl Model {
                 before: 0,
             },
         }
+    }
+
+    /// The pane of the Yard view's People & Access that shows: the grants,
+    /// the teammates or the pairing, none where none does. It stands over
+    /// the open row and is none of its own.
+    pub fn people_pane(&self) -> Option<&Selected> {
+        self.people.as_ref()
+    }
+
+    /// Stands `pane` of People & Access shown, or none, and reads again what
+    /// it shows where this window is offered it and the yard has the call.
+    pub fn show_people(&mut self, pane: Option<Selected>) -> Vec<Effect> {
+        let pane = pane.filter(|pane| match pane {
+            Selected::Grants | Selected::Teammates => self.is_operator(),
+            Selected::Pairing => self.pair_offered(),
+            _ => false,
+        });
+        let effects = match &pane {
+            Some(Selected::Grants) if !self.grants_too_old => self.read_grants(),
+            // The pane lists every user, so the users are read with the
+            // teammates they are joined to.
+            Some(Selected::Teammates) if !self.teammates_too_old => {
+                vec![Effect::Teammates, Effect::Users]
+            }
+            Some(Selected::Pairing) if !self.pairing_too_old => vec![Effect::Pairing],
+            _ => Vec::new(),
+        };
+        self.people = pane;
+        effects
     }
 
     /// Reads the bead whole when it was not read before: what the
@@ -9844,13 +10948,19 @@ impl Model {
     /// its Line read. A fresh open reads again even where an answer for
     /// that depot is held, and so does a fresh depot: clearing the old
     /// answer lets a failure speak in the drawer instead of leaving
-    /// another depot's line there.
+    /// another depot's line there. A line held whose read after a write
+    /// failed is asked for again by a press of the same depot, and stands
+    /// meanwhile.
     fn read_context_line(&mut self, depot: &str, same_depot: bool) -> Vec<Effect> {
-        if !self.line_offered() || (same_depot && self.line_read_for(depot).is_some()) {
+        let held = same_depot && self.line_read_for(depot).is_some();
+        if !self.line_offered() || (held && self.line_notice.is_none()) {
             return Vec::new();
         }
         self.line_generation = self.line_generation.wrapping_add(1);
-        self.line = None;
+        if !held {
+            self.line = None;
+            self.line_stale = false;
+        }
         self.line_notice = None;
         vec![Effect::Line {
             depot: depot.to_string(),
@@ -9887,8 +10997,10 @@ impl Model {
     /// Reads `depot`'s line again where the context drawer or a flow's pane
     /// in Build stands on it: what a save of a stage file or a copy of a repository
     /// flow leaves to be read, so that the window shows what the yard holds
-    /// now. Nothing where none of them stands on the depot, where no depot
-    /// names the call, or where the line is not offered.
+    /// now. The line held stands meanwhile, and is written from by nothing
+    /// until the answer takes its place. Nothing where none of them stands on
+    /// the depot, where no depot names the call, or where the line is not
+    /// offered.
     pub fn reread_line(&mut self, depot: &str) -> Vec<Effect> {
         let stands = self.build_stands_on(depot)
             || self.assist.as_deref() == Some(depot)
@@ -9900,7 +11012,10 @@ impl Model {
             return Vec::new();
         }
         self.line_generation = self.line_generation.wrapping_add(1);
-        self.line = None;
+        self.line_stale = self.line_read_for(depot).is_some();
+        if !self.line_stale {
+            self.line = None;
+        }
         self.line_notice = None;
         vec![Effect::Line {
             depot: depot.to_string(),
@@ -9939,8 +11054,8 @@ impl Model {
 
     /// Why the stage `from` of the store flow `flow` cannot be renamed
     /// `typed` from Build, at the row, or `None` where it can. Held while the
-    /// name is blank, breaks
-    /// the yard's rule or is another stage's, while beads stand in the stage
+    /// name is blank, breaks the yard's rule or is another stage's, while beads
+    /// stand in the stage
     /// (the yard would refuse the flow), while a yard default serves it
     /// (other flows share it, so it cannot move with the rename) and while a
     /// depot of the flow has another flow with a stage of that name (its own
@@ -9973,7 +11088,7 @@ impl Model {
             }
             None if !plain => return Some("A name has letters, digits and dashes only.".into()),
             Some(StageNameHeld::Taken) => {
-                return Some(format!("{to} is already a station of this flow."));
+                return Some(format!("{to} is already a stage of this flow."));
             }
             None => {}
         }
@@ -10011,7 +11126,7 @@ impl Model {
                     && other.stages.iter().any(|s| s.stage == stage)
             }) {
                 return Some(format!(
-                    "{}'s {} flow has a {stage} station too, and shares its routes.",
+                    "{}'s {} flow has a {stage} stage too, and shares its routes.",
                     owner.name, other.name
                 ));
             }
@@ -10047,18 +11162,18 @@ impl Model {
             ))
         } else if open > 0 {
             Some(match open {
-                1 => format!("1 bead is still in {name}. Move it to another station first."),
-                n => format!("{n} beads are still in {name}. Move them to another station first."),
+                1 => format!("1 bead is still in {name}. Move it to another stage first."),
+                n => format!("{n} beads are still in {name}. Move them to another stage first."),
             })
         } else if stages.iter().skip(1).filter(|s| !finish(s)).count() <= 1 {
             Some(format!(
-                "A flow needs at least one station between {} and {}.",
+                "A flow needs at least one stage between {} and {}.",
                 stages[0].stage,
                 stages.last()?.stage
             ))
         } else if build_success(stage).is_none_or(|to| to == name) {
             Some(format!(
-                "Beads in {name} have no other station to go to, so it can't be deleted."
+                "Beads in {name} have no other stage to go to, so it can't be deleted."
             ))
         } else {
             None
@@ -10152,6 +11267,18 @@ impl Model {
             && name == from
         {
             *name = to.to_string();
+        }
+    }
+
+    /// The flow the yard copied, by its new name on the line held too, which
+    /// stands until the line read after the copy takes its place: what is
+    /// drawn of it stays in view meanwhile.
+    pub fn rename_line_flow(&mut self, depot: &str, flow_type: &str, from: &str, to: &str) {
+        if let Some(line) = self.line.as_mut().filter(|line| line.depot == depot)
+            && let Some(flow) = (line.flows.iter_mut())
+                .find(|flow| flow.name == from && flow.flow_type == flow_type)
+        {
+            flow.name = to.to_string();
         }
     }
 
@@ -10658,7 +11785,7 @@ impl Model {
                 if self.is_operator() {
                     effects.push(Effect::Teammates);
                 }
-                if self.selected == Some(Selected::Teammates) {
+                if self.people == Some(Selected::Teammates) {
                     effects.push(Effect::Users);
                 }
                 effects
@@ -10677,7 +11804,7 @@ impl Model {
                 // A user added or their role changed: the Teammates pane
                 // lists every user with their role, so the users are read
                 // again while it shows.
-                if kind.starts_with("user_") && self.selected == Some(Selected::Teammates) {
+                if kind.starts_with("user_") && self.people == Some(Selected::Teammates) {
                     effects.push(Effect::Users);
                 }
                 if self.pair_offered() {
@@ -10696,6 +11823,7 @@ impl Model {
                 self.operator = e.text("value").to_string();
                 self.grants.clear();
                 self.grants_too_old = false;
+                self.grants_unread = None;
                 self.teammates.clear();
                 self.teammates_too_old = false;
                 self.pairing = None;
@@ -10726,6 +11854,7 @@ impl Model {
                 self.provider_step_refused.clear();
                 self.provider_card_wanted = None;
                 self.invite_card_wanted = None;
+                self.people = None;
                 if self.is_operator() {
                     let mut effects = self.read_grants();
                     effects.push(Effect::Teammates);
@@ -10735,13 +11864,6 @@ impl Model {
                     effects.extend(self.read_telemetry());
                     effects.extend(self.ask_agents());
                     effects
-                } else if self.selected == Some(Selected::Grants)
-                    || self.selected == Some(Selected::Teammates)
-                    || self.selected == Some(Selected::Pairing)
-                {
-                    self.selected = self.row_in(Mode::Decisions, None);
-                    self.opened();
-                    self.open()
                 } else {
                     Vec::new()
                 }
@@ -10816,8 +11938,21 @@ impl Model {
         if arrivals {
             effects.extend(self.gated(Read::Arrivals));
         }
+        if e.kind.starts_with("depot_") {
+            self.depots_told += 1;
+        }
         if arrivals || e.kind.as_str() == "depot_removed" {
             effects.extend(self.gated(Read::Flows));
+        }
+        // Build writes a flow whole from the line it stands on, so one that
+        // changed anywhere has that line read again: what is held stays in
+        // view, and nothing is written from it until the answer.
+        if matches!(
+            e.kind.as_str(),
+            "flow_set" | "flow_removed" | "flow_pointer_set" | "flow_pointer_cleared"
+        ) && let Some(depot) = self.line_depot()
+        {
+            effects.extend(self.reread_line(&depot));
         }
         // The parked queue moves with every event about a bead, `noted`
         // among them (a stage ask another member answered moves the bead),
@@ -11142,6 +12277,19 @@ impl Model {
         self.deliveries_wanted()
     }
 
+    /// Whether a notice of the yard row is unread.
+    pub fn notice_unread(&self) -> bool {
+        self.notifications.iter().any(|n| !n.read)
+    }
+
+    /// Whether the last ask this window answered is in the history that was
+    /// read, where it can be opened again.
+    pub fn last_answer_held(&self) -> bool {
+        self.last_answered.as_ref().is_some_and(|(bead, ask)| {
+            (self.decided.iter()).any(|a| a.bead == *bead && a.ask == *ask)
+        })
+    }
+
     /// Marks one notice read: the oldest unread, one key. Elsewhere than
     /// the open yard row it does nothing.
     pub fn dismiss(&mut self) -> Vec<Effect> {
@@ -11242,6 +12390,9 @@ impl Model {
         open: Option<Vec<OpenAsk>>,
         decided: Option<Vec<DecidedAsk>>,
     ) -> Vec<Effect> {
+        if let Some(open) = self.current_ask() {
+            self.open_ask = Some(open);
+        }
         let open_before = open.map(|rows| std::mem::replace(&mut self.open, rows));
         let open_bead_moves_changed = match (&open_before, self.selected.as_ref()) {
             (Some(before), Some(Selected::Bead(bead))) => {
@@ -11262,6 +12413,14 @@ impl Model {
             self.mail_gen = next_mail_gen();
         }
         self.seeded |= decided_before.is_some();
+        self.drop_dealt_declines();
+        if let Some(picks) = self.picks_unread.take() {
+            self.seat_picks(*picks);
+            // An ask that the history does not have either is asked no more.
+            if decided_before.is_some() {
+                self.picks_unread = None;
+            }
+        }
         let news = self.news.len();
         if let Some(open_before) = open_before.as_deref() {
             match decided_before.as_deref() {
@@ -11294,10 +12453,14 @@ impl Model {
         keep.extend(self.drawn.iter().cloned());
         self.beads.retain(|bead, _| keep.contains(bead));
         // A parked bead's pick stays with the bead while it is parked, open
-        // or not, as its note does.
-        let parked: HashSet<&str> = self.parked.iter().map(|row| row.bead.as_str()).collect();
+        // or not, as its note does; one made on a bead's own page until that
+        // page has read its moves again.
+        let mut moves: HashSet<&str> = self.parked.iter().map(|row| row.bead.as_str()).collect();
+        moves.extend(
+            (self.moves_picked.iter()).filter_map(|(bead, m)| m.on_page.then_some(bead.as_str())),
+        );
         self.chosen.retain(|(bead, ask), _| {
-            keep.contains(bead) || (*ask == 0 && parked.contains(bead.as_str()))
+            keep.contains(bead) || (*ask == 0 && moves.contains(bead.as_str()))
         });
         self.ticked.retain(|(bead, _), _| keep.contains(bead));
         self.expanded.retain(|(bead, _)| keep.contains(bead));
@@ -11346,6 +12509,7 @@ impl Model {
                 matches!(effect, Effect::BeadMoves { bead: requested, .. } if requested == bead)
             })
         }) {
+            self.keep_move(&bead);
             self.bead_moves = None;
             effects.extend(self.read_bead_moves(&bead));
         }
@@ -11427,7 +12591,7 @@ impl Model {
     /// Whether `sel` is a flow its depot still has: the pane opens any of a
     /// depot's flows, quiet ones too, though the list's keys walk the moving
     /// ones alone.
-    fn flow_stands(&self, sel: &Selected) -> bool {
+    pub fn flow_stands(&self, sel: &Selected) -> bool {
         let Selected::Flow(depot, name, flow_type) = sel else {
             return false;
         };
@@ -11442,9 +12606,9 @@ impl Model {
     /// When the open row is gone, falls back within its mode. In chat, a
     /// decision opened from a conversation leads back there; decisions
     /// stay among their own rows, and the timetable keeps its board,
-    /// line, No line or bead. A travelling bead is never gone: it shows
-    /// what the Bead call returns, whether the yard serves the row still
-    /// or not.
+    /// line, No line or bead. A travelling bead is never gone, whatever
+    /// mode it was opened from: it shows what the Bead call returns, whether
+    /// the yard serves the row still or not.
     fn reselect(&mut self) -> Vec<Effect> {
         // The open asks changed, or may have: a code is held no longer for
         // a card that is answered, put aside or taken back.
@@ -11453,16 +12617,31 @@ impl Model {
         if self.aside {
             return Vec::new();
         }
-        let order = self.order_in(self.mode);
+        // The card of an ask that was put aside and is open again is the open
+        // card still, now among the ones that wait.
+        if let Some(Selected::Decided(bead, ask)) = &self.selected
+            && self.asks_still(bead, *ask)
+        {
+            let back = (bead.clone(), *ask);
+            self.selected = Some(Selected::Decision(back.0.clone()));
+            self.opened();
+            self.open_ask = Some(back);
+            self.note_decide_place();
+            return self.open();
+        }
+        // A bead's page has no row in any list and stands wherever it was
+        // opened from, a mail's words among them: answering on it leaves the
+        // person on it. Any other row stands in the list that is its own,
+        // which for a card opened from a conversation is not this mode's.
         if self.selected.as_ref().is_some_and(|s| {
-            (self.mode == Mode::Timetable && matches!(s, Selected::Bead(_)))
-                || self.stands(self.mode, &order, s)
+            matches!(s, Selected::Bead(_)) || self.stands(s.mode(), &self.order_in(s.mode()), s)
         }) {
             // Asks before it may have come or gone: its place is where it
             // stands now.
             self.note_decide_place();
             return Vec::new();
         }
+        let order = self.order_in(self.mode);
         self.selected = match self.mode {
             Mode::Chat => self
                 .back
@@ -11796,14 +12975,14 @@ fn named_beads(text: &str) -> Vec<String> {
 }
 
 /// A mail's time (RFC 3339, as the yard gives it) as `yardr chat` shows it,
-/// in the zone of the person reading: `10-05 13:20`. Nothing for a time
+/// in the zone of the person reading: `5 Oct 13:20`. Nothing for a time
 /// that cannot be read.
 pub fn clock<Tz: TimeZone>(at: &str, zone: &Tz) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
     match DateTime::parse_from_rfc3339(at) {
-        Ok(t) => t.with_timezone(zone).format("%m-%d %H:%M").to_string(),
+        Ok(t) => t.with_timezone(zone).format("%-d %b %H:%M").to_string(),
         Err(_) => String::new(),
     }
 }
@@ -12124,7 +13303,7 @@ where
 }
 
 /// What one dealt with did with it, in plain words: `you picked 1 · Move
-/// them now`, `put aside, back 10-11 09:30`, `you declined: <words>`,
+/// them now`, `put aside, back 11 Oct 09:30`, `you declined: <words>`,
 /// `left to <asker>`, `taken back by <by>: <words>`. A pick carries no time: the yard serves none of its
 /// own for an answer, and the ask's `since` is when it arrived, not when
 /// it was decided.
@@ -12248,7 +13427,10 @@ fn approval_state(ran: &Ran, command: &str) -> String {
 /// A queue read supplies the state line and the result separately.
 pub fn ran_notice(ask: &DecidedAsk, ran: &Ran) -> Notice {
     let command = ran_command(ask, ran);
-    approval_notice(ran, command, None)
+    approval_notice(ran, command, None).with(NoticeAct::Show(Show::Answer {
+        bead: ask.bead.clone(),
+        ask: ask.ask,
+    }))
 }
 
 fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>) -> Notice {
@@ -12273,10 +13455,8 @@ fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>
     Notice {
         text: approval_state(ran, &command),
         fault: ran.failed,
-        restore_flow: None,
-        restore_worker: None,
-        restore_command: None,
-        restore_line: None,
+        sent: false,
+        act: None,
         approval: Some(ApprovalNotice {
             headline,
             command,
@@ -12399,9 +13579,9 @@ pub fn bead_moves_too_old(err: &api::Error) -> bool {
 /// What Decide says of a yard from before the beads-to-move view, in place
 /// of the section it would draw: plain words, never the wire's method name
 /// or the yard's refusal, and never in red.
-pub const WAITING_TOO_OLD: &str = "this yard's yardr is older than the beads-to-move view (it needs yardr from 9 Nov 2026 or later)";
+pub const WAITING_TOO_OLD: &str = "This yard's yardr is older than the beads-to-move view. It needs yardr from 9 Nov 2026 or later.";
 
-/// Whether the served moves fold behind the one "Move to ..." control:
+/// Whether the served moves fold behind the one "Move To…" control:
 /// more than six of them, where every one is a plain advance, with no
 /// note required and no terminal. The same predicate as the web bead
 /// page's fold (yardr's `FoldMoves`): uniformity, not flow presence, so
@@ -12418,7 +13598,7 @@ pub fn moves_fold(moves: &[api::Move]) -> bool {
 /// place of the arrivals or the flows it would draw: plain words, never
 /// the wire's method names, and never in red.
 pub const LINES_TOO_OLD: &str =
-    "this yard's yardr is older than the Lines view (it needs yardr from 16 Oct 2026 or later)";
+    "This yard's yardr is older than the Lines view. It needs yardr from 16 Oct 2026 or later.";
 
 /// Whether the yard has no SourceGrants call: one from before the grants
 /// view, which says it has no such method. That is no error: the grants
@@ -12433,7 +13613,7 @@ pub fn grants_too_old(err: &api::Error) -> bool {
 /// place of the grants it would list: plain words, never the wire's
 /// method name, and never in red.
 pub const GRANTS_TOO_OLD: &str =
-    "this yard's yardr is older than the grants view (it needs yardr from 21 Oct 2026 or later)";
+    "This yard's yardr is older than the grants view (it needs yardr from 21 Oct 2026 or later)";
 
 /// Whether the yard refused the grant list because the request came down
 /// the link from its edge: it serves the list to no device that comes so,
@@ -12450,7 +13630,7 @@ pub fn grants_over_the_link(err: &api::Error) -> bool {
 /// plain words, never in red, since nothing is wrong. A window reaches a
 /// hosted yard by its edge, and the yard serves no such call down the link.
 pub const GRANTS_ON_THE_YARD: &str =
-    "the grants are read on the yard's machine: yardr source grants";
+    "The grants are read on the yard's machine: yardr source grants";
 
 /// Whether the yard has no Teammates call: one from before the teammates
 /// view, which says it has no such method. That is no error: the
@@ -12465,7 +13645,7 @@ pub fn teammates_too_old(err: &api::Error) -> bool {
 /// in place of the teammates it would list: plain words, never the wire's
 /// method name, and never in red.
 pub const TEAMMATES_TOO_OLD: &str =
-    "this yard's yardr is older than the teammates view (it needs yardr from 28 Oct 2026 or later)";
+    "This yard's yardr is older than the teammates view (it needs yardr from 28 Oct 2026 or later)";
 
 /// Whether the yard has no pairing calls: one from before the Pair a
 /// phone pane, which says it has no such method. That is no error: the
@@ -12480,7 +13660,7 @@ pub fn pairing_too_old(err: &api::Error) -> bool {
 /// view, in place of the pairing it would show: plain words, never the
 /// wire's method name, and never in red.
 pub const PAIRING_TOO_OLD: &str =
-    "this yard's yardr is older than the pairing view (it needs yardr from 30 Oct 2026 or later)";
+    "This yard's yardr is older than the pairing view (it needs yardr from 30 Oct 2026 or later)";
 
 /// Whether the yard refused a session's screen because the request came
 /// down the link from its edge: a yard from before it served the screen to
@@ -12500,7 +13680,7 @@ pub fn screen_over_the_link(err: &api::Error) -> bool {
 /// plain words, never in red, since nothing is wrong. A window reaches a
 /// hosted yard by its edge, and a yard from before it served the call down
 /// the link refuses it there.
-pub const SCREEN_ON_THE_YARD: &str = "the screen is read on the yard's machine";
+pub const SCREEN_ON_THE_YARD: &str = "The screen is read on the yard's machine";
 
 /// Whether the yard has no Line call: one from before it, which says it
 /// has no such method. That is no error: the drawer and Build say the
@@ -12522,14 +13702,16 @@ pub fn put_prompt_too_old(err: &api::Error) -> bool {
 /// red: the way on is to update the yard, since the window files no mail
 /// for a prompt any more.
 pub const PUT_PROMPT_TOO_OLD: &str =
-    "this yard is older than saving a prompt in place; update yardr";
+    "This yard is older than saving a prompt in place; update yardr";
 
 /// The bead the yard files a harness kind's step cards on.
 pub const PROVIDERS_JOURNAL: &str = "yard-providers";
 
-/// A step of a harness kind that a band of the Agents view's Providers entry offers: its
-/// button or its item in the row's menu, and the step it asks the yard's
-/// `ProviderStep` for. There is no `use`: a group is made in Build, not here.
+/// A step of a harness kind that a row of the Yard view's Providers page
+/// offers: its button, its switch or its item in the row's menu, and the step
+/// it asks the yard's `ProviderStep` for. Installing and signing in are filed
+/// as a card, which opens in Decide. There is no `use`: a group is made in
+/// Build, not here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderStep {
     /// The harness is not on the yard's machine, and the yard has a file
@@ -12539,13 +13721,13 @@ pub enum ProviderStep {
     SignIn,
     /// Its sign-in was lost: a session of it stopped at its login screen.
     SignInAgain,
-    /// A group of the kind works: the card pauses every group of it.
+    /// A group of the kind works: the yard pauses every group of it at once.
     Off,
-    /// Every group of the kind is paused: the card gives each its limit
-    /// back, or 1 where nothing is remembered.
+    /// Every group of the kind is paused: the yard gives each its limit back
+    /// at once, or 1 where nothing is remembered.
     On,
-    /// The kind is signed in and off: the card drops the yard's key of it
-    /// and signs the harness out.
+    /// The kind is signed in and off: the yard drops its key of it and signs
+    /// the harness out at once, after the window has asked.
     Remove,
 }
 
@@ -12648,10 +13830,13 @@ fn signed_out_who(crew: &str, group: &str) -> String {
     }
 }
 
+/// What the line's notice begins with, before what was said of it.
+const LINE_UNREAD: &str = "the line could not be read: ";
+
 /// What the context drawer and Build say of a yard from before the call,
 /// in place of the line they would draw: plain words, never the wire's
 /// method name, and never in red.
-pub const LINE_TOO_OLD: &str = "this yard's yardr is older than reading a depot's line (it needs yardr from 17 Nov 2026 or later)";
+pub const LINE_TOO_OLD: &str = "This yard's yardr is older than reading a depot's line (it needs yardr from 17 Nov 2026 or later)";
 
 /// Whether the yard has no Prime call: one from before it, which says it
 /// has no such method. That is no error: the crew drawer's Prime tab says
@@ -12666,23 +13851,23 @@ pub fn prime_too_old(err: &api::Error) -> bool {
 /// the prime it would list: plain words, never the wire's method name,
 /// and never in red.
 pub const PRIME_TOO_OLD: &str =
-    "this yard's yardr is older than the Prime read (it needs yardr from 24 Nov 2026 or later)";
+    "This yard's yardr is older than the Prime read (it needs yardr from 24 Nov 2026 or later)";
 
 /// What the Agent groups entry says of a yard from before the `Groups` call,
 /// in place of the groups it would list: plain words, never the wire's method
 /// name, and never in red.
-pub const GROUPS_TOO_OLD: &str = "this yard's yardr is older than the Agent groups read (it needs yardr from 2 Dec 2026 or later)";
+pub const GROUPS_TOO_OLD: &str = "This yard's yardr is older than the Agent Groups read (it needs yardr from 2 Dec 2026 or later)";
 
 /// What the Routing entry says of a yard from before the `Routes` call, as
 /// [`GROUPS_TOO_OLD`] says it of the groups.
 pub const ROUTES_TOO_OLD: &str =
-    "this yard's yardr is older than the Routing read (it needs yardr from 2 Dec 2026 or later)";
+    "This yard's yardr is older than the Routing read (it needs yardr from 2 Dec 2026 or later)";
 
 /// What the Prime tab says of a yard at an address, in place of the prime
 /// it would list: one line of plain words, never in red, since nothing is
 /// wrong. The yard serves the call to no device, down the link from its
 /// edge too, so it is read on the yard's machine and not asked for.
-pub const PRIME_ON_THE_YARD: &str = "the prime is read on the yard's machine";
+pub const PRIME_ON_THE_YARD: &str = "The prime is read on the yard's machine";
 
 /// Who serves a stage, in the flow map's words: `agents` for a herdr
 /// group, `script` for an exec one, `people` for a manual one, `peer`
@@ -13001,7 +14186,11 @@ pub fn build_meta(flow: &LineFlow, folded: usize) -> String {
         .collect();
     groups.sort_unstable();
     groups.dedup();
-    let mut words = vec![source_words(&flow.source)];
+    // A flow of the yard's own store is the usual one, and is not said.
+    let mut words = Vec::new();
+    if flow.source != "store" {
+        words.push(source_words(&flow.source));
+    }
     if !flow.flow_type.is_empty() {
         words.push(format!("type {}", flow.flow_type));
     }
@@ -13242,6 +14431,10 @@ pub fn build_discuss_words(about: &Discussed) -> String {
     words
 }
 
+/// What Ask Yardmaster… puts in its line for a new depot, for the person to
+/// finish.
+pub const DEPOT_WANTED: &str = "Please add a depot to this yard. Clone it from: ";
+
 /// The yardmaster's line with `words` put in it: in place of nothing, after
 /// what was typed, or left as it is where they stand in it already.
 pub fn build_discuss_line(typed: &str, words: &str) -> String {
@@ -13324,8 +14517,8 @@ fn redirect_moves(stage: &mut LineStage, from: &str, to: &str) {
     }
 }
 
-/// The stage `name` with a move out for each outcome led to a stage, as
-/// `Change::moves` holds it: an outcome led nowhere is left out.
+/// The stage `name` with a move out for each outcome led to a stage: an
+/// outcome led nowhere is left out.
 pub fn ready_stage_moves(name: &str, outcomes: &[(String, Option<String>)]) -> LineStage {
     let mut stage = LineStage {
         stage: name.to_string(),
@@ -13391,7 +14584,7 @@ pub const STAGE_NAME_RULE: &str =
 
 /// Why the name `typed` is held, or `None` where the flow may have a stage
 /// of it: held while blank, where it breaks the yard's rule (so that the
-/// yard would refuse the card) and where a stage of `stages` has it.
+/// yard would refuse the flow) and where a stage of `stages` has it.
 pub fn build_stage_held(typed: &str, stages: &[LineStage]) -> Option<StageNameHeld> {
     let name = typed.trim();
     let mut chars = name.chars();
@@ -13443,9 +14636,8 @@ pub fn line_group_words(group: &crate::api::LineGroup) -> String {
     parts.join(" · ")
 }
 
-/// The crew member the drawer's and Build's filings are mailed to: the
-/// conversation the window calls that, and the one that files cards on the
-/// operator's own mail.
+/// The crew member the drawer's filings are mailed to: the conversation the
+/// window calls that, and the one that files cards on the operator's own mail.
 pub const YARDMASTER: &str = "yardmaster";
 
 /// The line a window says of what it showed as a mail was written, which
@@ -13485,6 +14677,25 @@ impl ContextSubject {
     pub fn depot(&self) -> &str {
         match self {
             ContextSubject::Stage { depot, .. } | ContextSubject::Crew { depot, .. } => depot,
+        }
+    }
+
+    /// Whether the drawer stands with `open` for the open row: a stage's with
+    /// the Lines views, a member's with its conversation.
+    pub fn follows(&self, open: Option<&Selected>) -> bool {
+        match self {
+            ContextSubject::Crew { member, .. } => {
+                matches!(open, Some(Selected::Conversation(name)) if name == member)
+            }
+            ContextSubject::Stage { .. } => matches!(
+                open,
+                Some(
+                    Selected::Arrivals
+                        | Selected::Line(_)
+                        | Selected::Flow(_, _, _)
+                        | Selected::NoLine
+                )
+            ),
         }
     }
 }
@@ -13613,7 +14824,7 @@ pub fn line_stage_source(flow: &LineFlow) -> StageSource {
 }
 
 impl StageSource {
-    /// Whether a stage file has an Edit (an Add stage file where it has
+    /// Whether a stage file has an Edit (an Add Stage File… where it has
     /// none): every source this window knows. A repository's is saved over a
     /// copy (`copies_first`), the others over the file the yard holds.
     pub fn editable(&self) -> bool {
@@ -13709,6 +14920,8 @@ pub fn line_source(flow: &LineFlow, depot: &str, copied: Option<&str>) -> Option
             "{} · stands in front of the repository's flow",
             source.words()?
         ))),
+        // A plain flow of the yard's store is the usual one, and is not said.
+        (StageSource::Store, None) => None,
         _ => source.words().map(said),
     }
 }
@@ -13722,12 +14935,12 @@ pub fn line_source(flow: &LineFlow, depot: &str, copied: Option<&str>) -> Option
 pub fn line_drift_words(flow: &LineFlow, stage: &LineStage) -> Option<String> {
     if stage.differs_from_repo {
         Some(
-            "differs from the repository's file: compared as both stand now, so this does not say which side changed"
+            "Differs from the repository's file: compared as both stand now, so this does not say which side changed"
                 .to_string(),
         )
     } else if flow.differs_from_repo {
         Some(
-            "this flow differs from the repository's: its stages, its moves or another stage's file"
+            "This flow differs from the repository's: its stages, its moves or another stage's file"
                 .to_string(),
         )
     } else {
@@ -14211,7 +15424,7 @@ pub fn line_route_add_mail(depot: &str, stage: &str, group: &str) -> String {
     )
 }
 
-/// The flow of `stages` as a flow card carries it, whole: its stage
+/// The flow of `stages` as `yardr flow set` takes it, whole: its stage
 /// order first, then its moves, outcomes and terminal stages, in the
 /// JSON the yard's `ParseFlow` also reads, so a stage with no moves
 /// yet stands in it as it stands in the line.
@@ -14256,35 +15469,26 @@ pub fn line_flow_json(stages: &[LineStage]) -> String {
     .to_string()
 }
 
-/// A card can propose a station without moves. A direct insertion needs
-/// the same pair of neighbours the person saw and a move between them.
+/// The stages with `name` put between `after` and `before`: `None` unless the
+/// two are still the neighbours the person saw, with a move between them, and
+/// no stage has the name.
 pub fn insert_stage(
     stages: &[LineStage],
     after: &str,
     name: &str,
-    before: Option<&str>,
+    before: &str,
 ) -> Option<Vec<LineStage>> {
     let mut out = stages.to_vec();
-    let at = out
-        .iter()
-        .position(|s| s.stage == after)
-        .map_or(out.len(), |i| i + 1);
-    let added = if let Some(before) = before {
-        if out.get(at)?.stage != before || stages.iter().any(|s| s.stage == name) {
-            return None;
-        }
-        let from = &mut out[at - 1];
-        if !from.next.iter().any(|to| to == before) {
-            return None;
-        }
-        redirect_moves(from, before, name);
-        ready_stage_moves(name, &[("done".into(), Some(before.into()))])
-    } else {
-        LineStage {
-            stage: name.to_string(),
-            ..LineStage::default()
-        }
-    };
+    let at = out.iter().position(|s| s.stage == after)? + 1;
+    if out.get(at)?.stage != before || stages.iter().any(|s| s.stage == name) {
+        return None;
+    }
+    let from = &mut out[at - 1];
+    if !from.next.iter().any(|to| to == before) {
+        return None;
+    }
+    redirect_moves(from, before, name);
+    let added = ready_stage_moves(name, &[("done".into(), Some(before.into()))]);
     out.insert(at, added);
     Some(out)
 }
@@ -14304,7 +15508,7 @@ pub const SHELL_CARDS_SENTENCE: &str = "The yardmaster may ask you to run a shel
 
 /// What the row says of a yard from before `SetSwitch`, which has the
 /// switch but no call to turn it from a window.
-pub const SHELL_CARDS_TOO_OLD: &str = "this yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true";
+pub const SHELL_CARDS_TOO_OLD: &str = "This yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true";
 
 /// The words of a refused change of the Shell cards switch: a yard from
 /// before the call in the window's, with the command; anything else in the
@@ -14347,7 +15551,7 @@ pub fn telemetry_router_refused(err: &api::Error) -> bool {
 /// change from where the window reaches it: one sentence, never in red,
 /// since nothing is wrong, with Open beside it where the yard's web view
 /// answers.
-pub const TELEMETRY_READ_ONLY: &str = "the switch is changed in the yard's web view";
+pub const TELEMETRY_READ_ONLY: &str = "The switch is changed in the yard's web view";
 
 /// The consent words the switch is turned on under, as every surface
 /// shares them: copied from yardr's `internal/telemetry` (`Questions`,
@@ -15796,6 +17000,93 @@ mod tests {
         }
     }
 
+    /// A mail's standing in one line: its word, how it weighs where that is
+    /// more than standing there, the rest and the command in brackets.
+    fn stands(entry: &Entry) -> Option<String> {
+        let s = entry.standing.as_ref()?;
+        let weight = match s.weight {
+            Weight::Quiet => "",
+            Weight::Held => ", held",
+            Weight::Fault => ", fault",
+        };
+        let more = match s.more.is_empty() {
+            true => String::new(),
+            false => format!(": {}", s.more),
+        };
+        let command = s.command.as_ref().map(|c| format!(" [{c}]"));
+        Some(format!(
+            "{}{weight}{more}{}",
+            s.word,
+            command.unwrap_or_default()
+        ))
+    }
+
+    /// A row says under its name what its mark cannot: a member that waits,
+    /// is stopped or failed, and a linked yard's own's role. One that works or
+    /// idles, a person and the foot's rows are one line.
+    #[test]
+    fn a_row_says_only_what_its_mark_does_not() {
+        let row = |line: &str, dot| Row {
+            name: "north".to_string(),
+            line: line.to_string(),
+            unread: 0,
+            selected: false,
+            dot,
+        };
+        for (line, dot) in [("working", Dot::Working), ("idle", Dot::Idle)] {
+            assert_eq!(row(line, Some(dot)).says(), None, "{line}");
+        }
+        for (line, dot) in [
+            ("blocked", Dot::Blocked),
+            ("not logged in", Dot::Blocked),
+            ("not running", Dot::Stopped),
+            ("failed to start", Dot::Failed),
+        ] {
+            assert_eq!(row(line, Some(dot)).says(), Some(line));
+        }
+        for line in [
+            "person",
+            "crew member",
+            "notes to self",
+            "what happened in the yard",
+        ] {
+            assert_eq!(row(line, None).says(), None, "{line}");
+        }
+        let role = row("crew member: Keeps the books", None);
+        assert_eq!(role.says(), Some("Keeps the books"));
+        assert_eq!(row("person: Operates it", None).says(), Some("Operates it"));
+    }
+
+    /// Mail to a member that is not running, or failed to start, names the
+    /// command that starts it or says why, apart from the words.
+    #[test]
+    fn mail_to_one_that_does_not_run_carries_its_command() {
+        for (state, word, command) in [
+            (
+                "stopped",
+                "yardmaster is not running.",
+                "yardr crew start yardmaster",
+            ),
+            (
+                "failed",
+                "yardmaster failed to start.",
+                "yardr crew show yardmaster",
+            ),
+        ] {
+            let mut yard = yard(&[]);
+            yard.crew = vec![member("yardmaster", state, "")];
+            let (mut m, _) = Model::new(yard, Mode::Chat, None);
+            m.conversation("yardmaster", vec![letter(12, "jo", "yardmaster", "one")]);
+            assert_eq!(
+                m.entries()[0].standing,
+                Some(Box::new(Standing::held(
+                    word.to_string(),
+                    Some(command.to_string())
+                )))
+            );
+        }
+    }
+
     #[test]
     fn the_rows_are_the_crew_then_those_the_linked_yards_expose() {
         let (m, _) = Model::new(yard(&[]), Mode::Chat, None);
@@ -16071,20 +17362,20 @@ mod tests {
                 letter(13, "jo", "yardmaster", "two"),
             ],
         );
-        let standing: Vec<Option<String>> = m.entries().into_iter().map(|e| e.standing).collect();
+        let standing: Vec<Option<String>> = m.entries().iter().map(stands).collect();
         assert_eq!(
             standing,
             [
                 None,
-                Some("yardmaster is not logged in and cannot read mail: the yard leads its login, and waits for the operator at its asks (yardr asks)".to_string())
+                Some("Sent, held: yardmaster is not logged in and cannot read mail: the yard leads its login, and waits for the operator at its asks (yardr asks).".to_string())
             ]
         );
 
         m.select(Selected::Conversation("assembly".into()));
         m.conversation("assembly", vec![letter(14, "jo", "assembly", "hi")]);
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("assembly is not logged in and cannot read mail")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Sent, held: assembly is not logged in and cannot read mail.")
         );
     }
 
@@ -16117,6 +17408,220 @@ mod tests {
         assert_eq!(effects, [page("yardmaster", 0)]);
         assert!(m.rows()[1].selected);
         assert!(!m.rows()[0].selected);
+    }
+
+    /// A flow's pane stands in the view it was in when the yard is found
+    /// again: in Build with the yardmaster's conversation beside it, and the
+    /// line read once, by a call whose answer the model takes. So do the
+    /// board of a flow, the departures, and what was folded and unfolded.
+    #[test]
+    fn a_flow_s_view_stands_through_a_yard_lost_and_found() {
+        let flow = || Selected::Flow("yardr".into(), "default".into(), String::new());
+        let state = || State {
+            operator: "jo".into(),
+            flows: flow_view(),
+            ..yard(&[])
+        };
+        let lines = |effects: &[Effect]| {
+            (effects.iter())
+                .filter_map(|effect| match effect {
+                    Effect::Line { depot, generation } => Some((depot.clone(), *generation)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let line = || Line {
+            depot: "yardr".into(),
+            ..Default::default()
+        };
+        let (mut m, _) = Model::new(state(), Mode::Timetable, None);
+        m.set_room(true);
+        m.select(flow());
+        let asked = lines(&m.set_flow_view(FlowView::Build));
+        assert_eq!(asked, [("yardr".to_string(), 1)]);
+        let (mut found, effects) = m.resumed(state(), Mode::Timetable);
+        assert!(found.building() && found.beside());
+        assert_eq!(lines(&effects), [("yardr".to_string(), 2)]);
+        assert!(effects.contains(&page("yardmaster", 0)));
+        // The answer to the model that is gone is not this one's.
+        found.line_read("yardr", 1, line());
+        assert!(found.line_read_for("yardr").is_none());
+        found.line_read("yardr", 2, line());
+        assert!(found.line_read_for("yardr").is_some());
+
+        found.set_flow_view(FlowView::Board);
+        found.set_departures(true);
+        found.toggle_quiet();
+        let empty = HashSet::from([("yardr".to_string(), "default".to_string(), String::new())]);
+        found.show_empty_open(&empty);
+        let card = HashSet::from([("bead-a".to_string(), 3)]);
+        found.expand(&card);
+        found.show_texts(&card);
+        found.show_folds(&card);
+        found.set_decided_chip(Some(Outcome::Words));
+        found.set_overview_filter(Some(OverviewFilter::YourTurn));
+        found.toggle_fold("plan");
+        let (found, effects) = found.resumed(state(), Mode::Timetable);
+        assert_eq!(found.flow_view(), FlowView::Board);
+        assert_eq!(lines(&effects), []);
+        assert!(found.departures() && found.quiet_expanded());
+        assert_eq!(found.empty_open(), &empty);
+        assert_eq!((found.expanded(), found.texts()), (&card, &card));
+        assert_eq!(found.decided_folds(), &card);
+        assert_eq!(found.decided_chip(), Some(Outcome::Words));
+        assert_eq!(found.overview_filter(), Some(OverviewFilter::YourTurn));
+        assert!(found.unfolded("plan"));
+    }
+
+    /// The context drawer stands through a yard lost and found, and reads
+    /// what it shows again: a stage's its depot's line, once where Build
+    /// reads the same, and a member's its prime too. An answer to the model
+    /// that is gone is not taken for this one's. It goes only where the row
+    /// it stood beside is gone. The Yard view's prompt editor keeps its line
+    /// the same way.
+    #[test]
+    fn the_context_drawer_stands_through_a_yard_lost_and_found() {
+        let state = || State {
+            operator: "jo".into(),
+            near: true,
+            flows: flow_view(),
+            ..yard(&[])
+        };
+        let line = |generation| Effect::Line {
+            depot: "yardr".into(),
+            generation,
+        };
+        let prime = |generation| Effect::Prime {
+            crew: "yardmaster".into(),
+            generation,
+        };
+        let reads = |effects: Vec<Effect>| {
+            (effects.into_iter())
+                .filter(|effect| matches!(effect, Effect::Line { .. } | Effect::Prime { .. }))
+                .collect::<Vec<_>>()
+        };
+        let read = || Line {
+            depot: "yardr".into(),
+            ..Default::default()
+        };
+        // A member's, beside its conversation.
+        let (mut m, _) = Model::new(state(), Mode::Chat, None);
+        let opened = m.open_crew_context("yardr", "yardmaster");
+        assert_eq!(reads(opened), [line(1), prime(1)]);
+        let (mut found, effects) = m.resumed(state(), Mode::Chat);
+        assert_eq!(found.context(), m.context());
+        assert_eq!(reads(effects), [line(2), prime(2)]);
+        found.line_read("yardr", 1, read());
+        assert!(found.line_read_for("yardr").is_none());
+        found.line_read("yardr", 2, read());
+        assert!(found.line_read_for("yardr").is_some());
+        // The member is gone, and its conversation with it: so is the drawer.
+        let mut gone = state();
+        gone.crew.retain(|member| member.name != "yardmaster");
+        let (found, effects) = m.resumed(gone, Mode::Chat);
+        assert_eq!(found.context(), None);
+        assert_eq!(reads(effects), []);
+        // A stage's, beside Build on its flow.
+        let (mut m, _) = Model::new(state(), Mode::Timetable, None);
+        m.select(Selected::Flow(
+            "yardr".into(),
+            "default".into(),
+            String::new(),
+        ));
+        m.set_flow_view(FlowView::Build);
+        m.open_context("yardr", "default", "", "new");
+        let (mut found, effects) = m.resumed(state(), Mode::Timetable);
+        assert_eq!(found.context(), m.context());
+        let [Effect::Line { generation, .. }] = reads(effects)[..] else {
+            panic!("the line is asked for once");
+        };
+        found.line_read("yardr", generation, read());
+        assert!(found.line_read_for("yardr").is_some());
+        // The prompt editor of the Yard view, and the yardmaster's
+        // conversation beside it, read once.
+        let (mut m, _) = Model::new(state(), Mode::Chat, None);
+        m.open_assist("yardr");
+        let (found, effects) = m.resumed(state(), Mode::Chat);
+        assert!(found.assisting());
+        let asked = |read: &Effect| effects.iter().filter(|effect| *effect == read).count();
+        assert_eq!((asked(&line(2)), asked(&page("yardmaster", 0))), (1, 1));
+        // Left for another yard, no editor stands on it any more.
+        let mut m = m;
+        m.leave();
+        assert_eq!(m.assist(), None);
+    }
+
+    /// A flow changed from anywhere has the line read again that Build, the
+    /// context drawer or a prompt's editor stands on, once for each event,
+    /// and nothing is written from the one held until the answer. No other
+    /// event asks for it, and nothing is asked where none of them stands.
+    #[test]
+    fn a_flow_that_changed_has_its_line_read_again() {
+        let yard = || {
+            let mut state = yard(&[]);
+            state.operator = "jo".into();
+            state.flows = flow_view();
+            state
+        };
+        let changed = |m: &mut Model, seq, kind| {
+            (m.event(&event(seq, kind, "jo", json!({"flow": "default"})))
+                .into_iter())
+            .filter_map(|effect| match effect {
+                Effect::Line { depot, generation } => Some((depot, generation)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        let line_of = |depot: &str| Line {
+            depot: depot.into(),
+            ..Default::default()
+        };
+        let read = |m: &mut Model, depot: &str, generation| {
+            m.line_read(depot, generation, line_of(depot));
+            assert!(m.line_now(depot).is_some(), "{depot}");
+        };
+        let kinds = [
+            "flow_set",
+            "flow_removed",
+            "flow_pointer_set",
+            "flow_pointer_cleared",
+        ];
+        let (mut m, _) = Model::new(yard(), Mode::Timetable, None);
+        m.select(Selected::Flow(
+            "yardr".into(),
+            "default".into(),
+            String::new(),
+        ));
+        for (seq, kind) in kinds.into_iter().enumerate() {
+            assert_eq!(changed(&mut m, 30 + seq as u64, kind), [], "{kind}");
+        }
+        m.set_flow_view(FlowView::Build);
+        read(&mut m, "yardr", 1);
+        assert_eq!(changed(&mut m, 40, "route_set"), []);
+        for (seq, kind) in kinds.into_iter().enumerate() {
+            let asked = 2 + seq as u64;
+            let line = [("yardr".to_string(), asked)];
+            assert_eq!(changed(&mut m, 40 + asked, kind), line, "{kind}");
+            assert!(m.line_stale() && m.line_read_for("yardr").is_some());
+            // An answer from before the event says nothing.
+            m.line_read("yardr", asked - 1, line_of("yardr"));
+            assert!(m.line_stale());
+            read(&mut m, "yardr", asked);
+        }
+        // The Yard view's prompt editor has the line, on a depot of its own.
+        m.open_assist("notes");
+        read(&mut m, "notes", 6);
+        assert_eq!(changed(&mut m, 50, "flow_set"), [("notes".to_string(), 7)]);
+        // A drawer beside a conversation reads its own.
+        let (mut m, _) = Model::new(yard(), Mode::Chat, None);
+        m.open_crew_context("yardr", "yardmaster");
+        assert_eq!(changed(&mut m, 30, "flow_set"), [("yardr".to_string(), 2)]);
+        // Nor is anything asked by a window that is not the operator's.
+        let mut state = yard();
+        state.operator = "someone-else".into();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        m.open_crew_context("yardr", "yardmaster");
+        assert_eq!(changed(&mut m, 30, "flow_set"), []);
     }
 
     /// The yardmaster's conversation stands beside a flow's pane while Build
@@ -16678,7 +18183,7 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].from.as_str(), "mckean@yardr");
         assert!(entries[0].mine);
-        assert_eq!(entries[0].standing.as_deref(), Some("sent; mayor is idle"));
+        assert_eq!(stands(&entries[0]).as_deref(), Some("Sent: mayor is idle."));
         assert_eq!(m.unread("mayor"), 0);
         // A mail from a name trusted as someone else is dropped, as
         // before.
@@ -17288,11 +18793,11 @@ mod tests {
         let held = m.letters(&sel).into_iter().find(|l| l.seq == 12).unwrap();
         assert!(held.read);
         let entries = m.entries();
-        assert_eq!(entries[0].standing, None);
-        assert_eq!(entries[1].standing, None);
+        assert_eq!(stands(&entries[0]), None);
+        assert_eq!(stands(&entries[1]), None);
         assert_eq!(
-            entries[2].standing.as_deref(),
-            Some("sent; yardmaster is working and reads mail when idle")
+            stands(&entries[2]).as_deref(),
+            Some("Sent: yardmaster is working and reads mail when idle.")
         );
     }
 
@@ -17308,10 +18813,10 @@ mod tests {
                 letter(14, "jo", "assembly", "three"),
             ],
         );
-        let standing: Vec<Option<String>> = m.entries().into_iter().map(|e| e.standing).collect();
+        let standing: Vec<Option<String>> = m.entries().iter().map(stands).collect();
         assert_eq!(
             standing,
-            [None, None, Some("sent; assembly is idle".to_string())]
+            [None, None, Some("Sent: assembly is idle.".to_string())]
         );
     }
 
@@ -18514,8 +20019,8 @@ mod tests {
         let entries = m.entries();
         assert_eq!(entries.len(), 1);
         assert_eq!(
-            entries[0].standing.as_deref(),
-            Some("queued for north: the daemon delivers it")
+            stands(&entries[0]).as_deref(),
+            Some("Queued for north: The daemon delivers it.")
         );
 
         // The link says it was sent: the linked yards and the open
@@ -18535,8 +20040,8 @@ mod tests {
             }],
         );
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("delivered to north, which does not say when it is read")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Delivered: Delivered to north, which does not say when it is read.")
         );
         // The stream telling of it again as queued does not put that back.
         m.event(&event(
@@ -18546,8 +20051,8 @@ mod tests {
             json!({"to": "clerk", "to_peer": "north", "text": "Is the ledger closed?"}),
         ));
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("delivered to north, which does not say when it is read")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Delivered: Delivered to north, which does not say when it is read.")
         );
 
         m.conversation(
@@ -18558,8 +20063,8 @@ mod tests {
             }],
         );
         assert_eq!(
-            m.entries()[1].standing.as_deref(),
-            Some("not delivered: yardr inbox says why")
+            stands(&m.entries()[1]).as_deref(),
+            Some("Not Delivered, fault: The yard's inbox says why. [yardr inbox]")
         );
     }
 
@@ -18579,8 +20084,8 @@ mod tests {
         );
         // Without the yard's word of the hour, the inbox says why.
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("not delivered: yardr inbox says why")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Not Delivered, fault: The yard's inbox says why. [yardr inbox]")
         );
         // Another peer's hour is none of this mail's.
         m.event(&event(
@@ -18597,8 +20102,8 @@ mod tests {
                    "until": "2026-10-12T21:00:00Z", "text": "mail of south's hour"}),
         ));
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("not delivered: yardr inbox says why")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Not Delivered, fault: The yard's inbox says why. [yardr inbox]")
         );
         // The yard gave the message up, then told of it with the hour:
         // the mail names the message alone, the failed event before it
@@ -18623,10 +20128,10 @@ mod tests {
             .format("%H:%M")
             .to_string();
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
+            stands(&m.entries()[0]).as_deref(),
             Some(
                 format!(
-                    "not delivered: north takes 30 mails an hour from this yard; send again after {end}"
+                    "Not Delivered, fault: north takes 30 mails an hour from this yard. Send again after {end}."
                 )
                 .as_str()
             )
@@ -18647,8 +20152,8 @@ mod tests {
                    "text": "your mail to clerk@north of 10-12 20:33 was not delivered"}),
         ));
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("not delivered: yardr inbox says why")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Not Delivered, fault: The yard's inbox says why. [yardr inbox]")
         );
         // A telling of a message the yard never said it gave up names no
         // peer, so it says nothing under the mail.
@@ -18660,8 +20165,8 @@ mod tests {
                    "until": "2026-10-12T21:00:00Z", "text": "mail of no failure"}),
         ));
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("not delivered: yardr inbox says why")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Not Delivered, fault: The yard's inbox says why. [yardr inbox]")
         );
     }
 
@@ -18707,6 +20212,12 @@ mod tests {
             "{:?}",
             m.about()
         );
+        let parts = m.about_parts();
+        assert_eq!(
+            parts.who.as_deref(),
+            Some("a crew member of the linked yard north: Keeps the books")
+        );
+        assert_eq!(parts.held, Some((m.about()[1].clone(), None)));
         state.peers[0].send.clear();
         let (m, _) = Model::new(
             state,
@@ -18717,6 +20228,12 @@ mod tests {
             m.about()[1].ends_with("yardr peer allow north --send mail"),
             "{:?}",
             m.about()
+        );
+        let (why, command) = m.about_parts().held.unwrap();
+        assert!(why.contains("sends no mail to north"), "{why}");
+        assert_eq!(
+            command.as_deref(),
+            Some("yardr peer allow north --send mail")
         );
     }
 
@@ -19122,7 +20639,7 @@ mod tests {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
         let row = m.arrivals_row();
         assert_eq!(row.name, "arrivals");
-        assert_eq!(row.line, "none in transit");
+        assert_eq!(row.line, "nothing under way");
         assert_eq!(row.unread, 0);
         assert!(!row.selected);
         // The served total, not the served rows: sixteen travel, fifteen
@@ -19135,12 +20652,12 @@ mod tests {
             "yd-a", "new", "yardr", "2h–3h", "", "none",
         )]));
         assert_eq!(m.travelling(), 16);
-        assert_eq!(m.arrivals_row().line, "16 in transit");
+        assert_eq!(m.arrivals_row().line, "16 under way");
         m.flows(Flows {
             travelling: 1,
             ..Flows::default()
         });
-        assert_eq!(m.arrivals_row().line, "1 in transit");
+        assert_eq!(m.arrivals_row().line, "1 under way");
         // Opening the board needs no call: its rows came with the state.
         assert_eq!(m.select(Selected::Arrivals), []);
         assert!(m.arrivals_row().selected);
@@ -19279,10 +20796,7 @@ mod tests {
             rows.iter()
                 .map(|r| (r.name.as_str(), r.line.as_str()))
                 .collect::<Vec<_>>(),
-            [
-                ("yardr", "2 in transit"),
-                ("footplate", "nothing in transit"),
-            ]
+            [("yardr", "2 under way"), ("footplate", "nothing under way"),]
         );
         assert!(rows.iter().all(|r| r.unread == 0));
         assert!(rows.iter().all(|r| !r.selected));
@@ -19462,8 +20976,8 @@ mod tests {
         assert_eq!(m.unassigned(), &[]);
         m.flows(flow_view());
         let row = m.no_line_row().unwrap();
-        assert_eq!(row.name, "No flow");
-        assert_eq!(row.line, "1 in transit");
+        assert_eq!(row.name, NO_FLOW);
+        assert_eq!(row.line, "1 under way");
         assert!(!row.selected);
         assert_eq!(m.unassigned().len(), 1);
         assert_eq!(m.unassigned()[0].bead, "yd-shed");
@@ -19657,10 +21171,7 @@ mod tests {
                 .iter()
                 .map(|r| (r.name.as_str(), r.line.as_str()))
                 .collect::<Vec<_>>(),
-            [
-                ("yardr", "2 in transit"),
-                ("footplate", "nothing in transit")
-            ]
+            [("yardr", "2 under way"), ("footplate", "nothing under way")]
         );
         assert_eq!(
             m.quiet_rows()
@@ -20495,8 +22006,8 @@ mod tests {
         let entries = m.entries();
         assert_eq!(entries.len(), 2);
         assert_eq!(
-            (entries[1].mine, entries[1].standing.as_deref()),
-            (true, Some("sent"))
+            (entries[1].mine, stands(&entries[1]).as_deref()),
+            (true, Some("Sent"))
         );
         m.event(&event(
             22,
@@ -20504,7 +22015,7 @@ mod tests {
             "ada",
             json!({"reader": "ada", "through": 21}),
         ));
-        assert_eq!(m.entries()[1].standing.as_deref(), Some("read"));
+        assert_eq!(stands(&m.entries()[1]).as_deref(), Some("Read"));
     }
 
     #[test]
@@ -20555,7 +22066,7 @@ mod tests {
         );
         let rows = m.mail_rows().unwrap();
         let last = m.entry(&rows, 1, &m.entry_context());
-        assert_eq!(last.standing.as_deref(), Some("sending…"));
+        assert_eq!(stands(&last).as_deref(), Some("Sending…"));
         // The stream tells of the yard's mail: it takes the pending's place.
         let effects = m.pending_taken(pending);
         assert!(!effects.is_empty());
@@ -20796,11 +22307,15 @@ mod tests {
         assert_eq!(
             m.entries()
                 .iter()
-                .map(|e| (e.from.as_str(), e.mine, e.standing.as_deref()))
+                .map(|e| (e.from.as_str(), e.mine, stands(e)))
                 .collect::<Vec<_>>(),
             [
                 ("mayor", false, None),
-                ("mckean@yardr", true, Some("sent; mayor is idle"))
+                (
+                    "mckean@yardr",
+                    true,
+                    Some("Sent: mayor is idle.".to_string())
+                )
             ]
         );
 
@@ -20881,7 +22396,7 @@ mod tests {
             "jo",
             json!({"reader": "jo", "through": 22}),
         ));
-        assert_eq!(m.entries()[1].standing.as_deref(), Some("read"));
+        assert_eq!(stands(&m.entries()[1]).as_deref(), Some("Read"));
     }
 
     #[test]
@@ -21054,8 +22569,8 @@ mod tests {
     #[test]
     fn a_mail_s_time_is_shown_in_the_reader_s_zone() {
         let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
-        assert_eq!(clock("2026-10-05T11:20:00Z", &zone), "10-05 13:20");
-        assert_eq!(clock("2026-12-31T23:30:00.123456Z", &zone), "01-01 01:30");
+        assert_eq!(clock("2026-10-05T11:20:00Z", &zone), "5 Oct 13:20");
+        assert_eq!(clock("2026-12-31T23:30:00.123456Z", &zone), "1 Jan 01:30");
         assert_eq!(clock("", &zone), "");
         assert_eq!(clock("yesterday", &zone), "");
         // The time of day alone, for a time that stands under its day.
@@ -21564,6 +23079,50 @@ mod tests {
         assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
         let _ = m.open_asks(vec![b.clone()]);
         assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
+    }
+
+    /// The open card stands as an older question of its bead comes back, but
+    /// only while it is open: the notification of that question opens it, and
+    /// so does the answer to the card before it in the list.
+    #[test]
+    fn a_question_that_came_back_opens_once_the_card_of_its_bead_was_left() {
+        let ask = |bead: &str, seq: u64, at: &str| {
+            open_ask(bead, "Work", "", seq, "Go on?", "yardmaster", at)
+        };
+        let older = ask("yardr-a1", 3, "2026-11-01T09:00:00Z");
+        let open = ask("yardr-a1", 4, "2026-11-02T09:00:00Z");
+        let other = ask("yardr-z1", 7, "2026-11-03T09:00:00Z");
+        let mut state = yard(&[]);
+        state.asks.open = vec![open.clone()];
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        let _ = m.open_asks(vec![open.clone()]);
+        let mut notified = m.clone();
+        let both = vec![older.clone(), open.clone()];
+        let _ = m.open_asks(both.clone());
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 4)));
+        // In a yard that was lost and found it is the open one as well.
+        let mut state = yard(&[]);
+        state.asks.open = both.clone();
+        let (found, _) = m.resumed(state, Mode::Decisions);
+        assert_eq!(found.current_ask(), Some(("yardr-a1".into(), 4)));
+        // Its row pressed anew opens what stands first there.
+        let mut pressed = m.clone();
+        let _ = pressed.select(Selected::Decision("yardr-a1".into()));
+        assert_eq!(pressed.current_ask(), Some(("yardr-a1".into(), 3)));
+
+        // Left before it came back, whose notification is pressed then.
+        let _ = notified.select(Selected::Conversation("yardmaster".into()));
+        let _ = notified.open_asks(both.clone());
+        let news = notified.take_news();
+        assert_eq!(news.len(), 1);
+        let _ = notified.select(news[0].target.clone());
+        assert_eq!(notified.current_ask(), Some(("yardr-a1".into(), 3)));
+
+        // Left for the card before it, which is answered.
+        let _ = m.open_asks([&both[..], &[other]].concat());
+        let _ = m.select(Selected::Decision("yardr-z1".into()));
+        let _ = m.open_asks(both);
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 3)));
     }
 
     /// An ask stands before every parked bead however new it is, and
@@ -22715,12 +24274,20 @@ mod tests {
             m.grants_failed(&err);
             assert!(!m.grants_too_old());
             assert!(!m.grants_on_the_yard());
-            assert_eq!(
-                m.notice.text,
-                format!("the grants could not be read: {err}")
-            );
+            let why = format!("the grants could not be read: {err}");
+            assert_eq!(m.notice.text, why);
+            // With no grant read the pane has it too: an empty list would
+            // say that no agent may call a source.
+            assert_eq!(m.grants_unread(), Some(why.as_str()));
             m.notice.text.clear();
         }
+        // What the pane says of a yard too old or read elsewhere stands
+        // alone, and grants read again clear it all.
+        m.grants_failed(&link);
+        assert_eq!(m.grants_unread(), None);
+        m.grants_failed(&refused("the grants are closed"));
+        m.grants(Vec::new());
+        assert_eq!(m.grants_unread(), None);
     }
 
     /// A yard from before the teammates view has no Teammates call: its
@@ -22972,7 +24539,7 @@ mod tests {
             top("repo (directory)", false, None),
             said("shared from the repository (directory)")
         );
-        assert_eq!(top("store", false, None), said("store flow"));
+        assert_eq!(top("store", false, None), None);
         assert_eq!(
             top("store", true, None),
             said("store flow · stands in front of the repository's flow")
@@ -23091,8 +24658,8 @@ mod tests {
             )
         };
         let (stage_words, flow_words) = (
-            "differs from the repository's file: compared as both stand now, so this does not say which side changed",
-            "this flow differs from the repository's: its stages, its moves or another stage's file",
+            "Differs from the repository's file: compared as both stand now, so this does not say which side changed",
+            "This flow differs from the repository's: its stages, its moves or another stage's file",
         );
         assert_eq!(drift(true, true).as_deref(), Some(stage_words));
         assert_eq!(drift(false, true).as_deref(), Some(stage_words));
@@ -23535,7 +25102,7 @@ mod tests {
                 },
                 2
             ),
-            "store · 1 stage, 2 runs folded"
+            "1 stage, 2 runs folded"
         );
     }
 
@@ -23966,7 +25533,9 @@ mod tests {
                 generation: 5,
             }]
         );
-        assert!(m.line_read_for("yardr").is_none());
+        // The line stands as it was drawn while it is read again, and
+        // nothing is written from it.
+        assert!(m.line_read_for("yardr").is_some() && m.line_now("yardr").is_none());
         // What a save leaves to be read is the depot's line again, where
         // the drawer stands on it, and no other depot's.
         assert_eq!(m.reread_line("notes"), Vec::new());
@@ -24009,7 +25578,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(m.line_read_for("yardr").is_none());
+        assert!(m.line_now("yardr").is_none());
         // Not the operator's: the drawer stands, but reads nothing.
         let mut state = line_state();
         state.operator = "someone-else".into();
@@ -24133,9 +25702,27 @@ mod tests {
         m.line_read("yardr", 1, line_of("yardr"));
         assert_eq!(m.reread_line("notes"), Vec::new());
         assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
-        assert!(m.line_read_for("yardr").is_none());
-        m.line_read("yardr", 2, line_of("yardr"));
         assert!(m.line_read_for("yardr").is_some());
+        assert!(m.line_stale() && m.line_now("yardr").is_none());
+        // One that fails leaves the line it stood on, says why, and is still
+        // written from by nothing: only an answer ends that.
+        let locked = api::Error::Refused {
+            code: "error".into(),
+            message: "the store is locked".into(),
+        };
+        m.line_failed("yardr", 2, &locked);
+        assert!(m.line_read_for("yardr").is_some() && m.line_notice().is_some());
+        assert!(m.line_stale() && m.line_now("yardr").is_none());
+        // Another flow of the depot asks again, and so does Try Again; the
+        // line stands under both.
+        let asked = m.select(flow("yardr", "default"));
+        assert!(asked.contains(&ask("yardr", 3)[0]));
+        assert!(m.line_read_for("yardr").is_some() && m.line_stale());
+        assert_eq!(m.line_notice(), None);
+        assert_eq!(m.read_build_line(), Vec::new());
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 4));
+        m.line_read("yardr", 4, line_of("yardr"));
+        assert!(!m.line_stale() && m.line_now("yardr").is_some());
         assert_eq!(m.set_flow_view(FlowView::Board), Vec::new());
         assert_eq!(m.reread_line("yardr"), Vec::new());
         // The command a group runs is read off the line.
@@ -24252,7 +25839,7 @@ mod tests {
             ),
             (
                 "review",
-                "3 beads are still in review. Move them to another station first.",
+                "3 beads are still in review. Move them to another stage first.",
             ),
         ] {
             assert_eq!(
@@ -24281,7 +25868,7 @@ mod tests {
         assert_eq!(changed.stages[2].next[0], "ship");
         // Only check's moves to ship take the new station. Even the
         // capped fallback moves with them, while ship's own loop stays.
-        let wired = insert_stage(&changed.stages, "check", "approve", Some("ship")).unwrap();
+        let wired = insert_stage(&changed.stages, "check", "approve", "ship").unwrap();
         let text: serde_json::Value = serde_json::from_str(&line_flow_json(&wired)).unwrap();
         assert_eq!(
             text["stages"],
@@ -24309,7 +25896,7 @@ mod tests {
             ("check", "ship", "merged"),
             ("gone", "ship", "approve"),
         ] {
-            assert!(insert_stage(&changed.stages, after, name, Some(before)).is_none());
+            assert!(insert_stage(&changed.stages, after, name, before).is_none());
         }
         let shared = Flow {
             name: route.name.clone(),
@@ -24350,12 +25937,12 @@ mod tests {
         busy.flows.depots = followers.to_vec();
         assert_eq!(
             busy.build_delete_held("yardr", &route, "review").as_deref(),
-            Some("2 beads are still in review. Move them to another station first.")
+            Some("2 beads are still in review. Move them to another stage first.")
         );
         busy.flows.depots[0].flows[0].stages[0].beads.clear();
         assert_eq!(
             busy.build_delete_held("yardr", &route, "review").as_deref(),
-            Some("1 bead is still in review. Move it to another station first.")
+            Some("1 bead is still in review. Move it to another stage first.")
         );
         busy.flows.depots[1].flows[1].stages[0].beads.clear();
         assert!(busy.build_delete_held("yardr", &route, "review").is_none());
@@ -24382,7 +25969,7 @@ mod tests {
         // first instead, retry and its fallback both reach merged.
         assert_eq!(
             m.build_delete_held("yardr", &changed, "ship").as_deref(),
-            Some("Beads in ship have no other station to go to, so it can't be deleted.")
+            Some("Beads in ship have no other stage to go to, so it can't be deleted.")
         );
         assert!(without_stage(&changed, "ship").is_none());
         let mut short = changed.clone();
@@ -24390,7 +25977,7 @@ mod tests {
         assert_eq!(short.stages[0].next, ["ship"]);
         assert_eq!(
             m.build_delete_held("yardr", &short, "ship").as_deref(),
-            Some("A flow needs at least one station between backlog and merged.")
+            Some("A flow needs at least one stage between backlog and merged.")
         );
         changed.stages[2].outcomes.swap(0, 1);
         changed.stages[2].next.swap(0, 1);
@@ -24449,7 +26036,7 @@ mod tests {
                 generation: 2,
             }]
         );
-        assert!(m.line_read_for("yardr").is_none());
+        assert!(m.line_read_for("yardr").is_some() && m.line_now("yardr").is_none());
         m.shut_context();
         assert_eq!(m.context(), None);
         // No depot names the call where the yard serves none: the drawer
@@ -25031,7 +26618,7 @@ mod tests {
         for (typed, why) in [
             ("review", ""),
             ("", ""),
-            ("check", "check is already a station of this flow."),
+            ("check", "check is already a stage of this flow."),
             ("look again", "A name has letters, digits and dashes only."),
             ("look.again", "A name has letters, digits and dashes only."),
         ] {
@@ -25057,7 +26644,7 @@ mod tests {
             .push(follows("x", &[("repo", "repo@abc", &["review"])]).flows[0].clone());
         assert_eq!(
             held(&m, "look").as_deref(),
-            Some("notes's repo flow has a review station too, and shares its routes.")
+            Some("notes's repo flow has a review stage too, and shares its routes.")
         );
         let repo = LineFlow {
             source: "repo@abc".into(),
@@ -26308,29 +27895,39 @@ mod tests {
         assert!(TELEMETRY_DELETION.contains("send the project this install id"));
     }
 
-    /// The grants view is the operator's alone: its row stands in
-    /// decisions where the window runs as the yard's operator, and
-    /// nowhere else. Opening it reads the grants again, so a revoke,
-    /// which tells no event, is seen; a grant given reads them again
+    /// No list of a mode walks to a pane of People & Access: they are the
+    /// Yard view's.
+    fn no_people(order: &[Selected]) -> bool {
+        order.iter().all(|row| {
+            !matches!(
+                row,
+                Selected::Grants | Selected::Teammates | Selected::Pairing
+            )
+        })
+    }
+
+    /// The grants view is the operator's alone: it shows where the window
+    /// runs as the yard's operator, and nowhere else. Opening it reads the
+    /// grants again, so a revoke, which tells no event, is seen; a grant given reads them again
     /// through its event. Where the yard serves the list on its machine
-    /// alone, the row stands and none of that asks it.
+    /// alone, the pane stands and none of that asks it.
     #[test]
     fn the_grants_row_stands_for_the_operator_alone_and_reads_again() {
-        // Not the operator's: no row, no read.
+        // Not the operator's: no pane, no read.
         let (mut m, _) = Model::new(yard(&[]), Mode::Decisions, None);
         assert!(!m.is_operator());
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Grants));
-        assert_eq!(m.select(Selected::Grants), Vec::new());
-        assert_ne!(m.selected(), Some(&Selected::Grants));
+        assert_eq!(m.show_people(Some(Selected::Grants)), Vec::new());
+        assert_ne!(m.people_pane(), Some(&Selected::Grants));
 
-        // The operator's: the row stands first, and selecting it reads.
+        // The operator's: the pane shows, and opening it reads.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.is_operator());
         let order = m.order_in(Mode::Decisions);
-        assert!(order.ends_with(&[Selected::Grants, Selected::Teammates]));
-        assert_eq!(m.select(Selected::Grants), vec![Effect::Grants]);
+        assert!(no_people(&order));
+        assert_eq!(m.show_people(Some(Selected::Grants)), vec![Effect::Grants]);
 
         // With nothing asking, decisions opens on none, with the
         // grants in the list to open; with an ask, on the ask. The grants
@@ -26339,7 +27936,7 @@ mod tests {
         state.operator = "jo".into();
         let (m, _) = Model::new(state.clone(), Mode::Decisions, None);
         assert_eq!(m.selected(), None);
-        assert!(m.order_in(Mode::Decisions).contains(&Selected::Grants));
+        assert!(no_people(&m.order_in(Mode::Decisions)));
         state.asks.open.push(OpenAsk {
             bead: "bead-a".into(),
             ..Default::default()
@@ -26362,19 +27959,16 @@ mod tests {
         assert!(m.event(&event("source_granted")).is_empty());
 
         // The operator's window of a yard that serves the list on its
-        // machine alone: the row stands, and neither opening it nor a
+        // machine alone: the pane shows, and neither opening it nor a
         // grant given asks the yard for the list.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         state.grants_on_the_yard = true;
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.is_operator());
-        assert!(
-            m.order_in(Mode::Decisions)
-                .ends_with(&[Selected::Grants, Selected::Teammates])
-        );
-        assert_eq!(m.select(Selected::Grants), Vec::new());
-        assert_eq!(m.selected(), Some(&Selected::Grants));
+        assert!(no_people(&m.order_in(Mode::Decisions)));
+        assert_eq!(m.show_people(Some(Selected::Grants)), Vec::new());
+        assert_eq!(m.people_pane(), Some(&Selected::Grants));
         assert!(m.event(&event("source_granted")).is_empty());
 
         // Changing the operator clears the grants at once. The old
@@ -26386,7 +27980,9 @@ mod tests {
             source: "crm".into(),
             ..Default::default()
         });
-        let (mut m, _) = Model::new(state, Mode::Decisions, Some(Selected::Grants));
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        m.show_people(Some(Selected::Grants));
+        assert_eq!(m.people_pane(), Some(&Selected::Grants));
         let changed = Event {
             seq: 22,
             kind: "setting_changed".into(),
@@ -26399,7 +27995,7 @@ mod tests {
         assert!(!m.event(&changed).contains(&Effect::Grants));
         assert!(!m.is_operator());
         assert!(m.grant_records().is_empty());
-        assert_ne!(m.selected(), Some(&Selected::Grants));
+        assert_ne!(m.people_pane(), Some(&Selected::Grants));
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Grants));
 
         let mut state = yard(&[]);
@@ -26428,31 +28024,30 @@ mod tests {
         assert!(m.grants_on_the_yard());
     }
 
-    /// The teammates view is the operator's alone: its row stands last
-    /// of decisions where the window runs as the yard's operator, and
+    /// The teammates view is the operator's alone: it shows where the
+    /// window runs as the yard's operator, and
     /// nowhere else. Opening it reads the teammates again; a teammate
     /// added, removed, changed or paired reads them again through its
     /// event. A removal that is only approved reads nothing until then.
     #[test]
     fn the_teammates_row_stands_for_the_operator_alone_and_reads_again() {
-        // Not the operator's: no row, no read.
+        // Not the operator's: no pane, no read.
         let (mut m, _) = Model::new(yard(&[]), Mode::Decisions, None);
         assert!(!m.is_operator());
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Teammates));
-        assert_eq!(m.select(Selected::Teammates), Vec::new());
-        assert_ne!(m.selected(), Some(&Selected::Teammates));
+        assert_eq!(m.show_people(Some(Selected::Teammates)), Vec::new());
+        assert_ne!(m.people_pane(), Some(&Selected::Teammates));
 
-        // The operator's: the row stands last, beside the grants', and
-        // selecting it reads.
+        // The operator's: the pane shows, and opening it reads.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.is_operator());
         let order = m.order_in(Mode::Decisions);
-        assert!(order.ends_with(&[Selected::Grants, Selected::Teammates]));
+        assert!(no_people(&order));
         // The pane lists every user, so the users are read with them.
         assert_eq!(
-            m.select(Selected::Teammates),
+            m.show_people(Some(Selected::Teammates)),
             vec![Effect::Teammates, Effect::Users]
         );
         // While it shows, a user's event reads the users again too, and a
@@ -26520,7 +28115,9 @@ mod tests {
             name: "sam".into(),
             ..Default::default()
         });
-        let (mut m, _) = Model::new(state, Mode::Decisions, Some(Selected::Teammates));
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        m.show_people(Some(Selected::Teammates));
+        assert_eq!(m.people_pane(), Some(&Selected::Teammates));
         let changed = Event {
             seq: 22,
             kind: "setting_changed".into(),
@@ -26533,7 +28130,7 @@ mod tests {
         assert!(!m.event(&changed).contains(&Effect::Teammates));
         assert!(!m.is_operator());
         assert!(m.teammate_records().is_empty());
-        assert_ne!(m.selected(), Some(&Selected::Teammates));
+        assert_ne!(m.people_pane(), Some(&Selected::Teammates));
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Teammates));
 
         let mut state = yard(&[]);
@@ -26553,14 +28150,14 @@ mod tests {
     }
 
     /// The Pair a phone pane is the operator's on the yard's own machine
-    /// alone: its row stands last of decisions, after the teammates',
+    /// alone: it shows
     /// where the window runs as the yard's operator and the yard is near,
     /// and nowhere else. Opening it reads the pairing again; a pairing
     /// opened, used or refused elsewhere arrives as a user or device
     /// event, which reads it again too.
     #[test]
     fn the_pairing_row_stands_for_the_operator_on_a_near_yard_and_reads_again() {
-        // Not the operator's: no row, no read, near or far.
+        // Not the operator's: no pane, no read, near or far.
         for near in [false, true] {
             let mut state = yard(&[]);
             state.near = near;
@@ -26568,46 +28165,46 @@ mod tests {
             assert!(!m.is_operator());
             assert!(!m.pair_offered());
             assert!(!m.order_in(Mode::Decisions).contains(&Selected::Pairing));
-            assert_eq!(m.select(Selected::Pairing), Vec::new());
-            assert_ne!(m.selected(), Some(&Selected::Pairing));
+            assert_eq!(m.show_people(Some(Selected::Pairing)), Vec::new());
+            assert_ne!(m.people_pane(), Some(&Selected::Pairing));
         }
 
-        // The operator's, but the yard is at an address: no row, no read.
+        // The operator's, but the yard is at an address: no pane, no read.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.is_operator());
         assert!(!m.pair_offered());
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Pairing));
-        assert_eq!(m.select(Selected::Pairing), Vec::new());
-        assert_ne!(m.selected(), Some(&Selected::Pairing));
+        assert_eq!(m.show_people(Some(Selected::Pairing)), Vec::new());
+        assert_ne!(m.people_pane(), Some(&Selected::Pairing));
 
-        // The operator's on the yard's own machine: the row stands last,
-        // after the teammates', and selecting it reads.
+        // The operator's on the yard's own machine: the pane shows, and
+        // opening it reads.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         state.near = true;
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.pair_offered());
         let order = m.order_in(Mode::Decisions);
-        assert!(order.ends_with(&[Selected::Grants, Selected::Teammates, Selected::Pairing]));
-        assert_eq!(m.select(Selected::Pairing), vec![Effect::Pairing]);
-        assert_eq!(m.selected(), Some(&Selected::Pairing));
+        assert!(no_people(&order));
+        assert_eq!(
+            m.show_people(Some(Selected::Pairing)),
+            vec![Effect::Pairing]
+        );
+        assert_eq!(m.people_pane(), Some(&Selected::Pairing));
 
-        // A yard without the calls keeps the row, which says the yard is
-        // too old, and selecting it reads nothing.
+        // A yard without the calls keeps the pane, which says the yard is
+        // too old, and opening it reads nothing.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         state.near = true;
         state.pairing_too_old = true;
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.pair_offered());
-        assert!(
-            m.order_in(Mode::Decisions)
-                .ends_with(&[Selected::Teammates, Selected::Pairing])
-        );
-        assert_eq!(m.select(Selected::Pairing), Vec::new());
-        assert_eq!(m.selected(), Some(&Selected::Pairing));
+        assert!(no_people(&m.order_in(Mode::Decisions)));
+        assert_eq!(m.show_people(Some(Selected::Pairing)), Vec::new());
+        assert_eq!(m.people_pane(), Some(&Selected::Pairing));
 
         // A pairing's event reads the pairing again beside the teammates,
         // where the pane is offered, and nothing where it is not. A
@@ -26656,7 +28253,9 @@ mod tests {
             code: "K7QM-2XPD".into(),
             ..Default::default()
         });
-        let (mut m, _) = Model::new(state, Mode::Decisions, Some(Selected::Pairing));
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        m.show_people(Some(Selected::Pairing));
+        assert_eq!(m.people_pane(), Some(&Selected::Pairing));
         let changed = Event {
             seq: 22,
             kind: "setting_changed".into(),
@@ -26670,7 +28269,7 @@ mod tests {
         assert!(!m.is_operator());
         assert!(m.pairing().is_none());
         assert!(m.pairing_line().is_empty());
-        assert_ne!(m.selected(), Some(&Selected::Pairing));
+        assert_ne!(m.people_pane(), Some(&Selected::Pairing));
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Pairing));
 
         let mut state = yard(&[]);
@@ -28682,6 +30281,729 @@ mod tests {
         newer.asks.decided = Some(history()[..1].to_vec());
         let (back, _) = m.resumed(newer, Mode::Decisions);
         assert_eq!((back.decided_count(), back.seed()), (1, vec![]));
+    }
+
+    /// The yard goes away and is found again under a card: what was picked on
+    /// it stands picked, and Enter sends that and not the recommendation. So
+    /// do the boxes ticked, the ask of the bead the keys act on, and the pick
+    /// on a card that was put aside.
+    #[test]
+    fn a_pick_stands_through_a_yard_lost_and_found() {
+        let mut state = yard(&[]);
+        state.asks.open = evening();
+        let second = OpenAsk {
+            bead: "yardr-n8ta".into(),
+            ask: 7,
+            ..evening().remove(0)
+        };
+        state.asks.open.push(second);
+        let mut bead = links_bead();
+        bead.asks.push(full_ask(7, links_options(), 1));
+        let (mut m, _) = Model::new(
+            state.clone(),
+            Mode::Decisions,
+            Some(Selected::Decision("yardr-n8ta".into())),
+        );
+        m.bead_loaded(bead.clone());
+        m.select_ask("yardr-n8ta", 7);
+        m.choose("yardr-n8ta", 7, 2);
+        let option = |option| {
+            Some(AnswerAction::Answer {
+                option,
+                words: String::new(),
+            })
+        };
+        assert_eq!(m.answer_action("yardr-n8ta", 7, ""), option(2));
+        let (mut m, _) = m.resumed(state.clone(), Mode::Decisions);
+        assert_eq!(m.current_ask(), Some(("yardr-n8ta".to_string(), 7)));
+        // Until the bead is read again Enter sends nothing at all.
+        assert_eq!(m.answer_action("yardr-n8ta", 7, ""), None);
+        m.bead_loaded(bead.clone());
+        assert_eq!(m.answer_action("yardr-n8ta", 7, ""), option(2));
+        // The ask beside it, on which nothing was picked, stands as it did.
+        assert_eq!(m.answer_action("yardr-n8ta", 3, ""), option(1));
+
+        // The boxes of an ask that takes several.
+        let mut state = yard(&[]);
+        state.asks.open = evening();
+        let mut m = evening_with_links();
+        m.bead_loaded(several_bead());
+        m.choose("yardr-n8ta", 3, 1);
+        m.choose("yardr-n8ta", 3, 4);
+        let (mut m, _) = m.resumed(state, Mode::Decisions);
+        m.bead_loaded(several_bead());
+        assert_eq!(
+            m.answer_action("yardr-n8ta", 3, ""),
+            Some(AnswerAction::Picks {
+                picks: vec![3, 4],
+                words: String::new()
+            })
+        );
+
+        // A card put aside answers early, with what was picked on it.
+        let mut state = yard(&[]);
+        state.asks.decided = Some(vec![decided_ask(
+            "yardr-n8ta",
+            3,
+            "Move the links?",
+            "put aside",
+            "",
+            "",
+            "2026-10-12T09:30:00Z",
+        )]);
+        let mut aside = links_bead();
+        aside.asks[0].state = "put aside".into();
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        m.bead_loaded(aside.clone());
+        m.choose("yardr-n8ta", 3, 2);
+        let (mut m, _) = m.resumed(yard(&[]), Mode::Decisions);
+        m.bead_loaded(aside.clone());
+        assert_eq!(m.answer_action("yardr-n8ta", 3, ""), option(2));
+        // Answered elsewhere meanwhile, which the history does not say until
+        // it is read, its card draws no option and Enter sends none.
+        let (mut m, _) = m.resumed(yard(&[]), Mode::Decisions);
+        aside.asks[0].state = "answered".into();
+        m.bead_loaded(aside);
+        assert_eq!(m.answer_action("yardr-n8ta", 3, ""), None);
+    }
+
+    /// A decline that was begun is one until it is left, a pick is made, or the
+    /// ask is dealt with: through other reads of the queue, a yard lost and
+    /// found, and being put aside. While it is with the yard, and where the ask
+    /// is no longer the person's to answer, its card offers none, and an
+    /// unlock that is passed late is told of it all the same.
+    #[test]
+    fn a_decline_begun_stands_until_it_is_left_or_the_ask_is_dealt_with() {
+        let (bead, ask) = ("yardr-n8ta", 3);
+        let stands = |m: &Model| (m.decline_begun(bead, ask), m.declines(bead, ask));
+        let mut m = evening_with_links();
+        assert_eq!(stands(&m), (false, false));
+        m.begin_decline(bead, ask);
+        assert_eq!(stands(&m), (true, true));
+        assert!(!m.declines(bead, 9) && !m.decline_begun(bead, 9));
+        // Another card opened, and the queue read again.
+        m.select(Selected::Decision("yd-hook".into()));
+        m.open_asks(evening());
+        assert_eq!(stands(&m), (true, true));
+        // With the yard, its card says so and asks for nothing.
+        // A digit pressed meanwhile leaves nothing: it may come back.
+        m.write_out(bead, ask, Write::Decline);
+        m.choose(bead, ask, 2);
+        assert_eq!(stands(&m), (true, false));
+        m.write_ended(bead, ask);
+        assert_eq!(stands(&m), (true, true));
+        // A yard lost and found, with the ask open still.
+        let mut state = yard(&[]);
+        state.asks.open = evening();
+        let (mut found, _) = m.resumed(state.clone(), Mode::Decisions);
+        assert_eq!(stands(&found), (true, true));
+        // Gone from the open rows, it may have been put aside: it was.
+        found.open_asks(evening()[1..].to_vec());
+        assert_eq!(stands(&found), (true, false));
+        let row = |state: &str| decided_ask(bead, ask, "Move the links?", state, "", "", "");
+        found.decided_asks(vec![row("put aside")]);
+        assert_eq!(stands(&found), (true, true));
+        // The bead's read says that it was answered: the card only reads.
+        let mut full = links_bead();
+        full.asks[0].state = "answered".into();
+        found.bead_loaded(full);
+        assert_eq!(stands(&found), (true, false));
+        // And once the history says so the decline is over.
+        found.decided_asks(vec![row("answered")]);
+        assert_eq!(stands(&found), (false, false));
+        // So it is where it was answered while the yard was away.
+        state.asks.open.remove(0);
+        state.asks.decided = Some(vec![row("answered")]);
+        let (away, _) = m.resumed(state, Mode::Decisions);
+        assert_eq!(stands(&away), (false, false));
+        // A pick leaves it, and so does leaving it.
+        let mut picked = m.clone();
+        picked.choose(bead, ask, 9);
+        assert_eq!(stands(&picked), (true, true), "no option 9");
+        picked.choose(bead, ask, 2);
+        assert_eq!(stands(&picked), (false, false));
+        // Once the yard has it the card asks for nothing, and an unlock that
+        // stands still is told so until the queue says it.
+        let mut taken = m.clone();
+        taken.declined(bead, ask, "not mine to take");
+        assert_eq!(stands(&taken), (true, false));
+        m.leave_decline(bead, ask);
+        assert_eq!(stands(&m), (false, false));
+    }
+
+    /// An ask answered elsewhere while the yard was away keeps nothing that
+    /// was picked on it here: its card stands among the answered ones, where
+    /// a pick would change an answer nobody was shown.
+    #[test]
+    fn an_ask_answered_while_the_yard_was_away_keeps_no_pick() {
+        let mut m = evening_with_links();
+        m.choose("yardr-n8ta", 3, 2);
+        // The state read again lists it no more, and its history says why.
+        let mut state = yard(&[]);
+        state.asks.open = evening()[1..].to_vec();
+        let answered = decided_ask(
+            "yardr-n8ta",
+            3,
+            "Move the links?",
+            "answered",
+            "Yes",
+            "",
+            "",
+        );
+        state.asks.decided = Some(vec![answered.clone()]);
+        let (mut found, _) = m.resumed(state.clone(), Mode::Decisions);
+        let mut bead = links_bead();
+        bead.asks[0].state = "answered".into();
+        found.bead_loaded(bead.clone());
+        assert_eq!(found.answer_action("yardr-n8ta", 3, ""), None);
+        // Nor where the state says nothing of the history, which is read
+        // after it.
+        state.asks.decided = None;
+        let (mut found, _) = m.resumed(state.clone(), Mode::Decisions);
+        found.bead_loaded(bead.clone());
+        found.decided_asks(vec![answered.clone()]);
+        assert_eq!(found.answer_action("yardr-n8ta", 3, ""), None);
+        // A pick that would change an answer the person sees stands, as long
+        // as it is that answer.
+        found.choose("yardr-n8ta", 3, 2);
+        let change = Some(AnswerAction::Answer {
+            option: 2,
+            words: String::new(),
+        });
+        assert_eq!(found.answer_action("yardr-n8ta", 3, ""), change);
+        let (mut again, _) = found.resumed(state.clone(), Mode::Decisions);
+        again.bead_loaded(bead.clone());
+        assert_eq!(again.answer_action("yardr-n8ta", 3, ""), change);
+        state.asks.decided = Some(vec![DecidedAsk {
+            option_label: "No".into(),
+            option: 2,
+            ..answered
+        }]);
+        let (mut again, _) = found.resumed(state, Mode::Decisions);
+        again.bead_loaded(bead);
+        assert_eq!(again.answer_action("yardr-n8ta", 3, ""), None);
+    }
+
+    /// The model of `state`, made anew with what was chosen in `before`: that of
+    /// a yard which was opened with another token or session.
+    fn made_anew(before: &Model, state: State, open: Option<Selected>) -> Model {
+        let (mut m, _) = Model::new(state, Mode::Decisions, open);
+        m.take_over(before.picks());
+        m
+    }
+
+    /// The option picked on ask 3 of yardr-n8ta.
+    fn picked_on(m: &Model) -> Option<u64> {
+        m.chosen.get(&("yardr-n8ta".to_string(), 3)).copied()
+    }
+
+    /// A yard that is opened anew has another model, made of its state alone,
+    /// and what the person had chosen stands in it as in one that was lost and
+    /// found: the pick, the boxes, the decline, the ask of the bead the keys
+    /// act on, and the move of a parked bead.
+    #[test]
+    fn what_was_chosen_stands_in_a_model_made_anew() {
+        let mut state = yard(&[]);
+        state.asks.open = evening();
+        let mut second = evening().remove(0);
+        second.ask = 7;
+        state.asks.open.push(second);
+        state.parked = vec![Parked {
+            stage: "ready".into(),
+            actions: (["draft", "review"].into_iter())
+                .map(|to| api::Move {
+                    kind: "advance".into(),
+                    to: to.into(),
+                    ..api::Move::default()
+                })
+                .collect(),
+            ..parked("yd-many", "Many moves", "2026-11-05T09:00:00Z")
+        }];
+        let links = Some(Selected::Decision("yardr-n8ta".into()));
+        let (mut m, _) = Model::new(state.clone(), Mode::Decisions, links.clone());
+        let mut bead = several_bead();
+        bead.asks.push(full_ask(7, links_options(), 1));
+        m.bead_loaded(bead.clone());
+        m.choose("yardr-n8ta", 3, 1);
+        m.choose("yardr-n8ta", 3, 4);
+        m.select_ask("yardr-n8ta", 7);
+        m.choose("yardr-n8ta", 7, 2);
+        m.begin_decline("yardr-3msx", 4);
+        m.choose_move("yd-many", 2);
+
+        let mut anew = made_anew(&m, state, links);
+        assert_eq!(anew.current_ask(), Some(("yardr-n8ta".to_string(), 7)));
+        assert!(anew.declines("yardr-3msx", 4));
+        assert_eq!(anew.move_to_make("yd-many").unwrap().0.to, "review");
+        anew.bead_loaded(bead);
+        let words = String::new();
+        assert_eq!(
+            anew.answer_action("yardr-n8ta", 3, ""),
+            Some(AnswerAction::Picks {
+                picks: vec![3, 4],
+                words: words.clone()
+            })
+        );
+        assert_eq!(
+            anew.answer_action("yardr-n8ta", 7, ""),
+            Some(AnswerAction::Answer { option: 2, words })
+        );
+    }
+
+    /// A write that got no answer waits in a model made anew for what the yard
+    /// says of it, by the queue or for a note by the bead: no card offers it a
+    /// second time before. One whose call is out ends with the yard it was made
+    /// in, and is not waited for.
+    #[test]
+    fn a_write_with_no_answer_is_waited_for_in_a_model_made_anew() {
+        let mut state = yard(&[]);
+        state.asks.open = evening();
+        state.asks.decided = None;
+        let (mut m, _) = Model::new(state.clone(), Mode::Decisions, None);
+        // The reads of the yard that is left are not the new one's.
+        for _ in 0..3 {
+            m.reads().make();
+        }
+        let note = Write::Note { files: Vec::new() };
+        for (bead, ask, write) in [("yardr-n8ta", 3, Write::Approval), ("yardr-3msx", 4, note)] {
+            m.write_out(bead, ask, write.clone());
+            m.write_unanswered(bead, ask, write, "tonight".into());
+        }
+        m.write_out("yardr-n8ta", 9, Write::Later);
+        let bead = Effect::Bead {
+            bead: "yardr-3msx".into(),
+        };
+        // The history is read of itself where the state had none.
+        for (history, reads) in [
+            (None, vec![bead.clone()]),
+            (Some(Vec::new()), vec![Effect::Asks(Width::Whole), bead]),
+        ] {
+            state.asks.decided = history;
+            let (mut anew, _) = Model::new(state.clone(), Mode::Decisions, None);
+            assert_eq!(anew.take_over(m.picks()), reads);
+            assert_eq!(anew.sending("yardr-n8ta", 9), None);
+            for (bead, ask) in [("yardr-n8ta", 3), ("yardr-3msx", 4)] {
+                let waits = Some(Sending::Unsure { after: 0 });
+                assert_eq!(anew.sending(bead, ask), waits);
+            }
+            let stamp = anew.reads().make();
+            let not_taken = vec![("yardr-n8ta".to_string(), 3, Write::Approval)];
+            assert_eq!(anew.settle_writes(stamp), not_taken);
+            assert_eq!(anew.sending("yardr-n8ta", 3), None);
+        }
+    }
+
+    /// An ask that the state does not list may have been put aside, or
+    /// answered, and a model made anew reads the history after it: a pick on the
+    /// ask waits for that, through another such model too. It stands where the
+    /// ask was put aside, or is open again, and not where it was answered or the
+    /// history does not have it. One that is made meanwhile is not replaced.
+    #[test]
+    fn a_pick_on_an_ask_the_state_does_not_list_waits_for_the_history() {
+        let (bead, ask) = ("yardr-n8ta", 3);
+        let mut m = evening_with_links();
+        m.choose(bead, ask, 2);
+        let mut state = yard(&[]);
+        state.asks.open = evening()[1..].to_vec();
+        state.asks.decided = None;
+        let waits = made_anew(&m, state.clone(), None);
+        let waits = made_anew(&waits, state.clone(), None);
+        let row = |state: &str| decided_ask(bead, ask, "Move the links?", state, "", "", "");
+        assert_eq!(picked_on(&waits), None);
+
+        let mut aside = waits.clone();
+        aside.open_asks(evening()[2..].to_vec());
+        aside.decided_asks(vec![row("put aside")]);
+        assert_eq!(picked_on(&aside), Some(2));
+        let mut again = waits.clone();
+        again.open_asks(evening());
+        assert_eq!(picked_on(&again), Some(2));
+        for history in [vec![row("answered")], vec![]] {
+            let mut gone = waits.clone();
+            gone.decided_asks(history);
+            assert_eq!(picked_on(&gone), None);
+            gone.open_asks(evening());
+            assert_eq!(picked_on(&gone), None, "it waits no longer");
+        }
+        let mut since = waits;
+        let mut full = links_bead();
+        full.asks[0].state = "put aside".into();
+        since.bead_loaded(full);
+        since.choose(bead, ask, 3);
+        since.decided_asks(vec![row("put aside")]);
+        assert_eq!(picked_on(&since), Some(3));
+    }
+
+    /// A pick that would change an answer is held to that answer in a model made
+    /// anew as well: the history has it as it was, or the pick is gone.
+    #[test]
+    fn a_pick_that_changes_an_answer_waits_for_the_same_answer() {
+        let (bead, ask) = ("yardr-n8ta", 3);
+        let row = |option: u64| DecidedAsk {
+            option,
+            ..decided_ask(bead, ask, "Move the links?", "answered", "Yes", "", "")
+        };
+        let mut state = yard(&[]);
+        state.asks.decided = Some(vec![row(1)]);
+        let (mut m, _) = Model::new(state.clone(), Mode::Decisions, None);
+        let mut full = links_bead();
+        full.asks[0].state = "answered".into();
+        m.bead_loaded(full);
+        m.choose(bead, ask, 2);
+        state.asks.decided = None;
+        for (now, stands) in [(1, Some(2)), (3, None)] {
+            let mut anew = made_anew(&m, state.clone(), None);
+            anew.decided_asks(vec![row(now)]);
+            assert_eq!(picked_on(&anew), stands, "answered {now}");
+        }
+    }
+
+    /// The move picked on a parked bead's card stands picked through a yard
+    /// lost and found, in a long list too, which stays unfolded with it, and
+    /// where the yard offers other moves beside it, by the number it has
+    /// then. On a bead that moved on meanwhile, or is offered that move no
+    /// more, a number picked before names nothing.
+    #[test]
+    fn a_picked_move_stands_through_a_yard_lost_and_found() {
+        let row = |stage: &str, moves: usize| Parked {
+            stage: stage.into(),
+            actions: (1..=moves)
+                .map(|n| api::Move {
+                    kind: "advance".into(),
+                    label: format!("Move to stage-{n}"),
+                    to: format!("stage-{n}"),
+                    ..api::Move::default()
+                })
+                .collect(),
+            ..parked("yd-many", "Many moves", "2026-11-05T09:00:00Z")
+        };
+        let state = |stage: &str, moves: usize| State {
+            parked: vec![row(stage, moves)],
+            ..yard(&[])
+        };
+        let (mut m, _) = Model::new(state("ready", 8), Mode::Decisions, None);
+        m.expand_moves("yd-many");
+        m.choose_move("yd-many", 3);
+        assert_eq!(m.picked_move("yd-many"), Some(3));
+        let (found, _) = m.resumed(state("ready", 8), Mode::Decisions);
+        assert!(!found.moves_folded("yd-many"));
+        assert_eq!(found.picked_move("yd-many"), Some(3));
+        let (found, _) = m.resumed(state("review", 8), Mode::Decisions);
+        assert_eq!(found.picked_move("yd-many"), None);
+        let (found, _) = m.resumed(state("ready", 9), Mode::Decisions);
+        assert_eq!(found.picked_move("yd-many"), Some(3));
+        let mut fewer = state("ready", 8);
+        fewer.parked[0].actions.remove(0);
+        let (found, _) = m.resumed(fewer, Mode::Decisions);
+        assert_eq!(found.move_to_make("yd-many").unwrap().0.to, "stage-3");
+        assert_eq!(found.picked_move("yd-many"), Some(2));
+        let mut without = state("ready", 9);
+        without.parked[0].actions.remove(2);
+        let (mut found, _) = m.resumed(without, Mode::Decisions);
+        assert_eq!(found.picked_move("yd-many"), None);
+        // A queue read again while the yard answers goes the same way.
+        found.choose_move("yd-many", 8);
+        assert_eq!(found.move_to_make("yd-many").unwrap().0.to, "stage-9");
+        found.waiting(vec![row("ready", 9)]);
+        assert_eq!(found.picked_move("yd-many"), Some(9));
+        found.waiting(vec![row("ready", 8)]);
+        assert_eq!(found.picked_move("yd-many"), None);
+        let (found, _) = m.resumed(yard(&[]), Mode::Decisions);
+        assert_eq!(found.picked_move("yd-many"), None);
+    }
+
+    /// A move picked on an open bead's own page, which no queue parks, stands
+    /// through a yard lost and found as a parked bead's does: the moves stay
+    /// in view while they are read again, and the pick is on the move that was
+    /// picked once they are, or gone with it. An answer to the page's read
+    /// from before the yard was lost is none to this one's.
+    #[test]
+    fn a_move_picked_on_a_bead_s_page_stands_through_a_yard_lost_and_found() {
+        let row = |moves: &[&str]| Parked {
+            stage: "triage".into(),
+            actions: (moves.iter())
+                .map(|to| api::Move {
+                    kind: "advance".into(),
+                    label: format!("Move to {to}"),
+                    to: to.to_string(),
+                    ..api::Move::default()
+                })
+                .collect(),
+            ..parked("yd-triage", "Triage the issue", "2026-11-05T09:00:00Z")
+        };
+        let asked = |effects: &[Effect]| {
+            effects.iter().find_map(|effect| match effect {
+                Effect::BeadMoves { generation, .. } => Some(*generation),
+                _ => None,
+            })
+        };
+        let page = Some(Selected::Bead("yd-triage".into()));
+        let (mut m, effects) = Model::new(yard(&[]), Mode::Timetable, page);
+        let first = asked(&effects).unwrap();
+        m.bead_moves("yd-triage", first, Some(row(&["backlog", "dropped"])));
+        m.choose_move("yd-triage", 2);
+
+        let (mut found, effects) = m.resumed(yard(&[]), Mode::Timetable);
+        let again = asked(&effects).unwrap();
+        assert!(again > first);
+        assert_eq!(found.picked_move("yd-triage"), Some(2));
+        found.bead_moves("yd-triage", first, None);
+        assert_eq!(found.picked_move("yd-triage"), Some(2));
+        // The yard offers one more before it: the pick is on the same move.
+        found.bead_moves(
+            "yd-triage",
+            again,
+            Some(row(&["ready", "backlog", "dropped"])),
+        );
+        assert_eq!(found.move_to_make("yd-triage").unwrap().0.to, "dropped");
+
+        let (mut found, effects) = found.resumed(yard(&[]), Mode::Timetable);
+        let again = asked(&effects).unwrap();
+        found.bead_moves("yd-triage", again, Some(row(&["ready", "backlog"])));
+        assert!(found.has_moves("yd-triage"));
+        assert_eq!(found.picked_move("yd-triage"), None);
+
+        // The yard parks it meanwhile: the pick is the card's too.
+        let parks = State {
+            parked: vec![row(&["dropped", "backlog"])],
+            ..yard(&[])
+        };
+        let (found, effects) = m.resumed(parks, Mode::Timetable);
+        assert_eq!(asked(&effects), None);
+        assert_eq!(found.move_to_make("yd-triage").unwrap().0.to, "dropped");
+        // And offers it to the person no more: nothing is picked if it does
+        // again.
+        let (mut found, effects) = m.resumed(yard(&[]), Mode::Timetable);
+        found.bead_moves("yd-triage", asked(&effects).unwrap(), None);
+        assert!(!found.has_moves("yd-triage"));
+        let again = asked(&found.reread_bead_moves("yd-triage")).unwrap();
+        found.bead_moves("yd-triage", again, Some(row(&["backlog", "dropped"])));
+        assert_eq!(found.picked_move("yd-triage"), None);
+    }
+
+    /// A bead that somebody moved on while its card or its page is open does
+    /// not have the one move of its new stage picked: what the person had
+    /// before them was another. The same move offered again is picked still,
+    /// and so is one the person picks. A yard lost and found changes none of
+    /// it, nor does the card left with a note on it.
+    #[test]
+    fn the_only_move_of_a_stage_a_bead_was_moved_on_to_is_not_picked() {
+        let row = |stage: &str, moves: &[&str]| Parked {
+            stage: stage.into(),
+            actions: (moves.iter())
+                .map(|to| api::Move {
+                    kind: "advance".into(),
+                    to: to.to_string(),
+                    ..api::Move::default()
+                })
+                .collect(),
+            ..parked("yd-triage", "Triage the issue", "2026-11-05T09:00:00Z")
+        };
+        let state = |rows: &[Parked]| State {
+            parked: rows.to_vec(),
+            ..yard(&[])
+        };
+        let to = |m: &Model| m.move_to_make("yd-triage").map(|(how, _)| how.to);
+        let moved_on = || vec![row("draft", &["closed"])];
+        let open = Some(Selected::Waiting("yd-triage".into()));
+        // Two moves or the one, with a pick or without.
+        for (before, pick) in [
+            (row("triage", &["backlog"]), false),
+            (row("triage", &["backlog", "ready"]), false),
+            (row("triage", &["backlog", "ready"]), true),
+        ] {
+            let before = [before];
+            let card = || {
+                let (mut m, _) = Model::new(state(&before), Mode::Decisions, open.clone());
+                if pick {
+                    m.choose_move("yd-triage", 1);
+                }
+                m
+            };
+            let mut m = card();
+            let had = to(&m);
+            m.waiting(before.to_vec());
+            assert_eq!(to(&m), had);
+            m.waiting(moved_on());
+            m.waiting(moved_on());
+            assert_eq!(to(&m), None);
+            m.choose_move("yd-triage", 1);
+            m.waiting(moved_on());
+            assert_eq!(to(&m).as_deref(), Some("closed"));
+
+            // Moved back meanwhile it is as it was, but for a pick let go of.
+            let mut m = card();
+            m.waiting(moved_on());
+            m.waiting(before.to_vec());
+            let lone = before[0].actions.len() == 1;
+            assert_eq!(to(&m), had.clone().filter(|_| lone));
+
+            // The yard lost and found says the same, and says so again.
+            let m = card();
+            let (found, _) = m.resumed(state(&before), Mode::Decisions);
+            assert_eq!(to(&found), had);
+            let (found, _) = m.resumed(state(&moved_on()), Mode::Decisions);
+            assert_eq!(to(&found), None);
+            let (found, _) = found.resumed(state(&moved_on()), Mode::Decisions);
+            assert_eq!(to(&found), None);
+
+            // Left with a note, and left with none.
+            for noted in [true, false] {
+                let mut m = card();
+                m.selected = None;
+                match noted {
+                    true => m.keep_move("yd-triage"),
+                    false => m.forget_move("yd-triage"),
+                }
+                m.waiting(moved_on());
+                assert_eq!(to(&m).is_none(), noted);
+            }
+            // Esc picks nothing: the note it takes away can come back.
+            let mut m = card();
+            m.waiting(moved_on());
+            assert!(!m.clear_move("yd-triage"));
+            assert_eq!(to(&m), None);
+        }
+    }
+
+    /// On a bead's own page the same, though its moves are not known while
+    /// another holds it, or while a question of the person's stands before
+    /// them. The person's own move leaves the next stage's as it stands.
+    #[test]
+    fn a_page_picks_no_move_of_a_stage_its_bead_was_moved_on_to() {
+        let row = |stage: &str, to: &str| Parked {
+            stage: stage.into(),
+            actions: vec![api::Move {
+                kind: "advance".into(),
+                to: to.to_string(),
+                ..api::Move::default()
+            }],
+            ..parked("yd-triage", "Triage the issue", "2026-11-05T09:00:00Z")
+        };
+        let asked = |effects: &[Effect]| {
+            effects.iter().find_map(|effect| match effect {
+                Effect::BeadMoves { generation, .. } => Some(*generation),
+                _ => None,
+            })
+        };
+        let to = |m: &Model| m.move_to_make("yd-triage").map(|(how, _)| how.to);
+        let page = Selected::Bead("yd-triage".into());
+        let opened = || {
+            let (mut m, effects) = Model::new(yard(&[]), Mode::Timetable, Some(page.clone()));
+            let read = asked(&effects).unwrap();
+            m.bead_moves("yd-triage", read, Some(row("triage", "ready")));
+            assert_eq!(to(&m).as_deref(), Some("ready"));
+            m
+        };
+        let reads = |m: &mut Model, answer: Option<Parked>| {
+            let read = asked(&m.reread_bead_moves("yd-triage")).unwrap();
+            m.bead_moves("yd-triage", read, answer);
+        };
+        for gone in [true, false] {
+            let mut m = opened();
+            if gone {
+                reads(&mut m, None);
+            }
+            reads(&mut m, Some(row("triage", "ready")));
+            assert_eq!(to(&m).as_deref(), Some("ready"));
+            reads(&mut m, Some(row("draft", "closed")));
+            assert_eq!(to(&m), None);
+        }
+        // Parked for the person meanwhile.
+        let mut m = opened();
+        m.waiting(vec![row("draft", "closed")]);
+        assert_eq!(to(&m), None);
+        // A question of the person's on it, and answered.
+        let mut m = opened();
+        let asks = |open| Asks {
+            open,
+            decided: Vec::new(),
+        };
+        m.asks(asks(vec![refs_open("yd-triage", 5)]));
+        let read = asked(&m.asks(asks(Vec::new()))).unwrap();
+        m.bead_moves("yd-triage", read, Some(row("draft", "closed")));
+        assert_eq!(to(&m), None);
+        // The page left, with the note kept, and opened again.
+        let mut m = opened();
+        m.select(Selected::Arrivals);
+        m.keep_move("yd-triage");
+        let read = asked(&m.select(page.clone())).unwrap();
+        m.bead_moves("yd-triage", read, Some(row("draft", "closed")));
+        assert_eq!(to(&m), None);
+
+        let mut m = opened();
+        m.moved("yd-triage");
+        reads(&mut m, Some(row("draft", "closed")));
+        assert_eq!(to(&m).as_deref(), Some("closed"));
+    }
+
+    /// A move picked on a bead's own page waits for that page: the queue read
+    /// again while another row or another yard shows says nothing of it, nor
+    /// does the yard lost and found meanwhile. The page's own read does, and
+    /// so does the move being made.
+    #[test]
+    fn a_move_picked_on_a_bead_s_page_waits_while_the_page_is_left() {
+        let row = |places: &[&str]| Parked {
+            stage: "triage".into(),
+            actions: (places.iter())
+                .map(|to| api::Move {
+                    kind: "advance".into(),
+                    to: to.to_string(),
+                    ..api::Move::default()
+                })
+                .collect(),
+            ..parked("yd-triage", "Triage the issue", "2026-11-05T09:00:00Z")
+        };
+        let asked = |effects: &[Effect]| {
+            effects.iter().find_map(|effect| match effect {
+                Effect::BeadMoves { generation, .. } => Some(*generation),
+                _ => None,
+            })
+        };
+        let page = Selected::Bead("yd-triage".into());
+        let read = |m: &mut Model, places: &[&str]| {
+            let again = asked(&m.select(page.clone())).unwrap();
+            assert_eq!(m.picked_move("yd-triage"), None);
+            m.bead_moves("yd-triage", again, Some(row(places)));
+            m.move_to_make("yd-triage").map(|(how, _)| how.to)
+        };
+        let reread = |m: &mut Model| {
+            m.waiting(Vec::new());
+            m.asks(Asks::default());
+        };
+        let (mut m, _) = Model::new(yard(&[]), Mode::Timetable, None);
+        assert_eq!(read(&mut m, &["backlog", "dropped"]), None);
+        m.choose_move("yd-triage", 2);
+
+        // Another row of this yard, and back.
+        m.select(Selected::Arrivals);
+        reread(&mut m);
+        let to = read(&mut m, &["ready", "backlog", "dropped"]);
+        assert_eq!(to.as_deref(), Some("dropped"));
+
+        // Another yard, this one lost and found meanwhile, and back.
+        m.leave();
+        reread(&mut m);
+        let (mut m, _) = m.resumed(yard(&[]), Mode::Timetable);
+        reread(&mut m);
+        let (at, view) = (Some(Selected::Arrivals), FlowView::default());
+        m.back_to(Mode::Timetable, at, false, false, false, view);
+        assert_eq!(
+            read(&mut m, &["dropped", "backlog"]).as_deref(),
+            Some("dropped")
+        );
+
+        // Offered no more, it is let go of, and stays so.
+        m.select(Selected::Arrivals);
+        assert_eq!(read(&mut m, &["ready", "backlog"]), None);
+        m.select(Selected::Arrivals);
+        assert_eq!(read(&mut m, &["dropped", "backlog"]), None);
+
+        // Made, and answered once the page was left, it is picked no longer.
+        m.choose_move("yd-triage", 1);
+        m.select(Selected::Arrivals);
+        m.moved("yd-triage");
+        assert_eq!(read(&mut m, &["dropped", "backlog"]), None);
     }
 
     #[test]
@@ -31023,19 +33345,33 @@ mod tests {
             decided_all(&m)[0].outcome,
             "approved 1 · The race in the queue, 3 · The slow test"
         );
-        // A decided one takes only a new pick: no box stands ticked, and
+        // A decided one stands with the picks it was answered with, and
         // Enter alone sends nothing.
-        assert_eq!(detail.ticked, Vec::<u64>::new());
+        assert_eq!(detail.ticked, [1, 3]);
         assert_eq!(m.answer_action("yardr-n8ta", 3, "second thoughts"), None);
-        m.choose("yardr-n8ta", 3, 2);
+        // One more box is added to them, and one unticked taken from them.
         m.choose("yardr-n8ta", 3, 4);
         assert_eq!(
             m.answer_action("yardr-n8ta", 3, ""),
             Some(AnswerAction::Picks {
-                picks: vec![2, 4],
+                picks: vec![1, 3, 4],
                 words: String::new()
             })
         );
+        m.choose("yardr-n8ta", 3, 1);
+        assert_eq!(
+            m.answer_action("yardr-n8ta", 3, ""),
+            Some(AnswerAction::Picks {
+                picks: vec![3, 4],
+                words: String::new()
+            })
+        );
+        // Leaving it stands them again, and none ticked sends nothing.
+        m.clear_choice("yardr-n8ta", 3);
+        assert_eq!(m.ticks("yardr-n8ta", 3), [1, 3]);
+        m.choose("yardr-n8ta", 3, 1);
+        m.choose("yardr-n8ta", 3, 3);
+        assert_eq!(m.answer_action("yardr-n8ta", 3, "neither"), None);
     }
 
     #[test]
@@ -31495,7 +33831,14 @@ mod tests {
             follows: None,
         };
         assert!(!Notice::done("saved".into()).fault);
-        assert!(Notice::fault("not saved".into()).fault);
+        let not_saved = Notice::fault("not saved".into());
+        assert!(not_saved.fault);
+        // A fault has Close, and offers nothing beside it.
+        assert_eq!(not_saved.with(NoticeAct::Undo(Undo::Group)).act, None);
+        let saved = Notice::done("saved".into());
+        assert_eq!(saved.act, None);
+        let undo = NoticeAct::Undo(Undo::Group);
+        assert_eq!(saved.with(undo.clone()).act, Some(undo));
         let done = approved_parts(&approved());
         assert!(!done.fault);
         assert_eq!(done.approval.unwrap().headline, "Approved, command ran");
@@ -31654,6 +33997,9 @@ mod tests {
         m.decided[0].state = "declined".into();
         m.write_unanswered("yd-link", 2710, Write::Approval, String::new());
         assert!(m.settle_writes(u64::MAX).is_empty());
+        // But which ask it was: words that came back with it are told of.
+        assert_eq!(m.take_elsewhere(), [(bead(), 2710)]);
+        assert!(m.take_elsewhere().is_empty());
         assert_eq!(
             (m.sending("yd-link", 2710), m.notice.text.as_str()),
             (None, "")
@@ -32104,6 +34450,35 @@ mod tests {
         assert_eq!(m.approved("yd-link", 2710, &approved()).len(), 2);
         assert_eq!(m.approving("yd-link", 2710), None);
         assert_eq!(m.decided_count(), 1);
+
+        // Declined from there it is so at once, and asked no more, with what
+        // had been picked on it let go of.
+        let mut m = with_a_run_ask(&[]);
+        m.deferred("yd-link", 2710);
+        let at = ("yd-link".to_string(), 2710);
+        m.decided[0].return_at = "2099-10-10T18:00:00Z".into();
+        m.chosen.insert(at.clone(), 1);
+        m.ticked.insert(at, vec![1]);
+        assert_eq!(m.declined("yd-link", 2710, ""), Vec::new());
+        let effects = m.declined("yd-link", 2710, "not this week");
+        let read = Effect::Bead {
+            bead: "yd-link".into(),
+        };
+        assert!(effects.contains(&Effect::Asks(Width::Whole)) && effects.contains(&read));
+        assert_eq!(m.decided_count(), 1);
+        let detail = m.decided_detail("yd-link", 2710, &chrono::Utc).unwrap();
+        assert_eq!(detail.state_line, "you declined: not this week");
+        assert_eq!(m.next_return(None), None);
+        assert!(!m.listed_open("yd-link", 2710) && !m.choice_made("yd-link", 2710));
+        assert_eq!(m.approving("yd-link", 2710), None);
+        // Back in the queue, with the history not read since: one row still.
+        let mut m = with_a_run_ask(&[]);
+        let open = m.open.clone();
+        m.deferred("yd-link", 2710);
+        m.open_asks(open);
+        m.declined("yd-link", 2710, "not this week");
+        assert_eq!((m.open.len(), m.decided_count()), (0, 1));
+        assert!(!m.listed_open("yd-link", 2710));
 
         // A decline wants its words, as on any card.
         let mut m = with_a_run_ask(&[]);
@@ -32574,7 +34949,7 @@ mod tests {
         assert_eq!(line(6), "you picked 1 · Move them now");
         // The words stand under the picked option, not in the line.
         assert_eq!(line(7), "you picked 2 · After Friday");
-        assert_eq!(line(8), "put aside, back 10-11 09:30");
+        assert_eq!(line(8), "put aside, back 11 Oct 09:30");
         assert_eq!(line(9), "you declined: not mine");
         assert_eq!(line(10), "left to yardmaster");
         assert_eq!(line(11), "you answered: warmly");

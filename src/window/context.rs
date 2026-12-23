@@ -4,21 +4,28 @@
 //! starts — standing at the pane's right. A press on a panel station
 //! or a flow strip's knot opens the stage's; the Context button of a
 //! crew member's conversation head opens the member's. Either stands
-//! beside the pane where the pane keeps its width past it, and over
-//! the pane's right where it does not. It reads the depot's line through
+//! beside the list and the pane where the window has the room for the
+//! three, beside the pane in the list's room where it has not, and as a
+//! page of its own under that (`metrics::context_room`); it is never drawn
+//! over the pane. It reads the depot's line through
 //! `Line`, as Build does; its prompt editor is the stage file's editor
 //! over the prompt (`stagefile.rs`), and its Served-by picker is
 //! `line.rs`'s.
 
 use gpui::{
-    ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rems,
+    ClipboardItem, Context, Div, FocusHandle, FontWeight, SharedString, div, prelude::*, px, rems,
 };
 
 use super::Footplate;
 use super::expanded_text_key;
-use super::metrics::{CONTEXT_WIDTH, context_beside, grown};
-use super::stagefile::StageAt;
-use super::ui::{file_glyph, kit_link};
+use super::metrics::{CONTEXT_WIDTH, PANE_SIDE, READING_WIDTH, grown};
+use super::motion;
+use super::stagefile::{EditAt, StageAt};
+use super::ui::{
+    MarkShape, button_bezel, button_plain, button_symbol, kit_link, measure, pane_head, segmented,
+    status_mark, tip_of,
+};
+use super::words::begun;
 use crate::api::{
     Line, LineFlow, LineGroup, LinePrompt, LineStage, PrimeDepot, PrimeFile, PrimeInputs,
     PrimeMemory, PrimeOperator,
@@ -26,13 +33,17 @@ use crate::api::{
 use crate::model::{self, ContextSubject, Model, PromptOwner};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
-use gpui_kit::component::{
-    Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    link::Link,
-    tab::{Tab, TabBar},
-    tag::Tag,
-};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Disableable as _, Selectable as _};
+
+/// What had the keys where a context drawer became a page, which draws none
+/// of the pane: the line of the open row, or a card in its conversation.
+pub(crate) struct KeysWait {
+    /// The row that was open. Another one has the keys by its own rule.
+    pub(crate) row: Option<model::Selected>,
+    /// The card, by its bead and ask, and the part of it that had them.
+    pub(crate) card: Option<((String, u64), FocusHandle)>,
+}
 
 /// Which of the drawer's tabs stands open: the stage's three — the
 /// stage file, the serving group, the group's prompt — or the crew
@@ -118,16 +129,16 @@ fn harness_words(group: &LineGroup) -> String {
 /// runner names nothing to say.
 fn runner_detail(group: &LineGroup) -> Option<(&'static str, String)> {
     match group.runner.as_str() {
-        "herdr" => Some(("harness", harness_words(group))),
-        "exec" if !group.cmd.is_empty() => Some(("command", group.cmd.clone())),
+        "herdr" => Some(("Harness", harness_words(group))),
+        "exec" if !group.cmd.is_empty() => Some(("Command", group.cmd.clone())),
         "manual" => Some((
-            "members",
+            "Members",
             match group.members.is_empty() {
-                true => "anyone may move a bead on".to_string(),
+                true => "Anyone may move a bead on".to_string(),
                 false => group.members.join(", "),
             },
         )),
-        "peer" if !group.yard.is_empty() => Some(("yard", group.yard.clone())),
+        "peer" if !group.yard.is_empty() => Some(("Yard", group.yard.clone())),
         _ => None,
     }
 }
@@ -136,7 +147,7 @@ fn runner_detail(group: &LineGroup) -> Option<(&'static str, String)> {
 /// counted, and whose sessions start with it.
 fn prompt_meta(source: &str, lines: usize, group: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if !source.is_empty() {
+    if !matches!(source, "" | "store") {
         parts.push(model::source_words(source));
     }
     match lines {
@@ -253,7 +264,7 @@ fn prime_items(prime: &PrimeInputs) -> usize {
 /// serves none to this window).
 pub(super) fn prime_label(prime: Option<&PrimeInputs>) -> String {
     match prime {
-        Some(prime) => format!("Prime · {}", prime_items(prime)),
+        Some(prime) => format!("Prime {}", prime_items(prime)),
         None => "Prime".to_string(),
     }
 }
@@ -295,11 +306,11 @@ fn prime_more_words(omitted: usize) -> Option<String> {
 /// reads the crew's prompts and primes to its operator alone.
 const OPERATOR_ONLY: &str = "The context drawer is the operator's.";
 
-/// A Prime item's title: the meta role in medium weight.
+/// A Prime item's title, as a section's head is.
 fn prime_title(words: &str, palette: Palette) -> Div {
     div()
         .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.text)
         .child(words.to_string())
 }
@@ -484,7 +495,7 @@ fn prime_list(
         "context prime depots",
         prime_depot_lines(&prime.depots, mono, palette),
     ));
-    let mut list = div().flex().flex_col().px_4().pt_1().pb_4();
+    let mut list = div().flex().flex_col().px(px(PANE_SIDE)).pt_1().pb_4();
     for (at, (selector, lines)) in items.into_iter().enumerate() {
         let mut number = div()
             .w(px(18.))
@@ -500,9 +511,7 @@ fn prime_list(
                 .flex()
                 .flex_row()
                 .gap_2p5()
-                .py_2p5()
-                .border_b_1()
-                .border_color(palette.line)
+                .pt_4()
                 .debug_selector(move || selector.to_string())
                 .child(number)
                 .child(
@@ -521,16 +530,16 @@ fn prime_list(
 
 /// What an edit does, under Edit on either drawer's prompt: it saves in
 /// place, after the review and the gate, with no card.
-const EDIT_NOTE: &str = "Save… shows the change line by line first. Once you confirm it, the yard writes the prompt itself, with no card; a session already running keeps the prompt it started with.";
+pub(crate) const EDIT_NOTE: &str = "Review… shows the change line by line first. Once you save it, the yard writes the prompt itself, with no card; a session already running keeps the prompt it started with.";
 
 /// What an edit does, under Edit on either drawer's prompt: `EDIT_NOTE`, or
 /// for a depot's own role file, which the yard does not write, that a bead is
 /// filed in the depot for a builder to commit and the text applies once it
 /// lands.
-fn edit_note(prompt: &LinePrompt, depot: &str) -> String {
+pub(crate) fn edit_note(prompt: &LinePrompt, depot: &str) -> String {
     match model::prompt_is_role_file(prompt) {
         true => format!(
-            "Save… shows the change line by line first. Once you confirm it, a bead is filed in {depot} with the new text for a builder to commit; the prompt changes once that lands."
+            "Review… shows the change line by line first. Once you press File Bead, a bead is filed in {depot} with the new text for a builder to commit; the prompt changes once that lands."
         ),
         false => EDIT_NOTE.to_string(),
     }
@@ -578,8 +587,11 @@ impl Footplate {
     /// Stands the context drawer open on the crew member's
     /// conversation, and reads the first depot's line where the one
     /// held is another depot's or none: the crew's prompts read the
-    /// same whatever depot names the call. One right-side panel shows:
-    /// the bead drawer shuts with it, as does a stage's drawer. A
+    /// same whatever depot names the call. Where an editor stands over the
+    /// member's prompt it is read for the depot that was named then, though
+    /// another is the first now: the editor is of that one's line. One
+    /// right-side panel shows: the bead drawer shuts with it, as does a
+    /// stage's drawer. A
     /// press on the button it stands on shuts it again; another press
     /// reads again, as a failed read's hint says.
     pub(crate) fn open_crew_context(&mut self, member: String, cx: &mut Context<Self>) {
@@ -587,10 +599,16 @@ impl Footplate {
             self.shut_context(cx);
             return;
         }
-        let depot = self
-            .model
-            .as_ref()
-            .and_then(|model| model.depots().first().map(|depot| depot.name.clone()))
+        let edited = (self.stage_edit.as_ref())
+            .and_then(|edit| edit.at.prompt_of())
+            .filter(|(_, owner)| **owner == PromptOwner::Crew(member.clone()))
+            .map(|(depot, _)| depot);
+        let depot = (self.model.as_ref())
+            .and_then(|model| {
+                (edited.and_then(|depot| model.depot(depot)))
+                    .or(model.depots().first())
+                    .map(|depot| depot.name.clone())
+            })
             .unwrap_or_default();
         self.drawer = None;
         self.change(cx, |m| m.open_crew_context(&depot, &member));
@@ -607,29 +625,23 @@ impl Footplate {
     }
 
     /// The conversation head's Context button: the member's drawer open
-    /// or shut. It stands selected, its glyph in the text colour, while
+    /// or shut. It stands selected while
     /// the drawer stands on this conversation.
     pub(crate) fn context_button(
         &self,
         with: &str,
-        palette: Palette,
+        _: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let on = self.context.as_ref().and_then(ContextOpen::crew_member) == Some(with);
-        let color = match on {
-            true => palette.text,
-            false => palette.faint,
-        };
         let member = with.to_string();
-        let selector = format!("talk context {with}");
-        Button::new(SharedString::from(selector.clone()))
-            .outline()
-            .small()
-            .selected(on)
-            .debug_selector(move || selector.clone())
-            .child(file_glyph(14., color))
-            .child("Context")
-            .on_click(cx.listener(move |this, _, _, cx| this.open_crew_context(member.clone(), cx)))
+        super::ui::button_symbol(
+            format!("talk context {with}"),
+            IconName::FileText,
+            super::commands::tip(super::commands::Id::ToggleContext),
+        )
+        .selected(on)
+        .on_click(cx.listener(move |this, _, _, cx| this.open_crew_context(member.clone(), cx)))
     }
 
     /// What the context drawer stands on, as the line its mails say they
@@ -732,45 +744,74 @@ impl Footplate {
             .and_then(|line| model::line_prompt_of(line, &PromptOwner::Crew(member.clone())))
     }
 
+    /// Whether the context drawer stands: the window's drawer and the
+    /// model's agree, since it reads the model's line for the depot they name
+    /// together.
+    pub(crate) fn context_stands(&self) -> bool {
+        self.context.as_ref().is_some_and(|open| {
+            (self.model.as_ref()).is_some_and(|model| model.context() == Some(&open.subject))
+        })
+    }
+
+    /// Whether the drawer shows what `at` edits, with its editor and what a
+    /// save of it came to: it stands, since a sheet shuts it, on the tab that
+    /// has it, and the line has what it stands on still.
+    pub(crate) fn context_shows(&self, at: &EditAt) -> bool {
+        let Some((open, model)) = self.context.as_ref().zip(self.model.as_ref()) else {
+            return false;
+        };
+        if !self.context_stands() {
+            return false;
+        }
+        let stage = Self::context_stage(open, model);
+        match (open.tab, at.stage(), at.prompt_of()) {
+            (ContextTab::Stage, Some(at), _) => {
+                stage.is_some() && open.stands_on(&at.depot, &at.flow, &at.flow_type, &at.stage)
+            }
+            (ContextTab::Prompt, _, Some((depot, PromptOwner::Group(group)))) => {
+                open.subject.depot() == depot
+                    && (stage.and_then(|stage| stage.route.as_ref()?.chain.first()))
+                        .is_some_and(|served| served.name == *group)
+            }
+            (ContextTab::Role, _, Some((depot, PromptOwner::Crew(member)))) => {
+                open.subject.depot() == depot
+                    && open.crew_member() == Some(member)
+                    && Self::context_role(open, model).is_some()
+            }
+            _ => false,
+        }
+    }
+
     /// The context drawer at the window's right: one stage's file,
     /// its serving group and the group's prompt under three tabs, or
     /// one crew member's role and prime under two. None where no
-    /// station stands pressed and no Context button. It stands beside
-    /// the pane where the pane keeps its width past it, and over the
-    /// pane's right where it does not; the list stays in reach either
-    /// way.
+    /// station stands pressed and no Context button. Where the window has
+    /// room for it alone beside the rail it is a page, whose text keeps the
+    /// reading width.
     pub(crate) fn context_drawer(
         &self,
         model: &Model,
         palette: Palette,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let open = self.context.as_ref()?;
-        // The window's drawer and the model's agree: the drawer reads
-        // the model's line for the depot they name together.
-        if model.context() != Some(&open.subject) {
-            return None;
-        }
-        let beside = context_beside(window.viewport_size().width, f32::from(self.settings.rem()));
-        let mut drawer = grown(CONTEXT_WIDTH)
+        let open = self.context.as_ref().filter(|_| self.context_stands())?;
+        let page = self.context_paged();
+        let drawer = match page {
+            true => div().flex_1().min_w_0(),
+            false => grown(CONTEXT_WIDTH)
+                .flex_none()
+                .border_l_1()
+                .border_color(palette.line),
+        };
+        let mut drawer = drawer
             .h_full()
             .flex()
             .flex_col()
-            .bg(palette.raised)
-            .border_l_1()
-            .border_color(palette.line)
+            .bg(palette.ground)
             .id("context drawer")
-            .debug_selector(|| "context drawer".to_string());
-        drawer = match beside {
-            true => drawer.flex_none(),
-            // Over the pane's right: the pane keeps what the drawer
-            // leaves, and the list beside it stays in reach.
-            false => drawer.absolute().top(px(0.)).right(px(0.)).bottom(px(0.)),
-        };
-        let mut drawer = drawer
-            .child(self.context_head(open, palette, cx))
-            .child(self.context_tabs(open, model, palette, cx));
+            .debug_selector(|| "context drawer".to_string())
+            .child(self.context_head(open, model, palette, cx))
+            .children(page.then(|| self.lead_status(palette, cx)).flatten());
         // The stage's tabs stand on its stage as read; the member's on
         // its depot's line, and say themselves where the read has no
         // role prompt. The member's Prime tab is the yard's Prime call
@@ -795,6 +836,13 @@ impl Footplate {
                 None => (self.context_empty(open, model, palette), None),
             },
         };
+        // What stands is from before a read that failed: it says so over it.
+        // A member's prime is not the line's.
+        let depot = open.subject.depot();
+        let unread = (open.tab != ContextTab::Prime && model.line_read_for(depot).is_some())
+            .then(|| self.line_failed_row(model, depot, palette, cx))
+            .flatten();
+        drawer = drawer.children(unread.map(|row| row.flex_none().px(px(PANE_SIDE)).py_4()));
         drawer = drawer.child(
             div()
                 .id("context body")
@@ -803,136 +851,90 @@ impl Footplate {
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&self.context_scroll)
-                .child(body),
+                .child(measure(READING_WIDTH, false, body)),
         );
-        drawer = drawer.children(footer);
-        Some(drawer)
+        drawer = drawer.children(footer.map(|foot| self.foot_clear(foot)));
+        Some(motion::enter(
+            drawer,
+            "context drawer enters",
+            motion::Kind::Slide,
+            motion::Side::Below,
+            cx,
+        ))
     }
 
-    /// The drawer's head: what it stands on — the depot, the flow
-    /// and the stage, or the member's context — with its ×.
+    /// The drawer's head: the stage or the member it stands on, with where
+    /// that is in quiet words, Close, and its tabs under them: the stage
+    /// file, the serving group and the group's prompt, or the member's role
+    /// and its prime with how many items it lists. Where no list column
+    /// stands and the drawer is a page, it names the yard too.
     fn context_head(
         &self,
         open: &ContextOpen,
+        model: &Model,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let (kicker, name): (&'static str, String) = match &open.subject {
+    ) -> impl IntoElement + use<> {
+        let (name, path) = match &open.subject {
             ContextSubject::Stage {
                 depot,
                 flow,
                 flow_type,
                 stage,
             } => (
-                "stage",
+                stage.clone(),
                 match flow_type.is_empty() {
-                    true => format!("{depot} · {flow} · {stage}"),
-                    false => format!("{depot} · {flow_type} · {flow} · {stage}"),
+                    true => format!("{depot} · {flow}"),
+                    false => format!("{depot} · {flow_type} · {flow}"),
                 },
             ),
-            ContextSubject::Crew { member, .. } => ("crew", format!("{member}'s context")),
+            ContextSubject::Crew { member, .. } => (member.clone(), "context".to_string()),
         };
-        div()
-            .flex_none()
-            .h(px(52.))
-            .pl_4()
-            .pr_2()
-            .border_b_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .child(
-                div().debug_selector(|| "context kind".to_string()).child(
-                    Tag::custom(
-                        palette.ground.into(),
-                        palette.faint.into(),
-                        palette.line.into(),
-                    )
-                    .outline()
-                    .xsmall()
-                    .text_size(rems(TYPE_CODE))
-                    .when_some(select::mono(cx), |el, mono| el.font_family(mono))
-                    .child(kicker),
-                ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .debug_selector(|| "context head".to_string())
-                    .text_size(rems(TYPE_LABEL))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text)
-                    .child(name),
-            )
-            .child(
-                Button::new("context close")
-                    .ghost()
-                    .small()
-                    .label("×")
-                    .debug_selector(|| "context close".to_string())
-                    .on_click(cx.listener(|this, _, _, cx| this.shut_context(cx))),
-            )
-    }
-
-    /// The drawer's tabs: the stage file, the serving group and the
-    /// group's prompt, or the member's role and its prime with how many
-    /// items it lists, as the kit's underlined `TabBar`.
-    fn context_tabs(
-        &self,
-        open: &ContextOpen,
-        model: &Model,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let listed: Vec<(ContextTab, String)> = match &open.subject {
+        let listed: Vec<(ContextTab, &str, String)> = match &open.subject {
             ContextSubject::Stage { .. } => vec![
-                (ContextTab::Stage, "Stage".into()),
-                (ContextTab::Group, "Group".into()),
-                (ContextTab::Prompt, "Prompt".into()),
+                (ContextTab::Stage, "context tab stage", "Stage".into()),
+                (ContextTab::Group, "context tab group", "Group".into()),
+                (ContextTab::Prompt, "context tab prompt", "Prompt".into()),
             ],
-            ContextSubject::Crew { member, .. } => {
-                vec![
-                    (ContextTab::Role, "Role".into()),
-                    (ContextTab::Prime, prime_label(model.prime_read_for(member))),
-                ]
-            }
+            ContextSubject::Crew { member, .. } => vec![
+                (ContextTab::Role, "context tab role", "Role".into()),
+                (
+                    ContextTab::Prime,
+                    "context tab prime",
+                    prime_label(model.prime_read_for(member)),
+                ),
+            ],
         };
-        let shown: Vec<ContextTab> = listed.iter().map(|(tab, _)| *tab).collect();
+        let shown: Vec<ContextTab> = listed.iter().map(|(tab, _, _)| *tab).collect();
         let picked = shown.iter().position(|tab| *tab == open.tab).unwrap_or(0);
-        let mut tabs = TabBar::new("context tabs")
-            .underline()
-            .small()
-            .flex_none()
-            .px_3()
-            .border_b_1()
-            .border_color(palette.line)
-            .selected_index(picked)
-            .on_click(cx.listener(move |this, at: &usize, _, cx| {
+        let segments: Vec<_> = (listed.iter())
+            .map(|(_, selector, label)| (*selector, label.as_str(), None))
+            .collect();
+        let tabs = segmented(
+            "context tabs",
+            &segments,
+            picked,
+            cx.listener(move |this, at: &usize, _, cx| {
                 if let Some(tab) = shown.get(*at) {
                     this.context_tab(*tab, cx)
                 }
-            }));
-        for (tab, label) in listed {
-            let name = match tab {
-                ContextTab::Stage => "stage",
-                ContextTab::Group => "group",
-                ContextTab::Prompt => "prompt",
-                ContextTab::Role => "role",
-                ContextTab::Prime => "prime",
-            };
-            let selector = format!("context tab {name}");
-            tabs = tabs.child(
-                Tab::new()
-                    .label(label)
-                    .text_size(rems(TYPE_META))
-                    .debug_selector(move || selector.clone()),
-            );
-        }
-        tabs
+            }),
+        );
+        let lead = (self.context_paged())
+            .then(|| self.yard_lead(palette, cx))
+            .flatten();
+        pane_head("context", name, palette)
+            .when_some(lead, |head, lead| head.lead(lead))
+            .quiet(path)
+            .trail(
+                button_symbol(
+                    "context close",
+                    IconName::Close,
+                    tip_of("Close", Some("Esc".into())),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.shut_context(cx))),
+            )
+            .second(tabs)
     }
 
     /// The drawer's body where the line has nothing for it: the flow or
@@ -956,11 +958,11 @@ impl Footplate {
             _ if !model.is_operator() => OPERATOR_ONLY,
             _ => model.line_notice().unwrap_or("Reading the line…"),
         };
-        let mut empty = div().flex().flex_col().gap_2().p_4().child(
+        let mut empty = div().flex().flex_col().gap_2().p(px(PANE_SIDE)).child(
             div()
                 .debug_selector(|| "context empty".to_string())
                 .text_color(palette.faint)
-                .child(words.to_string()),
+                .child(begun(words)),
         );
         if !depot.is_empty()
             && model.line_read_for(depot).is_none()
@@ -969,12 +971,12 @@ impl Footplate {
             && model.line_notice().is_some()
         {
             let retry = match &open.subject {
-                ContextSubject::Stage { .. } => "Press the station again to try again.",
+                ContextSubject::Stage { .. } => "Press the stage again to try again.",
                 ContextSubject::Crew { .. } => "Press Context again to try again.",
             };
             empty = empty.child(
                 div()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .debug_selector(|| "context retry".to_string())
                     .child(retry),
@@ -1034,10 +1036,8 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_1()
-            .px_4()
-            .py_2p5()
-            .border_b_1()
-            .border_color(palette.line)
+            .px(px(PANE_SIDE))
+            .pt_4()
             .child(
                 div()
                     .debug_selector({
@@ -1075,7 +1075,11 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         let mut file = div()
-            .px_4()
+            .debug_selector({
+                let selector = format!("{selector} text");
+                move || selector.clone()
+            })
+            .px(px(PANE_SIDE))
             .py_3()
             .text_size(rems(TYPE_BODY))
             .text_color(palette.text);
@@ -1110,7 +1114,7 @@ impl Footplate {
                     .child(words)
                     .child("·")
                     .child(
-                        kit_link(format!("{selector} whole"), "Show the whole file")
+                        kit_link(format!("{selector} whole"), "Show Whole File")
                             .on_click(cx.listener(|this, _, _, cx| this.context_unfold(cx))),
                     ),
             );
@@ -1123,7 +1127,7 @@ impl Footplate {
     /// section, over a head that names the depot and where the flow is
     /// read from — and the stage file editor in place of the
     /// rendered text while one stands open over the stage. A stage with no
-    /// file says so and offers Add stage file, on a repository's flow too,
+    /// file says so and offers Add Stage File…, on a repository's flow too,
     /// whose first save copies the depot's flows.
     fn context_stage_tab(
         &self,
@@ -1140,13 +1144,13 @@ impl Footplate {
             return div();
         };
         let at = StageAt::of(depot, read, &stage.stage);
-        let section = self.stage_file_source(&at, read, stage, "context stage", true, palette, cx);
-        let editor = self.stage_file_editor(&at, "context stage", true, palette, cx);
+        let section = self.stage_file_source(&at, read, stage, "context stage", palette, cx);
+        let editor = self.stage_file_editor(&at, "context stage", palette, cx);
         let mut tab = div().flex().flex_col();
         match stage.stage_file.as_ref() {
             None => {
                 tab = tab.child(
-                    div().px_4().pt_4().pb_2().child(
+                    div().px(px(PANE_SIDE)).pt_4().pb_2().child(
                         div()
                             .debug_selector(|| "context stage none".to_string())
                             .text_color(palette.faint)
@@ -1156,7 +1160,7 @@ impl Footplate {
             }
             Some(file) => {
                 let mut meta = format!("depot {depot}");
-                if !read.source.is_empty() {
+                if !matches!(read.source.as_str(), "" | "store") {
                     meta.push_str(&format!(" · {}", model::source_words(&read.source)));
                 }
                 tab = tab.child(self.context_file_meta(
@@ -1169,14 +1173,7 @@ impl Footplate {
             }
         }
         if let Some(section) = section {
-            tab = tab.child(
-                div()
-                    .px_4()
-                    .py_2p5()
-                    .border_b_1()
-                    .border_color(palette.line)
-                    .child(section),
-            );
+            tab = tab.child(div().px(px(PANE_SIDE)).pt_3().child(section));
         }
         if let (Some(file), None) = (stage.stage_file.as_ref(), editor.as_ref()) {
             let key = select::key(("context stage", depot, flow, &stage.stage));
@@ -1190,7 +1187,7 @@ impl Footplate {
             ));
         }
         if let Some(editor) = editor {
-            tab = tab.child(div().px_4().py_3().child(editor));
+            tab = tab.child(div().px(px(PANE_SIDE)).py_3().child(editor));
         }
         tab
     }
@@ -1211,15 +1208,11 @@ impl Footplate {
         };
         let Some(route) = stage.route.as_ref() else {
             return match stage.terminal {
-                true => div().m_3().child(
+                true => div().p(px(PANE_SIDE)).child(
                     div()
                         .debug_selector(|| "context group end".to_string())
-                        .text_size(rems(TYPE_META))
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
-                        .rounded_md()
-                        .border_1()
-                        .border_color(palette.line)
-                        .p_3()
                         .child(format!(
                             "No group serves {}: entering it closes the bead.",
                             stage.stage
@@ -1238,43 +1231,34 @@ impl Footplate {
         let mut tab = div().flex().flex_col().child(
             div()
                 .flex()
-                .flex_col()
-                .gap_1()
-                .px_4()
-                .py_2p5()
-                .border_b_1()
-                .border_color(palette.line)
+                .items_center()
+                .gap_3()
+                .px(px(PANE_SIDE))
+                .pt_4()
                 .child(
                     div()
-                        .debug_selector(|| "context group name".to_string())
-                        .text_size(rems(TYPE_CODE))
-                        .text_color(palette.text)
-                        .child({
-                            let mut code = div().child(group.name.clone());
-                            if let Some(mono) = select::mono(cx) {
-                                code = code.font_family(mono);
-                            }
-                            code
-                        }),
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .debug_selector(|| "context group name".to_string())
+                                .text_size(rems(TYPE_LABEL))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(group.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child(serves_words(depot, &heading, &stage.stage)),
+                        ),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_baseline()
-                        .gap_1()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(serves_words(depot, &heading, &stage.stage))
-                        .child("·")
-                        .child(
-                            kit_link(
-                                "context served".to_string(),
-                                "Served by… (change the route)",
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.context_served(cx))),
-                        ),
+                    button_bezel("context served", "Served By…")
+                        .on_click(cx.listener(|this, _, _, cx| this.context_served(cx))),
                 ),
         );
         tab = tab.child(self.context_facts(open, model, group, palette));
@@ -1285,10 +1269,9 @@ impl Footplate {
             }
             tab = tab.child(
                 div()
-                    .px_4()
-                    .pt_2()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.text)
+                    .px(px(PANE_SIDE))
+                    .pb_2()
+                    .text_size(rems(TYPE_BODY))
                     .debug_selector({
                         let group = group.name.clone();
                         move || format!("context chain {group}")
@@ -1301,7 +1284,7 @@ impl Footplate {
                 .line_read_for(depot)
                 .map(model::line_groups)
                 .unwrap_or_default();
-            tab = tab.child(div().px_4().py_3().child(self.line_served(
+            tab = tab.child(div().px(px(PANE_SIDE)).py_3().child(self.line_served(
                 depot,
                 &stage.stage,
                 Some((&route.id, &route.scope, &route.filters)),
@@ -1318,7 +1301,7 @@ impl Footplate {
         {
             tab = tab.child(
                 div()
-                    .px_4()
+                    .px(px(PANE_SIDE))
                     .pb_3()
                     .child(self.line_filed_row(filed, palette, cx)),
             );
@@ -1327,7 +1310,7 @@ impl Footplate {
     }
 
     /// The Group tab where no route serves the stage: the warn, and
-    /// Served by… to pick a group for it, whose route card the
+    /// Served By… to pick a group for it, whose route card the
     /// yardmaster files.
     fn context_unserved(
         &self,
@@ -1346,31 +1329,40 @@ impl Footplate {
             .unwrap_or_else(|| flow.clone());
         let mut tab = div().flex().flex_col().child(
             div()
-                .m_3()
-                .rounded_md()
-                .border_1()
-                .border_color(palette.accent)
-                .p_3()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.text)
-                .debug_selector(|| "context unserved".to_string())
-                .child(unserved_words(depot, &heading, &stage.stage)),
-        );
-        tab = tab.child(
-            div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .px_4()
-                .pb_3()
+                .items_start()
+                .gap_3()
+                .px(px(PANE_SIDE))
+                .py_4()
                 .child(
-                    Button::new("context served").outline().label("Served by…")
-                        .debug_selector(|| "context served".to_string())
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .text_size(rems(TYPE_BODY))
+                        .child(
+                            div()
+                                .h(select::line_of(TYPE_BODY))
+                                .flex()
+                                .items_center()
+                                .child(status_mark(MarkShape::Triangle, palette.warn, palette)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .debug_selector(|| "context unserved".to_string())
+                                .child(unserved_words(depot, &heading, &stage.stage)),
+                        ),
+                )
+                .child(
+                    button_bezel("context served", "Served By…")
                         .on_click(cx.listener(|this, _, _, cx| this.context_served(cx))),
                 )
                 .child(
                     div()
-                        .text_size(rems(TYPE_META))
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .debug_selector(|| "context served note".to_string())
                         .child(
@@ -1383,7 +1375,7 @@ impl Footplate {
                 .line_read_for(depot)
                 .map(model::line_groups)
                 .unwrap_or_default();
-            tab = tab.child(div().px_4().pb_3().child(self.line_served(
+            tab = tab.child(div().px(px(PANE_SIDE)).pb_3().child(self.line_served(
                 depot,
                 &stage.stage,
                 None,
@@ -1400,7 +1392,7 @@ impl Footplate {
         {
             tab = tab.child(
                 div()
-                    .px_4()
+                    .px(px(PANE_SIDE))
                     .pb_3()
                     .child(self.line_filed_row(filed, palette, cx)),
             );
@@ -1417,7 +1409,7 @@ impl Footplate {
         group: &LineGroup,
         palette: Palette,
     ) -> Div {
-        let mut facts = div().flex().flex_col().gap_2().px_4().py_3();
+        let mut facts = div().flex().flex_col().gap_2().px(px(PANE_SIDE)).py_3();
         let row = |label: &str, value: Div| {
             div()
                 .flex()
@@ -1425,20 +1417,20 @@ impl Footplate {
                 .gap_3()
                 .child(
                     div()
-                        .w(px(96.))
+                        .w(rems(5.))
                         .flex_none()
-                        .text_size(rems(TYPE_META))
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .child(label.to_string()),
                 )
                 .child(value)
         };
         facts = facts.child(row(
-            "runner",
+            "Runner",
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(rems(TYPE_META))
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.text)
                 .debug_selector(|| "context facts runner".to_string())
                 .child(format!(
@@ -1449,7 +1441,7 @@ impl Footplate {
         ));
         if let Some((label, value)) = runner_detail(group) {
             let value = match label {
-                "command" => div()
+                "Command" => div()
                     .flex_1()
                     .min_w_0()
                     .text_size(rems(TYPE_CODE))
@@ -1458,7 +1450,7 @@ impl Footplate {
                 _ => div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.text)
                     .child(value),
             };
@@ -1481,11 +1473,11 @@ impl Footplate {
         };
         if let Some(seats) = seats {
             facts = facts.child(row(
-                "seats",
+                "Agents",
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.text)
                     .debug_selector(|| "context facts seats".to_string())
                     .child(seats),
@@ -1493,11 +1485,11 @@ impl Footplate {
         }
         if !group.members.is_empty() && group.runner != "manual" {
             facts = facts.child(row(
-                "members",
+                "Members",
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.text)
                     .debug_selector(|| "context facts members".to_string())
                     .child(group.members.join(", ")),
@@ -1506,7 +1498,7 @@ impl Footplate {
         match group.prompt.as_ref() {
             Some(prompt) => {
                 facts = facts.child(row(
-                    "prompt",
+                    "Prompt",
                     div()
                         .flex_1()
                         .min_w_0()
@@ -1518,11 +1510,11 @@ impl Footplate {
             }
             None => {
                 facts = facts.child(row(
-                    "prompt",
+                    "Prompt",
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(rems(TYPE_META))
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .debug_selector(|| "context facts prompt".to_string())
                         .child(model::line_no_prompt_words(group).to_string()),
@@ -1552,7 +1544,7 @@ impl Footplate {
                 Some(group) => model::line_no_prompt_words(group).to_string(),
                 None => "No group serves this stage, so there is no prompt.".to_string(),
             };
-            return div().p_4().child(
+            return div().p(px(PANE_SIDE)).child(
                 div()
                     .debug_selector(|| "context prompt none".to_string())
                     .text_color(palette.faint)
@@ -1567,20 +1559,24 @@ impl Footplate {
             palette,
             cx,
         ));
-        tab = tab.child(self.context_file(
-            key,
-            "context prompt",
-            &prompt.text,
-            open.prompt_whole,
-            palette,
-            cx,
-        ));
+        // The editor holds the text while it stands, as on the Stage tab.
+        let owner = PromptOwner::Group(group.name.clone());
+        if self.prompt_edit_at(depot, &owner).is_none() {
+            tab = tab.child(self.context_file(
+                key,
+                "context prompt",
+                &prompt.text,
+                open.prompt_whole,
+                palette,
+                cx,
+            ));
+        }
         if prompt.text.is_empty() && !prompt.error.is_empty() {
             tab = tab.child(
                 div()
-                    .px_4()
+                    .px(px(PANE_SIDE))
                     .pb_3()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .debug_selector(|| "context prompt error".to_string())
                     .child(match prompt.tried.is_empty() {
@@ -1589,15 +1585,12 @@ impl Footplate {
                     }),
             );
         }
-        let owner = PromptOwner::Group(group.name.clone());
-        if let Some(editor) = self.prompt_editor(depot, &owner, "context prompt", true, palette, cx)
-        {
-            tab = tab.child(div().px_4().pb_3().child(editor));
+        if let Some(editor) = self.prompt_editor(depot, &owner, "context prompt", palette, cx) {
+            tab = tab.child(div().px(px(PANE_SIDE)).py_3().child(editor));
         }
-        if let Some(saved) =
-            self.prompt_saved(depot, &owner, prompt, "context prompt", true, palette, cx)
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "context prompt", palette, cx)
         {
-            tab = tab.child(div().px_4().pb_3().child(saved));
+            tab = tab.child(div().px(px(PANE_SIDE)).pb_3().child(saved));
         }
         tab
     }
@@ -1616,7 +1609,7 @@ impl Footplate {
             return div();
         };
         let Some(prompt) = Self::context_role(open, model) else {
-            return div().p_4().child(
+            return div().p(px(PANE_SIDE)).child(
                 div()
                     .debug_selector(|| "context role none".to_string())
                     .text_color(palette.faint)
@@ -1631,20 +1624,23 @@ impl Footplate {
             palette,
             cx,
         ));
-        tab = tab.child(self.context_file(
-            key,
-            "context role",
-            &prompt.text,
-            open.role_whole,
-            palette,
-            cx,
-        ));
+        let owner = PromptOwner::Crew(member.clone());
+        if self.prompt_edit_at(depot, &owner).is_none() {
+            tab = tab.child(self.context_file(
+                key,
+                "context role",
+                &prompt.text,
+                open.role_whole,
+                palette,
+                cx,
+            ));
+        }
         if prompt.text.is_empty() && !prompt.error.is_empty() {
             tab = tab.child(
                 div()
-                    .px_4()
+                    .px(px(PANE_SIDE))
                     .pb_3()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .debug_selector(|| "context role error".to_string())
                     .child(match prompt.tried.is_empty() {
@@ -1653,14 +1649,11 @@ impl Footplate {
                     }),
             );
         }
-        let owner = PromptOwner::Crew(member.clone());
-        if let Some(editor) = self.prompt_editor(depot, &owner, "context role", true, palette, cx) {
-            tab = tab.child(div().px_4().pb_3().child(editor));
+        if let Some(editor) = self.prompt_editor(depot, &owner, "context role", palette, cx) {
+            tab = tab.child(div().px(px(PANE_SIDE)).py_3().child(editor));
         }
-        if let Some(saved) =
-            self.prompt_saved(depot, &owner, prompt, "context role", true, palette, cx)
-        {
-            tab = tab.child(div().px_4().pb_3().child(saved));
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "context role", palette, cx) {
+            tab = tab.child(div().px(px(PANE_SIDE)).pb_3().child(saved));
         }
         tab
     }
@@ -1689,10 +1682,8 @@ impl Footplate {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .px_4()
-                .py_2p5()
-                .border_b_1()
-                .border_color(palette.line)
+                .px(px(PANE_SIDE))
+                .pt_4()
                 .child(
                     div()
                         .flex()
@@ -1725,11 +1716,11 @@ impl Footplate {
                 (Some(prime), _) => {
                     return tab.child(prime_list(prime, member, mono.as_ref(), palette));
                 }
-                (None, Some(notice)) => ("context prime notice", notice.to_string()),
+                (None, Some(notice)) => ("context prime notice", begun(notice)),
                 (None, None) => ("context prime reading", "Reading the prime…".to_string()),
             }
         };
-        let mut said = div().flex().flex_col().gap_2().p_4().child(
+        let mut said = div().flex().flex_col().gap_2().p(px(PANE_SIDE)).child(
             div()
                 .debug_selector(move || selector.to_string())
                 .text_color(palette.faint)
@@ -1738,7 +1729,7 @@ impl Footplate {
         if selector == "context prime notice" {
             said = said.child(
                 div()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .debug_selector(|| "context prime retry".to_string())
                     .child("Press Context again to try again."),
@@ -1747,10 +1738,10 @@ impl Footplate {
         tab.child(said)
     }
 
-    /// A stage drawer's foot: Copy path on a file, and on a prompt
-    /// Edit with what an edit does. The Group tab carries none: its
+    /// A stage drawer's foot: Copy Path on a file, and on a prompt
+    /// Edit… with what an edit does. The Group tab carries none: its
     /// Served by… stands in its body. None while the prompt's editor stands
-    /// open: its Cancel and Save… are the foot then.
+    /// open: its Cancel and Review… are the foot then.
     fn context_footer(
         &self,
         open: &ContextOpen,
@@ -1764,21 +1755,7 @@ impl Footplate {
             ContextTab::Role | ContextTab::Prime => None,
             ContextTab::Stage => {
                 let file = stage.stage_file.as_ref()?;
-                let path = file.path.clone();
-                Some(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .px_4()
-                        .py_2p5()
-                        .border_t_1()
-                        .border_color(palette.line)
-                        .child(Self::copy_path(&path)),
-                )
+                Some(Self::context_foot(palette).child(Self::copy_path(&file.path)))
             }
             ContextTab::Prompt => {
                 let ContextSubject::Stage { depot, .. } = &open.subject else {
@@ -1787,65 +1764,13 @@ impl Footplate {
                 let group = stage.route.as_ref().and_then(|route| route.chain.first())?;
                 let prompt = group.prompt.as_ref()?;
                 let owner = PromptOwner::Group(group.name.clone());
-                if self.prompt_edit_at(depot, &owner).is_some() {
-                    return None;
-                }
-                let mut foot = div()
-                    .flex_none()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .py_2p5()
-                    .border_t_1()
-                    .border_color(palette.line);
-                let mut editable = false;
-                match (model::prompt_editable(prompt), prompt.why.is_empty()) {
-                    (true, _) => {
-                        editable = true;
-                        let (depot, prompt) = (depot.clone(), prompt.clone());
-                        foot = foot.child(
-                            Button::new("context edit")
-                                .outline()
-                                .label("Edit")
-                                .debug_selector(|| "context edit".to_string())
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.edit_prompt(&depot, &owner, &prompt, window, cx)
-                                })),
-                        );
-                    }
-                    (false, false) => {
-                        foot = foot.child(
-                            div()
-                                .text_size(rems(TYPE_META))
-                                .text_color(palette.faint)
-                                .debug_selector(|| "context edit why".to_string())
-                                .child(prompt.why.clone()),
-                        );
-                    }
-                    (false, true) => {}
-                }
-                foot = foot.child(Self::copy_path(&prompt.path));
-                if editable {
-                    foot = foot.child(
-                        div()
-                            .w_full()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .debug_selector(|| "context foot note".to_string())
-                            .child(edit_note(prompt, depot)),
-                    );
-                }
-                Some(foot)
+                self.context_prompt_foot(depot, owner, prompt, palette, cx)
             }
         }
     }
 
-    /// A crew drawer's foot: on the Role tab Edit with what an edit does,
-    /// and Copy path. The Prime tab lists, and carries none. None while the
-    /// role's editor stands open: its Cancel and Save… are the foot then.
+    /// A crew drawer's foot: on the Role tab Edit… with what an edit does,
+    /// and Copy Path. The Prime tab lists, and carries none.
     fn context_crew_footer(
         &self,
         open: &ContextOpen,
@@ -1861,66 +1786,83 @@ impl Footplate {
         }
         let prompt = Self::context_role(open, model)?;
         let owner = PromptOwner::Crew(member.clone());
+        self.context_prompt_foot(depot, owner, prompt, palette, cx)
+    }
+
+    /// The foot under a prompt, a group's or a crew member's: what an edit of
+    /// it does, or why it has none, over Copy Path and Edit…. None while its
+    /// editor stands open.
+    fn context_prompt_foot(
+        &self,
+        depot: &str,
+        owner: PromptOwner,
+        prompt: &LinePrompt,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         if self.prompt_edit_at(depot, &owner).is_some() {
             return None;
         }
-        let mut foot = div()
-            .flex_none()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .px_4()
-            .py_2p5()
-            .border_t_1()
-            .border_color(palette.line);
-        let mut editable = false;
-        match (model::prompt_editable(prompt), prompt.why.is_empty()) {
-            (true, _) => {
-                editable = true;
-                let (depot, prompt) = (depot.clone(), prompt.clone());
-                foot = foot.child(
-                    Button::new("context edit")
-                        .outline()
-                        .label("Edit")
-                        .debug_selector(|| "context edit".to_string())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.edit_prompt(&depot, &owner, &prompt, window, cx)
-                        })),
-                );
-            }
-            (false, false) => {
-                foot = foot.child(
+        let editable = model::prompt_editable(prompt);
+        let note = match editable {
+            true => Some(("context foot note", edit_note(prompt, depot))),
+            false => (!prompt.why.is_empty()).then(|| ("context edit why", prompt.why.clone())),
+        };
+        let edit = editable.then(|| {
+            let (depot, prompt) = (depot.to_string(), prompt.clone());
+            button_bezel("context edit", "Edit…")
+                .disabled(self.line_stale())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.edit_prompt(&depot, &owner, &prompt, window, cx)
+                }))
+        });
+        Some(
+            Self::context_foot(palette)
+                .children(note.map(|(selector, words)| {
+                    div().max_w(rems(READING_WIDTH / 16.)).child(
+                        div()
+                            .text_size(rems(TYPE_BODY))
+                            .text_color(palette.faint)
+                            .debug_selector(move || selector.to_string())
+                            .child(words),
+                    )
+                }))
+                .child(
                     div()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .debug_selector(|| "context edit why".to_string())
-                        .child(prompt.why.clone()),
-                );
-            }
-            (false, true) => {}
-        }
-        foot = foot.child(Self::copy_path(&prompt.path));
-        if editable {
-            foot = foot.child(
-                div()
-                    .w_full()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .debug_selector(|| "context foot note".to_string())
-                    .child(edit_note(prompt, depot)),
-            );
-        }
-        Some(foot)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(Self::copy_path(&prompt.path))
+                        .children(edit),
+                ),
+        )
     }
 
-    /// Copy path: the link word that returns the file's path whole.
-    fn copy_path(path: &str) -> Link {
+    /// The drawer's foot, which holds what can be done with what is read.
+    fn context_foot(palette: Palette) -> Div {
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .px(px(PANE_SIDE))
+            .py_3()
+            .border_t_1()
+            .border_color(palette.line)
+    }
+
+    /// Copy Path, which returns the file's path whole. Its words, not its
+    /// room, start where the foot's do.
+    fn copy_path(path: &str) -> Div {
         let path = path.to_string();
-        kit_link("context copy path".to_string(), "Copy path").on_click(move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
-        })
+        div().flex().child(
+            button_plain("context copy path", "Copy Path")
+                .ml(rems(-0.75))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
+                }),
+        )
     }
 }
 
@@ -1958,7 +1900,7 @@ mod tests {
         };
         assert_eq!(
             edit_note(&role, "yardr"),
-            "Save… shows the change line by line first. Once you confirm it, a bead is filed in yardr with the new text for a builder to commit; the prompt changes once that lands."
+            "Review… shows the change line by line first. Once you press File Bead, a bead is filed in yardr with the new text for a builder to commit; the prompt changes once that lands."
         );
     }
 
@@ -1972,7 +1914,7 @@ mod tests {
         };
         assert_eq!(
             runner_detail(&herdr),
-            Some(("harness", "claude · model opus".to_string()))
+            Some(("Harness", "claude · model opus".to_string()))
         );
         let bare = LineGroup {
             runner: "herdr".into(),
@@ -1980,7 +1922,7 @@ mod tests {
         };
         assert_eq!(
             runner_detail(&bare),
-            Some(("harness", "the harness's own".to_string()))
+            Some(("Harness", "the harness's own".to_string()))
         );
         let exec = LineGroup {
             runner: "exec".into(),
@@ -1989,7 +1931,7 @@ mod tests {
         };
         assert_eq!(
             runner_detail(&exec),
-            Some(("command", "scripts/merge-local --fast".to_string()))
+            Some(("Command", "scripts/merge-local --fast".to_string()))
         );
         let people = LineGroup {
             runner: "manual".into(),
@@ -1998,7 +1940,7 @@ mod tests {
         };
         assert_eq!(
             runner_detail(&people),
-            Some(("members", "jo, sam".to_string()))
+            Some(("Members", "jo, sam".to_string()))
         );
         let anyone = LineGroup {
             runner: "manual".into(),
@@ -2006,7 +1948,7 @@ mod tests {
         };
         assert_eq!(
             runner_detail(&anyone),
-            Some(("members", "anyone may move a bead on".to_string()))
+            Some(("Members", "Anyone may move a bead on".to_string()))
         );
         let peer = LineGroup {
             runner: "peer".into(),
@@ -2015,7 +1957,7 @@ mod tests {
         };
         assert_eq!(
             runner_detail(&peer),
-            Some(("yard", "elsewhere".to_string()))
+            Some(("Yard", "elsewhere".to_string()))
         );
         assert_eq!(runner_detail(&LineGroup::default()), None);
         assert_eq!(
@@ -2122,15 +2064,15 @@ mod tests {
         // saying where it has nothing; the operator's where the prime has
         // their words.
         assert_eq!(prime_items(&prime), 4);
-        assert_eq!(prime_label(Some(&prime)), "Prime · 4");
+        assert_eq!(prime_label(Some(&prime)), "Prime 4");
         prime.operator = None;
-        assert_eq!(prime_label(Some(&prime)), "Prime · 3");
+        assert_eq!(prime_label(Some(&prime)), "Prime 3");
         // An operator with neither style nor note is none.
         prime.operator = Some(PrimeOperator {
             name: "jo".into(),
             ..Default::default()
         });
-        assert_eq!(prime_label(Some(&prime)), "Prime · 3");
+        assert_eq!(prime_label(Some(&prime)), "Prime 3");
         // No prime read, as while it is read and where it is not made.
         assert_eq!(prime_label(None), "Prime");
         // The words of its files and memories.

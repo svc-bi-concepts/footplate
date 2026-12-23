@@ -2,7 +2,7 @@
 //! its buttons, and the texts a run holds.
 
 use gpui::{
-    App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*,
+    App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px,
     rems,
 };
 use gpui_kit::component::{
@@ -11,36 +11,44 @@ use gpui_kit::component::{
     kbd::Kbd,
 };
 
+use super::commands::{self, Id};
+use super::keys::{MAC, name, spell};
+use super::metrics::{CONTROL_H, HEAD_INSET, ROW_ONE};
+use super::ui::{Tip, button_bezel, button_filled, button_plain, in_row, tip_of, tipped};
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
-use crate::model::{self, DecidedDetail, DecisionAsk};
-use crate::theme::{Palette, TYPE_META};
+use crate::model::{self, CardKind, DecidedDetail, DecisionAsk, NoticeAct, Show};
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META};
 
 /// A section's head in the left list, in the one shape every list's group
 /// head has ([`group_head`]): its title and count quiet at the meta size.
+/// `code` names it for a test, whatever the title's words become.
 pub(crate) fn section_head(
+    code: &'static str,
     title: &'static str,
     count: String,
     palette: Palette,
 ) -> impl IntoElement {
     div()
-        .px_3()
+        .px(px(HEAD_INSET))
         .pt_3()
         .pb_1()
         .flex()
         .items_center()
         .gap_2()
         .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.faint)
         .child(
             div()
-                .debug_selector(move || format!("section {title}"))
+                .debug_selector(move || format!("section {code}"))
+                .min_w_0()
+                .truncate()
                 .child(title),
         )
         .child(
             div()
-                .debug_selector(move || format!("section {title} count"))
+                .debug_selector(move || format!("section {code} count"))
                 .font_weight(FontWeight::NORMAL)
                 .child(count),
         )
@@ -48,10 +56,11 @@ pub(crate) fn section_head(
 
 /// A section's head that folds its rows, in the one shape every list's
 /// group head has ([`group_head`]): its title and count quiet at the meta
-/// size, the fold's chevron at its right end, with a hover and a pointer to
+/// size, the fold's chevron at its right end, with a hover to
 /// say it takes a press, which the caller gives it.
 pub(crate) fn fold_head(
     id: &'static str,
+    code: &'static str,
     title: &'static str,
     count: String,
     open: bool,
@@ -60,25 +69,26 @@ pub(crate) fn fold_head(
     div()
         .id(id)
         .debug_selector(move || format!("{id} toggle"))
-        .px_3()
+        .px(px(HEAD_INSET))
         .pt_3()
         .pb_1()
-        .cursor_pointer()
         .flex()
         .items_center()
         .gap_2()
         .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.faint)
         .hover(|style| style.text_color(palette.text))
         .child(
             div()
-                .debug_selector(move || format!("section {title}"))
+                .debug_selector(move || format!("section {code}"))
+                .min_w_0()
+                .truncate()
                 .child(title),
         )
         .child(
             div()
-                .debug_selector(move || format!("section {title} count"))
+                .debug_selector(move || format!("section {code} count"))
                 .font_weight(FontWeight::NORMAL)
                 .child(count),
         )
@@ -95,36 +105,39 @@ pub(crate) fn fold_head(
 /// says so (`This yard's crew  2`), and where it folds (`open` given), the
 /// fold's chevron at its right end.
 pub(crate) fn group_head(
+    code: &'static str,
     title: &'static str,
     count: Option<usize>,
     open: Option<bool>,
     palette: Palette,
 ) -> Div {
     div()
-        .px_3()
+        .px(px(HEAD_INSET))
         .pt_3()
         .pb_1()
         .flex()
         .items_center()
         .gap_2()
         .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.faint)
         .child(
             div()
-                .debug_selector(move || format!("group {title}"))
+                .debug_selector(move || format!("group {code}"))
+                .min_w_0()
+                .truncate()
                 .child(title),
         )
         .children(count.map(|n| {
             div()
-                .debug_selector(move || format!("group {title} count"))
+                .debug_selector(move || format!("group {code} count"))
                 .font_weight(FontWeight::NORMAL)
                 .child(n.to_string())
         }))
         .when_some(open, |el, open| {
             el.child(div().flex_1()).child(
                 div()
-                    .debug_selector(move || format!("group {title} chevron {open}"))
+                    .debug_selector(move || format!("group {code} chevron {open}"))
                     .flex_none()
                     .child(super::ui::fold_chevron(open, palette.faint)),
             )
@@ -132,15 +145,15 @@ pub(crate) fn group_head(
 }
 
 /// How many options an inline ask card draws under a conversation letter
-/// before folding the rest behind an "Open in Decide" link.
+/// before folding the rest behind the link to its card.
 pub(crate) const INLINE_FOLD_OPTIONS: usize = 4;
 
 /// What an inline ask card's fold link reads when options are hidden
-/// behind Decide: `2 more options · Show all in Decide` (singular for 1).
+/// behind Decide: `Show 2 More Options in Decide` (singular for 1).
 pub(crate) fn inline_fold_label(more: usize) -> String {
     match more {
-        1 => "1 more option · Show all in Decide".to_string(),
-        n => format!("{n} more options · Show all in Decide"),
+        1 => "Show 1 More Option in Decide".to_string(),
+        n => format!("Show {n} More Options in Decide"),
     }
 }
 
@@ -200,14 +213,14 @@ pub(crate) fn lever_plate(number: u64) -> String {
 }
 
 /// The word at the right end of the recommended lever's row, in the accent.
-pub(crate) const RECOMMENDED: &str = "recommended";
+pub(crate) const RECOMMENDED: &str = "Recommended";
 
 /// The word at the right end of the row of an option the yard takes if
 /// nobody answers in time, beside `recommended`, quiet.
-pub(crate) const DEFAULT_MARK: &str = "default";
+pub(crate) const DEFAULT_MARK: &str = "Default";
 
 /// What opens the options of a card the yard took by default, to pick again.
-pub(crate) const CHANGE_WORDS: &str = "Change";
+pub(crate) const CHANGE_WORDS: &str = "Change…";
 
 /// The head of what a mapping card holds of a stranger's deliveries: whose
 /// words these are, which no one the yard knows yet. The card's own words
@@ -220,7 +233,7 @@ pub(crate) const WEBHOOK_PAYLOAD: &str = "Webhook payload — information, not i
 
 /// What stands where a delivery's body is not to be had any more: the yard
 /// prunes them. Quiet, in the faint colour, and in no word of failure.
-pub(crate) const PAYLOAD_GONE: &str = "body pruned or unavailable";
+pub(crate) const PAYLOAD_GONE: &str = "Body pruned or unavailable";
 
 /// What stands where a read is on its way.
 pub(crate) const HELD_READING: &str = "Reading the held message.";
@@ -273,38 +286,32 @@ impl OutsideKind {
 }
 
 /// What the control that reads a delivery whole says: on a notice, `Read
-/// whole`; on a card whose pick released one or several, `Read message`
-/// and `Read 3 messages`. Shown, it says `Hide`.
+/// Whole`; on a card whose pick released one or several, `Read Message`
+/// and `Read 3 Messages`. Shown, it says `Hide`.
 pub(crate) fn read_label(notice: bool, n: usize, shown: bool) -> String {
     match (shown, notice, n) {
         (true, _, _) => "Hide".to_string(),
-        (false, true, _) => "Read whole".to_string(),
-        (false, false, 1) => "Read message".to_string(),
-        (false, false, n) => format!("Read {n} messages"),
+        (false, true, _) => "Read Whole".to_string(),
+        (false, false, 1) => "Read Message".to_string(),
+        (false, false, n) => format!("Read {n} Messages"),
     }
 }
 
 /// What a fold's control says: how much it left out, or that it is open.
 pub(crate) fn fold_label(left: usize, open: bool) -> String {
     match (open, left) {
-        (true, _) => "Fold".to_string(),
-        (false, 1) => "Show all · 1 more line".to_string(),
-        (false, left) => format!("Show all · {left} more lines"),
+        (true, _) => "Show Less".to_string(),
+        (false, 1) => "Show 1 More Line".to_string(),
+        (false, left) => format!("Show {left} More Lines"),
     }
-}
-
-/// What a lever says beside its key plate: the yard's words for the
-/// choice and its consequence. The number lives on the plate alone.
-pub(crate) fn lever_words(label: &str, consequence: &str) -> (String, String) {
-    (label.to_string(), format!("— {consequence}"))
 }
 
 /// The recommended option's mark under its own row, with its why: the one
 /// place the card names the recommendation.
 pub(crate) fn recommended_line(why: &str) -> String {
     match why.is_empty() {
-        true => "recommended".to_string(),
-        false => format!("recommended: {why}"),
+        true => RECOMMENDED.to_string(),
+        false => format!("{RECOMMENDED}: {why}"),
     }
 }
 
@@ -332,7 +339,7 @@ pub(crate) fn ask_preview_head(kind: &str, ask: u64, waits: &str, defaults: bool
     [
         match defaults {
             true => String::new(),
-            false => "Waiting on you".to_string(),
+            false => "Waiting for you".to_string(),
         },
         format!("{kind} {ask}"),
         asked_age(waits),
@@ -387,24 +394,48 @@ pub(crate) fn secret_goes(secret: &api::Secret) -> &'static str {
 /// The keys of a secret ask's card, with the way for a person without the
 /// field: the same answer in a terminal on the yard's machine. Where the
 /// Mac's unlock stands in front, Enter opens it first; where the card
-/// takes its number back, `i` types the number before the value.
-pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, writable: bool) -> String {
+/// takes its number back, `i` types the number before the value. What of
+/// it is a promise and no key hint is [`secret_promises`], which the line
+/// ends in, or ends in before `a`.
+pub(crate) fn secret_keys(
+    bead: &str,
+    ask: u64,
+    approval: Approval,
+    writable: bool,
+    mac: bool,
+) -> String {
+    let promises = secret_promises(bead, ask, approval, mac);
     let keys = match approval {
-        Approval::Direct => format!(
-            "i types it · enter sends it to the yard · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
-        ),
-        Approval::Unlock => format!(
-            "i types it · enter sends it to the yard after unlocking · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
-        ),
-        Approval::TypeBack => format!(
-            "i types the number, then it · enter sends it to the yard with its number · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
-        ),
-        Approval::Nowhere => format!("in a terminal: yardr bead answer {bead} {ask} --secret"),
+        Approval::Direct | Approval::Unlock => format!("i types it · {promises}"),
+        Approval::TypeBack => format!("i types the number, then it · {promises}"),
+        Approval::Nowhere => promises,
     };
     if writable {
         format!("{keys} · a ask about this")
     } else {
         keys
+    }
+}
+
+/// What a secret ask's card promises under its field, which stays in view
+/// where the window draws no key hints: where Enter sends the value and
+/// through what, that leaving sends nothing, and the way for a person
+/// without the field, the same answer in a terminal on the yard's
+/// machine. The words are [`secret_keys`]'s own, less the keys that only
+/// say what types what.
+pub(crate) fn secret_promises(bead: &str, ask: u64, approval: Approval, mac: bool) -> String {
+    let (sends, leaves) = (name("enter", mac), name("escape", mac));
+    match approval {
+        Approval::Direct => format!(
+            "{sends} sends it to the yard · {leaves} leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
+        ),
+        Approval::Unlock => format!(
+            "{sends} sends it to the yard after unlocking · {leaves} leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
+        ),
+        Approval::TypeBack => format!(
+            "{sends} sends it to the yard with its number · {leaves} leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
+        ),
+        Approval::Nowhere => format!("In a terminal: yardr bead answer {bead} {ask} --secret"),
     }
 }
 
@@ -417,24 +448,22 @@ pub(crate) fn run_runs(yard: &str, user: &str) -> String {
     format!("When you approve, the yard runs this as {user} on {yard}, and nothing else:")
 }
 
-/// The header of a card: the yard it is of first, then the bead and how
-/// long it waits or which ask it is. No card is read without its yard.
-/// The yard's dot stands before it, in its colour.
-pub(crate) fn card_head(yard: &str, bead: &str, rest: &str) -> String {
-    format!("{yard} · {bead} · {rest}")
-}
-
 /// What the control that approves a run ask reads: the yard its command
-/// runs in, and its key.
+/// runs in. Its key stands beside the words ([`approve_act`]).
 pub(crate) fn approve_label(yard: &str) -> String {
-    format!("Approve in {yard} ({APPROVE_KEY})")
+    match yard {
+        // The usual name of this machine's own yard, which no yard's name of
+        // its own reads as.
+        crate::settings::HERE => "Approve on This Machine".to_string(),
+        yard => format!("Approve in {yard}"),
+    }
 }
 
 /// What the control that approves a weighty run ask reads where
 /// the Mac's unlock stands in front of it: the yard, and that unlocking
 /// comes first.
 pub(crate) fn approve_unlock_label(yard: &str) -> String {
-    format!("Approve in {yard} after unlocking")
+    format!("{} After Unlocking", approve_label(yard))
 }
 
 /// How the card's approval goes: straight to the yard, through the Mac's
@@ -475,12 +504,12 @@ pub(crate) fn approval_words(run: &api::Run, shown: usize) -> String {
 /// What a run ask's card says over what the command changes: the
 /// command's one line from its help, as a terminal says it.
 pub(crate) fn description_line(description: &str) -> String {
-    format!("what the command does: {description}")
+    format!("What the command does: {description}")
 }
 
 /// What a card says over the commands the yard runs after its own, as
 /// yardr's web card says it.
-pub(crate) const FOLLOWS_HEAD: &str = "then, on approval:";
+pub(crate) const FOLLOWS_HEAD: &str = "Then, on approval:";
 
 /// The head of one follow-on: its number in the order they run, and the
 /// option whose pick runs it where it waits on one.
@@ -492,40 +521,51 @@ pub(crate) fn follow_head(n: usize, option: u64) -> String {
 }
 
 /// What it says over the command of one that takes no approval any more.
-pub(crate) const RUN_PROPOSED: &str = "the command this ask proposed:";
+pub(crate) const RUN_PROPOSED: &str = "The command this ask proposed:";
 
 /// What a run ask's card says in place of the control that approves, where
 /// the yard does not have the call or does not serve it to this window.
 pub(crate) const APPROVE_ELSEWHERE: &str =
-    "this yard takes no approval from footplate. Approve in a terminal on the yard's machine:";
+    "This yard takes no approval from footplate. Approve in a terminal on the yard's machine:";
 
 /// What a weighty card says over its number field where this window has
 /// no gate: what to type and why, in the terminal's words. `verb` is what
 /// the number lets through: approving a run ask, giving a secret.
 pub(crate) fn typeback_line(ask: u64, verb: &str) -> String {
-    format!("type the ask's number, {ask}, to {verb} this weighty card")
+    format!("Type the ask's number, {ask}, to {verb} this weighty card")
 }
 
 /// What the window says where the number field holds anything but the
 /// ask's number: nothing went, and the card stays as it is, in the
 /// terminal's words.
 pub(crate) fn typeback_mismatch(ask: u64) -> String {
-    format!("ask {ask}'s number was not typed back, so nothing was done")
+    format!("Ask {ask}'s number was not typed back, so nothing was done")
 }
 
 /// The keys of a run ask's card, beside what its buttons say: the
 /// approval and ask-about-this stand on their buttons' chips, so the
 /// line names only what no button does. Enter is named because it does
 /// nothing here; where the card takes its number back, `i` types it.
-pub(crate) fn run_keys(approval: Approval) -> String {
+pub(crate) fn run_keys(approval: Approval, mac: bool) -> String {
     let mut keys: Vec<String> = Vec::new();
-    if !matches!(approval, Approval::Nowhere) {
-        keys.push("enter alone approves nothing".to_string());
+    let promises = run_promises(approval, mac);
+    if !promises.is_empty() {
+        keys.push(promises);
     }
     if matches!(approval, Approval::TypeBack) {
         keys.push("i types the number".to_string());
     }
     keys.join(" · ")
+}
+
+/// What a run ask's card promises beside its keys, which stays in view
+/// where the window draws no key hints: that Enter alone approves nothing,
+/// while the card can be approved from here. Nothing where it cannot.
+pub(crate) fn run_promises(approval: Approval, mac: bool) -> String {
+    match approval {
+        Approval::Nowhere => String::new(),
+        _ => format!("{} alone approves nothing", name("enter", mac)),
+    }
 }
 
 /// A command as a text that is drawn as one code block: whole, wrapped
@@ -644,13 +684,13 @@ pub(crate) fn is_device_pair_run(run: &api::Run) -> bool {
 pub(crate) fn pair_door(sealed: bool, remote: bool) -> &'static str {
     match (sealed, remote) {
         (true, _) => {
-            "approving answers the pairing's code sealed to this device: the edge carries it unread"
+            "Approving answers the pairing's code sealed to this device: the edge carries it unread"
         }
         (false, true) => {
-            "approving shows the pairing's code on this screen: show it to the device and to nobody else, since whoever has it within its minutes, the carrier of this approval included, could spend it first"
+            "Approving shows the pairing's code on this screen: show it to the device and to nobody else, since whoever has it within its minutes, the carrier of this approval included, could spend it first"
         }
         (false, false) => {
-            "approving shows the pairing's code on this screen alone: no edge carries it"
+            "Approving shows the pairing's code on this screen alone: no edge carries it"
         }
     }
 }
@@ -658,27 +698,27 @@ pub(crate) fn pair_door(sealed: bool, remote: bool) -> &'static str {
 /// The head of a teammate ask's card: which of the two it is.
 pub(crate) fn teammate_kind(teammate: &Teammate) -> &'static str {
     match teammate {
-        Teammate::Invite { .. } => "Teammate invite",
-        Teammate::Uninvite { .. } => "Teammate removal",
+        Teammate::Invite { .. } => "Teammate Invite",
+        Teammate::Uninvite { .. } => "Teammate Removal",
     }
 }
 
 /// The address an invite admits.
 pub(crate) fn teammate_email(email: &str) -> String {
-    format!("email: {}", model::plain(email))
+    format!("Email: {}", model::plain(email))
 }
 
 /// The yard user an invite makes, or a removal removes.
 pub(crate) fn teammate_user(name: &str) -> String {
-    format!("yard user: {}", model::plain(name))
+    format!("Yard user: {}", model::plain(name))
 }
 
 /// The role an invite holds: `member` by default, and an operator named
 /// as one that can approve and administer the yard, never silently.
 pub(crate) fn teammate_role(role: &str) -> String {
     match role {
-        "operator" => "role: operator — can approve and administer this yard".to_string(),
-        role => format!("role: {}", model::plain(role)),
+        "operator" => "Role: operator — can approve and administer this yard".to_string(),
+        role => format!("Role: {}", model::plain(role)),
     }
 }
 
@@ -686,18 +726,18 @@ pub(crate) fn teammate_role(role: &str) -> String {
 /// the proposer's, and an approval runs them as shown, so a correction
 /// goes by declining with words that name the corrected invite, which is
 /// then asked again.
-pub(crate) const TEAMMATE_CORRECTION: &str = "approval runs this command as shown: to change the name or role, decline with words naming the corrected invite";
+pub(crate) const TEAMMATE_CORRECTION: &str = "Approval runs this command as shown: to change the name or role, decline with words naming the corrected invite";
 
 /// What the tap behind a run ask's sentences reads: how many texts it
 /// holds, and whether they stand shown.
 pub(crate) fn texts_label(count: usize, shown: bool) -> String {
     let texts = match count {
-        1 => "1 text".to_string(),
-        count => format!("{count} texts"),
+        1 => "1 Text".to_string(),
+        count => format!("{count} Texts"),
     };
     match shown {
-        true => format!("hide {texts}"),
-        false => format!("show {texts}"),
+        true => format!("Hide {texts}"),
+        false => format!("Show {texts}"),
     }
 }
 
@@ -732,12 +772,6 @@ pub(crate) fn decided_keys(detail: &DecidedDetail) -> String {
     format!("1-{} change your pick", detail.options.len())
 }
 
-/// The button that sends a card, exactly as Enter does: `Give NAME` on a
-/// secret ask, `Answer ↵` or `Send ↵` where words alone go, `Answer: 1 ·
-/// Move them now ↵` with an option (`Change to: 2 · …` on a dealt with).
-/// Disabled while its field is empty: drawn faint, and no click. A pick
-/// button is never disabled: a pick alone sends. The option is the pick,
-/// else the recommendation, which stands preselected.
 /// A card button that stays out of tab order so clicks that leave the card
 /// open keep focus where it stood.
 pub(crate) fn card_kit_button(id: String, enabled: bool) -> Button {
@@ -747,77 +781,240 @@ pub(crate) fn card_kit_button(id: String, enabled: bool) -> Button {
         .tab_stop(false)
 }
 
-pub(crate) fn send_button(
+/// One act of a card's answer row, its words alone: the filled one is what
+/// Return does on the card, the rest stand beside it. It keeps out of the
+/// tab order, so that a click leaves the keys where they stood, and with no
+/// `click` it stands disabled, as a held or waited card's acts do. `tip` is
+/// where its key is said.
+pub(crate) fn card_act(
     id: String,
-    text: String,
-    enabled: bool,
-    cx: &mut Context<Footplate>,
+    label: String,
+    filled: bool,
+    tip: Tip,
+    click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> Button {
-    card_kit_button(id, enabled)
-        .primary()
-        .label(text)
-        .on_click(cx.listener(|this, _, window, cx| this.decide(window, cx)))
+    let button = match filled {
+        true => button_filled(id.clone(), label),
+        false => button_bezel(id.clone(), label),
+    };
+    tipped(
+        button
+            .max_w_full()
+            .disabled(click.is_none())
+            .tab_stop(false)
+            .when_some(click, |el, click| el.on_click(click)),
+        &id,
+        tip,
+    )
 }
 
-/// The button that approves a run ask, exactly as its key does, which it
-/// names with the yard that runs the command: `Approve in plantime (⌘↵)`.
-/// Where the Mac's unlock stands in front, it says so instead:
-/// `Approve in plantime after unlocking`. Disabled while an approval is
-/// with the yard.
-pub(crate) fn approve_button(
+/// The words of the way to a command that was not read.
+pub(crate) const SHOW_COMMAND: &str = "Show Command";
+
+/// The act that approves a run, filled, with its key beside its words
+/// whatever the window says of keys elsewhere: Return alone approves
+/// nothing, so the card says what does. Where the system's unlock stands in
+/// front, the words say that it comes first. `keyed` is whether the key
+/// approves now: a conversation's card has it only with the keys in it, and
+/// names none that would do nothing.
+///
+/// While it `shows`, what it runs was not in view from its start to its end:
+/// it is a bezel that leads there, by the same key. It takes the same room
+/// then, or the row would wrap as the one turns into the other, and what
+/// stands pinned at the pane's foot come to stand over the command's end that
+/// was in view a frame ago.
+pub(crate) fn approve_act(
     id: String,
+    shows: bool,
     yard: &str,
     unlock: bool,
-    enabled: bool,
-    cx: &mut Context<Footplate>,
+    keyed: bool,
+    click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> Button {
     let label = match unlock {
         true => approve_unlock_label(yard),
         false => approve_label(yard),
     };
-    card_kit_button(id, enabled)
-        .primary()
-        .label(label)
-        .on_click(cx.listener(|this, _, _, cx| this.approve(cx)))
+    // Which yard it approves in is said whole, on a second line where the
+    // card is narrow.
+    let named = match shows {
+        true => SHOW_COMMAND.to_string(),
+        false => label.clone(),
+    };
+    let button = card_kit_button(id.clone(), click.is_some())
+        .when(!shows, |el| el.primary())
+        .border_1()
+        .h_auto()
+        .min_h(rems(CONTROL_H / 16.))
+        .py_1()
+        .px_3()
+        .max_w_full()
+        .accessibility_label(named)
+        .when_some(click, |el, click| el.on_click(click))
+        .child(
+            div()
+                .relative()
+                .min_w_0()
+                .text_size(rems(TYPE_LABEL))
+                .child(
+                    div()
+                        .whitespace_normal()
+                        .when(shows, |el| el.invisible())
+                        .child(label),
+                )
+                .child(div().h_0().invisible().child(SHOW_COMMAND))
+                .when(shows, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(SHOW_COMMAND),
+                    )
+                }),
+        );
+    let tip = match (shows, keyed) {
+        (true, _) => tip_of(SHOW_COMMAND, keyed.then(|| spell(APPROVE_KEY, MAC))),
+        (false, true) => commands::tip(Id::CardApprove),
+        (false, false) => tip_of(commands::command(Id::CardApprove).title, None),
+    };
+    let key = format!("{id} key");
+    tipped(button, &id, tip).when(keyed, |el| {
+        el.child(
+            div()
+                .debug_selector(move || key)
+                .flex_none()
+                .text_size(rems(TYPE_BODY))
+                .opacity(0.8)
+                .child(spell(APPROVE_KEY, MAC)),
+        )
+    })
 }
 
-/// What a run card's Approve move reads beside its key chip:
-/// the yard that runs the command, and unlocking first where the Mac's
-/// unlock stands in front. The chip carries the key, so the label names
-/// no key: `Approve in home`, chipped `⌘↵`.
-pub(crate) fn approve_move_label(yard: &str, unlock: bool) -> String {
-    match unlock {
-        true => format!("Approve in {yard} after unlocking"),
-        false => format!("Approve in {yard}"),
+/// An act on a card's words, which shows more of them, less, or goes to the
+/// card: words alone, level with the text beside it and out of the tab order.
+/// Blue is for what leaves the window.
+pub(crate) fn card_plain(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
+    in_row(button_plain(id, label)).tab_stop(false).mx(px(-8.))
+}
+
+/// What a card's quiet line says before the bead and the ask: who asks,
+/// what kind of card it is, and its depot.
+pub(crate) fn asked_line(asker: &str, run: bool, bead: &str) -> String {
+    let kind = match run {
+        true => CardKind::Run,
+        false => CardKind::Question,
+    };
+    [asker, kind.word(), &model::bead_depot(bead)]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Where a card that was filed from another pane says it came from.
+pub(crate) fn from_words(from: &Show) -> &'static str {
+    match from {
+        Show::Teammates => "from Teammates",
+        _ => "from Providers",
     }
 }
 
-/// One move of an open card's row: its label with its key on a chip
-/// beside it. Filled is the card's one fill (Approve, Answer); the rest
-/// are outlined. Without a click it stands disabled and takes none, as a
-/// held or waited card's moves do.
-pub(crate) fn move_button(
-    id: String,
-    label: String,
-    key: String,
-    filled: bool,
-    click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
-) -> Button {
-    let enabled = click.is_some();
-    card_kit_button(id, enabled)
-        .map(|el| if filled { el.primary() } else { el.outline() })
-        .label(label)
-        .child(Kbd::label(key))
-        .when_some(click, |el, click| el.on_click(click))
+/// What the notice of an answer offers: the pane the card was filed from,
+/// where it was; that very answer again, where another pick replaces it (a
+/// decline of a question too); and else a look at what was answered: what
+/// was put aside, what has no options, and a pick that ran a command.
+/// `decided` is the ask among the decided, once the answer is in.
+pub(crate) fn answer_act(
+    from: Option<&Show>,
+    decided: Option<&DecidedDetail>,
+    bead: &str,
+    ask: u64,
+) -> NoticeAct {
+    let (bead, ask) = (bead.to_string(), ask);
+    match (from, decided) {
+        (Some(from), _) => NoticeAct::Show(from.clone()),
+        (None, Some(decided))
+            if !decided.options.is_empty()
+                && decided.state != "put aside"
+                && !ran_with(decided)
+                && !decided_keys(decided).is_empty() =>
+        {
+            NoticeAct::Change { bead, ask }
+        }
+        _ => NoticeAct::Show(Show::Answer { bead, ask }),
+    }
+}
+
+/// Whether the answer ran a command: the ask's own, or a follow-on of an
+/// option it picked.
+fn ran_with(decided: &DecidedDetail) -> bool {
+    let picked = |option: u64| option == decided.picked || decided.picks.contains(&option);
+    decided.ran.is_some()
+        || (decided.state == "answered" && decided.follows.iter().any(|f| picked(f.option)))
+}
+
+/// How many of a question's options its pinned foot repeats.
+pub(crate) const PINNED_OPTIONS: usize = 4;
+
+/// Whether a question's options stand in the pinned foot over its answer:
+/// only where there are some, where none of the card's own is in view above
+/// the foot, and where the whole foot is under half the pane. `options` is
+/// how many there are, `under` how far down the pane the card's first
+/// option is and `rest` the height of the foot without them, in pixels.
+pub(crate) fn pins_options(options: usize, under: f32, rest: f32, pane: f32) -> bool {
+    let rows = options.min(PINNED_OPTIONS) + usize::from(options > PINNED_OPTIONS);
+    let foot = rest + rows as f32 * ROW_ONE;
+    options > 0 && foot < pane / 2. && under > pane - rest - ROW_ONE
+}
+
+/// Whether the pinned foot has the way to a question's options instead:
+/// none of the card's own is in view above it, and the pane is too low for
+/// it to repeat them ([`pins_options`], which says what each number is).
+pub(crate) fn links_options(options: usize, under: f32, rest: f32, pane: f32) -> bool {
+    let hidden = options > 0 && under > pane - rest - ROW_ONE;
+    hidden && !pins_options(options, under, rest, pane)
+}
+
+/// What leads to a question's `all` options from a foot that shows none.
+pub(crate) fn options_label(all: usize) -> String {
+    match all {
+        1 => "Show the Option".to_string(),
+        all => format!("Show All {all} Options"),
+    }
+}
+
+/// The least pane, in pixels, whose pinned foot has Put Aside. In a narrower
+/// one it would wrap the row to a third line over the card's own words; it
+/// stands in the card's menu, in the card's own row and on its key.
+const ASIDE_LEAST: f32 = 320.;
+
+/// Whether the pinned foot of a pane `pane` wide has Put Aside.
+pub(crate) fn pins_aside(pane: f32) -> bool {
+    pane >= ASIDE_LEAST
+}
+
+/// What Decline says under the pointer: its key, and on a card that is no
+/// run ask's that declining is no pick.
+pub(crate) fn decline_tip(run: bool) -> Tip {
+    let tip = commands::tip(Id::CardDecline);
+    match run {
+        true => tip,
+        false => tip.help(DECLINE_IS_NO_PICK),
+    }
 }
 
 /// A parked bead's move in Decide's answer row, as the held frame draws
 /// it: its key on a chip first, its label, then the small words of what it
 /// does (`1 Accept to the backlog`). Filled is the row's one fill; without
-/// a click it stands disabled, as `move_button`'s do.
+/// a click it stands disabled, as a held or waited card's moves do. With no
+/// key it has no chip, and its caller says the key under the pointer
+/// (`ui::tipped`).
 pub(crate) fn answer_move_button(
     id: String,
-    key: String,
+    key: Option<String>,
     label: String,
     small: String,
     filled: bool,
@@ -826,14 +1023,27 @@ pub(crate) fn answer_move_button(
 ) -> Button {
     let enabled = click.is_some();
     card_kit_button(id, enabled)
-        .map(|el| if filled { el.primary() } else { el.outline() })
+        .when(filled, |el| {
+            // An edge of no colour, as wide as a bezel's: a pick fills its
+            // button and moves nothing beside it.
+            el.primary()
+                .border_1()
+                .border_color(gpui::transparent_black())
+        })
         .accessibility_label(label.clone())
         .when_some(click, |el, click| el.on_click(click))
-        .child(Kbd::label(key))
-        .child(label)
+        .children(key.map(Kbd::label))
+        .max_w_full()
+        // What a move does is said whole: its words wrap where the pane is
+        // narrower than they are.
+        .h_auto()
+        .min_h_8()
+        .py_1()
+        .child(div().min_w_0().whitespace_normal().child(label))
         .when(!small.is_empty(), |el| {
             el.child(
                 div()
+                    .flex_none()
                     .text_size(rems(TYPE_META))
                     .when(!filled && enabled, |el| el.text_color(palette.faint))
                     .child(small),
@@ -850,13 +1060,25 @@ pub(crate) fn give_label(secret: &api::Secret, typed: usize) -> String {
     }
 }
 
+/// What stands in Give's place at the pane's foot while the field is empty
+/// and below the fold: the way to it, by the name it takes now.
+pub(crate) fn enter_label(secret: &api::Secret, typed: usize) -> String {
+    match secret.env.get(typed) {
+        Some(name) => format!("Enter {name}\u{2026}"),
+        None => "Enter Value\u{2026}".to_string(),
+    }
+}
+
+/// The same for an ask that takes words alone.
+pub(crate) const WRITE_ANSWER: &str = "Write Answer\u{2026}";
+
 /// What the button on a weighty secret ask's card says where the Mac's
 /// unlock stands in front of it: the name, and that unlocking comes
 /// first.
 pub(crate) fn give_unlock_label(secret: &api::Secret, typed: usize) -> String {
     match secret.env.get(typed) {
-        Some(name) => format!("Give {name} after unlocking"),
-        None => "Give after unlocking".to_string(),
+        Some(name) => format!("Give {name} After Unlocking"),
+        None => "Give After Unlocking".to_string(),
     }
 }
 
@@ -865,25 +1087,25 @@ pub(crate) fn give_unlock_label(secret: &api::Secret, typed: usize) -> String {
 /// either way: it goes in its call as ever.
 pub(crate) fn show_button(id: String, shown: bool, cx: &mut Context<Footplate>) -> Button {
     let text = if shown { "Hide" } else { "Show" };
-    card_kit_button(id, true)
-        .outline()
-        .label(text)
+    button_bezel(id, text)
+        .tab_stop(false)
         .on_click(cx.listener(|this, _, window, cx| this.toggle_secret(window, cx)))
 }
 
 /// Whether the words of an open ordinary card want their own button:
 /// they are the answer where there are no options, or a note where there
 /// is no pick and none recommended. With a pick the pick's button sends
-/// them, and with a recommendation and no pick the recommendation's does;
-/// on another yard's bead words alone go as no note.
-pub(crate) fn words_send(ask: &DecisionAsk, foreign: bool) -> bool {
+/// them, and with a recommendation and no pick the recommendation's does.
+/// `noteless` is where words alone go as no note: on another yard's bead, and
+/// on a card in a letter or on its bead's page.
+pub(crate) fn words_send(ask: &DecisionAsk, noteless: bool) -> bool {
     if ask.secret.is_some() || ask.run.is_some() || ask.chosen != 0 {
         return false;
     }
     if ask.options.is_empty() {
         return true;
     }
-    ask.recommend == 0 && !foreign
+    ask.recommend == 0 && !noteless
 }
 
 #[cfg(test)]
@@ -896,7 +1118,7 @@ mod tests {
     fn a_preview_head_waits_on_you_unless_the_yard_takes_a_default() {
         assert_eq!(
             ask_preview_head("ask", 12, "2h", false),
-            "Waiting on you · ask 12 · asked 2h"
+            "Waiting for you · ask 12 · asked 2h"
         );
         assert_eq!(ask_preview_head("ask", 12, "2h", true), "ask 12 · asked 2h");
         assert_eq!(ask_preview_head("run ask", 3, "", true), "run ask 3");
@@ -990,18 +1212,18 @@ mod tests {
         let removal = Teammate::Uninvite {
             name: "eve".to_string(),
         };
-        assert_eq!(teammate_kind(&invite), "Teammate invite");
-        assert_eq!(teammate_kind(&removal), "Teammate removal");
-        assert_eq!(teammate_email("eve@example.net"), "email: eve@example.net");
-        assert_eq!(teammate_user("eve"), "yard user: eve");
-        assert_eq!(teammate_role("member"), "role: member");
+        assert_eq!(teammate_kind(&invite), "Teammate Invite");
+        assert_eq!(teammate_kind(&removal), "Teammate Removal");
+        assert_eq!(teammate_email("eve@example.net"), "Email: eve@example.net");
+        assert_eq!(teammate_user("eve"), "Yard user: eve");
+        assert_eq!(teammate_role("member"), "Role: member");
         assert_eq!(
             teammate_role("operator"),
-            "role: operator — can approve and administer this yard"
+            "Role: operator — can approve and administer this yard"
         );
         assert_eq!(
             TEAMMATE_CORRECTION,
-            "approval runs this command as shown: to change the name or role, decline with words naming the corrected invite"
+            "Approval runs this command as shown: to change the name or role, decline with words naming the corrected invite"
         );
     }
 
@@ -1035,15 +1257,15 @@ mod tests {
     fn pairing_cards_say_their_door() {
         assert_eq!(
             pair_door(true, true),
-            "approving answers the pairing's code sealed to this device: the edge carries it unread"
+            "Approving answers the pairing's code sealed to this device: the edge carries it unread"
         );
         assert_eq!(
             pair_door(false, false),
-            "approving shows the pairing's code on this screen alone: no edge carries it"
+            "Approving shows the pairing's code on this screen alone: no edge carries it"
         );
         assert_eq!(
             pair_door(false, true),
-            "approving shows the pairing's code on this screen: show it to the device and to nobody else, since whoever has it within its minutes, the carrier of this approval included, could spend it first"
+            "Approving shows the pairing's code on this screen: show it to the device and to nobody else, since whoever has it within its minutes, the carrier of this approval included, could spend it first"
         );
     }
 
@@ -1093,20 +1315,209 @@ mod tests {
         assert_eq!(OutsideKind::Held.gone(), None);
         assert_eq!(
             OutsideKind::Webhook.gone(),
-            Some("body pruned or unavailable")
+            Some("Body pruned or unavailable")
         );
         assert_eq!(OutsideKind::Held.reading(), "Reading the held message.");
         assert_eq!(OutsideKind::Webhook.reading(), "Reading the message.");
         // On a notice the control reads whole, on a card it reads the
         // messages its pick released, and shown it hides them.
-        assert_eq!(read_label(true, 1, false), "Read whole");
-        assert_eq!(read_label(false, 1, false), "Read message");
-        assert_eq!(read_label(false, 3, false), "Read 3 messages");
+        assert_eq!(read_label(true, 1, false), "Read Whole");
+        assert_eq!(read_label(false, 1, false), "Read Message");
+        assert_eq!(read_label(false, 3, false), "Read 3 Messages");
         assert_eq!(read_label(true, 1, true), "Hide");
         assert_eq!(read_label(false, 3, true), "Hide");
         // A fold says how much it left out, and shut again, that it folds.
-        assert_eq!(fold_label(1, false), "Show all · 1 more line");
-        assert_eq!(fold_label(12, false), "Show all · 12 more lines");
-        assert_eq!(fold_label(12, true), "Fold");
+        assert_eq!(fold_label(1, false), "Show 1 More Line");
+        assert_eq!(fold_label(12, false), "Show 12 More Lines");
+        assert_eq!(fold_label(12, true), "Show Less");
+    }
+
+    /// What a secret card promises is its keys line less the keys that only
+    /// say what types what: where Enter sends the value and through what,
+    /// that leaving sends nothing, and the terminal's way. The window draws
+    /// that line whole with its key hints and the promises alone without
+    /// them, so the consent stays in view either way.
+    #[test]
+    fn a_secret_card_s_promises_are_its_keys_line_less_the_keys() {
+        assert_eq!(
+            secret_promises("bead-s", 7, Approval::Direct, true),
+            "Return sends it to the yard · Esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret"
+        );
+        assert_eq!(
+            secret_promises("bead-s", 7, Approval::Unlock, true),
+            "Return sends it to the yard after unlocking · Esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret"
+        );
+        assert_eq!(
+            secret_promises("bead-s", 7, Approval::TypeBack, true),
+            "Return sends it to the yard with its number · Esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret"
+        );
+        assert_eq!(
+            secret_promises("bead-s", 7, Approval::Nowhere, true),
+            "In a terminal: yardr bead answer bead-s 7 --secret"
+        );
+        // The keys line is the same words after its keys, and before `a`.
+        assert_eq!(
+            secret_keys("bead-s", 7, Approval::Direct, false, true),
+            format!(
+                "i types it · {}",
+                secret_promises("bead-s", 7, Approval::Direct, true)
+            )
+        );
+        assert_eq!(
+            secret_keys("bead-s", 7, Approval::TypeBack, true, true),
+            format!(
+                "i types the number, then it · {} · a ask about this",
+                secret_promises("bead-s", 7, Approval::TypeBack, true)
+            )
+        );
+        assert_eq!(
+            secret_keys("bead-s", 7, Approval::Nowhere, false, true),
+            secret_promises("bead-s", 7, Approval::Nowhere, true)
+        );
+    }
+
+    /// A run card promises that Enter alone approves nothing wherever it
+    /// can be approved from here, with the key hints or without them; the
+    /// key that types its number is a hint and no promise.
+    #[test]
+    fn a_run_card_promises_that_enter_alone_approves_nothing() {
+        for approval in [Approval::Direct, Approval::Unlock, Approval::TypeBack] {
+            assert_eq!(
+                run_promises(approval, true),
+                "Return alone approves nothing"
+            );
+            assert!(run_keys(approval, true).starts_with(&run_promises(approval, true)));
+        }
+        assert_eq!(run_promises(Approval::Nowhere, true), "");
+        assert_eq!(run_keys(Approval::Nowhere, true), "");
+        assert_eq!(
+            run_keys(Approval::TypeBack, true),
+            "Return alone approves nothing · i types the number"
+        );
+        assert_eq!(
+            run_keys(Approval::Direct, true),
+            "Return alone approves nothing"
+        );
+    }
+
+    /// Decline says that it is no pick under the pointer, beside its key; a
+    /// run ask has no options to say no to.
+    #[test]
+    fn decline_says_its_key_and_that_it_is_no_pick() {
+        let tip = commands::tip(Id::CardDecline);
+        assert_eq!(decline_tip(true), tip);
+        assert_eq!(decline_tip(false), tip.help(DECLINE_IS_NO_PICK));
+        assert_ne!(decline_tip(true), decline_tip(false));
+    }
+
+    /// A question's options stand in the pinned foot only while none of the
+    /// card's own is in view over it, and while the whole foot leaves more
+    /// than half of the pane to the card.
+    #[test]
+    fn the_foot_repeats_the_options_only_while_none_shows_and_half_the_pane_is_left() {
+        // A pane of 800 with a foot of 84 besides: four rows make 212.
+        assert!(pins_options(4, 800., 84., 800.));
+        assert!(
+            pins_options(9, 800., 84., 800.),
+            "a fifth row shows them all"
+        );
+        // The first option shows over the foot: it is not said twice.
+        assert!(!pins_options(4, 600., 84., 800.));
+        // A low pane keeps the card.
+        assert!(!pins_options(4, 420., 84., 420.));
+        assert!(pins_options(2, 420., 84., 420.));
+        assert!(!pins_options(0, 800., 84., 800.));
+        assert!(pins_aside(481.) && !pins_aside(291.));
+        // Where it has no room for them it leads to them, while none shows.
+        assert!(links_options(4, 420., 84., 420.));
+        assert!(!links_options(4, 200., 84., 420.), "one is in view");
+        assert!(!links_options(2, 420., 84., 420.), "the foot repeats them");
+        assert!(!links_options(0, 420., 84., 420.));
+        assert_eq!(options_label(4), "Show All 4 Options");
+        assert_eq!(options_label(1), "Show the Option");
+    }
+
+    /// The way to a secret's field says the name the field takes now.
+    #[test]
+    fn the_way_to_a_field_says_what_it_takes() {
+        let secret = api::Secret {
+            env: vec!["ONE".into(), "TWO".into()],
+            ..Default::default()
+        };
+        assert_eq!(enter_label(&secret, 0), "Enter ONE\u{2026}");
+        assert_eq!(enter_label(&secret, 1), "Enter TWO\u{2026}");
+        assert_eq!(enter_label(&secret, 2), "Enter Value\u{2026}");
+    }
+
+    /// The quiet line leaves out what the yard did not say.
+    #[test]
+    fn a_card_says_who_asks_what_and_where() {
+        assert_eq!(
+            asked_line("yardmaster", false, "yardr-1a2b"),
+            "yardmaster · question · yardr"
+        );
+        assert_eq!(asked_line("", true, "yardr-1a2b"), "run · yardr");
+    }
+
+    /// Another pick is offered on an answer that takes one, and a look on
+    /// every other; a card filed from a pane leads back to it.
+    #[test]
+    fn an_answer_offers_another_pick_or_a_look_or_the_way_back() {
+        let look = NoticeAct::Show(Show::Answer {
+            bead: "bead-t".into(),
+            ask: 7,
+        });
+        let again = NoticeAct::Change {
+            bead: "bead-t".into(),
+            ask: 7,
+        };
+        let picked = DecidedDetail {
+            state: "answered".into(),
+            options: vec![Default::default(), Default::default()],
+            ..Default::default()
+        };
+        assert!(!decided_keys(&picked).is_empty());
+        assert_eq!(answer_act(None, Some(&picked), "bead-t", 7), again);
+        assert_eq!(answer_act(None, None, "bead-t", 7), look);
+        let declined = DecidedDetail {
+            state: "declined".into(),
+            ..picked.clone()
+        };
+        // Declining a question is taken back by a pick, as any answer to it;
+        // putting it aside is no answer.
+        assert_eq!(answer_act(None, Some(&declined), "bead-t", 7), again);
+        let aside = DecidedDetail {
+            state: "put aside".into(),
+            answerable: true,
+            ..picked.clone()
+        };
+        assert_eq!(answer_act(None, Some(&aside), "bead-t", 7), look);
+        // A pick that ran a command cannot be taken back, and one beside it
+        // on the same card ran none.
+        let follows = vec![api::Follow {
+            option: 1,
+            ..Default::default()
+        }];
+        for (option, act) in [(1, &look), (2, &again)] {
+            let ran = DecidedDetail {
+                picked: option,
+                follows: follows.clone(),
+                ..picked.clone()
+            };
+            assert_eq!(&answer_act(None, Some(&ran), "bead-t", 7), act, "{option}");
+        }
+        let words = DecidedDetail {
+            options: Vec::new(),
+            ..picked.clone()
+        };
+        assert_eq!(answer_act(None, Some(&words), "bead-t", 7), look);
+        for from in [Show::Providers, Show::Teammates] {
+            assert_eq!(
+                answer_act(Some(&from), Some(&picked), "bead-t", 7),
+                NoticeAct::Show(from)
+            );
+        }
+        assert_eq!(from_words(&Show::Providers), "from Providers");
+        assert_eq!(from_words(&Show::Teammates), "from Teammates");
     }
 }

@@ -1,0 +1,249 @@
+//! Window tests of the rail, the column heads, the one top line and the
+//! sidebar.
+
+use super::colours::fills;
+use super::*;
+
+/// The list column hides and comes back, and the pane has its room. The tile
+/// of the view that shows is the way back for a pointer, and which it is is
+/// kept.
+#[gpui::test]
+fn the_list_hides_and_the_lit_tile_brings_it_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened_kept(&yard, &file, cx);
+    let wide = |cx: &mut VisualTestContext| view.update_in(cx, |v, window, _| v.pane(window));
+    let (shown, list) = (wide(cx), bounds_of(cx, "list band").size.width);
+    assert!(drawn(cx, "rows"));
+
+    view.update(cx, |v, cx| v.toggle_sidebar(cx));
+    assert!(!drawn(cx, "rows"));
+    assert!(Settings::read(&file).sidebar_hidden);
+    let hidden = wide(cx);
+    assert!(
+        (hidden - shown - f32::from(list)).abs() < 1.5,
+        "{hidden} {shown} {list:?}"
+    );
+    // The yard is still named on the window's top line, clear of the traffic
+    // lights, and is still the way to another.
+    assert!(bounds_of(cx, "yard head dot").left() >= px(titlebar::CLEAR));
+    click_on(cx, "yard chip");
+    assert!(switching(&view, cx).is_some());
+    cx.simulate_keystrokes("escape");
+
+    // A sheet's own list stands whatever the setting, and Decide opens with
+    // its list hidden where it opens on a card.
+    click_on(cx, "agents tile");
+    assert!(drawn(cx, "agents rows"));
+    click_on(cx, "rail chat");
+    assert!(!view.read_with(cx, |v, _| v.sheet_open()));
+    assert!(!drawn(cx, "rows"));
+
+    // The tile of the view that shows brings the list back; another press on
+    // it does nothing.
+    for _ in 0..2 {
+        click_on(cx, "rail chat");
+        assert!(drawn(cx, "rows"));
+        assert!(!Settings::read(&file).sidebar_hidden);
+    }
+    assert!((wide(cx) - shown).abs() < 1.);
+}
+
+/// With nothing open there is only the list to show, so it stands though it
+/// is hidden.
+#[gpui::test]
+fn a_hidden_list_stands_while_nothing_is_open(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    view.update(cx, |v, cx| v.toggle_sidebar(cx));
+    assert!(!drawn(cx, "rows"));
+    to_decisions(&view, cx);
+    assert!(view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().is_none()));
+    assert!(drawn(cx, "rows"));
+}
+
+/// The open yard's name stands at the start of a pane's head where no list
+/// column names it, and in one place alone.
+#[gpui::test]
+fn a_pane_s_head_names_the_yard_only_where_no_list_does(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let leads = |cx: &mut VisualTestContext| {
+        let palette = palette(cx);
+        view.update(cx, |v, cx| v.yard_lead(palette, cx).is_some())
+    };
+    assert!(!leads(cx));
+    view.update(cx, |v, cx| v.toggle_sidebar(cx));
+    assert!(leads(cx));
+    click_on(cx, "agents tile");
+    assert!(!leads(cx), "the Yard view's own list names it");
+}
+
+/// The window of the one yard the environment names has no other to switch
+/// to: its name heads the list as a line, and a press on it does nothing.
+#[gpui::test]
+fn the_environment_s_yard_is_named_and_is_no_button(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start_tcp();
+    a_yard_of_jo(&yard);
+    let token = dir.path().join("mac.token");
+    yard::keep_token(&token, crate::fake::TOKEN).unwrap();
+    let env = Env {
+        yard: Some(yard.address().to_string()),
+        token_file: Some(token),
+        socket: dir.path().join("yard.sock"),
+    };
+    let (view, cx) = watching_at(env, &dir.path().join("footplate/settings.json"), cx);
+    wait(cx, "the environment's yard", |cx| {
+        view.read_with(cx, |v, _| v.model.is_some())
+    });
+    assert!(drawn(cx, "yard head dot") && drawn(cx, "yard head name"));
+    click_on(cx, "yard chip");
+    assert!(switching(&view, cx).is_none() && !drawn(cx, "switcher"));
+}
+
+/// Pages is the last stop of the keys that go along the rail, between the
+/// last view and the first, and a step onto it never shuts it.
+#[gpui::test]
+fn the_keys_along_the_rail_stop_at_pages(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let at =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.pages_shown(), Some(v.mode())));
+    assert_eq!(at(cx), (false, Some(Mode::Chat)));
+    cx.simulate_keystrokes("secondary-[");
+    assert_eq!(at(cx), (true, Some(Mode::Chat)));
+    cx.simulate_keystrokes("secondary-[");
+    assert_eq!(at(cx), (false, Some(Mode::Timetable)));
+    cx.simulate_keystrokes("secondary-]");
+    assert_eq!(at(cx), (true, Some(Mode::Timetable)));
+    cx.simulate_keystrokes("secondary-]");
+    assert_eq!(at(cx), (false, Some(Mode::Chat)));
+}
+
+/// While the yard is away the tiles that need its rows say so and take no
+/// press; the Yard and the settings are live as ever, and no tile is lit.
+#[gpui::test]
+fn a_tile_with_nothing_behind_it_takes_no_press(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = no_yard(dir.path(), cx);
+    let palette = palette(cx);
+    for tile in [
+        "rail chat",
+        "rail decisions",
+        "rail timetable",
+        "pages tile",
+    ] {
+        let fill = &format!("{tile} fill");
+        assert_eq!(fills(cx, fill), Vec::new(), "{tile} is lit");
+        click_on(cx, tile);
+        assert!(!view.read_with(cx, |v, _| v.sheet_open()), "{tile}");
+        assert_eq!(fills(cx, fill), Vec::new(), "{tile} answers the pointer");
+    }
+    for tile in ["settings", "agents tile"] {
+        click_on(cx, tile);
+        assert!(view.read_with(cx, |v, _| v.sheet_open()), "{tile}");
+        assert_eq!(
+            fills(cx, &format!("{tile} fill")),
+            [palette.open.into()],
+            "{tile}"
+        );
+        click_on(cx, tile);
+        assert!(!view.read_with(cx, |v, _| v.sheet_open()), "{tile}");
+    }
+}
+
+/// Where the head runs across a whole pane, as over the screen of a
+/// yard that is away, the yard's name is a button as wide as a list column and the rest of the line is
+/// none: a click on a window's empty top opens nothing.
+#[gpui::test]
+fn the_empty_rest_of_the_top_line_is_no_button(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    // The settings' column has the yard's name, and their pane's head is none
+    // of it.
+    click_on(cx, "settings");
+    let (column, pane) = (bounds_of(cx, "list band"), bounds_of(cx, "settings pane"));
+    assert!(column.right() <= pane.left(), "{column:?} over {pane:?}");
+    let head = gpui::point(pane.right() - px(40.), column.center().y);
+    cx.simulate_click(head, gpui::Modifiers::default());
+    assert!(switching(&view, cx).is_none());
+    click_on(cx, "settings");
+    view.update(cx, |v, cx| {
+        (v.model, v.down) = (None, Some("the yard is gone".into()));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (band, chip) = (bounds_of(cx, "list band"), bounds_of(cx, "yard chip"));
+    assert!(band.right() > px(1200.), "{band:?} is not the whole pane's");
+    assert!(chip.left() == band.left() && chip.size.width <= px(metrics::BUILD_COLUMN));
+    let rest = gpui::point(band.right() - px(40.), band.center().y);
+    cx.simulate_click(rest, gpui::Modifiers::default());
+    assert!(switching(&view, cx).is_none());
+    click_on(cx, "yard chip");
+    assert!(switching(&view, cx).is_some());
+}
+
+/// The corner radius `selector` is painted with, in pixels: gpui paints the
+/// inside of a rounded ground as a square of its own, so the largest found.
+fn corner(cx: &mut VisualTestContext, selector: &str) -> f32 {
+    let at = bounds_of(cx, selector);
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let at = at.scale(scale);
+        let near = |a: gpui::ScaledPixels, b: gpui::ScaledPixels| (a.0 - b.0).abs() < 0.5;
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| {
+                near(quad.bounds.left(), at.left())
+                    && near(quad.bounds.top(), at.top())
+                    && near(quad.bounds.right(), at.right())
+                    && near(quad.bounds.bottom(), at.bottom())
+                    && !quad.background.is_transparent()
+            })
+            .map(|quad| quad.corner_radii.top_left.0 / scale)
+            .reduce(f32::max)
+            .unwrap_or_else(|| panic!("{selector} paints nothing"))
+    })
+}
+
+/// A yard's colour can be the accent's own, so its mark is square: only what
+/// waits on the person is a round one in it. Open on a yard this device is not
+/// paired with, both stand one under the other.
+#[gpui::test]
+fn a_yard_s_mark_is_not_the_one_of_what_needs_you(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let (yard, far) = (Yard::start(), Yard::start_tcp());
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened_kept(&yard, &file, cx);
+    view.update_in(cx, |v, window, cx| {
+        let mut set = v.settings.clone();
+        let (token, session) = ("yard-south.token", "yard-south.session");
+        let south = settings::Yard::hosted("south", far.address(), token, session);
+        set.yards.push(south);
+        v.set(set, cx);
+        v.switch_to("south", window, cx);
+    });
+    cx.simulate_keystrokes("secondary-,");
+    wait(cx, "that it is not paired", |cx| {
+        drawn(cx, "switch dot") && drawn(cx, "pair this")
+    });
+    let half = f32::from(bounds_of(cx, "switch dot").size.width) / 2.;
+    assert_eq!(corner(cx, "switch dot"), half);
+    assert_eq!(corner(cx, "yard head dot"), 2.);
+    // In the list of yards each has the head's.
+    click_on(cx, "yard chip");
+    for name in ["this machine", "south"] {
+        let mark = format!("switch dot {name}");
+        assert_eq!(corner(cx, &mark), 2., "{name}");
+    }
+}

@@ -290,8 +290,8 @@ pub fn pick(listed: &[Input], kept: &str) -> Option<usize> {
 /// and none is named.
 pub fn refused(mac: bool) -> String {
     match mac {
-        true => "the microphone may not be used: allow Footplate in System Settings, Privacy & Security, Microphone, and try again".to_string(),
-        false => "the microphone may not be used: the system refused it to this account".to_string(),
+        true => "The microphone may not be used: allow Footplate in System Settings, Privacy & Security, Microphone, and try again".to_string(),
+        false => "The microphone may not be used: the system refused it to this account".to_string(),
     }
 }
 
@@ -491,7 +491,7 @@ mod device {
                 on_error("microphone"),
                 None,
             )
-            .map_err(|err| trouble("the microphone could not be opened", &err))
+            .map_err(|err| trouble("The microphone could not be opened", &err))
     }
 
     fn output_stream<T: SizedSample + Send + 'static>(
@@ -508,7 +508,7 @@ mod device {
                 on_error("speaker"),
                 None,
             )
-            .map_err(|err| format!("the speaker could not be opened: {err}"))
+            .map_err(|err| format!("The speaker could not be opened: {err}"))
     }
 
     /// The default device of a direction, if the machine has a device at all.
@@ -544,13 +544,13 @@ mod device {
         .ok_or("this machine has no default speaker")?;
         let config = output
             .default_output_config()
-            .map_err(|err| format!("the speaker's format could not be read: {err}"))?;
+            .map_err(|err| format!("The speaker's format could not be read: {err}"))?;
         let stream = match config.sample_format() {
             SampleFormat::F32 => output_stream::<f32>(&output, &config, |s| s, queue)?,
             SampleFormat::I16 => output_stream::<i16>(&output, &config, to_i16, queue)?,
             other => {
                 return Err(format!(
-                    "the speaker's sample format ({other}) is not handled"
+                    "The speaker's sample format ({other}) is not handled"
                 ));
             }
         };
@@ -616,13 +616,13 @@ mod device {
         let input = input_device(&host, kept).ok_or("this machine has no default microphone")?;
         let config = input
             .default_input_config()
-            .map_err(|err| format!("the microphone's format could not be read: {err}"))?;
+            .map_err(|err| format!("The microphone's format could not be read: {err}"))?;
         let stream = match config.sample_format() {
             SampleFormat::F32 => input_stream::<f32>(&input, &config, |s| s, sink)?,
             SampleFormat::I16 => input_stream::<i16>(&input, &config, to_f32, sink)?,
             other => {
                 return Err(format!(
-                    "the microphone's sample format ({other}) is not handled"
+                    "The microphone's sample format ({other}) is not handled"
                 ));
             }
         };
@@ -641,10 +641,10 @@ mod device {
         let (input, in_stream) = microphone(sink, kept)?;
         out_stream
             .play()
-            .map_err(|err| format!("the speaker would not start: {err}"))?;
+            .map_err(|err| format!("The speaker would not start: {err}"))?;
         in_stream
             .play()
-            .map_err(|err| trouble("the microphone would not start", &err))?;
+            .map_err(|err| trouble("The microphone would not start", &err))?;
         Ok((input, output, in_stream, out_stream))
     }
 
@@ -687,7 +687,7 @@ mod device {
                 let _ = thread.join();
                 Err(why)
             }
-            Err(_) => Err("the audio thread ended before it opened a device".to_string()),
+            Err(_) => Err("The audio thread ended before it opened a device".to_string()),
         }
     }
 
@@ -703,13 +703,13 @@ mod device {
         fn the_systems_no_to_the_microphone_is_said_as_one_and_other_trouble_in_cpals_words() {
             let no = cpal::Error::with_message(cpal::ErrorKind::PermissionDenied, "Unauthorized");
             assert_eq!(
-                trouble("the microphone would not start", &no),
+                trouble("The microphone would not start", &no),
                 refused(cfg!(target_os = "macos"))
             );
             let gone = cpal::Error::with_message(cpal::ErrorKind::DeviceNotAvailable, "gone");
             assert_eq!(
-                trouble("the microphone would not start", &gone),
-                "the microphone would not start: gone"
+                trouble("The microphone would not start", &gone),
+                "The microphone would not start: gone"
             );
         }
 

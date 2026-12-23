@@ -292,6 +292,119 @@ pub(crate) enum SwitchFor {
     NoHome,
 }
 
+/// How the open yard stands, for the row under its name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SwitchState {
+    /// A yard whose processes are elsewhere, answering or not.
+    Far,
+    /// A yard at an address this device holds no token of: why, in words.
+    NoToken(String),
+    /// A yard of this machine whose entry names no yard home.
+    NoHome,
+    Starting,
+    Stopping,
+    Installing,
+    Stopped,
+    Reconnecting,
+    /// There is no yardr on this machine to start or stop the yard with.
+    NoYardr {
+        running: bool,
+    },
+    Running,
+    /// What the last start could not start, in yardr's words.
+    Troubles(String),
+    /// Not read yet.
+    Unread,
+    NoYard,
+    /// A process and no socket: half started, or half stopped.
+    HalfStarted,
+    /// The edge knows this session no more: the short why.
+    SignedOut(String),
+    /// The yard does not let this device in: the short why.
+    NotLetIn(String),
+}
+
+/// What the status row's words need beside the state.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Standing<'a> {
+    /// The window is the operator's, or the yard has not said yet.
+    pub operator: bool,
+    /// The yard is of this machine, so that it is started and stopped here.
+    pub near: bool,
+    /// The yard answers.
+    pub answers: bool,
+    /// The yard is of the settings' list, not the environment's one: its
+    /// device is paired and its account signed in from here.
+    pub listed: bool,
+    /// This machine's yardr is there to run.
+    pub yardr: bool,
+    /// What the last look for yardr, or the last install, came to.
+    pub note: Option<&'a str>,
+}
+
+/// The row under the yard's name: how the yard stands, and the one act that
+/// answers it.
+#[derive(Clone, Debug)]
+pub(crate) struct Status {
+    pub words: String,
+    /// What it means for this window, where that takes a sentence: whole, on
+    /// lines of its own under the row.
+    pub under: Option<&'static str>,
+    /// The words' selector.
+    pub selector: &'static str,
+    pub mark: (super::ui::MarkShape, gpui::Rgba),
+    /// What stands under the pointer on the words: them whole where the row
+    /// can cut them, or why.
+    pub tip: Option<String>,
+    pub fix: Option<Fix>,
+}
+
+/// The question before a yard is taken off the list, as it is asked: the
+/// yard it is of, and what goes with it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Removal {
+    pub yard: String,
+    pub question: String,
+    pub goes: String,
+}
+
+/// A stop of the yard called `yard` that was let go of: its question came
+/// when the person was no longer there to be asked. `read` once the line that
+/// says so was in view.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StopLetGo {
+    pub yard: String,
+    pub read: bool,
+}
+
+impl StopLetGo {
+    pub(crate) fn of(yard: String) -> StopLetGo {
+        StopLetGo { yard, read: false }
+    }
+}
+
+/// What a yard's counts say where nothing in it waits.
+pub(crate) const NOTHING_WAITS: &str = "nothing waiting";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Fix {
+    pub label: &'static str,
+    pub selector: &'static str,
+    pub act: FixAct,
+}
+
+/// What a press on the row's button does ([`super::Footplate::perform_fix`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FixAct {
+    Start,
+    Stop,
+    Install,
+    TryNow,
+    SignIn,
+    PairAgain,
+    PairThis,
+}
+
 /// What switching "start at login" came to: what `up --login` did, or
 /// what the daemon's uninstall removed.
 pub(crate) enum LoginDid {
@@ -398,7 +511,7 @@ impl Counts {
         .flatten()
         .collect();
         match parts.is_empty() {
-            true => "nothing waiting".to_string(),
+            true => NOTHING_WAITS.to_string(),
             false => parts.join(", "),
         }
     }
@@ -415,7 +528,7 @@ impl Counts {
             count_words(self.mail, "mail", "mail"),
             count_words(self.notices, "notice", "notices"),
         ]);
-        let words = words.unwrap_or_else(|| "nothing waiting".to_string());
+        let words = words.unwrap_or_else(|| NOTHING_WAITS.to_string());
         (self.waiting().to_string(), words)
     }
 
@@ -486,10 +599,12 @@ pub(crate) struct Held {
     pub(crate) refused: HashMap<(String, u64), String>,
     pub(crate) ask_generation: u64,
     pub(crate) returns_read: Option<chrono::DateTime<chrono::Utc>>,
-    /// Whether a mail to the yardmaster is still on its way for this yard.
-    /// It stays with the yard across a switch so a second filing cannot
-    /// send the same change while the first call is unresolved.
+    /// Whether a write of Build's or a mail to the yardmaster is still on its
+    /// way for this yard. It stays with the yard across a switch, so that no
+    /// second one goes while the first is unresolved.
     pub(crate) line_filing: bool,
+    /// The same of a comment on a page of its.
+    pub(crate) commenting: bool,
 }
 
 /// A pairing approval's sitting: the transient the approval answered,

@@ -1,28 +1,29 @@
 //! The Feedback form over the window: a message, an email if the person
 //! would like an answer, the plain line of what is sent, and the button that
 //! sends it (feedback.rs) off the window's thread. It stands where the About
-//! card does, over whatever shows, and shuts with esc, its Cancel or a click
-//! outside it; what is typed in it is kept nowhere, so shutting it loses it.
+//! card does, over whatever shows, and shuts with esc, its Cancel or, while
+//! nothing is typed in it, a click outside it; what is typed in it is kept
+//! nowhere, so shutting it loses it.
 
 use gpui::{
-    App, ClickEvent, Context, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, px, rems,
+    App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, WeakEntity, Window, div,
+    prelude::*, px, rems,
 };
 use gpui_kit::component::{
     Disableable as _,
-    button::{Button, ButtonVariants as _},
     dialog::{Dialog, DialogFooter},
     input::{Enter, InputEvent, InputState, TextareaState},
-    tooltip::Tooltip,
 };
 
 use super::Footplate;
 use super::ask::SEND_WORDS;
-use super::metrics::{RAIL_LABEL, RAIL_TILE};
+use super::chrome::fault_line;
 use super::ui::{
-    input as kit_input, set_input_value, set_textarea_value, textarea as kit_textarea,
+    button_bezel, button_filled, input as kit_input, set_input_value, set_textarea_value,
+    textarea as kit_textarea,
 };
 use crate::feedback;
-use crate::theme::Palette;
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL};
 
 /// What the form says of its fields, and of what came of a send.
 const MESSAGE_WORDS: &str = "Message";
@@ -45,6 +46,8 @@ pub(crate) struct Feedback {
     /// says thanks instead.
     pub(crate) sent: bool,
     pub(crate) back: Option<FocusHandle>,
+    /// The field that had the keys when About came over the form.
+    pub(crate) under: Option<FocusHandle>,
     /// Focus held inside the dialog once the fields give way to the thanks.
     pub(crate) thanks_focus: FocusHandle,
 }
@@ -101,6 +104,8 @@ impl Footplate {
             },
         )
         .detach();
+        // No question of the settings is left under the form.
+        self.drop_removals();
         let back = window.focused(cx);
         let thanks_focus = cx.focus_handle();
         self.feedback = Some(Feedback {
@@ -110,9 +115,41 @@ impl Footplate {
             said: None,
             sent: false,
             back,
+            under: None,
             thanks_focus,
         });
         cx.notify();
+    }
+
+    /// The keys are the form's while it stands. Under About, which stands in
+    /// its place, no field is drawn, and the window has them for its Esc:
+    /// once that is shut they are in the field they were in, or in the
+    /// message. Called at the start of each frame.
+    pub(crate) fn sync_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let line = self.line.focus_handle(cx);
+        let Some(form) = self.feedback.as_mut() else {
+            return;
+        };
+        let message = form.message.focus_handle(cx);
+        if self.about.is_some() {
+            let fields = [message, form.email.focus_handle(cx)];
+            if let Some(at) = fields.into_iter().find(|at| at.is_focused(window)) {
+                form.under = Some(at);
+                window.focus(&self.focus, cx);
+            }
+            return;
+        }
+        let under = form.under.take();
+        let lost = window.focused(cx).is_none()
+            || self.focus.is_focused(window)
+            || line.is_focused(window);
+        if lost {
+            let at = match form.sent {
+                true => form.thanks_focus.clone(),
+                false => under.unwrap_or(message),
+            };
+            window.focus(&at, cx);
+        }
     }
 
     /// Shuts the form, and the focus goes back where it was before it
@@ -195,47 +232,12 @@ impl Footplate {
         .detach();
     }
 
-    /// The rail's Feedback, above the settings' gear, where feedback is
-    /// offered: its word alone, in the size of the labels under the other
-    /// tiles. The rail's glyphs are the railway's (the lamp, the arm, the
-    /// track), and none of them says a word to yardr's makers, so this has
-    /// none, and takes the height of its label and no more: a tile with a
-    /// glyph would not leave the foot room at the narrowest window, under a
-    /// Mac's title bar, where the foot has a few pixels to spare with this.
-    pub(crate) fn feedback_tile(
-        &self,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        div()
-            .id("feedback")
-            .debug_selector(|| "feedback tile".to_string())
-            .w(px(RAIL_TILE))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .py_1()
-            .mt_1()
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .when(self.feedback.is_some(), |el| el.bg(palette.open))
-            .on_click(cx.listener(|this, _, window, cx| this.show_feedback(window, cx)))
-            .tooltip(|window, cx| Tooltip::new("Send feedback to yardr").build(window, cx))
-            .child(
-                div()
-                    .debug_selector(|| "feedback tile label".to_string())
-                    .flex_none()
-                    .text_size(px(RAIL_LABEL))
-                    .text_color(palette.faint)
-                    .child("Feedback"),
-            )
-    }
-
     /// The form over the window as the kit's Dialog: the message, the email,
     /// what is sent said plainly under them, and Cancel and Send. A send that
     /// did not go says why in red under that, with the fields as they were;
-    /// one that went leaves the card to say thanks, with Close.
+    /// one that went leaves the card to say thanks, with Close. A press
+    /// outside it shuts it only while it holds nothing that is typed, which
+    /// would be gone.
     pub(crate) fn feedback_dialog(
         &self,
         dialog: Dialog,
@@ -246,11 +248,13 @@ impl Footplate {
         cx: &App,
     ) -> Dialog {
         let close_weak = weak.clone();
+        let typed = !form.message.read(cx).value().trim().is_empty()
+            || !form.email.read(cx).value().trim().is_empty();
         let dialog = dialog
             .w(rems(28.).to_pixels(window.rem_size()))
-            .title("Feedback")
+            .title("Send Feedback")
             .close_button(false)
-            .overlay_closable(true)
+            .overlay_closable(form.sent || !typed)
             .keyboard(true)
             .on_ok(|_, _, _| false)
             .on_close(move |_, window, cx| {
@@ -265,6 +269,7 @@ impl Footplate {
                         div()
                             .debug_selector(|| "feedback card".to_string())
                             .track_focus(&thanks_focus)
+                            .text_size(rems(TYPE_BODY))
                             .child(
                                 div()
                                     .debug_selector(|| "feedback thanks".to_string())
@@ -274,10 +279,7 @@ impl Footplate {
                 })
                 .footer(
                     DialogFooter::new().child(
-                        Button::new("feedback close")
-                            .outline()
-                            .label("Close (esc)")
-                            .debug_selector(|| "feedback close".to_string())
+                        button_bezel("feedback close", "Close")
                             .tab_stop(false)
                             .on_click(move |_, window, cx| {
                                 let _ = button_weak
@@ -287,9 +289,9 @@ impl Footplate {
                 );
         }
         let blank = form.message.read(cx).value().trim().is_empty();
-        let send = match (form.sending, blank) {
-            (true, _) => "Sending…".to_string(),
-            _ => SEND_WORDS.to_string(),
+        let send = match form.sending {
+            true => "Sending…",
+            false => SEND_WORDS,
         };
         let send_weak = weak.clone();
         let click = (!form.sending && !blank).then_some(
@@ -308,51 +310,41 @@ impl Footplate {
                         .debug_selector(|| "feedback card".to_string())
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap_4()
+                        .pt_2()
+                        .text_size(rems(TYPE_BODY))
                         .child(feedback_field(
                             MESSAGE_WORDS,
                             "feedback message",
-                            &message,
-                            palette,
+                            // `TextareaState::submit_on_enter` propagates
+                            // `Enter` after emitting `PressEnter`; consuming
+                            // it here keeps gpui from falling through to text
+                            // input and inserting a line break.
+                            div()
+                                .on_action(|_: &Enter, _, _| {})
+                                .child(kit_textarea(&message)),
+                        ))
+                        .child(feedback_field(
+                            EMAIL_WORDS,
+                            "feedback email",
+                            div().child(kit_input(&email)),
                         ))
                         .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(div().text_sm().text_color(palette.faint).child(EMAIL_WORDS))
-                                .child(
-                                    div()
-                                        .debug_selector(|| "feedback email".to_string())
-                                        .child(kit_input(&email)),
-                                ),
-                        )
-                        .child(
-                            div()
                                 .debug_selector(|| "feedback plain".to_string())
-                                .pr_4()
-                                .text_sm()
                                 .text_color(palette.faint)
                                 .child(feedback::PLAIN),
                         )
-                        .when_some(said.clone(), |el, said| {
-                            el.child(
-                                div()
-                                    .debug_selector(|| "feedback said".to_string())
-                                    .text_sm()
-                                    .text_color(palette.warn)
-                                    .child(said),
-                            )
-                        }),
+                        .children(
+                            said.clone()
+                                .map(|said| fault_line("feedback said", said, palette)),
+                        ),
                 )
             })
             .footer(
                 DialogFooter::new()
                     .child(
-                        Button::new("feedback cancel")
-                            .outline()
-                            .label("Cancel (esc)")
-                            .debug_selector(|| "feedback cancel".to_string())
+                        button_bezel("feedback cancel", "Cancel")
                             .tab_stop(false)
                             .on_click(move |_, window, cx| {
                                 let _ = cancel_weak
@@ -360,10 +352,7 @@ impl Footplate {
                             }),
                     )
                     .child(
-                        Button::new("feedback send")
-                            .primary()
-                            .label(send)
-                            .debug_selector(|| "feedback send".to_string())
+                        button_filled("feedback send", send)
                             .disabled(click.is_none())
                             .tab_stop(false)
                             .when_some(click, |el, click| el.on_click(click)),
@@ -372,25 +361,12 @@ impl Footplate {
     }
 }
 
-/// The message field of the form with its words over it.
-fn feedback_field(
-    words: &'static str,
-    selector: &'static str,
-    line: &Entity<TextareaState>,
-    palette: Palette,
-) -> impl IntoElement {
+/// A field of the form under its words.
+fn feedback_field(words: &'static str, selector: &'static str, field: Div) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
-        .gap_1()
-        .child(div().text_sm().text_color(palette.faint).child(words))
-        .child(
-            div()
-                .debug_selector(move || selector.to_string())
-                // `TextareaState::submit_on_enter` propagates `Enter` after
-                // emitting `PressEnter`; consuming it here keeps gpui from
-                // falling through to text input and inserting a line break.
-                .on_action(|_: &Enter, _, _| {})
-                .child(kit_textarea(line)),
-        )
+        .gap(px(6.))
+        .child(div().text_size(rems(TYPE_LABEL)).child(words))
+        .child(field.debug_selector(move || selector.to_string()))
 }

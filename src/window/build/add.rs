@@ -1,8 +1,10 @@
-//! Insert one station. Only the final flow write can send beads into it.
+//! Insert one stage. Only the final flow write can send beads into it.
 use super::*;
-use crate::api::{Group, Route};
+use crate::api::{Client, Group, Route};
+use gpui::DismissEvent;
+use gpui_kit::component::checkbox::Checkbox;
 
-pub(super) const NEW: &str = "New group…";
+pub(super) const NEW: &str = "New Group…";
 
 pub(crate) struct BuildPlus {
     pub(super) depot: String,
@@ -11,12 +13,12 @@ pub(crate) struct BuildPlus {
     pub(super) after: String,
     before: String,
     pub(crate) field: Entity<InputState>,
-    pub(super) fields: WorkerFields,
+    pub(crate) fields: WorkerFields,
 }
 
 pub(crate) struct WorkerFields {
     pub(crate) group: Entity<InputState>,
-    pub(super) worker: String,
+    pub(crate) worker: String,
     pub(super) worker_list: Picker,
     people: bool,
     members: Vec<String>,
@@ -27,6 +29,50 @@ pub(crate) struct WorkerFields {
     pub(crate) kind: Option<&'static str>,
     /// A new command group's command.
     pub(crate) cmd: Entity<InputState>,
+    /// What stands in the form is with the yard: its fields and its button
+    /// are off until the answer.
+    pub(crate) sending: bool,
+    /// What was said of it as it was refused, until something in the form
+    /// changes.
+    pub(crate) said: Option<String>,
+}
+
+/// The form a write of a station was made from: it stays up until the answer
+/// is there, and after one that refused it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StationForm {
+    Add,
+    Worker,
+    /// An undo, which has none.
+    None,
+}
+
+/// A write of a station that did not go: what was said of it, and the group
+/// that was made before the refusal and stays, which the form then has as
+/// who works the stage. `half` where some of it was written and could not be
+/// put back: the line reads otherwise from then on, so the form may not stand
+/// to say it.
+#[derive(Clone, Debug)]
+pub(super) struct Refused {
+    pub(super) why: String,
+    pub(super) made: Option<String>,
+    pub(super) half: bool,
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            made: None,
+            half: false,
+        }
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Self {
+        why.to_string().into()
+    }
 }
 
 /// `group add`'s flags for a new command group running `cmd`.
@@ -43,10 +89,12 @@ pub(super) fn command_group_options(cmd: &str) -> Result<Vec<String>, String> {
     ])
 }
 
+/// A group in Who works it, by its name and what works it in the words of the
+/// Type tiles.
 fn worker_choice(g: &Group) -> Option<Choice> {
     let name = &g.name;
     let words = match g.runner.as_str() {
-        "herdr" => format!("{name} (AI)"),
+        "herdr" => format!("{name} (agents)"),
         "manual" => format!(
             "{name}: {} (person)",
             if g.members.is_empty() {
@@ -55,31 +103,48 @@ fn worker_choice(g: &Group) -> Option<Choice> {
                 g.members.join(", ")
             }
         ),
-        "exec" => format!("{name} (script)"),
+        "exec" => format!("{name} (command)"),
         _ => return None,
     };
     Some(Choice::new(name.clone(), words, format!("worker {name}")))
 }
 
 fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {
-    Picker::new(
+    let picker = Picker::new(
         search,
         |this, value, _, cx| {
             if let Some(p) = this.worker_fields_mut() {
                 p.worker = value;
+                p.said = None;
                 cx.notify();
+                this.build_foot_to = true;
+                this.build_worker_alone(cx);
             }
         },
         w,
         cx,
-    )
+    );
+    // The list a Type tile opened was shut with nobody picked: the stage is
+    // of the type it was, and the panel says so again.
+    cx.subscribe(&picker.state, |this, _, _: &DismissEvent, cx| {
+        if let Some(edit) = &mut this.build_worker
+            && edit.fields.worker.is_empty()
+            && edit.fields.kind.take().is_some()
+        {
+            cx.notify();
+        }
+    })
+    .detach();
+    picker
 }
+
 fn template_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {
     Picker::new(
         search,
         |this, value, _, cx| {
             if let Some(p) = this.worker_fields_mut() {
                 p.like = value;
+                p.said = None;
                 cx.notify();
             }
         },
@@ -108,7 +173,7 @@ pub(super) fn ai_group_options(groups: &[Group], like: &str) -> Result<Vec<Strin
     let template = groups
         .iter()
         .find(|g| g.runner == "herdr" && g.name == like)
-        .ok_or("Choose an AI group.")?;
+        .ok_or("Choose an agent group.")?;
     let args = &template.config.args;
     if !args.is_null() && args.as_str() != Some("") && !args.as_array().is_some_and(Vec::is_empty) {
         return Err("Build can’t safely copy this group’s arguments. Choose another group.".into());
@@ -156,7 +221,18 @@ struct Addition {
 }
 
 impl Addition {
-    fn apply(mut self, yardr: &crate::setup::Yardr) -> Result<model::Notice, String> {
+    /// Writes the stage, its group and its routes first. The flow is read
+    /// right before anything is written, and again before it is written where
+    /// a group or a route was made meanwhile: one that changed since is not
+    /// written over.
+    fn apply(
+        mut self,
+        yardr: &crate::setup::Yardr,
+        client: &Client,
+    ) -> Result<model::Notice, Refused> {
+        let made_first = self.options.is_some() || !self.depots.is_empty();
+        let as_read = self.edit.clone();
+        flow_now(client, &as_read)?;
         let added = self.edit.added.as_mut().unwrap();
         // Single operator on this Mac: a concurrent group add between
         // the name check and this write could replace that other group.
@@ -169,6 +245,9 @@ impl Addition {
                     .route_ids
                     .push(yardr.add_route(&self.edit.stage, depot, &added.group)?);
             }
+            if made_first {
+                flow_now(client, &as_read)?;
+            }
             yardr.set_flow(&self.edit.flow, &self.edit.after)
         };
         if let Err(why) = write() {
@@ -177,7 +256,7 @@ impl Addition {
             let routes = if made.len() == 1 { "route" } else { "routes" };
             let names = model::build_names(&made.iter().map(String::as_str).collect::<Vec<_>>());
             let stays = match (self.options.is_some(), made.len()) {
-                (false, 0) => return Err(why),
+                (false, 0) => return Err(why.into()),
                 (true, 0) => format!("The group {group} was made and stays."),
                 (true, _) => {
                     format!("The group {group} and its {routes} in {names} were made and stay.")
@@ -185,7 +264,11 @@ impl Addition {
                 (false, 1) => format!("The route in {names} was made and stays."),
                 (false, _) => format!("The routes in {names} were made and stay."),
             };
-            return Err(format!("{}. {stays}", why.trim_end_matches('.')));
+            return Err(Refused {
+                why: format!("{}. {stays}", why.trim_end_matches('.')),
+                made: self.options.is_some().then(|| group.clone()),
+                half: false,
+            });
         }
         Ok(self.edit.applied())
     }
@@ -203,7 +286,27 @@ impl WorkerFields {
             templates: template_picker(false, window, cx),
             kind: None,
             cmd: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. make check")),
+            sending: false,
+            said: None,
         }
+    }
+
+    /// The Select of who works it, off while the form is with the yard or
+    /// something else holds it.
+    pub(super) fn worker_select(
+        &self,
+        placeholder: impl Into<SharedString>,
+        held: bool,
+    ) -> impl IntoElement {
+        kit_select(&self.worker_list)
+            .placeholder(placeholder.into())
+            .disabled(self.sending || held)
+    }
+
+    /// Why the form was refused, behind the fault's mark, where it was.
+    pub(super) fn refusal(&self, palette: Palette) -> Option<Div> {
+        let why = self.said.clone()?;
+        Some(fault_line("build form refused", why, palette))
     }
 
     /// The runner of the group New group… makes: the tile's, else AI or
@@ -228,7 +331,7 @@ impl WorkerFields {
 
     pub(super) fn validate(&self, m: &Model, group: &str, cx: &App) -> Result<(), String> {
         if let Some(why) = m.groups_notice().or_else(|| m.routes_notice()) {
-            return Err(why.into());
+            return Err(crate::window::words::begun(why));
         }
         if m.groups_unserved() || m.routes_unserved() {
             return Err("This yard cannot list groups and routes.".into());
@@ -318,25 +421,28 @@ impl WorkerFields {
             block = block.child(
                 column("Group name")
                     .debug_selector(|| "build group name".into())
-                    .child(kit_input(&self.group)),
+                    .child(kit_input(&self.group).disabled(self.sending)),
             );
         } else if self.worker == NEW {
-            let mut types = div().flex().gap_2();
-            for (people, title) in [(false, "AI"), (true, "People")] {
-                types = types.child(
-                    choice_chip(
-                        format!("build type {title}"),
-                        title.into(),
-                        self.people == people,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(p) = this.worker_fields_mut() {
-                            p.people = people;
-                            cx.notify();
-                        }
-                    })),
-                );
-            }
+            let (ai, people) = match self.people {
+                true => ("build type AI off", "build type People on"),
+                false => ("build type AI on", "build type People off"),
+            };
+            // The Type tiles' words; the two are found by the names they had.
+            let kinds = [(ai, "Agents", None), (people, "People", None)];
+            let types = ui::segmented(
+                "build type",
+                &kinds,
+                usize::from(self.people),
+                cx.listener(|this, at: &usize, _, cx| {
+                    if let Some(p) = this.worker_fields_mut().filter(|p| !p.sending) {
+                        p.people = *at == 1;
+                        p.said = None;
+                        cx.notify();
+                        this.build_foot_to = true;
+                    }
+                }),
+            );
             block = block.child(
                 div()
                     .flex()
@@ -344,9 +450,9 @@ impl WorkerFields {
                     .child(
                         column("Group name")
                             .debug_selector(|| "build group name".into())
-                            .child(kit_input(&self.group)),
+                            .child(kit_input(&self.group).disabled(self.sending)),
                     )
-                    .child(column("Type").child(types)),
+                    .child(column("Type").child(div().flex().child(types))),
             );
         }
         if self.worker == NEW {
@@ -354,35 +460,40 @@ impl WorkerFields {
                 block = block.child(label("Command")).child(
                     div()
                         .debug_selector(|| "build group command".into())
-                        .child(kit_input(&self.cmd)),
+                        .child(kit_input(&self.cmd).disabled(self.sending)),
                 );
             } else if self.new_runner() == "manual" {
-                let mut who = div().flex().flex_wrap().gap_2();
+                let mut who = div().flex().flex_wrap().gap_x_4().gap_y_2();
                 for user in m.user_names() {
                     let u = user.clone();
+                    let picked = self.members.contains(user);
+                    let at = format!("build member {user} {}", if picked { "on" } else { "off" });
                     who = who.child(
-                        choice_chip(
-                            format!("build member {user}"),
-                            user.clone(),
-                            self.members.contains(user),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(p) = this.worker_fields_mut() {
-                                if p.members.contains(&u) {
-                                    p.members.retain(|a| a != &u)
-                                } else {
-                                    p.members.push(u.clone())
+                        Checkbox::new(SharedString::from(format!("build member {user}")))
+                            .label(user.clone())
+                            .checked(picked)
+                            .disabled(self.sending)
+                            .debug_selector(move || at.clone())
+                            .on_click(cx.listener(move |this, _: &bool, _, cx| {
+                                if let Some(p) = this.worker_fields_mut() {
+                                    if p.members.contains(&u) {
+                                        p.members.retain(|a| a != &u)
+                                    } else {
+                                        p.members.push(u.clone())
+                                    }
+                                    p.said = None;
+                                    cx.notify();
                                 }
-                                cx.notify();
-                            }
-                        })),
+                            })),
                     );
                 }
                 block = block.child(label("Who")).child(who);
             } else {
-                block = block
-                    .child(label("Works like"))
-                    .child(kit_select(&self.templates).placeholder("Choose an AI group"));
+                block = block.child(label("Works like")).child(
+                    kit_select(&self.templates)
+                        .placeholder("Choose an agent group")
+                        .disabled(self.sending),
+                );
             }
         }
         block
@@ -425,7 +536,7 @@ impl BuildPlus {
     }
 
     fn title(&self) -> String {
-        format!("New station between {} and {}", self.after, self.before)
+        format!("New stage between {} and {}", self.after, self.before)
     }
 
     fn result_line(&self, m: &Model, cx: &App) -> String {
@@ -447,7 +558,7 @@ impl BuildPlus {
         let name = self.field.read(cx).value().to_string();
         check_name(&name)?;
         if flow.stages.iter().any(|s| s.stage == name) {
-            return Err(format!("There is already a station called {name}."));
+            return Err(format!("There is already a stage called {name}."));
         }
         let group = self.chosen(m, cx);
         self.fields.validate(m, &group, cx)?;
@@ -503,13 +614,12 @@ impl BuildPlus {
         let name = self.field.read(cx).value().to_string();
         let new = self.fields.worker == NEW;
         let options = self.fields.options(m, cx)?;
-        let stages = model::insert_stage(&flow.stages, &self.after, &name, Some(&self.before))
+        let stages = model::insert_stage(&flow.stages, &self.after, &name, &self.before)
             .ok_or("The flow changed. Open it again.")?;
         let mut message = format!("{name} added between {} and {}", self.after, self.before);
         if new {
             message.push_str(&format!(", worked by {group}"));
         }
-        message.push('.');
         Ok(Addition {
             options,
             depots,
@@ -536,6 +646,91 @@ impl Footplate {
             .as_mut()
             .map(|p| &mut p.fields)
             .or_else(|| self.build_worker.as_mut().map(|p| &mut p.fields))
+    }
+
+    /// The field of the command's editor or of the stage's name in the panel,
+    /// where something is typed in it and it is in view, and what it is of.
+    /// One form of the panel stands at a time, so that it has one Save: one
+    /// with nothing typed in it shuts for another, and this one does not.
+    pub(super) fn build_form_typed(&self, cx: &App) -> Option<(Entity<InputState>, &'static str)> {
+        let typed = |field: &Entity<InputState>, over: &str| field.read(cx).value() != over;
+        let command = (self.build_cmd.as_ref())
+            .filter(|edit| self.build_cmd_shown() && typed(&edit.field, &edit.over))
+            .map(|edit| (edit.field.clone(), "command"));
+        command.or_else(|| {
+            (self.build_rename.as_ref())
+                .filter(|open| self.build_rename_shown() && typed(&open.field, &open.pick.stage))
+                .map(|open| (open.field.clone(), "name"))
+        })
+    }
+
+    /// The field of a new group in which something is typed, in the panel.
+    fn build_group_typed(&self, cx: &App) -> Option<Entity<InputState>> {
+        let fields = (self.build_worker.as_ref())
+            .filter(|_| self.worker_chosen() && self.station_form_shown(StationForm::Worker))
+            .map(|edit| &edit.fields)
+            .filter(|fields| fields.worker == NEW)?;
+        [
+            (&fields.group, true),
+            (&fields.cmd, fields.new_runner() == "exec"),
+        ]
+        .into_iter()
+        .find(|(field, drawn)| *drawn && !field.read(cx).value().is_empty())
+        .map(|(field, _)| field.clone())
+    }
+
+    /// Gives the keys back to `field` of the form that stands in the panel,
+    /// and has the form in view, in a low window too.
+    pub(super) fn build_keys_back(
+        &mut self,
+        field: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&field.focus_handle(cx), cx);
+        self.build_foot_to = true;
+        cx.notify();
+    }
+
+    /// Whether another form of the panel does not open now: what is typed in
+    /// the one that stands keeps its place, and has the keys.
+    pub(super) fn build_form_waits(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let typed = self.build_form_typed(cx).map(|(field, _)| field);
+        let Some(field) = typed.or_else(|| self.build_group_typed(cx)) else {
+            return false;
+        };
+        self.build_keys_back(&field, window, cx);
+        true
+    }
+
+    /// Another worker is chosen: the command's editor and the name's shut,
+    /// but the choice goes where one of them is with the yard or has
+    /// something typed in it.
+    fn build_worker_alone(&mut self, cx: &App) {
+        if !self.worker_chosen() {
+            return;
+        }
+        if !self.line_filing && self.build_form_typed(cx).is_none() {
+            self.build_cmd = None;
+            self.build_rename = None;
+        } else if let Some(edit) = &mut self.build_worker {
+            edit.fields.worker.clear();
+        }
+    }
+
+    /// Lets go of a worker chosen and not saved: not of one that is with the
+    /// yard, whose answer is said where it was chosen.
+    pub(super) fn build_worker_let_go(&mut self) {
+        self.build_worker.take_if(|edit| !edit.fields.sending);
+    }
+
+    /// Something was typed in a form of a station: what was said of it as it
+    /// was sent before is no more of what stands in it.
+    pub(super) fn station_typed(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.worker_fields_mut() {
+            p.said = None;
+        }
+        cx.notify();
     }
 
     pub(super) fn sync_add(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -593,15 +788,17 @@ impl Footplate {
                         secondary: false,
                         shift: false,
                     } => this.build_add_plus(cx),
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => this.station_typed(cx),
                     _ => {}
                 },
             )
             .detach();
         }
         window.focus(&field.focus_handle(cx), cx);
+        // The panel shuts, and with it what is open in it.
         self.build_pick = None;
         self.build_cmd = None;
+        self.build_rename = None;
         self.build_delete = None;
         self.build_plus = Some(BuildPlus {
             depot: depot.into(),
@@ -612,6 +809,7 @@ impl Footplate {
             field,
             fields,
         });
+        self.build_foot_to = true;
         self.change(cx, |m| m.ask_ready());
     }
 
@@ -621,8 +819,10 @@ impl Footplate {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(p) = &mut self.build_plus {
+        // What is with the yard is not typed over.
+        if let Some(p) = self.build_plus.as_mut().filter(|p| !p.fields.sending) {
             p.field.update(cx, |f, cx| f.set_value(row.stage, w, cx));
+            p.fields.said = None;
             p.fields.worker = row
                 .group
                 .filter(|g| {
@@ -645,7 +845,7 @@ impl Footplate {
         else {
             return;
         };
-        if self.line_filing || self.reconnecting() || !m.is_operator() || self.client.is_none() {
+        if self.line_held() || self.reconnecting() || !m.is_operator() || self.client.is_none() {
             return;
         }
         let Some(flow) = m.line_read_for(&p.depot).and_then(|l| {
@@ -660,18 +860,116 @@ impl Footplate {
         };
         let depot = p.depot.clone();
         cli.actor = Some(m.me().into());
-        self.build_plus = None;
-        self.write_station(depot, "Not added", move |_| add.apply(&cli), cx);
+        self.write_station(
+            depot,
+            "Not added",
+            StationForm::Add,
+            move |client| add.apply(&cli, client),
+            cx,
+        );
     }
 
+    /// The fields of `form`, where it stands.
+    fn station_fields(&mut self, form: StationForm) -> Option<&mut WorkerFields> {
+        match form {
+            StationForm::Add => self.build_plus.as_mut().map(|p| &mut p.fields),
+            StationForm::Worker => self.build_worker.as_mut().map(|p| &mut p.fields),
+            StationForm::None => None,
+        }
+    }
+
+    /// Whether `form` is in view: its flow stands open in Build, and for a
+    /// change of who works a stage the panel of that stage, with no form of a
+    /// new line in the track's place.
+    pub(crate) fn station_form_shown(&self, form: StationForm) -> bool {
+        let Some(model) = self.model.as_ref().filter(|m| m.building()) else {
+            return false;
+        };
+        if self.new_line_form().is_some() {
+            return false;
+        }
+        match form {
+            StationForm::Add => self.build_plus.as_ref().is_some_and(|p| {
+                matches!(model.selected(), Some(Selected::Flow(d, f, t))
+                    if d == &p.depot && f == &p.flow && t == &p.flow_type)
+            }),
+            StationForm::Worker => self.build_worker.as_ref().is_some_and(|edit| {
+                (self.worker_stage()).is_some_and(|(pick, _)| pick == &edit.pick)
+            }),
+            StationForm::None => false,
+        }
+    }
+
+    /// The answer of a write made from `form`: where it went the form has
+    /// done its work and shuts, and where it was refused it stands as it was
+    /// typed, with `said` in it. The group made before a refusal is the one
+    /// the form has then, since a second of its name is refused. What was half
+    /// written is not said in the form, which may not stand once the line is
+    /// read again. A form shut meanwhile, or one opened since, is left.
+    /// Whether the form says it, in view.
+    fn station_answered(
+        &mut self,
+        form: StationForm,
+        refused: Option<(String, Refused)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(fields) = self.station_fields(form).filter(|fields| fields.sending) else {
+            return false;
+        };
+        fields.sending = false;
+        let Some((said, Refused { made, half, .. })) = refused else {
+            match form {
+                StationForm::Add => self.build_plus = None,
+                StationForm::Worker => self.build_worker = None,
+                StationForm::None => {}
+            }
+            return false;
+        };
+        fields.said = (!half).then_some(said);
+        if let Some(made) = made {
+            fields.worker = made;
+        }
+        let shown = !half && self.station_form_shown(form);
+        // The keys left the form as it was sent: a new stage's name has them
+        // back where they went nowhere else since.
+        if shown && let Some(p) = self.build_plus.as_ref() {
+            self.focus_back(p.field.focus_handle(cx), cx);
+        }
+        shown
+    }
+
+    /// Puts the focus on `field` again where nothing else took it since the
+    /// window has it: what a form that was sent and refused asks for.
+    pub(super) fn focus_back(&self, field: gpui::FocusHandle, cx: &mut Context<Self>) {
+        let (focus, handle) = (self.focus.clone(), self.handle);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, w, cx| {
+                if focus.is_focused(w) {
+                    w.focus(&field, cx);
+                }
+            });
+        });
+    }
+
+    /// Makes a write of a station through the switch's yardr, off the
+    /// window's thread. `form`, which it was made from, stays up with its
+    /// fields off until the answer; `failure` is what a refusal's words
+    /// begin with, said in the form where it is in view and in the toast
+    /// where it is not.
     pub(super) fn write_station(
         &mut self,
         depot: String,
         failure: &'static str,
-        apply: impl FnOnce(&crate::api::Client) -> Result<model::Notice, String> + Send + 'static,
+        form: StationForm,
+        apply: impl FnOnce(&crate::api::Client) -> Result<model::Notice, Refused> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         self.line_filing = true;
+        self.build_undo = None;
+        if let Some(fields) = self.station_fields(form) {
+            fields.sending = true;
+            fields.said = None;
+        }
         let (focus, handle) = (self.focus.clone(), self.handle);
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, w, cx| w.focus(&focus, cx));
@@ -682,15 +980,24 @@ impl Footplate {
             cx,
             move |client, _| apply(client),
             move |this, result, cx| {
+                let result = result.map_err(|refused| {
+                    let said = format!("{failure}: {}.", refused.why.trim_end_matches('.'));
+                    (said, refused)
+                });
+                let mut told = false;
                 if this.session == session {
                     this.line_filing = false;
+                    this.build_undo = result.as_ref().ok().and_then(undo_of);
+                    told = this.station_answered(form, result.as_ref().err().cloned(), cx);
                 } else if let Some(h) = this.held.values_mut().find(|h| h.session == session) {
                     h.line_filing = false;
                 }
                 this.change_in(session, cx, |m| {
-                    m.notice = result.unwrap_or_else(|why| {
-                        model::Notice::fault(format!("{failure}: {}.", why.trim_end_matches('.')))
-                    });
+                    match result {
+                        Ok(done) => m.notice = done,
+                        Err((said, _)) if !told => m.notice = model::Notice::fault(said),
+                        Err(_) => {}
+                    }
                     let mut effects = m.reread_line(&depot);
                     effects.extend(m.reread_groups());
                     effects
@@ -731,17 +1038,24 @@ impl Footplate {
         };
         let mut block = div()
             .debug_selector(|| "build naming".into())
+            .key_context(keys::FORM_CONTEXT)
             .mx(px(build_margin(pane)))
             .mt_2()
-            .p_3()
-            .rounded_lg()
+            .mb_4()
+            .p_4()
+            .rounded(px(RADIUS_CARD))
             .border_1()
             .border_color(palette.line)
             .bg(palette.raised)
             .flex()
             .flex_col()
-            .gap_2()
-            .child(div().font_weight(FontWeight::MEDIUM).child(p.title()))
+            .gap_3()
+            .child(
+                div()
+                    .text_size(rems(TYPE_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(p.title()),
+            )
             .child(
                 div()
                     .flex()
@@ -749,30 +1063,33 @@ impl Footplate {
                     .child(
                         column("Name")
                             .debug_selector(|| "build naming field".into())
-                            .child(kit_input(&p.field)),
+                            .child(kit_input(&p.field).disabled(p.fields.sending)),
                     )
                     .child(
                         column("Who works it")
-                            .child(kit_select(&p.fields.worker_list).placeholder("Choose a group")),
+                            .child(p.fields.worker_select("Choose a group", false)),
                     ),
             );
         block = p.fields.new_group(block, m, palette, cx);
         let result = p.validate(m, flow, cx);
-        let add = (result.is_ok() && !self.line_filing && !self.reconnecting())
+        let add = (result.is_ok() && !self.line_held() && !self.reconnecting())
             .then(|| cx.listener(|this, _, _, cx| this.build_add_plus(cx)));
+        block = block.children(p.fields.refusal(palette));
+        // What holds it is of what is typed, not of what is on its way.
         if let Err(why) = result
             && !why.is_empty()
+            && !p.fields.sending
         {
             block = block.child(
                 div()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.warn)
                     .child(why),
             );
         }
         Some(
             block
-                .child(self.build_naming_foot(says, add, palette, cx))
+                .child(self.build_naming_foot(says, p.fields.sending, add, palette, cx))
                 .children(self.build_ready_list(palette, cx)),
         )
     }
@@ -783,13 +1100,17 @@ impl Footplate {
         self.build_press_plus(("yardr", "default", ""), "review", w, cx);
         if let Some(p) = &mut self.build_plus {
             p.field.update(cx, |f, cx| f.set_value("approve", w, cx));
-            if shot == "build-add-new-group" {
+            if shot != "build-add-box" {
                 p.fields.worker = NEW.into();
                 p.fields
                     .group
                     .update(cx, |f, cx| f.set_value("approvers", w, cx));
                 p.fields.people = true;
                 p.fields.members.push("jo".into());
+                // The stage the yard refused, as its answer leaves the form.
+                if shot == "build-add-refused" {
+                    p.fields.said = Some("Not added: this yard is being updated.".into());
+                }
             } else {
                 p.fields.worker = "approvers".into();
             }
@@ -806,14 +1127,14 @@ impl Footplate {
         let error = |p: &BuildPlus, cx: &App| p.prepare(m, flow, cx).err().unwrap();
         for (name, why) in [
             ("bad name", "A name has letters, digits and dashes only."),
-            ("review", "There is already a station called review."),
+            ("review", "There is already a stage called review."),
         ] {
             p.field.update(cx, |f, cx| f.set_value(name, w, cx));
             assert_eq!(error(p, cx), why);
         }
         p.field.update(cx, |f, cx| f.set_value("approve", w, cx));
         assert_eq!(p.chosen(m, cx), "people");
-        assert_eq!(p.title(), "New station between review and approved");
+        assert_eq!(p.title(), "New stage between review and approved");
         assert_eq!(
             p.result_line(m, cx),
             "Beads that finish review will go to approve, then to approved. people works it."
@@ -821,7 +1142,7 @@ impl Footplate {
         let groups = m.groups().unwrap();
         assert_eq!(
             worker_choice(&groups[0]).unwrap().words.as_str(),
-            "checkers (AI)"
+            "checkers (agents)"
         );
         assert_eq!(
             worker_choice(&groups[1]).unwrap().words.as_str(),
@@ -829,7 +1150,7 @@ impl Footplate {
         );
         assert_eq!(
             worker_choice(&groups[2]).unwrap().words.as_str(),
-            "checks (script)"
+            "checks (command)"
         );
         assert_eq!(p.prepare(m, flow, cx).unwrap().depots, ["yardr"]);
         p.field.update(cx, |f, cx| f.set_value("run", w, cx));
@@ -855,7 +1176,7 @@ impl Footplate {
         p.fields.members.push("jo".into());
         assert_eq!(
             p.prepare(m, flow, cx).unwrap().edit.applied().text,
-            "lint added between review and approved, worked by team."
+            "lint added between review and approved, worked by team"
         );
         assert_eq!(
             p.prepare(m, flow, cx).unwrap().options.unwrap(),
@@ -889,7 +1210,11 @@ impl Footplate {
             actor: Some("jo".into()),
             path: "/usr/bin:/bin".into(),
         };
-        let run = |p: &BuildPlus| p.prepare(m, flow, cx).and_then(|add| add.apply(&cli));
+        let client = self.client.clone().unwrap();
+        let run = |p: &BuildPlus| {
+            p.prepare(m, flow, cx)
+                .and_then(|add| add.apply(&cli, &client).map_err(|refused| refused.why))
+        };
         for template in ["with-flags", "with-string"] {
             p.fields.like = template.into();
             assert_eq!(
@@ -951,7 +1276,9 @@ impl Footplate {
         assert!(calls[9].starts_with("[flow] [set]"));
         standin::answers(&program, "flow-set", 0, &json!({}));
         standin::answers(&program, "route-add.7", 0, &json!({"id":"second"}));
-        let restore = run(p).unwrap().restore_flow.unwrap();
+        let Some(model::NoticeAct::Undo(model::Undo::Flow(restore))) = run(p).unwrap().act else {
+            panic!("an added stage's notice carries its undo");
+        };
         assert_eq!(restore.added.unwrap().route_ids, ["first", "second"]);
         cx.notify();
     }

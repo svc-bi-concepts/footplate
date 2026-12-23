@@ -1,17 +1,18 @@
-//! A command station's command, read and changed in Build's panel. Save
+//! A script stage's command, read and changed in Build's panel. Save
 //! writes at once, as Add, Delete and a rename do, through the switch's
 //! yardr as the local operator: `yardr group set <group> cmd=<command>`,
 //! since the yard's own `PutGroupSettings` takes no command. The command
-//! belongs to the group, so every station the group works runs the new one.
-//! The toast's Undo writes the old one back. Either is held to the command
-//! the window read: one that changed since is left as it is.
+//! belongs to the group, so every stage the group works runs the new one.
+//! Undo (the toast's, and ⌘Z) writes the old one back. Either is held to the
+//! command the window read: one that changed since is left as it is.
 use super::*;
 use crate::api::Client;
 use crate::model::{CommandRestore, Notice};
 use crate::setup::Yardr;
 
-/// What the panel says under a command: the yard holds the command and not
-/// the files it names, so a script file is changed where it lives.
+/// What the title over a command says under the pointer: the yard holds the
+/// command and not the files it names, so a script file is changed where it
+/// lives.
 const COMMAND_NOTE: &str = "The yard has the command and not the file it names, so a script file is changed where it lives, in the depot's repository.";
 
 /// Why Save is held where the line typed breaks.
@@ -25,24 +26,34 @@ pub(crate) struct BuildCmd {
     /// The command the field was opened over: Save writes over this one
     /// alone. A refusal that names another moves it there, since the person
     /// has then read that one.
-    over: String,
+    pub(super) over: String,
     pub(crate) field: Entity<InputState>,
-    /// The save is with the yard: the field is still until it answers.
-    sending: bool,
-    /// Why the last save was not made, in the yard's words.
+    /// The save is with the yard: the field is off until it answers.
+    pub(crate) sending: bool,
+    /// Why the last save was not made, in the yard's words, until something
+    /// else is typed.
     pub(crate) said: Option<String>,
 }
 
-/// Why a command was not written: the words, and the command that stands
-/// where it is not the one the write was held to.
+/// What Save asks for where nothing is typed.
+const CMD_BLANK: &str = "Type the command to run.";
+
+/// Why a command was not written: the words, the command that stands where it
+/// is not the one the write was held to, and whether the group works no stage
+/// of the depot any more, which leaves its editor no place.
+#[derive(Default)]
 struct Refused {
     why: String,
     stands: Option<String>,
+    gone: bool,
 }
 
 impl From<String> for Refused {
     fn from(why: String) -> Self {
-        Refused { why, stands: None }
+        Refused {
+            why,
+            ..Refused::default()
+        }
     }
 }
 
@@ -62,15 +73,20 @@ fn write(
         Some(now) => Err(Refused {
             why: format!("{group} runs {now} now"),
             stands: Some(now.to_string()),
+            gone: false,
         }),
-        None => Err(format!("no station of {depot} runs {group} now").into()),
+        None => Err(Refused {
+            why: format!("no stage of {depot} is worked by {group} now"),
+            stands: None,
+            gone: true,
+        }),
     }
 }
 
 impl Footplate {
-    /// Edit on a command station's read: opens the field over `text`, the
+    /// Edit… on a script stage's read: opens the field over `text`, the
     /// command the line reads for `group`, with the focus in it. One stands
-    /// at a time: Edit again on the open one only takes the focus back.
+    /// at a time: Edit… again on the open one only takes the focus back.
     pub(crate) fn build_edit_cmd(
         &mut self,
         depot: &str,
@@ -87,6 +103,9 @@ impl Footplate {
             window.focus(&open.field.focus_handle(cx), cx);
             return;
         }
+        if self.build_form_waits(window, cx) {
+            return;
+        }
         let initial = text.to_string();
         let field = cx.new(|cx| InputState::new(window, cx).default_value(initial));
         // Save is held or not by what is typed: drawn again with it. Enter
@@ -99,12 +118,21 @@ impl Footplate {
                     secondary: false,
                     shift: false,
                 } => this.build_save_cmd(cx),
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    if let Some(edit) = &mut this.build_cmd {
+                        edit.said = None;
+                    }
+                    cx.notify();
+                }
                 _ => {}
             },
         )
         .detach();
         window.focus(&field.focus_handle(cx), cx);
+        self.build_foot_to = true;
+        self.build_plus = None;
+        self.build_rename = None;
+        self.build_worker_let_go();
         self.build_cmd = Some(BuildCmd {
             depot: depot.to_string(),
             group: group.to_string(),
@@ -124,11 +152,41 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Save: writes the command typed at once and shuts the editor, and the
-    /// toast offers Undo. A refusal is said under the field, over the text
-    /// as it was typed, or in the toast where the editor is gone. Held while
-    /// the text is blank, breaks across lines or is what stands.
+    /// Whether the editor is in view: the panel of the stage it was opened
+    /// on stands open in Build, and the group works that stage still. Another
+    /// stage picked shuts it, and no form of a new line opens over it while
+    /// its save is out.
+    pub(super) fn build_cmd_shown(&self) -> bool {
+        let (Some(edit), Some(pick), Some(model)) =
+            (&self.build_cmd, &self.build_pick, &self.model)
+        else {
+            return false;
+        };
+        let works = || {
+            let line = model.line_read_for(&pick.depot)?;
+            let flow = (line.flows.iter())
+                .find(|flow| flow.name == pick.flow && flow.flow_type == pick.flow_type)?;
+            let stage = flow.stages.iter().find(|at| at.stage == pick.stage)?;
+            stage.route.as_ref()?.chain.first()
+        };
+        model.building()
+            && !self.sheet_open()
+            && pick.depot == edit.depot
+            && matches!(model.selected(), Some(Selected::Flow(depot, flow, kind))
+                if depot == &pick.depot && flow == &pick.flow && kind == &pick.flow_type)
+            && works().is_some_and(|group| group.name == edit.group)
+    }
+
+    /// Save: writes the command typed at once. The editor stands with its
+    /// field off until the yard has answered, and shuts where it went, with
+    /// Undo in the toast. A refusal is said under the field, over the text as
+    /// it was typed, or in the toast where the editor is not in view. Held
+    /// while the text is blank, breaks across lines or is what stands, and
+    /// while the line is read again.
     pub(crate) fn build_save_cmd(&mut self, cx: &mut Context<Self>) {
+        if self.line_held() {
+            return;
+        }
         let Some(cli) = self.station_cli() else {
             return;
         };
@@ -148,6 +206,11 @@ impl Footplate {
             was: edit.over.clone(),
             is: typed.trim().to_string(),
         };
+        // A field that is off has no keys: the window has them.
+        let (focus, handle) = (self.focus.clone(), self.handle);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, w, cx| w.focus(&focus, cx));
+        });
         self.write_command(
             saved.depot.clone(),
             move |client| {
@@ -156,30 +219,33 @@ impl Footplate {
                 Ok(saved.applied())
             },
             move |this, result, cx| {
+                let shown = this.build_cmd_shown();
                 let edit = this.build_cmd.as_mut().filter(|edit| edit.field == field);
                 match (result, edit) {
                     (Ok(notice), edit) => {
                         if edit.is_some() {
                             this.build_cmd = None;
-                            // The field held the focus and is not drawn any
-                            // more: esc is the window's.
-                            let (focus, handle) = (this.focus.clone(), this.handle);
-                            cx.defer(move |cx| {
-                                let _ = handle.update(cx, |_, window, cx| {
-                                    if field.focus_handle(cx).is_focused(window) {
-                                        window.focus(&focus, cx);
-                                    }
-                                });
-                            });
                         }
                         Some(notice)
                     }
+                    // The line is read again with another at the stage: the
+                    // editor has nothing to stand over then.
+                    (Err(refused), Some(_)) if refused.gone => {
+                        this.build_cmd = None;
+                        Some(Notice::fault(not_saved(&refused.why)))
+                    }
                     (Err(refused), Some(edit)) => {
+                        let said = not_saved(&refused.why);
                         edit.sending = false;
-                        edit.said = Some(not_saved(&refused.why));
+                        edit.said = Some(said.clone());
                         if let Some(stands) = refused.stands {
                             edit.over = stands;
                         }
+                        if !shown {
+                            return Some(Notice::fault(said));
+                        }
+                        this.build_foot_to = true;
+                        this.focus_back(field.focus_handle(cx), cx);
                         None
                     }
                     (Err(refused), None) => Some(Notice::fault(not_saved(&refused.why))),
@@ -189,7 +255,7 @@ impl Footplate {
         );
     }
 
-    /// The toast's Undo: writes the command that stood before the save back,
+    /// Undo: writes the command that stood before the save back,
     /// where the one it saved still stands.
     pub(crate) fn build_undo_cmd(&mut self, saved: CommandRestore, cx: &mut Context<Self>) {
         let Some(cli) = self.station_cli() else {
@@ -224,18 +290,23 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         self.line_filing = true;
+        self.build_undo = None;
         let session = self.session;
         self.ask_in(
             session,
             cx,
             move |client, _| apply(client),
             move |this, result, cx| {
-                if this.session == session {
+                let here = this.session == session;
+                if here {
                     this.line_filing = false;
                 } else if let Some(h) = this.held.values_mut().find(|h| h.session == session) {
                     h.line_filing = false;
                 }
                 let notice = done(this, result, cx);
+                if here {
+                    this.build_undo = notice.as_ref().and_then(undo_of);
+                }
                 this.change_in(session, cx, |m| {
                     if let Some(notice) = notice {
                         m.notice = notice;
@@ -247,11 +318,11 @@ impl Footplate {
         cx.notify();
     }
 
-    /// A script's command, whole and in the code face, with an Edit that
+    /// A script's command, whole and in the code face, with an Edit… that
     /// opens its editor in the panel where this window is the operator's on
-    /// the yard's machine, and a quiet line that a script file it names is
-    /// changed where it lives. Nothing of the file stands here: the yard has
-    /// the command and not the file.
+    /// the yard's machine; its title says under the pointer that a script
+    /// file it names is changed where it lives. Nothing of the file stands
+    /// here: the yard has the command and not the file.
     pub(super) fn build_command(
         &self,
         depot: &str,
@@ -270,9 +341,9 @@ impl Footplate {
             .flex_row()
             .items_center()
             .gap_2()
-            .child(read_title("Command"));
+            .child(noted_title("Command", "build cmd note", COMMAND_NOTE));
         let parts = div().flex().flex_col().gap(px(6.));
-        let parts = match editing {
+        match editing {
             Some(edit) => {
                 let mut input = div()
                     .debug_selector(|| "build cmd editor".to_string())
@@ -282,42 +353,38 @@ impl Footplate {
                     input = input.font_family(mono);
                 }
                 parts
+                    .key_context(keys::FORM_CONTEXT)
                     .child(title)
                     .child(input)
+                    .children(
+                        (edit.said.clone())
+                            .map(|said| fault_line("build cmd editor said", said, palette)),
+                    )
                     .child(self.build_cmd_foot(edit, palette, cx))
             }
             None => {
                 // Named by the command it holds, so that what stands is what
                 // the line reads, whole.
-                let mut code = div()
-                    .debug_selector({
-                        let at = format!("build cmd {read}");
-                        move || at.clone()
-                    })
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(palette.line)
-                    .bg(palette.side)
-                    .text_size(rems(TYPE_CODE))
-                    .text_color(palette.text);
-                if let Some(mono) = mono {
-                    code = code.font_family(mono);
-                }
                 let code = match read.is_empty() {
-                    true => code.text_color(palette.faint).child("No command is set."),
-                    false => code.child(read.to_string()),
+                    true => div()
+                        .debug_selector(|| "build cmd ".to_string())
+                        .text_size(rems(TYPE_BODY))
+                        .text_color(palette.faint)
+                        .child("No command is set."),
+                    false => ui::code_block(
+                        &format!("build cmd {read}"),
+                        read.to_string(),
+                        true,
+                        palette,
+                    ),
                 };
                 let here = self.model.as_ref().is_some_and(Model::is_operator)
                     && self.switch_yardr().is_some();
                 let edit = group.filter(|_| here).map(|group| {
                     let (depot, name) = (depot.to_string(), group.name.clone());
                     let text = read.to_string();
-                    Button::new("build cmd edit")
-                        .outline()
-                        .label("Edit")
-                        .debug_selector(|| "build cmd edit".to_string())
+                    ui::button_bezel("build cmd edit", "Edit…")
+                        .disabled(self.line_held())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.build_edit_cmd(&depot, &name, &text, window, cx)
                         }))
@@ -326,62 +393,61 @@ impl Footplate {
                     .child(title.child(div().flex_1()).children(edit))
                     .child(code)
             }
-        };
-        div().flex().flex_col().gap(px(10.)).child(parts).child(
-            div()
-                .debug_selector(|| "build cmd note".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(COMMAND_NOTE),
-        )
+        }
     }
 
     /// The row under the command's field: what Save reaches, or why it is
-    /// held or was refused, then Cancel and Save.
+    /// held, then Cancel and Save.
     fn build_cmd_foot(&self, edit: &BuildCmd, palette: Palette, cx: &mut Context<Self>) -> Div {
         let held = model::build_cmd_held(&edit.field.read(cx).value(), &edit.over);
-        let (says, at, tint) = match (held, &edit.said) {
-            (Some(TextHeld::Lines), _) => (
+        let (says, at, tint) = match held {
+            Some(TextHeld::Lines) => (
                 CMD_LINES.to_string(),
                 "build cmd editor lines",
                 palette.warn,
             ),
-            (_, Some(said)) => (said.clone(), "build cmd editor said", palette.warn),
+            Some(TextHeld::Blank) => (
+                CMD_BLANK.to_string(),
+                "build cmd editor blank",
+                palette.warn,
+            ),
             _ => (
-                format!("Every station {} works runs this command.", edit.group),
+                format!("Every stage that {} works runs this command.", edit.group),
                 "build cmd editor words",
                 palette.faint,
             ),
         };
-        let off = held.is_some() || self.line_filing || self.reconnecting();
+        let off = held.is_some() || self.line_held() || self.reconnecting();
         div()
+            .relative()
             .flex()
             .flex_row()
             .items_center()
             .gap_2()
+            .children(self.build_foot_in_view())
             .child(
                 div()
                     .debug_selector(move || at.to_string())
                     .flex_1()
                     .min_w_0()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(tint)
                     .child(says),
             )
             .child(
-                Button::new("build cmd editor cancel")
-                    .outline()
-                    .label("Cancel")
-                    .debug_selector(|| "build cmd editor cancel".to_string())
+                ui::button_bezel("build cmd editor cancel", "Cancel")
                     .on_click(cx.listener(|this, _, window, cx| this.build_cancel_cmd(window, cx))),
             )
             .child(
-                Button::new("build cmd editor save")
-                    .primary()
-                    .label(if edit.sending { "Saving…" } else { "Save" })
-                    .debug_selector(|| "build cmd editor save".to_string())
-                    .disabled(off)
-                    .on_click(cx.listener(|this, _, _, cx| this.build_save_cmd(cx))),
+                ui::button_filled(
+                    "build cmd editor save",
+                    match edit.sending {
+                        true => "Saving…",
+                        false => "Save",
+                    },
+                )
+                .disabled(off)
+                .on_click(cx.listener(|this, _, _, cx| this.build_save_cmd(cx))),
             )
     }
 }
