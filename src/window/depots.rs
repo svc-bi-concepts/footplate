@@ -18,7 +18,8 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, Focusable as _, MouseButton, ScrollHandle, SharedString,
     Stateful, Window, div, prelude::*,
 };
-use gpui_kit::component::Disableable as _;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{Disableable as _, IconName};
 
 pub(crate) use form::DepotForm;
 
@@ -37,7 +38,7 @@ use super::ui::{self, tip_of};
 use super::yard::YardEntry;
 use super::{Footplate, MAC};
 use crate::api::FlowDepot;
-use crate::model::{self, Model, Notice, NoticeAct, Undo};
+use crate::model::{self, Mode, Model, Notice, NoticeAct, Undo};
 use crate::setup::{Depot, Yardr};
 use crate::theme::Palette;
 
@@ -196,15 +197,26 @@ impl Footplate {
         self.depot_cli().is_some() && self.down.is_none() && self.depots.adding.is_none()
     }
 
+    /// Whether the list of depots in Lines is in view, where Add Depot…
+    /// stands too: not in Build, whose conversation has its place.
+    pub(crate) fn lines_listed(&self) -> bool {
+        !self.sheet_open()
+            && self.panel.plugin.is_none()
+            && self.mode() == Mode::Timetable
+            && self.model.as_ref().is_some_and(|model| !model.building())
+    }
+
     /// Whether Add Depot… stands.
     pub(crate) fn adds_depots(&self) -> bool {
         self.changes_depots() && self.depots.form.is_none()
     }
 
-    /// Asks yardr for the depots as the page comes to show, and again each
-    /// time the yard says that one changed. Called as each frame starts.
+    /// Asks yardr for the depots as the page or the form comes to show, and
+    /// again each time the yard says that one changed. Called as each frame
+    /// starts.
     pub(crate) fn sync_depots(&mut self, cx: &mut Context<Self>) {
-        if !self.depots_shown() || self.depots.asking {
+        let shown = self.depots_shown() || self.depots.form.is_some();
+        if !shown || self.depots.asking {
             return;
         }
         let Some(told) = self.model.as_ref().map(Model::depots_told) else {
@@ -559,6 +571,30 @@ impl Footplate {
                 .on_click(cx.listener(|this, _, window, cx| this.ask_for_depot(window, cx)))
                 .into_any_element(),
         )
+    }
+
+    /// The + at the head of the depots in Lines, which does what the page's
+    /// button does.
+    pub(crate) fn depots_plus(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let plus = |tip| ui::in_row(ui::button_symbol("lines add depot", IconName::Plus, tip));
+        match self.switch_for() {
+            SwitchFor::Near(_) => {
+                self.depot_cli()?;
+                let tip = super::commands::tip(super::commands::Id::YardNewDepot);
+                let button = plus(tip).disabled(!self.adds_depots());
+                Some(button.on_click(cx.listener(|this, _, window, cx| this.new_depot(window, cx))))
+            }
+            SwitchFor::Far => {
+                self.yardmaster_line()?;
+                let tip = tip_of("Ask Yardmaster for a Depot…", None);
+                Some(
+                    plus(tip).on_click(
+                        cx.listener(|this, _, window, cx| this.ask_for_depot(window, cx)),
+                    ),
+                )
+            }
+            SwitchFor::NoHome => None,
+        }
     }
 
     /// The yardmaster's conversation, where the yard has one.

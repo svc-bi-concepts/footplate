@@ -16,11 +16,11 @@ use super::ask::{fold_head, section_head};
 use super::build::{NEW_LINE, NEW_LINE_KEY, first_line_depot, flowless};
 use super::chrome::row_shell;
 use super::metrics::{
-    BACKLOG_TITLES, BoardColumns, CONTROL_H, FLOW_ID, GROUP_GAP, LINE_COLUMN, LINE_HEAD, PANE_SIDE,
-    QUIET_NAME, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, ROW_ONE, ROW_TWO, SUB_ROW_INDENT,
-    TABLE_MAX, TRACK_MARK, TRACK_STATION, board_columns, build_room, flow_head_fits,
-    flow_strip_overflows, grown, panel_head_backlog_fits, panel_head_chip_fits, segments_overflow,
-    track_overflows, words_wide,
+    BACKLOG_TITLES, BoardColumns, CONTROL_H, CONTROL_ROW_H, FLOW_ID, GROUP_GAP, HEAD_INSET,
+    LINE_COLUMN, LINE_HEAD, PANE_SIDE, QUIET_NAME, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP,
+    ROW_MARK, ROW_ONE, ROW_TWO, SUB_ROW_INDENT, TABLE_MAX, TRACK_MARK, TRACK_STATION,
+    board_columns, build_room, flow_head_fits, flow_strip_overflows, grown,
+    panel_head_backlog_fits, panel_head_chip_fits, segments_overflow, track_overflows, words_wide,
 };
 use super::panel::{
     buffer_stop, column_rule, fault_line, lines_too_old, panel_card, panel_stage_name, waits_head,
@@ -71,17 +71,38 @@ fn lines_waits_words(
     }
 }
 
-/// The list's Depots head, which says under the pointer what a depot is.
-pub(crate) fn depots_head(palette: Palette) -> impl IntoElement {
-    let head =
-        div()
-            .id("depots head")
-            .child(section_head("Depots", "Depots", String::new(), palette));
-    tipped_row(
+/// How wide the glyph of a [`button_symbol`] is.
+const PLUS_GLYPH: f32 = 16.;
+
+/// The list's Depots head, which says under the pointer what a depot is, with
+/// `plus`, the way to one more, at its end over the rows' counts.
+pub(crate) fn depots_head(plus: Option<Button>, palette: Palette) -> impl IntoElement {
+    let head = div()
+        .id("depots head")
+        .flex_1()
+        .min_w_0()
+        .child(section_head("Depots", "Depots", String::new(), palette));
+    let head = tipped_row(
         head,
         "depots head",
         tip_words("A depot is one project's code, with the flows its work goes through."),
-    )
+    );
+    // The square is higher than the words, and its glyph stands within it: it
+    // takes no height of the row, and the glyph ends where the counts do.
+    div()
+        .flex()
+        .items_center()
+        .child(head)
+        .children(plus.map(|plus| {
+            div()
+                .flex_none()
+                .h(px(0.))
+                .mt_2()
+                .mr(px(HEAD_INSET - (CONTROL_ROW_H - PLUS_GLYPH) / 2.))
+                .flex()
+                .items_center()
+                .child(plus)
+        }))
 }
 
 /// What a flow's name says under the pointer: what a flow is, then its type
@@ -606,8 +627,9 @@ impl Footplate {
             .iter()
             .filter(|depot| depot.travelling > 0)
             .collect();
-        if !active.is_empty() || !model.unassigned().is_empty() {
-            body = body.child(depots_head(palette));
+        let plus = self.depots_plus(cx);
+        if !active.is_empty() || !model.unassigned().is_empty() || plus.is_some() {
+            body = body.child(depots_head(plus, palette));
         }
         // Each depot one row; the open one with its flows under it.
         for depot in active {
@@ -2340,6 +2362,15 @@ impl Footplate {
         let first_line = bare
             .then(|| self.first_line_button(&depot.name, cx))
             .flatten();
+        // One more line of a depot that has some.
+        let more = !bare && depot.error.is_empty() && self.new_line_form().is_none();
+        let head = match more
+            .then(|| self.more_line_button(&depot.name, cx))
+            .flatten()
+        {
+            Some(button) => head.trail(button),
+            None => head,
+        };
         if let Some(form) = self.new_line_form() {
             page = page.child(self.build_new_line_block(model, form, pane_width, palette, cx));
         } else if bare && depot.elsewhere.is_empty() {

@@ -360,6 +360,7 @@ fn a_new_line_that_was_changed_since_is_not_removed(cx: &mut TestAppContext) {
     // The flow stands, and so does what they made of it. Read again, it has
     // nothing to take back.
     let made = model::Undo::Line(Box::new(model::LineRestore {
+        flow_type: String::new(),
         depot: "notes".into(),
         flow: "short".into(),
         text: model::smallest_flow_json(),

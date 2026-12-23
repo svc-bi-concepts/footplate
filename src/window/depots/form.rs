@@ -19,6 +19,7 @@ use gpui_kit::component::{
 };
 
 use super::super::Footplate;
+use super::super::build::Stood;
 use super::super::chrome::{LeaveStep, fault_line};
 use super::super::ui::{
     Choice, Picker, button_bezel, button_filled, input as kit_input, segmented, select,
@@ -26,7 +27,7 @@ use super::super::ui::{
 };
 use super::{DepotUndo, REPOSITORY_S_OWN, flow_of, short_path};
 use crate::api::Providers;
-use crate::model::Model;
+use crate::model::{Model, Selected};
 use crate::setup::{self, Depot, Yardr};
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL};
 
@@ -228,7 +229,7 @@ fn save(
     };
     let flow = flow.filter(|(from, to)| from != to);
     let pointed = match &flow {
-        Some((_, to)) => cli.point_depot(&was.name, to.as_deref()),
+        Some((_, to)) => cli.point_depot(&was.name, "", to.as_deref()),
         None => Ok(()),
     };
     match pointed {
@@ -252,14 +253,14 @@ fn save(
 pub(super) fn put_back(cli: &Yardr, undo: &DepotUndo) -> Result<(), String> {
     let name = &undo.is.name;
     let moved = match &undo.flow {
-        Some((_, to)) => cli.depot_pointer(name)? != *to,
+        Some((_, to)) => cli.depot_pointer(name, "")? != *to,
         None => false,
     };
     if moved || cli.depot_now(name)? != undo.is {
         return Err(format!("{name} was changed since."));
     }
     if let Some((from, _)) = &undo.flow {
-        cli.point_depot(name, from.as_deref())?;
+        cli.point_depot(name, "", from.as_deref())?;
     }
     if undo.was != undo.is {
         cli.put_depot(&undo.was)?;
@@ -325,8 +326,8 @@ impl DepotForm {
 }
 
 impl Footplate {
-    /// Add Depot…: the form stands over the page, at a folder of this
-    /// machine.
+    /// Add Depot…: the form stands over the page, or over Lines, at a folder
+    /// of this machine.
     pub(crate) fn new_depot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.adds_depots() {
             self.stand_depot_form(None, window, cx);
@@ -347,7 +348,7 @@ impl Footplate {
         let asked = name.to_string();
         self.on_yardr(
             cx,
-            move || Ok::<_, String>((cli.depot_pointer(&asked)?, cli.flows()?)),
+            move || Ok::<_, String>((cli.depot_pointer(&asked, "")?, cli.flows()?)),
             move |this, read, cx| {
                 let form = this.depots.form.as_mut();
                 let Some((form, edited)) =
@@ -646,10 +647,11 @@ impl Footplate {
             operator,
         };
         self.depots.adding = Some(name.clone());
+        let from = self.lines_listed().then(|| self.stood()).flatten();
         self.on_yardr(
             cx,
             move || make(&cli, wanted),
-            move |this, made, cx| this.depot_added(&name, made, cx),
+            move |this, made, cx| this.depot_added(&name, from, made, cx),
         );
     }
 
@@ -692,10 +694,12 @@ impl Footplate {
         cx.notify();
     }
 
-    /// What came of an Add.
+    /// What came of an Add. One made in Lines (`from` is where the person
+    /// stood there) opens its page there.
     fn depot_added(
         &mut self,
         name: &str,
+        from: Option<Stood>,
         made: Result<(Depot, Option<String>), String>,
         cx: &mut Context<Self>,
     ) {
@@ -713,8 +717,16 @@ impl Footplate {
                 if form.is_some() {
                     self.depots.form = None;
                 }
-                self.agents_band = Some(depot.name.clone());
-                self.agents_group_scroll_to = Some(depot.name.clone());
+                match from {
+                    Some(from) => {
+                        let open = Selected::Line(depot.name.clone());
+                        self.open_line_in(self.session, open, Some(from), cx);
+                    }
+                    None => {
+                        self.agents_band = Some(depot.name.clone());
+                        self.agents_group_scroll_to = Some(depot.name.clone());
+                    }
+                }
                 match unset {
                     None => self.done(format!("{} added", depot.name), cx),
                     Some(why) => self.notice(

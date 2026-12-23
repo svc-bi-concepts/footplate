@@ -77,7 +77,7 @@ mod newline;
 mod worker;
 pub(crate) use add::{BuildPlus, StationForm};
 pub(crate) use command::BuildCmd;
-pub(crate) use newline::{BuildNewLine, NEW_LINE, NEW_LINE_KEY, first_line_depot, flowless};
+pub(crate) use newline::{BuildNewLine, NEW_LINE, NEW_LINE_KEY, Stood, first_line_depot, flowless};
 mod rename;
 pub(crate) use rename::BuildRename;
 pub(crate) use worker::WorkerEdit;

@@ -554,6 +554,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
         KeysView::Timetable => vec![
             ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
+            ("n", "add a depot, on the yard's machine"),
             ("?", "show these shortcuts"),
         ],
         KeysView::Build => vec![

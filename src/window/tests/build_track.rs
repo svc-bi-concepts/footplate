@@ -165,6 +165,7 @@ fn an_undo_holds_while_the_line_reads_as_the_write_left_it() {
     let text = model::line_flow_json(&before.flows[0].stages);
     let made = |flow: &str, text: &str| {
         model::Undo::Line(Box::new(model::LineRestore {
+            flow_type: String::new(),
             depot: "yardr".into(),
             flow: flow.into(),
             text: text.into(),

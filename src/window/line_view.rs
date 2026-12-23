@@ -444,7 +444,7 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut list = self.list_body().child(depots_head(palette));
+        let mut list = self.list_body().child(depots_head(None, palette));
         for depot in model.depots() {
             list = list
                 .child(self.depot_tree_row(model, depot, palette, cx))

@@ -425,7 +425,7 @@ impl Footplate {
                 self.new_route(window, cx);
             }
             Id::YardNewDepot => {
-                if !self.depots_shown() {
+                if !self.depots_shown() && !self.lines_listed() {
                     self.open_entry(YardEntry::Depots, window, cx);
                 }
                 self.new_depot(window, cx);

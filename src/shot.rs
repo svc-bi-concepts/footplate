@@ -8028,14 +8028,41 @@ mod tests {
                             ("git", "origin/main")
                         );
                         assert!(std::path::Path::new(&web.path).join(".git").is_dir());
-                        assert_eq!(yardr.depot_pointer("web").unwrap(), None);
+                        assert_eq!(yardr.depot_pointer("web", "").unwrap(), None);
                         yardr.init_depot("web", "claude", "jo").unwrap();
                         assert_eq!(
-                            yardr.depot_pointer("web").unwrap().as_deref(),
+                            yardr.depot_pointer("web", "").unwrap().as_deref(),
                             Some("default")
                         );
-                        yardr.point_depot("web", None).unwrap();
-                        assert_eq!(yardr.depot_pointer("web").unwrap(), None);
+                        yardr.point_depot("web", "", None).unwrap();
+                        assert_eq!(yardr.depot_pointer("web", "").unwrap(), None);
+                        // A line that is made is listed, followed and read as
+                        // one of the yard's, and goes again once none
+                        // follows it.
+                        let rules = crate::model::smallest_flow_json();
+                        yardr.set_flow("sketch", &rules).unwrap();
+                        let listed = |name: &str| {
+                            let flows = yardr.flows().unwrap();
+                            flows.iter().any(|flow| flow.name == name)
+                        };
+                        assert!(listed("default") && listed("sketch"));
+                        yardr.point_depot("web", "design", Some("sketch")).unwrap();
+                        assert_eq!(yardr.depot_pointer("web", "").unwrap(), None);
+                        assert_eq!(
+                            yardr.depot_pointer("web", "design").unwrap().as_deref(),
+                            Some("sketch")
+                        );
+                        let line = yard.client().line("web").unwrap();
+                        assert_eq!(
+                            (line.flows[0].flow_type.as_str(), line.flows[0].stages.len()),
+                            ("design", 3)
+                        );
+                        let copied = yardr.store_flow("sketch").unwrap().0;
+                        assert!(copied.contains("transitions"), "{copied}");
+                        assert!(yardr.remove_flow("sketch").is_err());
+                        yardr.point_depot("web", "design", None).unwrap();
+                        yardr.remove_flow("sketch").unwrap();
+                        assert!(!listed("sketch"));
                         let tested = crate::setup::Depot {
                             test: "make test".into(),
                             ..web

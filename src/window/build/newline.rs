@@ -13,8 +13,9 @@
 //! brought stay on disk, since yardr has no command that removes one.
 use std::fs;
 
+use super::super::commands;
 use super::*;
-use crate::api::{Client, Flow, FlowDepot};
+use crate::api::{Client, FlowDepot};
 use crate::setup::{ListedFlow, Yardr};
 
 /// What the Starts as list says for the smallest line.
@@ -25,13 +26,17 @@ const SMALLEST: &str = "backlog → new → merged";
 pub(crate) const NEW_LINE: &str = "New Line…";
 pub(crate) const NEW_LINE_KEY: &str = "\0\0new";
 
+/// What the empty Bead type says: the line is for any that has none of its
+/// own.
+const ANY_TYPE: &str = "Any type";
+
 /// What the form's foot says once a name is typed and the flows it is held to
 /// are not read yet.
 const FLOWS_AWAITED: &str = "Waiting for the yard’s flows.";
 
 /// The form of a new line, while it stands in the pane in place of the
-/// track, or of the Overview's panel where the yard has no line, or of the
-/// page of a depot that has none.
+/// track, or of the Overview's panel where the yard has no line, or of a
+/// depot's page.
 pub(crate) struct BuildNewLine {
     pub(crate) depot: String,
     /// The flow that was open when the form opened, or the Overview, or the
@@ -39,6 +44,9 @@ pub(crate) struct BuildNewLine {
     /// again.
     over: Selected,
     pub(crate) field: Entity<InputState>,
+    /// The type of bead the line is for: empty for the depot's own line, which
+    /// every bead follows whose type has none.
+    pub(crate) kind: Entity<InputState>,
     /// The store flow to copy, empty for the smallest line.
     pub(crate) copy: String,
     starts: Picker,
@@ -54,7 +62,7 @@ pub(crate) struct BuildNewLine {
 /// Where the person stood in Lines as a line was written or taken back: the
 /// open row, and how it is shown.
 #[derive(Clone, PartialEq)]
-struct Stood {
+pub(crate) struct Stood {
     row: Option<Selected>,
     view: FlowView,
     departures: bool,
@@ -88,6 +96,15 @@ fn name_held(name: &str, flows: &[ListedFlow]) -> Result<(), String> {
     }
 }
 
+/// Why a new line can't be for the beads of the type `kind`; a blank one is
+/// the depot's own line.
+fn kind_held(kind: &str) -> Result<(), String> {
+    match kind.is_empty() || add::check_name(kind).is_ok() {
+        true => Ok(()),
+        false => Err("A bead type has letters, digits and dashes only.".into()),
+    }
+}
+
 /// The depot the Overview's New Line… is for: the first whose flows were
 /// read, where no depot has any. A yard with a flow has Build's own.
 pub(crate) fn first_line_depot(model: &Model) -> Option<&str> {
@@ -99,29 +116,46 @@ pub(crate) fn first_line_depot(model: &Model) -> Option<&str> {
     Some(&read.name)
 }
 
-/// The flow `name` that `depot` follows for its own beads, as the yard has it
-/// now: none where the depot follows no such flow.
-fn own_flow(client: &Client, depot: &str, name: &str) -> Result<Option<String>, String> {
+/// The flow `name` that the beads of `depot` of the type `kind` follow, or its
+/// own where that is empty, as the yard has it now: none where they follow no
+/// such flow.
+fn followed(
+    client: &Client,
+    depot: &str,
+    kind: &str,
+    name: &str,
+) -> Result<Option<String>, String> {
     let line = (client.line(depot)).map_err(|err| format!("The line could not be read: {err}"))?;
     Ok((line.flows.iter())
-        .find(|flow| flow.flow_type.is_empty() && flow.name == name)
+        .find(|flow| flow.flow_type == kind && flow.name == name)
         .map(|flow| model::line_flow_json(&flow.stages)))
 }
 
-/// Makes the flow `name` and points `depot` at it. The depot is pointed
-/// last, so that no bead meets half a line, and a refusal on the way takes
-/// the new flow back out.
+/// A line that is asked for: the depot and the type of its beads it is for
+/// (empty for its own), its name, and the store flow it starts as a copy of
+/// (empty for the smallest line).
+struct Wanted {
+    depot: String,
+    kind: String,
+    name: String,
+    copy: String,
+}
+
+/// Makes the flow and points the depot at it. The depot is pointed last, so
+/// that no bead meets half a line, and a refusal on the way takes the new flow
+/// back out.
 fn make_line(
     client: &Client,
     yardr: &Yardr,
-    depot: &str,
-    name: &str,
-    copy: &str,
+    wanted: &Wanted,
     back: Selected,
 ) -> Result<model::LineRestore, String> {
+    let Wanted {
+        depot, kind, name, ..
+    } = wanted;
     // Read again: the name may have been taken since the form opened.
     name_held(name, &yardr.flows()?)?;
-    let (text, files) = match copy {
+    let (text, files) = match wanted.copy.as_str() {
         "" => (model::smallest_flow_json(), Vec::new()),
         copy => {
             let (text, paths) = yardr.store_flow(copy)?;
@@ -135,22 +169,23 @@ fn make_line(
             (text, files)
         }
     };
-    let previous = yardr.depot_pointer(depot)?;
+    let previous = yardr.depot_pointer(depot, kind)?;
     yardr.set_flow(name, &text)?;
     files
         .iter()
         .try_for_each(|(stage, text)| yardr.set_stage(name, stage, text))
-        .and_then(|()| yardr.point_depot(depot, Some(name)))
+        .and_then(|()| yardr.point_depot(depot, kind, Some(name)))
         .map_err(|why| match yardr.remove_flow(name) {
             Ok(()) => why,
             Err(_) => format!("{}. The flow {name} stays", why.trim_end_matches('.')),
         })?;
     // The line is made, whatever this read says: one it does not tell of has
     // no Undo, which could not know it again.
-    let text = own_flow(client, depot, name).ok().flatten();
+    let text = followed(client, depot, kind, name).ok().flatten();
     Ok(model::LineRestore {
-        depot: depot.to_string(),
-        flow: name.to_string(),
+        depot: depot.clone(),
+        flow_type: kind.clone(),
+        flow: name.clone(),
         text: text.unwrap_or_default(),
         previous,
         back,
@@ -161,14 +196,17 @@ fn make_line(
 /// depot was pointed elsewhere since, or the flow was changed: its stages
 /// would be kept nowhere.
 fn unmake_line(client: &Client, yardr: &Yardr, made: &model::LineRestore) -> Result<(), String> {
-    let (depot, flow) = (&made.depot, &made.flow);
-    if yardr.depot_pointer(depot)?.as_ref() != Some(flow) {
-        return Err(format!("{depot} doesn’t follow {flow} any more"));
+    let (depot, kind, flow) = (&made.depot, &made.flow_type, &made.flow);
+    if yardr.depot_pointer(depot, kind)?.as_ref() != Some(flow) {
+        return Err(match kind.is_empty() {
+            true => format!("{depot} doesn’t follow {flow} any more"),
+            false => format!("{depot}’s {kind} beads don’t follow {flow} any more"),
+        });
     }
-    if own_flow(client, depot, flow)?.as_ref() != Some(&made.text) {
+    if followed(client, depot, kind, flow)?.as_ref() != Some(&made.text) {
         return Err(format!("{flow} changed since"));
     }
-    yardr.point_depot(depot, made.previous.as_deref())?;
+    yardr.point_depot(depot, kind, made.previous.as_deref())?;
     yardr.remove_flow(flow).map_err(|why| {
         format!(
             "{depot} is back, but the flow {flow} stays: {}",
@@ -214,8 +252,8 @@ impl Footplate {
     }
 
     /// The depot a new line can be made for from what is in view: the one of
-    /// the flow Build shows, the one whose page says that it has no flow, or
-    /// the Overview's first where the yard has no flow at all. None under
+    /// the flow Build shows, the one whose page stands, or the Overview's
+    /// first where the yard has no flow at all. None under
     /// anything that stands over them, the form too.
     pub(crate) fn new_line_depot(&self) -> Option<String> {
         let model = self.model.as_ref()?;
@@ -228,8 +266,10 @@ impl Footplate {
         }
         match model.selected()? {
             Selected::Flow(depot, _, _) if model.building() => Some(depot.clone()),
+            // One whose flows could not be read may have the name.
             Selected::Line(depot) => {
-                (model.depot(depot).filter(|depot| flowless(depot))).map(|depot| depot.name.clone())
+                let read = (model.depot(depot)).filter(|depot| depot.error.is_empty());
+                read.map(|depot| depot.name.clone())
             }
             Selected::Arrivals if !model.departures() => {
                 first_line_depot(model).map(str::to_string)
@@ -239,7 +279,7 @@ impl Footplate {
     }
 
     /// Where the person stands in Lines now.
-    fn stood(&self) -> Option<Stood> {
+    pub(crate) fn stood(&self) -> Option<Stood> {
         let model = self.model.as_ref()?;
         Some(Stood {
             row: model.selected().cloned(),
@@ -295,24 +335,27 @@ impl Footplate {
             return;
         };
         let field = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. intake"));
-        cx.subscribe_in(
-            &field,
-            window,
-            |this, _, event: &InputEvent, _, cx| match event {
-                InputEvent::PressEnter {
-                    secondary: false,
-                    shift: false,
-                } => this.build_make_line(cx),
-                InputEvent::Change => {
-                    if let Some(form) = &mut this.build_new_line {
-                        form.said = None;
+        let kind = cx.new(|cx| InputState::new(window, cx).placeholder(ANY_TYPE));
+        for input in [&field, &kind] {
+            cx.subscribe_in(
+                input,
+                window,
+                |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => this.build_make_line(cx),
+                    InputEvent::Change => {
+                        if let Some(form) = &mut this.build_new_line {
+                            form.said = None;
+                        }
+                        cx.notify();
                     }
-                    cx.notify();
-                }
-                _ => {}
-            },
-        )
-        .detach();
+                    _ => {}
+                },
+            )
+            .detach();
+        }
         window.focus(&field.focus_handle(cx), cx);
         // A form that it covers waits under it, and a question goes.
         self.build_delete = None;
@@ -322,6 +365,7 @@ impl Footplate {
             depot: depot.to_string(),
             over,
             field,
+            kind,
             copy: String::new(),
             starts: starts_picker(false, window, cx),
             flows: None,
@@ -379,11 +423,13 @@ impl Footplate {
             .sync(choices, &chosen, starts_picker, window, cx);
     }
 
-    /// Whether the focus is in the form's name, or its list is open. A form
-    /// that waits out of view has no key.
+    /// Whether the focus is in one of the form's fields, or its list is open.
+    /// A form that waits out of view has no key.
     pub(super) fn new_line_focused(&self, window: &Window, cx: &App) -> bool {
         self.new_line_form().is_some_and(|form| {
-            form.field.focus_handle(cx).is_focused(window) || form.starts.is_open(cx)
+            (form.field.focus_handle(cx).is_focused(window))
+                || form.kind.focus_handle(cx).is_focused(window)
+                || form.starts.is_open(cx)
         })
     }
 
@@ -396,6 +442,7 @@ impl Footplate {
             Some(Err(why)) => return Err(why.clone()),
             Some(Ok(flows)) => flows,
         };
+        kind_held(form.kind.read(cx).value().trim())?;
         name_held(&form.field.read(cx).value(), flows)?;
         match self.line_filing || self.reconnecting() || !self.makes_lines() {
             true => Err(String::new()),
@@ -412,14 +459,18 @@ impl Footplate {
         if self.new_line_held(form, cx).is_err() {
             return;
         }
-        let (depot, copy, over) = (form.depot.clone(), form.copy.clone(), form.over.clone());
-        let name = form.field.read(cx).value().to_string();
-        let open = Selected::Flow(depot.clone(), name.clone(), String::new());
+        let over = form.over.clone();
+        let wanted = Wanted {
+            depot: form.depot.clone(),
+            kind: form.kind.read(cx).value().trim().to_string(),
+            name: form.field.read(cx).value().to_string(),
+            copy: form.copy.clone(),
+        };
+        let (depot, name) = (wanted.depot.clone(), wanted.name.clone());
+        let open = Selected::Flow(depot, name, wanted.kind.clone());
         self.write_line(
             ("Not made", Some(form.field.clone())),
-            move |client, yardr| {
-                Ok(make_line(client, yardr, &depot, &name, &copy, over)?.applied())
-            },
+            move |client, yardr| Ok(make_line(client, yardr, &wanted, over)?.applied()),
             open,
             cx,
         );
@@ -533,10 +584,11 @@ impl Footplate {
         shown
     }
 
-    /// Reads the yard's flows, then opens `open` in Build where the person
-    /// stands still where they did ([`Footplate::stands_still`]): a flow just
-    /// made is in no read before this one.
-    fn open_line_in(
+    /// Reads the yard's flows, then opens `open`, a flow in Build or a depot's
+    /// page, where the person stands still where they did
+    /// ([`Footplate::stands_still`]): what was just made is in no read before
+    /// this one.
+    pub(crate) fn open_line_in(
         &mut self,
         session: u64,
         open: Selected,
@@ -557,6 +609,7 @@ impl Footplate {
                     this.fresh_in(session, model::Read::Flows, stamp, cx, |m| m.flows(board));
                     // What is open in the flow's panel waits for its flow.
                     if stays {
+                        this.row_to.set(true);
                         this.change_in(session, cx, |m| m.open_line(open));
                     }
                 }
@@ -573,6 +626,21 @@ impl Footplate {
         let depot = depot.to_string();
         self.makes_lines().then(|| {
             ui::button_filled("build new line", NEW_LINE)
+                .disabled(self.new_line_waits())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.build_open_new_line(&depot, window, cx)
+                }))
+        })
+    }
+
+    /// New Line… in the head of the page of `depot`, which has lines, where
+    /// this window may make one.
+    pub(crate) fn more_line_button(&self, depot: &str, cx: &mut Context<Self>) -> Option<Button> {
+        let depot = depot.to_string();
+        let tip = commands::tip(commands::Id::MakeLine);
+        self.makes_lines().then(|| {
+            ui::button_bezel("depot new line", NEW_LINE)
+                .map(|button| ui::tipped(button, "depot new line", tip))
                 .disabled(self.new_line_waits())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.build_open_new_line(&depot, window, cx)
@@ -612,9 +680,7 @@ impl Footplate {
             Selected::Flow(..) => build_margin(pane),
             _ => PANE_SIDE,
         };
-        let own = model
-            .depot(&form.depot)
-            .and_then(|depot| depot.flows.iter().find(|flow| flow.flow_type.is_empty()));
+        let kind = form.kind.read(cx).value().trim().to_string();
         let held = self.new_line_held(form, cx);
         let unread = matches!(form.flows, Some(Err(_)));
         // What holds it is of what is typed, not of what is on its way.
@@ -628,7 +694,7 @@ impl Footplate {
         let says = match form.flows.is_none() && !form.field.read(cx).value().is_empty() {
             _ if form.sending => String::new(),
             true => FLOWS_AWAITED.to_string(),
-            false => follows_now(&form.depot, own),
+            false => follows_now(model.depot(&form.depot), &form.depot, &kind),
         };
         let failed = match &form.flows {
             Some(Err(why)) => Some(read_failed(
@@ -685,6 +751,11 @@ impl Footplate {
                         column("Name")
                             .debug_selector(|| "new line name".to_string())
                             .child(kit_input(&form.field).disabled(form.sending)),
+                    )
+                    .child(
+                        column("Bead type")
+                            .debug_selector(|| "new line type".to_string())
+                            .child(kit_input(&form.kind).disabled(form.sending)),
                     )
                     .child(
                         column("Starts as")
@@ -756,11 +827,31 @@ pub(crate) fn flowless(depot: &FlowDepot) -> bool {
     depot.flows.is_empty() && depot.error.is_empty()
 }
 
-/// What the new line takes over from.
-fn follows_now(depot: &str, own: Option<&Flow>) -> String {
-    match own {
-        Some(flow) => format!("Takes over from {}, which {depot} follows now.", flow.name),
-        None => format!("{depot} follows no flow now."),
+/// What the new line takes over from: for the beads of the type `kind` alone,
+/// where one is typed, what the depot's others go on with.
+fn follows_now(depot: Option<&FlowDepot>, name: &str, kind: &str) -> String {
+    let of = |kind: &str| {
+        let mut flows = depot.into_iter().flat_map(|depot| &depot.flows);
+        flows.find(|flow| flow.flow_type == kind)
+    };
+    match (kind.is_empty(), of(kind), of("")) {
+        (true, Some(flow), _) => {
+            format!("Takes over from {}, which {name} follows now.", flow.name)
+        }
+        (true, None, _) => format!("{name} follows no flow now."),
+        (false, Some(flow), _) => format!(
+            "Takes over from {}, which {name}’s {kind} beads follow now.",
+            flow.name
+        ),
+        (false, None, Some(own)) => {
+            format!(
+                "For {name}’s {kind} beads. The others stay on {}.",
+                own.name
+            )
+        }
+        (false, None, None) => {
+            format!("For {name}’s {kind} beads. The others follow no flow.")
+        }
     }
 }
 
@@ -787,6 +878,7 @@ impl Footplate {
         }
         let made = model::LineRestore {
             depot: "drafts".into(),
+            flow_type: String::new(),
             flow: "drafts-line".into(),
             text: model::smallest_flow_json(),
             previous: None,

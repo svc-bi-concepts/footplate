@@ -395,7 +395,8 @@ pub fn bind_keys(cx: &mut App) {
         // Decide's open card's ⋯ menu, and the last answer opened again.
         KeyBinding::new(".", OpenMenu, Some(NO_LINE_CONTEXT)),
         key("secondary-z", TakeBack, Some(NO_LINE_CONTEXT), cx),
-        // The Teammates page's Invite form.
+        // Add Depot… in Lines, let by for the Teammates page's Invite form.
+        KeyBinding::new("n", NewDepot, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("n", InviteTeammate, Some(NO_LINE_CONTEXT)),
     ]);
     // A history list has no waiting card beneath its rows. It can scroll,
@@ -2330,7 +2331,7 @@ impl Render for Footplate {
                 }
             }))
             .on_action(
-                // `n` is three pages' of one context: each lets the others' by.
+                // `n` is several places' of one context: each lets the others' by.
                 cx.listener(|this, _: &InviteTeammate, window, cx| {
                     match this.people_shown() == Some(Selected::Teammates) {
                         true => this.open_invite(window, cx),
@@ -2345,7 +2346,7 @@ impl Render for Footplate {
                 },
             ))
             .on_action(cx.listener(|this, _: &NewDepot, window, cx| {
-                match this.depots_shown() && this.adds_depots() {
+                match (this.depots_shown() || this.lines_listed()) && this.adds_depots() {
                     true => this.new_depot(window, cx),
                     false => cx.propagate(),
                 }

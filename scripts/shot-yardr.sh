@@ -78,8 +78,11 @@ flow)
     fi
     # The flows a new line in Build can copy, and the names it can't have.
     if [ "$2" = list ]; then
-        echo '[{"name":"default","source":"store"},{"name":"design.design","source":"store"},{"name":"type/release","source":"store"}]'
-        exit
+        exec /bin/sh "$0" depot flow-list
+    fi
+    if [ "$2" = rm ]; then
+        shift 2
+        exec /bin/sh "$0" depot flow-rm "$@"
     fi
     [ "$2" = set ] || exit 1
     if [ "$3" = -f ]; then

@@ -10,6 +10,8 @@
 //! for the capture that feedback is sent to, and [`Live`] for OpenAI's Live
 //! socket that a voice session talks to (the provider's, not the yard's).
 
+#[cfg(all(unix, debug_assertions))]
+use std::collections::BTreeMap;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -134,6 +136,9 @@ struct State {
     /// The records of a shot's depots, which its local yardr changes.
     #[cfg(all(unix, debug_assertions))]
     shot_depots: Vec<Value>,
+    /// The flows a shot's local yardr made, by name, as `flow set` took them.
+    #[cfg(all(unix, debug_assertions))]
+    shot_flows: BTreeMap<String, Value>,
     /// Replies to the calls of a method with one argument a given string,
     /// by (method, argument, its value), before the standing one.
     answers_for: HashMap<(String, String, String), Reply>,
@@ -2036,6 +2041,12 @@ fn shot_depot(state: &mut State, body: &[u8]) -> Result<Value, String> {
     if *command == "list" {
         return Ok(Value::Array(state.shot_depots.clone()));
     }
+    if *command == "flow-list" {
+        let standing = ["default", "design.design", "type/release"].map(String::from);
+        let named = standing.iter().chain(state.shot_flows.keys());
+        let listed = named.map(|name| serde_json::json!({"name": name, "source": "store"}));
+        return Ok(listed.collect());
+    }
     let name = *names.get(1).ok_or_else(unread)?;
     let gone = || format!("depot {name}: not found");
     let at = (state.shot_depots.iter()).position(|depot| depot["name"] == name);
@@ -2043,21 +2054,31 @@ fn shot_depot(state: &mut State, body: &[u8]) -> Result<Value, String> {
     let mut told: Value = serde_json::from_str(&reply.body).map_err(|_| unread())?;
     let flows = told["result"]["depots"].as_array_mut().ok_or_else(unread)?;
     let lined = flows.iter().position(|depot| depot["name"] == name);
-    let default =
-        serde_json::json!([{"name": "default", "type": "", "source": "store", "stages": []}]);
     let (answer, event) = match *command {
         "show" => return at.map(|at| state.shot_depots[at].clone()).ok_or_else(gone),
         "flow-show" => {
-            let own = (lined
-                .and_then(|at| flows[at]["flows"].as_array())
-                .into_iter()
-                .flatten())
-            .find(|flow| flow["type"] == "" && flow["source"] == "store")
-            .map(|flow| {
-                serde_json::json!({"type": "", "source": {"kind": "store"},
+            // A name that is no depot's is a flow's, read to be copied.
+            let Some(at) = lined else {
+                let mut flow = shot_rules(state, name).ok_or_else(gone)?;
+                flow["name"] = name.into();
+                return Ok(serde_json::json!({"flow": flow, "stage_files": {}}));
+            };
+            let stored = (flows[at]["flows"].as_array().into_iter().flatten())
+                .filter(|flow| flow["source"] == "store");
+            let shown = stored.map(|flow| {
+                serde_json::json!({"type": flow["type"], "source": {"kind": "store"},
                     "flow": {"name": flow["name"]}})
             });
-            return Ok(Value::Array(own.into_iter().collect()));
+            return Ok(shown.collect());
+        }
+        "flow-rm" => {
+            let used = flows.iter().any(|depot| {
+                (depot["flows"].as_array().into_iter().flatten()).any(|flow| flow["name"] == name)
+            });
+            if used || state.shot_flows.remove(name).is_none() {
+                return Err(format!("flow {name}: a depot follows it, or there is none"));
+            }
+            return Ok(serde_json::json!({}));
         }
         "add" => {
             let clone = !flag("--clone").is_empty();
@@ -2086,18 +2107,15 @@ fn shot_depot(state: &mut State, body: &[u8]) -> Result<Value, String> {
             (depot, "depot_updated")
         }
         "init" => {
-            flows[lined.ok_or_else(gone)?]["flows"] = default;
+            let depot = &mut flows[lined.ok_or_else(gone)?];
+            shot_point(state, depot, "", Some("default"));
             (serde_json::json!({"result": {}}), "flow_pointer_set")
         }
         "flow" => {
             let depot = &mut flows[lined.ok_or_else(gone)?];
             let clear = flags.contains(&"--clear");
-            let mut pointed = default;
-            match names.get(2) {
-                Some(flow) if !clear => pointed[0]["name"] = (*flow).into(),
-                _ => pointed = serde_json::json!([]),
-            }
-            depot["flows"] = pointed;
+            let flow = names.get(2).filter(|_| !clear).copied();
+            shot_point(state, depot, flag("--type"), flow);
             let event = if clear {
                 "flow_pointer_cleared"
             } else {
@@ -2133,9 +2151,129 @@ fn shot_depot(state: &mut State, body: &[u8]) -> Result<Value, String> {
     Ok(answer)
 }
 
+/// The rules of a shot's flow `name`, as `flow set` takes them: of one its
+/// yardr made, or of one in yardr's own line.
+#[cfg(all(unix, debug_assertions))]
+fn shot_rules(state: &State, name: &str) -> Option<Value> {
+    if let Some(rules) = state.shot_flows.get(name) {
+        return Some(rules.clone());
+    }
+    let line = state.shot_line.as_ref()?;
+    let flow = (line["result"]["flows"].as_array()?.iter())
+        .find(|flow| flow["name"] == name && flow["source"] == "store")?;
+    let stages = flow["stages"].as_array()?;
+    let by_stage = |key: &str| -> Value {
+        let told = stages.iter().filter(|stage| stage[key].is_array());
+        let told = told.filter_map(|stage| Some((stage["stage"].as_str()?, stage[key].clone())));
+        (told.map(|(stage, of)| (stage.to_string(), of)))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let terminal = stages.iter().filter(|stage| stage["terminal"] == true);
+    Some(serde_json::json!({
+        "stages": stages.iter().map(|stage| &stage["stage"]).collect::<Vec<_>>(),
+        "transitions": by_stage("next"),
+        "outcomes": by_stage("outcomes"),
+        "terminal": terminal.map(|stage| &stage["stage"]).collect::<Vec<_>>(),
+    }))
+}
+
+/// Points the beads of `depot` (its row of `Flows`) of the type `kind`, or its
+/// own where that is empty, at the shot's flow `name`, or at none, there and
+/// in what the yard answers to its `Line`.
+#[cfg(all(unix, debug_assertions))]
+fn shot_point(state: &mut State, depot: &mut Value, kind: &str, name: Option<&str>) {
+    let rules = name.and_then(|name| shot_rules(state, name));
+    let keys = |of: &Value| of["stages"].as_array().cloned().unwrap_or_default();
+    let stages: Vec<Value> = rules.iter().flat_map(keys).collect();
+    let row = |stages: Vec<Value>| {
+        name.map(|name| {
+            serde_json::json!({"name": name, "type": kind, "source": "store", "stages": stages})
+        })
+    };
+    let seat = |flows: &mut Value, row: Option<Value>| {
+        let mut held = flows.as_array().cloned().unwrap_or_default();
+        held.retain(|flow| flow["type"].as_str().unwrap_or_default() != kind);
+        held.extend(row);
+        held.sort_by_key(|flow| flow["type"].as_str().unwrap_or_default().to_string());
+        *flows = Value::Array(held);
+    };
+    let board = stages.iter().map(|stage| {
+        serde_json::json!({"stage": stage, "group": "", "human": false, "lamp": "none",
+            "beads": []})
+    });
+    seat(&mut depot["flows"], row(board.collect()));
+    let of = |key: &str, stage: &Value| {
+        (rules.as_ref())
+            .and_then(|rules| rules[key].get(stage.as_str()?).cloned())
+            .unwrap_or_else(|| serde_json::json!([]))
+    };
+    let line = stages.iter().map(|stage| {
+        let ends = (rules.as_ref())
+            .and_then(|rules| rules["terminal"].as_array())
+            .is_some_and(|terminal| terminal.contains(stage));
+        serde_json::json!({"stage": stage, "next": of("transitions", stage), "outcomes": of("outcomes", stage),
+            "terminal": ends, "open": 0, "other_routes": []})
+    });
+    let line = row(line.collect());
+    let named = depot["name"].as_str().unwrap_or_default().to_string();
+    let reply = (state.answers_for)
+        .entry(("Line".into(), "depot".into(), named))
+        .or_insert_with(|| Reply {
+            status: 200,
+            body: serde_json::json!({"result": {"depot": depot["name"], "kind": depot["kind"],
+                "crew": [], "flows": []}})
+            .to_string(),
+            chunk: None,
+        });
+    if let Ok(mut told) = serde_json::from_str::<Value>(&reply.body) {
+        seat(&mut told["result"]["flows"], line);
+        reply.body = told.to_string();
+    }
+}
+
+/// Keeps the flow `name` that is none of the shot's own lines, with `rules`,
+/// for every depot that follows it too. None for one of the shot's own.
+#[cfg(all(unix, debug_assertions))]
+fn shot_flow_made(state: &mut State, name: &str, rules: &Value) -> Option<()> {
+    let own = state.shot_line.as_ref();
+    let own = own.and_then(|line| line["result"]["flows"].as_array());
+    if own.is_some_and(|own| own.iter().any(|flow| flow["name"] == name)) {
+        return None;
+    }
+    state.shot_flows.insert(name.to_string(), rules.clone());
+    let mut told: Value = serde_json::from_str(&state.answers.get("Flows")?.body).ok()?;
+    for depot in told["result"]["depots"].as_array_mut()? {
+        let follow = (depot["flows"].as_array().into_iter().flatten())
+            .filter(|flow| flow["name"] == name)
+            .map(|flow| flow["type"].as_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>();
+        for kind in follow {
+            shot_point(state, depot, &kind, Some(name));
+        }
+    }
+    state.answers.get_mut("Flows")?.body = told.to_string();
+    shot_flow_told(state, name)
+}
+
+/// The yard's word that the flow `name` was set.
+fn shot_flow_told(state: &mut State, name: &str) -> Option<()> {
+    let head = state.answers.get_mut("Head")?;
+    let seq = serde_json::from_str::<Value>(&head.body).ok()?["result"].as_u64()? + 1;
+    head.body = serde_json::json!({"result":seq}).to_string();
+    state
+        .events
+        .push(serde_json::json!({"seq":seq,"kind":"flow_set","data":{"flow":name}}).to_string());
+    Some(())
+}
+
 /// Only the shot's local yardr sends this. Publish the changed Line and
 /// its event together, before the command returns to the window.
 fn shot_flow_set(state: &mut State, name: &str, rules: &Value) -> Option<()> {
+    #[cfg(all(unix, debug_assertions))]
+    if shot_flow_made(state, name, rules).is_some() {
+        return Some(());
+    }
     let rows = |key: &str| {
         state
             .answers
@@ -2200,13 +2338,7 @@ fn shot_flow_set(state: &mut State, name: &str, rules: &Value) -> Option<()> {
     }
     flow["stages"] = Value::Array(stages);
     reply.body = line.to_string();
-    let head = state.answers.get_mut("Head")?;
-    let seq = serde_json::from_str::<Value>(&head.body).ok()?["result"].as_u64()? + 1;
-    head.body = serde_json::json!({"result":seq}).to_string();
-    state
-        .events
-        .push(serde_json::json!({"seq":seq,"kind":"flow_set","data":{"flow":name}}).to_string());
-    Some(())
+    shot_flow_told(state, name)
 }
 
 /// What the yard answers to `PutGroupSettings` where a test scripted no

@@ -168,7 +168,9 @@ The window, its state and the yard:
     the Arrivals board (`departures_board`), a depot (`talk_flow`), a flow
     (`talk_flow_list`: the head's List, Board and Build segmented, the first
     two views, and Build's head, `build_line`), and the beads that travel with
-    no flow (`talk_no_line`). The List's stage groups fold under a press,
+    no flow (`talk_no_line`). `depots_head` has the list's + (`depots_plus` in
+    `depots.rs`), and a depot's page New Line… in its head (`more_line_button`
+    in `build/newline.rs`). The List's stage groups fold under a press,
     which the model keeps as `Model::stage_folded`, carried through a yard
     left and found as `empty_open` is, and never written to disk.
   - `src/window/ask.rs`: the words and keys of an ask's card: its heads and
@@ -385,27 +387,28 @@ The window, its state and the yard:
     - `src/window/build/newline.rs`: a new line for a depot (`BuildNewLine`),
       in the track's place, on the page of a depot with no flow (`talk_flow`)
       or, where no depot has one, in the Overview's (`talk_arrivals`, both
-      over `first_line_button`), held to the row it was opened over. The ways
-      in are New Line…, the last row of Build's flow picker
-      (`sync_flow_picker`), a command of the File menu (`new_line_depot`) and
-      the button of those two pages, and a depot with no flow in the depot
-      picker (`build_depot_choices`); none while another write is out
-      (`offers_new_line`). What it covers waits under it and is not in view
-      (`station_form_shown`, `build_rename_shown`, `build_editor_stands`).
-      `make_line` reads `Yardr::flows` again (`flow
-      set` replaces a flow of the name), writes `model::smallest_flow_json`
-      or `Yardr::store_flow`'s copy with its stage files, and points the
-      depot last (`Yardr::point_depot`); a refusal takes the flow back out.
-      Its undo (`model::LineRestore`, whose `previous` is
-      `Yardr::depot_pointer`; `unmake_line`) points the depot back and
-      removes the flow, but not one that reads otherwise than it was made
+      over `first_line_button`), or over the lines of a depot that has some
+      (`more_line_button`), held to the row it was opened over. The ways in
+      are New Line…, the last row of Build's flow picker (`sync_flow_picker`),
+      a command of the File menu (`new_line_depot`) and the button of those
+      pages, and a depot with no flow in the depot picker
+      (`build_depot_choices`); none while another write is out
+      (`offers_new_line`). A bead type in it (`Wanted::kind`) points those
+      beads alone at the new flow, beside the depot's own. What it covers
+      waits under it and is not in view (`station_form_shown`,
+      `build_rename_shown`, `build_editor_stands`). `make_line` reads
+      `Yardr::flows` again (`flow set` replaces a flow of the name), writes
+      `model::smallest_flow_json` or `Yardr::store_flow`'s copy with its stage
+      files, and points the depot last (`Yardr::point_depot`); a refusal takes
+      the flow back out. Its undo (`model::LineRestore`, whose `previous` is
+      `Yardr::depot_pointer`; `unmake_line`) points the depot back and removes
+      the flow, but not one that reads otherwise than it was made
       (`LineRestore::text`; one that was not read then has no Undo), and
-      `Model::open_line` opens either flow, or the
-      page the form stood on, once the flows are read again (`open_line_in`),
-      unless the person went elsewhere meanwhile (`stands_still`, over a
-      `Stood`: the yard's own event may have moved the row, which is no going
-      elsewhere, and `Footplate::overview_opened` tells it from the person's
-      own).
+      `Model::open_line` opens either flow, or the page the form stood on,
+      once the flows are read again (`open_line_in`), unless the person went
+      elsewhere meanwhile (`stands_still`, over a `Stood`: the yard's own
+      event may have moved the row, which is no going elsewhere, and
+      `Footplate::overview_opened` tells it from the person's own).
     - `src/window/build/rename.rs`: a stage renamed from the panel's Name
       (`BuildRename`, held at the field by `Model::build_rename_held`): the
       flow, its stage file and its routes (`Renaming::apply`, which reads all
@@ -562,7 +565,10 @@ The window, its state and the yard:
     the list no longer reads as it left the depot (`drop_stale_depot_undo`). A
     yard at an address serves no call that changes a depot: `far_depots` lists
     what `Flows` tells, and Ask Yardmaster… puts `model::DEPOT_WANTED` in its
-    line, for the person to send.
+    line, for the person to send. Lines has the same Add Depot… and the same
+    ask, at the head of its list (`depots_plus`, `lines_listed`): the form
+    stands over Lines, and `depot_added` opens the new depot there, unless the
+    person went elsewhere meanwhile.
     - `src/window/depots/form.rs`: what is asked for a depot, as the kit's
       `Dialog` (`DepotForm`, stood by `sync_dialogs` in `agents.rs`, its keys
       by `sync_depot_form`): a folder, a clone or an edit (`Way`). What it

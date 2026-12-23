@@ -519,7 +519,12 @@ quiet row in the pane opens the flow's List, and its stages as columns are
 its Board. Where no depot has a flow yet the Overview is the empty state, with
 New Line… as its button in a window that may make one, and so is the page of a
 depot that has none; where beads travel all the same, one quiet line with that
-button stands over them.
+button stands over them. The page of a depot that has lines has New Line… as a
+bezel in its head, and none while the form stands.
+
+The Depots head has the one + of the list, at the row's end over the counts,
+as a symbol with its words in the tooltip. It adds a depot and stands wherever
+the window may add or ask for one, over a list with no depot too.
 
 The Overview's head has one row under it: a segmented control of what the
 page shows (All, Moving, Waiting for You, Held, Late), each but All drawn only

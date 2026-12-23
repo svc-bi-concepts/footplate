@@ -156,6 +156,113 @@ fn a_new_line_is_made_from_the_menu_and_taken_back_by_its_key(cx: &mut TestAppCo
     assert!(!can(cx), "a depot has a flow");
 }
 
+/// The page of a depot that has lines has New Line… in its head, as the menu
+/// does there. A bead type gives those beads a line of their own beside the
+/// depot's, which stays, and the form says which goes on; Undo takes that one
+/// back alone.
+#[gpui::test]
+fn a_depot_s_page_gives_one_type_of_bead_a_line_of_its_own(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &flows(None));
+    yard.answer_for("Line", "depot", "yardr", &line("scripts/assemble"));
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    to_timetable(&view, cx);
+    let page = Selected::Line("yardr".into());
+    let to = page.clone();
+    view.update_in(cx, |v, window, cx| v.select(to, window, cx));
+    cx.run_until_parked();
+    assert!(!drawn(cx, "depot new line"), "no yardr");
+    let dir = tempfile::tempdir().unwrap();
+    let program = with_yardr(dir.path(), &view, cx);
+    let can = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.can(Id::MakeLine, window, cx))
+    };
+    assert!(can(cx) && !drawn(cx, "first line"));
+
+    click_on(cx, "depot new line");
+    wait(cx, "the form", |cx| drawn(cx, "new line"));
+    assert!(!drawn(cx, "depot new line") && !can(cx));
+    cx.simulate_input("sketch");
+    wait(cx, "what it takes over", |cx| {
+        drawn(
+            cx,
+            "new line says Takes over from default, which yardr follows now.",
+        )
+    });
+    click_on(cx, "new line type");
+    cx.simulate_input("odd type");
+    cx.run_until_parked();
+    assert!(drawn(cx, "new line held"));
+    cx.simulate_keystrokes("enter");
+    assert!(!standin::calls(&program).iter().any(|c| c.contains("[set]")));
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("design");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "new line held"));
+    assert!(drawn(
+        cx,
+        "new line says For yardr’s design beads. The others stay on default.",
+    ));
+
+    // yardr points the design beads at it, and the depot's own stay.
+    let typed = json!([
+        {"flow": {"name": "default"}, "source": {"kind": "store"}},
+        {"flow": {"name": "sketch"}, "type": "design", "source": {"kind": "store"}},
+    ]);
+    standin::answers(&program, "flow-show.2", 0, &typed);
+    let flow = |stages: Value| json!({"name": "sketch", "type": "design", "source": "store", "stages": stages});
+    let mut board: Value = serde_json::from_str(&flows(None)).unwrap();
+    board["result"]["depots"][0]["flows"]
+        .as_array_mut()
+        .unwrap()
+        .push(flow(
+            json!([{"stage": "backlog", "group": "", "human": false,
+            "lamp": "none", "beads": []}]),
+        ));
+    let mut read: Value = serde_json::from_str(&line("scripts/assemble")).unwrap();
+    read["result"]["flows"]
+        .as_array_mut()
+        .unwrap()
+        .push(flow(json!([
+            panel_stage("backlog", &["new"], None, None),
+            panel_stage("new", &["merged"], None, None),
+            panel_stage("merged", &[], None, None),
+        ])));
+    yard.answer("Flows", &board.to_string());
+    yard.answer_for("Line", "depot", "yardr", &read.to_string());
+    cx.simulate_keystrokes("enter");
+    let made = Selected::Flow("yardr".into(), "sketch".into(), "design".into());
+    wait(cx, "the new line in Build", |cx| {
+        open_row(&view, cx) == Some(made.clone()) && drawn(cx, "build stage merged")
+    });
+    assert_eq!(
+        said(&view, cx),
+        ("yardr’s design beads follow sketch now".to_string(), false)
+    );
+    let tail = "[--json] [--actor=jo] [--]";
+    let calls = standin::calls(&program);
+    assert_eq!(
+        calls.last().unwrap(),
+        &format!("[depot] [flow] [--type=design] {tail} [yardr] [sketch]")
+    );
+
+    // The beads of the type go back to the depot's own line.
+    yard.answer("Flows", &flows(None));
+    click_on(cx, "toast undo line");
+    wait(cx, "the page again", |cx| {
+        open_row(&view, cx) == Some(page.clone())
+    });
+    assert_eq!(
+        standin::calls(&program)[calls.len() + 1..],
+        [
+            format!("[depot] [flow] [--type=design] [--clear] {tail} [yardr]"),
+            format!("[flow] [rm] {tail} [sketch]"),
+        ]
+    );
+}
+
 /// A form that is begun waits as it was typed while another place is in view,
 /// where Esc does not reach it, and a pick of a flow in its place shuts it. A
 /// line refused meanwhile is said in the toast, and stands in the form too.
@@ -260,16 +367,17 @@ fn a_new_line_s_fields_have_room_in_the_smallest_window(cx: &mut TestAppContext)
     click_on(cx, "build new line");
     wait(cx, "the form", |cx| drawn(cx, "new line"));
     let card = bounds_of(cx, "new line");
-    let (depot, name, starts) = (
+    let (depot, name, kind, starts) = (
         bounds_of(cx, "build depot"),
         bounds_of(cx, "new line name"),
+        bounds_of(cx, "new line type"),
         bounds_of(cx, "new line starts"),
     );
-    for (upper, lower) in [(depot, name), (name, starts)] {
+    for (upper, lower) in [(depot, name), (name, kind), (kind, starts)] {
         let apart = upper.bottom() <= lower.top() || upper.right() <= lower.left();
         assert!(apart, "{upper:?} {lower:?}");
     }
-    for field in [depot, name, starts] {
+    for field in [depot, name, kind, starts] {
         assert!(field.right() <= card.right(), "{field:?} in {card:?}");
         assert!(field.size.width >= px(120.), "{field:?}");
     }

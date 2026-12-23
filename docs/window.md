@@ -747,6 +747,12 @@ flows under it. A press on a depot shows its flows alone, drawn as in the
 Overview. **No Flow** holds the beads that travel with no flow, and **Quiet
 Depots** folds the depots where nothing moves.
 
+The **+** at the head of **Depots**, or `n`, adds a depot by the dialog of the
+Yard view's [Depots](#depots) page and opens the new one here, where **New
+Line…** gives it its first line. For a yard at an address it asks the
+yardmaster for one, as that page does. **New Line…** stands in the head of a
+depot's page too, for [a line more](#a-new-line).
+
 **Overview** draws every moving flow as a track, one stop for each stage, with
 its beads on the stage they stand at. A press on a track's name opens the
 flow, on a bead its page. A dot marks a stage where a bead waits for you, and
@@ -864,6 +870,7 @@ table says so.
 | `g`, `cmd+r`, `cmd+backspace`, on a row of [Providers](#providers) | shows its groups; reads the limits again; removes its sign-in, once it has asked |
 | `up`, `down`, `g`, `cmd+backspace`, `n`, on [Routing](#routing) | the route before, after; shows its group; deletes it; makes a new one |
 | `n`, on [Teammates](#teammates) | opens Invite… |
+| `n`, in [Lines](#lines) | opens Add Depot…, but not in Build |
 | `up`, `down`, `cmd+backspace`, `n`, on [Depots](#depots) | the depot before, after; removes it, once it has asked; opens Add Depot… |
 | `left`, `right`, `enter`, `=`, `-`, `0`, `shift` with an arrow, on a [Lines view](line-views.md) | the bead before, after; opens it; closer; further; the whole line; moves the picture |
 | `up`, `down`, on the Pages | walk the list of pages, opening each in the pane, stopping at the ends |
@@ -1501,16 +1508,21 @@ under [Yard](#yard) in Routing.
 ### A new line
 
 If you're the operator on the yard's machine, **New Line…** gives the depot a
-line of its own. It is the last row of Build's flow picker, and stands in the
-**File** menu too. A pick of a depot with `no flow` in the depot picker gives
-that depot its first. The form stands in the track's place, with a name
+line of its own. It stands in the head of the depot's page in Lines, as the
+last row of Build's flow picker and in the **File** menu. A pick of a depot
+with `no flow` in the depot picker gives that depot its first. The form stands
+in the track's place, or on the depot's page over its lines, with a name
 (letters, digits and dashes) and what the line starts as: `backlog → new →
 merged`, or a copy of any flow in the yard's store, with its stage files. It
-says which flow the depot follows now, and why a name can't be used: a flow of
-the yard or of a depot's repository has it already. Esc or Cancel brings the
-track back, and so does a pick of a flow. What you had begun in the track or
-its panel is there again then. A form you have begun waits while you look at
-another place.
+says why a name can't be used: a flow of the yard or of a depot's repository
+has it already. Esc or Cancel brings the track back, and so does a pick of a
+flow. What you had begun in the track or its panel is there again then. A form
+you have begun waits while you look at another place.
+
+**Bead type** says whose line it is. Left at `Any type` the new line takes over
+from the depot's own, which the form names. With a type in it, such as
+`design`, the beads of that type alone follow the new line, and the others stay
+where they are: so a depot gets a second line beside its first.
 
 A depot with no flow has no line to open in Build. Its own page then says **No
 Line Yet** with **New Line…** under it, for the same operator, or has the
@@ -1523,8 +1535,8 @@ has a **Depot** picker there, and a pick keeps the name you typed.
 **Make Line**, or Enter in the name, writes at once, as you: `yardr flow
 set`, a `flow set-stage` for each stage file of a copy, then `yardr depot
 flow`, which points the depot at the new flow. Build then opens it, where +
-and × finish it. The depot's flows for a bead type of their own stay as
-they are, and so do the routes: a stage with no route in the depot is
+and × finish it. The depot's other flows stay as they are, and so do the
+routes: a stage with no route in the depot is
 served by the yard's default for its name, where there is one. If yardr
 refuses, for example because an open bead is in a stage the new line
 lacks, the form gives its reason and keeps what you typed, and the new flow is

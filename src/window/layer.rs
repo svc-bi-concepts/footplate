@@ -325,8 +325,10 @@ impl Footplate {
         // The Yard view's bands, and what makes one.
         let root = only!(root, [Some(Yard)] =>
             super::Pull, super::ShowGroups, super::ShowMenu, super::NewRoute,
-            super::InviteTeammate, super::NewDepot,
         );
+        // Lines lists the depots too, whose `n` is asked after the Invite's:
+        // that one lets the key by where Teammates does not stand.
+        let root = only!(root, [None, Some(Yard)] => super::NewDepot, super::InviteTeammate);
         // Enter there is the Edit of a band, the Save of a panel or the
         // Delete of the question, as the key hint bar says.
         let root = only!(root,

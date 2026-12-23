@@ -353,28 +353,37 @@ impl Yardr {
         read.ok_or_else(|| format!("yardr doesn't show the flow {name}."))
     }
 
-    /// The flow `depot` is pointed at for its own beads: none where it
-    /// follows its repository's default, or no flow. yardr says `store` of
-    /// any flow a depot is pointed at, a repository's named one too.
-    pub fn depot_pointer(&self, depot: &str) -> Result<Option<String>, String> {
+    /// The flow `depot` is pointed at for its beads of the type `of`, or for
+    /// its own where that is empty: none where they follow its repository's,
+    /// or no flow. yardr says `store` of any flow a depot is pointed at, a
+    /// repository's named one too.
+    pub fn depot_pointer(&self, depot: &str, of: &str) -> Result<Option<String>, String> {
         let shown = self.run(&["flow", "show"], &[depot])?.done("flow show")?;
         let flows = shown
             .as_array()
             .ok_or("yardr flow show answered what footplate cannot read.")?;
         Ok(flows
             .iter()
-            .find(|at| at["type"].as_str().unwrap_or_default().is_empty())
+            .find(|at| at["type"].as_str().unwrap_or_default() == of)
             .filter(|at| at["source"]["kind"] == "store")
             .and_then(|at| at["flow"]["name"].as_str())
             .map(str::to_owned))
     }
 
-    /// Points `depot` at `flow` for its own beads, or at none.
-    pub fn point_depot(&self, depot: &str, flow: Option<&str>) -> Result<(), String> {
-        match flow {
-            Some(flow) => self.told(&["depot", "flow"], &[depot, flow], "depot flow"),
-            None => self.told(&["depot", "flow", "--clear"], &[depot], "depot flow"),
+    /// Points the beads of `depot` of the type `of`, or its own where that is
+    /// empty, at `flow`, or at none.
+    pub fn point_depot(&self, depot: &str, of: &str, flow: Option<&str>) -> Result<(), String> {
+        let typed = format!("--type={of}");
+        let mut words = vec!["depot", "flow"];
+        if !of.is_empty() {
+            words.push(&typed);
         }
+        let mut names = vec![depot];
+        match flow {
+            Some(flow) => names.push(flow),
+            None => words.push("--clear"),
+        }
+        self.told(&words, &names, "depot flow")
     }
 
     /// Removes a store flow, which yardr refuses while anything uses it.
@@ -2900,8 +2909,11 @@ mod tests {
                 assert_eq!(files, [("new".to_string(), PathBuf::from("/y/new.md"))]);
             }
             if shown.is_array() {
-                let pointer = yardr.depot_pointer("essays").unwrap();
+                let pointer = yardr.depot_pointer("essays", "").unwrap();
                 assert_eq!(pointer.as_deref(), copy.then_some("essays"));
+                let typed = yardr.depot_pointer("essays", "decision").unwrap();
+                assert_eq!(typed.as_deref(), Some("decide"));
+                assert_eq!(yardr.depot_pointer("essays", "design").unwrap(), None);
             }
         }
     }

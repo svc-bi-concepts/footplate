@@ -1568,14 +1568,16 @@ impl Undo {
     }
 }
 
-/// A depot's new line, as its Undo needs it: the flow made and its stages as
-/// the yard read them then (by [`line_flow_json`]; empty where it told of
-/// none, and there is no Undo then), the flow the depot was pointed at before
-/// (none where it was pointed at none) and what was open: a flow in Build, the
-/// Overview or the depot's page.
+/// A depot's new line, as its Undo needs it: the type of bead it is for (empty
+/// for the depot's own), the flow made and its stages as the yard read them
+/// then (by [`line_flow_json`]; empty where it told of none, and there is no
+/// Undo then), the flow those beads were pointed at before (none where they
+/// were pointed at none) and what was open: a flow in Build, the Overview or
+/// the depot's page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineRestore {
     pub depot: String,
+    pub flow_type: String,
     pub flow: String,
     pub text: String,
     pub previous: Option<String>,
@@ -1584,7 +1586,11 @@ pub struct LineRestore {
 
 impl LineRestore {
     pub fn applied(self) -> Notice {
-        let notice = Notice::done(format!("{} follows {} now", self.depot, self.flow));
+        let follows = match self.flow_type.is_empty() {
+            true => format!("{} follows", self.depot),
+            false => format!("{}’s {} beads follow", self.depot, self.flow_type),
+        };
+        let notice = Notice::done(format!("{follows} {} now", self.flow));
         match self.text.is_empty() {
             true => notice,
             false => notice.with(NoticeAct::Undo(Undo::Line(Box::new(self)))),
@@ -5356,6 +5362,10 @@ impl Model {
         let Selected::Flow(depot, name, _) = &to else {
             // The Arrivals board shares the Overview's row.
             self.departures = false;
+            // A depot with nothing under way has its row in the list's fold.
+            if let Selected::Line(name) = &to {
+                self.quiet_expanded |= self.depot(name).is_some_and(|depot| depot.travelling == 0);
+            }
             return self.select(to);
         };
         if !self.flow_stands(&to) {

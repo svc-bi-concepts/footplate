@@ -468,6 +468,90 @@ mod near {
         assert_eq!(view.read_with(cx, |v, _| v.depots.undo.clone()), None);
     }
 
+    /// Lines has a + at the head of its depots, over the counts of the rows,
+    /// and `n`: the form stands over Lines, and the depot it makes opens there
+    /// with its row in view, also where nothing is under way in it.
+    #[gpui::test]
+    fn a_depot_is_added_from_lines_and_opens_there(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let yard = a_yard_with_depots(Yard::start());
+        let both = listed(dir.path());
+        let essays = dir.path().join("home/essays");
+        std::fs::create_dir_all(&essays).unwrap();
+        let (view, program, cx) = on_depots(&yard, dir.path(), &json!(both), cx);
+        click_on(cx, "rail timetable");
+        wait(cx, "Lines", |cx| drawn(cx, "row arrivals"));
+        assert!(!view.read_with(cx, |v, _| v.agents_shown()));
+        let (head, plus) = (
+            bounds_of(cx, "section Depots"),
+            bounds_of(cx, "lines add depot"),
+        );
+        assert!(
+            (head.center().y - plus.center().y).abs() <= px(1.),
+            "{head:?} {plus:?}"
+        );
+
+        cx.simulate_keystrokes("n");
+        assert!(stands(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!stands(&view, cx));
+        click_on(cx, "lines add depot");
+        assert!(stands(&view, cx) && !view.read_with(cx, |v, _| v.agents_shown()));
+        // The list is held to as on the page: it is read for the form too.
+        cx.simulate_input("~/web");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            form_said(&view, cx).as_deref(),
+            Some("This yard has a depot called web already.")
+        );
+        fill(cx, "depot folder", "~/essays");
+        assert_eq!(typed_in(&view, cx, |form| &form.name), "essays");
+        standin::answers(
+            &program,
+            "depot-add",
+            0,
+            &depot("essays", &essays, "dir", ""),
+        );
+        standin::answers(&program, "depot-init", 0, &json!({}));
+        let mut told: Value = serde_json::from_str(&flows()).unwrap();
+        told["result"]["depots"].as_array_mut().unwrap().push(
+            json!({"name": "essays", "kind": "dir", "travelling": 0, "flows": [],
+                "elsewhere": []}),
+        );
+        yard.answer("Flows", &told.to_string());
+        assert!(!drawn(cx, "row essays"));
+        click_on(cx, "depot save");
+        wait(cx, "its page", |cx| {
+            !stands(&view, cx) && drawn(cx, "flow head essays") && drawn(cx, "row essays")
+        });
+        assert_eq!(notice(&view, cx), "essays added");
+        assert!(drawn(cx, "first line"), "its first line is one press away");
+    }
+
+    /// The key and the + are of the list of depots alone: another place, and
+    /// Build, which has no list, let the key by.
+    #[gpui::test]
+    fn the_key_that_adds_a_depot_is_of_the_places_that_list_them(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let yard = a_yard_with_depots(Yard::start());
+        let (view, _, cx) = on_depots(&yard, dir.path(), &json!(listed(dir.path())), cx);
+        for place in ["rail decisions", "pages tile"] {
+            click_on(cx, place);
+            cx.simulate_keystrokes("n");
+            assert!(!stands(&view, cx), "{place}");
+        }
+        click_on(cx, "rail timetable");
+        view.update_in(cx, |v, window, cx| {
+            let flow = Selected::Flow("web".into(), "default".into(), String::new());
+            v.select(flow, window, cx);
+            v.set_flow_view(crate::model::FlowView::Build, cx);
+        });
+        cx.run_until_parked();
+        assert!(!drawn(cx, "lines add depot"));
+        cx.simulate_keystrokes("n");
+        assert!(!stands(&view, cx), "in Build");
+    }
+
     /// Add Depot… in the Yard menu leads to the page and opens the form; it
     /// rests while the form stands, and while the yard is away.
     #[gpui::test]
@@ -529,6 +613,20 @@ fn a_yard_at_an_address_is_asked_for_a_depot_by_mail(cx: &mut TestAppContext) {
         view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
         Some(Selected::Conversation("yardmaster".to_string()))
     );
+    assert_eq!(typed(&view, cx), crate::model::DEPOT_WANTED);
+
+    // The + in Lines asks the same, and there is no line to make from here.
+    view.update(cx, |v, cx| v.set_line(String::new(), cx));
+    click_on(cx, "rail timetable");
+    wait(cx, "Lines", |cx| drawn(cx, "lines add depot"));
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Line("web".into()), window, cx)
+    });
+    cx.run_until_parked();
+    assert!(!drawn(cx, "depot new line"));
+    cx.simulate_keystrokes("n");
+    assert!(view.read_with(cx, |v, _| v.depots.form.is_none()));
+    click_on(cx, "lines add depot");
     assert_eq!(typed(&view, cx), crate::model::DEPOT_WANTED);
     assert!(yard.asked("Mail").is_empty());
 }
