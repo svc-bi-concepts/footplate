@@ -341,10 +341,13 @@ The window, its state and the yard:
     stands, so `flow_now` reads the flow right before each write and its Undo,
     and one that changed since is not written over.
 
-    What the local operator changes here is written at once, by the switch's
-    yardr, with no mail and no card (`build_writes`, `station_cli`):
-    `build_set_flow` puts a flow (`setup::Yardr::set_flow`), reads the line
-    again and keeps the one undo (`Footplate::build_undo`), which the toast
+    What the local operator changes of the line itself (its stages, who works
+    them, a script's command, a depot's new line) is written at once, by the
+    switch's yardr, with no mail and no card (`build_writes`, `station_cli`);
+    the save of a stage file or a prompt is `stagefile.rs`'s, with its review
+    and its gate. `build_set_flow` puts a flow (`setup::Yardr::set_flow`),
+    reads the line again and keeps the one undo (`Footplate::build_undo`),
+    which the toast
     and ⌘Z offer until the line no longer stands as that write left it
     (`drop_stale_build_undo`, `undo_holds`); the Undo of a rename takes the
     panel back to the old name (`build_pick_back`). × (`build_delete_button`)
@@ -376,20 +379,26 @@ The window, its state and the yard:
       (`model::CommandRestore`, `build_undo_cmd`) writes the old one back
       under the same check.
     - `src/window/build/newline.rs`: a new line for a depot (`BuildNewLine`),
-      in the track's place or, where no depot has a flow, the Overview's
-      (`talk_arrivals`, over `first_line_button`), held to the row it was
-      opened over. The ways in are New Line…, the last row of Build's flow
-      picker (`sync_flow_picker`) and a command of the File menu
-      (`new_line_depot`), and a depot with no flow in the depot picker
-      (`build_depot_choices`). `make_line` reads `Yardr::flows` again (`flow
+      in the track's place, on the page of a depot with no flow (`talk_flow`)
+      or, where no depot has one, in the Overview's (`talk_arrivals`, both
+      over `first_line_button`), held to the row it was opened over. The ways
+      in are New Line…, the last row of Build's flow picker
+      (`sync_flow_picker`), a command of the File menu (`new_line_depot`) and
+      the button of those two pages, and a depot with no flow in the depot
+      picker (`build_depot_choices`); none while another write is out
+      (`offers_new_line`). What it covers waits under it and is not in view
+      (`station_form_shown`, `build_cmd_shown`, `build_editor_stands`).
+      `make_line` reads `Yardr::flows` again (`flow
       set` replaces a flow of the name), writes `model::smallest_flow_json`
       or `Yardr::store_flow`'s copy with its stage files, and points the
       depot last (`Yardr::point_depot`); a refusal takes the flow back out.
       Its undo (`model::LineRestore`, whose `previous` is
       `Yardr::depot_pointer`; `unmake_line`) points the depot back and
-      removes the flow, and `Model::open_line` opens either flow, or the
-      Overview, once the flows are read again (`open_line_in`), unless the
-      person went elsewhere meanwhile.
+      removes the flow, but not one that reads otherwise than it was made
+      (`LineRestore::text`), and `Model::open_line` opens either flow, or the
+      page the form stood on, once the flows are read again (`open_line_in`),
+      unless the person went elsewhere meanwhile (`Stood::stands_still`: the
+      yard's own event may have moved the row, which is no going elsewhere).
     - `src/window/build/rename.rs`: a stage renamed from the panel's Name
       (`BuildRename`, held at the field by `Model::build_rename_held`): the
       flow, its stage file and its routes (`Renaming::apply`, which reads all
@@ -630,9 +639,9 @@ The window, its state and the yard:
     `file_line_mail` sends it; the hand-off and the yardmaster's answer stand
     as `LineFiled` (`line_filed_row`, `filed_said`, `line_hears`). No approval
     is drawn here: every approval is Decide's. Each filing carries the `on`
-    line of the drawer (`context_on` in `context.rs`). The debug build's shot posing of Build and of the drawer's stage
-    file review is here too (`shot_line_window`, `shot_line_edit`,
-    `shot_build_changes`).
+    line of the drawer (`context_on` in `context.rs`). The debug build's shot
+    posing of Build and of the drawer's stage file review is here too
+    (`shot_line_window`, `shot_line_edit`, `shot_build_changes`).
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
     sizes the words set in rems, and the plain functions that say what a width
     holds: whether the list stands (`list_shown`), where a context drawer does
@@ -834,8 +843,8 @@ The window, its state and the yard:
     left, its flow, group, crew member or depot being gone (`editor_unplaced`,
     `depot_gone`), is held as moved, and Build draws it. The editor has two
     steps (`StageStep`): the text, then Review…, with the change line by line
-    (`model::line_diff`, drawn by `change_box`), what the
-    save weighs, and the button that saves.
+    (`model::line_diff`, drawn by `change_box`), what the save weighs, and the
+    button that saves.
 
     A save (`confirm_stage_edit`) passes the weighty gate: the system's unlock
     (`Footplate::unlock_then`) or, where there is none, the stage's, the

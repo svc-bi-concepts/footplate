@@ -556,13 +556,17 @@ pub(crate) fn build_sheet_wide(pane: f32) -> f32 {
     (pane - 2. * build_margin(pane)).clamp(0., BUILD_SHEET_WIDE)
 }
 
+/// What the panel's texts stand in from its edge, at every text size: the
+/// widths below are counted from it.
+pub(crate) const BUILD_PANEL_PAD: f32 = 16.;
+
 /// How wide the panel's texts stand across: the pane less the panel's
 /// margins, its edge and its padding, or less its padding alone for the page
 /// of the floor.
 pub(crate) fn build_panel_inner(pane: f32, page: bool) -> f32 {
     match page {
-        true => pane - 32.,
-        false => pane - 2. * build_margin(pane) - 34.,
+        true => pane - 2. * BUILD_PANEL_PAD,
+        false => pane - 2. * build_margin(pane) - 2. * BUILD_PANEL_PAD - 2.,
     }
 }
 

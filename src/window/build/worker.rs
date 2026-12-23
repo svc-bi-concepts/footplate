@@ -555,8 +555,8 @@ impl Footplate {
     }
 
     /// The switch's yardr as the person, where a write of who works a stage,
-    /// or of what it runs, may go: a save waits for the line to be read again besides, and an
-    /// undo, which goes by what was changed, does not.
+    /// or of what it runs, may go: a save waits for the line to be read again
+    /// besides, and an undo, which goes by what was changed, does not.
     pub(crate) fn station_cli(&self) -> Option<Yardr> {
         let m = self.model.as_ref()?;
         if self.line_filing || self.reconnecting() || !m.is_operator() || self.client.is_none() {
@@ -590,7 +590,6 @@ impl Footplate {
             return;
         };
         let operator = m.me().to_owned();
-        self.build_cmd = None;
         self.write_station(
             change.pick.depot.clone(),
             "Couldn’t change worker",

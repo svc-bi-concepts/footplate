@@ -35,16 +35,25 @@ pub(crate) struct BuildCmd {
     pub(crate) said: Option<String>,
 }
 
-/// Why a command was not written: the words, and the command that stands
-/// where it is not the one the write was held to.
+/// What Save asks for where nothing is typed.
+const CMD_BLANK: &str = "Type the command to run.";
+
+/// Why a command was not written: the words, the command that stands where it
+/// is not the one the write was held to, and whether the group works no stage
+/// of the depot any more, which leaves its editor no place.
+#[derive(Default)]
 struct Refused {
     why: String,
     stands: Option<String>,
+    gone: bool,
 }
 
 impl From<String> for Refused {
     fn from(why: String) -> Self {
-        Refused { why, stands: None }
+        Refused {
+            why,
+            ..Refused::default()
+        }
     }
 }
 
@@ -64,8 +73,13 @@ fn write(
         Some(now) => Err(Refused {
             why: format!("{group} runs {now} now"),
             stands: Some(now.to_string()),
+            gone: false,
         }),
-        None => Err(format!("no stage of {depot} is worked by {group} now").into()),
+        None => Err(Refused {
+            why: format!("no stage of {depot} is worked by {group} now"),
+            stands: None,
+            gone: true,
+        }),
     }
 }
 
@@ -113,6 +127,9 @@ impl Footplate {
         .detach();
         window.focus(&field.focus_handle(cx), cx);
         self.build_foot_to = true;
+        self.build_plus = None;
+        self.build_rename = None;
+        self.build_worker_let_go();
         self.build_cmd = Some(BuildCmd {
             depot: depot.to_string(),
             group: group.to_string(),
@@ -133,18 +150,28 @@ impl Footplate {
     }
 
     /// Whether the editor is in view: the panel of the stage it was opened
-    /// on stands open in Build. Another stage picked shuts it.
+    /// on stands open in Build, with no form of a new line in its place, and
+    /// the group works that stage still. Another stage picked shuts it.
     fn build_cmd_shown(&self) -> bool {
         let (Some(edit), Some(pick), Some(model)) =
             (&self.build_cmd, &self.build_pick, &self.model)
         else {
             return false;
         };
+        let works = || {
+            let line = model.line_read_for(&pick.depot)?;
+            let flow = (line.flows.iter())
+                .find(|flow| flow.name == pick.flow && flow.flow_type == pick.flow_type)?;
+            let stage = flow.stages.iter().find(|at| at.stage == pick.stage)?;
+            stage.route.as_ref()?.chain.first()
+        };
         model.building()
             && !self.sheet_open()
+            && self.new_line_form().is_none()
             && pick.depot == edit.depot
             && matches!(model.selected(), Some(Selected::Flow(depot, flow, kind))
                 if depot == &pick.depot && flow == &pick.flow && kind == &pick.flow_type)
+            && works().is_some_and(|group| group.name == edit.group)
     }
 
     /// Save: writes the command typed at once. The editor stands with its
@@ -197,6 +224,12 @@ impl Footplate {
                             this.build_cmd = None;
                         }
                         Some(notice)
+                    }
+                    // The line is read again with another at the stage: the
+                    // editor has nothing to stand over then.
+                    (Err(refused), Some(_)) if refused.gone => {
+                        this.build_cmd = None;
+                        Some(Notice::fault(not_saved(&refused.why)))
                     }
                     (Err(refused), Some(edit)) => {
                         let said = not_saved(&refused.why);
@@ -347,11 +380,11 @@ impl Footplate {
                 let edit = group.filter(|_| here).map(|group| {
                     let (depot, name) = (depot.to_string(), group.name.clone());
                     let text = read.to_string();
-                    ui::button_bezel("build cmd edit", "Edit…").on_click(cx.listener(
-                        move |this, _, window, cx| {
+                    ui::button_bezel("build cmd edit", "Edit…")
+                        .disabled(self.line_stale())
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.build_edit_cmd(&depot, &name, &text, window, cx)
-                        },
-                    ))
+                        }))
                 });
                 parts
                     .child(title.child(div().flex_1()).children(edit))
@@ -370,8 +403,13 @@ impl Footplate {
                 "build cmd editor lines",
                 palette.warn,
             ),
+            Some(TextHeld::Blank) => (
+                CMD_BLANK.to_string(),
+                "build cmd editor blank",
+                palette.warn,
+            ),
             _ => (
-                format!("Every stage {} works runs this command.", edit.group),
+                format!("Every stage that {} works runs this command.", edit.group),
                 "build cmd editor words",
                 palette.faint,
             ),

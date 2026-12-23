@@ -6,8 +6,9 @@
 //! stop, which a press opens in place; the outcomes that go back or past the
 //! next stage are dashed curves under the track with their words. A press on a
 //! stage picks it, and its panel opens under the track: the stage's type as
-//! three tiles, read only, who works it, and the texts it reads, each read in
-//! place and folded at eight lines. The stage file's Edit opens the window's
+//! three tiles, a press on which lists that kind's workers, who works it, and
+//! the texts it reads, each read in place and folded at eight lines. The stage
+//! file's Edit opens the window's
 //! stage file editor (`src/window/stagefile.rs`, unchanged) in a sheet over
 //! the pane below the line's name, and the save is that editor's: a review,
 //! the weighty gate, then a write to the yard. A group's prompt has the same
@@ -35,11 +36,11 @@ use super::chrome::{fault_line, read_failed};
 use super::keys;
 use super::metrics::{
     BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
-    BUILD_NAME_WIDE, BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, BUILD_PLUS, BUILD_PLUS_HALO,
-    BUILD_SHEET_HIGH, BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE, BuildHead, CONTROL_H,
-    PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, build_floor, build_grow, build_head, build_levels,
-    build_margin, build_name_cut, build_notch, build_panel_inner, build_room, build_sheet_wide,
-    build_tiles_wide, build_track, build_widths,
+    BUILD_NAME_WIDE, BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, BUILD_PANEL_PAD, BUILD_PLUS,
+    BUILD_PLUS_HALO, BUILD_SHEET_HIGH, BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE,
+    BuildHead, CONTROL_H, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, build_floor, build_grow,
+    build_head, build_levels, build_margin, build_name_cut, build_notch, build_panel_inner,
+    build_room, build_sheet_wide, build_tiles_wide, build_track, build_widths,
 };
 use super::motion;
 use super::stagefile::{EditAt, RESTORE, StageAt};
@@ -76,7 +77,7 @@ mod newline;
 mod worker;
 pub(crate) use add::{BuildPlus, StationForm};
 pub(crate) use command::BuildCmd;
-pub(crate) use newline::{BuildNewLine, NEW_LINE, NEW_LINE_KEY};
+pub(crate) use newline::{BuildNewLine, NEW_LINE, NEW_LINE_KEY, first_line_depot, flowless};
 mod rename;
 pub(crate) use rename::BuildRename;
 pub(crate) use worker::WorkerEdit;
@@ -348,7 +349,7 @@ impl Footplate {
         }
         self.sync_new_line(window, cx);
         let making = self.new_line_form().map(|form| form.depot.clone());
-        let makes = self.makes_lines();
+        let makes = self.offers_new_line();
         let Some((items, chosen)) = self.model.as_ref().and_then(|model| {
             (model.building() || making.is_some()).then(|| {
                 let depot = match (making, model.selected()) {
@@ -423,10 +424,14 @@ impl Footplate {
                 .is_some_and(|edit| focused(&edit.field))
     }
 
-    /// What Build shows, as the line its mails say they were written from,
-    /// and the yardmaster's column beside it too: the flow it stands on in
-    /// its depot, and the stage picked on that flow, if one is.
+    /// What Build shows, as the `on` line of what is mailed from the
+    /// yardmaster's column beside it: the flow it stands on in its depot, and
+    /// the stage picked on that flow, if one is; or the depot whose new line's
+    /// form stands in the track's place.
     pub(crate) fn build_on(&self) -> String {
+        if let Some(form) = self.new_line_form() {
+            return model::on_line(&["Build", &form.depot, "New Line"]);
+        }
         let Some(Selected::Flow(depot, flow, flow_type)) =
             self.model.as_ref().and_then(Model::selected)
         else {
@@ -633,8 +638,8 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let flowless = |model: &Model| model.depot(depot).is_some_and(|d| d.flows.is_empty());
-        if self.model.as_ref().is_some_and(flowless) {
+        let bare = |model: &Model| model.depot(depot).is_some_and(|d| d.flows.is_empty());
+        if self.model.as_ref().is_some_and(bare) {
             return self.build_open_new_line(depot, window, cx);
         }
         self.build_new_line = None;
@@ -659,9 +664,10 @@ impl Footplate {
 
     /// The depots Build's depot picker offers, in the served order: those
     /// with a flow to draw and, where the window `makes` lines, those with
-    /// none, which say so. A depot whose flows could not be read is not one
-    /// with none.
+    /// none, which say so where others have one. A depot whose flows could
+    /// not be read is not one with none.
     pub(crate) fn build_depot_choices(model: &Model, makes: bool) -> Vec<Choice> {
+        let mixed = model.depots().iter().any(|depot| !depot.flows.is_empty());
         (model.depots().iter())
             .filter_map(|depot| {
                 let name = depot.name.clone();
@@ -669,7 +675,10 @@ impl Footplate {
                 let choice = Choice::new(name.clone(), name, selector);
                 match depot.flows.is_empty() {
                     false => Some(choice),
-                    true => (makes && depot.error.is_empty()).then(|| choice.note("no flow")),
+                    true => (makes && flowless(depot)).then(|| match mixed {
+                        true => choice.note("no flow"),
+                        false => choice,
+                    }),
                 }
             })
             .collect()
@@ -677,16 +686,20 @@ impl Footplate {
 
     /// The depot picker of Build's head and of the Overview's new line: the
     /// kit's Select over `build_depot_choices`, as wide as it is given room.
-    /// Where that is too little its name is cut and not its mark.
-    pub(crate) fn build_depot_picker(&self, depot: &str) -> Div {
+    /// Where that is too little its name is cut and not its mark. Its list is
+    /// as wide as it, or `list` where a name wants more than the head has. It
+    /// is off as the form's fields are while a line is being made.
+    pub(crate) fn build_depot_picker(&self, depot: &str, list: Option<gpui::Rems>) -> Div {
+        let making = self.new_line_form().is_some_and(|form| form.sending);
         div()
             .min_w_0()
             .debug_selector(|| "build depot".to_string())
             .when_some(self.build_depot_picker.as_ref(), |el, picker| {
                 el.child(
                     kit_select(picker)
-                        .menu_width(rems(13.))
-                        .placeholder(depot.to_string()),
+                        .when_some(list, |el, list| el.menu_width(list))
+                        .placeholder(depot.to_string())
+                        .disabled(making),
                 )
             })
     }
@@ -755,12 +768,16 @@ impl Footplate {
             .iter()
             .find(|flow| flow.name == name && flow.flow_type == flow_type)
         else {
-            let words = format!("The line has no flow {name}.");
-            return body
-                .overflow_y_scroll()
-                .track_scroll(&self.decision)
-                .child(quiet("build gone", words))
-                .into_any_element();
+            // One made or gone back to a moment ago is in no read yet.
+            let body = body.overflow_y_scroll().track_scroll(&self.decision);
+            return match unread {
+                Some(unread) => body.child(unread),
+                None if model.line_stale() => {
+                    body.child(quiet("build reading", "Reading the line…".to_string()))
+                }
+                None => body.child(quiet("build gone", format!("The line has no flow {name}."))),
+            }
+            .into_any_element();
         };
 
         let floor = build_floor(pane, rem);
@@ -1449,9 +1466,9 @@ const TYPES: [(&str, &str, &str); 3] = [
 impl Footplate {
     /// The picked stage's panel, under the track at the pane's width where
     /// `notch` says where the stage stands over it, or a page where it is
-    /// `None`: the name, the three types as tiles, read only, who works
-    /// the stage, and what it reads, each text in place and folded at
-    /// eight lines. What a stage reads depends on who works it: an agents'
+    /// `None`: the name, the three types as tiles, a press on which lists
+    /// that kind's workers, who works the stage, and what it reads, each
+    /// text in place and folded at eight lines. What a stage reads depends on who works it: an agents'
     /// stage its stage file and its group's prompt, a script's stage its
     /// command whole, a person's stage its members and the stage file that
     /// holds its `## Ask`. Nothing here files a card: each Edit writes to
@@ -1553,8 +1570,8 @@ impl Footplate {
                     .when(!on && !chosen, |el| {
                         el.border_color(palette.line).bg(palette.raised)
                     })
-                    // The kind the picker lists stands dashed in the accent, as
-                    // a change not written yet does, until Save writes it.
+                    // The kind the picker lists stands dashed in the accent
+                    // until Save writes it.
                     .when(chosen, |el| {
                         el.border_dashed()
                             .border_color(palette.accent)
@@ -1720,7 +1737,8 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_3()
-            .p_4()
+            // In pixels, as `inner` counts it.
+            .p(px(BUILD_PANEL_PAD))
             .bg(palette.raised)
             .when(notch.is_some(), |el| {
                 el.rounded(px(RADIUS_CARD))
@@ -2603,10 +2621,12 @@ pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
         model::Undo::Command(edit) if line.depot == edit.depot => {
             model::line_group_cmd(line, &edit.group).is_some_and(|now| now == edit.is)
         }
-        // The depot follows the line it was given.
-        model::Undo::Line(made) if line.depot == made.depot => {
-            (line.flows.iter()).any(|flow| flow.flow_type.is_empty() && flow.name == made.flow)
-        }
+        // The depot follows the line it was given, as it was given it.
+        model::Undo::Line(made) if line.depot == made.depot => (line.flows.iter()).any(|flow| {
+            flow.flow_type.is_empty()
+                && flow.name == made.flow
+                && model::line_flow_json(&flow.stages) == made.text
+        }),
         _ => true,
     }
 }

@@ -8505,13 +8505,9 @@ mod tests {
                             && r.stage == "approve"
                             && r.depot.as_deref() == Some("yardr")
                             && r.group == "approvers"));
-                        let wired = crate::model::insert_stage(
-                            &removed,
-                            "review",
-                            "approve",
-                            Some("merged"),
-                        )
-                        .unwrap();
+                        let wired =
+                            crate::model::insert_stage(&removed, "review", "approve", "merged")
+                                .unwrap();
                         let read = set(&wired);
                         let station = &read.flows[0].stages[3];
                         assert_eq!(station.stage, "approve");

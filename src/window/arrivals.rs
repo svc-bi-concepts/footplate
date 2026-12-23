@@ -13,7 +13,7 @@ use gpui_kit::component::{Icon, IconName};
 
 use super::Footplate;
 use super::ask::{fold_head, section_head};
-use super::build::{NEW_LINE, NEW_LINE_KEY};
+use super::build::{NEW_LINE, NEW_LINE_KEY, first_line_depot, flowless};
 use super::chrome::row_shell;
 use super::metrics::{
     BACKLOG_TITLES, BoardColumns, CONTROL_H, FLOW_ID, GROUP_GAP, LINE_COLUMN, LINE_HEAD, PANE_SIDE,
@@ -117,19 +117,39 @@ fn nothing_under_way(palette: Palette) -> Div {
     )
 }
 
-const NO_FLOW: &str = "No depot has a flow yet.";
-
-/// The Overview of a yard whose depots have no flow, in a window that may
-/// make the first.
-fn no_flow_yet(button: Button, palette: Palette) -> Div {
+/// What the empty Lines say in a yard whose depots have no flow, over the
+/// Overview (`title` is of all of them) and on the page of one, with the
+/// button that makes the first where the window may.
+fn no_flow_yet(title: &str, button: Option<Button>, palette: Palette) -> Div {
     empty_state(
         "first line",
         track_glyph_at(40., palette.faint).into_any_element(),
-        "No Lines Yet",
-        "No depot has a flow yet. A flow is the line a depot’s beads take, from stage to stage.",
-        Some(button),
+        title,
+        "A line is the flow a depot’s beads follow, from stage to stage.",
+        button,
         palette,
     )
+}
+
+/// The same in a row over beads that travel with no flow: `says` who has
+/// none.
+fn no_flow_row(says: String, button: Button, palette: Palette) -> Div {
+    let at = format!("first line {says}");
+    div()
+        .debug_selector(|| "first line".to_string())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .debug_selector(move || at)
+                .min_w_0()
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.faint)
+                .child(says),
+        )
+        .child(button)
 }
 
 /// What scrolls under a head of Lines. Its rows stand in one child
@@ -1161,7 +1181,10 @@ impl Footplate {
         if let Some(yard) = self.yard_lead(palette, cx) {
             head = head.lead(yard);
         }
-        match self.panel_stats(model, pane_width, rem, palette, cx) {
+        // The form of a new line has the panel's place, and nothing to filter.
+        let filters = (self.new_line_form().is_none())
+            .then(|| self.panel_stats(model, pane_width, rem, palette, cx));
+        match filters.flatten() {
             Some(filters) => head.second(filters),
             None => head,
         }
@@ -1437,27 +1460,21 @@ impl Footplate {
         let mut body = page_rows().gap(px(GROUP_GAP));
         // Beads may travel in a yard with no flow yet: the way to its first
         // line stands over them, and alone where there are none.
-        let mut first_line = self.first_line_button(model, cx);
-        if first_line.is_some()
-            && !(model.unassigned().is_empty()
-                && (model.depots().iter()).all(|d| d.travelling == 0 && d.error.is_empty()))
+        let bare = first_line_depot(model);
+        let mut first_line = bare.and_then(|depot| self.first_line_button(depot, cx));
+        let unread = model.depots().iter().any(|depot| !depot.error.is_empty());
+        let alone = model.unassigned().is_empty()
+            && !unread
+            && model.depots().iter().all(|depot| depot.travelling == 0);
+        if let Some(depot) = bare.filter(|_| !alone)
+            && let Some(button) = first_line.take()
         {
-            body = body.child(
-                div()
-                    .debug_selector(|| "first line".to_string())
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(rems(TYPE_BODY))
-                            .text_color(palette.faint)
-                            .child(NO_FLOW),
-                    )
-                    .children(first_line.take()),
-            );
+            // One whose flows could not be read may have some.
+            let says = match unread {
+                true => format!("{depot} has no flow yet."),
+                false => "No depot has a flow yet.".to_string(),
+            };
+            body = body.child(no_flow_row(says, button, palette));
         }
         // A filter keeps the depots with a matching flow or Elsewhere bead,
         // and any depot whose flows could not be read, so that an unreadable
@@ -1515,7 +1532,7 @@ impl Footplate {
             _ if empty => {
                 return page.child(match (model.flows_too_old(), first_line) {
                     (true, _) => lines_too_old(palette),
-                    (false, Some(button)) => no_flow_yet(button, palette),
+                    (false, Some(button)) => no_flow_yet("No Lines Yet", Some(button), palette),
                     (false, None) => nothing_under_way(palette),
                 });
             }
@@ -2280,7 +2297,8 @@ impl Footplate {
     /// beads on their stations, its quiet ones a line each, its beads in no
     /// stage of them under Elsewhere), so that a depot, quiet or moving,
     /// reads as the one picture the Overview is. A flow's head opens the
-    /// flow; a bead's chip its details.
+    /// flow; a bead's chip its details. A depot with no flow says so, with
+    /// the way to its first line, whose form stands on the page.
     pub(crate) fn talk_flow(
         &self,
         model: &Model,
@@ -2318,12 +2336,22 @@ impl Footplate {
         // one axis on a scroller of the other, so the horizontal moves
         // meant for the flows' columns would scroll the page as well.
         page.style().restrict_scroll_to_axis = Some(true);
-        if depot.flows.is_empty() && depot.elsewhere.is_empty() && depot.error.is_empty() {
-            page = page.child(nothing_under_way(palette));
+        let bare = flowless(depot);
+        let first_line = bare
+            .then(|| self.first_line_button(&depot.name, cx))
+            .flatten();
+        if let Some(form) = self.new_line_form() {
+            page = page.child(self.build_new_line_block(model, form, pane_width, palette, cx));
+        } else if bare && depot.elsewhere.is_empty() {
+            page = page.child(no_flow_yet("No Line Yet", first_line, palette));
         } else {
-            page = page.child(page_rows().child(self.panel_depot(
-                model, depot, false, None, mono, pane_width, rem, palette, cx,
-            )));
+            let says = format!("{line} has no flow yet.");
+            let row = first_line.map(|button| no_flow_row(says, button, palette));
+            page = page.child(page_rows().gap(px(GROUP_GAP)).children(row).child(
+                self.panel_depot(
+                    model, depot, false, None, mono, pane_width, rem, palette, cx,
+                ),
+            ));
         }
         pane.child(head)
             .children(self.lead_status(palette, cx))
@@ -2405,12 +2433,11 @@ impl Footplate {
     /// The flow pane's head: the depot with the flow under it, and at the
     /// right the choice of List, Board and Build. The depot opens the depot's
     /// page. Under Build the depot and the flow are each a picker in the
-    /// crumbs' place, and a second row says what changes wait, or what the
-    /// flow is and where its stage files come from.
-    /// Where one row does not hold them all (`flow_head_fits`) the flow's own
-    /// crumb has the second one. While the form of a new line stands in the
-    /// track's place they are its depot and New Line…, and nothing is said of
-    /// the flow that was open.
+    /// crumbs' place, and a second row says what the flow is and where its
+    /// stage files come from. Where one row does not hold them all
+    /// (`flow_head_fits`) the flow's own crumb has the second one. While the
+    /// form of a new line stands in the track's place they are its depot and
+    /// New Line…, and nothing is said of the flow that was open.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_list_head(
         &self,
@@ -2479,7 +2506,7 @@ impl Footplate {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .child(self.build_depot_picker(depot).w(rems(7.5)))
+                    .child(self.build_depot_picker(depot, Some(rems(13.))).w(rems(7.5)))
                     .children(here),
             ),
             false => {
@@ -2642,7 +2669,7 @@ impl Footplate {
             return;
         }
         let making = self.new_line_form().map(|form| form.depot.as_str());
-        let makes = self.makes_lines();
+        let makes = self.offers_new_line();
         let Some((items, chosen)) = self.model.as_ref().and_then(|model| {
             let Some(Selected::Flow(depot, name, flow_type)) =
                 model.selected().filter(|_| model.building())

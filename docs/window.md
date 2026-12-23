@@ -1502,10 +1502,12 @@ the yard or of a depot's repository has it already. Esc or Cancel brings the
 track back, and so does a pick of a flow. A form you have begun waits while you
 look at another place.
 
-Where no depot has a flow yet, there is no line to open in Build. Lines'
-Overview then says "No depot has a flow yet." with **New Line…** beside it, for
-the same operator, and the form stands in the Overview. With more than one
-depot the form has a **Depot** picker, and a pick keeps the name you typed.
+A depot with no flow has no line to open in Build. Its own page then says **No
+Line Yet** with **New Line…** under it, for the same operator, and the form
+stands on that page. Where no depot has a flow, Lines' Overview says **No Lines
+Yet** the same way, or has the button in one line over the beads that travel
+with no flow, and the form stands in the Overview. With more than one depot it
+has a **Depot** picker there, and a pick keeps the name you typed.
 
 **Make Line**, or Enter in the name, writes at once, as you: `yardr flow
 set`, a `flow set-stage` for each stage file of a copy, then `yardr depot
@@ -1519,9 +1521,13 @@ taken out again. Where the form is out of view the toast says it.
 
 **Undo** in the toast, or `cmd+z`, points the depot back at the flow it
 followed, or at none, removes the new flow and opens the one that was open
-before, or the Overview after the yard's first line. The stage files of a copy
-stay in the yard's folder, where a later flow of the same name would find
-them. Nothing is undone where the depot was pointed at another flow meanwhile.
+before, or the page the form stood on. The stage files of a copy stay in the
+yard's folder, where a later flow of the same name would find them. Nothing is
+undone where the depot was pointed at another flow meanwhile, or where someone
+changed the new one: it is theirs too by then.
+
+If you go elsewhere while a line is being made or taken back, you stay there,
+and the toast says what came of it.
 
 ## Pages
 

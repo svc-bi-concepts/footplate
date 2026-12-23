@@ -173,8 +173,12 @@ impl Footplate {
 
     /// Whether the editor that is open is one of the flow Build shows: of a
     /// stage of it, or of the prompt of a group that serves one. One with no
-    /// place of its own left is of any ([`Footplate::editor_unplaced`]).
+    /// place of its own left is of any ([`Footplate::editor_unplaced`]). It
+    /// waits while the form of a new line has the pane.
     pub(crate) fn build_editor_stands(&self) -> bool {
+        if self.new_line_form().is_some() {
+            return false;
+        }
         let model = self.model.as_ref();
         let Some((edit, model)) = self.stage_edit.as_ref().zip(model) else {
             return false;

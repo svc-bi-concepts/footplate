@@ -698,8 +698,8 @@ pub struct Footplate {
     #[cfg(debug_assertions)]
     build_delete_posed: bool,
     /// Build's command editor, while one is open: the group whose `cmd` it
-    /// changes, in its depot, and the field the command is typed in. One stands at a time, and the pick of another stage drops
-    /// it.
+    /// changes, in its depot, and the field the command is typed in. One
+    /// stands at a time, and the pick of another stage drops it.
     build_cmd: Option<build::BuildCmd>,
     /// The naming of a stage a "+" was pressed for, while one stands: where
     /// the stage will stand and the field its name is typed in.
@@ -709,9 +709,10 @@ pub struct Footplate {
     build_worker: Option<build::WorkerEdit>,
     /// The form of a new line for a depot, while it stands.
     build_new_line: Option<build::BuildNewLine>,
-    /// The last write of Build's (a stage added, deleted, renamed, or given
-    /// another worker), which ⌘Z takes back after its toast has gone: until
-    /// the next write, or a read of the line that differs from what it left.
+    /// The last write of Build's (a stage added, deleted, renamed or given
+    /// another worker, a script's command saved, or a depot's new line), which
+    /// ⌘Z takes back after its toast has gone: until the next write, or a read
+    /// of the line that differs from what it left.
     build_undo: Option<model::Undo>,
     /// Whether the usage panel floats from the dials at the rail's foot.
     usage_open: bool,
@@ -736,8 +737,8 @@ pub struct Footplate {
     /// a copy it saw where the yard sends no `shadows` (yardr-449y), whose
     /// read says nothing of a copy where nothing differs.
     flows_copied: Vec<stagefile::FlowCopied>,
-    /// A filing by mail is on its way, so no second mail goes after
-    /// it.
+    /// A write of Build's, or the drawer's filing by mail, is with the yard,
+    /// so no second one goes after it.
     line_filing: bool,
     /// The last filing the window mailed, with the yardmaster's answer
     /// once one has come: the window says its
@@ -2514,6 +2515,7 @@ mod tests {
     mod leading;
     mod leave_order;
     mod ledger;
+    mod line_writes;
     mod lines_flow;
     mod menu_bar;
     mod menus_at;
@@ -32542,6 +32544,8 @@ yardr.dev
         let written = std::fs::read_to_string(dir.path().join("flow")).unwrap();
         assert_eq!(written, model::smallest_flow_json());
         yard.answer("Flows", &flows(None));
+        // The flow is read once more before it goes.
+        yard.answer_once_status("Line", 200, &line("yardr", "short"));
         yard.answer_for("Line", "depot", "yardr", &old);
         click_on(cx, "toast undo line");
         wait(cx, "the default line", |cx| drawn(cx, "build stage review"));
@@ -32879,15 +32883,14 @@ yardr.dev
     }
 
     /// A group's prompt is edited in place from Build, in a sheet, and saves
-    /// as the drawer's does: no change stands on the line and nothing is
-    /// mailed; a depot's own role file has the same sheet, and its save
-    /// files a bead.
+    /// as the drawer's does, with nothing mailed; a depot's own role file has
+    /// the same sheet, and its save files a bead.
     #[gpui::test]
     fn build_saves_a_prompt_and_deletes_a_station_in_place(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         // Review is empty when Delete is offered. The fake CLI below
-        // refuses once as if a bead entered after the proposal.
+        // refuses once, as if a bead entered after the question was opened.
         let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
         let stages = &mut flows["result"]["depots"][0]["flows"][0]["stages"];
         stages[0]["beads"] = stages[1]["beads"].take();

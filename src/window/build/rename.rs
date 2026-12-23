@@ -192,6 +192,7 @@ impl Footplate {
         self.build_plus = None;
         self.build_cmd = None;
         self.build_delete = None;
+        self.build_worker_let_go();
         self.build_rename = Some(BuildRename {
             pick,
             field,

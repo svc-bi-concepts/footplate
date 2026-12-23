@@ -599,9 +599,9 @@ pub(crate) struct Held {
     pub(crate) refused: HashMap<(String, u64), String>,
     pub(crate) ask_generation: u64,
     pub(crate) returns_read: Option<chrono::DateTime<chrono::Utc>>,
-    /// Whether a mail to the yardmaster is still on its way for this yard.
-    /// It stays with the yard across a switch so a second filing cannot
-    /// send the same change while the first call is unresolved.
+    /// Whether a write of Build's or a mail to the yardmaster is still on its
+    /// way for this yard. It stays with the yard across a switch, so that no
+    /// second one goes while the first is unresolved.
     pub(crate) line_filing: bool,
     /// The same of a comment on a page of its.
     pub(crate) commenting: bool,

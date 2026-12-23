@@ -2,9 +2,10 @@
 //! picker the context drawer's Group tab draws, the filing that mails
 //! the yardmaster the card a drawer pick stands on (`file_line_mail`,
 //! `file_served_pick`), the line said under it once it went (`filed_said`),
-//! and `line_hears`, which takes the yardmaster's answer from the stream. Nothing is approved here. A debug
-//! build also poses the shots of Build and the drawer's editor
-//! (`shot_line_window`, `shot_line_edit`, `shot_build_changes`).
+//! and `line_hears`, which takes the yardmaster's answer from the stream.
+//! Nothing is approved here. A debug build also poses the shots of Build and
+//! the drawer's editor (`shot_line_window`, `shot_line_edit`,
+//! `shot_build_changes`).
 
 #[cfg(debug_assertions)]
 use gpui::Window;
@@ -138,9 +139,9 @@ impl Footplate {
     /// is taken only once the mail has gone, and only where it still
     /// names the group the mail names: a send that did not go, and a
     /// pick made while one was on its way, keep the mark for another
-    /// try. `on` is the line of the window the
-    /// filing was made in (`context_on`), which goes
-    /// with the mail and is nothing of the filing's.
+    /// try. `on` is the line of the window the filing was made in
+    /// (`context_on`), which goes with the mail and is nothing of the
+    /// filing's.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn file_line_mail(
         &mut self,
@@ -514,8 +515,8 @@ impl Footplate {
                 // is open over review, with the kit's change typed in it, in
                 // the sheet. In `build-command-edit` the script's editor is
                 // open in the panel with the kit's `scripts/land` typed, and
-                // in `build-command-saved` that command is saved, with Undo in the
-                // toast.
+                // in `build-command-saved` that command is saved, with Undo in
+                // the toast.
                 let stage = match shot {
                     "build-command" | "build-command-edit" | "build-command-saved" => "merged",
                     "build-person" => "approved",

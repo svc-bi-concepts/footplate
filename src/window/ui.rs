@@ -1685,11 +1685,15 @@ impl SelectDelegate for ChoiceList {
     ) -> Option<AnyElement> {
         let note = item.note.as_ref()?;
         let selector = item.selector.clone();
+        // A short note is whole and the name is cut for it, but where the two
+        // are measured apart: a device's name has the most of the row there.
+        let measured = item.name_selector.is_some();
         let name = div()
             .when_some(item.name_selector.clone(), |el, at| {
-                el.debug_selector(move || at.to_string()).max_w(rems(16.))
+                el.debug_selector(move || at.to_string())
+                    .max_w(rems(16.))
+                    .flex_shrink_0()
             })
-            .flex_shrink_0()
             .min_w_0()
             .truncate()
             .overflow_hidden()
@@ -1698,8 +1702,10 @@ impl SelectDelegate for ChoiceList {
                 None => item.words.clone().into_any_element(),
             });
         let right = div()
-            .when_some(item.note_selector.clone(), |el, at| {
-                el.debug_selector(move || at.to_string())
+            .debug_selector({
+                let row = item.selector.clone();
+                let at = item.note_selector.clone();
+                move || at.map_or_else(|| format!("{row} note"), |at| at.to_string())
             })
             .min_w_0()
             .truncate()
@@ -1728,6 +1734,7 @@ impl SelectDelegate for ChoiceList {
                 .child(
                     div()
                         .min_w_0()
+                        .when(!measured, |el| el.flex_none())
                         .flex()
                         .items_center()
                         .gap_1()

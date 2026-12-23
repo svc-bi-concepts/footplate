@@ -118,6 +118,7 @@ fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
                 p.said = None;
                 cx.notify();
                 this.build_foot_to = true;
+                this.build_worker_alone();
             }
         },
         w,
@@ -608,7 +609,7 @@ impl BuildPlus {
         let name = self.field.read(cx).value().to_string();
         let new = self.fields.worker == NEW;
         let options = self.fields.options(m, cx)?;
-        let stages = model::insert_stage(&flow.stages, &self.after, &name, Some(&self.before))
+        let stages = model::insert_stage(&flow.stages, &self.after, &name, &self.before)
             .ok_or("The flow changed. Open it again.")?;
         let mut message = format!("{name} added between {} and {}", self.after, self.before);
         if new {
@@ -640,6 +641,23 @@ impl Footplate {
             .as_mut()
             .map(|p| &mut p.fields)
             .or_else(|| self.build_worker.as_mut().map(|p| &mut p.fields))
+    }
+
+    /// One form of the picked stage's panel stands at a time, so that it has
+    /// one Save: the command's editor and the name's shut as another worker
+    /// is chosen, and what was chosen goes as one of them opens
+    /// ([`Footplate::build_worker_let_go`]).
+    pub(super) fn build_worker_alone(&mut self) {
+        if self.worker_chosen() {
+            self.build_cmd = None;
+            self.build_rename = None;
+        }
+    }
+
+    /// Lets go of a worker chosen and not saved: not of one that is with the
+    /// yard, whose answer is said where it was chosen.
+    pub(super) fn build_worker_let_go(&mut self) {
+        self.build_worker.take_if(|edit| !edit.fields.sending);
     }
 
     /// Something was typed in a form of a station: what was said of it as it
@@ -795,11 +813,15 @@ impl Footplate {
     }
 
     /// Whether `form` is in view: its flow stands open in Build, and for a
-    /// change of who works a stage the panel of that stage.
+    /// change of who works a stage the panel of that stage, with no form of a
+    /// new line in the track's place.
     pub(crate) fn station_form_shown(&self, form: StationForm) -> bool {
         let Some(model) = self.model.as_ref().filter(|m| m.building()) else {
             return false;
         };
+        if self.new_line_form().is_some() {
+            return false;
+        }
         match form {
             StationForm::Add => self.build_plus.as_ref().is_some_and(|p| {
                 matches!(model.selected(), Some(Selected::Flow(d, f, t))

@@ -3036,9 +3036,9 @@ impl Footplate {
     }
 }
 
-/// The change line by line, as an editor's review draws it: lines taken out in warn behind a `-`, lines put
-/// in in ok behind a `+`, the lines around them as they stand, and a run of
-/// lines left out counted. A last line with no break says so, since it
+/// The change line by line, as an editor's review draws it: lines taken out in
+/// warn behind a `-`, lines put in in ok behind a `+`, the lines around them as
+/// they stand, and a run of lines left out counted. A last line with no break says so, since it
 /// differs from one with it. A test finds the box by `selector diff` and its
 /// rows by `selector <kind> <n>`.
 pub(crate) fn change_box(

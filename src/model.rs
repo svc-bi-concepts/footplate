@@ -1564,13 +1564,16 @@ impl Undo {
     }
 }
 
-/// A depot's new line, as its Undo needs it: the flow made, the one the
-/// depot was pointed at before (none where it was pointed at none) and what
-/// was open: a flow in Build, or the Overview.
+/// A depot's new line, as its Undo needs it: the flow made and its stages as
+/// the yard read them then (by [`line_flow_json`]; none where it told of
+/// none), the flow the depot was pointed at before (none where it was pointed
+/// at none) and what was open: a flow in Build, the Overview or the depot's
+/// page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineRestore {
     pub depot: String,
     pub flow: String,
+    pub text: String,
     pub previous: Option<String>,
     pub back: Selected,
 }
@@ -5331,8 +5334,8 @@ impl Model {
 
     /// Opens a flow in Build, where Lines still stands and the yard's flows
     /// as last read have it: the line of its depot is read anew where the
-    /// one held was read before the flow was made. The Undo of the yard's
-    /// first line goes back to the Overview, which only opens.
+    /// one held was read before the flow was made. The Undo of a depot's
+    /// first line goes back to the Overview or its page, which only open.
     pub fn open_line(&mut self, to: Selected) -> Vec<Effect> {
         if self.mode != Mode::Timetable {
             return Vec::new();
@@ -11033,8 +11036,8 @@ impl Model {
 
     /// Why the stage `from` of the store flow `flow` cannot be renamed
     /// `typed` from Build, at the row, or `None` where it can. Held while the
-    /// name is blank, breaks
-    /// the yard's rule or is another stage's, while beads stand in the stage
+    /// name is blank, breaks the yard's rule or is another stage's, while beads
+    /// stand in the stage
     /// (the yard would refuse the flow), while a yard default serves it
     /// (other flows share it, so it cannot move with the rename) and while a
     /// depot of the flow has another flow with a stage of that name (its own
@@ -12567,7 +12570,7 @@ impl Model {
     /// Whether `sel` is a flow its depot still has: the pane opens any of a
     /// depot's flows, quiet ones too, though the list's keys walk the moving
     /// ones alone.
-    fn flow_stands(&self, sel: &Selected) -> bool {
+    pub fn flow_stands(&self, sel: &Selected) -> bool {
         let Selected::Flow(depot, name, flow_type) = sel else {
             return false;
         };
@@ -14489,8 +14492,8 @@ fn redirect_moves(stage: &mut LineStage, from: &str, to: &str) {
     }
 }
 
-/// The stage `name` with a move out for each outcome led to a stage, as
-/// `Change::moves` holds it: an outcome led nowhere is left out.
+/// The stage `name` with a move out for each outcome led to a stage: an
+/// outcome led nowhere is left out.
 pub fn ready_stage_moves(name: &str, outcomes: &[(String, Option<String>)]) -> LineStage {
     let mut stage = LineStage {
         stage: name.to_string(),
@@ -14556,7 +14559,7 @@ pub const STAGE_NAME_RULE: &str =
 
 /// Why the name `typed` is held, or `None` where the flow may have a stage
 /// of it: held while blank, where it breaks the yard's rule (so that the
-/// yard would refuse the card) and where a stage of `stages` has it.
+/// yard would refuse the flow) and where a stage of `stages` has it.
 pub fn build_stage_held(typed: &str, stages: &[LineStage]) -> Option<StageNameHeld> {
     let name = typed.trim();
     let mut chars = name.chars();
@@ -14608,9 +14611,8 @@ pub fn line_group_words(group: &crate::api::LineGroup) -> String {
     parts.join(" · ")
 }
 
-/// The crew member the drawer's and Build's filings are mailed to: the
-/// conversation the window calls that, and the one that files cards on the
-/// operator's own mail.
+/// The crew member the drawer's filings are mailed to: the conversation the
+/// window calls that, and the one that files cards on the operator's own mail.
 pub const YARDMASTER: &str = "yardmaster";
 
 /// The line a window says of what it showed as a mail was written, which
@@ -15397,7 +15399,7 @@ pub fn line_route_add_mail(depot: &str, stage: &str, group: &str) -> String {
     )
 }
 
-/// The flow of `stages` as a flow card carries it, whole: its stage
+/// The flow of `stages` as `yardr flow set` takes it, whole: its stage
 /// order first, then its moves, outcomes and terminal stages, in the
 /// JSON the yard's `ParseFlow` also reads, so a stage with no moves
 /// yet stands in it as it stands in the line.
@@ -15442,35 +15444,26 @@ pub fn line_flow_json(stages: &[LineStage]) -> String {
     .to_string()
 }
 
-/// A card can propose a station without moves. A direct insertion needs
-/// the same pair of neighbours the person saw and a move between them.
+/// The stages with `name` put between `after` and `before`: `None` unless the
+/// two are still the neighbours the person saw, with a move between them, and
+/// no stage has the name.
 pub fn insert_stage(
     stages: &[LineStage],
     after: &str,
     name: &str,
-    before: Option<&str>,
+    before: &str,
 ) -> Option<Vec<LineStage>> {
     let mut out = stages.to_vec();
-    let at = out
-        .iter()
-        .position(|s| s.stage == after)
-        .map_or(out.len(), |i| i + 1);
-    let added = if let Some(before) = before {
-        if out.get(at)?.stage != before || stages.iter().any(|s| s.stage == name) {
-            return None;
-        }
-        let from = &mut out[at - 1];
-        if !from.next.iter().any(|to| to == before) {
-            return None;
-        }
-        redirect_moves(from, before, name);
-        ready_stage_moves(name, &[("done".into(), Some(before.into()))])
-    } else {
-        LineStage {
-            stage: name.to_string(),
-            ..LineStage::default()
-        }
-    };
+    let at = out.iter().position(|s| s.stage == after)? + 1;
+    if out.get(at)?.stage != before || stages.iter().any(|s| s.stage == name) {
+        return None;
+    }
+    let from = &mut out[at - 1];
+    if !from.next.iter().any(|to| to == before) {
+        return None;
+    }
+    redirect_moves(from, before, name);
+    let added = ready_stage_moves(name, &[("done".into(), Some(before.into()))]);
     out.insert(at, added);
     Some(out)
 }
@@ -25850,7 +25843,7 @@ mod tests {
         assert_eq!(changed.stages[2].next[0], "ship");
         // Only check's moves to ship take the new station. Even the
         // capped fallback moves with them, while ship's own loop stays.
-        let wired = insert_stage(&changed.stages, "check", "approve", Some("ship")).unwrap();
+        let wired = insert_stage(&changed.stages, "check", "approve", "ship").unwrap();
         let text: serde_json::Value = serde_json::from_str(&line_flow_json(&wired)).unwrap();
         assert_eq!(
             text["stages"],
@@ -25878,7 +25871,7 @@ mod tests {
             ("check", "ship", "merged"),
             ("gone", "ship", "approve"),
         ] {
-            assert!(insert_stage(&changed.stages, after, name, Some(before)).is_none());
+            assert!(insert_stage(&changed.stages, after, name, before).is_none());
         }
         let shared = Flow {
             name: route.name.clone(),

@@ -815,12 +815,13 @@ with merged picked, which a script works: its command whole),
 `build-command-edit` (that script's Edit… pressed, with the kit's
 `scripts/land` typed in the field in the panel) and `build-command-saved`
 (that command saved: the panel and the track show it, with Undo in the toast),
-`build-person` (approved picked, which
-a person works: its members and its stage file with its `## Ask`),
+`build-person` (approved picked, which a person works: its members and its
+stage file with its `## Ask`),
 `build-hover` (the five-stage line with the "+" after review held in the fill
-the pointer gives it, since a shot has no pointer), `build-prompt-edit` (review picked, the reviewers' prompt
-in its sheet with the kit's line typed in it, and over the field whose it is
-and where it is used), `build-prompt-review` (that sheet with Review… pressed:
+the pointer gives it, since a shot has no pointer), `build-prompt-edit` (review
+picked, the reviewers' prompt in its sheet with the kit's line typed in it, and
+over the field whose it is and where it is used), `build-prompt-review` (that
+sheet with Review… pressed:
 the change line by line, where the prompt is used with the one depot that was
 not read, its weight, the group's name to type back, and Save),
 `build-delete-confirm` (the question under approved, with beads going

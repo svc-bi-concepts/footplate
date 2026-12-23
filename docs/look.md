@@ -517,8 +517,9 @@ alone, under its own head: its moving flows as tracks, its quiet ones a line
 each, and its beads in no stage of them under Elsewhere. A flow's card or
 quiet row in the pane opens the flow's List, and its stages as columns are
 its Board. Where no depot has a flow yet the Overview is the empty state, with
-New Line… as its button in a window that may make one; where beads travel all
-the same, one quiet line with that button stands over them.
+New Line… as its button in a window that may make one, and so is the page of a
+depot that has none; where beads travel all the same, one quiet line with that
+button stands over them.
 
 The Overview's head has one row under it: a segmented control of what the
 page shows (All, Moving, Waiting for You, Held, Late), each but All drawn only
@@ -675,9 +676,12 @@ buttons, with what was typed. Under them stand the stages of the yard's lines,
 a press on one of which fills in its name and its group. Add writes the stage
 at once.
 
-A new line's form is a card like it, in the track's place or the Overview's:
-`New line for <depot>`, a Name, Starts as, Cancel and Make Line. While it
-stands Build's flow picker shows New Line….
+A new line's form is a card like it, in the place of the track, of the
+Overview or of the page of a depot with no flow, at that place's own margin:
+`New line for <depot>`, a Name, Starts as, Cancel and Make Line. Over the
+Overview, where no head names the depot, a yard of several depots has the title
+`New line` and a Depot picker before the Name. While it stands Build's flow
+picker shows New Line….
 
 On a store flow on this machine, the operator sees × at the corner of an
 existing disc on hover or selection. Where the stage cannot go the × is faint,
