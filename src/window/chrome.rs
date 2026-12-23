@@ -56,11 +56,11 @@ use super::firstrun::{Ended, FirstRun, SystemAct};
 use super::keys::{KeysView, MAC, spell};
 use super::metrics::{
     AGENTS_LIST, BUILD_COLUMN, CONTEXT_WIDTH, ContextRoom, DRAWER_WIDTH, FORM_WIDTH, GROUP_GAP,
-    LIST, LIST_INSET, MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT, RAIL_FILL_X,
-    RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP, ROW_ONE,
-    ROW_SIDE, ROW_TWO, SETTING_ROW, build_column_fits, build_pane, context_room, drawer_fits,
-    grown, letters_column, list_cap, list_shown, notices_head_counts, pane_width, pane_width_at,
-    rail_label,
+    LINE_MARK, LIST, LIST_INSET, MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT,
+    RAIL_FILL_X, RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP,
+    ROW_ONE, ROW_SIDE, ROW_TWO, SETTING_ROW, build_column_fits, build_pane, context_room,
+    drawer_fits, grown, letters_column, list_cap, list_shown, notices_head_counts, pane_width,
+    pane_width_at, rail_label,
 };
 use super::motion;
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
@@ -4779,7 +4779,7 @@ impl Footplate {
                 } else {
                     div()
                         .debug_selector(|| "toast done".into())
-                        .child(outcome_glyph(model::Outcome::Approved, 16., ink))
+                        .child(outcome_glyph(model::Outcome::Approved, LINE_MARK, ink))
                 }
                 .flex_none()
                 .h(first)

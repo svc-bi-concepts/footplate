@@ -143,11 +143,11 @@ and the frame stay in pixels.
   (`AGENTS_LIST`), capped so the pane beside it keeps 290: at the floor
   the list narrows to 270. Where the person hid it (`list_shown`) the pane
   has its width.
-- A row's ground stands 8 in from the list's sides (`LIST_INSET`). Its
-  mark is 8 (`ROW_LAMP`) with 8 after it (`ROW_LAMP_GAP`), so that every
-  name starts at one place, and a row under another starts at 28
-  (`SUB_ROW_INDENT`). A decided row's mark is 12 (`ROW_MARK`) in the same
-  room.
+- A row's ground stands 8 in from the list's sides (`LIST_INSET`). Its mark is
+  8 (`ROW_LAMP`) with 8 after it (`ROW_LAMP_GAP`), so that every name starts
+  at one place, and a row under another starts at 28 (`SUB_ROW_INDENT`). A
+  decided row's mark is 12 (`ROW_MARK`) in the same room; an answered card's
+  in a conversation is 16 (`LINE_MARK`), on the middle of its answer's line.
 - A yard's own mark is a square of the same 8 with a 2-pixel corner, in the
   yard's colour (`ui::yard_mark`), wherever its name stands: at the head of
   every list, in the switcher, on its row in the settings, in Go to… and,
