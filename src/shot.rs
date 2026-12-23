@@ -239,6 +239,7 @@ pub const STATES: &[&str] = &[
     "lines-served",
     "lines-no-flow",
     "lines-no-flow-form",
+    "lines-no-flow-depot",
     "build-rest",
     "build-depots",
     "build-twelve",
@@ -3094,6 +3095,7 @@ fn populate(yard: &Yard, state: &str) {
         | "lines-served"
         | "lines-no-flow"
         | "lines-no-flow-form"
+        | "lines-no-flow-depot"
         | "build-rest"
         | "build-depots"
         | "build-twelve"
@@ -5950,7 +5952,10 @@ fn populate(yard: &Yard, state: &str) {
         };
         yard.answer("Flows", &served.to_string());
     }
-    if matches!(state, "lines-no-flow" | "lines-no-flow-form") {
+    if matches!(
+        state,
+        "lines-no-flow" | "lines-no-flow-form" | "lines-no-flow-depot"
+    ) {
         // A yard set up and not yet given a line: its depots, no flow.
         let depot = |name: &str, kind: &str| json!({"name": name, "kind": kind, "travelling": 0, "flows": [], "elsewhere": []});
         yard.answer("Arrivals", r#"{"result": {"rows": []}}"#);
@@ -8238,7 +8243,7 @@ mod tests {
                         "{state}"
                     );
                 }
-                "lines-no-flow" | "lines-no-flow-form" => {
+                "lines-no-flow" | "lines-no-flow-form" | "lines-no-flow-depot" => {
                     assert!(loaded.arrivals.rows.is_empty(), "{state}");
                     assert_eq!(loaded.flows.depots.len(), 3, "{state}");
                     assert!(

@@ -2086,6 +2086,16 @@ impl Footplate {
                 if fresh && shot_departures() {
                     model.set_departures(true);
                 }
+                // A depot with nothing under way has no row while the quiet
+                // ones are folded.
+                #[cfg(debug_assertions)]
+                if fresh
+                    && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-no-flow-depot")
+                    && let Some(row) = shot_selected()
+                {
+                    model.toggle_quiet();
+                    effects.extend(model.select(row));
+                }
                 // The filtered panel shots pick their head pill before
                 // the shot, as a press on it would.
                 #[cfg(debug_assertions)]
@@ -10058,6 +10068,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("lines-served") => return Some(Selected::Arrivals),
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
+        Ok("lines-no-flow-depot") => return Some(Selected::Line("drafts".into())),
         Ok("lines-board" | "lines-lamps") => return Some(Selected::Line("footplate".into())),
         Ok(
             "lines-flow"

@@ -771,9 +771,9 @@ track of stations with its beads' chips, the quiet flows as one line each),
 in default and another person's turn in contributors.pr), `lines-no-flow` (the
 Overview of a yard with three depots and no flow, with New Line… for its
 first), `lines-no-flow-form` (the form of that line in the Overview, with its
-Depot picker), `lines-flow`
-(yardr's default flow open from that tree: its list grouped by stage, the
-empty stages folded), `lines-folded` (that list with the backlog's group
+Depot picker), `lines-no-flow-depot` (the page of the drafts depot in that
+yard, with New Line… for it), `lines-flow` (yardr's default flow open from that
+tree: its list grouped by stage, the empty stages folded), `lines-folded` (that list with the backlog's group
 folded to its head: its count and words stay, its chevron turns right, and the
 stages after it stand where its rows were), `lines-board-wide` (that flow's
 Board, with more stages than the pane holds), `lines-view-failed` (Stops, a
