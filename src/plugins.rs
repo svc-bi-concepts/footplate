@@ -810,7 +810,9 @@ mod linux {
             return None;
         }
         Some(RenderNode {
-            path: Path::new("/dev/dri").join(name),
+            // A Linux path, written whole: `join` would put the separator of
+            // whatever system built this in it, and the tests run on Windows.
+            path: PathBuf::from(format!("/dev/dri/{name}")),
             char_link,
             render,
             device,
@@ -1140,7 +1142,7 @@ pub(crate) mod tests {
             linux::render_node(name, 226, minor, |path| {
                 let char_link = PathBuf::from(format!("/sys/dev/char/226:{minor}"));
                 if path == char_link {
-                    Some(Path::new(device).join("drm").join(name))
+                    Some(format!("{device}/drm/{name}").into())
                 } else {
                     assert_eq!(path, char_link.join("device"));
                     Some(device.into())
