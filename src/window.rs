@@ -30424,7 +30424,9 @@ yardr.dev
             json!({"name": "signalbox", "kind": "git", "travelling": 0, "flows": [
                 {"name": "default", "type": "", "source": "store", "stages": [
                     {"stage": "backlog", "group": "mckean", "human": true,
-                     "lamp": "none", "beads": []}]},
+                     "lamp": "none", "beads": [
+                        {"bead": "sb-b1", "title": "To shape", "expected": "—",
+                         "remark": "", "tone": "none", "working": false}]}]},
             ], "elsewhere": []}),
         );
         yard.answer("Flows", &flows.to_string());
@@ -30889,6 +30891,23 @@ yardr.dev
             .as_array_mut()
             .unwrap()
             .push(typed);
+        let tree_flow = |name: &str, beads: Value| {
+            json!({"name": name, "type": "", "source": "store", "stages": [
+                {"stage": "backlog", "group": "mckean", "human": true,
+                 "lamp": "none", "beads": beads}]})
+        };
+        flows["result"]["depots"][0]["flows"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                tree_flow("by-hand", json!([])),
+                tree_flow(
+                    "design",
+                    json!([{"bead": "yd-b1", "title": "To shape", "expected": "—",
+                            "remark": "", "tone": "none", "working": false}]),
+                ),
+                tree_flow("release", json!([])),
+            ]);
         flows["result"]["depots"][0]["travelling"] = json!(3);
         flows["result"]["travelling"] = json!(4);
         yard.answer("Flows", &flows.to_string());
@@ -30946,6 +30965,47 @@ yardr.dev
         assert!(drawn(cx, "flow row yardr default · depot flow"));
         assert!(drawn(cx, "flow row yardr default · type task"));
         assert!(!drawn(cx, "flow row footplate default"));
+        let fold = bounds_of(cx, "quiet lines yardr");
+        let last = bounds_of(cx, "flow row yardr design");
+        let recess = bounds_of(cx, "recess yardr");
+        assert!(bounds_of(cx, "flow row yardr default · depot flow").bottom() <= last.top());
+        assert!(last.bottom() <= fold.top(), "{last:?} {fold:?}");
+        assert!(fold.bottom() < recess.bottom(), "{fold:?} {recess:?}");
+        assert!(recess.bottom() < bounds_of(cx, "row footplate").top());
+        let empty = ["flow row yardr by-hand", "flow row yardr release"];
+        assert!(empty.iter().all(|row| !drawn(cx, row)));
+        assert!(!drawn(cx, "quiet lines footplate"));
+
+        // The fold does not select a flow or move; an unfolded empty flow
+        // stays where it stood when it is selected.
+        click_on(cx, "quiet lines yardr");
+        assert_eq!(open_row(&view, cx), Some(Selected::Line("yardr".into())));
+        assert_eq!(bounds_of(cx, "quiet lines yardr"), fold);
+        let rows = empty.map(|row| bounds_of(cx, row));
+        assert!(fold.bottom() <= rows[0].top() && rows[0].bottom() <= rows[1].top());
+        assert!(rows[1].bottom() < bounds_of(cx, "recess yardr").bottom());
+        click_on(cx, empty[1]);
+        let release = Selected::Flow("yardr".into(), "release".into(), "".into());
+        assert_eq!(open_row(&view, cx), Some(release.clone()));
+        assert_eq!(empty.map(|row| bounds_of(cx, row)), rows);
+        click_on(cx, "quiet lines yardr");
+        assert_eq!(open_row(&view, cx), Some(release));
+        assert!(!drawn(cx, empty[0]));
+        let own = bounds_of(cx, empty[1]);
+        assert!(last.bottom() <= own.top());
+        assert!(own.bottom() <= bounds_of(cx, "quiet lines yardr").top());
+
+        click_on(cx, "flow row yardr default · type task");
+        wait(cx, "the typed flow", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().selected()
+                    == Some(&Selected::Flow(
+                        "yardr".into(),
+                        "default".into(),
+                        "task".into(),
+                    ))
+            })
+        });
         let (depot, flow) = (
             bounds_of(cx, "row yardr"),
             bounds_of(cx, "flow row yardr default · depot flow"),
@@ -30957,8 +31017,11 @@ yardr.dev
         // guide ending inside it.
         assert_eq!(depot, first);
         let recess = bounds_of(cx, "recess yardr");
-        let last = bounds_of(cx, "flow row yardr default · type task");
-        for row in [depot, flow, last] {
+        let typed = bounds_of(cx, "flow row yardr default · type task");
+        let design = bounds_of(cx, "flow row yardr design");
+        let last = bounds_of(cx, "quiet lines yardr");
+        assert!(typed.bottom() <= design.top() && design.bottom() <= last.top());
+        for row in [depot, flow, typed, design, last] {
             assert!(
                 recess.left() <= row.left()
                     && row.right() <= recess.right()
@@ -30967,8 +31030,8 @@ yardr.dev
                 "{recess:?} {row:?}"
             );
         }
-        assert_eq!(recess.bottom() - last.bottom(), px(4.));
         assert!(recess.bottom() < bounds_of(cx, "row footplate").top());
+        // The guide ends inside the recess, after its Quiet lines.
         let guide = bounds_of(cx, "guide yardr");
         assert!(
             depot.bottom() <= guide.top()
@@ -30980,6 +31043,7 @@ yardr.dev
         click_on(cx, "row footplate");
         assert!(!drawn(cx, "flow row yardr default · depot flow"));
         assert!(drawn(cx, "flow row footplate default"));
+        assert!(!drawn(cx, "quiet lines footplate"));
         assert!(!drawn(cx, "recess yardr") && drawn(cx, "recess footplate"));
         click_on(cx, "row yardr");
         assert!(!drawn(cx, "flow row footplate default"));

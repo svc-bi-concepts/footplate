@@ -217,7 +217,10 @@ The window, its state and the yard:
     stage groups fold to their heads under a press, which the model keeps as
     `Model::stage_folded`, carried through a yard left and found as
     `empty_open` is, and never written to disk), and the beads that travel
-    with no flow.
+    with no flow. The tree's open depot draws the flows `Model::tree_flows`
+    gives rows of their own, then its Quiet lines (`quiet_flows_row`), the
+    fold of those with no bead, which the keys pass while it is shut
+    (`Model::flow_stops`).
   - `src/window/ask.rs`: the words and keys of an ask's card: its heads and
     counts (a section head, and the one that folds its rows), its buttons,
     and the texts a run holds (`run_texts`: each of `run.files` under its

@@ -464,16 +464,7 @@ impl Footplate {
         let mut rows = Vec::new();
         for d in model.depots() {
             rows.push(Selected::Line(d.name.clone()));
-            for f in Model::moving_flows(d)
-                .into_iter()
-                .chain(Model::quiet_flows(d))
-            {
-                rows.push(Selected::Flow(
-                    d.name.clone(),
-                    f.name.clone(),
-                    f.flow_type.clone(),
-                ));
-            }
+            rows.extend(model.flow_stops(d));
         }
         if rows.is_empty() {
             return;

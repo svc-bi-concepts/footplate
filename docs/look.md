@@ -402,6 +402,9 @@ row gets a highlight (open), over the recess too. A hovered row takes
 the hover fill, and on the recess, where hover would not show in light,
 the ground fill. The depot dot shows status. The count always shows
 beads in transit. Depots without transit fold under Quiet depots.
+The open depot's lines with no bead fold under its own Quiet lines, the
+last row on the recess, with their count. One with a backlog keeps its
+row, and so does the selected one while the fold is shut.
 Quiet depots and Quiet lines use a leading chevron.
 
 The selected depot shows its name above a muted summary of its kind

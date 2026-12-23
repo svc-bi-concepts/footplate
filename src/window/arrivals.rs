@@ -458,7 +458,8 @@ impl Footplate {
     }
 
     /// The selected depot lists its active lines first and quiet lines last,
-    /// beside the guide, which ends with them.
+    /// beside the guide, which ends with them. The lines with no bead fold
+    /// under a row of their own, the group's last.
     fn open_depot_flows(
         &self,
         model: &Model,
@@ -466,28 +467,74 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let children = Model::moving_flows(depot)
-            .into_iter()
-            .map(|flow| (flow, false))
-            .chain(
-                Model::quiet_flows(depot)
-                    .into_iter()
-                    .map(|flow| (flow, true)),
-            )
-            .map(|(flow, quiet)| {
-                self.flow_tree_row(model, depot, flow, quiet, palette, cx)
-                    .into_any_element()
-            });
+        let (flows, folded) = model.tree_flows(depot);
         let id = format!("guide {}", depot.name);
-        div()
+        let mut group = div()
             .debug_selector(move || id.clone())
             .ml_3()
             .border_l_1()
             .border_color(palette.strong)
             .flex_none()
             .flex()
-            .flex_col()
-            .children(children)
+            .flex_col();
+        for flow in flows {
+            group = group.child(self.flow_tree_row(model, depot, flow, palette, cx));
+        }
+        if folded.is_empty() {
+            return group;
+        }
+        let open = model.quiet_flows_open(&depot.name);
+        group = group.child(self.quiet_flows_row(&depot.name, folded.len(), open, palette, cx));
+        if open {
+            for flow in folded {
+                group = group.child(self.flow_tree_row(model, depot, flow, palette, cx));
+            }
+        }
+        group
+    }
+
+    /// The fold of a depot's empty lines: a flow row's columns, its chevron
+    /// in the indent. A press selects nothing.
+    fn quiet_flows_row(
+        &self,
+        depot: &str,
+        count: usize,
+        open: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let id = format!("quiet lines {depot}");
+        let depot = depot.to_string();
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id.clone())
+            .ml_1()
+            .my_0p5()
+            .pl(px(SUB_ROW_INDENT - ROW_LAMP - ROW_LAMP_GAP))
+            .pr_2()
+            .py_1()
+            .border_1()
+            .border_color(rgba(0x00000000))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .hover(|style| style.text_color(palette.text))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.change(cx, |m| {
+                    m.toggle_quiet_flows(&depot);
+                    Vec::new()
+                })
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(ROW_LAMP + ROW_LAMP_GAP))
+                    .child(fold_chevron(open, palette.faint)),
+            )
+            .child(div().flex_1().child("Quiet lines"))
+            .child(div().ml_2().flex_none().child(count.to_string()))
     }
 
     /// Child counts use the same units as their depot. Idle lines show
@@ -497,26 +544,22 @@ impl Footplate {
         model: &Model,
         depot: &FlowDepot,
         flow: &Flow,
-        quiet: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let label = Self::flow_label(depot, flow);
+        let travelling = Model::flow_travelling(flow);
+        let quiet = travelling == 0;
         let right = if quiet {
             match model::backlog_count(flow) {
                 0 => String::new(),
                 n => format!("{n} backlog"),
             }
         } else {
-            Model::flow_travelling(flow).to_string()
+            travelling.to_string()
         };
-        let back = Selected::Flow(
-            depot.name.clone(),
-            flow.name.clone(),
-            flow.flow_type.clone(),
-        );
-        let open = model.selected() == Some(&back)
-            || matches!(model.selected(), Some(Selected::Bead(_))) && model.bead_back() == back;
+        let back = Model::flow_row(depot, flow);
+        let open = model.shown_row().as_ref() == Some(&back);
         let selector = format!("flow row {} {label}", depot.name);
         self.tree_row(selector, back, open, true, palette, cx)
             .mr_0()

@@ -2717,6 +2717,9 @@ pub struct Model {
     departures: bool,
     /// The quiet lines disclosure follows yard activity until toggled.
     quiet_lines_open: Option<bool>,
+    /// The depots whose own Quiet lines, the fold of their empty flows in
+    /// the tree, stands open.
+    quiet_flows_open: HashSet<String>,
     /// Which of the Overview's filters narrows the panel, none for
     /// every flow. Not carried to a yard left and found, nor saved.
     overview_filter: Option<OverviewFilter>,
@@ -3131,6 +3134,7 @@ impl Model {
         m.expanded_landings = self.expanded_landings.clone();
         m.quiet_expanded = self.quiet_expanded;
         m.quiet_lines_open = self.quiet_lines_open;
+        m.quiet_flows_open = self.quiet_flows_open.clone();
         m.overview_filter = self.overview_filter;
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
@@ -3601,16 +3605,7 @@ impl Model {
                 let append = |out: &mut Vec<Selected>, depot: &FlowDepot| {
                     out.push(Selected::Line(depot.name.clone()));
                     if self.depot_expanded(&depot.name) {
-                        for flow in Self::moving_flows(depot)
-                            .into_iter()
-                            .chain(Self::quiet_flows(depot))
-                        {
-                            out.push(Selected::Flow(
-                                depot.name.clone(),
-                                flow.name.clone(),
-                                flow.flow_type.clone(),
-                            ));
-                        }
+                        out.extend(self.flow_stops(depot));
                     }
                 };
                 for depot in self.flows.depots.iter().filter(|d| d.travelling > 0) {
@@ -4460,6 +4455,17 @@ impl Model {
 
     pub fn toggle_quiet_lines(&mut self) {
         self.quiet_lines_open = Some(!self.quiet_lines_open());
+    }
+
+    /// Whether the depot's Quiet lines stands open in the tree.
+    pub fn quiet_flows_open(&self, depot: &str) -> bool {
+        self.quiet_flows_open.contains(depot)
+    }
+
+    pub fn toggle_quiet_flows(&mut self, depot: &str) {
+        if !self.quiet_flows_open.remove(depot) {
+            self.quiet_flows_open.insert(depot.to_string());
+        }
     }
 
     /// The Overview's selected filter, independent of the depot tree.
@@ -6182,6 +6188,46 @@ impl Model {
             .flows
             .iter()
             .filter(|flow| Self::flow_travelling(flow) == 0)
+            .collect()
+    }
+
+    /// The row that opens the depot's flow.
+    pub fn flow_row(depot: &FlowDepot, flow: &Flow) -> Selected {
+        Selected::Flow(
+            depot.name.clone(),
+            flow.name.clone(),
+            flow.flow_type.clone(),
+        )
+    }
+
+    /// The depot's flows as the tree stands them: those with a row of their
+    /// own, moving ones first, and the empty ones, with no bead even in the
+    /// backlog, under the depot's Quiet lines. While that is shut the open
+    /// flow keeps a row of its own, so that the tree shows where the reader
+    /// is; once it is unfolded every empty flow is under it, so that no row
+    /// moves as it is pressed.
+    pub fn tree_flows<'a>(&self, depot: &'a FlowDepot) -> (Vec<&'a Flow>, Vec<&'a Flow>) {
+        let unfolded = self.quiet_flows_open(&depot.name);
+        let shown = self.shown_row();
+        Self::moving_flows(depot)
+            .into_iter()
+            .chain(Self::quiet_flows(depot))
+            .partition(|flow| {
+                Self::flow_travelling(flow) > 0
+                    || backlog_count(flow) > 0
+                    || !unfolded && shown.as_ref() == Some(&Self::flow_row(depot, flow))
+            })
+    }
+
+    /// The flows of the depot the keys stop at: the ones the tree draws.
+    pub fn flow_stops(&self, depot: &FlowDepot) -> Vec<Selected> {
+        let (mut flows, folded) = self.tree_flows(depot);
+        if self.quiet_flows_open(&depot.name) {
+            flows.extend(folded);
+        }
+        flows
+            .into_iter()
+            .map(|flow| Self::flow_row(depot, flow))
             .collect()
     }
 
@@ -9481,10 +9527,7 @@ impl Model {
     /// unfolded; they stay unfolded where the step ends on one of them, so
     /// that its row shows.
     pub fn step_in(&mut self, mode: Mode, by: isize) -> Vec<Effect> {
-        let from = self.selected.as_ref().map(|s| match s {
-            Selected::Bead(_) => self.bead_back(),
-            _ => s.clone(),
-        });
+        let from = self.shown_row();
         let hidden = mode == Mode::Timetable
             && !self.quiet_expanded
             && from.as_ref().is_some_and(|row| self.in_quiet_depot(row));
@@ -9502,6 +9545,15 @@ impl Model {
             self.quiet_expanded = false;
         }
         self.select(to)
+    }
+
+    /// The row the list shows as open: the selection's, or for a bead,
+    /// which has none, the one it was opened from.
+    pub fn shown_row(&self) -> Option<Selected> {
+        self.selected.as_ref().map(|s| match s {
+            Selected::Bead(_) => self.bead_back(),
+            _ => s.clone(),
+        })
     }
 
     /// Whether `row` is a depot with nothing in transit, or a flow of one:
@@ -21169,9 +21221,56 @@ mod tests {
     fn the_lines_tree_keeps_the_active_depot_across_reconnects() {
         let mut state = yard(&[]);
         state.flows = flow_view();
+        let empty = state.flows.depots[1].flows[0].clone();
+        let named = |name: &str| crate::api::Flow {
+            name: name.into(),
+            ..empty.clone()
+        };
+        let mut design = named("design");
+        design.stages.insert(0, backlog_of("yd-b1"));
+        state.flows.depots[0]
+            .flows
+            .extend([named("by-hand"), design, named("release")]);
+        // A flow with a backlog keeps its row, which the keys step onto.
+        state.flows.depots[1].flows[0].stages[0] = backlog_of("fp-b1");
+        let flow = |name: &str| Selected::Flow("yardr".into(), name.into(), "".into());
+        let stops = |m: &Model| -> Vec<String> {
+            m.order_in(Mode::Timetable)
+                .into_iter()
+                .filter_map(|row| match row {
+                    Selected::Flow(_, name, _) => Some(name),
+                    _ => None,
+                })
+                .collect()
+        };
         let (mut m, _) = Model::new(state.clone(), Mode::Timetable, None);
         m.select(Selected::Line("yardr".into()));
         assert!(m.depot_expanded("yardr"));
+        assert_eq!(stops(&m), ["default", "design"]);
+        // A selected empty flow keeps its place among the quiet flows while
+        // the fold is shut, including while a bead opened from it is read.
+        m.select(flow("by-hand"));
+        assert_eq!(stops(&m), ["default", "by-hand", "design"]);
+        m.select(Selected::Bead("yd-zulu".into()));
+        assert_eq!(stops(&m), ["default", "by-hand", "design"]);
+        m.step_in(Mode::Timetable, 1);
+        assert_eq!(m.selected(), Some(&flow("design")));
+        assert_eq!(stops(&m), ["default", "design"]);
+
+        // Unfolded, all stand, the empty ones last, the open one with them.
+        m.toggle_quiet_flows("yardr");
+        let all = ["default", "design", "by-hand", "release"];
+        assert_eq!(stops(&m), all);
+        m.step_in(Mode::Timetable, 1);
+        assert_eq!(m.selected(), Some(&flow("by-hand")));
+        assert_eq!(stops(&m), all);
+        let (mut m, _) = m.resumed(state.clone(), Mode::Timetable);
+        assert!(m.quiet_flows_open("yardr") && !m.quiet_flows_open("footplate"));
+        assert_eq!(stops(&m), all);
+        m.toggle_quiet_flows("yardr");
+        assert_eq!(stops(&m), ["default", "by-hand", "design"]);
+
+        m.select(Selected::Line("yardr".into()));
         m.toggle_quiet();
         m.toggle_quiet_lines();
         m.set_overview_filter(Some(OverviewFilter::Held));
@@ -21190,6 +21289,15 @@ mod tests {
         m.step_in(Mode::Timetable, -1);
         assert_eq!(m.selected(), Some(&Selected::NoLine));
         assert!(!m.depot_expanded("footplate"));
+    }
+
+    /// A backlog stage with one bead on it.
+    fn backlog_of(bead: &str) -> crate::api::FlowStage {
+        crate::api::FlowStage {
+            stage: "backlog".into(),
+            beads: vec![flowed(bead, "To shape", "—", "", "none")],
+            ..Default::default()
+        }
     }
 
     /// The quiet lines fold under Quiet: folded they are not in the
