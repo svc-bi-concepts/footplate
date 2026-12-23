@@ -122,7 +122,7 @@ impl Footplate {
             Selected::Bead(bead)
                 if model.has_moves(bead)
                     && model.has_bead(bead)
-                    && self.inspector.page_has_moves() =>
+                    && self.inspector.page_has_cards() =>
             {
                 Some(bead.clone())
             }

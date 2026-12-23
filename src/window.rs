@@ -851,6 +851,8 @@ pub struct Footplate {
     /// The comments typed on pages of the yards that are not open, by yard
     /// and page: the note box has them again as the page shows.
     kept_page_drafts: HashMap<String, HashMap<String, String>>,
+    /// The slide or frame each of those comments points at, by yard.
+    kept_comment_on: HashMap<String, pages::CommentOn>,
     /// The editor of a stage file or a prompt each yard that is not open was
     /// left with, where something was typed in it, by yard. It is held to
     /// what its text was read over, as it was before.
@@ -1964,6 +1966,7 @@ impl Footplate {
             note_files: HashMap::new(),
             kept_note_files: HashMap::new(),
             kept_page_drafts: HashMap::new(),
+            kept_comment_on: HashMap::new(),
             kept_edits: HashMap::new(),
             unreached: HashMap::new(),
             places: HashMap::new(),
@@ -35072,6 +35075,36 @@ yardr.dev
             (&put["read_at"], &put["text"]),
             (&json!(went), &json!(more))
         );
+    }
+
+    /// The yard is opened anew while a save is out, whose answer is lost: the
+    /// editor does not wait for a read that nobody makes, and is left for the
+    /// next read of the line to settle.
+    #[gpui::test]
+    fn a_repository_save_lost_as_its_yard_is_opened_anew_leaves_the_editor_free(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        let (view, cx) = repo_stage_in_build(&yard, Some(&"abcdef01".repeat(5)), cx);
+        let typed = "Build it, then test it.\n";
+        stage_type(&view, cx, typed);
+        click_on(cx, "build stagefile new editor save");
+        let none = json!({"error": {"code": "no_answer", "message": "the yard did not answer"}});
+        yard.answer_once_status("DepotFile", 200, &none.to_string());
+        view.update(cx, |v, cx| {
+            v.confirm_stage_edit(cx);
+            // The call is out, and its answer comes to a session followed no
+            // more.
+            v.reopen_anew(Some(settings::HERE), cx);
+        });
+        wait(cx, "the lost answer", |cx| {
+            stage_said(&view, cx).starts_with("This may have been saved")
+        });
+        view.read_with(cx, |v, _| {
+            let edit = v.stage_edit.as_ref().unwrap();
+            assert!(!edit.sending && edit.repo.as_ref().unwrap().unsettled);
+        });
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
     }
 
     /// The way back of a repository's save is a commit held to the one that

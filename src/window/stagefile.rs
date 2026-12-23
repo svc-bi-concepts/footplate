@@ -362,7 +362,7 @@ pub(crate) struct RepoFile {
     sent: Option<String>,
     /// The read that was to settle such a save failed too: the next read of
     /// the line has the file read again.
-    unsettled: bool,
+    pub(super) unsettled: bool,
     /// How many times the file was asked for again: an answer to any but the
     /// last is dropped.
     asked: u64,
@@ -1888,6 +1888,11 @@ impl Footplate {
                     Err(err) => err,
                 };
                 let lost = model::answer_lost(&err);
+                // A yard opened anew since is followed as another session, and
+                // this one has no read left to settle the save by: the next
+                // read of the line there does.
+                let followed = this.session == session
+                    || (this.held.values()).any(|held| held.session == session);
                 let said = match lost {
                     true => format!("This may have been saved, no answer came: {err}"),
                     false => failed_words("saved", &err),
@@ -1895,7 +1900,7 @@ impl Footplate {
                 if let Some(edit) = this.edit_of(editor) {
                     edit.said = Some(said.clone());
                     // With no answer it is out still, until the file says.
-                    edit.sending = lost;
+                    edit.sending = lost && followed;
                     if let Some(repo) = edit.repo.as_mut() {
                         repo.refused = !lost;
                         // A refusal may be of what an earlier save wrote that
@@ -1903,11 +1908,15 @@ impl Footplate {
                         if lost || !repo.unsettled {
                             repo.sent = lost.then_some(sent);
                         }
+                        repo.unsettled |= lost && !followed;
                     }
                 }
                 cx.notify();
-                if lost {
+                if lost && followed {
                     return this.read_repo_again(session, editor, None, cx);
+                }
+                if lost {
+                    return this.repo_line_read(at.depot(), cx);
                 }
                 let answer = Err(said);
                 // A yard that is not open any more is told of it in its toast.

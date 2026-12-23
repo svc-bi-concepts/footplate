@@ -83,9 +83,9 @@ impl Inspector {
     fn tabs_mut(&mut self, full: bool) -> &mut Tabs {
         if full { &mut self.full } else { &mut self.side }
     }
-    /// Whether the open bead's page has its moves in view: one opened from
-    /// Lines has them under its Description alone.
-    pub(super) fn page_has_moves(&self) -> bool {
+    /// Whether the open bead's page draws its asks' cards and its moves: one
+    /// opened from Lines has them under its Description alone.
+    pub(super) fn page_has_cards(&self) -> bool {
         self.line_return.is_none() || self.full.tab == BeadTab::Description
     }
     pub(super) fn scroll<'a>(&'a self, full: bool, drawer: &'a ScrollHandle) -> &'a ScrollHandle {
@@ -572,7 +572,7 @@ impl Footplate {
     }
     /// Shows another tab of the bead. A field that goes out of view with the
     /// last one keeps its words and gives the keys back.
-    fn turn_bead_tab(&mut self, tab: BeadTab, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn turn_bead_tab(&mut self, tab: BeadTab, w: &mut Window, cx: &mut Context<Self>) {
         self.inspector.tabs_mut(self.bead_full).tab = tab;
         let noting =
             self.inspector.line_return.is_some() && self.line.focus_handle(cx).is_focused(w);

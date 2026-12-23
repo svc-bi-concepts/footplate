@@ -95,8 +95,15 @@ impl Footplate {
                 PAGES_CONTEXT
             }
             _ if self.pages_shown() => CONTEXT,
-            // Work has no field: its keys are the window's, and those of the
-            // card under it rest (`layer.rs`).
+            // Work's list of depots takes the letters while it stands open:
+            // with many depots it has a search.
+            _ if self.home_open
+                && (self.home_picker.as_ref()).is_some_and(|picker| picker.is_open(cx)) =>
+            {
+                CONTEXT
+            }
+            // Work has no other field: its keys are the window's, and those of
+            // the card under it rest (`layer.rs`).
             _ if self.home_open => NO_LINE_CONTEXT,
             // The keys that pick are not for the window with Build's list of
             // depots or flows open, whose search input takes letters when

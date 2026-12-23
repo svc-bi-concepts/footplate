@@ -1541,8 +1541,13 @@ impl Footplate {
         if !drafts.is_empty() {
             self.kept_page_drafts.insert(self.yard.clone(), drafts);
         }
+        let on = std::mem::take(&mut self.pages.comment_on);
+        if !on.is_empty() {
+            self.kept_comment_on.insert(self.yard.clone(), on);
+        }
         self.pages = super::pages::Pages::default();
         self.pages.drafts = self.kept_page_drafts.remove(to).unwrap_or_default();
+        self.pages.comment_on = self.kept_comment_on.remove(to).unwrap_or_default();
         self.panel.leave();
         // A voice session is of the conversation it was started in, in the
         // yard that is left: it ends, and is held with nothing.
@@ -8077,6 +8082,9 @@ impl Footplate {
                 if let Some(drafts) = self.kept_page_drafts.remove(&from) {
                     self.kept_page_drafts.insert(name.clone(), drafts);
                 }
+                if let Some(on) = self.kept_comment_on.remove(&from) {
+                    self.kept_comment_on.insert(name.clone(), on);
+                }
                 if let Some(edit) = self.kept_edits.remove(&from) {
                     self.kept_edits.insert(name.clone(), edit);
                 }
@@ -8263,6 +8271,7 @@ impl Footplate {
             self.typed_on.remove(name);
             self.kept_note_files.remove(name);
             self.kept_page_drafts.remove(name);
+            self.kept_comment_on.remove(name);
             self.kept_edits.remove(name);
             self.burst.forget(name);
             self.unreached.remove(name);
@@ -9158,7 +9167,7 @@ impl Footplate {
             (true, _, _) => Sheet::Settings,
             (_, true, _) => Sheet::Yard,
             (_, _, true) => Sheet::Pages,
-            // The others stand over Work, and leave it as it was.
+            // Settings stand over Work, and leave it as it was.
             _ if self.home_open => Sheet::Work,
             _ => Sheet::None,
         }

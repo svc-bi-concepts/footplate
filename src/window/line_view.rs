@@ -396,6 +396,7 @@ impl Footplate {
         }
         self.set_mode(Mode::Timetable, window, cx);
         self.drawer = None;
+        self.depot_panel = None;
         self.context = None;
         self.change_in_window(Some(window), cx, |m| {
             m.shut_context();

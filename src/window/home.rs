@@ -676,7 +676,7 @@ pub(super) struct Dashboard {
     depots: Vec<FlowDepot>,
     columns: [ListState; 2],
     rows: [Vec<Row>; 2],
-    filter: String,
+    pub(super) filter: String,
     wide: bool,
     advanced: Option<String>,
     moved: std::collections::HashMap<String, Instant>,

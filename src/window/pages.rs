@@ -604,6 +604,9 @@ impl Drawn for crate::webview::WebView {
     }
 }
 
+/// The slide or frame the next comment on each page points at, by the page.
+pub(crate) type CommentOn = HashMap<String, (ViewKey, String)>;
+
 /// The page drawn in the web view: another version or page is another view,
 /// even where its file has the same bytes, so nothing carries from one to
 /// the next.
@@ -872,7 +875,7 @@ pub(crate) struct Pages {
     pub(crate) follow: Follow,
     /// The slide or frame the next comment on each page points at, by the
     /// page: its id, in the version it was chosen on. None is the whole page.
-    pub(crate) comment_on: HashMap<String, (ViewKey, String)>,
+    pub(crate) comment_on: CommentOn,
     /// The "Comment on" list, where the version shown has slides or frames.
     pub(crate) comment_on_picker: Option<Picker>,
     /// That list stands open this frame: it floats over the page, and its
@@ -1567,6 +1570,12 @@ impl Footplate {
                         return;
                     };
                     held.commenting = false;
+                    if answer.is_ok()
+                        && let Some(on) = this.kept_comment_on.get_mut(yard)
+                        && on.get(&id) == sent_on.as_ref()
+                    {
+                        on.remove(&id);
+                    }
                     if answer.is_ok()
                         && let Some(kept) = this.kept_page_drafts.get_mut(yard)
                     {

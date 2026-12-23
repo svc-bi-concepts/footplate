@@ -856,6 +856,14 @@ fn lines_depot_settings_open_copy_and_close_with_the_depot(cx: &mut TestAppConte
     click_on(cx, "close depot");
     cx.run_until_parked();
     assert!(!drawn(cx, "depot drawer"));
+    // It does not wait unseen under a view.
+    #[cfg(debug_assertions)]
+    view.update_in(cx, |v, window, cx| {
+        v.toggle_depot(cx);
+        assert!(v.depot_panel.is_some());
+        v.open_panel(crate::plugins::shot_view(), window, cx);
+        assert!(v.depot_panel.is_none());
+    });
 }
 
 #[test]
@@ -1013,4 +1021,86 @@ fn the_bead_sidebar_s_keys_do_what_the_sheet_says(cx: &mut TestAppContext) {
     wait(cx, "the sidebar again", |cx| {
         drawer_of(&view, cx).as_deref() == Some("yd-zulu")
     });
+}
+
+/// A bead opened whole from a flow has its asks' cards under Description
+/// alone: under Activity F6 leads to none of them, and a refusal of what was
+/// answered there is said in the toast.
+#[gpui::test]
+fn a_card_behind_another_tab_takes_no_key_and_its_refusal_is_told(cx: &mut TestAppContext) {
+    use crate::window::inspector::BeadTab;
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Arrivals", &arrivals_board());
+    yard.answer("Flows", &flows_panel());
+    let mut bead: Value = serde_json::from_str(&bead_zulu()).unwrap();
+    bead["result"]["asks"] = json!([{"ask": 7, "to": "jo", "asker": "yardmaster",
+        "since": "2026-10-10T11:00:00Z", "question": "Which way?",
+        "options": [{"label": "Left"}, {"label": "Right"}],
+        "recommend": 1, "state": "open"}]);
+    yard.answer("Bead", &bead.to_string());
+    let mut asked = super::answer_in_place::queued(7);
+    asked["bead"] = json!("yd-zulu");
+    yard.answer("UserAsks", &super::answer_in_place::queue(&[asked]));
+    yard.answer(
+        "AnswerAsk",
+        r#"{"error": {"code": "error", "message": "the ask moved on"}}"#,
+    );
+    let (view, cx) = on_lines(&yard, 1440., cx);
+    open_flow_list(&view, cx, "yardr", "default");
+    click_on(cx, "flow row yd-zulu");
+    wait(cx, "the sidebar", |cx| drawn(cx, "bead title yd-zulu"));
+    cx.simulate_keystrokes("alt-enter");
+    wait(cx, "the card on the page", |cx| {
+        drawn(cx, "inline card yd-zulu 7")
+    });
+    let on_card = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.inline_focused(window, cx).is_some())
+    };
+    cx.simulate_keystrokes("alt-2");
+    assert!(!drawn(cx, "inline card yd-zulu 7"));
+    cx.simulate_keystrokes("f6");
+    assert!(!on_card(cx));
+    cx.simulate_keystrokes("alt-1 f6");
+    assert!(on_card(cx));
+    // The person turns to Activity before the yard has answered.
+    view.update_in(cx, |v, window, cx| {
+        v.answer_inline("yd-zulu".into(), 7, cx);
+        v.turn_bead_tab(BeadTab::Activity, window, cx);
+    });
+    wait(cx, "the refusal in the toast", |cx| {
+        notice(&view, cx).contains("the ask moved on")
+    });
+}
+
+/// Work's list of depots has a search once there are many, which takes every
+/// letter, those that are the window's keys too.
+#[gpui::test]
+fn work_s_search_of_many_depots_takes_every_letter(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut flows: Value = serde_json::from_str(&flows_panel()).unwrap();
+    let depots = flows["result"]["depots"].as_array_mut().unwrap();
+    for n in 0..12 {
+        depots.push(json!({"name": format!("extra-{n}"), "kind": "git",
+            "travelling": 0, "flows": []}));
+    }
+    depots.push(json!({"name": "dxaine", "kind": "git", "travelling": 0, "flows": []}));
+    yard.answer("Flows", &flows.to_string());
+    let (view, cx) = on_lines(&yard, 1440., cx);
+    cx.simulate_keystrokes("secondary-] secondary-]");
+    assert!(view.read_with(cx, |v, _| v.home_open));
+    view.update_in(cx, |v, window, cx| {
+        v.home_picker.as_ref().unwrap().open_later(window, cx)
+    });
+    wait(cx, "the list", |cx| drawn(cx, "home depot extra-0"));
+    cx.simulate_keystrokes("d x a i n e");
+    cx.run_until_parked();
+    assert!(drawn(cx, "home depot dxaine") && !drawn(cx, "home depot extra-0"));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |v, _| v.dashboard.filter.clone()),
+        "dxaine"
+    );
 }

@@ -1305,6 +1305,46 @@ fn a_comment_half_written_is_there_after_another_yard(cx: &mut TestAppContext) {
     assert!(second.asked("AddNote").is_empty());
 }
 
+/// The slide a comment points at stays with its words over another yard, so
+/// that it is not sent to the whole page.
+#[gpui::test]
+fn a_comment_s_slide_is_there_after_another_yard(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    a_second_yard_of_jo(&second);
+    let image = fetch::sha256(&png());
+    let page = page_bead(&"ab".repeat(32), &image, &"12".repeat(32), &[]);
+    let mut page: Value = serde_json::from_str(&page).unwrap();
+    page["result"]["notes"][1]["files"][0]["anchors"] =
+        json!([{"id": "signup-a", "heading": "A"}, {"id": "signup-b", "heading": "B"}]);
+    for yard in [&near, &second] {
+        yard.blob(&image, &png());
+        yard.answer("Pages", &page_rows());
+        yard.answer_for("Bead", "bead", "pg-new", &page.to_string());
+    }
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    view.update(cx, |v, _| v.means.web = Rc::new(|| pages::Engine::None));
+    let slide = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("secondary-shift-p");
+        wait(cx, "the slides", |cx| drawn(cx, "page comment on"));
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| v.comment_on_shown(cx))
+    };
+    assert_eq!(slide(cx).as_deref(), Some(""));
+    click_on(cx, "page comment on");
+    wait(cx, "the list", |cx| drawn(cx, "page on signup-b"));
+    click_on(cx, "page on signup-b");
+    cx.simulate_input("Ask for the name.");
+    to_second(&view, cx);
+    assert_eq!(slide(cx).as_deref(), Some(""));
+    cx.simulate_keystrokes("secondary-1");
+    wait(cx, "this machine's yard", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    assert_eq!(slide(cx).as_deref(), Some("signup-b"));
+}
+
 /// A stage file half edited in Build is there again after another yard,
 /// whose Build of the same flow stands with no editor. What is saved goes to
 /// the yard it was typed in, and one that moved meanwhile holds the save.

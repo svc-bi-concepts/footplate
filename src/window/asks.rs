@@ -284,6 +284,9 @@ impl Footplate {
     pub(super) fn step_inline(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(model) = &self.model else { return };
         let mut cards: Vec<(Option<usize>, &InlineCard)> = match model.bead_page() {
+            // Its cards stand under Description alone, and one that is not
+            // drawn takes no key.
+            Some(_) if !self.inspector.page_has_cards() => return,
             Some(bead) => (model.bead_open_asks(bead).iter())
                 .filter_map(|ask| self.inline_cards.get(&(bead.to_string(), ask.ask)))
                 .map(|card| (None, card))
@@ -1132,8 +1135,14 @@ impl Footplate {
     /// Whether a card of the ask is in view: in Decide's pane, or in a letter or
     /// on a page.
     fn shows_card(&self, at: &(String, u64)) -> bool {
-        self.card().as_ref() == Some(at)
-            || (self.inline_cards.contains_key(at) && !self.talk_covered())
+        self.card().as_ref() == Some(at) || (self.inline_card_drawn(at) && !self.talk_covered())
+    }
+
+    /// Whether the open row draws a card of the ask in place: a bead's page
+    /// that was opened from Lines does so under its Description alone.
+    fn inline_card_drawn(&self, at: &(String, u64)) -> bool {
+        let page = (self.model.as_ref()).is_some_and(|model| model.bead_page().is_some());
+        self.inline_cards.contains_key(at) && (!page || self.inspector.page_has_cards())
     }
 
     /// The card the answer keys act on now: an ask's, or a parked bead's
@@ -2361,7 +2370,7 @@ impl Footplate {
             return self.write_lost_in(session, at, write, words, cx);
         }
         self.write_over_in(session, &at, cx);
-        let in_view = self.open_ask().as_ref() == Some(&at) || self.inline_cards.contains_key(&at);
+        let in_view = self.open_ask().as_ref() == Some(&at) || self.inline_card_drawn(&at);
         if session == self.session && !in_view {
             self.notice(format!("ask {} on {}: {refusal}", at.1, at.0), cx);
         }
