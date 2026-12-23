@@ -3004,6 +3004,10 @@ impl Footplate {
             };
             if came_back {
                 self.decide_section = super::decide::DecideSection::Waiting;
+                // The pane takes it for no other card.
+                let cards = model.decide_cards();
+                let open = model.open_card(&cards);
+                (self.decide_opened).set(open.map(|at| super::decide::card_key(&cards[at])));
             }
             // The pointer's mark on a letter goes with the row. A letter
             // that is not drawn is told of no leave, so a pointer that

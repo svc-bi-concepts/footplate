@@ -5,8 +5,8 @@
 use super::*;
 
 use super::answer_in_place::queue;
-use super::decide_cards::{hold_cards, later};
-use super::declines::{passes, unlock_stands_until};
+use super::decide_cards::{hold_cards, later, let_go};
+use super::declines::{passes, to_card, unlock_stands_until};
 use super::read_first::noted;
 #[cfg(unix)]
 use super::seams::{lost_and_found, watched};
@@ -801,6 +801,30 @@ fn a_value_typed_on_goes_to_no_other_ask(cx: &mut TestAppContext) {
     assert_eq!(sent["values"], json!({"MAIL_TOKEN": "mail-value"}));
 }
 
+/// A Return typed on over a secret's card that opened by itself gives nothing;
+/// after a pause it does.
+#[gpui::test]
+fn a_return_typed_on_gives_no_value(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_secret_ask(&yard, &["BOOKS_TOKEN"], &file, cx);
+    yard.answer("GiveSecret", r#"{"result": {"given": ["BOOKS_TOKEN"]}}"#);
+    let clock = hold_cards(&view, cx);
+    cx.simulate_keystrokes("escape i");
+    view.update(cx, |v, cx| v.card_shows(cx));
+    for letter in ["v", "a", "l", "enter"] {
+        later(&clock, 300);
+        cx.simulate_keystrokes(letter);
+        frames(cx);
+    }
+    assert!(yard.asked("GiveSecret").is_empty());
+    assert_eq!(secret_field(&view, cx).0, "val");
+    later(&clock, 700);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the value", |_| !yard.asked("GiveSecret").is_empty());
+}
+
 /// The same under another name of the very ask, whose card says why.
 #[gpui::test]
 fn a_value_typed_on_goes_under_no_other_name(cx: &mut TestAppContext) {
@@ -995,9 +1019,21 @@ fn a_card_put_aside_stays_open_with_its_value_as_it_comes_back(cx: &mut TestAppC
     let file = dir.path().join("footplate/settings.json");
     let yard = Yard::start();
     let (view, cx) = secret_put_aside(&yard, &file, cx);
+    // In a low window its pane is scrolled down to the field.
+    cx.simulate_resize(gpui::size(px(960.), px(420.)));
+    frames(cx);
+    let at = view.update(cx, |v, cx| {
+        let at = gpui::point(px(0.), px(-30.));
+        assert!(v.decision.max_offset().y > px(30.));
+        v.decision.set_offset(at);
+        cx.notify();
+        at
+    });
+    frames(cx);
     let row = |ask: u64| queued_secret(&["BOOKS_TOKEN"], ask, "", &[]);
     yard.answer("Bead", &bead_secret(&["BOOKS_TOKEN"], &[6, 7]));
     reads_anew(&yard, (&[row(6), row(7)], &[]), &view, cx);
+    assert_eq!(view.read_with(cx, |v, _| v.decision.offset()), at);
     let open = view.read_with(cx, |v, _| v.open_ask());
     assert_eq!(open, Some(("bead-s".to_string(), 7)));
     assert_eq!(secret_field(&view, cx).0, "the-value");
@@ -1212,4 +1248,151 @@ fn esc_in_a_secret_s_field_takes_its_prompt_away(cx: &mut TestAppContext) {
     frames(cx);
     assert!(yard.asked("GiveSecret").is_empty());
     assert_eq!(secret_field(&view, cx).0, "");
+}
+
+/// The secret ask 7 in a yard, and a second yard beside it in the list.
+fn beside_a_second_yard<'a>(
+    dir: &std::path::Path,
+    (near, second): (&Yard, &Yard),
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_of_jo(near);
+    let row = queued_secret(&["BOOKS_TOKEN"], 7, "", &[]);
+    near.answer("UserAsks", &queue(&[row]));
+    near.answer("Bead", &bead_secret(&["BOOKS_TOKEN"], &[7]));
+    a_second_yard_of_jo(second);
+    let file = dir.join("footplate/settings.json");
+    Settings::default()
+        .with_yard(None, listed("second home", second, &file), Some(&file))
+        .unwrap()
+        .write(&file)
+        .unwrap();
+    let (view, cx) = opened_on_the_ask(env_on(near, &file), &file, cx);
+    wait(cx, "what waits in the other", |cx| {
+        view.read_with(cx, |v, _| v.held.values().any(|h| h.model.is_some()))
+    });
+    (view, cx)
+}
+
+/// A value the person leaves with its yard was dropped by nobody else: nothing
+/// is said of it in the next one, and what is typed there at once stands.
+#[gpui::test]
+fn a_value_left_with_its_yard_cuts_nothing_in_the_next(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    let (view, cx) = beside_a_second_yard(dir.path(), (&near, &second), cx);
+    let clock = hold_cards(&view, cx);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("the-value");
+    assert_eq!(secret_field(&view, cx).0, "the-value");
+    later(&clock, 5_000);
+    cx.simulate_keystrokes("secondary-2");
+    frames(cx);
+    let yard = view.read_with(cx, |v, _| v.yard.clone());
+    assert_eq!(yard, "second home");
+    assert_eq!(notice(&view, cx), "");
+    for letter in ["h", "e", "l", "l", "o"] {
+        later(&clock, 150);
+        cx.simulate_input(letter);
+        let_go(cx, letter);
+    }
+    frames(cx);
+    assert_eq!(typed(&view, cx), "hello");
+    assert_eq!(secret_field(&view, cx).0, "");
+}
+
+/// A yard that is taken from the list while a prompt of it is up says why it is
+/// gone, and not to answer there again.
+fn removed_under_a_prompt(by_its_owner: bool, says: &str, cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    let (view, cx) = beside_a_second_yard(dir.path(), (&near, &second), cx);
+    let (_prompt, closed) = unlock_stands_until(&view, cx);
+    let (row, bead) = weighty_secret(&["BOOKS_TOKEN"], "");
+    near.answer("Bead", &bead);
+    reads_anew(&near, (&[row], &[]), &view, cx);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("the-value");
+    cx.simulate_keystrokes("enter");
+    frames(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.unlocks.len()), 1);
+    view.update(cx, |v, cx| {
+        let name = v.yard.clone();
+        if !by_its_owner {
+            return v.remove_yard(&name, cx);
+        }
+        let entry = v.settings.yards.iter_mut().find(|y| y.name == name);
+        let entry = entry.unwrap();
+        entry.address = "127.0.0.1:9".into();
+        entry.session_file = "yard-near.session".into();
+        entry.account = "jo@example.test".into();
+        entry.handle = "jo".into();
+        entry.edge_yard = "alice/lab".into();
+        v.yard_removed(&name, cx);
+    });
+    frames(cx);
+    assert!(closed.get());
+    let said = notice(&view, cx);
+    assert!(said.contains(says), "{said}");
+}
+
+#[gpui::test]
+fn a_yard_removed_under_a_prompt_says_that_it_is_removed(cx: &mut TestAppContext) {
+    removed_under_a_prompt(false, "is removed from the list", cx);
+}
+
+#[gpui::test]
+fn a_yard_taken_away_under_a_prompt_says_who_did(cx: &mut TestAppContext) {
+    removed_under_a_prompt(true, "alice removed your access", cx);
+}
+
+/// Decide is come back to on the question it was left on, with what is typed on
+/// it, where an older one of the same bead came back meanwhile: while its card
+/// was open, or once another view showed.
+fn back_in_decide(meanwhile: bool, cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let all: Value = serde_json::from_str(&asks_three()).unwrap();
+    let rows = all["result"]["open"].as_array().unwrap().clone();
+    yard.answer("UserAsks", &queue(&rows[1..2]));
+    yard.answer("Bead", &bead_three());
+    let (view, cx) = opened_at(env_on(&yard, &file), &file, cx);
+    wait(cx, "the yard", |cx| {
+        view.read_with(cx, |v, _| v.model.is_some())
+    });
+    to_card(&view, "bead-a", cx);
+    let open =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.open_ask().map(|(_, ask)| ask));
+    assert_eq!(open(cx), Some(4));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("half a word");
+    if !meanwhile {
+        reads_anew(&yard, (&rows[..2], &[]), &view, cx);
+        assert_eq!(open(cx), Some(4));
+    }
+    cx.simulate_keystrokes("secondary-[");
+    frames(cx);
+    assert_eq!(open(cx), None);
+    if meanwhile {
+        reads_anew(&yard, (&rows[..2], &[]), &view, cx);
+    }
+    cx.simulate_keystrokes("secondary-]");
+    frames(cx);
+    assert_eq!(open(cx), Some(4));
+    assert_eq!(typed(&view, cx), "half a word");
+}
+
+#[gpui::test]
+fn decide_is_come_back_to_on_the_ask_it_was_left_on(cx: &mut TestAppContext) {
+    back_in_decide(false, cx);
+}
+
+#[gpui::test]
+fn an_older_ask_that_came_meanwhile_does_not_take_its_place(cx: &mut TestAppContext) {
+    back_in_decide(true, cx);
 }

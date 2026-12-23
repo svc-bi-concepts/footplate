@@ -780,6 +780,9 @@ impl Footplate {
     /// not among the values of an ask of several names.
     pub(crate) fn forget_secret(&mut self, cx: &mut Context<Self>) {
         self.secret_typed.clear();
+        // The field is emptied after this change alone: none of it is dropped by
+        // another's doing meanwhile, as where the next yard has no such ask.
+        self.secret_open = None;
         set_input_value(self.handle, &self.secret, String::new(), cx);
         cx.notify();
     }
@@ -1440,7 +1443,10 @@ impl Footplate {
         self.unlocks = stand;
         for Unlocking { prompt, yard, .. } in gone {
             prompt.close();
-            self.notice(unlock_cut_off(&yard), cx);
+            // One that is gone from the list has its own words for that.
+            if self.settings.yard(&yard).is_some() {
+                self.notice(unlock_cut_off(&yard), cx);
+            }
         }
         let asked: Vec<_> = (self.unlocks.iter())
             .filter_map(|stands| {

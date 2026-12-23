@@ -3180,7 +3180,8 @@ pub struct Model {
     current: HashMap<String, u64>,
     /// The ask of the open card, as the queue was read last. It stays the open
     /// one, also where an older ask of its bead comes back, since what is typed
-    /// is typed for it: until a row is opened, this one anew or another.
+    /// is typed for it: until a row of Decide is opened, this one anew or
+    /// another. It is kept while another view shows, for the way back.
     open_ask: Option<(String, u64)>,
     /// The picks a model before this one had on asks that are gone from the
     /// open rows: the history says whether they were put aside or answered,
@@ -3453,9 +3454,13 @@ impl Model {
     /// mode's own default. What the mode is opened on when the person
     /// steps to it.
     pub fn show(&mut self, mode: Mode, selected: Option<Selected>) -> Vec<Effect> {
+        // Decide is come back to on the very ask it was left on.
+        let left = self.current_ask().or_else(|| self.open_ask.clone());
         self.mode = mode;
         self.selected = self.row_in(mode, selected);
         self.opened();
+        self.open_ask = left;
+        self.note_decide_place();
         self.open()
     }
 
@@ -3714,7 +3719,7 @@ impl Model {
         }
         picks.declines = self.declines.clone();
         picks.current = self.current.clone();
-        picks.open_ask = self.current_ask();
+        picks.open_ask = self.current_ask().or_else(|| self.open_ask.clone());
         picks.moves_picked = self.moves_picked.clone();
         picks.moves_stood = self.moves_stood.clone();
         if let Some(bead) = self.moves_open()
@@ -10562,7 +10567,9 @@ impl Model {
     /// conversation is the one to come back to, and a timetable row is
     /// the one a travelling bead opened next comes back to.
     fn opened(&mut self) {
-        self.open_ask = None;
+        if matches!(self.selected, Some(Selected::Decision(_))) {
+            self.open_ask = None;
+        }
         self.see();
         self.note_decide_place();
         // A sign-in code is held for the row that shows it alone.
@@ -12743,7 +12750,9 @@ impl Model {
         open: Option<Vec<OpenAsk>>,
         decided: Option<Vec<DecidedAsk>>,
     ) -> Vec<Effect> {
-        self.open_ask = self.current_ask();
+        if let Some(open) = self.current_ask() {
+            self.open_ask = Some(open);
+        }
         let open_before = open.map(|rows| std::mem::replace(&mut self.open, rows));
         let open_bead_moves_changed = match (&open_before, self.selected.as_ref()) {
             (Some(before), Some(Selected::Bead(bead))) => {
@@ -24657,6 +24666,11 @@ mod tests {
         let both = vec![older.clone(), open.clone()];
         let _ = m.open_asks(both.clone());
         assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 4)));
+        // In a yard that was lost and found it is the open one as well.
+        let mut state = yard(&[]);
+        state.asks.open = both.clone();
+        let (found, _) = m.resumed(state, Mode::Decisions);
+        assert_eq!(found.current_ask(), Some(("yardr-a1".into(), 4)));
         // Its row pressed anew opens what stands first there.
         let mut pressed = m.clone();
         let _ = pressed.select(Selected::Decision("yardr-a1".into()));
