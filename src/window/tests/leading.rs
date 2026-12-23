@@ -98,6 +98,8 @@ fn an_option_s_plate_and_box_stand_level_with_its_words(cx: &mut TestAppContext)
 /// The captions of the head of Build's panel stand on one line, and the
 /// Name's the same where Rename stands beside the name under it, and while
 /// the stage is being renamed.
+// The yardr that lets the window rename is a shell script's.
+#[cfg(unix)]
 #[gpui::test]
 fn the_captions_of_build_s_panel_stand_on_one_line(cx: &mut TestAppContext) {
     use crate::setup::standin;

@@ -144,7 +144,7 @@ impl Footplate {
         self.been_front |= front;
         let front = !crate::theme::behind(front, self.been_front);
         // The `behind` picture is of a window nothing ever put in front.
-        #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, unix))]
         let front = front && !crate::shot::behind();
         if crate::theme::Front::of(cx) != front {
             cx.set_global(crate::theme::Front(front));
