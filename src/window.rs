@@ -2516,6 +2516,7 @@ mod tests {
     mod menus_at;
     mod motions;
     mod notices;
+    mod open_again;
     mod opened_anew;
     mod other_menu;
     mod pages_pane;

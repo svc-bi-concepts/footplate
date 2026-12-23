@@ -1142,10 +1142,15 @@ impl Footplate {
     /// text or the window pushed it out. Once the person scrolled away from it,
     /// it stays out until they type on.
     pub(crate) fn recheck_words(&self, window: &Window, cx: &mut Context<Self>) {
-        let view = cx.entity().downgrade();
+        let (view, frame) = (cx.entity().downgrade(), self.frame);
         window.on_next_frame(move |window, cx| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |this, cx| {
+                    // Drawn again since: that one says, over where all stands
+                    // now, and nothing is moved twice by the same way.
+                    if this.frame != frame {
+                        return;
+                    }
                     this.keep_caret(window, cx);
                     this.keep_card(cx);
                 });

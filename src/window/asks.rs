@@ -221,6 +221,11 @@ pub(super) const UNLOCK_TYPED: &str =
 /// What a secret's card says that wants another value than the one typed.
 pub(super) const VALUE_CHANGED: &str = "This wants another value by now, and the one you typed is dropped. Read it again, then type the value anew.";
 
+/// What is said where the field of a secret was gone between two letters of its
+/// value, which would be given without the rest.
+pub(super) const VALUE_BROKEN: &str =
+    "Not sent: the question changed as you typed. The value you typed is dropped: type it anew.";
+
 /// What a secret's card says whose prompt was cancelled while a sheet stood over
 /// it: the value is put in no field that nobody sees.
 pub(super) const VALUE_UNSEEN: &str =
@@ -673,7 +678,11 @@ impl Footplate {
                 self.cut_secret(cx);
                 self.set_secret_shown(shown, cx);
                 if let Some(at) = ask.clone().filter(|_| typed) {
-                    self.refused_in(self.session, at, VALUE_CHANGED.to_string(), cx);
+                    let waits = (self.model.as_ref()).is_some_and(|m| m.listed_open(&at.0, at.1));
+                    match waits {
+                        true => self.refused_in(self.session, at, VALUE_CHANGED.to_string(), cx),
+                        false => self.notice(VALUE_GONE.to_string(), cx),
+                    }
                 }
             }
             self.secret_wants = wants.or(self.secret_wants.take());
@@ -1186,12 +1195,15 @@ impl Footplate {
     /// line for it. A digit alone is no sentence: it picks. The rest of a
     /// secret's value whose ask went, or wants another by now, goes nowhere at
     /// all until it pauses, wherever the keys are by then: half of it would be
-    /// given for the next one, or stand in a mail. Says whether `key` is that.
+    /// given for the next one, or stand in a mail. So does the rest of one whose
+    /// field is gone under it, on a card that reads only until the queue is read,
+    /// or that opened again since: its letters would act on the card, and the
+    /// value be given without them. Says whether `key` is that.
     pub(crate) fn typing_on(
         &mut self,
         key: &gpui::Keystroke,
         window: &Window,
-        cx: &gpui::App,
+        cx: &mut Context<Self>,
     ) -> bool {
         let chord = key.modifiers.platform || key.modifiers.control;
         let types = !chord && (key.key == "space" || key.key.chars().count() == 1);
@@ -1203,7 +1215,18 @@ impl Footplate {
                 return true;
             }
         }
-        self.typing_secret = self.secret.focus_handle(cx).is_focused(window);
+        let types_secret = self.secret.focus_handle(cx).is_focused(window);
+        if (types || pastes)
+            && self.typing_secret
+            && !types_secret
+            && self.secret_begun(cx)
+            && (self.card_turned.is_some() || self.reads_only())
+        {
+            self.cut_secret(cx);
+            self.notice(VALUE_BROKEN.to_string(), cx);
+            return true;
+        }
+        self.typing_secret = types_secret;
         let letter = types && !key.key.starts_with(|c: char| c.is_ascii_digit());
         if self.card_turned.is_some()
             && self.answering().is_some()
@@ -1958,6 +1981,11 @@ impl Footplate {
         if !self.show_unread((&bead, ask), false, cx) {
             self.approve_for(bead, ask, cx);
         }
+    }
+
+    /// Whether the open card reads only, as its ask is put aside no longer.
+    pub(crate) fn reads_only(&self) -> bool {
+        (self.open_ask()).is_some_and(|(bead, ask)| self.no_longer_aside(&bead, ask))
     }
 
     /// Whether the history has the ask put aside and its bead says it is no

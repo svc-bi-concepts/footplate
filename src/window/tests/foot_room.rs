@@ -458,6 +458,32 @@ fn a_number_moves_no_card_whose_move_is_in_view(cx: &mut TestAppContext) {
     assert_eq!(picked(cx), Some(2));
 }
 
+/// Nor does it on its bead's page, where some of the moves are out of view and
+/// the one that is picked is not.
+#[gpui::test]
+fn a_number_moves_no_page_whose_move_is_in_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = parked_low(&yard, true, 16, cx);
+    let end = view.read_with(cx, |v, _| v.decision.max_offset().y);
+    let (first, last) = ("waiting move bead-s 1", "waiting move bead-s 6");
+    // The page is scrolled so that the last one stands under the pane's edge.
+    scroll_to(&view, -end, cx);
+    let foot = view.read_with(cx, |v, _| v.decision.bounds().bottom());
+    let by = foot - bounds_of(cx, last).center().y;
+    scroll_to(&view, by - end, cx);
+    assert!(seen(&view, first, cx) && !seen(&view, last, cx));
+    for key in ["1", "9"] {
+        cx.simulate_keystrokes(key);
+        let_go(cx, key);
+        frames(cx);
+        assert_eq!(scrolled(&view, cx), by - end, "{key}");
+    }
+    cx.simulate_keystrokes("6");
+    let_go(cx, "6");
+    frames(cx);
+    assert!(seen(&view, last, cx));
+}
+
 /// A refusal that comes while the settings stand over its card is in view once
 /// they are shut.
 #[gpui::test]

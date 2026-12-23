@@ -1909,6 +1909,7 @@ impl Footplate {
         match update {
             Update::Up(state) => {
                 let (before_card, before_ask) = (self.answering(), self.open_ask());
+                let before_sel = self.model.as_ref().and_then(|m| m.selected().cloned());
                 let mut state = *state;
                 let head = state.head;
                 self.said = state.yard.take();
@@ -2749,6 +2750,11 @@ impl Footplate {
                 // what is kept as well: it was taken above, and the line
                 // stays as it is. The same row's card is another ask's where
                 // its own was dealt with while the yard was away.
+                if let (Some(Selected::Decided(bead, ask)), Some(model)) = (before_sel, &self.model)
+                    && model.current_ask() == Some((bead, ask))
+                {
+                    self.decide_section = super::decide::DecideSection::Waiting;
+                }
                 let same = open == self.model.as_ref().and_then(Self::line_row);
                 self.turned(open, before_ask.clone(), None, cx);
                 if same {
@@ -2761,7 +2767,7 @@ impl Footplate {
                 self.settled(session, Vec::new(), cx);
                 // Its mail is read again: a card that was typed on is come back
                 // to after that.
-                self.card_due = self.card_holds();
+                self.card_due |= self.card_holds();
                 self.new_below = 0;
                 self.scroll_to_newest();
                 // A card that is to be put back where it stood is not
@@ -2947,6 +2953,7 @@ impl Footplate {
         f: impl FnOnce(&mut Model) -> Vec<Effect>,
     ) {
         let (before_card, before_ask) = (self.answering(), self.open_ask());
+        let (read_only, takes_secret) = (self.reads_only(), self.secret_open.is_some());
         let Some(model) = self.model.as_mut() else {
             return;
         };
@@ -3111,14 +3118,28 @@ impl Footplate {
         ) && !self.sheet_open()
         {
             let (handle, focus) = (self.handle, self.line.focus_handle(cx));
+            // But not from a secret's field whose ask was dealt with elsewhere:
+            // the value, or the rest of it, would stand in a mail.
+            let (secret, rest) = (self.secret.focus_handle(cx), self.focus.clone());
             // Afterwards: the window is not to be had while a key or click
             // that came through it is still on its way.
             cx.defer(move |cx| {
                 // A window that is closed has no focus to move.
-                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
+                let _ = handle.update(cx, |_, window, cx| {
+                    let to = match takes_secret && secret.is_focused(window) {
+                        true => rest,
+                        false => focus,
+                    };
+                    window.focus(&to, cx)
+                });
             });
         }
         self.card_turns(before_card, cx);
+        // It is answered again, with keys that did nothing a moment ago: what is
+        // typed on was meant for the field that was gone.
+        if read_only && !self.reads_only() {
+            self.card_shows(cx);
+        }
         self.turned(before_row, before_ask.clone(), window.as_deref_mut(), cx);
         if before_sel == after_sel {
             self.ask_turned(before_ask, window.as_deref_mut(), cx);
@@ -4370,6 +4391,7 @@ impl Footplate {
     /// on its row does: the sheet shuts, and the window keeps the keys.
     pub(crate) fn open_card(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
         self.shut_sheets();
+        self.decide_section = super::decide::DecideSection::Waiting;
         self.change(cx, |m| m.select(Selected::Decision(bead.clone())));
         self.select_ask(bead, ask, cx);
         self.row_to.set(true);
@@ -5817,6 +5839,7 @@ impl Footplate {
                 ask,
                 open: true,
             } => {
+                self.decide_section = super::decide::DecideSection::Waiting;
                 self.select(Selected::Decision(bead.clone()), window, cx);
                 self.select_ask(bead, ask, cx);
             }

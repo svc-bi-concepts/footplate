@@ -3522,9 +3522,19 @@ impl Model {
         found.bead_moves_generation = self.bead_moves_generation;
         // Of a yard the window does not show, no row is open afterwards
         // either.
+        let mut back = None;
         let (mut m, mut effects) = match self.aside {
             true => (found, Vec::new()),
-            false => found.opened_in(mode, self.selected.clone()),
+            false => {
+                let selected = match self.selected.clone() {
+                    Some(Selected::Decided(bead, ask)) if found.asks_still(&bead, ask) => {
+                        back = Some((bead.clone(), ask));
+                        Some(Selected::Decision(bead))
+                    }
+                    selected => selected,
+                };
+                found.opened_in(mode, selected)
+            }
         };
         m.stand_beside(self, &mut effects);
         m.carry_line(self, &effects);
@@ -3553,6 +3563,10 @@ impl Model {
         m.overview_filter = self.overview_filter;
         m.carry_moves(self);
         m.carry_picks(self.picks());
+        if back.is_some() {
+            m.open_ask = back;
+            m.note_decide_place();
+        }
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
         m.reads.restarted();

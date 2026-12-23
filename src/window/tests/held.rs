@@ -132,25 +132,79 @@ fn what_stands_over_a_card_gives_it_back_where_it_stood(cx: &mut TestAppContext)
 }
 
 /// A yard lost and found is read anew, its mail with it: the card that is typed
-/// on is come back to, though it stands above the newest.
+/// on is come back to, though it stands above the newest. The same where the yard
+/// goes away once more before its mail was read, the second time of `twice`.
 #[cfg(unix)]
-#[gpui::test]
-fn a_card_that_is_typed_on_is_in_view_in_a_yard_found_again(cx: &mut TestAppContext) {
+fn found_again(twice: bool, cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let start = || {
         let yard = Yard::start_at(&dir.path().join("yard.sock"));
         talk(&yard, 6);
         yard
     };
-    let yard = start();
+    let mut yard = start();
     let (view, cx) = watched(&dir, cx);
     cx.simulate_resize(gpui::size(px(960.), px(640.)));
     wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
     frames(cx);
     typed_on(cx);
+    if twice {
+        let goes = || {
+            let yard = start();
+            yard.answer_nothing("Conversation");
+            yard
+        };
+        yard = lost_and_found(yard, goes, &view, cx);
+        frames(cx);
+    }
     let _yard = lost_and_found(yard, start, &view, cx);
+    wait(cx, "the mail", |cx| !texts(&view, cx).is_empty());
     wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
     frames(cx);
+    takes_the_rest(&view, cx);
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_card_that_is_typed_on_is_in_view_in_a_yard_found_again(cx: &mut TestAppContext) {
+    found_again(false, cx);
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_card_that_is_typed_on_is_in_view_in_a_yard_found_the_second_time(cx: &mut TestAppContext) {
+    found_again(true, cx);
+}
+
+/// Text made bigger twice before a frame was shown brings the line that is typed
+/// into view once, and not twice as far.
+#[gpui::test]
+fn text_made_bigger_at_once_keeps_the_line_in_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &queue(&[queued(3)]));
+    let mut more: Value = serde_json::from_str(&bead_three()).unwrap();
+    more["result"]["asks"][0]["context"] = json!(vec![long(); 10]);
+    yard.answer("Bead", &more.to_string());
+    let long = long();
+    let mut said = vec![long.as_str(); 3];
+    said.push("ask 3 waits for you");
+    said.extend([long.as_str(); 8]);
+    mails(&yard, &said);
+    let (view, cx) = opened(&yard, &said, cx);
+    cx.simulate_resize(gpui::size(px(700.), px(440.)));
+    wait(cx, "the card", |cx| has_bead(&view, cx, "bead-a"));
+    frames(cx);
+    cx.simulate_keystrokes("f6 i");
+    cx.simulate_input("not this");
+    frames(cx);
+    assert!(in_view(&view, cx));
+    for _ in 0..2 {
+        cx.simulate_keystrokes("secondary-+");
+        let_go(cx, "+");
+    }
+    frames(cx);
+    assert!(in_view(&view, cx));
     takes_the_rest(&view, cx);
 }
 

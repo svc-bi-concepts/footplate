@@ -215,6 +215,10 @@ impl Footplate {
         let held = self.reconnecting();
         let underway = self.moving.contains(&(self.session, bead.clone()));
         let mut buttons = div().flex().flex_wrap().items_center().gap_2();
+        // What comes into view on a page as a move is picked, but for why it was
+        // refused: the picked one, or all of them as a number unfolds them.
+        let refused = self.refused.contains_key(&(bead.clone(), 0));
+        let picked = detail.moves.iter().any(|how| how.chosen);
         // A long uniform list stands folded behind the one control, which
         // unfolds it: expanding is local, so its click stands even while
         // the moves are held.
@@ -241,13 +245,15 @@ impl Footplate {
                         },
                     )
                 });
-                buttons = buttons.child(move_button(&bead, how, waits, self.hints(), click));
+                let button = move_button(&bead, how, waits, self.hints(), click);
+                buttons = match how.chosen && !refused {
+                    true => buttons.child(self.foot_part(div().child(button))),
+                    false => buttons.child(button),
+                };
             }
         }
-        // The picked one is what comes into view on a page, but for why it was
-        // refused.
         let buttons = self.clear_of_toast(buttons);
-        block = block.child(match self.refused.contains_key(&(bead.clone(), 0)) {
+        block = block.child(match refused || picked {
             true => buttons,
             false => self.foot_part(buttons),
         });

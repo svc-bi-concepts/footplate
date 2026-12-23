@@ -202,10 +202,15 @@ The window, its state and the yard:
     (`VALUE_CHANGED`), and as it takes none any more by another's doing
     (`secret_open`), which the toast says (`VALUE_GONE`). The rest of a value
     that was being typed then goes nowhere until it pauses (`cut_secret`,
-    `typing_on`). Under a sheet none comes back to the field
-    (`takes_value_back`, `VALUE_UNSEEN`). While its unlock is asked for, the
-    field is for the last value, the one that is typed anew then, and the
-    others are kept (`secret_at`).
+    `typing_on`). So does one whose field is gone between two letters, on the
+    card of an ask that was put aside and is open again (`reads_only` until
+    the queue is read; `VALUE_BROKEN`), since those letters would act on the
+    card, and the value be given without them; and where such a card is left
+    for its conversation the line has no keys, so that no value stands in a
+    mail (`src/window/tests/open_again.rs`). Under a sheet none comes back to
+    the field (`takes_value_back`, `VALUE_UNSEEN`). While its unlock is asked
+    for, the field is for the last value, the one that is typed anew then, and
+    the others are kept (`secret_at`).
 
     What is typed stays with the ask it was typed on, whatever opens, answers
     or refuses meanwhile: the open card's words in the line, the others' in
@@ -1023,7 +1028,7 @@ The window, its state and the yard:
   The open card stays the open one until a row is opened, also where an older
   ask of its bead comes back, or its own ask from the history
   (`Model::open_ask`, `reselect`), and Decide and its yard are come back to on
-  it (`stand_on`).
+  it (`stand_on`; over a loss, `resumed`).
 
   A line's rules: where a flow's stage files come from and whether they edit
   in place (`StageSource`), where a store flow differs from the repository's
