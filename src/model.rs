@@ -9245,6 +9245,24 @@ impl Model {
         out
     }
 
+    /// The hash of every image the notes of `bead` carry, each once: the
+    /// drawer shows a bead beside whatever row is open, so [`Self::images`],
+    /// which goes by the open row, does not name them. None for a bead not
+    /// read yet.
+    pub fn note_images(&self, bead: &str) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for f in self
+            .beads
+            .get(bead)
+            .into_iter()
+            .flat_map(|b| &b.notes)
+            .flat_map(|note| &note.files)
+        {
+            push_image(&mut out, f);
+        }
+        out
+    }
+
     /// The hash of every text an open card shows in place, each once: the
     /// open decision's asks' files and options' files that are plain text
     /// under a blob's name. The window reads each once and shows its first
@@ -22761,7 +22779,15 @@ mod tests {
                 ..BlobRef::default()
             },
         ];
+        // A bead's notes' images by its id, each once, whatever row is
+        // open; none for a bead not read yet.
+        let twice = bead.notes[0].files[0].clone();
+        bead.notes[0].files.push(twice);
+        assert_eq!(m.note_images("yardr-n8ta"), Vec::<&str>::new());
         m.bead_loaded(bead);
+        m.select(Selected::Yard);
+        assert_eq!(m.images(), Vec::<&str>::new());
+        assert_eq!(m.note_images("yardr-n8ta"), ["aa", "bb"]);
         m.select(Selected::Decision("yardr-n8ta".into()));
         // The thread under the cards shows the notes whole, folded or
         // not: their images are asked for either way.
@@ -22770,7 +22796,7 @@ mod tests {
         assert_eq!(m.images(), ["aa", "bb"]);
         // The card carries the notes with their images.
         let detail = m.decision_detail("yardr-n8ta", &noon()).unwrap();
-        assert_eq!(detail.notes[0].files.len(), 2);
+        assert_eq!(detail.notes[0].files.len(), 3);
         // Folded again, the thread still shows them.
         m.toggle_expand("yardr-n8ta", 3);
         assert_eq!(m.images(), ["aa", "bb"]);
@@ -22781,7 +22807,7 @@ mod tests {
         m.toggle_expand("yardr-n8ta", 3);
         assert_eq!(m.images(), ["aa", "bb"]);
         let detail = m.decided_detail("yardr-n8ta", 3, &chrono::Utc).unwrap();
-        assert_eq!(detail.notes[0].files.len(), 2);
+        assert_eq!(detail.notes[0].files.len(), 3);
     }
 
     #[test]

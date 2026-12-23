@@ -1653,11 +1653,13 @@ impl Footplate {
                     // The drawer shot opens the bead beside the
                     // yardmaster's conversation, as a click on its chip
                     // does: the bead is read whole, and the drawer shows
-                    // it once the call answers. A debug build's alone,
-                    // as above.
+                    // it once the call answers, on its Activity tab, where
+                    // the notes and their pictures stand. A debug build's
+                    // alone, as above.
                     #[cfg(debug_assertions)]
                     if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("drawer") {
                         self.drawer = Some("yd-zulu".into());
+                        self.inspector.side.tab = super::inspector::BeadTab::Activity;
                         effects.extend(model.read_bead("yd-zulu"));
                     }
                     // The context shot opens the drawer on footplate's

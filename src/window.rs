@@ -4885,8 +4885,12 @@ mod tests {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("UserAsks", &drawer_asks());
-        yard.answer("Bead", &bead_three());
-        let mail = "over in bead-a now";
+        let (held, jpeg, read) = ("ab".repeat(32), "cd".repeat(32), "ef".repeat(32));
+        yard.blob(&held, &png());
+        yard.blob(&jpeg, include_bytes!("fixtures/pixel.jpg"));
+        yard.blob(&read, &png());
+        yard.answer("Bead", &bead_note_pictures(&held, &jpeg));
+        let mail = "over in bead-a after yd-zulu";
         mails(&yard, &[mail]);
         let (view, cx) = opened(&yard, &[mail], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
@@ -4894,10 +4898,10 @@ mod tests {
 
         // The chip opens the bead beside the conversation, which stays
         // open on its row, in its mode, with its scroll.
-        let (rows, conversation) = view.read_with(cx, |v, _| {
+        let (rows, mail_scroll) = view.read_with(cx, |v, _| {
             (v.rows.offset(), v.mail.scroll_px_offset_for_scrollbar())
         });
-        click(cx, 12, mail, 8, 1.);
+        click(cx, 12, mail, 10, 1.);
         assert_eq!(drawer_of(&view, cx), Some("bead-a".to_string()));
         assert_eq!(
             open_row(&view, cx),
@@ -4906,13 +4910,57 @@ mod tests {
         assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Chat);
         view.read_with(cx, |v, _| {
             assert_eq!(v.rows.offset(), rows);
-            assert_eq!(v.mail.scroll_px_offset_for_scrollbar(), conversation);
+            assert_eq!(v.mail.scroll_px_offset_for_scrollbar(), mail_scroll);
         });
         wait(cx, "bead-a read whole", |cx| has_bead(&view, cx, "bead-a"));
         assert!(drawn(cx, "drawer"));
         assert!(drawn(cx, "drawer open"));
         assert!(drawn(cx, "drawer close"));
         assert!(drawn(cx, "bead title bead-a"));
+        // Notes stand in the drawer's Activity tab. Both supported picture
+        // formats are requested and drawn while the conversation stays put.
+        wait(cx, "the note's PNG", |cx| {
+            picture(&view, cx, &held) == "here"
+        });
+        wait(cx, "the note's JPEG", |cx| {
+            picture(&view, cx, &jpeg) == "here"
+        });
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Conversation("yardmaster".into()))
+        );
+        cx.simulate_keystrokes("alt-2");
+        assert!(drawn(cx, &format!("image open {held}")));
+        assert!(drawn(cx, &format!("image open {jpeg}")));
+        let mut asked = yard.blobs_asked();
+        asked.sort();
+        assert_eq!(asked, [held.clone(), jpeg.clone()]);
+
+        // Read before the drawer opens on it: its picture is not asked
+        // for until then, and the opening reads no bead.
+        let mut zulu: Value = serde_json::from_str(&bead_zulu()).unwrap();
+        zulu["result"]["notes"][0]["files"] =
+            json!([{"hash": read, "type": "image/png", "bytes": 70}]);
+        let zulu = serde_json::from_value::<crate::api::Bead>(zulu["result"].clone()).unwrap();
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                m.bead_loaded(zulu);
+                Vec::new()
+            })
+        });
+        assert_eq!(picture(&view, cx, &read), "");
+        let beads = yard.asked("Bead").len();
+        click(cx, 12, mail, 24, 1.);
+        assert_eq!(drawer_of(&view, cx), Some("yd-zulu".to_string()));
+        wait(cx, "the read bead's picture", |cx| {
+            picture(&view, cx, &read) == "here"
+        });
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Conversation("yardmaster".into()))
+        );
+        assert_eq!(yard.asked("Bead").len(), beads);
+        assert_eq!(yard.blobs_asked().len(), 3);
     }
 
     /// The yard read again keeps the drawer's bead: the window reads
@@ -4922,6 +4970,15 @@ mod tests {
     fn the_drawer_reads_its_bead_again_when_the_yard_is_read_again(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_two_beads(&yard);
+        // Its note's pictures, which the yard holds no longer: a line that
+        // says so is asked for again when the yard is read again.
+        let gone = ["ab".repeat(32), "cd".repeat(32)];
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-a",
+            &bead_note_pictures(&gone[0], &gone[1]),
+        );
         let mail = "over in bead-a now";
         mails(&yard, &[mail]);
         let (view, cx) = opened(&yard, &[mail], cx);
@@ -4938,7 +4995,12 @@ mod tests {
         wait(cx, "bead-a selected", |cx| {
             open_row(&view, cx) == Some(Selected::Decision("bead-a".into()))
         });
+        wait(cx, "that the pictures are gone", |cx| {
+            gone.iter()
+                .all(|hash| picture(&view, cx, hash).ends_with("the yard no longer has it"))
+        });
         let asked = yard.asked("Bead").len();
+        let pictures = yard.blobs_asked().len();
 
         // The yard is lost and comes back: the drawer stands open, but
         // the new model holds no bead, so it reads "Reading the bead."
@@ -4953,6 +5015,9 @@ mod tests {
         thread::sleep(Duration::from_millis(100));
         frames(cx);
         assert_eq!(yard.asked("Bead").len(), asked + 1);
+        // Both the drawer and the open card name the pictures: each is
+        // asked for once.
+        assert_eq!(yard.blobs_asked().len(), pictures + gone.len());
     }
 
     /// A shut drawer reads no bead when the yard is read again: the bead

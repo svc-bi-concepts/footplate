@@ -892,7 +892,8 @@ with replies among its mails, each quoting the mail it answers where
 that is not the one just above), `notice` (the
 conversation with the notice a flows view that did not answer
 leaves under the mail), `drawer` (the conversation with the
-bead its chip names open in the drawer beside it), `delivery`
+bead its chip names open in the drawer beside it, on its Activity tab,
+a picture on its newest note), `delivery`
 (the yard row open on a hook delivery whose photo the yard holds,
 with a document it did not take under the photo), `screen`
 (the yardmaster's screen open over the window, as its Screen

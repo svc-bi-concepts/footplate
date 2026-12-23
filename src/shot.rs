@@ -3763,7 +3763,9 @@ fn populate(yard: &Yard, state: &str) {
             // The yardmaster's conversation naming the bead the drawer
             // shows beside it: yd-zulu travels on the board every state
             // serves, and is read whole for the drawer, as a click on
-            // its chip reads it.
+            // its chip reads it. Its newest note carries a picture, which
+            // the yard holds.
+            yard.blob(IMAGE_HASH, IMAGE);
             yard.answer(
                 "UserInbox",
                 &json!({"result": {"mail": [
@@ -3786,10 +3788,13 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            yard.answer(
-                "Bead",
-                &bead_zulu("The turn the yard waits on: its tests are green, and the landing waits for the review."),
-            );
+            let mut bead: serde_json::Value = serde_json::from_str(&bead_zulu(
+                "The turn the yard waits on: its tests are green, and the landing waits for the review.",
+            ))
+            .expect("the bead's JSON");
+            bead["result"]["notes"][1]["files"] =
+                json!([{"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len()}]);
+            yard.answer("Bead", &bead.to_string());
         }
         "refs" | "refs-default" => {
             // The yardmaster's conversation naming an ask and two bead
@@ -8830,6 +8835,10 @@ mod tests {
                     assert!(letters[0].text.contains("yd-zulu"), "{state}");
                     let bead = yard.client().bead("yd-zulu").unwrap();
                     assert_eq!(bead.title, "Zulu's late turn", "{state}");
+                    // Its newest note's picture, which the yard holds.
+                    assert_eq!(bead.notes[1].files[0].hash, IMAGE_HASH, "{state}");
+                    let image = yard.client().blob(IMAGE_HASH).unwrap().unwrap();
+                    assert_eq!(image, IMAGE, "{state}");
                 }
                 "refs" | "refs-default" => {
                     // The run ask the first mail names, and the two bead

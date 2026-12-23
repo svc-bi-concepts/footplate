@@ -154,13 +154,19 @@ impl Button {
 
 impl Footplate {
     /// Asks the yard for the images shown it was not asked for yet: the
-    /// open conversation's and the open row's expanded cards' notes'.
+    /// open conversation's, the open row's expanded cards' notes', and
+    /// the notes' of the bead in the drawer, which is no open row.
     pub(crate) fn pictures(&mut self, cx: &mut Context<Self>) {
         let Some(model) = self.model.as_ref() else {
             return;
         };
-        let new: Vec<String> = model
-            .images()
+        let mut shown = model.images();
+        for hash in self.drawer.iter().flat_map(|bead| model.note_images(bead)) {
+            if !shown.contains(&hash) {
+                shown.push(hash);
+            }
+        }
+        let new: Vec<String> = shown
             .into_iter()
             .filter(|hash| !self.images.contains_key(*hash))
             .map(str::to_string)
