@@ -28336,7 +28336,21 @@ yardr.dev
         );
         assert!(line.bottom() <= band.top() + px(1.));
 
-        // A yard with no default route says so in one line.
+        // A yard with no default route says so in one line: with no route
+        // at all in today's words, and with its lines' own alone where they
+        // are, its "Lines" leaving the sheet for them.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer("Routes", r#"{"result": []}"#);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the routes read", |cx| routes_of(&view, cx).is_some());
+        click_on(cx, "agents tile");
+        wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
+        click_on(cx, "agents entry routing");
+        assert!(drawn(cx, "agents routes none"));
+        assert!(!drawn(cx, "agents routes in lines"));
+
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Providers", &providers_answer(""));
@@ -28349,9 +28363,26 @@ yardr.dev
         click_on(cx, "agents tile");
         wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
         click_on(cx, "agents entry routing");
-        assert!(drawn(cx, "agents routes none"));
+        assert!(drawn(cx, "agents routes in lines"));
+        assert!(!drawn(cx, "agents routes none"));
         assert!(!drawn(cx, "agents route r-own"));
         assert!(!drawn(cx, "agents stage new"));
+        // At the window's floor the sentence wraps in the pane, over three
+        // lines or more, and is not cut at its edge.
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        cx.run_until_parked();
+        let (line, link) = (
+            bounds_of(cx, "agents routes in lines"),
+            bounds_of(cx, "agents routes lines open"),
+        );
+        assert!(line.size.height > link.size.height * 2.5, "{line:?}");
+        assert!(link.right() <= line.right(), "{link:?} leaves {line:?}");
+        click_on(cx, "agents routes lines open");
+        assert!(!drawn(cx, "agents content"));
+        view.read_with(cx, |v, _| {
+            assert!(!v.agents_open);
+            assert_eq!(v.mode(), Mode::Timetable);
+        });
 
         // Keep the current-yard state and the unknown-link case on this
         // Routing page test path too, using the same frame data as the shot.

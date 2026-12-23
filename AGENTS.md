@@ -186,8 +186,10 @@ The window, its state and the yard:
     `Model::routes` (the routes with no depot, from the yard's `Routes`) that
     name an agent group (`agent_route`), by stage (`by_stage`, the stages in
     the order `Flows` serves them, `stage_order`, then the ones no flow has by
-    name). The stages stand under the entry in the list column while it
-    shows (`stage_row`, selector `agents stage <stage>`, with the lamp of
+    name). Where every route is a depot's own (`line_routes`) the page and
+    the entry's count say so (`in_lines`, whose "Lines" is `set_mode`). The
+    stages stand under the entry in the list column while it shows
+    (`stage_row`, selector `agents stage <stage>`, with the lamp of
     its `plain_task`), and the page is the one `Footplate::agents_stage`
     picks, kept for the run of the window, or the first (`shown_stage`),
     named in the pane's head with `answer_pill` (`plain_task`, `PlainTask`:

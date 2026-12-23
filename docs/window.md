@@ -1996,7 +1996,11 @@ the yard's own, those with no depot, which every depot that has none of its own
 with the same filters follows, and of those the ones a link of which names an
 agent group (or a group the yard's groups do not have): a route to a person's
 group or a script alone is not drawn or counted. A depot's own routes are not
-drawn: a stage's group is chosen in the context drawer's Group tab. While the entry shows, its stages stand
+drawn: a stage's group is chosen in the context drawer's Group tab. A yard
+whose routes are all its depots' own says so in one line, `No yard-wide
+routes. Each line has its own: 71 routes in 6 lines. Open a line under Lines to
+see who works each station.`, where `Lines` is a link that opens Lines, and
+its entry counts `none yard-wide · 71 in lines`. While the entry shows, its stages stand
 under it in the list column, in the code face, each with its count of routes
 at the right: in the order the flows serve them (`Flows`: the depots in their
 order, each flow's stages in travel order, each stage once) and then the

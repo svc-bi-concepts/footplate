@@ -23,7 +23,7 @@
 //! screen.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Display;
 use std::rc::Rc;
 
@@ -58,12 +58,12 @@ use super::providers::{
     counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
     quiet, when,
 };
-use super::ui::{Choice, Picker, input as kit_input, select as kit_select};
+use super::ui::{Choice, Picker, input as kit_input, kit_link, select as kit_select};
 use super::yard::{YardEntry, step};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
-use crate::model::{self, Model, Need, StepCard};
+use crate::model::{self, Mode, Model, Need, StepCard};
 use crate::select;
 use crate::settings::Section;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
@@ -76,6 +76,18 @@ const NO_GROUPS: &str = "This yard has no agent groups yet";
 
 /// What the Routing entry says of a yard with no default route.
 const NO_ROUTES: &str = "This yard has no default routes yet";
+
+/// What the Routing entry says of a yard whose lines route their own beads
+/// and which has no yard-wide route: how many there are, then where they
+/// are read, around the word that opens Lines.
+pub(crate) fn in_lines_words(own: LineRoutes) -> String {
+    format!(
+        "No yard-wide routes. Each line has its own: {} in {}. Open a line under",
+        counted(own.routes, "route", "routes"),
+        counted(own.lines, "line", "lines"),
+    )
+}
+const IN_LINES_END: &str = "to see who works each station.";
 
 /// The heading over the crew members, who run a harness and are no group's.
 const CREW: &str = "Crew";
@@ -219,12 +231,36 @@ pub(crate) fn groups_count(groups: usize, paused: usize) -> String {
 }
 
 /// The line under the Routing entry's name, and the one pill of its head:
-/// the yard's own routes, the ones every depot without its own follows.
-pub(crate) fn routes_count(routes: usize) -> String {
-    match routes {
-        0 => "the yard default \u{b7} none".to_string(),
-        n => format!("the yard default \u{b7} {}", counted(n, "route", "routes")),
+/// the yard's own routes, the ones every depot without its own follows; or,
+/// where the lines have them all (`own`), how many those are.
+pub(crate) fn routes_count(routes: usize, own: Option<LineRoutes>) -> String {
+    match (routes, own) {
+        (0, Some(own)) => format!("none yard-wide \u{b7} {} in lines", own.routes),
+        (0, None) => "the yard default \u{b7} none".to_string(),
+        (n, _) => format!("the yard default \u{b7} {}", counted(n, "route", "routes")),
     }
+}
+
+/// The routes of a yard that has them on its lines alone: how many, and on
+/// how many lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LineRoutes {
+    routes: usize,
+    lines: usize,
+}
+
+/// The lines' own routes among `routes`, a line being the depot a route
+/// names; none where the yard has a yard-wide route, whoever it goes to, or
+/// no route at all.
+pub(crate) fn line_routes(routes: &[Route]) -> Option<LineRoutes> {
+    if routes.is_empty() || routes.iter().any(Route::is_default) {
+        return None;
+    }
+    let lines: BTreeSet<&str> = routes.iter().filter_map(|r| r.depot.as_deref()).collect();
+    Some(LineRoutes {
+        routes: routes.len(),
+        lines: lines.len(),
+    })
 }
 
 /// Whether a group is paused. An agent group is paused by its limit of 0
@@ -832,6 +868,37 @@ pub(crate) fn routed(model: &Model) -> Vec<(&str, Vec<&Route>)> {
             .filter(|route| agent_route(route, groups)),
         &stage_order(model.depots()),
     )
+}
+
+/// The Routing entry's line where the lines have the routes: its words, with
+/// "Lines" the link that leaves the sheet for them, as the rail's tile does.
+/// Each word is a piece of its own, so that the line wraps round the link as
+/// prose does, at any width.
+fn in_lines(own: LineRoutes, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+    let words = |text: &str| {
+        text.split_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    div()
+        .debug_selector(|| "agents routes in lines".to_string())
+        .flex()
+        .flex_wrap()
+        .items_baseline()
+        .gap_x_1()
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .children(words(&in_lines_words(own)))
+        .child(
+            kit_link(
+                "agents routes lines open".to_string(),
+                Mode::Timetable.label(),
+            )
+            .on_click(
+                cx.listener(|this, _, window, cx| this.set_mode(Mode::Timetable, window, cx)),
+            ),
+        )
+        .children(words(IN_LINES_END))
 }
 
 /// The stage the Routing entry shows: the one picked, where the routes
@@ -2482,9 +2549,10 @@ impl Footplate {
                     let (agents, paused) = agent_counts(groups, status);
                     groups_count(agents, paused)
                 }),
-                YardEntry::Routing => model
-                    .routes()
-                    .map(|_| routes_count(stages.iter().map(|(_, routes)| routes.len()).sum())),
+                YardEntry::Routing => model.routes().map(|routes| {
+                    let listed = stages.iter().map(|(_, routes)| routes.len()).sum();
+                    routes_count(listed, line_routes(routes))
+                }),
                 YardEntry::AgentsYou
                 | YardEntry::Connection
                 | YardEntry::Telemetry
@@ -4567,8 +4635,9 @@ impl Footplate {
     /// entry in the list column (`picked`, else the first), each a band, in
     /// the order the yard tries them. The routes are the yard's own that
     /// name an agent group, by stage in the order the flows serve their
-    /// stages. Where the yard has none, a line says so. The stage and who
-    /// takes a plain task in it stand in the pane's head.
+    /// stages. Where the yard has none, a line says so, and where its lines
+    /// have their own, how many and that they are under Lines. The stage and
+    /// who takes a plain task in it stand in the pane's head.
     fn routing_page(
         &self,
         body: Stateful<Div>,
@@ -4591,8 +4660,11 @@ impl Footplate {
             0.,
         );
         let stages = routed(model);
-        if model.routes().is_some() && stages.is_empty() {
-            body = body.child(quiet("agents routes none", NO_ROUTES.to_string(), palette));
+        if let Some(routes) = model.routes().filter(|_| stages.is_empty()) {
+            body = body.child(match line_routes(routes) {
+                Some(own) => in_lines(own, palette, cx),
+                None => quiet("agents routes none", NO_ROUTES.to_string(), palette),
+            });
         }
         let shown = shown_stage(&stages, self.agents_stage.as_deref());
         let Some((_, rows)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) else {
@@ -4738,9 +4810,31 @@ mod tests {
         assert_eq!(groups_count(0, 0), "none");
         assert_eq!(groups_count(1, 0), "1 group");
         assert_eq!(groups_count(12, 2), "12 groups \u{b7} 2 paused");
-        assert_eq!(routes_count(0), "the yard default \u{b7} none");
-        assert_eq!(routes_count(1), "the yard default \u{b7} 1 route");
-        assert_eq!(routes_count(13), "the yard default \u{b7} 13 routes");
+        // The yard's routes: none at all, the lines' own alone, yard-wide.
+        assert_eq!(routes_count(0, None), "the yard default \u{b7} none");
+        let own = |id: &str, depot: &str| Route {
+            depot: Some(depot.into()),
+            ..route(id, "new", "builders")
+        };
+        let mut routes = vec![own("r-1", "web"), own("r-2", "web"), own("r-3", "api")];
+        assert_eq!(line_routes(&[]), None);
+        let lines = line_routes(&routes).unwrap();
+        assert_eq!(
+            routes_count(0, Some(lines)),
+            "none yard-wide \u{b7} 3 in lines"
+        );
+        assert_eq!(
+            in_lines_words(lines),
+            "No yard-wide routes. Each line has its own: 3 routes in 2 lines. Open a line under"
+        );
+        assert_eq!(
+            in_lines_words(line_routes(&routes[..1]).unwrap()),
+            "No yard-wide routes. Each line has its own: 1 route in 1 line. Open a line under"
+        );
+        routes.push(route("r-4", "new", "builders"));
+        assert_eq!(line_routes(&routes), None);
+        assert_eq!(routes_count(1, None), "the yard default \u{b7} 1 route");
+        assert_eq!(routes_count(13, None), "the yard default \u{b7} 13 routes");
     }
 
     /// An agent group is paused by its limit of 0 alone, remembered or not
