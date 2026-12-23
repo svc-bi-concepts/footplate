@@ -460,7 +460,10 @@ The window, its state and the yard:
     for each view.
   - `src/window/views.rs` adds enabled Lines views to the rail and its
     bracket keys. `src/window/plugin_settings.rs` handles Settings → Plugins
-    and refreshes the rail after a change. `src/window/line_view.rs` shares
+    and refreshes the rail after a change. `src/window/updates.rs` handles
+    Settings → Updates and the check behind it (`sync_updates`, started by the
+    first frame; `check_updates`), and says when the gear has its dot
+    (`update_told`). `src/window/line_view.rs` shares
     Lines' depot and flow selection, projects the data for a view and draws
     the pane and hit targets. `src/window/renderer.rs` owns the worker,
     bounded lines-v1 pipe and frame checks. On the Mac, `src/view_surface.rs`
@@ -1439,6 +1442,11 @@ Setup, release and tests:
   an older footplate kept, and runs yardr's installer from yardr.dev; fetches
   `yardr doctor`-named programs by checksum; and asks the yardr its version,
   for the About card.
+- `src/update.rs`: whether a newer footplate is out: the version yardr.dev's
+  `latest.json` names, held to a release's form (`named`, `newer`), when to
+  ask again (`due`), and what a check reaches outside with (`Checks`, in
+  `Means::updates`, whose `by_itself` a debug build has off, so that no test
+  and no shot asks the site). It downloads nothing.
 - `src/setup.rs`: the first run as yardr's commands, with no window (args in,
   JSON out, PATH from doctor's data, never through a shell); and the one line
   that puts `~/.local/bin` on a terminal's PATH, which it appends to the

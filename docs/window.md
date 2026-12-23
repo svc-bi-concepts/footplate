@@ -2200,6 +2200,8 @@ folder. A change is drawn at once and kept for the next start:
   hides the view below Lines. Remove… asks first. On Apple silicon, the view
   opens in a sandbox. If a view cannot start, its pane and installed row
   say why.
+- Updates says which footplate is installed and whether a newer one is out,
+  which [Updates](#updates) has.
 
 A settings file kept open on a section that is gone (Agents & you,
 Connection or Telemetry, which the [Yard](#yard) holds now) opens on This
@@ -2213,6 +2215,33 @@ otherwise; on Windows `%APPDATA%\footplate\settings.json`, and nothing
 else. A relative `XDG_CONFIG_HOME` is ignored. Without the file, or
 with one footplate cannot read, the window is as it was before there were
 settings: 14 pixels, auto.
+
+## Updates
+
+Settings, Updates shows the version that is installed and, where yardr.dev
+names a newer one, that version, with "Release notes", which opens its page
+on GitHub in the browser. footplate downloads and installs nothing: update it
+the way you installed it.
+
+While a newer version is out, the gear at the rail's foot and Updates in the
+settings' side list carry a small dot in the accent, and the gear's tooltip
+names the version (`Settings (cmd+,) · footplate 0.13.0 is available`).
+
+- What it reads: `https://yardr.dev/releases/footplate/latest.json`, and of
+  that file the version alone. The request carries nothing about you or your
+  yards.
+- When: once the window has drawn its first frame, and then a day after the
+  last answer while the window is open. A check that gets no answer says
+  nothing, leaves the last answer standing and is made again within the hour.
+  "Check for updates" asks at once, and says why where it fails.
+- What it keeps: the last answer and its time, as `update_seen` in the
+  settings file, so that the dot stands at a start with no network.
+- To switch it off: "Check on start and every day" in the same section
+  (`"update_check": false` in the settings file). Then footplate asks only
+  when you press, and shows no dot.
+
+A debug build asks only when you press, and forgets the answer when it
+quits.
 
 ## About
 
@@ -2232,7 +2261,8 @@ footplate has no application menu.
   and installs nothing. On Windows there is none, and the card names footplate
   alone.
 
-The card looks for nothing newer, of either, and offers no update.
+The card looks for nothing newer, of either, and offers no update: whether a
+newer footplate is out is in [Updates](#updates).
 
 ## Feedback
 

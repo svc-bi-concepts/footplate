@@ -238,6 +238,9 @@ pub const STATES: &[&str] = &[
     "yard-agents-you",
     "yard-agents-you-member",
     "settings-notifications",
+    "updates-current",
+    "updates-available",
+    "rail-update-dot",
     "yard-connection",
     "yard-connection-edge",
     "settings-voice",
@@ -661,13 +664,27 @@ pub(crate) const SCREEN_OPEN: &str = "yardmaster";
 const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link: this request came down the link from the edge. Read it on the yard's machine. The edge saw the device's token with it: remove the device and add it again (yardr user device rm).";
 
 /// Pose the pointer on the first row's name or harness once the window
-/// has drawn it. This opens the real tooltip even with the system pointer
-/// parked outside the window by the shot script.
+/// has drawn it.
 pub(crate) fn model_tip(cell: gpui::Div, head: &str, state: &str) -> gpui::Div {
-    if head != "Anthropic" || std::env::var("FOOTPLATE_SHOT").as_deref() != Ok(state) {
-        return cell;
+    match head {
+        "Anthropic" => pointed(cell, state),
+        _ => cell,
     }
-    cell.on_children_prepainted(|bounds, window, _| {
+}
+
+/// Pose the pointer on the rail's gear in the `rail-update-dot` state.
+pub(crate) fn gear_tip(tile: gpui::Div) -> gpui::Div {
+    pointed(tile, "rail-update-dot")
+}
+
+/// `el` with the pointer on its last child in `state`, once the window has
+/// drawn it. This opens the real tooltip even with the system pointer
+/// parked outside the window by the shot script.
+fn pointed(el: gpui::Div, state: &str) -> gpui::Div {
+    if std::env::var("FOOTPLATE_SHOT").as_deref() != Ok(state) {
+        return el;
+    }
+    el.on_children_prepainted(|bounds, window, _| {
         let Some(last) = bounds.last() else { return };
         let position = gpui::point(last.center().x, last.bottom() - gpui::px(1.));
         if window.is_window_active() && window.mouse_position() != position {
@@ -2883,6 +2900,9 @@ fn populate(yard: &Yard, state: &str) {
         | "yard-agents-you"
         | "yard-agents-you-member"
         | "settings-notifications"
+        | "updates-current"
+        | "updates-available"
+        | "rail-update-dot"
         | "yard-connection"
         | "yard-connection-edge"
         | "settings-voice"
@@ -7620,6 +7640,9 @@ mod tests {
                 | "yard-agents-you"
                 | "yard-agents-you-member"
                 | "settings-notifications"
+                | "updates-current"
+                | "updates-available"
+                | "rail-update-dot"
                 | "yard-connection"
                 | "yard-connection-edge"
                 | "settings-voice"

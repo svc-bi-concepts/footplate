@@ -76,6 +76,7 @@ mod titlebar;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod tray;
 mod unlock;
+mod update;
 #[cfg(any(target_os = "macos", test))]
 mod view_cage;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]

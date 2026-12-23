@@ -613,6 +613,11 @@ rest, with `settings-voice-list` the voice section on,
 with a voice chosen and the list of voices open under its field, and
 `settings-voice-microphone` the same with a microphone chosen among a
 stand-in's and its list open),
+`updates-current` (the settings on Updates, with the version that runs the
+newest), `updates-available` (that section with a newer version out, and the
+dot on the gear and beside Updates), `rail-update-dot` (the yardmaster's
+conversation with that dot on the gear and the pointer on it, so that its
+tooltip names the version),
 `voice` (the yardmaster's conversation with a voice session standing in
 it, against the fake yard and a stand-in for OpenAI's socket, with no
 microphone or speaker opened: the composer's button saying Stop with

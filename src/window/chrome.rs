@@ -46,6 +46,7 @@ use crate::voice::{DEFAULT_VOICE, VOICES};
 use crate::yard::{self, Env};
 
 use super::Footplate;
+use super::agents::rail_dot;
 use super::ask::group_head;
 use super::asks::{dir_url, yard_field, yard_help, yard_submit};
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
@@ -68,6 +69,7 @@ use super::ui::{
     lamp_glyph, select as kit_select, semaphore_glyph, set_input_placeholder, set_input_value,
     track_glyph,
 };
+use super::updates::gear_tip;
 use super::views::View;
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::yard::setting_head;
@@ -201,6 +203,10 @@ impl Footplate {
         if let Some(section) = shot_section() {
             this.settings_open = true;
             this.settings.section = section;
+        }
+        #[cfg(debug_assertions)]
+        if let Some(seen) = super::updates::shot_seen() {
+            this.updates.seen = Some(seen);
         }
         // Picking Plugins through the settings would start a real fetch.
         #[cfg(debug_assertions)]
@@ -6685,6 +6691,7 @@ impl Footplate {
         // The sheet's own sections down the left side, as chat's rows are:
         // the open one stands out, and a click shows that section alone.
         let open = self.settings.section;
+        let newer = self.update_told().is_some();
         let mut list = div()
             .id("settings sections")
             .flex_none()
@@ -6710,7 +6717,14 @@ impl Footplate {
                     .when(section != open, |el| {
                         el.hover(|style| style.bg(palette.hover))
                     })
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .child(section.title())
+                    .children(
+                        (section == Section::Updates && newer)
+                            .then(|| rail_dot("settings section updates dot", palette)),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_section(section, cx))),
             );
         }
@@ -6828,6 +6842,7 @@ impl Footplate {
                                     Section::Yards => vec![yard],
                                     Section::Voice => vec![voice],
                                     Section::Plugins => self.plugin_settings(palette, cx),
+                                    Section::Updates => self.updates_settings(palette, cx),
                                 }),
                         ),
                     )
@@ -7775,6 +7790,14 @@ impl Footplate {
                     model.providers_needing(&chrono::Utc::now()).len()
                 })
         });
+        // The gear carries the Yard tile's mark where a newer footplate is
+        // out, and its tooltip says so.
+        let newer = self.update_told();
+        let dot = newer.is_some();
+        let tip = gear_tip(newer.as_ref());
+        let gear = div();
+        #[cfg(all(debug_assertions, unix))]
+        let gear = crate::shot::gear_tip(gear);
         rail.children(
             self.means
                 .feedback
@@ -7784,11 +7807,11 @@ impl Footplate {
         .children((self.model.is_some() && self.yard_open()).then(|| self.pages_tile(palette, cx)))
         .children(providers.map(|needing| self.agents_tile(needing, palette, cx)))
         .child(
-            div()
-                .id("settings")
+            gear.id("settings")
                 .debug_selector(|| "settings".to_string())
                 .w(px(RAIL_TILE))
                 .rounded_md()
+                .relative()
                 .flex()
                 .flex_col()
                 .items_center()
@@ -7800,9 +7823,7 @@ impl Footplate {
                 .hover(|style| style.bg(palette.hover))
                 .when(self.settings_open, |el| el.bg(palette.open))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)))
-                .tooltip(|window, cx| {
-                    Tooltip::new(format!("Settings ({SECONDARY}+,)")).build(window, cx)
-                })
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .child(gear_glyph(palette.faint))
                 .child(
                     div()
@@ -7811,7 +7832,13 @@ impl Footplate {
                         .text_size(px(RAIL_LABEL))
                         .text_color(palette.faint)
                         .child("Settings"),
-                ),
+                )
+                .children(dot.then(|| {
+                    rail_dot("settings dot", palette)
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(2.))
+                })),
         )
     }
 
@@ -8532,6 +8559,7 @@ fn shot_section() -> Option<Section> {
         Ok("settings-yards-rename") => Some(Section::Yards),
         Ok("member-pair") => Some(Section::Yards),
         Ok("settings-notifications") => Some(Section::Notifications),
+        Ok("updates-current") | Ok("updates-available") => Some(Section::Updates),
         Ok("settings-voice") | Ok("settings-voice-list") | Ok("settings-voice-microphone") => {
             Some(Section::Voice)
         }

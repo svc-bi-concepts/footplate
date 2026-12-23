@@ -40,6 +40,7 @@ use crate::select;
 use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Offer, Reach, Yardr};
 use crate::theme::Palette;
 use crate::titlebar::{self, Gesture};
+use crate::update::Checks;
 use crate::voice::{Mic, Queue, Start, Update};
 
 /// Gives the yardr to run: where it is, and what there is to say of it
@@ -129,6 +130,8 @@ pub struct Means {
     /// draws, since the Mac's answer loads WebKit; a test has none, as
     /// Linux, unless it stands one in.
     pub web: Rc<dyn Fn() -> super::pages::Engine>,
+    /// How the window learns that a newer footplate is out.
+    pub updates: Checks,
 }
 
 impl Means {
@@ -220,6 +223,7 @@ impl Means {
             },
             #[cfg(test)]
             web: Rc::new(|| super::pages::Engine::None),
+            updates: Checks::real(),
         }
     }
 }

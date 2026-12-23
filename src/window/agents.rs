@@ -2367,14 +2367,10 @@ impl Footplate {
             // The mark: the mode badges' accent, with no count. It stands
             // clear of the word's last letter, in the tile's corner.
             .children(marked(live, needing).then(|| {
-                div()
-                    .debug_selector(|| "agents tile dot".to_string())
+                rail_dot("agents tile dot", palette)
                     .absolute()
                     .top(px(2.))
                     .right(px(2.))
-                    .size(px(RAIL_DOT))
-                    .rounded_full()
-                    .bg(palette.accent)
             }))
     }
 
@@ -2463,14 +2459,7 @@ impl Footplate {
                             })),
                     )
                     .when(entry == YardEntry::Providers && dot, |el| {
-                        el.child(
-                            div()
-                                .debug_selector(|| "agents entry dot".to_string())
-                                .flex_none()
-                                .size(px(RAIL_DOT))
-                                .rounded_full()
-                                .bg(palette.accent),
-                        )
+                        el.child(rail_dot("agents entry dot", palette))
                     })
                     .into_any_element(),
             );
@@ -3760,6 +3749,17 @@ fn build_popup_menu(
         }
         menu
     })
+}
+
+/// The dot of a rail tile, and of the list row that says why it is there:
+/// small, in the accent, with no count.
+pub(crate) fn rail_dot(selector: &'static str, palette: Palette) -> Div {
+    div()
+        .debug_selector(move || selector.to_string())
+        .flex_none()
+        .size(px(RAIL_DOT))
+        .rounded_full()
+        .bg(palette.accent)
 }
 
 /// A band's switch (look.md: a switch for two states, which acts at once):

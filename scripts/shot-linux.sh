@@ -66,6 +66,9 @@
 # `settings-voice-list` the voice section on, with a voice chosen and the
 # list of voices open under its field, and `settings-voice-microphone` the
 # same with a microphone chosen among a stand-in's and its list open),
+# `updates-current` (the settings on Updates, nothing newer out),
+# `updates-available` (that section with a newer version out) and
+# `rail-update-dot` (the dot on the gear, with its tooltip),
 # `voice` (the yardmaster's conversation with a voice session standing in
 # it, against a stand-in for OpenAI's socket: the composer's button
 # saying Stop, `listening` beside it, the session's minutes and the

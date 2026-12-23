@@ -60,6 +60,7 @@ mod shellcards;
 mod stagefile;
 mod state;
 mod ui;
+mod updates;
 mod views;
 mod waiting;
 mod words;
@@ -686,6 +687,7 @@ pub struct Footplate {
     panel: line_view::Panel,
     installed: Vec<Arc<crate::plugins::Plugin>>,
     plugins: plugin_settings::Manager,
+    updates: updates::Updates,
     /// The mail the pointer stands on, by seq, and the piece of it, if
     /// any: its bar of reactions to tap floats over it.
     react_hover: Option<(u64, Piece)>,
@@ -1534,6 +1536,7 @@ impl Footplate {
             panel: Default::default(),
             installed: crate::plugins::installed(),
             plugins: Default::default(),
+            updates: Default::default(),
             react_hover: None,
             declining: None,
             secret,
@@ -1793,6 +1796,8 @@ impl Render for Footplate {
         self.sync_operator(cx);
         // Telemetry's read-only sentence asks whether the web view answers.
         self.sync_telemetry(cx);
+        // The first frame starts the look for a newer footplate.
+        self.sync_updates(cx);
         self.reconcile_scroll(window, cx);
         self.sync_inline_fields(window, cx);
         // The one place the text size is set: every size that goes with the
@@ -16184,14 +16189,28 @@ yardr.dev
         file: &std::path::Path,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        opened_kept_with(yard, file, None, cx)
+    }
+
+    /// As [`opened_kept`], with `checks` for a newer footplate from the
+    /// first frame on where a test stands them in.
+    fn opened_kept_with<'a>(
+        yard: &Yard,
+        file: &std::path::Path,
+        checks: Option<crate::update::Checks>,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         cx.update(|cx| {
             crate::theme::kit_ensure(cx);
             bind_keys(cx);
         });
         let (client, file) = (yard.client(), file.to_path_buf());
         let (view, cx) = cx.add_window_view(|window, cx| {
-            let view =
+            let mut view =
                 Footplate::new(client, "jo".into(), window, cx).kept_in(Some(file), window, cx);
+            if let Some(checks) = checks {
+                view.means.updates = checks;
+            }
             window.focus(&view.line.focus_handle(cx), cx);
             view
         });
@@ -16199,6 +16218,231 @@ yardr.dev
             texts(&view, cx) == ["Shall I land it?"]
         });
         (view, cx)
+    }
+
+    /// What a test's checks for a newer footplate are answered with, how
+    /// often they asked, and the clock they go by.
+    struct Site {
+        answer: Arc<Mutex<Result<String, String>>>,
+        asked: Arc<AtomicUsize>,
+        now: Rc<Cell<u64>>,
+    }
+
+    impl Site {
+        /// The clock stands at a time of its own; no answer comes until
+        /// [`Site::names`] gives one.
+        fn new() -> Site {
+            Site {
+                answer: Arc::new(Mutex::new(Err("no route to the site".to_string()))),
+                asked: Arc::default(),
+                now: Rc::new(Cell::new(1_800_000_000)),
+            }
+        }
+
+        fn names(&self, version: &str) {
+            *self.answer.lock().unwrap() = Ok(version.to_string());
+        }
+
+        fn fails(&self, why: &str) {
+            *self.answer.lock().unwrap() = Err(why.to_string());
+        }
+
+        fn asked(&self) -> usize {
+            self.asked.load(Ordering::SeqCst)
+        }
+
+        fn checks(&self, by_itself: bool) -> crate::update::Checks {
+            let (answer, asked, now) = (self.answer.clone(), self.asked.clone(), self.now.clone());
+            crate::update::Checks {
+                by_itself,
+                ask: Arc::new(move || {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    let answer = answer.lock().unwrap().clone();
+                    answer.map(|version| semver::Version::parse(&version).unwrap())
+                }),
+                now: Rc::new(move || now.get()),
+            }
+        }
+
+        /// Lets `hours` pass, an hour at a time, as the window's timer has
+        /// them.
+        fn hours(&self, hours: u64, cx: &mut VisualTestContext) {
+            for _ in 0..hours {
+                self.now.set(self.now.get() + 3600);
+                cx.executor().advance_clock(crate::update::WAKE);
+                cx.run_until_parked();
+            }
+        }
+    }
+
+    /// The window looks for a newer footplate at its first frame and a day
+    /// after each answer. The dot stands from the kept answer with no
+    /// network, a look of its own that fails says nothing and leaves that
+    /// answer, a press says why it failed, and switched off there is neither
+    /// look nor dot.
+    #[gpui::test]
+    fn the_window_looks_daily_for_a_newer_footplate_and_marks_the_gear(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let site = Site::new();
+        let start = site.now.get();
+        let kept = |version: &str, at: u64| {
+            Some(crate::update::Seen {
+                version: version.to_string(),
+                at,
+            })
+        };
+        Settings {
+            update_seen: kept("99.0.0", start - 3600),
+            ..Settings::default()
+        }
+        .write(&file)
+        .unwrap();
+        let (view, cx) = opened_kept_with(&yard, &file, Some(site.checks(true)), cx);
+        // One look at the start, which got no answer: the kept one stands.
+        assert_eq!(site.asked(), 1);
+        assert!(drawn(cx, "settings dot"));
+        click_on(cx, "settings");
+        assert!(drawn(cx, "settings section updates dot"));
+        click_on(cx, "settings section updates");
+        let installed = format!("updates installed {}", env!("CARGO_PKG_VERSION"));
+        assert!(drawn(cx, &installed) && drawn(cx, "updates available 99.0.0"));
+        assert!(drawn(cx, "update notes") && drawn(cx, "updates how"));
+        assert!(!drawn(cx, "updates failed no route to the site"));
+        assert_eq!(
+            Settings::read(&file).update_seen,
+            kept("99.0.0", start - 3600)
+        );
+
+        // None before the day has passed, one when it has.
+        site.names("99.1.0");
+        site.hours(22, cx);
+        assert_eq!(site.asked(), 1);
+        site.hours(1, cx);
+        assert_eq!(site.asked(), 2);
+        let answered = site.now.get();
+        assert!(drawn(cx, "updates available 99.1.0"));
+        assert_eq!(Settings::read(&file).update_seen, kept("99.1.0", answered));
+        site.hours(23, cx);
+        assert_eq!(site.asked(), 2);
+
+        // The next one fails, and is made again an hour later, with nothing
+        // said and the answer as it was.
+        site.fails("the line is down");
+        site.hours(2, cx);
+        assert_eq!(site.asked(), 4);
+        assert!(drawn(cx, "updates available 99.1.0") && drawn(cx, "settings dot"));
+        assert!(!drawn(cx, "updates failed the line is down"));
+        assert_eq!(Settings::read(&file).update_seen, kept("99.1.0", answered));
+
+        // A press says why, under the answer that stands; so does one while
+        // a look of the window's own is underway, which stays the one look.
+        click_on(cx, "update check now");
+        cx.run_until_parked();
+        assert_eq!(site.asked(), 5);
+        assert!(drawn(cx, "updates failed the line is down"));
+        assert!(drawn(cx, "updates available 99.1.0"));
+        site.fails("still down");
+        view.update(cx, |v, cx| {
+            v.check_updates(false, cx);
+            v.check_updates(true, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(site.asked(), 6);
+        assert!(drawn(cx, "updates failed still down"));
+        site.names("99.1.0");
+        click_on(cx, "update check now");
+        cx.run_until_parked();
+        assert!(!drawn(cx, "updates failed still down"));
+
+        // Switched off: no dot, and no look however long it stands, nor at
+        // the next start.
+        click_on(cx, "update check");
+        assert!(!settings_of(&view, cx).update_check);
+        assert!(!Settings::read(&file).update_check);
+        assert!(!drawn(cx, "settings dot") && !drawn(cx, "settings section updates dot"));
+        let asked = site.asked();
+        site.hours(48, cx);
+        assert_eq!(site.asked(), asked);
+        let (again, cx) = opened_kept_with(&yard, &file, Some(site.checks(true)), cx);
+        assert_eq!(site.asked(), asked);
+        assert!(!drawn(cx, "settings dot"));
+        // Switched on again, the hour's timer finds the day long past.
+        click_on(cx, "settings");
+        click_on(cx, "update check");
+        assert!(settings_of(&again, cx).update_check && drawn(cx, "settings dot"));
+        site.hours(1, cx);
+        assert_eq!(site.asked(), asked + 1);
+    }
+
+    /// A debug build looks for nothing until a person presses, goes by no
+    /// kept answer and keeps none: the dot is that run's.
+    #[gpui::test]
+    fn a_debug_build_looks_for_a_newer_footplate_only_when_pressed(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let kept = Settings {
+            update_seen: Some(crate::update::Seen {
+                version: "99.0.0".to_string(),
+                at: 1,
+            }),
+            section: Section::Updates,
+            ..Settings::default()
+        };
+        kept.write(&file).unwrap();
+        assert_eq!(
+            crate::update::Checks::real().by_itself,
+            !cfg!(debug_assertions)
+        );
+        let site = Site::new();
+        let (view, cx) = opened_kept_with(&yard, &file, Some(site.checks(false)), cx);
+        let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+        let pages = opened.clone();
+        view.update(cx, |v, _| {
+            v.means.open = Rc::new(move |url, _| pages.borrow_mut().push(url.to_string()))
+        });
+        site.hours(48, cx);
+        click_on(cx, "settings");
+        assert_eq!(site.asked(), 0);
+        assert!(!drawn(cx, "settings dot") && !drawn(cx, "updates available 99.0.0"));
+        assert!(!drawn(cx, "updates said This is the newest version."));
+
+        // The version that runs, and an older one, are the newest there is.
+        for version in [env!("CARGO_PKG_VERSION"), "0.0.1"] {
+            site.names(version);
+            click_on(cx, "update check now");
+            cx.run_until_parked();
+            assert!(drawn(cx, "updates said This is the newest version."));
+            assert!(!drawn(cx, "settings dot") && !drawn(cx, "update notes"));
+        }
+        site.names("99.1.0");
+        click_on(cx, "update check now");
+        cx.run_until_parked();
+        assert_eq!(site.asked(), 3);
+        assert!(drawn(cx, "settings dot") && drawn(cx, "updates available 99.1.0"));
+        assert_eq!(
+            super::updates::gear_tip(view.read_with(cx, |v, _| v.update_told()).as_ref()),
+            format!("Settings ({SECONDARY}+,) · footplate 99.1.0 is available")
+        );
+        assert_eq!(
+            super::updates::gear_tip(None),
+            format!("Settings ({SECONDARY}+,)")
+        );
+        click_on(cx, "update notes");
+        assert_eq!(
+            *opened.borrow(),
+            ["https://github.com/yardr-dev/footplate/releases/tag/v99.1.0"]
+        );
+        // Another change is written with the kept answer as it stood.
+        click_on(cx, "update check");
+        assert!(!drawn(cx, "settings dot"));
+        let written = Settings::read(&file);
+        assert!(!written.update_check);
+        assert_eq!(written.update_seen, kept.update_seen);
     }
 
     #[cfg(unix)]
@@ -16966,7 +17210,8 @@ yardr.dev
                 "Notifications",
                 "Yards",
                 "Voice",
-                "Plugins"
+                "Plugins",
+                "Updates"
             ]
         );
         assert!(!drawn(cx, "settings section telemetry"));

@@ -375,7 +375,7 @@ impl Footplate {
         }
     }
 }
-fn heading(label: &'static str, palette: Palette) -> Div {
+pub(super) fn heading(label: &'static str, palette: Palette) -> Div {
     div()
         .flex_none()
         .pt_2()

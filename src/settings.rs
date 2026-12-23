@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::Address;
 use crate::model::{Kind, Mode};
 use crate::theme::Look;
+use crate::update::Seen;
 use crate::yard;
 
 /// The text size the window was drawn with before there was a setting, in
@@ -284,9 +285,9 @@ pub fn host_of(address: &str) -> String {
     host.split('.').next().unwrap_or_default().to_string()
 }
 
-/// One of the settings' six sections, as the sheet's side list shows
+/// One of the settings' seven sections, as the sheet's side list shows
 /// them: this window, how it looks, what the system tells of, the yards
-/// it shows, voice and plugins. Kept as the open one,
+/// it shows, voice, plugins and updates. Kept as the open one,
 /// this window where none was chosen. A file naming one that is gone (the
 /// crew's, from before it went, or Agents & you's, Connection's or
 /// Telemetry's, which the Yard view holds now) opens the first: the rest
@@ -307,6 +308,8 @@ pub enum Section {
     Voice,
     #[serde(rename = "plugins")]
     Plugins,
+    #[serde(rename = "updates")]
+    Updates,
 }
 
 impl From<String> for Section {
@@ -320,20 +323,22 @@ impl From<String> for Section {
             "yards" => Section::Yards,
             "voice" => Section::Voice,
             "plugins" => Section::Plugins,
+            "updates" => Section::Updates,
             _ => Section::default(),
         }
     }
 }
 
 impl Section {
-    /// The six, as the side list shows them.
-    pub const ALL: [Section; 6] = [
+    /// The seven, as the side list shows them.
+    pub const ALL: [Section; 7] = [
         Section::ThisWindow,
         Section::Appearance,
         Section::Notifications,
         Section::Yards,
         Section::Voice,
         Section::Plugins,
+        Section::Updates,
     ];
 
     /// The section's name, as the side list and the file say it.
@@ -345,6 +350,7 @@ impl Section {
             Section::Yards => "yards",
             Section::Voice => "voice",
             Section::Plugins => "plugins",
+            Section::Updates => "updates",
         }
     }
 
@@ -357,6 +363,7 @@ impl Section {
             Section::Yards => "Yards",
             Section::Voice => "Voice",
             Section::Plugins => "Plugins",
+            Section::Updates => "Updates",
         }
     }
 
@@ -453,6 +460,16 @@ pub struct Settings {
     /// of the file while it is the first, as the modes are.
     #[serde(skip_serializing_if = "Section::is_first")]
     pub section: Section,
+    /// Whether the window looks by itself for a newer footplate, on its
+    /// start and daily, and marks the gear where one is out. On until a
+    /// person switches it off, and left out of the file while it is on, as
+    /// the menu bar's is.
+    #[serde(skip_serializing_if = "is_on")]
+    pub update_check: bool,
+    /// The last answer to that look. A debug build looks only when it is
+    /// asked to: it goes by none of this and leaves it as it stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_seen: Option<Seen>,
 }
 
 fn is_on(on: &bool) -> bool {
@@ -496,6 +513,8 @@ struct Kept {
     voice_name: String,
     voice_microphone: String,
     section: Section,
+    update_check: bool,
+    update_seen: Option<Seen>,
     web_view: String,
     run_base: String,
 }
@@ -521,6 +540,8 @@ impl Default for Kept {
             voice_name: String::new(),
             voice_microphone: String::new(),
             section: Section::default(),
+            update_check: true,
+            update_seen: None,
             web_view: String::new(),
             run_base: String::new(),
         }
@@ -602,6 +623,8 @@ impl From<Kept> for Settings {
             voice_name: kept.voice_name,
             voice_microphone: kept.voice_microphone,
             section: kept.section,
+            update_check: kept.update_check,
+            update_seen: kept.update_seen,
         }
     }
 }
@@ -711,6 +734,8 @@ impl Default for Settings {
             voice_name: String::new(),
             voice_microphone: String::new(),
             section: Section::default(),
+            update_check: true,
+            update_seen: None,
         }
     }
 }
@@ -1401,6 +1426,7 @@ mod tests {
                 Section::Yards,
                 Section::Voice,
                 Section::Plugins,
+                Section::Updates,
             ]
         );
         assert_eq!(Section::from("voice".to_string()), Section::Voice);
@@ -1860,6 +1886,26 @@ mod tests {
     }
 
     #[test]
+    fn looking_for_updates_is_on_until_switched_off_and_the_answer_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let usual = Settings::default();
+        usual.write(&file).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("update"));
+        assert!(Settings::read(&file).update_check);
+        let set = Settings {
+            update_check: false,
+            update_seen: Some(Seen {
+                version: "0.13.0".to_string(),
+                at: 1_800_000_000,
+            }),
+            ..usual
+        };
+        set.write(&file).unwrap();
+        assert_eq!(Settings::read(&file), set);
+    }
+
+    #[test]
     fn a_file_naming_a_section_that_is_gone_opens_the_first_and_reads_on() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
@@ -1871,6 +1917,8 @@ mod tests {
         assert_eq!(set.text, 17);
         fs::write(&file, r#"{"section": "this window"}"#).unwrap();
         assert_eq!(Settings::read(&file).section, Section::ThisWindow);
+        fs::write(&file, r#"{"section": "updates"}"#).unwrap();
+        assert_eq!(Settings::read(&file).section, Section::Updates);
         // Agents & you, Connection and Telemetry went to the Yard view: a
         // file kept open on any of them opens the first, and reads on.
         for gone in ["agents", "connection", "telemetry"] {
