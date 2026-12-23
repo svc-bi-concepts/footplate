@@ -194,6 +194,12 @@ fn a_line_is_opened_though_the_yard_s_event_is_read_first(cx: &mut TestAppContex
     let yard = Yard::start();
     let dir = tempfile::tempdir().unwrap();
     let (view, _, cx) = in_build(&yard, dir.path(), "default", cx);
+    // The window opened the flow that stands, after a row they had opened.
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Arrivals, window, cx);
+        v.change(cx, |m| m.open_line(flow_row("yardr", "default").unwrap()));
+    });
+    wait(cx, "the flow", |cx| drawn(cx, "build stage review"));
     form("yardr", &view, cx);
     let after = flows(Some(own("short")), None);
     yard.answer("Flows", &after.to_string());
@@ -778,22 +784,12 @@ fn what_is_typed_in_the_panel_keeps_its_place(cx: &mut TestAppContext) {
     wait(cx, "the name", |cx| drawn(cx, "build rename"));
 
     // A new group's name, and its command.
-    click_on(cx, "build stage review");
-    wait(cx, "the panel", |cx| drawn(cx, "build worker"));
-    click_on(cx, "build type exec off");
-    wait(cx, "the list", |cx| drawn(cx, "worker new"));
-    click_on(cx, "worker new");
-    wait(cx, "the form", |cx| drawn(cx, "build group command"));
+    new_command_group(cx);
     for (at, text) in [
         ("build group command", "scripts/check --all"),
         ("build group name", "checkers"),
     ] {
-        let field = bounds_of(cx, at);
-        cx.simulate_click(
-            gpui::point(field.center().x, field.bottom() - px(8.)),
-            gpui::Modifiers::default(),
-        );
-        cx.simulate_input(text);
+        in_group(at, text, cx);
         click_on(cx, "build rename");
         cx.run_until_parked();
         assert!(!drawn(cx, "build rename save"));
@@ -977,6 +973,25 @@ fn an_editor_of_another_flow_leaves_the_panel_alone(cx: &mut TestAppContext) {
     assert_eq!(typed(&view, cx)[3].as_deref(), Some("scripts/check"));
     let step = cx.update(|window, cx| view.read(cx).leave_state(window, cx).build_worker);
     assert!(step);
+}
+
+/// At the window's floor the way back to the track leaves the stage's page,
+/// and a name that was begun on it is no layer any more.
+#[gpui::test]
+fn the_way_back_leaves_no_name_behind(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, _, cx) = with_groups(&yard, dir.path(), cx);
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    click_on(cx, "build stage review");
+    wait(cx, "the page", |cx| drawn(cx, "build back"));
+    begin_rename(cx);
+    click_on(cx, "build back");
+    wait(cx, "the track", |cx| drawn(cx, "build stage review"));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.layer_over(), None);
+        assert_eq!(v.new_line_depot().as_deref(), Some("yardr"));
+    });
 }
 
 /// In a low window the form whose text is kept comes in view with the keys.
