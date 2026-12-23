@@ -510,6 +510,9 @@ impl Footplate {
             pending = m.pending_mail(&to, &at, &shown);
             Vec::new()
         });
+        // What the person says is seen as it is said, wherever they had read.
+        self.new_below = 0;
+        self.scroll_to_newest();
         // The voice session standing in this conversation, if one does: a
         // typed mail sent while it stands awaits its answer there. Another
         // conversation or yard has none standing in this one, and a session

@@ -308,20 +308,80 @@ impl Footplate {
         // Bring the row in first, then reveal the individual card inside it at
         // prepaint.
         if let Some(row) = row {
-            let item = super::bead::ROWS_BEFORE_MAIL + row;
-            if self
-                .mail
-                .bounds_for_item(item)
-                .is_none_or(|bounds| !bounds.intersects(&self.mail.viewport_bounds()))
-            {
-                self.mail.scroll_to(gpui::ListOffset {
-                    item_ix: item,
-                    offset_in_item: px(0.),
-                });
-            }
+            self.show_mail_row(*row);
         }
         card.reveal.set(true);
         window.focus(&card.focus, cx);
+        cx.notify();
+    }
+
+    /// Whether the mail's row `row` is in view, as the list was last laid out.
+    fn mail_row_shows(&self, row: usize) -> bool {
+        let row = self
+            .mail
+            .bounds_for_item(super::bead::ROWS_BEFORE_MAIL + row);
+        row.is_some_and(|row| row.intersects(&self.mail.viewport_bounds()))
+    }
+
+    /// Puts the mail's row `row` at the top of the view where it is not in it.
+    fn show_mail_row(&self, row: usize) {
+        if !self.mail_row_shows(row) {
+            self.mail.scroll_to(gpui::ListOffset {
+                item_ix: super::bead::ROWS_BEFORE_MAIL + row,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
+    /// The row of the conversation's list in which the card stands that has the
+    /// keys, or has them back once what stands over it is left.
+    fn held_row(&self) -> Option<usize> {
+        let at = self.inline_held.as_ref()?;
+        let seen = self.mail_seen.borrow();
+        Some(seen.as_ref()?.rows.card_position(at)?.0)
+    }
+
+    /// Whether the conversation stays where it is, whatever arrives, since such
+    /// a card is in view: a field that is not drawn takes no letter. With the
+    /// card out of view, as the person went on reading, it holds nothing.
+    pub(crate) fn card_holds(&self) -> bool {
+        self.mail_open() && self.held_row().is_some_and(|row| self.mail_row_shows(row))
+    }
+
+    /// Whether that card is above the view once the conversation stands at its
+    /// newest, as it was last laid out.
+    pub(crate) fn newest_hides_card(&self) -> bool {
+        let row = self
+            .held_row()
+            .map(|row| super::bead::ROWS_BEFORE_MAIL + row);
+        let last = self.mail.item_count().checked_sub(1);
+        let [row, last] = [row, last].map(|at| self.mail.bounds_for_item(at?));
+        let view = self.mail.viewport_bounds();
+        row.zip(last).is_none_or(|(row, last)| {
+            row.bottom() - (last.bottom() - view.bottom()).max(px(0.)) <= view.top()
+        })
+    }
+
+    /// The view of the conversation was made anew, or has another size, under a
+    /// card that held it: once that is laid out the card is brought into view
+    /// again where it is not, with the line that is typed on it.
+    pub(crate) fn keep_card(&mut self, cx: &mut Context<Self>) {
+        if !self.card_due {
+            return;
+        }
+        let Some(card) = (self.inline_held.as_ref()).and_then(|at| self.inline_cards.get(at))
+        else {
+            self.card_due = false;
+            return;
+        };
+        // None while its mail is read again.
+        let Some(row) = self.held_row() else { return };
+        self.card_due = false;
+        if !self.mail_row_shows(row) {
+            card.reveal.set(true);
+            self.show_mail_row(row);
+        }
+        self.caret_due.set(true);
         cx.notify();
     }
 
@@ -344,6 +404,11 @@ impl Footplate {
     pub(crate) fn sync_inline_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The cards are drawn with no window at hand.
         self.inline_keys = self.inline_focused_at(window, cx);
+        // What stands over the conversation gives the keys back as it is left.
+        let over = self.layer_over().is_some_and(|at| !at.beside_talk());
+        if self.inline_keys.is_some() || !over {
+            self.inline_held = self.inline_keys.clone();
+        }
         // The conversation or the yard row that shows, or the bead whose page
         // does.
         let place = self
@@ -476,6 +541,7 @@ impl Footplate {
             };
         }
         drop(seen);
+        (self.inline_held).take_if(|at| !self.inline_cards.contains_key(at));
         // A card that is no longer here leaves its words with its ask, where
         // those of a decline are already. A card that took none has nothing to
         // say of what is kept there: a command that was approved on it ran.
@@ -597,10 +663,6 @@ impl Footplate {
             self.cut_secret(cx);
             self.notice(VALUE_GONE.to_string(), cx);
         }
-        self.secret_open = (ask.as_ref().zip(self.model.as_ref())).and_then(|((bead, ask), m)| {
-            let takes = !m.unsettled(bead, *ask) && m.giving(bead, *ask).is_some();
-            takes.then(|| m.asks_still(bead, *ask))
-        });
         if ask == self.secret_for {
             // What was typed for one name or source goes under no other that
             // the same ask wants instead.
@@ -652,6 +714,11 @@ impl Footplate {
                 );
             }
         }
+        // After the field was emptied, which forgets it.
+        self.secret_open = (ask.as_ref().zip(self.model.as_ref())).and_then(|((bead, ask), m)| {
+            let takes = !m.unsettled(bead, *ask) && m.giving(bead, *ask).is_some();
+            takes.then(|| m.asks_still(bead, *ask))
+        });
         // The refused run shot poses the yard's refusal of its approval: a
         // debug build's alone, as above.
         #[cfg(debug_assertions)]
@@ -989,7 +1056,8 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         if session == self.session {
-            if self.answering().as_ref() == Some(&at) {
+            // Under a sheet too: it is the open card once that is shut.
+            if self.words_card().as_ref() == Some(&at) {
                 self.show_answer_row();
             }
             self.refused.insert(at, why);
@@ -1379,6 +1447,25 @@ impl Footplate {
         .detach();
     }
 
+    /// A yard has another name: a prompt of it that ends says that one.
+    pub(crate) fn rename_unlocks(&mut self, from: &str, to: &str) {
+        for stands in (self.unlocks.iter_mut()).filter(|stands| stands.yard == from) {
+            stands.yard = to.to_string();
+        }
+    }
+
+    /// The yard that was followed as `session` is gone from the list, which has
+    /// its own words: a prompt of one of its asks goes with none.
+    pub(crate) fn forget_unlocks(&mut self, session: u64) {
+        let (gone, stand) = std::mem::take(&mut self.unlocks)
+            .into_iter()
+            .partition::<Vec<_>, _>(|stands| stands.of.is_some() && stands.session == session);
+        self.unlocks = stand;
+        for stands in gone {
+            stands.prompt.close();
+        }
+    }
+
     /// The unlocks of the ask that stand, taken off the list.
     fn unlocks_of(&mut self, session: u64, (bead, ask): (&str, u64)) -> Vec<Unlocking> {
         let of = |stands: &Unlocking| {
@@ -1443,10 +1530,7 @@ impl Footplate {
         self.unlocks = stand;
         for Unlocking { prompt, yard, .. } in gone {
             prompt.close();
-            // One that is gone from the list has its own words for that.
-            if self.settings.yard(&yard).is_some() {
-                self.notice(unlock_cut_off(&yard), cx);
-            }
+            self.notice(unlock_cut_off(&yard), cx);
         }
         let asked: Vec<_> = (self.unlocks.iter())
             .filter_map(|stands| {
@@ -3675,12 +3759,17 @@ impl Footplate {
     pub(crate) fn pick(&mut self, option: u64, cx: &mut Context<Self>) {
         // On a parked bead's card the number is a move's place.
         if let Some(bead) = self.waiting_card() {
+            let folded = (self.model.as_ref()).is_some_and(|m| m.moves_folded(&bead));
             self.change(cx, |m| {
                 m.choose_move(&bead, option);
                 Vec::new()
             });
-            // Where no foot is pinned, the moves stand at the card's end.
-            self.show_answer_row();
+            // Where no foot is pinned, the moves stand at the card's end. A
+            // number that is no move's leads nowhere.
+            let picked = |m: &Model| m.picked_move(&bead).is_some();
+            if folded || self.model.as_ref().is_some_and(picked) {
+                self.show_answer_row();
+            }
             return;
         }
         let Some((bead, ask)) = self.card() else {
@@ -3723,6 +3812,7 @@ impl Footplate {
                 m.step_move(&bead, by);
                 Vec::new()
             });
+            self.show_answer_row();
             return;
         }
         let Some((bead, ask)) = self.card() else {
@@ -3950,10 +4040,12 @@ impl Footplate {
     /// ([`Footplate::recheck_dealt`], `recheck_foot`).
     fn show_answer_row(&self) {
         let open = self.model.as_ref().and_then(|m| m.selected());
-        if matches!(open, Some(Selected::Decided(_, _))) {
-            self.dealt_shows.set(true);
-        } else if self.mode() == Mode::Decisions {
-            self.card_foot_shows.set(true);
+        match open {
+            Some(Selected::Decided(_, _)) => self.dealt_shows.set(true),
+            // Its page ends with its moves ([`Footplate::recheck_page`]).
+            Some(Selected::Bead(_)) => self.card_foot_shows.set(true),
+            _ if self.mode() == Mode::Decisions => self.card_foot_shows.set(true),
+            _ => {}
         }
     }
 

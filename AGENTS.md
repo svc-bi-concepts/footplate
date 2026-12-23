@@ -247,12 +247,13 @@ The window, its state and the yard:
     card says so, or the toast where that is not in view, `shows_card`, and a
     secret's value is back in its field unless it was for another name), once
     another option, none or other words stand on its card (`answer_on`, which
-    tells that from a card that is not known yet) or a file was put on it, once
-    another value is typed in a secret's field or Esc leaves it, once an ask
-    that was open at the press is open no more, or one that was put aside is
-    dealt with (the toast says so, `ASK_GONE`, and not which of the two it was,
-    since an event's read brings no history), and with a yard that is followed
-    no more or was opened anew (`unlock_cut_off`). Nothing is sent then.
+    tells that from a card that is not known yet) or a file was put on it,
+    once another value is typed in a secret's field or Esc leaves it, once an
+    ask that was open at the press is open no more, or one that was put aside
+    is dealt with (the toast says so, `ASK_GONE`, and not which of the two it
+    was, since an event's read brings no history), and with a yard that is
+    followed no more or was opened anew (`unlock_cut_off`; one taken from the
+    list has words of its own, `forget_unlocks`). Nothing is sent then.
     `Footplate::test_prompt` lets a test hold that prompt
     (`src/window/tests/declines.rs`, `read_first.rs`, `unlock_ends.rs`).
 
@@ -486,23 +487,27 @@ The window, its state and the yard:
     (`decide_foot`, `pinned_foot`, `pinned_refusal`, `recheck_foot`), but
     where that would leave the card less than four lines to be read in
     (`foot_crowds`): its own row is brought into view as it is needed then
-    (`show_answer_row`, `card_foot_in_view`). The line that is typed on a card
-    stays in view, on one that stands in place too (`keep_caret`): it is
-    followed as the keys move the caret, not the pointer, and where something
-    but the person's own scrolling pushed it out (`Caret::leads_to`); mail that
-    arrives moves no conversation in which a card has the keys. A run's row,
-    pinned or its own, leads to a command that was not read instead of
-    approving, and so does the key (`seen.rs`). `open_card` and
-    `DecideCard::selected` keep each ask of a bead distinct. Under an ask's
-    card stand what the work is and what happened to it (`band_activity`). A
-    parked card has its line only once a note is asked for (`i`) or needed
-    (`noting_move`); its moves are `waiting.rs`'s. The Put Aside and Answered
-    lists have a key context of their own (`decide_history_list`), since the
-    last waiting card may still be selected under them; a row there opens
-    `Selected::Decided`. A card the yard took (`Model::taken`) offers Change…
-    (`Model::open_change`), or on a closed bead `model::DEFAULT_STANDS`; a
-    refused pick on an ask with a default reads it again
-    (`Model::write_refused`).
+    (`show_answer_row`, `card_foot_in_view`), as the moves of a bead's page
+    are (`recheck_page`). The line that is typed on a card stays in view, on
+    one that stands in place too (`keep_caret`): it is followed as the keys
+    move the caret, not the pointer, and where something but the person's own
+    scrolling pushed it out (`Caret::leads_to`). Nothing that arrives moves a
+    conversation while the card in it that has the keys, or has them back from
+    what stands over it (`inline_held`), is in view (`card_holds` in
+    `asks.rs`), since a field that is not drawn takes no letter; where its
+    mail is read again, or the window is lower, the card is looked for again
+    (`keep_card`; `src/window/tests/held.rs`). A run's row, pinned or its own,
+    leads to a command that was not read instead of approving, and so does the
+    key (`seen.rs`). `open_card` and `DecideCard::selected` keep each ask of a
+    bead distinct. Under an ask's card stand what the work is and what
+    happened to it (`band_activity`). A parked card has its line only once a
+    note is asked for (`i`) or needed (`noting_move`); its moves are
+    `waiting.rs`'s. The Put Aside and Answered lists have a key context of
+    their own (`decide_history_list`), since the last waiting card may still
+    be selected under them; a row there opens `Selected::Decided`. A card the
+    yard took (`Model::taken`) offers Change… (`Model::open_change`), or on a
+    closed bead `model::DEFAULT_STANDS`; a refused pick on an ask with a
+    default reads it again (`Model::write_refused`).
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (stood
     by `sync_dialogs` in `agents.rs`, the keys kept in it by `sync_feedback`),
     opened from the menus and the settings; what it sends is
@@ -545,8 +550,9 @@ The window, its state and the yard:
     and the drawer), opens the editor over the first that names the prompt,
     and lets go once the editor has shut. With text typed it waits for its
     page to be back instead. While it stands every letter is text, but where a
-    card beside it has the keys, and Esc shuts it only with nothing typed. `group_prompt_opened` says whether an
-    editor is the one opened here, whatever page is open.
+    card beside it has the keys, and Esc shuts it only with nothing typed.
+    `group_prompt_opened` says whether an editor is the one opened here,
+    whatever page is open.
   - `src/window/invite.rs`: the Teammates page's Invite form (`n` or the
     head's Invite…), floating from its button by `agents.rs`'s `kit_hang`
     (`Footplate::invite`, an `InviteDraft`, over the `invite_name` and
@@ -575,18 +581,19 @@ The window, its state and the yard:
     layer they are not of, ahead of the window's listeners (a card beside
     Build or a group's prompt keeps its keys while its conversation has the
     focus, `talk_answers`); `layer_context` is the one context a layer's keys
-    answer in, but for such a card's; and a field that kept the focus under Keyboard Shortcuts, the usage
-    panel or the question before a stop takes no key (`field_rests`, asked of
-    every key first by `hold_fields`). A drawer beside a pane and the toast
-    are no layers.
+    answer in, but for such a card's; and a field that kept the focus under
+    Keyboard Shortcuts, the usage panel or the question before a stop takes no
+    key (`field_rests`, asked of every key first by `hold_fields`). A drawer
+    beside a pane and the toast are no layers.
   - `src/window/layout.rs`: what stands in the window, a function for each
     place (`main_place`, `settings_place`, `yard_place`, `pages_place`,
     `away_place`, `first_run_place`, `stop_place`), each giving its elements
     from left to right with the rail first, but for the first run, which fills
     the window; `key_context`, the context the keys answer in: that of a card
     beside a group's prompt which has them, else the layer's own (`layer.rs`),
-    else by the place and where the focus is, the first arm that holds; `keys_held`, which stands for a field that is not drawn for a while
-    and comes back, so that what is typed meanwhile is no card's key; and
+    else by the place and where the focus is, the first arm that holds;
+    `keys_held`, which stands for a field that is not drawn for a while and
+    comes back, so that what is typed meanwhile is no card's key; and
     `layers`, what stands over the place, the later over the earlier. The
     dialogs stand in a layer of the kit's.
   - `src/window/line.rs`: what the drawer and Build file by mail. The
@@ -751,20 +758,20 @@ The window, its state and the yard:
     estimate is at the root's text size, `select::ROOT_TEXT_REM`:
     `window.text_style()` has gpui-pre's 1 rem while the view renders, before
     the root's element sets its own.
-  - `src/window/seen.rs`: whether what a run card's approval runs was read, one
-    rule for Decide, a conversation, a bead's page and Yard Notices. A command
-    is read once its own first line, not what its block says over it, and
-    after that its end were in view, each in two frames one after the other
-    (`Read::takes`), with nothing over them: no
-    sheet or menu (`hides_panes` in `acts.rs`), no pinned foot, no toast
-    (`sight`), which stands clear of a command where there is room
-    (`toast_place` in `chrome.rs`). One frame is not enough, since a window
-    that was resized, or whose text was, paints one at the old place before its
-    list stands where it belongs. `measured` counts it as the block is painted
-    and not as it is laid out, since the list lays its rows out twice in the
-    frame in which F6 leads to a card. What was read is kept by card and words
-    (`Footplate::commands_read`, `card_key`, `approval_text`): read in one place
-    it is approved in every other, and with other words it is read again
+  - `src/window/seen.rs`: whether what a run card's approval runs was read,
+    one rule for Decide, a conversation, a bead's page and Yard Notices. A
+    command is read once its own first line, not what its block says over it,
+    and after that its end were in view, each in two frames one after the
+    other (`Read::takes`), with nothing over them: no sheet or menu
+    (`hides_panes` in `acts.rs`), no pinned foot, no toast (`sight`), which
+    stands clear of a command where there is room (`toast_place` in
+    `chrome.rs`). One frame is not enough, since a window that was resized, or
+    whose text was, paints one at the old place before its list stands where
+    it belongs. `measured` counts it as the block is painted and not as it is
+    laid out, since the list lays its rows out twice in the frame in which F6
+    leads to a card. What was read is kept by card and words
+    (`Footplate::commands_read`, `card_key`, `approval_text`): read in one
+    place it is approved in every other, and with other words it is read again
     (`command_turned`). `command_unread` puts Show Command in Approve's place,
     `recheck_commands` draws again where that turns, and `show_unread` is what
     every approval asks first: it leads to the start and then by pages
@@ -772,10 +779,10 @@ The window, its state and the yard:
     whether it did. As Show Command turns to Approve, by a page or by the
     wheel, the card's approval alone waits for a moment of its own
     (`command_turned`, `approval_waits`): a message, a decline or a page key
-    was not meant for it. `approve_act` in `ask.rs` draws both in one room, since a row that
-    wrapped as the one turned to the other would put the pinned foot over the
-    end that was in view a frame ago. `Weighed` is what a prompt of the
-    system's unlock was asked for.
+    was not meant for it. `approve_act` in `ask.rs` draws both in one room,
+    since a row that wrapped as the one turned to the other would put the
+    pinned foot over the end that was in view a frame ago. `Weighed` is what a
+    prompt of the system's unlock was asked for.
   - `src/window/shellcards.rs`: the Shell cards switch under the Yard view's
     Agents & You (`shell_cards_row`), for the operator's window alone and not
     while the yard is away (`shell_cards_shown`), standing as
@@ -1015,7 +1022,8 @@ The window, its state and the yard:
 
   The open card stays the open one until a row is opened, also where an older
   ask of its bead comes back, or its own ask from the history
-  (`Model::open_ask`, `reselect`).
+  (`Model::open_ask`, `reselect`), and Decide and its yard are come back to on
+  it (`stand_on`).
 
   A line's rules: where a flow's stage files come from and whether they edit
   in place (`StageSource`), where a store flow differs from the repository's

@@ -86,6 +86,21 @@ pub(crate) enum Layer {
     History,
 }
 
+impl Layer {
+    /// Whether the yardmaster's conversation stands beside it, and is read and
+    /// written in as anywhere.
+    pub(super) fn beside_talk(self) -> bool {
+        matches!(
+            self,
+            Layer::BuildPlus
+                | Layer::BuildRename
+                | Layer::BuildEditor
+                | Layer::BuildCards
+                | Layer::GroupPrompt
+        )
+    }
+}
+
 impl Footplate {
     /// Each layer and whether it stands, the nearest to the person first: the
     /// order Esc leaves them in (`leave_step`).
@@ -318,13 +333,7 @@ impl Footplate {
     fn talk_answers(&self, window: &Window, cx: &App) -> bool {
         match self.layer_over() {
             None => true,
-            Some(
-                Layer::BuildPlus
-                | Layer::BuildRename
-                | Layer::BuildEditor
-                | Layer::BuildCards
-                | Layer::GroupPrompt,
-            ) => {
+            Some(at) if at.beside_talk() => {
                 self.line.focus_handle(cx).is_focused(window)
                     || self.inline_focused(window, cx).is_some()
             }

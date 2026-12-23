@@ -244,7 +244,13 @@ impl Footplate {
                 buttons = buttons.child(move_button(&bead, how, waits, self.hints(), click));
             }
         }
-        block = block.child(self.clear_of_toast(buttons));
+        // The picked one is what comes into view on a page, but for why it was
+        // refused.
+        let buttons = self.clear_of_toast(buttons);
+        block = block.child(match self.refused.contains_key(&(bead.clone(), 0)) {
+            true => buttons,
+            false => self.foot_part(buttons),
+        });
         block = block.child(match noting {
             true => self.note_frame(format!("waiting note {bead}"), palette, cx),
             false => self.add_note(cx),

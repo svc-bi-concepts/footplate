@@ -3404,6 +3404,7 @@ impl Model {
     /// and what arrives opens none. What it holds stays as it is, and goes
     /// on with the yard; what went wrong last was said while it showed.
     pub fn leave(&mut self) {
+        self.keep_open_ask();
         self.selected = None;
         // Its pane of People & Access is read again when it is back.
         self.people = None;
@@ -3445,18 +3446,35 @@ impl Model {
         if self.flow_view == FlowView::default() {
             self.flow_view = flow_view;
         }
-        self.selected = self.row_in(mode, selected);
-        self.opened();
-        self.open()
+        self.stand_on(mode, selected)
     }
 
     /// Opens the mode's row: `selected` where it is still there, else the
     /// mode's own default. What the mode is opened on when the person
     /// steps to it.
     pub fn show(&mut self, mode: Mode, selected: Option<Selected>) -> Vec<Effect> {
-        // Decide is come back to on the very ask it was left on.
-        let left = self.current_ask().or_else(|| self.open_ask.clone());
+        self.keep_open_ask();
         self.mode = mode;
+        self.stand_on(mode, selected)
+    }
+
+    /// Decide is come back to on the very ask it was left on.
+    fn keep_open_ask(&mut self) {
+        self.open_ask = self.current_ask().or_else(|| self.open_ask.take());
+    }
+
+    /// The row a mode was left on is the open one again, or the mode's own
+    /// default: a card that was put aside and waits again since, among the ones
+    /// that wait.
+    fn stand_on(&mut self, mode: Mode, selected: Option<Selected>) -> Vec<Effect> {
+        let mut left = self.open_ask.clone();
+        let selected = match selected {
+            Some(Selected::Decided(bead, ask)) if self.asks_still(&bead, ask) => {
+                left = Some((bead.clone(), ask));
+                Some(Selected::Decision(bead))
+            }
+            selected => selected,
+        };
         self.selected = self.row_in(mode, selected);
         self.opened();
         self.open_ask = left;

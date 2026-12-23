@@ -1654,8 +1654,12 @@ impl Footplate {
         // A paging request and its scroll position belonged to the yard
         // just left; a returning yard may need to ask for the same page.
         self.older_at = None;
+        self.inline_held = None;
         self.set_line(String::new(), cx);
+        // The next yard may have an ask of the same bead and number.
         self.forget_secret(cx);
+        self.secret_for = None;
+        self.secret_wants = None;
         cx.notify();
     }
 
@@ -2755,6 +2759,9 @@ impl Footplate {
                 // their ask by now, as where the queue is read.
                 let session = self.session;
                 self.settled(session, Vec::new(), cx);
+                // Its mail is read again: a card that was typed on is come back
+                // to after that.
+                self.card_due = self.card_holds();
                 self.new_below = 0;
                 self.scroll_to_newest();
                 // A card that is to be put back where it stood is not
@@ -2965,14 +2972,14 @@ impl Footplate {
             Some(Selected::Decision(_) | Selected::Bead(_)),
         ) = (&before_sel, &after_sel)
         {
-            self.back_position = Some(name.clone());
+            self.back_position = Some((name.clone(), before_span.map(|(_, newest)| newest)));
         }
         let returning_here = match (&before_sel, &after_sel) {
             (
                 Some(Selected::Decision(_) | Selected::Decided(_, _) | Selected::Bead(_)),
                 Some(Selected::Conversation(name)),
-            ) => self.back_position.take().is_some_and(|back| back == *name),
-            _ => false,
+            ) => self.back_position.take().filter(|(back, _)| back == name),
+            _ => None,
         };
         if before_sel != after_sel {
             // Another row is open than the one the yard was left on.
@@ -3009,6 +3016,9 @@ impl Footplate {
                 let open = model.open_card(&cards);
                 (self.decide_opened).set(open.map(|at| super::decide::card_key(&cards[at])));
             }
+            // What arrived below while a decision or a page stood in its place.
+            let meanwhile =
+                returning_here.map(|(_, newest)| model.mails_after(newest.unwrap_or(0)));
             // The pointer's mark on a letter goes with the row. A letter
             // that is not drawn is told of no leave, so a pointer that
             // goes while the row is away would leave the mark standing,
@@ -3028,7 +3038,9 @@ impl Footplate {
                 }
                 // A scrolled conversation keeps its place. At the end,
                 // a card may have grown from its preview while in Decide.
-                _ if returning_here && !self.at_bottom() => {}
+                _ if meanwhile.is_some() && !self.at_bottom() => {
+                    self.new_below += meanwhile.unwrap_or(0);
+                }
                 _ => {
                     self.back_position = None;
                     self.new_below = 0;
@@ -3053,8 +3065,8 @@ impl Footplate {
                         None => (false, model.mails_after(0)),
                     };
                     if above || below > 0 {
-                        let follows = self.inline_keys.is_none();
-                        if follows && (self.bottom_pending || self.at_bottom()) {
+                        let newest = self.at_bottom() && !self.card_holds();
+                        if self.bottom_pending || newest {
                             self.scroll_to_newest();
                         } else {
                             // New mail below a view that stands scrolled
@@ -3278,8 +3290,7 @@ impl Footplate {
         let items = ROWS_BEFORE_MAIL + rows.rows();
         // A new ask changes the list even without a mail event.
         // But a card that has the keys stays where it is typed on.
-        let held = self.inline_keys.is_some() && !self.bottom_pending;
-        let follow = self.at_bottom() && self.anchor.is_none() && !held;
+        let follow = self.at_bottom() && self.anchor.is_none() && !self.card_holds();
         let anchor = self.anchor.take();
         let anchor = match self.mail_seen.take() {
             Some(old) if old.yard == self.yard && old.key.row() == key.row() => {
@@ -3347,6 +3358,7 @@ impl Footplate {
         // it. One scrolled up is not moved. A jump the layout has not
         // put there yet counts as standing there. What a card shows is no
         // part of it: the conversation stands as it stood, behind the card.
+        // Nor is one at its newest where a card held it that is above that now.
         let shown = self.mail_open()
             || matches!(
                 self.model.as_ref().and_then(|m| m.selected()),
@@ -3357,13 +3369,14 @@ impl Footplate {
                 true => self.mail.viewport_bounds().size,
                 false => self.conversation.bounds().size,
             };
-            if let Some((stood_size, stood_bottom)) = self.stood
-                && size != stood_size
-                && stood_bottom
-            {
-                self.scroll_to_newest();
+            if let Some((_, newest, held)) = self.stood.filter(|(was, _, _)| *was != size) {
+                if newest && !(held && self.newest_hides_card()) {
+                    self.scroll_to_newest();
+                }
+                self.card_due |= held;
             }
-            self.stood = Some((size, self.bottom_pending || self.at_bottom()));
+            let newest = self.bottom_pending || self.at_bottom();
+            self.stood = Some((size, newest, self.card_holds()));
         }
         if self.bottom_pending {
             self.bottom_pending = false;
@@ -5509,8 +5522,10 @@ impl Footplate {
                                 let id = bead.id.clone();
                                 // A preview becomes a taller card as its
                                 // options arrive. Keep the newest in view.
-                                let follow =
-                                    session == this.session && this.mail_open() && this.at_bottom();
+                                let follow = session == this.session
+                                    && this.mail_open()
+                                    && this.at_bottom()
+                                    && !this.card_holds();
                                 this.change_in(session, cx, |m| {
                                     m.bead_loaded(bead);
                                     Vec::new()
@@ -5991,7 +6006,17 @@ impl Footplate {
         self.set(settings, cx);
         let row = self.places.get(&yard).and_then(|kept| kept.row(mode));
         self.shut_sheets();
+        // A card under Put Aside whose ask waits again by now is among the ones
+        // that wait.
+        let aside = match &row {
+            Some(Selected::Decided(bead, ask)) => Some((bead.clone(), *ask)),
+            _ => None,
+        };
         self.change_in_window(Some(window), cx, |m| m.show(mode, row));
+        let waits = (self.model.as_ref()).and_then(Model::current_ask);
+        if aside.is_some() && waits == aside {
+            self.decide_section = super::decide::DecideSection::Waiting;
+        }
         self.card_opened();
         let mut at = self.rows.offset();
         at.y = px(0.)
@@ -6360,6 +6385,8 @@ impl Footplate {
     /// it.
     pub(crate) fn pane_to_top(&self) {
         self.decision.set_offset(gpui::point(px(0.), px(0.)));
+        // What was to be brought into view was of what it showed before.
+        self.card_foot_shows.set(false);
     }
 
     /// What stands in the window for Esc to leave, as it is now.
@@ -7765,6 +7792,7 @@ impl Footplate {
                     }
                 }
                 self.drafts.rename(&from, &name);
+                self.rename_unlocks(&from, &name);
                 if let Some(place) = self.places.remove(&from) {
                     self.places.insert(name.clone(), place);
                 }
@@ -7946,6 +7974,10 @@ impl Footplate {
         {
             self.shut_adding(cx);
         }
+        let session = match name == self.yard {
+            true => Some(self.session),
+            false => self.held.get(name).map(|held| held.session),
+        };
         self.set(settings, cx);
         // It is followed no longer, and where it was the open one another
         // is shown.
@@ -7954,6 +7986,9 @@ impl Footplate {
         // The last yard removed leaves this machine's, which may be the
         // one that was to go: then it is still there, with what is its.
         if self.settings.yard(name).is_none() {
+            if let Some(session) = session {
+                self.forget_unlocks(session);
+            }
             for id in self.drafts.forget(name) {
                 self.thumbs.remove(&id);
             }
@@ -9596,9 +9631,13 @@ impl Footplate {
                 )
                 .into_any_element(),
             Some(Selected::NoLine) => self.talk_no_line(model, palette, cx).into_any_element(),
-            Some(Selected::Bead(bead)) => self
-                .talk_bead(model, bead, &self.decision, true, palette, cx)
-                .into_any_element(),
+            Some(Selected::Bead(bead)) => {
+                let page = self
+                    .talk_bead(model, bead, &self.decision, true, palette, cx)
+                    .into_any_element();
+                self.recheck_page(window, cx);
+                page
+            }
             Some(Selected::Decision(_) | Selected::Waiting(_)) => self
                 .talk_decide(model, window, palette, cx)
                 .into_any_element(),

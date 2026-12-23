@@ -600,8 +600,9 @@ pub struct Footplate {
     settle: Option<Pixels>,
     /// The conversation's viewport size and whether it stood at its
     /// newest when last laid out: a resize that finds it there puts it
-    /// at its newest again, since the view is counted from the top.
-    stood: Option<(Size<Pixels>, bool)>,
+    /// at its newest again, since the view is counted from the top. And whether
+    /// a card held it where it was ([`Footplate::card_holds`]).
+    stood: Option<(Size<Pixels>, bool, bool)>,
     /// Where the open conversation stood when its older mail was last
     /// asked for: the conversation, its oldest mail and the row at the
     /// top of the view. Standing there still asks for nothing again, so a
@@ -609,8 +610,9 @@ pub struct Footplate {
     older_at: Option<(String, u64, usize)>,
     /// The conversation that was left for a decision or a bead's page, so
     /// that dealing with the one, or the way back from the other, can return
-    /// to the same place: the list keeps its view.
-    back_position: Option<String>,
+    /// to the same place: the list keeps its view. With its newest mail then:
+    /// what is newer came meanwhile.
+    back_position: Option<(String, Option<u64>)>,
     /// The open card's own scroll: mail and notices arriving never move it.
     decision: ScrollHandle,
     /// The bead the drawer at the window's right shows, if one is open
@@ -935,6 +937,13 @@ pub struct Footplate {
     inline_thread: Option<(u64, Selected)>,
     /// The conversation's card that has the keys, as the frame began.
     inline_keys: Option<(String, u64)>,
+    /// The same, also while what stands over the conversation has them and gives
+    /// them back.
+    inline_held: Option<(String, u64)>,
+    /// Whether that card is to be looked for again ([`Footplate::keep_card`]),
+    /// and then the line that is typed on it.
+    card_due: bool,
+    caret_due: Cell<bool>,
     /// The run ask whose approval is with the yard and not answered yet:
     /// no second one goes after it.
     approving: Option<(String, u64)>,
@@ -1905,6 +1914,9 @@ impl Footplate {
             typeback_for: None,
             inline_cards: HashMap::new(),
             inline_keys: None,
+            inline_held: None,
+            card_due: false,
+            caret_due: Default::default(),
             inline_thread: None,
             approving: None,
             approval_pairing: None,
@@ -2489,6 +2501,7 @@ mod tests {
     mod first_run;
     mod foot_room;
     mod going_to;
+    mod held;
     mod hints;
     // Unix alone: Build's forms and the first run are of this machine's yardr,
     // which is a stand-in script here.

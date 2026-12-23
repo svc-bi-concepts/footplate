@@ -1100,9 +1100,36 @@ impl Footplate {
                     }
                     if shows {
                         let part = this.card_foot_part.take();
-                        if !now.pinned {
+                        if !now.pinned && !this.move_shows(part) {
                             this.card_foot_in_view(part, cx);
                         }
+                    }
+                });
+            }
+        });
+    }
+
+    /// Whether `part`, the picked move of a parked bead or why the yard refused
+    /// it, is whole in view already: the card stays where it is then.
+    fn move_shows(&self, part: Option<gpui::Bounds<gpui::Pixels>>) -> bool {
+        let open = self.model.as_ref().and_then(|m| m.selected());
+        let pane = self.decision.bounds();
+        matches!(open, Some(Selected::Waiting(_) | Selected::Bead(_)))
+            && part.is_some_and(|part| part.top() >= pane.top() && part.bottom() <= pane.bottom())
+    }
+
+    /// The same for a bead's page, which ends with its moves and pins nothing.
+    pub(crate) fn recheck_page(&self, window: &Window, cx: &mut Context<Self>) {
+        if !self.card_foot_shows.take() {
+            return;
+        }
+        let view = cx.entity().downgrade();
+        window.on_next_frame(move |_, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |this, cx| {
+                    let part = this.card_foot_part.take();
+                    if let Some(at) = part.filter(|_| !this.move_shows(part)) {
+                        this.scroll_to_foot(Some(at.bottom()), part, cx);
                     }
                 });
             }
@@ -1118,7 +1145,10 @@ impl Footplate {
         let view = cx.entity().downgrade();
         window.on_next_frame(move |window, cx| {
             if let Some(view) = view.upgrade() {
-                view.update(cx, |this, cx| this.keep_caret(window, cx));
+                view.update(cx, |this, cx| {
+                    this.keep_caret(window, cx);
+                    this.keep_card(cx);
+                });
             }
         });
     }
@@ -1127,6 +1157,7 @@ impl Footplate {
         let drawn = self.words_scrolled.take();
         let Some(words) = self.words_typed_in(window, cx) else {
             self.caret_stood.set(None);
+            self.caret_due.set(false);
             return;
         };
         // The open card's was scrolled since that frame, or its foot is drawn in
@@ -1170,9 +1201,10 @@ impl Footplate {
         };
         let before = self.caret_stood.replace(Some(stood));
         let keys = window.last_input_was_keyboard();
-        let follows = before
-            .filter(|before| before.of == stood.of)
-            .is_some_and(|before| before.leads_to(&stood, keys));
+        let follows = self.caret_due.take()
+            || before
+                .filter(|before| before.of == stood.of)
+                .is_some_and(|before| before.leads_to(&stood, keys));
         if stood.seen || !follows {
             return;
         }

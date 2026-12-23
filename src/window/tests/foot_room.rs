@@ -319,21 +319,34 @@ fn a_decline_grows_in_the_lowest_pane_at_the_largest_text(cx: &mut TestAppContex
     declined_in_a_low_pane(settings::TEXT_MAX, cx);
 }
 
-/// A parked bead's move that is picked, and one the yard refuses, say so in
-/// view, where the pane has no room for a pinned foot: the moves stand at the
-/// card's end then.
-fn a_move_shows_with_no_foot_pinned(text: u8, cx: &mut TestAppContext) {
-    let yard = Yard::start();
-    a_yard_with_long_moves(&yard);
+/// A bead that is parked with six moves and a long text, in a window whose pane
+/// has no room for a pinned foot: its card in Decide, or its page.
+fn parked_low<'a>(
+    yard: &Yard,
+    page: bool,
+    text: u8,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_with_long_moves(yard);
     yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
     let bead = "bead-s";
     let mut full: Value =
         serde_json::from_str(&bead_parked(bead, "Release the autumn timetable")).unwrap();
     full["result"]["body"] = json!("The link was made in the spring. ".repeat(40).trim());
     yard.answer_for("Bead", "bead", bead, &full.to_string());
-    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-    to_decisions(&view, cx);
-    open_band(&view, cx, bead);
+    let board: Value = serde_json::from_str(&parked_board_long()).unwrap();
+    let row = json!({ "result": board["result"][2] });
+    yard.answer_for("BeadMoves", "bead", bead, &row.to_string());
+    let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+    if page {
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Bead(bead.into()), window, cx)
+        });
+        wait(cx, "the moves", |cx| drawn(cx, "waiting move bead-s 1"));
+    } else {
+        to_decisions(&view, cx);
+        open_band(&view, cx, bead);
+    }
     wait(cx, "the bead", |cx| has_bead(&view, cx, bead));
     cx.simulate_resize(gpui::size(px(624.), px(418.)));
     view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
@@ -344,23 +357,55 @@ fn a_move_shows_with_no_foot_pinned(text: u8, cx: &mut TestAppContext) {
     });
     frames(cx);
     assert!(!drawn(cx, "decide pinned"), "no foot has room here");
-    let seen = |what: &'static str, cx: &mut VisualTestContext| {
-        let (at, pane) = (
-            bounds_of(cx, what),
-            view.read_with(cx, |v, _| v.decision.bounds()),
-        );
-        at.top() >= pane.top() && at.bottom() <= pane.bottom()
-    };
-    assert!(!seen("decide move bead-s 1", cx));
-    cx.simulate_keystrokes("1");
-    let_go(cx, "1");
-    frames(cx);
-    assert!(seen("decide move bead-s 1", cx));
+    (view, cx)
+}
+
+/// Whether `what` is whole in the pane.
+fn seen(view: &Entity<Footplate>, what: &'static str, cx: &mut VisualTestContext) -> bool {
+    let (at, pane) = (
+        bounds_of(cx, what),
+        view.read_with(cx, |v, _| v.decision.bounds()),
+    );
+    at.top() >= pane.top() && at.bottom() <= pane.bottom()
+}
+
+/// How far the pane is scrolled.
+fn scrolled(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> gpui::Pixels {
+    view.read_with(cx, |v, _| v.decision.offset().y)
+}
+
+fn scroll_to(view: &Entity<Footplate>, to: gpui::Pixels, cx: &mut VisualTestContext) {
     view.update(cx, |v, cx| {
-        v.decision.set_offset(gpui::Point::default());
+        v.decision.set_offset(gpui::point(px(0.), to));
         cx.notify();
     });
     frames(cx);
+}
+
+/// A parked bead's move that is picked, and one the yard refuses, say so in
+/// view, where the pane has no room for a pinned foot: the moves stand at the
+/// card's end then, and at the page's.
+fn a_move_shows_with_no_foot_pinned(page: bool, text: u8, cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = parked_low(&yard, page, text, cx);
+    let first = match page {
+        true => "waiting move bead-s 1",
+        false => "decide move bead-s 1",
+    };
+    assert!(!seen(&view, first, cx));
+    cx.simulate_keystrokes("1");
+    let_go(cx, "1");
+    frames(cx);
+    assert!(seen(&view, first, cx));
+    if page {
+        // In Decide the arrows step from card to card.
+        scroll_to(&view, px(0.), cx);
+        cx.simulate_keystrokes("down");
+        let_go(cx, "down");
+        frames(cx);
+        assert!(seen(&view, "waiting move bead-s 2", cx));
+    }
+    scroll_to(&view, px(0.), cx);
     let said = json!({"error": {"code": "error", "message": "the bead was moved meanwhile"}});
     yard.answer("MoveBead", &said.to_string());
     cx.simulate_keystrokes("enter");
@@ -368,15 +413,75 @@ fn a_move_shows_with_no_foot_pinned(text: u8, cx: &mut TestAppContext) {
         view.read_with(cx, |v, _| !v.refused.is_empty())
     });
     frames(cx);
-    assert!(seen("waiting refused bead-s", cx));
+    assert!(seen(&view, "waiting refused bead-s", cx));
 }
 
 #[gpui::test]
 fn a_parked_bead_s_move_shows_where_no_foot_is_pinned(cx: &mut TestAppContext) {
-    a_move_shows_with_no_foot_pinned(16, cx);
+    a_move_shows_with_no_foot_pinned(false, 16, cx);
 }
 
 #[gpui::test]
 fn a_parked_bead_s_move_shows_at_the_largest_text(cx: &mut TestAppContext) {
-    a_move_shows_with_no_foot_pinned(settings::TEXT_MAX, cx);
+    a_move_shows_with_no_foot_pinned(false, settings::TEXT_MAX, cx);
+}
+
+#[gpui::test]
+fn a_move_shows_on_the_page_of_its_bead(cx: &mut TestAppContext) {
+    a_move_shows_with_no_foot_pinned(true, 16, cx);
+}
+
+/// A move that is in view already moves nothing as it is picked, and a number
+/// that is no move's leads nowhere.
+#[gpui::test]
+fn a_number_moves_no_card_whose_move_is_in_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = parked_low(&yard, false, 16, cx);
+    let picked = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().picked_move("bead-s"))
+    };
+    cx.simulate_keystrokes("9");
+    let_go(cx, "9");
+    frames(cx);
+    assert_eq!((picked(cx), scrolled(&view, cx)), (None, px(0.)));
+    let end = view.read_with(cx, |v, _| v.decision.max_offset().y);
+    for back in [10., 30., 50.] {
+        scroll_to(&view, px(back) - end, cx);
+        for (key, at) in [("1", "decide move bead-s 1"), ("2", "decide move bead-s 2")] {
+            assert!(seen(&view, at, cx), "{back} {key}");
+            cx.simulate_keystrokes(key);
+            let_go(cx, key);
+            frames(cx);
+            assert_eq!(scrolled(&view, cx), px(back) - end, "{key}");
+        }
+    }
+    assert_eq!(picked(cx), Some(2));
+}
+
+/// A refusal that comes while the settings stand over its card is in view once
+/// they are shut.
+#[gpui::test]
+fn a_refusal_that_came_under_the_settings_is_in_view_after(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = in_a_low_pane(&yard, &file, 18, cx);
+    yard.answer("DeclineAsk", r#"{"error": "airy is no peer of this yard"}"#);
+    begins_to_decline(cx);
+    cx.simulate_input("not this week");
+    frames(cx);
+    view.update_in(cx, |v, window, cx| {
+        v.decide(window, cx);
+        v.decision.set_offset(gpui::Point::default());
+        v.toggle_settings(window, cx);
+    });
+    wait(cx, "the refusal", |cx| {
+        !refused_of(&view, cx, "bead-s", 7).is_empty()
+    });
+    frames(cx);
+    assert!(!drawn(cx, "refused bead-s 7"));
+    view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
+    frames(cx);
+    assert!(!drawn(cx, "decide pinned"), "no foot has room here");
+    assert!(seen(&view, "refused bead-s 7", cx));
 }

@@ -764,9 +764,9 @@ fn reads_anew(
 
 /// A value that is still being typed as its ask is dealt with elsewhere runs on
 /// into no field of the next one, and Return gives nothing there: the window
-/// says that it is dropped. After a pause the next value is taken whole.
-#[gpui::test]
-fn a_value_typed_on_goes_to_no_other_ask(cx: &mut TestAppContext) {
+/// says that it is dropped. After a pause the next value is taken whole. The
+/// same where its card was left before and is `back`.
+fn typed_on_past_its_ask(back: bool, cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("footplate/settings.json");
     let yard = Yard::start();
@@ -774,6 +774,14 @@ fn a_value_typed_on_goes_to_no_other_ask(cx: &mut TestAppContext) {
     yard.answer("GiveSecret", r#"{"result": {"given": ["MAIL_TOKEN"]}}"#);
     yard.answer("Bead", &bead_secret(&["MAIL_TOKEN"], &[7, 8]));
     let clock = hold_cards(&view, cx);
+    if back {
+        for key in ["[", "]"] {
+            cx.simulate_keystrokes(&format!("secondary-{key}"));
+            let_go(cx, key);
+            frames(cx);
+        }
+        later(&clock, 5_000);
+    }
     cx.simulate_keystrokes("escape i");
     cx.simulate_input("the-");
     let next = queued_secret(&["MAIL_TOKEN"], 8, "", &[]);
@@ -799,6 +807,39 @@ fn a_value_typed_on_goes_to_no_other_ask(cx: &mut TestAppContext) {
     let sent = &yard.asked("GiveSecret")[0];
     assert_eq!(sent["ask"], json!(8));
     assert_eq!(sent["values"], json!({"MAIL_TOKEN": "mail-value"}));
+}
+
+#[gpui::test]
+fn a_value_typed_on_goes_to_no_other_ask(cx: &mut TestAppContext) {
+    typed_on_past_its_ask(false, cx);
+}
+
+#[gpui::test]
+fn a_value_typed_on_a_card_come_back_to_goes_to_no_other_ask(cx: &mut TestAppContext) {
+    typed_on_past_its_ask(true, cx);
+}
+
+/// A value for the new name an ask wants, once the first one was cut, is said to
+/// be dropped as well where the ask is given to elsewhere.
+#[gpui::test]
+fn a_value_for_the_new_name_is_said_to_be_dropped_with_its_ask(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_secret_ask(&yard, &["BOOKS_TOKEN"], &file, cx);
+    let clock = hold_cards(&view, cx);
+    cx.simulate_keystrokes("escape i");
+    cx.simulate_input("the-");
+    let renamed = queued_secret(&["MAIL_TOKEN"], 7, "", &[]);
+    reads_anew(&yard, (&[renamed], &[]), &view, cx);
+    assert_eq!(refused_of(&view, cx, "bead-s", 7), asks::VALUE_CHANGED);
+    later(&clock, 5_000);
+    cx.simulate_input("mail-");
+    assert_eq!(secret_field(&view, cx).0, "mail-");
+    let given = queued_secret(&["MAIL_TOKEN"], 7, "answered", &["MAIL_TOKEN"]);
+    reads_anew(&yard, (&[], &[given]), &view, cx);
+    assert_eq!(notice(&view, cx), asks::VALUE_GONE);
+    assert_eq!(secret_field(&view, cx).0, "");
 }
 
 /// A Return typed on over a secret's card that opened by itself gives nothing;
@@ -1141,9 +1182,8 @@ fn a_prompt_that_goes_out_of_view_says_so_over_the_window(cx: &mut TestAppContex
 }
 
 /// A yard that is opened anew while a value waits for its prompt says that
-/// nothing was sent.
-#[gpui::test]
-fn a_prompt_of_a_yard_opened_anew_says_that_nothing_was_sent(cx: &mut TestAppContext) {
+/// nothing was sent, by the name it has then: it may be `renamed` meanwhile.
+fn opened_anew_under_a_prompt(renamed: bool, cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("footplate/settings.json");
     let yard = Yard::start();
@@ -1153,8 +1193,17 @@ fn a_prompt_of_a_yard_opened_anew_says_that_nothing_was_sent(cx: &mut TestAppCon
     cx.simulate_input("the-value");
     cx.simulate_keystrokes("enter");
     frames(cx);
+    if renamed {
+        view.update_in(cx, |v, window, cx| {
+            v.adding = Some(Adding::Rename(v.yard.clone()));
+            (v.yard_name).update(cx, |field, cx| field.set_value("shed", window, cx));
+        });
+        view.update(cx, |v, cx| v.rename_yard(cx));
+        frames(cx);
+    }
     assert!(!closed.get());
     let name = view.read_with(cx, |v, _| v.yard.clone());
+    assert_eq!(name == "shed", renamed);
     view.update(cx, |v, cx| v.reopen_anew(Some(&name), cx));
     wait(cx, "the bead read again", |cx| {
         view.read_with(cx, |v, _| v.model.is_some()) && has_bead(&view, cx, "bead-s")
@@ -1162,8 +1211,54 @@ fn a_prompt_of_a_yard_opened_anew_says_that_nothing_was_sent(cx: &mut TestAppCon
     frames(cx);
     assert!(closed.get());
     let says = notice(&view, cx);
-    assert!(says.starts_with("Not sent: the connection to "), "{says}");
+    let begins = format!("Not sent: the connection to {name} ");
+    assert!(says.starts_with(&begins), "{says}");
     assert!(yard.asked("GiveSecret").is_empty());
+}
+
+#[gpui::test]
+fn a_prompt_of_a_yard_opened_anew_says_that_nothing_was_sent(cx: &mut TestAppContext) {
+    opened_anew_under_a_prompt(false, cx);
+}
+
+#[gpui::test]
+fn a_prompt_of_a_yard_with_another_name_says_that_one(cx: &mut TestAppContext) {
+    opened_anew_under_a_prompt(true, cx);
+}
+
+/// The same of a yard that the environment names, which is in no list.
+#[gpui::test]
+fn a_prompt_of_the_environment_s_yard_says_that_nothing_was_sent(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start_tcp();
+    a_yard_of_jo(&yard);
+    let (row, bead) = weighty_secret(&["BOOKS_TOKEN"], "");
+    yard.answer("UserAsks", &queue(&[row]));
+    yard.answer("Bead", &bead);
+    let token = dir.path().join("mac.token");
+    yard::keep_token(&token, crate::fake::TOKEN).unwrap();
+    let env = Env {
+        yard: Some(yard.address().to_string()),
+        token_file: Some(token),
+        socket: dir.path().join("yard.sock"),
+    };
+    let (view, cx) = opened_on_the_ask(env, &file, cx);
+    let (_prompt, closed) = unlock_stands_until(&view, cx);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("the-value");
+    cx.simulate_keystrokes("enter");
+    frames(cx);
+    assert!(!closed.get());
+    view.update(cx, |v, cx| v.reopen_anew(None, cx));
+    wait(cx, "the yard again", |cx| {
+        view.read_with(cx, |v, _| v.model.is_some())
+    });
+    frames(cx);
+    assert!(closed.get());
+    let says = notice(&view, cx);
+    assert!(says.starts_with("Not sent: the connection to "), "{says}");
 }
 
 /// An event of the yard has the open asks read alone, which does not say what
@@ -1302,6 +1397,46 @@ fn a_value_left_with_its_yard_cuts_nothing_in_the_next(cx: &mut TestAppContext) 
     assert_eq!(secret_field(&view, cx).0, "");
 }
 
+/// Two yards may have an ask of the same bead and number: nothing is said of the
+/// one's in the other, and what is typed there at once is taken.
+#[gpui::test]
+fn a_value_left_with_its_yard_is_not_said_to_be_dropped_by_the_next(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    let (view, cx) = beside_a_second_yard(dir.path(), (&near, &second), cx);
+    let row = queued_secret(&["MAIL_TOKEN"], 7, "", &[]);
+    second.answer("Bead", &bead_secret(&["MAIL_TOKEN"], &[7]));
+    let clock = hold_cards(&view, cx);
+    cx.simulate_keystrokes("secondary-2");
+    let_go(cx, "2");
+    reads_anew(&second, (&[row], &[]), &view, cx);
+    to_card(&view, "bead-s", cx);
+    cx.simulate_keystrokes("secondary-1");
+    let_go(cx, "1");
+    frames(cx);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    later(&clock, 5_000);
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("the-value");
+    assert_eq!(secret_field(&view, cx).0, "the-value");
+    later(&clock, 5_000);
+    cx.simulate_keystrokes("secondary-2");
+    let_go(cx, "2");
+    frames(cx);
+    let open = view.read_with(cx, |v, _| (v.yard.clone(), v.open_ask()));
+    let at = ("bead-s".to_string(), 7);
+    assert_eq!(open, ("second home".to_string(), Some(at)));
+    assert_eq!(refused_of(&view, cx, "bead-s", 7), "");
+    cx.simulate_keystrokes("i");
+    for letter in ["n", "e", "w"] {
+        later(&clock, 150);
+        cx.simulate_keystrokes(letter);
+        let_go(cx, letter);
+        frames(cx);
+    }
+    assert_eq!(secret_field(&view, cx).0, "new");
+}
+
 /// A yard that is taken from the list while a prompt of it is up says why it is
 /// gone, and not to answer there again.
 fn removed_under_a_prompt(by_its_owner: bool, says: &str, cx: &mut TestAppContext) {
@@ -1395,4 +1530,77 @@ fn decide_is_come_back_to_on_the_ask_it_was_left_on(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_older_ask_that_came_meanwhile_does_not_take_its_place(cx: &mut TestAppContext) {
     back_in_decide(true, cx);
+}
+
+/// So is a yard: on the question it was left on, though an older one of the same
+/// bead came back while another yard showed.
+#[gpui::test]
+fn a_yard_is_come_back_to_on_the_ask_it_was_left_on(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    let (view, cx) = beside_a_second_yard(dir.path(), (&near, &second), cx);
+    let all: Value = serde_json::from_str(&asks_three()).unwrap();
+    let rows = all["result"]["open"].as_array().unwrap().clone();
+    near.answer("Bead", &bead_three());
+    reads_anew(&near, (&rows[1..2], &[]), &view, cx);
+    to_card(&view, "bead-a", cx);
+    let open = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.open_ask());
+    let at = Some(("bead-a".to_string(), 4));
+    assert_eq!(open(cx), at);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("half a word");
+    let session = view.read_with(cx, |v, _| v.session);
+    cx.simulate_keystrokes("secondary-2");
+    frames(cx);
+    let asks = json!({"open": rows[..2], "decided": []});
+    near.answer("UserAsks", &json!({ "result": asks }).to_string());
+    let read = OpenQueue::whole(serde_json::from_value(asks).unwrap());
+    view.update(cx, |v, cx| {
+        let stamp = v.stamp_in(session);
+        assert!(v.queue_in(session, stamp, read, cx));
+    });
+    frames(cx);
+    cx.simulate_keystrokes("secondary-1");
+    frames(cx);
+    assert_eq!(open(cx), at);
+    assert_eq!(typed(&view, cx), "half a word");
+}
+
+/// A card under Put Aside that was open as Decide was left is come back to where
+/// its question waits again by now: among the ones that wait, with its own card.
+#[gpui::test]
+fn a_put_aside_card_that_waits_again_is_come_back_to(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let all: Value = serde_json::from_str(&asks_three()).unwrap();
+    let rows = all["result"]["open"].as_array().unwrap().clone();
+    let mut aside = rows[1].clone();
+    aside["state"] = json!("put aside");
+    let whole = json!({"open": rows[..1], "decided": [aside]});
+    yard.answer("UserAsks", &json!({ "result": whole }).to_string());
+    yard.answer("Bead", &bead_three());
+    let (view, cx) = opened_at(env_on(&yard, &file), &file, cx);
+    wait(cx, "the history", |cx| {
+        view.read_with(cx, |v, _| {
+            (v.model.as_ref()).is_some_and(|m| m.decided_count() == 1)
+        })
+    });
+    to_decisions(&view, cx);
+    view.update(cx, |v, _| {
+        v.decide_section = super::decide::DecideSection::Aside
+    });
+    open_decided(&view, cx, "bead-a", 4);
+    frames(cx);
+    let at = Some(("bead-a".to_string(), 4));
+    assert_eq!(view.read_with(cx, |v, _| v.open_ask()), at);
+    cx.simulate_keystrokes("secondary-[");
+    frames(cx);
+    reads_anew(&yard, (&rows[..2], &[]), &view, cx);
+    cx.simulate_keystrokes("secondary-]");
+    frames(cx);
+    let stands = view.read_with(cx, |v, _| (v.open_ask(), v.decide_history_list()));
+    assert_eq!(stands, (at, false));
 }
