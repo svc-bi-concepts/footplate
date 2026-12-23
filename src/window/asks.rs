@@ -182,18 +182,30 @@ pub(crate) struct Unlocking {
     id: u64,
     session: u64,
     of: Option<(String, u64)>,
-    /// What the ask was about as the prompt was asked for, and what its card
-    /// would have answered.
-    about: Option<Weighed>,
-    answer: Option<AnswerAction>,
+    pressed: Option<Pressed>,
     prompt: unlock::Prompt,
     /// What puts the card back where nothing is sent.
     cancel: Sent,
 }
 
+/// How an ask and its card stood as the prompt was asked for.
+#[derive(Clone)]
+struct Pressed {
+    about: Weighed,
+    /// What the card would have answered. None of a command or a secret.
+    answer: Option<AnswerAction>,
+    /// Whether the ask was among the open ones, and not one put aside or in
+    /// the history.
+    open: bool,
+    files: usize,
+}
+
 /// What a card says whose ask changed under the prompt of its unlock.
 pub(super) const UNLOCK_CHANGED: &str =
     "Not sent: this changed while the unlock was asked for. Read it again first.";
+
+/// What a secret's card says that wants another value than the one typed.
+pub(super) const VALUE_CHANGED: &str = "This wants another value by now, and the one you typed is dropped. Read it again, then type the value anew.";
 
 /// What is done for the following session of a yard once a prompt was answered.
 type Sent = Box<dyn FnOnce(&mut Footplate, u64, &mut Context<Footplate>)>;
@@ -525,15 +537,35 @@ impl Footplate {
         // stands as the ask says: shown where the yard marks its value
         // no secret, hidden elsewhere.
         let ask = self.open_ask();
-        if ask != self.secret_for {
+        let shown = ask.as_ref().is_some_and(|(bead, ask)| {
+            self.model
+                .as_ref()
+                .is_some_and(|m| !m.concealed(bead, *ask))
+        });
+        let wants = ask.as_ref().and_then(|(bead, ask)| {
+            let model = self.model.as_ref()?;
+            model.secret(bead, *ask)?;
+            Some(Weighed::of(model, bead, *ask))
+        });
+        if ask == self.secret_for {
+            // What was typed for one name or source goes under no other that
+            // the same ask wants instead.
+            let another = (self.secret_wants.as_ref().zip(wants.as_ref()))
+                .is_some_and(|(typed_for, now)| typed_for.for_another(now));
+            if another {
+                let typed = self.secret_begun(cx);
+                self.forget_secret(cx);
+                self.set_secret_shown(shown, cx);
+                if let Some(at) = ask.clone().filter(|_| typed) {
+                    self.refused_in(self.session, at, VALUE_CHANGED.to_string(), cx);
+                }
+            }
+            self.secret_wants = wants.or(self.secret_wants.take());
+        } else {
             self.forget_secret(cx);
             self.secret_for = ask.clone();
+            self.secret_wants = wants;
             self.secret_left += 1;
-            let shown = ask.as_ref().is_some_and(|(bead, ask)| {
-                self.model
-                    .as_ref()
-                    .is_some_and(|m| !m.concealed(bead, *ask))
-            });
             self.set_secret_shown(shown, cx);
             // The secret shots pose a value in the field, hidden and
             // shown: a debug build's alone, as the settings and the
@@ -696,6 +728,11 @@ impl Footplate {
         self.secret_typed.clear();
         set_input_value(self.handle, &self.secret, String::new(), cx);
         cx.notify();
+    }
+
+    /// Whether anything is typed for the ask the secret field is for.
+    fn secret_begun(&self, cx: &gpui::App) -> bool {
+        !self.secret_typed.is_empty() || !self.secret.read(cx).value().is_empty()
     }
 
     /// Draws the secret as typed, for a look, or as marks again: the
@@ -1174,11 +1211,17 @@ impl Footplate {
                 stands.prompt.close();
             }
         }
-        let about = (of.as_ref()).and_then(|(bead, ask)| {
+        let pressed = (of.as_ref()).and_then(|(bead, ask)| {
+            let answer = self.answer_on(session, bead, *ask, cx).flatten();
+            let files = self.card_files(bead, *ask).len();
             let model = self.model_in(session)?;
-            Some(Weighed::of(model, bead, *ask))
+            Some(Pressed {
+                about: Weighed::of(model, bead, *ask),
+                answer,
+                open: model.asks_still(bead, *ask),
+                files,
+            })
         });
-        let answer = (of.as_ref()).and_then(|(bead, ask)| self.answer_on(session, bead, *ask, cx));
         let held = self.test_prompt.take();
         // A test fixed the gate: answered at once, with no prompt.
         if held.is_none()
@@ -1197,8 +1240,7 @@ impl Footplate {
             id,
             session,
             of,
-            about,
-            answer,
+            pressed,
             prompt,
             cancel: Box::new(cancel),
         });
@@ -1235,18 +1277,25 @@ impl Footplate {
         gone
     }
 
-    /// What the card of an ask would answer as it stands: the options picked
-    /// on it and the words typed there. None of a command or a secret, which
-    /// go by neither, nor where its card is not in view and nobody types in it.
+    /// What the card of an ask would answer as it stands, by the options picked
+    /// on it and the words typed there: with neither it is nothing. None where
+    /// that is not known: of a command or a secret, which go by neither, where
+    /// the card is not in view and nobody types in it, and until the yard was
+    /// read as far as the card needs, its bead and what became of an ask that
+    /// was put aside.
     fn answer_on(
         &self,
         session: u64,
         bead: &str,
         ask: u64,
         cx: &gpui::App,
-    ) -> Option<AnswerAction> {
+    ) -> Option<Option<AnswerAction>> {
         let model = (self.model.as_ref()).filter(|_| session == self.session)?;
         if model.run(bead, ask).is_some() || model.secret(bead, ask).is_some() {
+            return None;
+        }
+        model.bead_ask(bead, ask)?;
+        if self.no_longer_aside(bead, ask) {
             return None;
         }
         let at = (bead.to_string(), ask);
@@ -1256,16 +1305,18 @@ impl Footplate {
                 .read(cx)
                 .value(),
         };
-        model.answer_action(bead, ask, &words)
+        Some(model.answer_action(bead, ask, &words))
     }
 
-    /// Ends each unlock whose card says another thing than its prompt was asked
-    /// for. Where the ask changed the yard would run the command it has now,
-    /// which nobody has seen, or take a pick for another one's sender: nothing
-    /// is sent, and the card says so. Where the person picked another option
-    /// since, or typed on, it is what they answer now that counts, and takes a
-    /// press of its own. A yard that is followed no more, or was opened anew,
-    /// asks again as well.
+    /// Ends each unlock whose card would send another thing than its prompt was
+    /// asked for. Where the ask changed the yard would run the command it has
+    /// now, which nobody has seen, or take a pick for another one's sender:
+    /// nothing is sent, and the card says so. Where the person changed or took
+    /// back their pick since, typed on, attached a file or began another value,
+    /// it is what stands on the card now that counts, and takes a press of its
+    /// own. One of an ask that was open and is no more would send nothing, and
+    /// keeps every other command from being approved. A yard that is followed no
+    /// more, or was opened anew, asks again as well.
     pub(crate) fn drop_changed_unlocks(&mut self, cx: &mut Context<Self>) {
         let followed = |this: &Self, session: u64| {
             session == this.session || this.held.values().any(|held| held.session == session)
@@ -1279,35 +1330,47 @@ impl Footplate {
         }
         let asked: Vec<_> = (self.unlocks.iter())
             .filter_map(|stands| {
-                let at = stands.of.clone()?;
-                Some((
-                    stands.session,
-                    at,
-                    stands.about.clone()?,
-                    stands.answer.clone(),
-                ))
+                Some((stands.session, stands.of.clone()?, stands.pressed.clone()?))
             })
             .collect();
-        for (session, at, about, answer) in asked {
-            let Some(now) = (self.model_in(session)).map(|m| Weighed::of(m, &at.0, at.1)) else {
+        for (session, at, pressed) in asked {
+            let of = (at.0.as_str(), at.1);
+            let Some(model) = self.model_in(session) else {
                 continue;
             };
-            if about.changed(&now) {
+            let now = Weighed::of(model, of.0, of.1);
+            let open = model.asks_still(of.0, of.1);
+            let secret = model.secret(of.0, of.1).is_some();
+            if pressed.open && !open {
+                self.let_unlock_go(session, of, false, cx);
+            } else if pressed.about.changed(&now) {
                 // A value that was typed for this very name is back in its
                 // field, and one for another goes nowhere.
-                let kept = !about.for_another(&now);
-                let secret =
-                    (self.model_in(session)).is_some_and(|m| m.secret(&at.0, at.1).is_some());
-                self.let_unlock_go(session, (&at.0, at.1), kept, cx);
+                let kept = !pressed.about.for_another(&now);
+                self.let_unlock_go(session, of, kept, cx);
                 let again = match secret && !kept {
                     true => " Then type the value anew.",
                     false => "",
                 };
                 self.refused_in(session, at, format!("{UNLOCK_CHANGED}{again}"), cx);
-            } else if let Some(answer) = answer
-                && (self.answer_on(session, &at.0, at.1, cx)).is_some_and(|now| now != answer)
+            } else if session == self.session
+                && self.secret_for.as_ref() == Some(&at)
+                && secret
+                && self.secret_begun(cx)
             {
-                self.let_unlock_go(session, (&at.0, at.1), true, cx);
+                // The field was empty as the prompt came: what stands there
+                // now is the value they mean.
+                self.let_unlock_go(session, of, false, cx);
+                self.refused_in(session, at, UNLOCK_CHANGED.to_string(), cx);
+            } else if let Some(answer) = pressed.answer {
+                let card = self.answer_on(session, of.0, of.1, cx);
+                let other = card.is_some_and(|now| now != Some(answer));
+                // An answer carries no file.
+                let attached =
+                    session == self.session && self.card_files(of.0, of.1).len() > pressed.files;
+                if other || attached {
+                    self.let_unlock_go(session, of, true, cx);
+                }
             }
         }
     }
@@ -1501,6 +1564,9 @@ impl Footplate {
         let at = (bead.clone(), ask);
         let left = self.secret_left;
         let names: Vec<String> = values.iter().map(|(name, _)| name.clone()).collect();
+        let wanted = self
+            .model_in(session)
+            .map(|model| Weighed::of(model, &bead, ask));
         let from = self.filed_here(session, &bead, ask);
         self.write_out_in(
             session,
@@ -1543,7 +1609,14 @@ impl Footplate {
                     this.answered_in(session, from, (bead, ask), said, cx);
                 }
                 Err(stopped) => {
-                    if stopped.lost {
+                    let now = this
+                        .model_in(session)
+                        .map(|model| Weighed::of(model, &at.0, at.1));
+                    let another =
+                        (wanted.zip(now)).is_some_and(|(then, now)| then.for_another(&now));
+                    if stopped.lost && another {
+                        this.refused_in(session, at.clone(), VALUE_CHANGED.to_string(), cx);
+                    } else if stopped.lost {
                         this.give_kept(session, &at, left, stopped.values, cx);
                     }
                     let write = Write::Give { names };
@@ -1575,8 +1648,7 @@ impl Footplate {
         if session != self.session
             || self.secret_left != left
             || self.secret_for.as_ref() != Some(at)
-            || !self.secret_typed.is_empty()
-            || !self.secret.read(cx).value().is_empty()
+            || self.secret_begun(cx)
         {
             return;
         }
@@ -2089,7 +2161,17 @@ impl Footplate {
                 .map(|(bead, ask, _)| (bead.clone(), *ask)),
         );
         for (bead, ask, write) in not_recorded {
-            self.refused_in(session, (bead, ask), write.not_taken().to_string(), cx);
+            let at = (bead, ask);
+            // No card asks for a value again that is wanted no more.
+            let said = match session == self.session {
+                true => self.refused.get(&at),
+                false => (self.held.values())
+                    .find(|held| held.session == session)
+                    .and_then(|held| held.refused.get(&at)),
+            };
+            if said.is_none_or(|why| why != VALUE_CHANGED) {
+                self.refused_in(session, at, write.not_taken().to_string(), cx);
+            }
         }
         // A later queue read may close an ask another way after this card
         // said it was still open. That warning describes only the queue

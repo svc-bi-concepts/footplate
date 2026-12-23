@@ -2274,7 +2274,7 @@ fn to_build(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
 /// The window on the yard at `yard.sock` in `dir`, which is tried again after
 /// a breath where it went away.
 #[cfg(unix)]
-fn watched<'a>(
+pub(super) fn watched<'a>(
     dir: &tempfile::TempDir,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
@@ -2294,7 +2294,7 @@ fn watched<'a>(
 /// Stops `yard`, waits until the window says that it reconnects, and starts
 /// it again at its socket: the yard as the window found it again.
 #[cfg(unix)]
-fn lost_and_found(
+pub(super) fn lost_and_found(
     yard: Yard,
     start: impl FnOnce() -> Yard,
     view: &Entity<Footplate>,

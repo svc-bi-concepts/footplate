@@ -899,6 +899,9 @@ pub struct Footplate {
     secret_typed: Vec<String>,
     /// The ask the field and those values are for.
     secret_for: Option<(String, u64)>,
+    /// What that ask wanted a value for as they were typed: once it wants
+    /// another, they are given under no other name.
+    secret_wants: Option<seen::Weighed>,
     /// How many times the card the field is for was left for another: a
     /// give's values come back to the card they were typed on only if it
     /// was not left meanwhile, since leaving the card forgets them.
@@ -1875,6 +1878,7 @@ impl Footplate {
             filter,
             secret_typed: Vec::new(),
             secret_for: None,
+            secret_wants: None,
             secret_left: 0,
             secret_shown: false,
             typeback,
@@ -2492,6 +2496,7 @@ mod tests {
     mod route_rows;
     mod seams;
     mod settings_pane;
+    mod unlock_ends;
     mod window_behind;
     mod yard_tables;
 

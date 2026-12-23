@@ -197,7 +197,9 @@ The window, its state and the yard:
     (`settled_in`) and `Model::settle_notes` from each bead read, since a note
     leaves the ask open. A give's value is kept in the secret field and
     `secret_typed` alone (`give_kept`), never in the line, and leaving the
-    card forgets it.
+    card forgets it. So does the ask as it wants another name or source than
+    the value was typed for (`Footplate::secret_wants`), which its card says
+    (`VALUE_CHANGED`).
 
     What is typed stays with the ask it was typed on, whatever opens, answers
     or refuses meanwhile: the open card's words in the line, the others' in
@@ -236,11 +238,13 @@ The window, its state and the yard:
     `unlocks_of`), and a prompt goes as well (`drop_changed_unlocks`, at each
     frame and as one is passed) once its ask says another thing than it was
     asked for (`seen::Weighed`: the card says so, and a secret's value is back
-    in its field unless it was for another name), once another option or other
-    words stand on its card (`answer_on`), and with a yard that is followed no
-    more or was opened anew. Nothing is sent then.
-    `Footplate::test_prompt` lets a test hold that prompt
-    (`src/window/tests/declines.rs`, `read_first.rs`).
+    in its field unless it was for another name), once another option, none or
+    other words stand on its card (`answer_on`, which tells that from a card
+    that is not known yet) or a file was put on it, once another value is typed
+    in a secret's field, once an ask that was open at the press is open no more,
+    and with a yard that is followed no more or was opened anew. Nothing is sent
+    then. `Footplate::test_prompt` lets a test hold that prompt
+    (`src/window/tests/declines.rs`, `read_first.rs`, `unlock_ends.rs`).
 
     A press never answers the card that opened under it. A card that opened by
     itself, as the yard took the one before it, takes no answer for

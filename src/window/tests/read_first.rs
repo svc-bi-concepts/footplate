@@ -22,7 +22,7 @@ pub(super) fn frames(cx: &mut VisualTestContext) {
 }
 
 /// Tells the window that something was said on `bead`: it reads it again.
-fn noted(yard: &Yard, seq: u64, bead: &str) {
+pub(super) fn noted(yard: &Yard, seq: u64, bead: &str) {
     yard.emit(
         &json!({"seq": seq, "kind": "noted", "actor": "yardmaster", "bead": bead,
             "data": {"note": seq}, "at": "2026-10-10T12:00:00Z"})

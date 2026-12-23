@@ -450,8 +450,10 @@ Every secret ask is weighty, so giving passes the system unlock first: on a
 Mac, Touch ID, a paired watch or the login password; on Linux, polkit as
 described under run asks. Its cancel sends nothing and keeps what was typed
 for another try, and so does putting the ask aside meanwhile where the yard
-does not take that, or its question being worded anew. A value for a name the
-ask no longer wants is dropped, and the card says to type it anew. Where no
+does not take that, or its question being worded anew. A value typed anew
+under the prompt ends it and stays in the field, where Enter asks for the
+unlock of that one. A value for a name or a source the ask no longer wants is
+dropped, with a prompt up or none, and the card says to type it anew. Where no
 system unlock is offered, the card asks for its number in a separate field before the value: `i` types the number first, then
 the value, and the value goes only when the number matches.
 
@@ -530,8 +532,10 @@ aside: its prompt goes away, and passed at that very moment it runs nothing,
 even once you left the decline. **Approve** then asks anew. An unlock is also
 only for what the card said as you pressed: where the command, what runs after
 it or an option changes while the prompt stands, the prompt goes away, nothing is
-sent and the card says why. So it does where you pick another option or type on
-under the prompt: Enter then asks for the unlock of what stands on the card.
+sent and the card says why. So it does where you pick another option, take your
+pick back, type on or attach a file under the prompt: Enter then asks for the
+unlock of what stands on the card, if it can go. The prompt of a question or a
+command that was dealt with elsewhere goes by itself as well.
 Approving calls
 `ApproveAsk`, which names the ask and nothing of the command: the yard runs
 what it stored. The notice says `Approved, command ran`, with the command and
