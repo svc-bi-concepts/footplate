@@ -8004,7 +8004,7 @@ mod tests {
                         fs::write(
                             &program,
                             format!(
-                                "#!/bin/sh\nTMPDIR='{tmp_dir}' exec /bin/sh '{script}' \"$@\"\n"
+                                "#!/bin/sh\nHOME='{tmp_dir}' TMPDIR='{tmp_dir}' exec /bin/sh '{script}' \"$@\"\n"
                             ),
                         )
                         .unwrap();
@@ -8019,7 +8019,7 @@ mod tests {
                             let depots = yardr.depots().unwrap();
                             depots.into_iter().map(|depot| depot.name).collect()
                         };
-                        assert_eq!(names(), ["yardr", "footplate", "notes"]);
+                        assert_eq!(names(), ["footplate", "notes", "yardr"]);
                         let web = yardr
                             .clone_depot("web", "https://example.com/web", "")
                             .unwrap();
@@ -8027,6 +8027,7 @@ mod tests {
                             (web.kind.as_str(), web.base.as_str()),
                             ("git", "origin/main")
                         );
+                        assert!(std::path::Path::new(&web.path).join(".git").is_dir());
                         assert_eq!(yardr.depot_pointer("web").unwrap(), None);
                         yardr.init_depot("web", "claude", "jo").unwrap();
                         assert_eq!(

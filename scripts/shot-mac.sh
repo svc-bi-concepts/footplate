@@ -127,6 +127,15 @@ printf '%s\n' '[{"key": "operator_style", "value": "show", "from": "set"}, {"key
 case "$state" in stopped|setup) up=false ;; *) up=true ;; esac
 case "$state" in yard-start-at-login-on) login=true ;; *) login=false ;; esac
 printf '%s\n' '{"home": "/tmp/shot-yard", "name": "shot", "operator": "Jo", "server": {"running": '"$up"', "cli_build": "shot"}, "daemon": {"running": '"$up"', "pid": 0, "service": {"supported": true, "manager": "launchd", "name": "dev.yardr.shot", "file": "/tmp/shot.plist", "installed": '"$login"', "loaded": false}}, "herdr_login_service": {"supported": true, "manager": "launchd", "name": "dev.herdr.shot", "file": "/tmp/shot-herdr.plist", "installed": '"$login"', "loaded": false}, "web": {"views": [], "service": {"supported": true, "manager": "launchd", "name": "dev.yardr.shot-web", "file": "/tmp/shot-web.plist", "installed": false, "loaded": false}}}' > "$bin_dir/status.json"
+# The folders of the demo's depots (serve_depots in src/shot.rs), so that one
+# can be edited: empty repositories, and two plain folders.
+if [ "$state" = demo ]; then
+    mkdir -p "$T/home/Projects/drafts" "$T/home/Projects/notes"
+    for name in footplate signalbox yardr; do
+        git init -q "$T/home/Projects/$name"
+        git -C "$T/home/Projects/$name" symbolic-ref HEAD refs/heads/main
+    done
+fi
 # The look is the window's own setting, so the system's stays as it is. An
 # absolute XDG_CONFIG_HOME wins over ~/Library on macOS. A yard at an address
 # opens from the settings: one far yard, open, with the look in the same file,

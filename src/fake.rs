@@ -461,7 +461,8 @@ impl Yard {
 
     /// The records of the depots a shot's `Flows` name, for its local yardr.
     #[cfg(all(unix, debug_assertions))]
-    pub fn shot_depots(&self, depots: Vec<Value>) {
+    pub fn shot_depots(&self, mut depots: Vec<Value>) {
+        depots.sort_by_key(|depot| depot["name"].to_string());
         self.shared.state.lock().unwrap().shot_depots = depots;
     }
 
@@ -2062,7 +2063,7 @@ fn shot_depot(state: &mut State, body: &[u8]) -> Result<Value, String> {
             let clone = !flag("--clone").is_empty();
             let path = match names.get(2) {
                 Some(path) => path.to_string(),
-                None => format!("/tmp/shot-yard/depots/{name}"),
+                None => return Err(unread()),
             };
             let base = match clone {
                 true => "origin/main",

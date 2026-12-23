@@ -128,14 +128,19 @@ pub(crate) fn short_path(path: &str, home: Option<&Path>) -> String {
     }
 }
 
+/// What is said of a depot that is pointed at no flow of the yard's, and so
+/// goes by the one its repository brings.
+const REPOSITORY_S_OWN: &str = "The Repository’s Own";
+
 /// The flow a depot's own beads follow, as the yard tells it: none where it
-/// has none, or the yard could not read it.
+/// has none of its own but only some types' flows, or the yard could not read
+/// it. Edit… offers it in the same words.
 fn flow_of(depot: Option<&FlowDepot>) -> Option<&str> {
-    let flows = &depot?.flows;
-    (flows.iter())
-        .find(|flow| flow.flow_type.is_empty())
-        .or(flows.first())
-        .map(|flow| flow.name.as_str())
+    let flow = (depot?.flows.iter()).find(|flow| flow.flow_type.is_empty())?;
+    Some(match flow.source.starts_with("repo") {
+        true => REPOSITORY_S_OWN,
+        false => &flow.name,
+    })
 }
 
 /// What goes with a depot that is removed, and what stays.
@@ -891,4 +896,33 @@ const FAR_NOTE: &str = "This yard runs on another machine. Its yardmaster can ad
 /// The head's tip: what a depot is.
 pub(crate) fn depots_tip() -> ui::Tip {
     tip_of("Depots", None).help("The folders and repositories this yard’s work is done in.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A depot's flow is the one of its own beads: by its name where it is
+    /// the yard's, and as the repository's where it comes from there.
+    #[test]
+    fn a_depot_s_flow_is_its_own_beads_one() {
+        let depot = |flows: serde_json::Value| -> FlowDepot {
+            serde_json::from_value(serde_json::json!({"name": "web", "flows": flows})).unwrap()
+        };
+        let store = depot(serde_json::json!([
+            {"name": "issue", "type": "issue", "source": "store"},
+            {"name": "default", "type": "", "source": "store"},
+        ]));
+        assert_eq!(flow_of(Some(&store)), Some("default"));
+        for source in ["repo@abcdef0", "repo (directory)"] {
+            let own = depot(serde_json::json!([{"name": "default", "source": source}]));
+            assert_eq!(flow_of(Some(&own)), Some(REPOSITORY_S_OWN));
+        }
+        let typed = depot(serde_json::json!([
+            {"name": "issue", "type": "issue", "source": "store"},
+        ]));
+        assert_eq!(flow_of(Some(&typed)), None);
+        assert_eq!(flow_of(Some(&depot(serde_json::json!([])))), None);
+        assert_eq!(flow_of(None), None);
+    }
 }

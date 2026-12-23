@@ -24,7 +24,7 @@ use super::super::ui::{
     Choice, Picker, button_bezel, button_filled, input as kit_input, segmented, select,
     set_input_value, setting_note,
 };
-use super::{DepotUndo, short_path};
+use super::{DepotUndo, REPOSITORY_S_OWN, flow_of, short_path};
 use crate::api::Providers;
 use crate::model::Model;
 use crate::setup::{self, Depot, Yardr};
@@ -301,13 +301,17 @@ impl DepotForm {
         let Some(pointed) = &edited.flow else {
             return (Vec::new(), String::new());
         };
+        // With no flow of the yard's a repository goes by its own, unless
+        // the yard found none there.
+        let told = model.and_then(|model| model.depot(&edited.was.name));
+        let bare = pointed.is_none() && told.is_some() && flow_of(told).is_none();
         // A flow of the repository it is pointed at is none of the yard's.
         let own = pointed.iter().filter(|flow| !edited.flows.contains(flow));
         let choices = (edited.flows.iter().chain(own))
             .map(|flow| Choice::new(flow.clone(), flow.clone(), format!("depot pick {flow}")))
-            .chain([none(match edited.was.is_dir() {
+            .chain([none(match edited.was.is_dir() || bare {
                 true => "None",
-                false => "The Repository’s Own",
+                false => REPOSITORY_S_OWN,
             })])
             .collect();
         let stands = pointed.clone().unwrap_or(NONE.to_string());
