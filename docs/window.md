@@ -157,7 +157,21 @@ pairing lives its QR, its code as text, and the minutes the code is good
 for, with End. It is the terminal's `yardr user device pair` in the
 window, for the window's own user. On a yard at an address the row is
 absent, and no pairing call is made; a yard too old for the calls says so
-in its pane. Then
+in its pane. Under it, while the yard is not connected to an edge, Reach
+this yard from anywhere: the terminal's `yardr edge connect
+https://my.yardr.dev` in the window. Connect (Enter) asks the edge for a
+code and opens my.yardr.dev, where you sign in or sign up, enter the code
+and approve the yard. While it waits, the pane shows the code with Copy and
+the minutes it is good for, the edge's key, to compare with the one at
+yardr.dev/edge, and the yard's own; Open my.yardr.dev (Enter) opens the page
+again. Stop, Esc, another row and another yard each end the wait, and the
+yard is as it was. A connect that fails says why in yardr's words, with Try
+again. Once the yard is connected the row is gone, and the foot of Pair a
+phone says so (`Connected to my.yardr.dev as jo/airy`): a phone paired there
+reaches the yard from any network. Where the window cannot tell whether the
+yard is connected there is no such row, and that foot says why.
+Disconnecting, another edge and another name for the yard there are the
+terminal's. Then
 the crew with what each one's session does (`working`,
 `idle`, `blocked`, `not logged in`, `running`, `not running`, `failed to start`), then those
 the linked yards expose, each with what they are there (a crew member or a

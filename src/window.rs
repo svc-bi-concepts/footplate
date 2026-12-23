@@ -38,6 +38,7 @@ mod chrome;
 mod context;
 mod decide;
 mod depot;
+mod edge;
 mod feedback;
 mod firstrun;
 pub(crate) mod home;
@@ -82,8 +83,8 @@ pub(crate) use metrics::{RADIUS_CARD, RADIUS_CONTROL, WINDOW_MIN, WINDOW_MIN_H};
 use rail::{AskText, Film, ImageOpen, Picture, PictureMenu, ViewUp};
 use screen::ScreenOpen;
 use state::{
-    About, Adding, Anchor, ApprovalPairing, Away, Held, MailSeen, OperatorBusy, Piece, Place,
-    SwitchBusy, SwitchFor, Talk,
+    About, Adding, Anchor, ApprovalPairing, Away, EdgeConnecting, Held, MailSeen, OperatorBusy,
+    Piece, Place, SwitchBusy, SwitchFor, Talk,
 };
 use words::count_words;
 
@@ -998,6 +999,15 @@ pub struct Footplate {
     /// The question before stopping: what down would stop, which nothing
     /// has agreed to yet. It stands where the conversation is.
     switch_question: Option<setup::Down>,
+    /// Where the open yard stands with its edge, as the last reading of the
+    /// switch said, for a model made after it. None before one.
+    switch_edge: Option<Result<setup::EdgeStatus, String>>,
+    /// How many connects ended connected: a reading of the switch that began
+    /// before one says nothing newer of the edge.
+    edge_told: u64,
+    /// The connect the edge's pane waits on, and why the last one failed.
+    edge_connect: Option<EdgeConnecting>,
+    edge_failed: Option<String>,
     /// Agents & you in the Yard view: the near yard's operator settings.
     /// The chosen style, the line about the operator as it is typed, what
     /// of the two is underway, whether the yard's own stand in them, and
@@ -1645,6 +1655,10 @@ impl Footplate {
             switch_troubles: Vec::new(),
             switch_note: None,
             switch_question: None,
+            switch_edge: None,
+            edge_told: 0,
+            edge_connect: None,
+            edge_failed: None,
             operator_style: 0,
             operator_about,
             operator_busy: None,
@@ -1785,6 +1799,8 @@ impl Render for Footplate {
         self.sync_lines_picker(window, cx);
         self.sync_menus(window, cx);
         self.sync_dialogs(window, cx);
+        // A connect to the edge ends with its pane, however that was left.
+        self.sync_edge();
         // Agents & you asks yardr as it comes to show, however it came to.
         self.sync_operator(cx);
         // Telemetry's read-only sentence asks whether the web view answers.
@@ -20744,6 +20760,7 @@ yardr.dev
         cx.run_until_parked();
         assert!(drawn(cx, "row teammates"));
         assert!(!drawn(cx, "row pairing"));
+        assert!(!drawn(cx, "row edge"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert!(model.is_operator());
@@ -20801,6 +20818,284 @@ yardr.dev
         assert!(far.asked("DevicePairOpen").is_empty());
         assert!(far.asked("DevicePairClose").is_empty());
         assert_eq!(notice(&view, cx), "");
+    }
+
+    /// The window with a stand-in for yardr that says the open yard is not
+    /// connected to its edge, in decisions, once that is read: the stand-in
+    /// and the pages the window opens.
+    #[cfg(unix)]
+    fn with_no_edge(
+        view: &Entity<Footplate>,
+        dir: &std::path::Path,
+        cx: &mut VisualTestContext,
+    ) -> (PathBuf, Rc<RefCell<Vec<String>>>) {
+        use crate::setup::standin;
+
+        let (means, program, pages) = stand_in_means(dir, false);
+        standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+        standin::answers(&program, "status", 0, &standin::status(false, false));
+        wait(cx, "no reading underway", |cx| settled(view, cx));
+        view.update(cx, |v, _| {
+            v.means = means;
+            v.switch_program = None;
+            v.switch_path = None;
+        });
+        edge_is(view, &program, 0, json!({"connected": false}), cx);
+        to_decisions(view, cx);
+        (program, pages)
+    }
+
+    /// The switch is read again, with `edge status` ending so.
+    #[cfg(unix)]
+    fn edge_is(
+        view: &Entity<Footplate>,
+        program: &std::path::Path,
+        status: i32,
+        says: Value,
+        cx: &mut VisualTestContext,
+    ) {
+        crate::setup::standin::answers(program, "edge-status", status, &says);
+        view.update(cx, |v, cx| v.refresh_switch(cx));
+        wait(cx, "the edge read", |cx| settled(view, cx));
+    }
+
+    /// A yard of this machine that is not connected to its edge has the row
+    /// that connects it. Its pane shows the edge's key and a code, opens
+    /// the page the yard is approved on once, and again by its button; the
+    /// approval takes the row away and leaves Pair a phone open, its
+    /// pairing read again, saying where the yard is reached.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_yard_is_connected_to_its_edge_from_its_row(cx: &mut TestAppContext) {
+        use crate::setup::standin;
+
+        let dir = tempfile::tempdir().unwrap();
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        let (program, pages) = with_no_edge(&view, dir.path(), cx);
+        assert!(drawn(cx, "row edge"));
+        click_on(cx, "row pairing");
+        assert!(!drawn(cx, "pairing edge"));
+        click_on(cx, "row edge");
+        assert_eq!(open_row(&view, cx), Some(Selected::Edge));
+        assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Edge);
+        assert!(drawn(cx, "edge does") && drawn(cx, "edge connect"));
+        assert!(pages.borrow().is_empty());
+
+        // Enter connects, as the button does.
+        standin::edge_connect(
+            &program,
+            Some(&standin::edge_code()),
+            &standin::edge_connected(),
+        );
+        cx.simulate_keystrokes("enter");
+        assert!(drawn(cx, "edge asking") || drawn(cx, "edge code"));
+        wait(cx, "the code", |cx| drawn(cx, "edge code"));
+        for shown in ["edge key", "edge yard key", "edge left", "edge stop"] {
+            assert!(drawn(cx, shown), "{shown}");
+        }
+        view.read_with(cx, |v, _| {
+            let code = v.edge_connect.as_ref().unwrap().code.as_ref().unwrap();
+            assert_eq!(code.code, "WQ4F-7K2M");
+            assert_eq!(code.edge_key, "ZWRnZQ==");
+        });
+        let page = "https://my.yardr.dev/connect";
+        assert_eq!(*pages.borrow(), [page]);
+        click_on(cx, "edge open");
+        assert_eq!(*pages.borrow(), [page, page]);
+        // The yard takes a connect from its operator alone, whatever the
+        // login is called.
+        assert!(standin::calls(&program).iter().any(|call| {
+            call.starts_with("[edge] [connect] [https://my.yardr.dev] [--json]")
+                && call.ends_with("[--actor=jo]")
+        }));
+
+        let reads = yard.asked("DevicePairState").len();
+        standin::answers(&program, "edge-status", 0, &standin::edge_connected());
+        standin::edge_go(&program);
+        wait(cx, "the pairing's pane", |cx| {
+            open_row(&view, cx) == Some(Selected::Pairing)
+        });
+        wait(cx, "the switch read again", |cx| settled(&view, cx));
+        assert!(!drawn(cx, "row edge"));
+        assert!(drawn(cx, "pairing edge"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.model.as_ref().unwrap().edge_line(),
+                Some(Ok("Connected to my.yardr.dev as jo/airy".to_string()))
+            );
+            assert!(v.edge_connect.is_none());
+        });
+        wait(cx, "the pairing read again", |_| {
+            yard.asked("DevicePairState").len() > reads
+        });
+        assert_eq!(pages.borrow().len(), 2);
+        assert_eq!(notice(&view, cx), "");
+    }
+
+    /// The row stands only where yardr said the yard is not connected: a
+    /// reading that failed offers none, with yardr's words at the foot of
+    /// Pair a phone, and a connected yard has none. One that is open goes
+    /// with the reading that says so.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn the_edge_s_row_stands_for_a_yard_known_not_to_be_connected(cx: &mut TestAppContext) {
+        use crate::setup::standin;
+
+        let dir = tempfile::tempdir().unwrap();
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        to_decisions(&view, cx);
+        assert!(drawn(cx, "row pairing") && !drawn(cx, "row edge"));
+        let (program, _) = with_no_edge(&view, dir.path(), cx);
+        click_on(cx, "row edge");
+        edge_is(
+            &view,
+            &program,
+            1,
+            json!({"error": "the yard has no server"}),
+            cx,
+        );
+        assert!(!drawn(cx, "row edge") && !drawn(cx, "edge head"));
+        click_on(cx, "row pairing");
+        assert!(drawn(cx, "pairing edge"));
+        view.read_with(cx, |v, _| {
+            let line = v.model.as_ref().unwrap().edge_line();
+            assert_eq!(line, Some(Err("the yard has no server")));
+        });
+        edge_is(&view, &program, 0, json!({"connected": false}), cx);
+        assert!(drawn(cx, "row edge") && !drawn(cx, "pairing edge"));
+        edge_is(&view, &program, 0, standin::edge_connected(), cx);
+        assert!(!drawn(cx, "row edge") && drawn(cx, "pairing edge"));
+
+        // A reading that began before a connect ended says the yard is not
+        // connected still, and does not bring the row back.
+        edge_is(&view, &program, 0, json!({"connected": false}), cx);
+        assert!(drawn(cx, "row edge"));
+        let connected = serde_json::from_value(standin::edge_connected()).unwrap();
+        view.update(cx, |v, cx| {
+            v.refresh_switch(cx);
+            v.edge_said(crate::setup::EdgeSaid::Done(connected), cx);
+        });
+        wait(cx, "the older reading in", |cx| settled(&view, cx));
+        assert!(!drawn(cx, "row edge") && drawn(cx, "pairing edge"));
+    }
+
+    /// A connect ends as yardr says: at once where the edge knows the yard
+    /// and asks for no approval, and in yardr's words where it fails,
+    /// before a code or after one, with Try again. Stop, Esc and another row
+    /// each end the yardr that waits.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_connect_to_the_edge_ends_as_yardr_says_or_as_it_is_left(cx: &mut TestAppContext) {
+        use crate::setup::standin;
+
+        let dir = tempfile::tempdir().unwrap();
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        let (program, pages) = with_no_edge(&view, dir.path(), cx);
+        let code = standin::edge_code();
+        let failed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.edge_failed.clone())
+        };
+        click_on(cx, "row edge");
+
+        // Refused before a code, and Try again refused after one.
+        let refused = json!({"error": "the edge does not answer: nothing was written"});
+        standin::edge_connect(&program, None, &refused);
+        standin::edge_go(&program);
+        click_on(cx, "edge connect");
+        wait(cx, "the refusal", |cx| drawn(cx, "edge failed"));
+        assert_eq!(
+            failed(&view, cx).as_deref(),
+            Some("the edge does not answer: nothing was written")
+        );
+        assert!(pages.borrow().is_empty());
+        let nobody = json!({"error": "nobody approved this yard within 15m"});
+        standin::edge_connect(&program, Some(&code), &nobody);
+        click_on(cx, "edge again");
+        wait(cx, "the code", |cx| drawn(cx, "edge code"));
+        assert!(!drawn(cx, "edge failed"));
+        standin::edge_go(&program);
+        wait(cx, "nobody approved it", |cx| drawn(cx, "edge failed"));
+        assert_eq!(
+            failed(&view, cx).as_deref(),
+            Some("nobody approved this yard within 15m")
+        );
+        assert!(!drawn(cx, "edge code"));
+
+        // Left while it waits, each way: the yardr that waited is gone, and
+        // the pane is as it was before Connect.
+        for way in ["stop", "esc", "row"] {
+            standin::edge_connect(&program, Some(&code), &standin::edge_connected());
+            cx.simulate_keystrokes("enter");
+            wait(cx, "the code", |cx| drawn(cx, "edge code"));
+            assert!(standin::edge_waits(&program), "{way}");
+            match way {
+                "stop" => click_on(cx, "edge stop"),
+                "esc" => cx.simulate_keystrokes("escape"),
+                _ => click_on(cx, "row pairing"),
+            }
+            wait(cx, "the yardr that waited gone", |_| {
+                !standin::edge_waits(&program)
+            });
+            if way == "row" {
+                click_on(cx, "row edge");
+            }
+            assert!(drawn(cx, "edge connect"), "{way}");
+            assert!(!drawn(cx, "edge code"), "{way}");
+            assert_eq!(failed(&view, cx), None, "{way}");
+        }
+
+        // An edge that knows the yard asks for no approval: no code, no
+        // page, and the yard is connected.
+        let opened = pages.borrow().len();
+        let mut keys = code.clone();
+        for asked in ["code", "connect_url", "expires"] {
+            keys.as_object_mut().unwrap().remove(asked);
+        }
+        standin::edge_connect(&program, Some(&keys), &standin::edge_connected());
+        standin::answers(&program, "edge-status", 0, &standin::edge_connected());
+        standin::edge_go(&program);
+        click_on(cx, "edge connect");
+        wait(cx, "the pairing's pane", |cx| {
+            open_row(&view, cx) == Some(Selected::Pairing)
+        });
+        assert!(!drawn(cx, "row edge") && drawn(cx, "pairing edge"));
+        assert_eq!(pages.borrow().len(), opened);
+    }
+
+    /// Opening another yard ends a connect that waits, and the yard left
+    /// is offered it again when it is back.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn another_yard_opened_ends_a_connect_to_the_edge(cx: &mut TestAppContext) {
+        use crate::setup::standin;
+
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        a_yard_of_jo(&near);
+        let second = Yard::start();
+        a_second_yard_of_jo(&second);
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), true, cx);
+        let (program, _) = with_no_edge(&view, dir.path(), cx);
+        click_on(cx, "row edge");
+        let code = standin::edge_code();
+        standin::edge_connect(&program, Some(&code), &standin::edge_connected());
+        click_on(cx, "edge connect");
+        wait(cx, "the code", |cx| drawn(cx, "edge code"));
+        assert!(standin::edge_waits(&program));
+        view.update_in(cx, |v, window, cx| v.switch_to("second home", window, cx));
+        assert!(view.read_with(cx, |v, _| v.edge_connect.is_none()));
+        wait(cx, "the yardr that waited gone", |_| {
+            !standin::edge_waits(&program)
+        });
+        view.update_in(cx, |v, window, cx| v.switch_to("this machine", window, cx));
+        wait(cx, "the row offered again", |cx| drawn(cx, "row edge"));
+        assert!(!drawn(cx, "edge code"));
     }
 
     /// The pairing's QR string draws as a square PNG of dark modules on
@@ -44145,6 +44440,7 @@ yardr.dev
         let (means, program, _) = stand_in_means(dir.path(), true);
         standin::answers(&program, "doctor", 0, &standin::doctor_ready());
         standin::answers(&program, "status", 0, &standin::status(false, false));
+        standin::answers(&program, "edge-status", 0, &json!({"connected": false}));
         view.update(cx, |v, _| v.means = means);
         view.update(cx, |v, cx| v.refresh_switch(cx));
         wait(cx, "the stopped yard read", |cx| {
@@ -44478,6 +44774,7 @@ yardr.dev
         let (means, program, _) = stand_in_means(dir.path(), true);
         standin::answers(&program, "doctor", 0, &standin::doctor_ready());
         standin::answers(&program, "status", 0, &standin::status(false, false));
+        standin::answers(&program, "edge-status", 0, &json!({"connected": false}));
         view.update(cx, |v, _| v.means = means);
         view.update(cx, |v, cx| v.refresh_switch(cx));
         wait(cx, "this run's yard read", |cx| {
@@ -44487,8 +44784,13 @@ yardr.dev
             standin::calls(&program),
             [
                 "[doctor] [--json]".to_string(),
-                "[status] [--json]".to_string()
+                "[status] [--json]".to_string(),
+                "[edge] [status] [--json]".to_string()
             ]
+        );
+        assert_eq!(
+            view.read_with(cx, |v, _| v.switch_edge.clone()),
+            Some(Ok(crate::setup::EdgeStatus::default()))
         );
     }
 

@@ -990,6 +990,13 @@ Start and Stop are safe to repeat, as `up` and `down` are. Where the home
 holds no yard, the head says No yard, and the first screen offers setting
 one up. Reading the switch starts nothing.
 
+For a yard on this machine the window reads `yardr edge status
+--json`, which says whether the yard is connected to an edge and asks the
+edge nothing. It runs `yardr edge connect https://my.yardr.dev` from one
+place alone, Connect in [Reach this yard from anywhere](window.md), as the
+window's own user, and stops it when that pane is left. yardr writes the
+connection itself, once the yard is approved, and nothing before.
+
 Stop first asks `down` without its yes-flag, which stops nothing on a yard
 with agents and answers what it would stop. The window asks then: the
 agents in the middle of something by name, the idle ones as a count, and

@@ -1854,6 +1854,9 @@ impl Footplate {
         if self.reconnecting() {
             return;
         }
+        if self.edge_open() {
+            return self.edge_enter(cx);
+        }
         // On a parked bead's card Enter makes the move its button names.
         if let Some(bead) = self.waiting_card() {
             return self.make_picked_move(bead, cx);
@@ -3040,6 +3043,9 @@ impl Footplate {
                 if model.pair_offered() {
                     body = body.child(self.pairing_row(model, palette, cx));
                 }
+                if model.edge_offered() {
+                    body = body.child(self.edge_row(model, palette, cx));
+                }
             }
         }
         // The list's own width, as Crew's and Lines' are: the card stands
@@ -3271,7 +3277,7 @@ impl Footplate {
             )
     }
 
-    /// The pairing row, last of decisions where the window runs as
+    /// The pairing row, under the teammates' where the window runs as
     /// the yard's operator on its machine: the device a pairing is open
     /// for, or that none is, or that the yard is too old to say.
     pub(crate) fn pairing_row(
@@ -3280,15 +3286,41 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let selected = model.selected() == Some(&Selected::Pairing);
         let sub = match (model.pairing_too_old(), model.pairing()) {
             (true, _) => "yard too old".to_string(),
             (false, Some(pairing)) => format!("open for {}", model::plain(&pairing.device)),
             (false, None) => "no pairing open".to_string(),
         };
+        self.yard_row(
+            "pairing",
+            "Pair a phone",
+            sub,
+            Selected::Pairing,
+            model,
+            palette,
+            cx,
+        )
+    }
+
+    /// A row of the yard's own that reaches it from elsewhere, the
+    /// pairing's or the edge's: its title over a faint line, opening `to`.
+    /// Its selectors stand under `name` (`row <name>`, `<name> sub`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn yard_row(
+        &self,
+        name: &'static str,
+        title: &'static str,
+        sub: String,
+        to: Selected,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let selected = model.selected() == Some(&to);
+        let row = format!("row {name}");
         div()
-            .id("row pairing")
-            .debug_selector(|| "row pairing".to_string())
+            .id(SharedString::from(row.clone()))
+            .debug_selector(move || row.clone())
             .mx_1()
             .px_2()
             .py_1p5()
@@ -3302,29 +3334,20 @@ impl Footplate {
             .when(!selected, |el| {
                 el.hover(|style| style.border_color(palette.line))
             })
-            .on_click(cx.listener(|this, _, window, cx| this.select(Selected::Pairing, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .debug_selector(|| "pairing head".to_string())
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_size(rems(TYPE_LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("Pair a phone"),
-                    ),
+                    .truncate()
+                    .text_size(rems(TYPE_LABEL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(palette.faint)
                     .truncate()
-                    .debug_selector(|| "pairing sub".to_string())
+                    .debug_selector(move || format!("{name} sub"))
                     .child(sub),
             )
     }
@@ -5383,17 +5406,13 @@ impl Footplate {
         };
         let place = match self.model.as_ref().and_then(|m| m.login_code(bead, ask)) {
             Some(model::Code::Read(code)) => {
-                let mut said = div()
-                    .debug_selector(|| format!("code {bead} {ask} code"))
-                    .text_size(rems(TYPE_QUESTION))
-                    .child(select::verbatim(
-                        select::key((bead, ask, "sign-in code", code.as_str())),
-                        code.clone(),
-                        &self.selection,
-                    ));
-                if let Some(mono) = select::mono(cx) {
-                    said = said.font_family(mono);
-                }
+                let said = self.mono_words(
+                    format!("code {bead} {ask} code"),
+                    select::key((bead, ask, "sign-in code", code.as_str())),
+                    code.clone(),
+                    TYPE_QUESTION,
+                    cx,
+                );
                 let at = bead.to_string();
                 // Centred on the code's line: the text element has no
                 // baseline of its own for the row to align the control to.
@@ -5429,6 +5448,26 @@ impl Footplate {
                     .child(CODE_HEAD),
             )
             .child(place)
+    }
+
+    /// Words to compare or to type elsewhere, a code or a key: in the mono
+    /// face at `size`, as they are, selectable.
+    pub(crate) fn mono_words(
+        &self,
+        selector: String,
+        key: u64,
+        words: String,
+        size: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let said = div()
+            .debug_selector(move || selector.clone())
+            .text_size(rems(size))
+            .child(select::verbatim(key, words, &self.selection));
+        match select::mono(cx) {
+            Some(mono) => said.font_family(mono),
+            None => said,
+        }
     }
 
     /// A press on a code card's `Copy`: the code the model holds now goes
@@ -7193,6 +7232,20 @@ impl Footplate {
                     .text_color(palette.warn)
                     .debug_selector(|| "pairing line".to_string())
                     .child(model.pairing_line().to_string()),
+            );
+        }
+        // Where a phone reaches the yard through, or why that is not known.
+        if let Some(line) = model.edge_line() {
+            let (words, color) = match line {
+                Ok(words) => (words, palette.faint),
+                Err(why) => (why.to_string(), palette.warn),
+            };
+            body = body.child(
+                div()
+                    .text_sm()
+                    .text_color(color)
+                    .debug_selector(|| "pairing edge".to_string())
+                    .child(words),
             );
         }
         pane.children(self.reconnect_strip(palette))

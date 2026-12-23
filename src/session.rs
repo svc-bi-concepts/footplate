@@ -505,6 +505,7 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
         teammates_notice,
         teammates_too_old,
         near,
+        edge: None,
         pairing,
         pairing_notice,
         pairing_too_old,

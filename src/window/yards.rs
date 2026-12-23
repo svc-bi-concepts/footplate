@@ -228,7 +228,7 @@ impl Footplate {
             SwitchFor::Near(home) => home,
             SwitchFor::Far | SwitchFor::NoHome => return,
         };
-        let opening = self.opening;
+        let (opening, edge_told) = (self.opening, self.edge_told);
         self.switch_reading = true;
         let (find, path, program) = (
             self.means.yardr.clone(),
@@ -259,10 +259,14 @@ impl Footplate {
                         let _ = yardr.needs();
                     }
                     let status = yardr.status();
+                    // This reads the yard's local settings, so it is known
+                    // even while the yard's server is stopped.
+                    let edge = status.as_ref().is_ok().then(|| yardr.edge_status());
                     SwitchRead::Ready {
                         program,
                         path: yardr.path.clone(),
                         status,
+                        edge: Box::new(edge),
                         note,
                     }
                 })
@@ -274,6 +278,14 @@ impl Footplate {
                     return;
                 }
                 this.switch_reading = false;
+                // A connect that ended meanwhile knows better than a
+                // reading that began before it.
+                let mut read = read;
+                if this.edge_told != edge_told
+                    && let SwitchRead::Ready { edge, .. } = &mut read
+                {
+                    **edge = this.switch_edge.clone();
+                }
                 this.read_switch(read, cx);
             })
             .ok();
@@ -339,6 +351,7 @@ impl Footplate {
     /// What a reading of the switch came to is the status row's from
     /// here on.
     pub(crate) fn read_switch(&mut self, read: SwitchRead, cx: &mut Context<Self>) {
+        let mut edge_now = None;
         match read {
             SwitchRead::NoYardr(why) => {
                 self.switch_program = None;
@@ -352,8 +365,10 @@ impl Footplate {
                 program,
                 path,
                 status,
+                edge,
                 note,
             } => {
+                edge_now = *edge;
                 self.switch_program = Some(program);
                 self.switch_path = Some(path);
                 // A reading that went through clears what an earlier one
@@ -383,6 +398,8 @@ impl Footplate {
                 }
             }
         }
+        self.switch_edge = edge_now.clone();
+        self.change(cx, |m| m.edge_read(edge_now));
         // Agents & you stands on the yard this read: its operator settings
         // are read now that yardr is there to run.
         self.read_operator(cx);
@@ -398,6 +415,11 @@ impl Footplate {
         self.switch_troubles = Vec::new();
         self.switch_note = None;
         self.switch_question = None;
+        self.switch_edge = None;
+        self.leave_edge();
+        if let Some(model) = self.model.as_mut() {
+            model.edge_forgotten();
+        }
     }
     /// Whether the open yard is proven to be a stopped one: its home
     /// holds a yard, and nothing answers there.

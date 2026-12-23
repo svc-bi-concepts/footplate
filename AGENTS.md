@@ -227,7 +227,8 @@ The window, its state and the yard:
     name).
   - `src/window/asks.rs`: the decisions' views: the column under
     `decide.rs`'s sections, with its decided history (a page at a time, a
-    row for more), the grants, teammates and pairing rows,
+    row for more), the grants, teammates and pairing rows (`edge.rs`'s
+    under them, on the same `yard_row`),
     each open ask's card with its secret and run blocks, and what the
     cards do (answer, note, approve, give, decline, put aside). Each of
     those is the card's wait too, one at a time: `Model::sending` says it is
@@ -438,6 +439,16 @@ The window, its state and the yard:
     standing pick chosen), or on a bead whose `status` is `closed`
     `model::DEFAULT_STANDS`; a refused pick on an ask with a default reads
     it again (`Model::write_refused`).
+  - `src/window/edge.rs`: connecting this machine's yard to its edge
+    (`Selected::Edge`): the row under Pair a phone (`Model::edge_offered`:
+    where a phone can be paired and the last `yardr edge status`, read with
+    the switch by `yards.rs`'s `refresh_switch`, said it is not connected)
+    and its pane (`talk_edge`). `connect_edge` starts `setup::EdgeConnect`,
+    held in `Footplate::edge_connect` (an `EdgeConnecting`) and dropped,
+    which ends the yardr that waits, by Stop, Esc, `sync_edge` once another
+    row is open, and `switch_reset`; `edge_said` takes what it says, opens
+    the page the yard is approved on, and once connected opens Pair a phone,
+    whose foot is `Model::edge_line`.
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (synced
     with `self.feedback` and `self.about` by `sync_dialogs` in `agents.rs`);
     what it sends is `src/feedback.rs`'s.
@@ -1447,7 +1458,10 @@ Setup, release and tests:
   `Means::updates`, whose `by_itself` a debug build has off, so that no test
   and no shot asks the site). It downloads nothing.
 - `src/setup.rs`: the first run as yardr's commands, with no window (args in,
-  JSON out, PATH from doctor's data, never through a shell); and the one line
+  JSON out, PATH from doctor's data, never through a shell); the two that
+  wait on the person, a harness's login (`Login`) and the yard's connect to
+  its edge (`EdgeConnect`), each a child whose words come out of a channel
+  and which ends when it is dropped; and the one line
   that puts `~/.local/bin` on a terminal's PATH, which it appends to the
   shell's startup file on the person's yes alone (`Reach`, `startup_file`:
   plain functions, tested with no screen).

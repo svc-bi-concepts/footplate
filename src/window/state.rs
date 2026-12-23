@@ -309,11 +309,25 @@ pub(crate) enum SwitchRead {
         program: PathBuf,
         path: std::ffi::OsString,
         status: Result<setup::Status, setup::StatusError>,
+        /// Where the yard stands with its edge; none where `status` found
+        /// its server stopped, or could not say.
+        edge: Box<Option<Result<setup::EdgeStatus, String>>>,
         note: Option<String>,
     },
     /// There is no yardr, in the lookup's words: nothing of the switch
     /// runs.
     NoYardr(String),
+}
+
+/// The open yard being connected to its edge, while its pane shows.
+/// Dropped, it is over: the yardr that waits for the approval ends.
+pub(crate) struct EdgeConnecting {
+    /// None in a posed screenshot alone, which runs nothing.
+    pub(crate) _run: Option<setup::EdgeConnect>,
+    /// What the edge asks the approval with, once it does.
+    pub(crate) code: Option<setup::EdgeCode>,
+    /// What follows the run, and what draws its minutes again.
+    pub(crate) _following: Option<(Task<()>, Task<()>)>,
 }
 
 /// What a yard has waiting: the switcher shows it for a yard that is not

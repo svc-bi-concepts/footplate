@@ -234,6 +234,15 @@ impl Yardr {
         })
     }
 
+    /// Where the yard stands with its edge: what the last connect wrote,
+    /// read from the yard. The edge is not asked.
+    pub fn edge_status(&self) -> Result<EdgeStatus, String> {
+        let said = self.run(&["edge", "status"], &[])?.done("edge status")?;
+        serde_json::from_value(said).map_err(|err| {
+            format!("yardr edge status answered what footplate cannot read ({err}).")
+        })
+    }
+
     /// Stops the yard: its agents, the daemon and the server. Without
     /// `yes`, on a yard with any agent, nothing is stopped: the answer
     /// asks to confirm, with the agents it would stop. With `yes` it stops
@@ -1662,6 +1671,132 @@ impl Drop for Login {
     }
 }
 
+/// The edge a yard is connected to from the window. Another one, and
+/// another name for the yard there, are the terminal's (`yardr edge connect
+/// <url> --as <name>`).
+pub const EDGE: &str = "https://my.yardr.dev";
+
+/// Where a yard stands with its edge, as `yardr edge status` and the end of
+/// `yardr edge connect` say it. A yardr says more than this, which is passed
+/// over.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct EdgeStatus {
+    pub connected: bool,
+    #[serde(default)]
+    pub url: String,
+    /// The account's handle at the edge, and this yard's name among its
+    /// yards.
+    #[serde(default)]
+    pub handle: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// What a connect shows while it waits for the approval: the keys both
+/// sides are known by, and the code the person enters on the edge's page.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct EdgeCode {
+    #[serde(default)]
+    pub edge_key: String,
+    #[serde(default)]
+    pub yard_key: String,
+    /// The name the yard proposes for itself at the edge.
+    #[serde(default)]
+    pub name: String,
+    pub code: String,
+    #[serde(default)]
+    pub connect_url: String,
+    /// When the code ends, empty where the edge does not say.
+    #[serde(default)]
+    pub expires: String,
+}
+
+/// What `yardr edge connect` says as it goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EdgeSaid {
+    /// The edge asks for the person's approval.
+    Code(EdgeCode),
+    /// The yard is connected.
+    Done(EdgeStatus),
+    /// It is not, in yardr's words. Nothing was written.
+    Failed(String),
+}
+
+impl EdgeSaid {
+    /// One document of the command. None for the keys alone, which is what
+    /// it prints first where the edge knows the yard already and asks for no
+    /// approval: how it ended follows.
+    fn read(json: Value) -> Option<EdgeSaid> {
+        if let Some(error) = json.get("error").and_then(Value::as_str) {
+            return Some(EdgeSaid::Failed(error.to_string()));
+        }
+        if json.get("code").is_some() {
+            return serde_json::from_value(json).ok().map(EdgeSaid::Code);
+        }
+        serde_json::from_value(json)
+            .ok()
+            .filter(|edge: &EdgeStatus| edge.connected)
+            .map(EdgeSaid::Done)
+    }
+}
+
+/// `yardr edge connect`, which waits for the person to approve the yard on
+/// the edge's page: what it says comes out of [`EdgeConnect::said`]. yardr
+/// ends the wait itself, after 15 minutes. Dropped, the command is killed:
+/// it writes nothing before the approval, so the yard stays as it was.
+pub struct EdgeConnect {
+    child: Option<Child>,
+    pub said: async_channel::Receiver<EdgeSaid>,
+}
+
+impl EdgeConnect {
+    pub fn start(yardr: &Yardr) -> Result<EdgeConnect, String> {
+        let mut child = started(
+            yardr
+                .command(&["edge", "connect", EDGE], &[])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )
+        .map_err(|err| format!("yardr could not be started ({err})."))?;
+        let (tell, said) = async_channel::unbounded();
+        let out = child.stdout.take();
+        thread::spawn(move || {
+            // The documents are indented, so they are read as a stream of
+            // values and not by the line.
+            let documents = out.into_iter().flat_map(|out| {
+                serde_json::Deserializer::from_reader(BufReader::new(out.take(MOST)))
+                    .into_iter::<Value>()
+            });
+            for said in documents.map_while(Result::ok).filter_map(EdgeSaid::read) {
+                let ended = !matches!(said, EdgeSaid::Code(_));
+                if tell.send_blocking(said).is_err() || ended {
+                    return;
+                }
+            }
+            let _ = tell.send_blocking(EdgeSaid::Failed(
+                "yardr edge connect ended without saying how.".to_string(),
+            ));
+        });
+        Ok(EdgeConnect {
+            child: Some(child),
+            said,
+        })
+    }
+}
+
+impl Drop for EdgeConnect {
+    fn drop(&mut self) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let _ = child.kill();
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
 /// A stand-in for yardr, for the tests of this module and of the window's
 /// first run: a script that answers each command with the JSON a file
 /// gives for it, and writes down what it was called with. A shell script,
@@ -1709,6 +1844,12 @@ if [ "$key" = harness-login ]; then
     esac
     exit 0
 fi
+if [ "$key" = edge-connect ]; then
+    echo $$ > "$D/edge-pid"
+    [ -e "$D/answers/edge-connect.first.json" ] && cat "$D/answers/edge-connect.first.json"
+    # Until a test lets it end; never past the test, whose directory goes.
+    while [ ! -e "$D/edge-go" ]; do [ -e "$0" ] || exit 1; sleep 0.02; done
+fi
 n=$(cat "$D/count.$key" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" > "$D/count.$key"
@@ -1739,6 +1880,64 @@ exit 0
         let answers = program.parent().unwrap().join("answers");
         fs::write(answers.join(format!("{key}.json")), json.to_string()).unwrap();
         fs::write(answers.join(format!("{key}.status")), status.to_string()).unwrap();
+    }
+
+    /// What the stand-in beside `program` says to `edge connect`: `first` at
+    /// once, indented as yardr prints it, where there is one, and `last`
+    /// once [`edge_go`] lets it end.
+    pub fn edge_connect(
+        program: &Path,
+        first: Option<&serde_json::Value>,
+        last: &serde_json::Value,
+    ) {
+        let dir = program.parent().unwrap();
+        let _ = fs::remove_file(dir.join("edge-go"));
+        let _ = fs::remove_file(dir.join("edge-pid"));
+        let at = dir.join("answers/edge-connect.first.json");
+        match first {
+            Some(first) => fs::write(at, serde_json::to_string_pretty(first).unwrap()).unwrap(),
+            None => drop(fs::remove_file(at)),
+        }
+        let failed = last.get("error").is_some();
+        answers(program, "edge-connect", i32::from(failed), last);
+    }
+
+    /// The person approved the yard, or the edge gave up: an `edge connect`
+    /// that waits prints its last document and ends.
+    pub fn edge_go(program: &Path) {
+        fs::write(program.with_file_name("edge-go"), "").unwrap();
+    }
+
+    /// Whether an `edge connect` was started and has not ended.
+    pub fn edge_waits(program: &Path) -> bool {
+        let pid = fs::read_to_string(program.with_file_name("edge-pid")).unwrap_or_default();
+        let Ok(pid) = pid.trim().parse::<u32>() else {
+            return false;
+        };
+        std::process::Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    /// The first document of an `edge connect` that asks for an approval.
+    pub fn edge_code() -> serde_json::Value {
+        let ends = chrono::Utc::now() + chrono::TimeDelta::seconds(9 * 60 + 30);
+        serde_json::json!({
+            "edge": "https://my.yardr.dev", "edge_key": "ZWRnZQ==", "yard_key": "eWFyZA==",
+            "name": "airy", "code": "WQ4F-7K2M",
+            "connect_url": "https://my.yardr.dev/connect", "expires": ends.to_rfc3339(),
+        })
+    }
+
+    /// `edge status` of a connected yard, and the end of an `edge connect`,
+    /// with fields a later yardr says beside those the window reads.
+    pub fn edge_connected() -> serde_json::Value {
+        serde_json::json!({
+            "connected": true, "url": "https://my.yardr.dev", "handle": "jo", "name": "airy",
+            "approved_by": "jo@example.com", "findable": true, "address": "jo/airy",
+        })
     }
 
     /// The commands the stand-in was called with, in order: the arguments
@@ -2925,6 +3124,127 @@ mod tests {
             needs.recv_blocking().unwrap(),
             Need::Failed("stdin closed before a method was chosen".into())
         );
+    }
+
+    /// Where the yard stands with its edge is read past what a later yardr
+    /// says beside it, and a refusal is yardr's words.
+    #[cfg(unix)]
+    #[test]
+    fn edge_status_reads_its_own_fields_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (yardr, program) = edge_yardr(dir.path());
+        standin::answers(
+            &program,
+            "edge-status",
+            0,
+            &json!({"connected": false, "findable": false}),
+        );
+        assert_eq!(yardr.edge_status(), Ok(EdgeStatus::default()));
+        standin::answers(&program, "edge-status", 0, &standin::edge_connected());
+        assert_eq!(yardr.edge_status(), Ok(connected()));
+        standin::answers(
+            &program,
+            "edge-status",
+            1,
+            &json!({"error": "no yard answers"}),
+        );
+        assert_eq!(yardr.edge_status(), Err("no yard answers".to_string()));
+        assert_eq!(
+            standin::calls(&program)[0],
+            "[edge] [status] [--json]".to_string()
+        );
+    }
+
+    /// A connect says its code as soon as yardr prints it, and how it ended
+    /// once yardr does: approved, refused, or ended without a word. An edge
+    /// that knows the yard sends no code, and an error may be all there is.
+    /// Dropped while it waits, the command is over.
+    #[cfg(unix)]
+    #[test]
+    fn a_connect_says_its_code_and_how_it_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let (yardr, program) = edge_yardr(dir.path());
+        let code = standin::edge_code();
+        let refused = json!({"error": "nobody approved this yard within 15m"});
+        let keys =
+            json!({"edge": EDGE, "edge_key": "ZWRnZQ==", "yard_key": "eWFyZA==", "name": "airy"});
+        let failed = |why: &str| EdgeSaid::Failed(why.to_string());
+        let shown = EdgeSaid::Code(serde_json::from_value(code.clone()).unwrap());
+        for (first, last, ends) in [
+            (
+                Some(&code),
+                standin::edge_connected(),
+                EdgeSaid::Done(connected()),
+            ),
+            (
+                Some(&code),
+                refused.clone(),
+                failed("nobody approved this yard within 15m"),
+            ),
+            (
+                Some(&keys),
+                standin::edge_connected(),
+                EdgeSaid::Done(connected()),
+            ),
+            (
+                None,
+                refused.clone(),
+                failed("nobody approved this yard within 15m"),
+            ),
+            (
+                Some(&code),
+                json!({}),
+                failed("yardr edge connect ended without saying how."),
+            ),
+        ] {
+            standin::edge_connect(&program, first, &last);
+            let connect = EdgeConnect::start(&yardr).unwrap();
+            if first == Some(&code) {
+                assert_eq!(connect.said.recv_blocking().unwrap(), shown);
+            }
+            standin::edge_go(&program);
+            assert_eq!(connect.said.recv_blocking().unwrap(), ends);
+        }
+        assert_eq!(
+            standin::calls(&program)[0],
+            format!("[edge] [connect] [{EDGE}] [--json]")
+        );
+
+        standin::edge_connect(&program, Some(&code), &standin::edge_connected());
+        let connect = EdgeConnect::start(&yardr).unwrap();
+        let said = connect.said.clone();
+        assert_eq!(said.recv_blocking().unwrap(), shown);
+        assert!(standin::edge_waits(&program));
+        drop(connect);
+        // Its output closing is the command being gone.
+        assert_eq!(
+            said.recv_blocking().unwrap(),
+            failed("yardr edge connect ended without saying how.")
+        );
+    }
+
+    /// The stand-in for the edge's commands, on no home of its own.
+    #[cfg(unix)]
+    fn edge_yardr(dir: &Path) -> (Yardr, PathBuf) {
+        let program = standin::make(dir);
+        let yardr = Yardr {
+            program: program.clone(),
+            home: None,
+            path: "/usr/bin:/bin".into(),
+            actor: None,
+        };
+        (yardr, program)
+    }
+
+    /// What [`standin::edge_connected`] is read as.
+    #[cfg(unix)]
+    fn connected() -> EdgeStatus {
+        EdgeStatus {
+            connected: true,
+            url: EDGE.to_string(),
+            handle: "jo".to_string(),
+            name: "airy".to_string(),
+        }
     }
 
     /// A login shell for a test: a script called `name` that runs `script`
