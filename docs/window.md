@@ -1559,8 +1559,8 @@ operator, on a yard that serves the call and answers, the first three are an
 overview of the agents that work in the yard, who provides them, which groups
 run them and where beads go: "Providers", "Agent groups" and "Routing". Then,
 for every window, "Agents & you": how the yard's agents work with you, and the
-Shell cards switch (below); "Connection": where this machine reaches the
-yard's web view and its live pages (below); for the operator on a yard
+yard's three switches, Shell cards, General cards and Upgrade notices
+(below); "Connection": where this machine reaches the yard's web view and its live pages (below); for the operator on a yard
 that serves the calls to the window, "Telemetry": the yard's opt-in telemetry
 switch (below); and, last, for a yard of this machine on a system with a
 service manager, "Start at login" (below). An entry is listed where at least
@@ -1655,7 +1655,7 @@ where it is on or off, its name in the code face with its state under it,
 its field or line after it, and what acts on it at the band's right end;
 what an act came to stands under the band's face, in the band. Each help
 line is under the pointer on the band's name. The consent words stay in
-view: the Shell cards sentence on its band, and Telemetry's on the switch's
+view: each yard switch's sentence on its band, and Telemetry's on the switch's
 band and, after the payload, the deletion sentence. None of these pages
 counts anything or has keys of its own, so their heads hold no pills and
 they have no key hint bar.
@@ -1688,22 +1688,27 @@ saved by Save or Enter in the line, for the next session. On a yard at an
 address, and for a window that is not the operator's, the style and line are
 the operator's there, read-only: `Set by the operator on {yard}.`, and they
 are changed on that machine. Under them, on the operator's window alone and
-not while the yard is away, the Shell cards switch: whether the yardmaster
-may ask you to run a shell command on the yard's machine, with the sentence
-that says you see the whole command before you approve it and that the yard
-cannot check what it does. It stands as the yard tells it. Turning it on
-asks first, in a popover at the switch with the same sentence, Cancel and
-Turn on, and only Turn on changes it (esc or a press outside sends nothing,
-and the view stays); turning it off goes at once. What the yard refused is
-said under it in its words; a yard from before `SetSwitch` says so there,
-with `yardr settings set shell_cards true` to run on its machine. A far
-yard's live switch appears when its Settings read includes `shell_cards`; a
-yard from before that key keeps the read-only state and its `Changed on …`
-tip. On a yard at an address, over
-the edge or paired direct, the live switch turns the same way for the
-operator's window, with the same confirm before on, since the yard serves
-the change to a device of its operator; the style and line above it stay
-read-only there. The page's keys are its line's: a letter typed there is text.
+not while the yard is away, are the yard's three switches, each with a
+sentence on its band. Shell cards is whether the yardmaster may ask you to
+run a shell command on the yard's machine. General cards is whether it may
+ask you to run a `yardr` command that has no card of its own. For both you
+see the whole command before you approve it, and the yard cannot check what
+it does. Upgrade notices is whether the yard mails you when a new release of
+yardr is out; it installs nothing. Each stands as the yard tells it. Turning
+Shell cards or General cards on asks first, in a popover at the switch with
+the same sentence, Cancel and Turn on, and only Turn on changes it (esc or a
+press outside sends nothing, and the view stays). Turning either off, and
+Upgrade notices either way, goes at once. What the yard refused is said under
+the switch in its words; a yard from before `SetSwitch` says so there, with
+the command to run on its machine (`yardr settings set shell_cards true`). A
+switch nobody has set on a yard of this machine stands at the yard's default:
+Shell cards off, General cards on, Upgrade notices off. A yard at an address
+that does not tell General cards or Upgrade notices is from before the switch
+and has no row for it; Shell cards keeps its row there, read-only, with a
+`Changed on …` tip. On a yard at an address, over the edge or paired direct, a
+live switch turns the same way for the operator's window, with the same
+confirm, since the yard serves the change to a device of its operator; the
+style and line above them stay read-only there. The page's keys are its line's: a letter typed there is text.
 
 "Providers" is what is available, as the yard last answered `Providers` and
 `ProviderStatus`, drawn as yardr-design's held Providers frame (585f,

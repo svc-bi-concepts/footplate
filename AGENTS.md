@@ -698,19 +698,24 @@ The window, its state and the yard:
     That estimate is at the root's text size, `select::ROOT_TEXT_REM`:
     `window.text_style()` has gpui-pre's 1 rem while the view renders, before
     the root's element sets its own.
-  - `src/window/shellcards.rs`: the Shell cards switch under the Yard
-    view's Agents & you (`shell_cards_row`, which `yard.rs`'s
-    `agents_you_page` calls), for the operator's window alone and not while
-    the yard is away (`shell_cards_shown`), standing as
-    `Model::shell_cards` says (the `Settings` read, a `setting_changed`, or
-    the switch's own answer); `Model::shell_cards` is absent where Settings
-    omitted the key, which keeps an older far yard read-only. Off goes at
-    once by `Client::set_switch` with
-    no `weighed`; on opens `agents.rs`'s `confirm_popover` at the switch
-    (`Footplate::shell_cards_confirm`, floated by `kit_hang`), and only its
-    Turn on sends `SetSwitch` with `weighed`. A refusal is
-    `Model::shell_cards_said` under the row, a yard from before the call
-    `model::SHELL_CARDS_TOO_OLD`; a far yard that tells `shell_cards` turns
+  - `src/window/shellcards.rs`: the yard's three switches under the Yard
+    view's Agents & you, Shell cards, General cards and Upgrade notices, each
+    a row of `model::YARD_SWITCHES` (`YardSwitch`: its key, name, sentence,
+    the values that mean on and off, the yard's default, and whether on asks
+    first) drawn by `yard_switch_row`, which `yard.rs`'s `agents_you_page` calls for each of
+    `yard_switches_shown`: for the operator's window alone and not while the
+    yard is away, standing as `Model::switch_offered` says (the `Settings`
+    read, a `setting_changed`, or the switch's own answer, kept by key).
+    A key the yard did not tell (`Model::switch_told`) is one nobody has set
+    on a yard of this machine, and stands at the table's copy of the yard's
+    default (`unset`); on a far yard it has no row, but for Shell cards, whose
+    row is then read-only. Off goes at once by `Client::set_switch` with no
+    `weighed`, and so does Upgrade notices' on; on of the other two opens `agents.rs`'s
+    `confirm_popover` at the switch (`Footplate::yard_switch_confirm`, the
+    key, floated by `kit_hang`), and only its Turn on sends `SetSwitch` with
+    `weighed`. A change underway is `Footplate::yard_switch_busy`, a refusal
+    `Model::switch_said` under the row, a yard from before the call in
+    `model::yard_switch_refusal`'s words; a far yard that tells a key turns
     it the same way for its operator's window.
   - `src/window/stagefile.rs`: a stage file edited in place, which the
     context drawer's Stage tab and Build's sheet (`file_sheet`, the same editor over a field that takes the
@@ -852,8 +857,8 @@ The window, its state and the yard:
     and saved through the yardr of the yard's home by `yards.rs`'s
     `read_operator` and `save_operator`, asked as the entry comes to show by
     `sync_operator` at each frame's start, or a yard at an address's
-    read-only sentence, with `shellcards.rs`'s band under them, whose
-    sentence stays in view as the switch's consent), and
+    read-only sentence, with `shellcards.rs`'s bands under them, whose
+    sentences stay in view as the switches' consent), and
     Connection's
     (`connection_page`: `view_setting` and `run_setting`, the web view and
     the run base of the open yard, each an `address_thing` band;

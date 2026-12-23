@@ -268,6 +268,8 @@ pub const STATES: &[&str] = &[
     "yard-shell-cards-far",
     "yard-shell-cards-far-confirm",
     "yard-shell-cards-far-on",
+    "yard-switches",
+    "yard-general-cards-confirm",
     "voice",
     "voice-ready",
     "voice-draft",
@@ -2950,6 +2952,8 @@ fn populate(yard: &Yard, state: &str) {
         | "yard-shell-cards-far"
         | "yard-shell-cards-far-confirm"
         | "yard-shell-cards-far-on"
+        | "yard-switches"
+        | "yard-general-cards-confirm"
         | "voice"
         | "voice-ready"
         | "voice-draft"
@@ -3228,19 +3232,30 @@ fn populate(yard: &Yard, state: &str) {
                 );
             }
             // The Shell cards shots: the switch off (and its confirm), on,
-            // and on a yard from before the switch, which tells none; and
-            // the same off, confirm and on of a yard at an address.
+            // and on a yard from before the switch, which tells none (so
+            // the two under it stand at their defaults); and
+            // the same off, confirm and on of a yard at an address. The
+            // two switches under it stand at their defaults there as well,
+            // and as the operator left them in their own shots.
             match state {
                 "yard-shell-cards"
                 | "yard-shell-cards-confirm"
                 | "yard-shell-cards-far"
                 | "yard-shell-cards-far-confirm" => yard.answer(
                     "Settings",
-                    r#"{"result": {"operator": "jo", "shell_cards": "false"}}"#,
+                    r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "true", "auto_upgrade": "off"}}"#,
                 ),
                 "yard-shell-cards-on" | "yard-shell-cards-far-on" => yard.answer(
                     "Settings",
-                    r#"{"result": {"operator": "jo", "shell_cards": "true"}}"#,
+                    r#"{"result": {"operator": "jo", "shell_cards": "true", "general_cards": "true", "auto_upgrade": "off"}}"#,
+                ),
+                "yard-switches" => yard.answer(
+                    "Settings",
+                    r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "true", "auto_upgrade": "notify"}}"#,
+                ),
+                "yard-general-cards-confirm" => yard.answer(
+                    "Settings",
+                    r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "false", "auto_upgrade": "notify"}}"#,
                 ),
                 _ => {}
             }
@@ -7857,6 +7872,8 @@ mod tests {
                 | "yard-shell-cards-far"
                 | "yard-shell-cards-far-confirm"
                 | "yard-shell-cards-far-on"
+                | "yard-switches"
+                | "yard-general-cards-confirm"
                 | "voice"
                 | "voice-ready"
                 | "voice-draft"
@@ -7910,13 +7927,25 @@ mod tests {
                         assert!(preview.request.is_some(), "{state}");
                         assert!(!loaded.telemetry_unserved, "{state}");
                     }
-                    // The switch the Shell cards shots stand on.
-                    if state.starts_with("yard-shell-cards") {
-                        assert_eq!(
-                            loaded.shell_cards.unwrap_or(false),
-                            state.ends_with("-on"),
-                            "{state}"
-                        );
+                    // The switches the Shell cards shots and the ones of
+                    // the three stand on, in the table's order.
+                    let stand = match *state {
+                        "yard-shell-cards-old" => Some([None; 3]),
+                        "yard-switches" => Some([Some(false), Some(true), Some(true)]),
+                        "yard-general-cards-confirm" => {
+                            Some([Some(false), Some(false), Some(true)])
+                        }
+                        state if state.starts_with("yard-shell-cards") => {
+                            Some([Some(state.ends_with("-on")), Some(true), Some(false)])
+                        }
+                        _ => None,
+                    };
+                    if let Some(stand) = stand {
+                        let told = [0, 1, 2].map(|at| {
+                            let key = crate::model::YARD_SWITCHES[at].key;
+                            loaded.switches.get(key).copied()
+                        });
+                        assert_eq!(told, stand, "{state}");
                     }
                     if *state == "yard-telemetry-off" {
                         let preview = loaded.telemetry.as_ref().unwrap();

@@ -571,7 +571,9 @@ for a member on this machine), `yard-shell-cards`,
 confirm open, on, and saying its yard is from before the switch),
 `yard-shell-cards-far`, `yard-shell-cards-far-confirm` and
 `yard-shell-cards-far-on` (that switch off, its confirm and on, on a yard at
-an address, the style above it read-only),
+an address, the style above it read-only), `yard-switches` (that entry with
+its three switches: Shell cards off, General cards and Upgrade notices on),
+`yard-general-cards-confirm` (General cards off, its confirm open),
 `yard-connection` (the Yard view on
 Connection, of this machine's yard), `yard-connection-edge` (that entry
 for that far yard, whose operator is another, so that the list holds

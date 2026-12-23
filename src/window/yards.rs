@@ -655,9 +655,9 @@ impl Footplate {
         self.operator_busy = None;
         self.operator_read = false;
         self.operator_said = None;
-        // The Shell cards switch's confirm and change are that yard's.
-        self.shell_cards_confirm = false;
-        self.shell_cards_busy = None;
+        // The yard's switches' confirm and changes are that yard's.
+        self.yard_switch_confirm = None;
+        self.yard_switch_busy.clear();
         // A pull belongs to the yard that was open when it was sent. Its
         // answer can arrive after another yard is shown, where its group
         // name might be the same.

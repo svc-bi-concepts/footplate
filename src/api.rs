@@ -352,9 +352,29 @@ pub struct Settings {
     /// `false`; only `Some("true")` says on.
     #[serde(default)]
     pub shell_cards: Option<String>,
+    /// `true` or `false`: whether the yardmaster may file a general card.
+    /// An operator's device is always told it by a yard that has it, and a
+    /// member's never; the socket leaves it out where nobody has set it.
+    #[serde(default)]
+    pub general_cards: Option<String>,
+    /// `notify` or `off`: whether the yard mails of a new release. Told
+    /// where `general_cards` is.
+    #[serde(default)]
+    pub auto_upgrade: Option<String>,
 }
 
 impl Settings {
+    /// The value of the switch `key`, as [`Client::set_switch`] names it;
+    /// `None` where the yard did not tell it.
+    pub fn switch(&self, key: &str) -> Option<&str> {
+        match key {
+            "shell_cards" => self.shell_cards.as_deref(),
+            "general_cards" => self.general_cards.as_deref(),
+            "auto_upgrade" => self.auto_upgrade.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The most bytes `PutBlob` takes.
     pub fn blob_cap(&self) -> u64 {
         self.blob_max_bytes.parse().unwrap_or(BLOB_MAX_BYTES)
@@ -5894,10 +5914,11 @@ impl Client {
     }
 
     /// Turns a switch of the yard on or off, as `yardr settings set` does on
-    /// the yard's machine; the one switch is `shell_cards`. On is weighty:
-    /// `weighed` is the client's word that its person saw that and passed
-    /// its confirm, and goes only where it is said, as for every weighty
-    /// call. Off takes none. The operator's to change. Not a read: a
+    /// the yard's machine; the switches are `shell_cards`, `general_cards`
+    /// and `auto_upgrade`. On is weighty for the first two: `weighed` is the
+    /// client's word that its person saw that and passed its confirm, and
+    /// goes only where it is said, as for every weighty call. Off takes
+    /// none, and `auto_upgrade` none either way. The operator's to change. Not a read: a
     /// timeout on it may have moved the switch.
     pub fn set_switch(
         &self,
@@ -10604,6 +10625,16 @@ mod tests {
         );
         yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
         assert_eq!(yard.client().settings().unwrap().shell_cards, None);
+        // Each switch is read by its key, in the setting's own value.
+        yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "general_cards": "true", "auto_upgrade": "notify"}}"#,
+        );
+        let settings = yard.client().settings().unwrap();
+        assert_eq!(settings.switch("shell_cards"), None);
+        assert_eq!(settings.switch("general_cards"), Some("true"));
+        assert_eq!(settings.switch("auto_upgrade"), Some("notify"));
+        assert_eq!(settings.switch("operator"), None);
     }
 
     #[test]

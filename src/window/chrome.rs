@@ -217,14 +217,17 @@ impl Footplate {
         }
         // The notifications shot shows the kind checkboxes as well as
         // the master control, in a state where they apply.
-        // The Shell cards confirm shot opens the popover at the switch, as
-        // a press on the switch while it is off does.
+        // The switches' confirm shots open the popover at the switch, as a
+        // press on it while it is off does.
         #[cfg(debug_assertions)]
-        if matches!(
-            std::env::var("FOOTPLATE_SHOT").as_deref(),
-            Ok("yard-shell-cards-confirm" | "yard-shell-cards-far-confirm")
-        ) {
-            this.shell_cards_confirm = true;
+        match std::env::var("FOOTPLATE_SHOT").as_deref() {
+            Ok("yard-shell-cards-confirm" | "yard-shell-cards-far-confirm") => {
+                this.yard_switch_confirm = Some(crate::model::SHELL_CARDS);
+            }
+            Ok("yard-general-cards-confirm") => {
+                this.yard_switch_confirm = Some("general_cards");
+            }
+            _ => {}
         }
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-notifications") {
@@ -1501,10 +1504,14 @@ impl Footplate {
                 #[cfg(debug_assertions)]
                 if fresh && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("yard-shell-cards-old")
                 {
-                    model.shell_cards_refused(&crate::api::Error::Refused {
-                        code: "error".to_string(),
-                        message: "no such method SetSwitch".to_string(),
-                    });
+                    model.switch_refused(
+                        &crate::model::YARD_SWITCHES[0],
+                        true,
+                        &crate::api::Error::Refused {
+                            code: "error".to_string(),
+                            message: "no such method SetSwitch".to_string(),
+                        },
+                    );
                 }
                 let notices: Vec<String> = [
                     parked_notice,
@@ -1923,7 +1930,8 @@ impl Footplate {
                         // The Yard view's Agents & you, of the operator and
                         // a member, with its Shell cards row off, its confirm
                         // open, on, and refused by a yard from before the
-                        // switch, and off, confirm and on at an address.
+                        // switch, and off, confirm and on at an address; and
+                        // with the three switches, and General cards' confirm.
                         Ok(
                             "yard-agents-you"
                             | "yard-agents-you-member"
@@ -1933,7 +1941,9 @@ impl Footplate {
                             | "yard-shell-cards-old"
                             | "yard-shell-cards-far"
                             | "yard-shell-cards-far-confirm"
-                            | "yard-shell-cards-far-on",
+                            | "yard-shell-cards-far-on"
+                            | "yard-switches"
+                            | "yard-general-cards-confirm",
                         ) => {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::AgentsYou;
@@ -5160,10 +5170,10 @@ impl Footplate {
         if self.agents_route_confirm.is_some() && self.agents_shown() {
             return self.cancel_delete_route(cx);
         }
-        // The Shell cards confirm shuts first, sending nothing, and the
-        // view stays.
-        if self.shell_cards_confirm && self.agents_you_shown() {
-            return self.shell_cards_cancel(cx);
+        // A switch's confirm shuts first, sending nothing, and the view
+        // stays.
+        if self.yard_switch_confirm.is_some() && self.agents_you_shown() {
+            return self.yard_switch_cancel(cx);
         }
         // A refused pull's popover shuts first, and the view stays; so
         // does a confirm's.

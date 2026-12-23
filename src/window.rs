@@ -1024,11 +1024,13 @@ pub struct Footplate {
     /// read with the yard.
     telemetry_busy: Option<bool>,
     telemetry_said: Option<String>,
-    /// The Shell cards switch in the Yard view's Agents & you: its confirm standing at it
-    /// before it turns on, and its change underway, if one is. Where the
-    /// switch stands, and what its last change came to, are the model's.
-    shell_cards_confirm: bool,
-    shell_cards_busy: Option<bool>,
+    /// The yard's switches in the Yard view's Agents & you
+    /// (`model::YARD_SWITCHES`), by key: the one whose confirm stands at it
+    /// before it turns on, and each change underway, with where it turns
+    /// to. Where a switch stands, and what its last change came to, are the
+    /// model's.
+    yard_switch_confirm: Option<&'static str>,
+    yard_switch_busy: HashMap<&'static str, bool>,
     telemetry_copied: Option<String>,
     /// The row to open once the yard has it: the yardmaster's, after the
     /// first run, whose yard may not have answered yet.
@@ -1666,8 +1668,8 @@ impl Footplate {
             operator_said: None,
             telemetry_busy: None,
             telemetry_said: None,
-            shell_cards_confirm: false,
-            shell_cards_busy: None,
+            yard_switch_confirm: None,
+            yard_switch_busy: HashMap::new(),
             telemetry_copied: None,
             wanted_row: None,
             system,
@@ -21391,7 +21393,7 @@ yardr.dev
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(
-                model.shell_cards_said(),
+                model.switch_said(model::SHELL_CARDS),
                 Some("turning shell_cards on is weighty")
             );
         });
@@ -21413,8 +21415,11 @@ yardr.dev
             let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
             cx.simulate_keystrokes("secondary-shift-y");
             click_on(cx, "agents entry agents-you");
-            // It tells no switch, and an operator reads that as off.
+            // It tells no switch: on this machine nobody has set one, and
+            // each stands at the yard's default.
             assert!(drawn(cx, "shell cards switch off"));
+            assert!(drawn(cx, "general cards switch on"));
+            assert!(drawn(cx, "upgrade notices switch off"));
             click_on(cx, "shell cards switch");
             wait(cx, "the old yard's confirm", |cx| {
                 drawn(cx, "shell cards confirm turn on")
@@ -21423,8 +21428,10 @@ yardr.dev
             wait(cx, "the old yard said", |cx| drawn(cx, "shell cards said"));
             view.read_with(cx, |v, _| {
                 assert_eq!(
-                    v.model.as_ref().unwrap().shell_cards_said(),
-                    Some(model::SHELL_CARDS_TOO_OLD)
+                    v.model.as_ref().unwrap().switch_said(model::SHELL_CARDS),
+                    Some(
+                        "this yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true"
+                    )
                 );
             });
         }
@@ -21515,7 +21522,7 @@ yardr.dev
                 .model
                 .as_ref()
                 .unwrap()
-                .shell_cards_said()
+                .switch_said(model::SHELL_CARDS)
                 .map(str::to_string)),
             Some("shell_cards is the operator's to change".to_string())
         );
@@ -21542,18 +21549,25 @@ yardr.dev
         cx.simulate_keystrokes("secondary-shift-y");
         click_on(cx, "agents entry agents-you");
         assert!(drawn(cx, "shell cards state"));
+        // Nor has it a row for a switch it is from before.
+        assert!(!drawn(cx, "general cards") && !drawn(cx, "upgrade notices"));
         assert!(!drawn(cx, "shell cards switch off"));
         assert!(old_far.asked("SetSwitch").is_empty());
-        // A member's window: no row, and nothing sent.
+        // A member's window: no row, whatever the socket tells, and nothing
+        // sent.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
+        yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "mckean", "shell_cards": "true", "general_cards": "true", "auto_upgrade": "notify"}}"#,
+        );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(agents_open(&view, cx));
         click_on(cx, "agents entry agents-you");
         assert!(drawn(cx, "agents entry agents-you"));
         assert!(!drawn(cx, "shell cards"));
+        assert!(!drawn(cx, "general cards") && !drawn(cx, "upgrade notices"));
         assert!(yard.asked("SetSwitch").is_empty());
         // The yard away: the entry stays, and the row is not drawn.
         let yard = Yard::start();
@@ -21575,6 +21589,102 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         assert!(!drawn(cx, "shell cards"));
+
+        check_general_cards_and_upgrade_notices(cx);
+    }
+
+    /// The switches after Shell cards on the same page, each from its own
+    /// setting and by its own key: General cards asks before on and sends
+    /// `weighed` from the popover's Turn on alone; Upgrade notices goes at
+    /// once both ways with none, and a `setting_changed` in its own value
+    /// moves it. What one was refused stays on its own row.
+    fn check_general_cards_and_upgrade_notices(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "shell_cards": "true", "general_cards": "false", "auto_upgrade": "off"}}"#,
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_keystrokes("secondary-shift-y");
+        click_on(cx, "agents entry agents-you");
+        bands_stand_as_rows(cx, &["shell cards", "general cards", "upgrade notices"]);
+        assert!(drawn(cx, "shell cards switch on"));
+        assert!(drawn(cx, "general cards switch off"));
+        assert!(drawn(cx, "upgrade notices switch off"));
+
+        // General cards: the press asks at its own switch, and esc sends
+        // nothing.
+        click_on(cx, "general cards switch");
+        wait(cx, "the confirm", |cx| drawn(cx, "general cards confirm"));
+        assert!(!drawn(cx, "shell cards confirm"));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "general cards confirm"));
+        assert!(agents_open(&view, cx));
+        assert!(yard.asked("SetSwitch").is_empty());
+        yard.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "general_cards", "was": false, "is": true}}"#,
+        );
+        click_on(cx, "general cards switch");
+        wait(cx, "the confirm to turn on", |cx| {
+            drawn(cx, "general cards confirm turn on")
+        });
+        assert!(yard.asked("SetSwitch").is_empty());
+        click_on(cx, "general cards confirm turn on");
+        wait(cx, "general cards on", |cx| {
+            drawn(cx, "general cards switch on")
+        });
+        yard.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "general_cards", "was": true, "is": false}}"#,
+        );
+        click_on(cx, "general cards switch");
+        assert!(!drawn(cx, "general cards confirm"));
+        wait(cx, "general cards off", |cx| {
+            drawn(cx, "general cards switch off")
+        });
+
+        // Upgrade notices: no question either way.
+        yard.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "auto_upgrade", "was": false, "is": true}}"#,
+        );
+        click_on(cx, "upgrade notices switch");
+        assert!(!drawn(cx, "upgrade notices confirm"));
+        wait(cx, "upgrade notices on", |cx| {
+            drawn(cx, "upgrade notices switch on")
+        });
+        yard.answer(
+            "SetSwitch",
+            r#"{"error": {"code": "error", "message": "auto_upgrade is the operator's to change"}}"#,
+        );
+        click_on(cx, "upgrade notices switch");
+        wait(cx, "the refusal", |cx| drawn(cx, "upgrade notices said"));
+        assert!(drawn(cx, "upgrade notices switch on"));
+        assert!(!drawn(cx, "shell cards said") && !drawn(cx, "general cards said"));
+        assert_eq!(
+            yard.asked("SetSwitch"),
+            vec![
+                json!({"key": "general_cards", "on": true, "actor": "jo", "weighed": true}),
+                json!({"key": "general_cards", "on": false, "actor": "jo"}),
+                json!({"key": "auto_upgrade", "on": true, "actor": "jo"}),
+                json!({"key": "auto_upgrade", "on": false, "actor": "jo"}),
+            ]
+        );
+
+        // Moved on the yard's machine, in the setting's own values.
+        yard.emit(r#"{"seq": 21, "kind": "setting_changed", "actor": "jo", "data": {"key": "auto_upgrade", "value": "off"}}"#);
+        wait(cx, "upgrade notices moved off", |cx| {
+            drawn(cx, "upgrade notices switch off")
+        });
+        assert!(!drawn(cx, "upgrade notices said"));
+        yard.emit(r#"{"seq": 22, "kind": "setting_changed", "actor": "jo", "data": {"key": "auto_upgrade", "value": "notify"}}"#);
+        wait(cx, "upgrade notices moved on", |cx| {
+            drawn(cx, "upgrade notices switch on")
+        });
+        assert!(drawn(cx, "shell cards switch on"));
+        assert!(drawn(cx, "general cards switch off"));
     }
 
     /// A yard from before the telemetry calls, and one that refuses the

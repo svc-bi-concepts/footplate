@@ -167,10 +167,10 @@ pub struct State {
     /// before them, or one reached down the link from its edge. Its
     /// Telemetry entry is not listed, and the calls are not made.
     pub telemetry_unserved: bool,
-    /// Whether the yardmaster may file a shell card, as the settings read:
-    /// `true` alone is on. The yard tells it to a device of the operator
-    /// alone; `None` is an older yard or a non-operator's window.
-    pub shell_cards: Option<bool>,
+    /// Whether each of [`YARD_SWITCHES`] is on, by its key, as the settings
+    /// read on the operator's window; empty on any other. One missing is a
+    /// key the yard did not tell ([`Model::switch_offered`]).
+    pub switches: BTreeMap<&'static str, bool>,
     /// Of a yard at an address: who it says this device is. The window
     /// names the yard by it; the model reads nothing of it.
     pub yard: Option<Me>,
@@ -2621,13 +2621,13 @@ pub struct Model {
     /// yard's web view instead. Set again clears nothing: the section
     /// stays read-only until the yard is read whole.
     telemetry_read_only: bool,
-    /// Whether the yardmaster may file a shell card: as the settings read,
-    /// then as a `setting_changed` or the switch's own answer says. `None`
-    /// keeps a far yard from before the key read-only.
-    shell_cards: Option<bool>,
-    /// What the Shell cards switch's last change came to where the yard
-    /// did not take it, in words; `None` where it took it or none was made.
-    shell_cards_said: Option<String>,
+    /// Whether each of [`YARD_SWITCHES`] is on, by its key: as the settings
+    /// read, then as a `setting_changed` or the switch's own answer says.
+    /// None for a key the yard has not told.
+    switches: BTreeMap<&'static str, bool>,
+    /// What each switch's last change came to where the yard did not take
+    /// it, in words, by its key; none where it took it or none was made.
+    switches_said: BTreeMap<&'static str, String>,
     /// The yard has no React call: one from before reactions. The row
     /// the reactions are tapped on is hidden, and no notice is raised.
     /// A reaction answered clears it.
@@ -2977,7 +2977,7 @@ impl Model {
             telemetry: state.telemetry,
             telemetry_notice: state.telemetry_notice,
             telemetry_unserved: state.telemetry_unserved,
-            shell_cards: state.shell_cards,
+            switches: state.switches,
             cursor: state.cursor,
             asked: state.cursor,
             notifications: state.notifications,
@@ -5314,36 +5314,45 @@ impl Model {
         false
     }
 
-    /// Whether this window is the operator's, who alone is shown the Shell
-    /// cards row. On a far yard, `shell_cards` being `None` leaves that row
-    /// read-only because the yard did not tell this setting.
-    pub fn shell_cards_offered(&self) -> bool {
-        self.is_operator()
+    /// Whether the switch `key` is on, as last told; `None` where the yard
+    /// has not told it.
+    pub fn switch_told(&self, key: &str) -> Option<bool> {
+        self.switches.get(key).copied()
     }
 
-    /// Whether the yardmaster may file a shell card, as last told.
-    pub fn shell_cards(&self) -> Option<bool> {
-        self.shell_cards
+    /// Whether `switch` is on, where the window has a row for it: the
+    /// operator's alone. A key that a yard of this machine (`near`) does
+    /// not tell is one nobody has set, and the switch stands at the yard's
+    /// default. One at an address tells an operator's device every key it
+    /// has, so there it is from before the switch and has no row, but for
+    /// Shell cards, whose row then reads as off.
+    pub fn switch_offered(&self, switch: &YardSwitch, near: bool) -> Option<bool> {
+        let untold = (near || switch.key == SHELL_CARDS).then_some(switch.unset);
+        self.is_operator()
+            .then(|| self.switch_told(switch.key).or(untold))
+            .flatten()
     }
 
     /// What the switch's last change came to where the yard did not take
     /// it; `None` where it did.
-    pub fn shell_cards_said(&self) -> Option<&str> {
-        self.shell_cards_said.as_deref()
+    pub fn switch_said(&self, key: &str) -> Option<&str> {
+        self.switches_said.get(key).map(String::as_str)
     }
 
-    /// The switch as the yard answered its change: it stands as it is now.
-    pub fn shell_cards_set(&mut self, change: &api::SwitchChange) {
-        self.shell_cards = Some(change.is);
-        self.shell_cards_said = None;
+    /// The switch stands as the yard says: in its answer to a change, or as
+    /// a `setting_changed`. What a refusal said of it goes.
+    pub fn switch_set(&mut self, switch: &'static YardSwitch, on: bool) {
+        self.switches.insert(switch.key, on);
+        self.switches_said.remove(switch.key);
     }
 
-    /// The switch's change refused, or not answered: said under the row,
-    /// in the yard's words, or for a yard from before the call in the
-    /// window's, with the command that turns it on on the yard's machine.
-    /// The switch stays as it was told.
-    pub fn shell_cards_refused(&mut self, err: &api::Error) {
-        self.shell_cards_said = Some(shell_cards_refusal(err));
+    /// The switch's turn `on` or off refused, or not answered: said under
+    /// the row, in the yard's words, or for a yard from before the call in
+    /// the window's ([`yard_switch_refusal`]). The switch stays as it was
+    /// told.
+    pub fn switch_refused(&mut self, switch: &'static YardSwitch, on: bool, err: &api::Error) {
+        self.switches_said
+            .insert(switch.key, yard_switch_refusal(switch, on, err));
     }
 
     /// Whether the line is read: the window runs as the yard's
@@ -11081,19 +11090,24 @@ impl Model {
                     Vec::new()
                 }
             }
-            // The telemetry switch moved: the preview carries less than
-            // what changed, so it is read again, where the window is the
-            // operator's and the yard serves the calls to it.
-            // The shell cards switch moved, here or on the yard's machine:
-            // the yard tells its value to the operator's device alone, and
-            // the switch stands as it says.
-            "setting_changed" if e.text("key") == SHELL_CARDS => {
-                if self.is_operator() && !e.text("value").is_empty() {
-                    self.shell_cards = Some(e.text("value") == "true");
-                    self.shell_cards_said = None;
+            // One of the yard's switches moved, here or on its machine: the
+            // yard tells the setting's own value to the operator's device
+            // alone, and the switch stands as it says. An empty value is
+            // the setting cleared, and none at all is one kept back.
+            "setting_changed" if let Some(switch) = yard_switch(e.text("key")) => {
+                let value = e.data.get("value").and_then(serde_json::Value::as_str);
+                if let (true, Some(value)) = (self.is_operator(), value) {
+                    let on = match value {
+                        "" => switch.unset,
+                        value => value == switch.on,
+                    };
+                    self.switch_set(switch, on);
                 }
                 Vec::new()
             }
+            // The telemetry switch moved: the preview carries less than
+            // what changed, so it is read again, where the window is the
+            // operator's and the yard serves the calls to it.
             "setting_changed" if e.text("key") == "telemetry" => match self.is_operator() {
                 true => self.read_telemetry(),
                 false => Vec::new(),
@@ -15721,35 +15735,92 @@ pub fn line_cmd_now(over: &str, proposed: &str, now: Option<&str>) -> EditNow {
     }
 }
 
+/// A switch of the yard that the Yard view's Agents & you turns, for the
+/// operator alone (`Client::set_switch`).
+pub struct YardSwitch {
+    /// The setting it turns.
+    pub key: &'static str,
+    /// Its band's name.
+    pub name: &'static str,
+    /// What it says to its person, on its band and again in the confirm.
+    pub sentence: &'static str,
+    /// The setting's value that means on; any other is off.
+    pub on: &'static str,
+    /// The value that turns it off, for the command a refusal names.
+    pub off: &'static str,
+    /// Whether it is on where nobody has set it: the yard's own default,
+    /// held here as well (yardr's docs/api.md, `Settings`), since the
+    /// socket leaves out a key nobody has set.
+    pub unset: bool,
+    /// Turning it on asks first, and is sent `weighed`: the yard counts it
+    /// as weighty. Off never asks.
+    pub asks: bool,
+}
+
+/// The key of the switch from before the others: a yard at an address that
+/// does not tell it still has its row, where one that does not tell another
+/// has none.
+pub const SHELL_CARDS: &str = "shell_cards";
+
+/// The yard's switches, in the order their bands stand.
+pub static YARD_SWITCHES: [YardSwitch; 3] = [
+    YardSwitch {
+        key: SHELL_CARDS,
+        name: "Shell cards",
+        sentence: "The yardmaster may ask you to run a shell command on this yard's machine. You see the whole command before you approve it. The yard cannot check what it does.",
+        on: "true",
+        off: "false",
+        unset: false,
+        asks: true,
+    },
+    YardSwitch {
+        key: "general_cards",
+        name: "General cards",
+        sentence: "The yardmaster may ask you to run a yardr command that has no card of its own. You see the whole command before you approve it. The yard cannot check what it does.",
+        on: "true",
+        off: "false",
+        unset: true,
+        asks: true,
+    },
+    YardSwitch {
+        key: "auto_upgrade",
+        name: "Upgrade notices",
+        sentence: "The yard mails you when a new release of yardr is out. It installs nothing.",
+        on: "notify",
+        off: "off",
+        unset: false,
+        asks: false,
+    },
+];
+
+/// The switch of the setting `key`, where it is one.
+pub fn yard_switch(key: &str) -> Option<&'static YardSwitch> {
+    YARD_SWITCHES.iter().find(|switch| switch.key == key)
+}
+
+/// The words of a refused turn of a switch `on` or off: a yard from before
+/// `SetSwitch`, which has the setting but no call to turn it from a
+/// window, in the window's, with the command that does it on the yard's
+/// machine; anything else in the yard's own.
+pub fn yard_switch_refusal(switch: &YardSwitch, on: bool, err: &api::Error) -> String {
+    let (way, value) = match on {
+        true => ("on", switch.on),
+        false => ("off", switch.off),
+    };
+    match err {
+        api::Error::Refused { message, .. } if message == "no such method SetSwitch" => format!(
+            "this yard is from before the switch: turn it {way} on the yard's machine with yardr settings set {} {value}",
+            switch.key
+        ),
+        _ => err.to_string(),
+    }
+}
+
 /// Whether the yard has no telemetry calls: one from before them, or one
 /// whose listener serves them to no such device, which it says in the
 /// same words. That is no error: the Yard view does not list Telemetry,
 /// and no notice is raised. Its words are read here, as above, and when
 /// they change this is shown as any refusal.
-/// The yard's one switch the settings turn: whether the yardmaster may
-/// file a shell card.
-pub const SHELL_CARDS: &str = "shell_cards";
-
-/// What the Shell cards switch says to its person, under its label and
-/// again in the confirm before it turns on.
-pub const SHELL_CARDS_SENTENCE: &str = "The yardmaster may ask you to run a shell command on this yard's machine. You see the whole command before you approve it. The yard cannot check what it does.";
-
-/// What the row says of a yard from before `SetSwitch`, which has the
-/// switch but no call to turn it from a window.
-pub const SHELL_CARDS_TOO_OLD: &str = "this yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true";
-
-/// The words of a refused change of the Shell cards switch: a yard from
-/// before the call in the window's, with the command; anything else in the
-/// yard's own.
-pub fn shell_cards_refusal(err: &api::Error) -> String {
-    match err {
-        api::Error::Refused { message, .. } if message == "no such method SetSwitch" => {
-            SHELL_CARDS_TOO_OLD.to_string()
-        }
-        _ => err.to_string(),
-    }
-}
-
 pub fn telemetry_too_old(err: &api::Error) -> bool {
     matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
 }
@@ -27570,6 +27641,87 @@ mod tests {
         assert_eq!(line_flow_file("repo"), ".yardr/flows/repo.flow");
         assert_eq!(build_change_words(1, 2), "1 line taken out, 2 lines put in");
         assert_eq!(build_change_words(0, 1), "0 lines taken out, 1 line put in");
+    }
+
+    /// Each of the yard's switches is on at its own setting's value alone,
+    /// stands as the yard's event says, and is offered to the operator
+    /// alone. One the yard did not tell stands at the yard's default on a
+    /// yard of this machine; at an address only Shell cards is offered
+    /// then. A refusal stays with its own switch.
+    #[test]
+    fn each_yard_switch_is_on_at_its_own_value() {
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        let offered = |m: &Model, near| {
+            (YARD_SWITCHES.each_ref()).map(|switch| m.switch_offered(switch, near))
+        };
+        assert_eq!(offered(&m, true), [Some(false), Some(true), Some(false)]);
+        assert_eq!(offered(&m, false), [Some(false), None, None]);
+        assert_eq!(m.switch_told(SHELL_CARDS), None);
+
+        let old = api::Error::Refused {
+            code: "error".into(),
+            message: "no such method SetSwitch".into(),
+        };
+        for switch in &YARD_SWITCHES {
+            m.switch_refused(switch, true, &old);
+        }
+        for (key, value, on) in [
+            ("shell_cards", "true", true),
+            ("shell_cards", "false", false),
+            ("shell_cards", "", false),
+            ("general_cards", "false", false),
+            ("general_cards", "", true),
+            ("general_cards", "false", false),
+            ("general_cards", "true", true),
+            ("auto_upgrade", "true", false),
+            ("auto_upgrade", "notify", true),
+            ("auto_upgrade", "off", false),
+        ] {
+            let moved = event(
+                21,
+                "setting_changed",
+                "",
+                json!({"key": key, "value": value}),
+            );
+            assert_eq!(m.event(&moved), []);
+            assert_eq!(m.switch_told(key), Some(on), "{key} {value}");
+            assert_eq!(m.switch_said(key), None, "{key} {value}");
+            // The switches after it still say what theirs came to.
+            assert_eq!(
+                m.switch_said("auto_upgrade").is_some(),
+                key != "auto_upgrade"
+            );
+        }
+        assert_eq!(offered(&m, false), [Some(false), Some(true), Some(false)]);
+
+        // An event that keeps the value back moves nothing, and a window
+        // that is not the operator's is offered none.
+        let kept = event(22, "setting_changed", "", json!({"key": "general_cards"}));
+        assert_eq!(m.event(&kept), []);
+        assert_eq!(m.switch_told("general_cards"), Some(true));
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        let told = event(
+            23,
+            "setting_changed",
+            "",
+            json!({"key": "general_cards", "value": "true"}),
+        );
+        assert_eq!(m.event(&told), []);
+        assert_eq!(offered(&m, true), [None; 3]);
+
+        // A yard from before the call: the command that does what was asked.
+        let said = |at: usize, on| yard_switch_refusal(&YARD_SWITCHES[at], on, &old);
+        assert_eq!(
+            said(0, true),
+            "this yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true"
+        );
+        assert!(said(1, false).ends_with(
+            "turn it off on the yard's machine with yardr settings set general_cards false"
+        ));
+        assert!(said(2, true).ends_with("yardr settings set auto_upgrade notify"));
+        assert!(said(2, false).ends_with("yardr settings set auto_upgrade off"));
     }
 
     /// Telemetry is listed only for the operator on a yard that serves

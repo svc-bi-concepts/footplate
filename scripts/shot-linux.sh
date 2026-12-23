@@ -51,7 +51,9 @@
 # `yard-agents-you-member` (that entry for a member on this machine), `yard-shell-cards`,
 # `yard-shell-cards-confirm`, `yard-shell-cards-on` and
 # `yard-shell-cards-old` (that entry's Shell cards switch off, its confirm
-# open, on, and from before the switch),
+# open, on, and from before the switch), `yard-switches` (that entry with its
+# three switches) and `yard-general-cards-confirm` (General cards' confirm
+# open),
 # `yard-connection` (the Yard view on Connection), `yard-connection-edge`
 # (that entry for a far yard of another operator's, whose web view is the
 # browser's address at the edge), `yard-telemetry` (the Yard view on

@@ -59,7 +59,7 @@ pub(crate) enum YardEntry {
     Routing,
     /// How the yard's agents work with its operator and the line they know
     /// about them, read and set through the yardr of the yard's home, with
-    /// the Shell cards switch under them.
+    /// the yard's switches under them.
     AgentsYou,
     /// Where the yard's web view and its live pages are reached from this
     /// machine: kept in footplate's own file, but each the open yard's.
@@ -562,7 +562,7 @@ impl Footplate {
     pub(crate) fn agents_you_words(&self) -> Option<String> {
         let style = (self.operator_read && self.model.as_ref().is_some_and(Model::is_operator))
             .then_some(self.operator_style);
-        agents_you_count(style, self.shell_cards_shown())
+        agents_you_count(style, self.yard_switch_shown(&model::YARD_SWITCHES[0]))
     }
 
     /// Asks yardr for Agents & you as the entry comes to show, whatever
@@ -700,27 +700,34 @@ impl Footplate {
     }
 
     /// Agents & you's page: how the yard's agents work with its operator,
-    /// and the line they know about them, each a band, with the Shell cards
-    /// band under them. A yard of this machine is read and set through the
-    /// yardr of its home; one at an address keeps its style and about line
-    /// where it runs, and the page says whose they are, read-only. The Shell
-    /// cards row is live there only where Settings told the key. The page's
-    /// help line is under the pointer on the first band's name.
+    /// and the line they know about them, each a band, with the bands of the
+    /// yard's switches under them. A yard of this machine is read and set
+    /// through the yardr of its home; one at an address keeps its style and
+    /// about line where it runs, and the page says whose they are,
+    /// read-only. A switch is live there only where Settings told its key.
+    /// The page's help line is under the pointer on the first band's name.
     pub(crate) fn agents_you_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
         let help = "how this yard's agents work with you, and the line they know about you";
         let mono = select::mono(cx);
         let switch_for = self.switch_for();
         let operator = self.model.as_ref().is_some_and(Model::is_operator);
-        let names = page_names([STYLE, ABOUT, super::shellcards::NAME], mono.as_ref(), cx);
-        // The Shell cards band stands under the page's own, for the
-        // operator's window: it turns by the yard's call, so on a yard at
-        // an address when Settings told the key, as on one of this machine,
-        // where the page's own bands are read-only. An entry that names no
-        // yard home changes nothing.
-        let shell_cards = match &switch_for {
-            SwitchFor::Near(_) | SwitchFor::Far => self.shell_cards_row(names, palette, cx),
-            SwitchFor::NoHome => None,
-        };
+        // The switches' bands stand under the page's own, for the operator's
+        // window: they turn by the yard's call, so on a yard at an address
+        // when Settings told the key, as on one of this machine, where the
+        // page's own bands are read-only. An entry that names no yard home
+        // changes nothing.
+        let switches = self.yard_switches_shown();
+        let names = page_names(
+            [STYLE, ABOUT]
+                .into_iter()
+                .chain(switches.iter().map(|(switch, _)| switch.name)),
+            mono.as_ref(),
+            cx,
+        );
+        let switches: Vec<Div> = switches
+            .into_iter()
+            .map(|(switch, on)| self.yard_switch_row(switch, on, names, palette, cx))
+            .collect();
         let band = |thing: Thing| thing_band(thing, names, mono.as_ref(), palette);
         let mut page = match switch_for {
             SwitchFor::Far => vec![band(self.read_only_thing(help, palette))],
@@ -845,7 +852,7 @@ impl Footplate {
                 vec![band(style), band(about)]
             }
         };
-        page.extend(shell_cards);
+        page.extend(switches);
         page
     }
 
@@ -1037,7 +1044,7 @@ impl Footplate {
     /// operator's window alone on a yard that serves the calls, as bands.
     /// The switch's band, named `name`: its lamp and state, Turn on or Turn
     /// off at its right end, and under it the consent words it is turned on
-    /// under, which stay in view as the Shell cards sentence does. While it
+    /// under, which stay in view as a switch's sentence does. While it
     /// is on, the install id's band with a copy of it, and the next
     /// request's with the payload as the yard returns it under it and the
     /// deletion sentence, the last of the consent words, after it. Nothing

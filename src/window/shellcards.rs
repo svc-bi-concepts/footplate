@@ -1,14 +1,21 @@
-//! The Shell cards switch in the Yard view's Agents & you (`yard.rs`'s
-//! `agents_you_page`), as a band of that page: whether the yardmaster may
-//! file a card that runs one shell command on the yard's machine. It stands as the yard tells it
-//! (`Model::shell_cards`), for the operator's window alone, since the yard
-//! tells it to no one else. Off goes at once; on is weighty, so the switch
-//! opens the popover that asks first (`agents::confirm_popover`), floated at
-//! the switch by `agents::kit_hang`, and only its Turn on sends `SetSwitch`
-//! with `weighed`. A yard at an address that tells the setting turns it
-//! the same way: the yard serves `SetSwitch` on its listener to a device
-//! of the operator, so the switch goes by the call wherever the window
-//! reaches the yard from. One that does not tell it keeps its read-only row.
+//! The yard's switches in the Yard view's Agents & you (`yard.rs`'s
+//! `agents_you_page`), each a band of that page, drawn from one row of
+//! `model::YARD_SWITCHES`: Shell cards and General cards, whether the
+//! yardmaster may file a card that runs one shell command on the yard's
+//! machine, or a yardr command with no card of its own; and Upgrade
+//! notices, whether the yard mails of a new release. Each stands as the
+//! yard tells it (`Model::switch_offered`), for the operator's window alone,
+//! since the yard tells it to no one else. Off goes at once, and so does on
+//! where it is not weighty; where it is, the switch opens the popover that
+//! asks first (`agents::confirm_popover`), floated at the switch by
+//! `agents::kit_hang`, and only its Turn on sends `SetSwitch` with
+//! `weighed`. A yard at an address that tells a setting turns it the same
+//! way: the yard serves `SetSwitch` on its listener to a device of the
+//! operator, so the switch goes by the call wherever the window reaches the
+//! yard from. A key the yard does not tell is one nobody has set on a yard
+//! of this machine, and stands at the yard's default; at an address the
+//! yard is from before the switch and has no row for it, but for Shell
+//! cards, whose row is then read-only.
 
 use gpui::{Context, Div, ParentElement, Styled, div, prelude::*};
 
@@ -17,73 +24,68 @@ use super::agents::{Tone, confirm_popover, failed_edge, kit_hang, switch_control
 use super::providers::Lamp;
 use super::state::SwitchFor;
 use super::yard::{Thing, thing_band};
-use crate::model::{SHELL_CARDS, SHELL_CARDS_SENTENCE};
+use crate::model::{YARD_SWITCHES, YardSwitch};
 use crate::select;
 use crate::theme::Palette;
 
-/// The key the switch's place is kept by among the window's floated panels.
-const SPOT: &str = "shell cards switch spot";
-
-/// The band's name.
-pub(crate) const NAME: &str = "Shell cards";
-
 impl Footplate {
-    /// The band under Agents & you, or none where it is not drawn
-    /// ([`Footplate::shell_cards_shown`]), its name in a column `names` rems
-    /// wide as the page's others. A yard at an address that told the setting
-    /// has a live switch too; one that did not keeps its read-only state and
-    /// tip. The sentence stays on the band, since it is what the switch is
-    /// turned on under.
-    pub(crate) fn shell_cards_row(
+    /// The band of `switch`, which stands `on` or off
+    /// ([`Footplate::yard_switches_shown`]), its name in a column `names`
+    /// rems wide as the page's others. A yard at an address that told the
+    /// setting has a live switch too; one that did not keeps its read-only
+    /// state and tip. The sentence stays on the band, since it is what the
+    /// switch is turned on under.
+    pub(crate) fn yard_switch_row(
         &self,
+        switch: &'static YardSwitch,
+        on: bool,
         names: f32,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let on = self.shell_cards_shown()?;
-        let model = self.model.as_ref()?;
-        let can_turn = match self.switch_for() {
-            SwitchFor::Near(_) => true,
-            SwitchFor::Far => model.shell_cards().is_some(),
-            SwitchFor::NoHome => false,
-        };
+    ) -> Div {
+        // What the band and its pieces are found by: "shell cards".
+        let selector = switch.name.to_lowercase();
+        let part = |part: &str| format!("{selector} {part}");
+        let can_turn = self.yard_switch_turns(switch);
         let control = if can_turn {
-            let switch = switch_control(
-                "shell cards switch".to_string(),
+            let control = switch_control(
+                part("switch"),
                 on,
-                match on {
-                    true => "Turn off".to_string(),
-                    false => "Turn on…".to_string(),
+                match (on, switch.asks) {
+                    (true, _) => "Turn off".to_string(),
+                    (false, true) => "Turn on…".to_string(),
+                    (false, false) => "Turn on".to_string(),
                 },
                 Some(cx.listener(move |this, _: &bool, window, cx| {
                     // The kit's Switch focuses itself on a click: the
                     // window's keys go back to the window.
                     window.focus(&this.focus, cx);
-                    this.shell_cards_pull(cx);
+                    this.yard_switch_pull(switch, cx);
                 })),
             );
-            let popover = self.shell_cards_confirm.then(|| {
+            let popover = (self.yard_switch_confirm == Some(switch.key)).then(|| {
                 confirm_popover(
-                    "shell cards confirm".to_string(),
+                    part("confirm"),
                     "turn on",
-                    SHELL_CARDS_SENTENCE.to_string(),
+                    switch.sentence.to_string(),
                     "Turn on",
                     palette,
                     cx,
-                    Footplate::shell_cards_cancel,
-                    |this, cx| this.shell_cards_turn(true, cx),
+                    Footplate::yard_switch_cancel,
+                    move |this, cx| this.yard_switch_turn(switch, true, cx),
                 )
             });
             kit_hang(
-                div().flex_none().child(switch),
-                SPOT.to_string(),
+                div().flex_none().child(control),
+                part("switch spot"),
                 &self.panel_spots,
                 popover,
             )
             .into_any_element()
         } else {
+            let state = part("state");
             div()
-                .debug_selector(|| "shell cards state".to_string())
+                .debug_selector(move || state)
                 .flex_none()
                 .child(match on {
                     true => "on",
@@ -91,8 +93,8 @@ impl Footplate {
                 })
                 .into_any_element()
         };
-        let said = model.shell_cards_said();
-        let mut thing = Thing::new("shell cards", NAME, palette);
+        let said = (self.model.as_ref()).and_then(|model| model.switch_said(switch.key));
+        let mut thing = Thing::new(&selector, switch.name, palette);
         thing.lamp = Some(match (said.is_some(), on) {
             (true, _) => Lamp::Failed,
             (false, true) => Lamp::Ok,
@@ -105,13 +107,14 @@ impl Footplate {
         thing.edge = said.is_some().then(|| failed_edge(palette));
         if !can_turn {
             thing.tip = Some(format!(
-                "Changed on {}, with yardr settings set {SHELL_CARDS}.",
-                self.yard
+                "Changed on {}, with yardr settings set {}.",
+                self.yard, switch.key
             ));
         }
-        thing.under = self.shell_cards_busy.map(|turning| {
+        thing.under = self.yard_switch_busy.get(switch.key).map(|turning| {
+            let busy = part("busy");
             div()
-                .debug_selector(|| "shell cards busy".to_string())
+                .debug_selector(move || busy)
                 .child(match turning {
                     true => "Turning on…",
                     false => "Turning off…",
@@ -119,90 +122,114 @@ impl Footplate {
                 .into_any_element()
         });
         thing.right.push(control);
+        let sentence = part("sentence");
         thing.below.push(
             div()
-                .debug_selector(|| "shell cards sentence".to_string())
+                .debug_selector(move || sentence)
                 .text_sm()
                 .text_color(palette.faint)
-                .child(SHELL_CARDS_SENTENCE)
+                .child(switch.sentence)
                 .into_any_element(),
         );
         thing.below.extend(said.map(|said| {
+            let selector = part("said");
             div()
-                .debug_selector(|| "shell cards said".to_string())
+                .debug_selector(move || selector)
                 .text_color(palette.warn)
                 .child(said.to_string())
                 .into_any_element()
         }));
-        Some(thing_band(thing, names, select::mono(cx).as_ref(), palette))
+        thing_band(thing, names, select::mono(cx).as_ref(), palette)
     }
 
-    /// Where the switch stands, where its row is drawn: for the operator's
-    /// window, on an entry that names a yard home, and not while the yard is
-    /// away, since what the yard last told may no longer stand.
-    pub(crate) fn shell_cards_shown(&self) -> Option<bool> {
-        let model = self.model.as_ref()?;
-        let drawn = model.shell_cards_offered()
-            && self.down.is_none()
-            && !matches!(self.switch_for(), SwitchFor::NoHome);
-        drawn.then(|| model.shell_cards().unwrap_or(false))
+    /// The switches whose rows are drawn, in the table's order, each with
+    /// where it stands.
+    pub(crate) fn yard_switches_shown(&self) -> Vec<(&'static YardSwitch, bool)> {
+        YARD_SWITCHES
+            .iter()
+            .filter_map(|switch| Some((switch, self.yard_switch_shown(switch)?)))
+            .collect()
     }
 
-    /// A press on the switch: on turns off at once; off asks first, and
-    /// sends nothing until the popover's Turn on. Nothing while a change is
-    /// underway.
-    pub(crate) fn shell_cards_pull(&mut self, cx: &mut Context<Self>) {
-        if self.shell_cards_busy.is_some() {
-            return;
-        }
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let can_turn = match self.switch_for() {
+    /// Where `switch` stands, where its row is drawn: for the
+    /// operator's window, on an entry that names a yard home, and not while
+    /// the yard is away, since what the yard last told may no longer stand.
+    pub(crate) fn yard_switch_shown(&self, switch: &YardSwitch) -> Option<bool> {
+        let near = match self.switch_for() {
             SwitchFor::Near(_) => true,
-            SwitchFor::Far => model.shell_cards().is_some(),
-            SwitchFor::NoHome => false,
+            SwitchFor::Far => false,
+            SwitchFor::NoHome => return None,
         };
-        if !model.shell_cards_offered() || !can_turn {
+        if self.down.is_some() {
+            return None;
+        }
+        self.model.as_ref()?.switch_offered(switch, near)
+    }
+
+    /// Whether this window turns `switch`: on a yard of this machine, and
+    /// on one at an address that told its key.
+    fn yard_switch_turns(&self, switch: &YardSwitch) -> bool {
+        match self.switch_for() {
+            SwitchFor::Near(_) => true,
+            SwitchFor::Far => {
+                (self.model.as_ref()).is_some_and(|model| model.switch_told(switch.key).is_some())
+            }
+            SwitchFor::NoHome => false,
+        }
+    }
+
+    /// A press on `switch`: it turns at once, but for an on that asks
+    /// first, which sends nothing until the popover's Turn on. Nothing
+    /// while a change of it is underway.
+    pub(crate) fn yard_switch_pull(&mut self, switch: &'static YardSwitch, cx: &mut Context<Self>) {
+        if self.yard_switch_busy.contains_key(switch.key) || !self.yard_switch_turns(switch) {
             return;
         }
-        match model.shell_cards().unwrap_or(false) {
-            true => self.shell_cards_turn(false, cx),
+        let Some(on) = self.yard_switch_shown(switch) else {
+            return;
+        };
+        match !on && switch.asks {
             // A press on the switch with the popover open first shuts it
             // as a press outside it, then opens it again here: it stays.
-            false => {
-                self.shell_cards_confirm = true;
+            true => {
+                self.yard_switch_confirm = Some(switch.key);
                 cx.notify();
             }
+            false => self.yard_switch_turn(switch, !on, cx),
         }
     }
 
     /// The popover's Cancel, esc, or a press outside it: nothing is sent.
-    pub(crate) fn shell_cards_cancel(&mut self, cx: &mut Context<Self>) {
-        self.shell_cards_confirm = false;
+    pub(crate) fn yard_switch_cancel(&mut self, cx: &mut Context<Self>) {
+        self.yard_switch_confirm = None;
         cx.notify();
     }
 
-    /// Sends the switch's change: on with `weighed`, which only the
-    /// popover's Turn on calls for, off with none. The switch then stands
-    /// as the yard answers it; a refusal, or no answer, is said under the
-    /// row and the switch stays as it was told.
-    pub(crate) fn shell_cards_turn(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.shell_cards_confirm = false;
-        if self.shell_cards_busy.is_some() {
+    /// Sends the change of `switch`: with `weighed` for an on that asks
+    /// first, which only the popover's Turn on calls for, and else with
+    /// none. The switch then stands as the yard answers it; a refusal, or
+    /// no answer, is said under the row and the switch stays as it was told.
+    pub(crate) fn yard_switch_turn(
+        &mut self,
+        switch: &'static YardSwitch,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.yard_switch_confirm = None;
+        if self.yard_switch_busy.contains_key(switch.key) {
             return;
         }
-        self.shell_cards_busy = Some(on);
+        self.yard_switch_busy.insert(switch.key, on);
         cx.notify();
         self.ask(
             cx,
-            move |client, me| client.set_switch(SHELL_CARDS, on, me, on),
+            move |client, me| client.set_switch(switch.key, on, me, on && switch.asks),
             move |this, changed, cx| {
-                this.shell_cards_busy = None;
+                this.yard_switch_busy.remove(switch.key);
                 if let Some(model) = this.model.as_mut() {
                     match changed {
-                        Ok(change) => model.shell_cards_set(&change),
-                        Err(err) => model.shell_cards_refused(&err),
+                        Ok(change) => model.switch_set(switch, change.is),
+                        Err(err) => model.switch_refused(switch, on, &err),
                     }
                 }
                 cx.notify();
