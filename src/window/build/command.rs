@@ -150,8 +150,9 @@ impl Footplate {
     }
 
     /// Whether the editor is in view: the panel of the stage it was opened
-    /// on stands open in Build, with no form of a new line in its place, and
-    /// the group works that stage still. Another stage picked shuts it.
+    /// on stands open in Build, and the group works that stage still. Another
+    /// stage picked shuts it, and no form of a new line opens over it while
+    /// its save is out.
     fn build_cmd_shown(&self) -> bool {
         let (Some(edit), Some(pick), Some(model)) =
             (&self.build_cmd, &self.build_pick, &self.model)
@@ -167,7 +168,6 @@ impl Footplate {
         };
         model.building()
             && !self.sheet_open()
-            && self.new_line_form().is_none()
             && pick.depot == edit.depot
             && matches!(model.selected(), Some(Selected::Flow(depot, flow, kind))
                 if depot == &pick.depot && flow == &pick.flow && kind == &pick.flow_type)

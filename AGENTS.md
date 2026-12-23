@@ -387,7 +387,7 @@ The window, its state and the yard:
       the button of those two pages, and a depot with no flow in the depot
       picker (`build_depot_choices`); none while another write is out
       (`offers_new_line`). What it covers waits under it and is not in view
-      (`station_form_shown`, `build_cmd_shown`, `build_editor_stands`).
+      (`station_form_shown`, `build_editor_stands`).
       `make_line` reads `Yardr::flows` again (`flow
       set` replaces a flow of the name), writes `model::smallest_flow_json`
       or `Yardr::store_flow`'s copy with its stage files, and points the
