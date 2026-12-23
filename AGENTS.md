@@ -1023,7 +1023,7 @@ The window, its state and the yard:
     What stands with a stage file in the drawer and in Build is
     `stage_file_source`: the yard's warning of a broken `## Ask`, where a
     store flow differs from the repository's (`model::line_drift_words`), and
-    the controls (Edit or Add Stage File, Restore Prior Text…) or the file to
+    the controls (Edit or Add Instructions, Restore Prior Text…) or the file to
     edit in a folder.
   - `src/window/state.rs`: what the window keeps beside the model: where a
     yard stood when it was left (`Place`), what waits in the yards it follows

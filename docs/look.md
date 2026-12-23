@@ -535,7 +535,7 @@ the window may add or ask for one, over a list with no depot too.
 
 All Depots has plain totals under its head: in transit, working, waiting on
 you, held and late, each but the first only where it counts something, and
-none of them pressed. At their end All Statuses is a menu of the same five
+none of them pressed. Over them, beside the title, All Statuses is a menu of the same five
 with their counts (`lines filter`); one that counts nothing is not in it
 unless it is picked. Under a filter each flow with a bead it keeps stands
 whole, and a stage where only some of the beads are meant says `1 of 3`.
@@ -624,7 +624,7 @@ The sidebar and the whole page of a bead opened from Lines or Work are one
 view in two widths (`src/window/inspector.rs`). The sidebar is 420 wide, and
 its edge is dragged between 320 (`DRAWER_WIDTH`, grown with the text) and 600,
 which the settings keep (`bead_width`). At its top is the bead's id with its acts as symbols, each
-with its key in its tooltip: Copy, Ask Yardmaster, Screen, Expand and Close.
+with its key in its tooltip: Copy, Ask Yardmaster, Expand and Close.
 Under them stand the title, what holds the bead, and three underlined tabs:
 Description, Activity with its count (`ui::counted_tab`) and Details. The
 count is a chip that says 0 too, and none stands while the number is unknown.

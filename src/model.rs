@@ -1382,7 +1382,7 @@ pub struct RouteStage {
     pub human: bool,
 }
 
-/// What the Overview's head pills keep of the panel: every flow where
+/// What the Overview's status menu keeps of the panel: every flow where
 /// none is picked (`None`, "in transit"), or only the flows with a bead
 /// that is worked, waits on the reader, is held or is late. Kept for the
 /// run of the window and never saved.
@@ -3268,7 +3268,7 @@ pub struct Model {
     /// The depots whose own Quiet Flows, the fold of their empty flows in
     /// Lines' list, stands open.
     quiet_flows_open: HashSet<String>,
-    /// Which of the Overview's head pills narrows the panel, none for
+    /// Which choice of the Overview's status menu narrows the panel, none for
     /// every flow. Not carried to a yard left and found, nor saved.
     overview_filter: Option<OverviewFilter>,
     /// Which view a flow's pane shows: the head's segmented, the list at
@@ -5463,8 +5463,8 @@ impl Model {
         }
     }
 
-    /// Which of the Overview's head pills narrows the panel: none where
-    /// "in transit" stands picked.
+    /// Which choice of the Overview's status menu narrows the panel: none where
+    /// All Statuses stands picked.
     pub fn overview_filter(&self) -> Option<OverviewFilter> {
         self.overview_filter
     }

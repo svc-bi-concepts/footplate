@@ -1239,7 +1239,7 @@ impl Footplate {
     /// read from — and the stage file editor in place of the
     /// rendered text while one stands open over the stage. A stage with no
     /// file says so and offers Add Instructions…, on a repository's flow too,
-    /// whose first save copies the depot's flows.
+    /// whose save is a commit there.
     fn context_stage_tab(
         &self,
         open: &ContextOpen,

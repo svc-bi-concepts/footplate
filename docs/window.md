@@ -784,14 +784,14 @@ failed; a hold or a wait on another bead is none of these. The flows with
 nothing on them fold under **Quiet Lines** at the foot, and **Elsewhere** says
 how many of a depot's beads stand in no stage of its flows.
 
-**All Statuses**, at the end of the totals, narrows the panel to **Working**,
+**All Statuses**, beside the title, narrows the panel to **Working**,
 **Waiting on You**, **Held** or **Late**, each with its count and there only
 while it counts something. Each keeps the flows with a bead outside their
 backlog that it means, each such track drawn whole, and says at a stage how
 many of its beads are meant (`1 of 3`). Elsewhere and No Flow stand only where
 one of their beads is kept, and a depot whose flows could not be read stands
 whatever is picked, with its error. Where a new read leaves nothing the pick
-keeps, the panel says so (`Nothing is held.`) and the pick stays, so a filter
+keeps, the panel says so (`No beads held.`) and the pick stays, so a filter
 is never on unseen. The pick is kept for the run of the window. No choice
 opens anything: Decide stays the place to act on what waits on you.
 
