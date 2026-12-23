@@ -185,26 +185,30 @@ fn a_page_key_kept_down_goes_past_a_command(cx: &mut TestAppContext) {
     let mut bead: Value =
         serde_json::from_str(&bead_run_about("Take more mail from airy?", &told)).unwrap();
     bead["result"]["asks"][0]["run"]["command"] = json!(command_of(120));
-    let note = |n: u64| {
-        json!({"seq": n, "at": "2026-10-10T09:00:00Z", "by": "yardmaster",
-            "text": format!("note {n}"), "kind": "note"})
-    };
-    bead["result"]["notes"] = (1..40).map(note).collect();
+    let long = "The link was made in the spring and has carried little. ".repeat(200);
+    bead["result"]["body"] = json!(long.trim());
     yard.answer("Bead", &bead.to_string());
     let (view, cx) = in_decide(&yard, &file, (960., 640.), cx);
     let clock = hold_cards(&view, cx);
     later(&clock, 5_000);
-    for _ in 0..30 {
+    cx.simulate_keystrokes("e");
+    frames(cx);
+    let left = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.decision.max_offset().y + v.decision.offset().y)
+    };
+    let mut turned = None;
+    for _ in 0..40 {
         cx.simulate_keystrokes("pagedown");
         frames(cx);
         later(&clock, 50);
+        if turned.is_none() && approves(cx) {
+            turned = Some(left(cx));
+        }
     }
-    let (at, end) = view.read_with(cx, |v, _| {
-        (v.decision.offset().y, v.decision.max_offset().y)
-    });
-    assert!(at <= px(2.) - end, "{at:?} {end:?}");
-    // It passed where Show Command turned to Approve.
-    assert!(approves(cx));
+    // More than a page stood under the command as Show Command turned to
+    // Approve.
+    assert!(turned.is_some_and(|left| left > px(640.)), "{turned:?}");
+    assert!(left(cx) <= px(2.), "{:?}", left(cx));
 }
 
 /// Return kept down on Show Command goes through the command and stops at its

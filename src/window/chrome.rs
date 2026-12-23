@@ -3644,7 +3644,9 @@ impl Footplate {
 
     /// Moves what is shown by a page: down towards the newest, or up
     /// towards the oldest. A page is the height of the view less two
-    /// lines, so the eye keeps its place; at an end the view stops.
+    /// lines, so the eye keeps its place; at an end the view stops. What
+    /// stands pinned at the foot of Decide's pane covers the card, so a page
+    /// ends there: none of a command is passed by unseen.
     pub(crate) fn page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let line = window.line_height();
         if self.keys_move_mail(window, cx) {
@@ -3658,7 +3660,12 @@ impl Footplate {
         let Some(shown) = self.scrolled() else {
             return;
         };
-        let step = (shown.bounds().size.height - line - line).max(px(0.));
+        let view = shown.bounds();
+        let high = match std::ptr::eq(shown, &self.decision) {
+            true => px(self.command_floor()) - view.top(),
+            false => view.size.height,
+        };
+        let step = (high - line - line).max(px(0.));
         let max = shown.max_offset();
         let mut at = shown.offset();
         if down {
