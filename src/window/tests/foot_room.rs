@@ -485,3 +485,47 @@ fn a_refusal_that_came_under_the_settings_is_in_view_after(cx: &mut TestAppConte
     assert!(!drawn(cx, "decide pinned"), "no foot has room here");
     assert!(seen(&view, "refused bead-s 7", cx));
 }
+
+/// What was to be brought into view is of the card or the page it was said on:
+/// another one that is opened from over the settings opens at its top.
+fn a_refusal_stays_with_its_bead(page: bool, cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = parked_low(&yard, page, 16, cx);
+    let mut other: Value =
+        serde_json::from_str(&bead_parked("bead-n", "More plain moves")).unwrap();
+    other["result"]["body"] = json!("The link was made in the spring. ".repeat(40).trim());
+    yard.answer_for("Bead", "bead", "bead-n", &other.to_string());
+    let open = |bead: &str, cx: &mut VisualTestContext| {
+        let row = match page {
+            true => Selected::Bead(bead.into()),
+            false => Selected::Waiting(bead.into()),
+        };
+        view.update_in(cx, |v, window, cx| v.select(row, window, cx));
+    };
+    // Both were read before, so that the other one opens at its full length.
+    for bead in ["bead-n", "bead-s"] {
+        open(bead, cx);
+        wait(cx, "the bead", |cx| has_bead(&view, cx, bead));
+        frames(cx);
+    }
+    view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
+    frames(cx);
+    let at = ("bead-s".to_string(), 0);
+    view.update(cx, |v, cx| {
+        v.refused_in(v.session, at, "the bead was moved meanwhile".into(), cx)
+    });
+    open("bead-n", cx);
+    frames(cx);
+    assert!(view.read_with(cx, |v, _| v.decision.max_offset().y) > px(0.));
+    assert_eq!(scrolled(&view, cx), px(0.));
+}
+
+#[gpui::test]
+fn a_refusal_under_the_settings_moves_no_other_card(cx: &mut TestAppContext) {
+    a_refusal_stays_with_its_bead(false, cx);
+}
+
+#[gpui::test]
+fn a_refusal_under_the_settings_moves_no_other_page(cx: &mut TestAppContext) {
+    a_refusal_stays_with_its_bead(true, cx);
+}

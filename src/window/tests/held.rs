@@ -7,9 +7,11 @@ use super::*;
 
 use super::answer_in_place::{queue, queued};
 use super::decide_cards::let_go;
+use super::decide_list::next_frame;
 use super::read_first::{frames, noted};
 #[cfg(unix)]
 use super::seams::{lost_and_found, watched};
+use super::unlock_ends::reads_anew;
 
 const WORDS: &str = "words bead-a 3";
 
@@ -68,11 +70,16 @@ fn takes_the_rest(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
         card.map(|card| card.typed(cx))
     });
     assert_eq!(words.as_deref(), Some("not this week"));
-    let (at, pane) = (
-        bounds_of(cx, WORDS),
-        view.read_with(cx, |v, _| v.mail.viewport_bounds()),
-    );
-    assert!(at.top() >= pane.top() && at.bottom() <= pane.bottom());
+    assert!(in_view(view, cx));
+}
+
+/// Whether the field of ask 3 is whole in view.
+fn in_view(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+    let pane = view.read_with(cx, |v, _| v.mail.viewport_bounds());
+    drawn(cx, WORDS) && {
+        let at = bounds_of(cx, WORDS);
+        at.top() >= pane.top() && at.bottom() <= pane.bottom()
+    }
 }
 
 fn arrives(yard: &Yard, seq: u64, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
@@ -183,8 +190,9 @@ fn a_bead_read_again_leaves_the_words_where_they_are_typed(cx: &mut TestAppConte
 }
 
 /// A lower window keeps the card that is typed on in view, and the newest with
-/// it where both have room.
-fn lower(under: usize, newest: bool, cx: &mut TestAppContext) {
+/// it where both have room. The field is drawn in the first frame too: a letter
+/// that comes then is taken.
+fn lower(under: usize, high: f32, newest: bool, cx: &mut TestAppContext) {
     let yard = Yard::start();
     let (view, cx) = talk_open(&yard, under, (960., 800.), cx);
     let field = bounds_of(cx, WORDS).center();
@@ -192,19 +200,104 @@ fn lower(under: usize, newest: bool, cx: &mut TestAppContext) {
     cx.simulate_input("not this");
     frames(cx);
     assert_eq!(stands(&view, cx), (true, 0));
-    cx.simulate_resize(gpui::size(px(960.), px(480.)));
-    takes_the_rest(&view, cx);
+    cx.simulate_resize(gpui::size(px(960.), px(high)));
+    assert!(drawn(cx, WORDS));
+    frames(cx);
+    assert!(in_view(&view, cx));
     assert_eq!(stands(&view, cx), (newest, 0));
+    takes_the_rest(&view, cx);
 }
 
 #[gpui::test]
 fn a_lower_window_keeps_a_card_over_long_mail(cx: &mut TestAppContext) {
-    lower(2, false, cx);
+    lower(2, 480., false, cx);
 }
 
 #[gpui::test]
 fn a_lower_window_keeps_a_card_at_the_newest(cx: &mut TestAppContext) {
-    lower(0, true, cx);
+    lower(0, 480., true, cx);
+}
+
+/// At its newest the lowest window would show the card's end alone, without the
+/// line that is typed.
+#[gpui::test]
+fn the_lowest_window_keeps_the_line_of_a_card(cx: &mut TestAppContext) {
+    lower(1, super::super::WINDOW_MIN_H, false, cx);
+}
+
+/// Not for one frame is the field out of view as a window is made lower and
+/// higher by hand, whether its card stands at the newest or above long mail.
+#[gpui::test]
+fn a_card_stays_drawn_as_the_window_is_dragged(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = talk_open(&yard, 2, (960., 800.), cx);
+    let field = bounds_of(cx, WORDS).center();
+    cx.simulate_click(field, gpui::Modifiers::default());
+    cx.simulate_input("not this");
+    frames(cx);
+    assert_eq!(stands(&view, cx), (true, 0));
+    let down = (0..20).map(|step| 784 - 16 * step);
+    let up = (0..20).map(|step| 496 + 16 * step);
+    for high in down.chain(up) {
+        cx.simulate_resize(gpui::size(px(960.), px(high as f32)));
+        for frame in 0..3 {
+            assert!(drawn(cx, WORDS), "{high} {frame}");
+            next_frame(cx);
+        }
+    }
+    takes_the_rest(&view, cx);
+}
+
+/// A card at the foot of the view, with long mail above it and under it, is come
+/// back to where the window is so low at once that it would stand under its edge.
+#[gpui::test]
+fn a_much_lower_window_keeps_a_card_at_its_foot(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &queue(&[queued(3)]));
+    yard.answer("Bead", &bead_three());
+    let more = long();
+    let mut said = vec![more.as_str(); 4];
+    said.push("ask 3 waits for you");
+    said.extend([more.as_str(); 4]);
+    mails(&yard, &said);
+    let (view, cx) = opened(&yard, &said, cx);
+    cx.simulate_resize(gpui::size(px(960.), px(860.)));
+    wait(cx, "the card", |cx| has_bead(&view, cx, "bead-a"));
+    frames(cx);
+    cx.simulate_keystrokes("f6 i");
+    cx.simulate_input("not this");
+    frames(cx);
+    let foot = view.read_with(cx, |v, _| v.mail.viewport_bounds().bottom());
+    let by = foot - px(12.) - bounds_of(cx, WORDS).bottom();
+    wheel(&view, by.into(), cx);
+    assert_eq!(bounds_of(cx, WORDS).bottom(), foot - px(12.));
+    assert_eq!(stands(&view, cx), (false, 0));
+    cx.simulate_resize(gpui::size(px(960.), px(480.)));
+    frames(cx);
+    takes_the_rest(&view, cx);
+}
+
+/// An ask that is dealt with elsewhere while something stands over its card
+/// holds nothing more: mail is followed again.
+#[gpui::test]
+fn a_card_that_is_gone_under_a_sheet_holds_no_mail(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = talk_open(&yard, 0, (960., 640.), cx);
+    cx.simulate_keystrokes("f6");
+    frames(cx);
+    cx.simulate_keystrokes("secondary-k");
+    frames(cx);
+    let mut gone = queued(3);
+    gone["state"] = json!("answered");
+    gone["answer"] = json!({"pick": 1, "by": "jo", "at": "2026-10-10T12:00:00Z"});
+    reads_anew(&yard, (&[], &[gone]), &view, cx);
+    frames(cx);
+    assert_eq!(stands(&view, cx), (true, 0));
+    for seq in 40..42 {
+        arrives(&yard, seq, &view, cx);
+    }
+    assert_eq!(stands(&view, cx), (true, 0));
 }
 
 /// A card out of view holds nothing, though it has the keys still: the person

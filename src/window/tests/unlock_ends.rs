@@ -746,7 +746,7 @@ fn a_prompt_of_a_command_put_aside_stands_in_a_yard_found_again(cx: &mut TestApp
 
 /// The yard's queue has these asks open, and these in the history, from now on,
 /// and the window has read it.
-fn reads_anew(
+pub(super) fn reads_anew(
     yard: &Yard,
     (open, decided): (&[Value], &[Value]),
     view: &Entity<Footplate>,
