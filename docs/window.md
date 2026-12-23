@@ -2048,8 +2048,10 @@ iphone`, and you can go elsewhere in the window meanwhile.
 
 The folders and repositories the yard's work is done in: a row for each, with
 its **Folder**, its **Base** (the branch work starts from; a plain folder has
-none) and the **Flow** its beads follow. The arrows walk the rows, and a double
-click, `enter` or **Edit…** in the ⋯ menu opens one.
+none) and the **Flow** its beads follow: one of the yard's by its name, or
+`The Repository’s Own`. A flow that is for one type of bead alone is not told
+here but in Lines. The arrows walk the rows, and a double click, `enter` or
+**Edit…** in the ⋯ menu opens one.
 
 - **Add Depot…** (`n`), in the head and in the **Yard** menu, asks in a dialog.
   **On This Machine** takes a folder, typed or chosen, and offers its name and,
