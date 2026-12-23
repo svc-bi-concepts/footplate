@@ -95,13 +95,13 @@ fn an_option_s_plate_and_box_stand_level_with_its_words(cx: &mut TestAppContext)
     }
 }
 
-/// The captions of the head of Build's panel stand on one line, and the
-/// Name's the same where Rename stands beside the name under it, and while
-/// the stage is being renamed.
+/// The quiet labels of Build's panel stand in one column, each level with what
+/// it says, whether the window may change it or not, and Rename stands beside
+/// the name it changes.
 // The yardr that lets the window rename is a shell script's.
 #[cfg(unix)]
 #[gpui::test]
-fn the_captions_of_build_s_panel_stand_on_one_line(cx: &mut TestAppContext) {
+fn the_labels_of_build_s_panel_stand_in_one_column(cx: &mut TestAppContext) {
     use crate::setup::standin;
     let yard = Yard::start();
     a_yard_of_jo(&yard);
@@ -117,17 +117,17 @@ fn the_captions_of_build_s_panel_stand_on_one_line(cx: &mut TestAppContext) {
     let line = panel_line(&numbered("the check", 12));
     yard.answer_for("Line", "depot", "yardr", &line.to_string());
     let (view, cx) = opened_in_build(&yard, "default", 1280., 860., cx);
-    let level = |third: &str, cx: &mut VisualTestContext| {
-        let name = bounds_of(cx, "build caption Name");
-        for other in ["Type", third] {
-            let at = bounds_of(cx, &format!("build caption {other}"));
-            assert!(
-                near(at.top(), name.top()) && at.left() > name.left(),
-                "{other} {at:?} is not on the line of Name {name:?}"
-            );
-            assert_eq!(at.size.height, name.size.height);
+    let level = |rows: [(&str, &str); 3], cx: &mut VisualTestContext| {
+        let left = bounds_of(cx, "build caption Type").left();
+        let mut under = px(0.);
+        for (label, says) in rows {
+            let at = bounds_of(cx, &format!("build caption {label}"));
+            let says = bounds_of(cx, says);
+            assert!(near(at.left(), left) && at.top() >= under, "{label} {at:?}");
+            assert!(near(at.center().y, says.center().y), "{at:?} {says:?}");
+            assert!(says.left() >= at.right(), "{at:?} {says:?}");
+            under = at.bottom();
         }
-        name
     };
 
     // Read only: another's yard, as a test's window is until it is told of
@@ -135,10 +135,14 @@ fn the_captions_of_build_s_panel_stand_on_one_line(cx: &mut TestAppContext) {
     click_on(cx, "build stage review");
     wait(cx, "the panel", |cx| drawn(cx, "build panel name"));
     assert!(!drawn(cx, "build rename"));
-    level("Works it", cx);
+    let served = [
+        ("Type", "build type herdr"),
+        ("Group", "build works name"),
+        ("Runner", "build works meta"),
+    ];
+    level(served, cx);
 
-    // The operator's own: Rename stands beside the name it changes, on its
-    // line, and moves no caption.
+    // The operator's own: the type and the group are chosen in the same rows.
     let dir = tempfile::tempdir().unwrap();
     let program = standin::make(dir.path());
     view.update(cx, |v, cx| {
@@ -148,16 +152,16 @@ fn the_captions_of_build_s_panel_stand_on_one_line(cx: &mut TestAppContext) {
         cx.notify();
     });
     wait(cx, "Rename", |cx| drawn(cx, "build rename"));
-    let third = match drawn(cx, "build caption Who works it") {
-        true => "Who works it",
-        false => "Works it",
-    };
-    let caption = level(third, cx);
+    let served = [
+        ("Type", "build type herdr on"),
+        ("Group", "build worker"),
+        ("Runner", "build works meta"),
+    ];
+    level(served, cx);
     let (rename, name) = (
         bounds_of(cx, "build rename"),
         bounds_of(cx, "build panel name"),
     );
-    assert!(name.top() >= caption.bottom(), "{name:?} {caption:?}");
     assert!(rename.left() >= name.right(), "{rename:?} {name:?}");
     assert!(
         (f32::from(rename.center().y) - f32::from(name.center().y)).abs() < 1.5,
@@ -165,7 +169,7 @@ fn the_captions_of_build_s_panel_stand_on_one_line(cx: &mut TestAppContext) {
     );
     click_on(cx, "build rename");
     wait(cx, "the field", |cx| drawn(cx, "build rename field"));
-    level(third, cx);
+    level(served, cx);
 }
 
 /// The copy control of a code block of one line stands in the middle of its

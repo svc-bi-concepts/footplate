@@ -92,6 +92,7 @@ impl Kind {
 /// tile elsewhere selects.
 #[derive(Clone, Debug, PartialEq)]
 enum To {
+    Work,
     View(View),
     Pages,
     Yard,
@@ -237,6 +238,7 @@ fn glyph(row: &Row, ink: Rgba, palette: Palette) -> AnyElement {
             ui::signalbox_glyph(ink).into_any_element()
         }
         To::View(View::Plugin(_)) => mode(Mode::Timetable),
+        To::Work => ui::work_glyph(ink).into_any_element(),
         To::Pages => ui::file_glyph(RAIL_GLYPH, ink).into_any_element(),
         To::Yard | To::Command(_) => ui::yard_glyph(ink).into_any_element(),
         To::Settings | To::Section(_) => ui::gear_glyph(ink).into_any_element(),
@@ -408,6 +410,7 @@ impl Footplate {
             window.focus(&self.focus, cx);
         }
         match to {
+            To::Work => self.show_work(window, cx),
             To::View(view) => self.show_view(view, window, cx),
             To::Pages if self.pages_shown() => {}
             To::Pages => self.toggle_pages(window, cx),
@@ -490,6 +493,9 @@ impl Footplate {
             to,
         };
         let mut rows = Vec::new();
+        if self.model.is_some() {
+            rows.push(row(Kind::Place, "Work", "", To::Work));
+        }
         for view in self.plugin_rail() {
             rows.push(row(Kind::Place, view.label(), "", To::View(view.clone())));
         }

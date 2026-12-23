@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use gpui::{Div, Rgba, prelude::*};
 
 use super::chrome::YARD_LOG;
-use super::panel::waits_head;
 use super::ui;
 use crate::api::{Flow, FlowBead, FlowDepot, FlowStage};
 use crate::fetch::Seen;
@@ -46,14 +45,14 @@ pub(crate) fn decide_move_words(
     (decide, to_move)
 }
 
-/// What the Overview's "Waiting for You" says under the pointer: the split
+/// What the Overview's "N your turn" says under the pointer: the split
 /// `decide_move_words` words, one part where the other is none ("1 to
 /// decide, 11 to move", "3 to move"). A yard from before `Waiting` says
-/// nothing of the split, so its segment says "waiting for you". None where
+/// nothing of the split, so its pill says "waiting on you". None where
 /// nothing waits.
 pub(crate) fn your_turn_tip(too_old: bool, decide: usize, to_move: usize) -> Option<String> {
     if too_old {
-        return Some("waiting for you".to_string());
+        return Some("waiting on you".to_string());
     }
     let (decide, to_move) = decide_move_words(decide, to_move);
     let parts: Vec<String> = decide.into_iter().chain(to_move).collect();
@@ -61,7 +60,7 @@ pub(crate) fn your_turn_tip(too_old: bool, decide: usize, to_move: usize) -> Opt
 }
 
 /// What the Overview's "N moving" says under the pointer: the kinds line
-/// `working_words` makes, then each working group with its agents on the
+/// `working_words` makes, then each working group with its seats on the
 /// lines after it, as `working_tip` lists them. None where nothing moves.
 pub(crate) fn moving_tip(moving: usize, split: &WorkingSplit) -> Option<String> {
     if moving == 0 {
@@ -93,10 +92,10 @@ pub(crate) fn landed_age(waits: &str) -> String {
 /// name, then what the stage waits for. A siding says this depot's waiting
 /// beads against its fold (`1 of 4 to fold`), not that it waits on a
 /// person: the yard folds it by itself. Any other manual group says it
-/// waits on a person, and no agents: its limit is a ceiling nobody reaches
+/// waits on a person, and no seats: its limit is a ceiling nobody reaches
 /// and its `taken` counts the group's beads in every depot, where the
 /// count before these words is this depot's. A group the yard serves says
-/// its agents. A group with no route says why, as does a paused one, which
+/// its seats. A group with no route says why, as does a paused one, which
 /// a siding's fold gives way to: a stage nothing can move through is the
 /// one a person most needs named.
 pub(crate) fn stage_group_words(stage: &FlowStage) -> String {
@@ -113,14 +112,15 @@ pub(crate) fn stage_group_words(stage: &FlowStage) -> String {
             words.push_str(&format!(" · {} of {fold} to fold", stage.beads.len()));
         }
         (Some(limit), Some(taken), None) if !stage.human => {
-            words.push_str(&format!(" · {taken} of {limit} agents"));
+            let unit = if limit == 1 { "seat" } else { "seats" };
+            words.push_str(&format!(" · {taken} of {limit} {unit}"));
         }
         _ => {}
     }
     words
 }
 
-/// Whether the bead waits for an agent at its stage: unclaimed, its
+/// Whether the bead waits for a seat at its stage: unclaimed, its
 /// remark naming no held, blocked or waiting state, and its group's
 /// agents all taken across the yard. Only a routed group with a limit
 /// above 0 can be full; a late mark names no state that explains the
@@ -143,7 +143,7 @@ pub(crate) fn waits_for_seat(bead: &FlowBead, stage: &FlowStage) -> bool {
 }
 
 /// What a bead's row or card says it waits for, where its remark does not:
-/// the reader, where its dot is theirs (`you`), and an agent where its
+/// the reader, where its dot is theirs (`you`), and a seat where its
 /// stage's are all taken. A question open on a bead holds it at an agents'
 /// stage too, and then the reader is the one it waits for. With it whether
 /// the words are the reader's, in the accent. None where the remark says it,
@@ -157,7 +157,7 @@ pub(crate) fn bead_waits(
     match you {
         true => (!names_reader(&bead.remark, me)).then_some(("waits for you", true)),
         false => (stage.is_some_and(|stage| waits_for_seat(bead, stage)))
-            .then_some(("waits for an agent", false)),
+            .then_some(("waits for a seat", false)),
     }
 }
 
@@ -166,14 +166,14 @@ pub(crate) fn names_reader(remark: &str, me: &str) -> bool {
     model::you_first(remark, me) != remark
 }
 
-/// A stage's lamp as drawn for the reader: red for a served fault,
-/// rust (`you`) where a bead is in the model's on-you set or its chip
-/// reads as the reader's, `turn` where the yard serves a turn for
-/// someone else, and nothing where no bead stands on the stage. The
-/// chip rule also keeps old yards' remark-based waits in step with
-/// their station lamps. An empty stage stands unlit whatever it serves;
-/// the tree, the panel, the flow list and the line view's columns share
-/// this rule.
+/// A yard can mark a whole stage as a fault for a hold or a dependency.
+/// A stalled bead is red even if another bead on that stage is held.
+fn failed(remark: &str, tone: &str) -> bool {
+    !is_held(remark)
+        && !remark.starts_with("blocked by ")
+        && (tone == "red" || remark == "stalled" || remark.starts_with("stalled ·"))
+}
+
 pub(crate) fn stage_lamp(
     stage: &FlowStage,
     on_you: &HashSet<&str>,
@@ -183,7 +183,11 @@ pub(crate) fn stage_lamp(
     if stage.beads.is_empty() {
         return "none";
     }
-    if stage.lamp == "fault" {
+    if stage
+        .beads
+        .iter()
+        .any(|b| !b.working && failed(&b.remark, &b.tone))
+    {
         return "fault";
     }
     if stage.beads.iter().any(|bead| {
@@ -191,7 +195,9 @@ pub(crate) fn stage_lamp(
     }) {
         return "you";
     }
+    // Keep the stage marker for holds and blocks, without signalling failure.
     match stage.lamp.as_str() {
+        "fault" => "waiting",
         "turn" => "turn",
         _ => "none",
     }
@@ -208,17 +214,14 @@ pub(crate) fn stage_state(
     waiting_too_old: bool,
 ) -> &'static str {
     match stage_lamp(stage, on_you, me, waiting_too_old) {
-        "none" if stage.beads.iter().any(|bead| bead.working) => "moving",
+        "none" | "waiting" if stage.beads.iter().any(|bead| bead.working) => "moving",
         lamp => lamp,
     }
 }
 
-/// A stage's beads as its panel cell draws them: the reader's waits
+/// A stage's beads in the stage drawer: the reader's waits
 /// first, then the worked ones, then the remaining waits, each group in
-/// the served order. This keeps a reader-side node's bead visible before
-/// the cell folds its other chips under `+N`. For the drawing alone: the
-/// model keeps the served order, which the line view and departures board
-/// draw.
+/// the served order. The model keeps the yard's order for other views.
 pub(crate) fn panel_beads<'a>(
     beads: &'a [FlowBead],
     on_you: &HashSet<&str>,
@@ -238,6 +241,7 @@ pub(crate) fn panel_beads<'a>(
 /// head says the first two where any stand, and the backlog always.
 #[derive(Debug, PartialEq)]
 pub(crate) struct LineCounts {
+    pub(crate) held: usize,
     pub(crate) working: usize,
     pub(crate) waiting: usize,
     pub(crate) backlog: usize,
@@ -252,6 +256,7 @@ fn stronger_lamp(a: &'static str, b: &'static str) -> &'static str {
         ("you", _) | (_, "you") => "you",
         ("moving", _) | (_, "moving") => "moving",
         ("turn", _) | (_, "turn") => "turn",
+        ("waiting", _) | (_, "waiting") => "waiting",
         _ => "none",
     }
 }
@@ -270,13 +275,18 @@ pub(crate) fn line_counts(
         .flat_map(|stage| &stage.beads)
         .filter(|bead| bead.working)
         .count();
+    let held = stages()
+        .flat_map(|stage| &stage.beads)
+        .filter(|bead| !bead.working && is_held(&bead.remark))
+        .count();
     let beads: usize = stages().map(|stage| stage.beads.len()).sum();
     let lamp = stages()
         .map(|stage| stage_state(stage, on_you, me, waiting_too_old))
         .fold("none", stronger_lamp);
     LineCounts {
         working,
-        waiting: beads - working,
+        held,
+        waiting: beads - working - held,
         backlog: backlog_count(flow),
         lamp,
     }
@@ -290,71 +300,33 @@ pub(crate) fn depot_lamp(
     me: &str,
     waiting_too_old: bool,
 ) -> &'static str {
-    depot
+    let flows = depot
         .flows
         .iter()
-        .map(|flow| line_counts(flow, on_you, me, waiting_too_old).lamp)
-        .fold("none", stronger_lamp)
+        .map(|flow| line_counts(flow, on_you, me, waiting_too_old).lamp);
+    let elsewhere = depot.elsewhere.iter().map(|bead| {
+        if !bead.working && failed(&bead.remark, &bead.tone) {
+            "fault"
+        } else if on_you.contains(bead.bead.as_str()) || chip_you(bead, me, on_you, waiting_too_old)
+        {
+            "you"
+        } else if bead.working {
+            "moving"
+        } else {
+            "none"
+        }
+    });
+    flows.chain(elsewhere).fold("none", stronger_lamp)
 }
 
-/// What a depot's tree row says of its flows: how many move and how
-/// many stand quiet, each where any do. None where the depot governs
-/// no flow at all, whose row says its transit alone.
-pub(crate) fn moving_quiet_words(moving: usize, quiet: usize) -> Option<String> {
-    let mut parts = Vec::new();
-    if moving > 0 {
-        parts.push(plural(moving, "", "flow moving", "flows moving"));
-    }
-    if quiet > 0 {
-        parts.push(plural(quiet, "", "quiet", "quiet"));
-    }
-    match parts.is_empty() {
-        true => None,
-        false => Some(parts.join(", ")),
-    }
-}
-
-/// What a depot's row says at its right: how many wait for the reader.
+/// The number of beads that need the reader's attention.
 pub(crate) fn on_you_words(on_you: usize) -> String {
-    waits_head(on_you)
-}
-
-/// What a flow's row says under its name, a part at a time and whether the
-/// part is the reader's: how many wait for them, how many are worked, and a
-/// quiet flow's backlog. Nothing at none.
-pub(crate) fn flow_row_words(
-    on_you: usize,
-    working: usize,
-    backlog: usize,
-    quiet: bool,
-) -> Vec<(String, bool)> {
-    let mut parts = Vec::new();
-    if on_you > 0 {
-        parts.push((waits_head(on_you), true));
-    }
-    if working > 0 {
-        parts.push((working_words(working, &[]), false));
-    }
-    if quiet && backlog > 0 {
-        parts.push((backlog_words(backlog), false));
-    }
-    parts
+    format!("{on_you} waiting on you")
 }
 
 /// How many beads stand in a backlog, in words.
 pub(crate) fn backlog_words(backlog: usize) -> String {
     format!("{backlog} in backlog")
-}
-
-/// What a flow is called beside its name: its type where it has one, else
-/// where it comes from. Nothing for the usual flow, the yard's own with no
-/// type, so that only what is out of the ordinary is said.
-pub(crate) fn flow_kind_words(flow: &Flow) -> String {
-    match (flow.flow_type.as_str(), flow.source.as_str()) {
-        ("", "" | "store") => String::new(),
-        ("", source) => model::source_words(source),
-        (kind, _) => format!("type {kind}"),
-    }
 }
 
 /// What a flow's name says under the pointer after what a flow is: its type
@@ -391,11 +363,14 @@ pub(crate) fn node_words(node: &str) -> &'static str {
 /// backlog stands after it, counted apart.
 pub(crate) fn flow_status(flow: &Flow, on_you: usize) -> (String, &'static str) {
     if on_you > 0 {
-        return (waits_head(on_you), "you");
+        return (on_you_words(on_you), "you");
     }
     let counts = line_counts(flow, &HashSet::new(), "", false);
     if counts.working > 0 {
         return (working_words(counts.working, &[]), "working");
+    }
+    if counts.held > 0 {
+        return (format!("{} held", counts.held), "held");
     }
     (plural(counts.waiting, "", "waiting", "waiting"), "waiting")
 }
@@ -404,9 +379,7 @@ pub(crate) fn flow_status(flow: &Flow, on_you: usize) -> (String, &'static str) 
 /// unworked, and in the model's on-you set. On a yard from before
 /// `Waiting`, a wait naming the reader in the remark still fills the
 /// chip; on a yard that serves `Waiting`, the on-you set alone decides
-/// so a wait for several names draws plain. Held and stalled beads
-/// read red on a plain chip instead, as their headcodes did; worked
-/// ones read semibold.
+/// so a wait for several names draws plain.
 pub(crate) fn chip_you(
     bead: &FlowBead,
     me: &str,
@@ -418,20 +391,22 @@ pub(crate) fn chip_you(
             || (waiting_too_old && waits_on_you(&bead.remark, me)))
 }
 
-/// A station's node on the track: the fault's triangle where one burns,
-/// the end square where the stage closes the bead, rust where a bead
-/// waits on the reader, the hollow ring where a stage waits on another
-/// person's turn or people handle it, the working ring where a bead is
-/// worked, and plain for a crew stage.
+/// A station's node on the track: the end square where the stage
+/// closes the bead, red for failure, rust where a bead waits on the
+/// reader, the hollow ring where a stage waits on another person's
+/// turn or people handle it, the working ring where a bead is worked,
+/// and plain for a crew stage.
 pub(crate) fn station_node(
     stage: &FlowStage,
     on_you: &HashSet<&str>,
     me: &str,
     waiting_too_old: bool,
 ) -> &'static str {
+    if stage.terminal {
+        return "end";
+    }
     match stage_state(stage, on_you, me, waiting_too_old) {
         "fault" => "fault",
-        _ if stage.terminal => "end",
         "you" => "you",
         "turn" => "people",
         "moving" => "work",
@@ -479,6 +454,9 @@ pub(crate) fn next_stage(flow: &Flow) -> Option<&str> {
         .map(|stage| stage.stage.as_str())
 }
 
+/// The list's row of every depot, and what the way back to it says.
+pub(crate) const ALL_DEPOTS: &str = "All Depots";
+
 /// What the way back from a bead's page names: where it was opened from,
 /// as the list has it: Overview or Arrivals, the depot, the flow, or No Flow;
 /// or the conversation, the yard's notices, or Decide.
@@ -491,7 +469,7 @@ pub(crate) fn bead_back_name(back: &Selected, departures: bool) -> String {
         }
         Selected::Arrivals => match departures {
             true => "Arrivals".to_string(),
-            false => "Overview".to_string(),
+            false => ALL_DEPOTS.to_string(),
         },
         Selected::Line(line) => line.clone(),
         Selected::Flow(_, name, _) => name.clone(),
@@ -566,7 +544,7 @@ pub(crate) fn working_words(working: usize, kinds: &[(String, usize)]) -> String
 }
 
 /// What the panel's "N working" tooltip says: each working group with
-/// its agents, one per line. None where no worked bead names a group,
+/// its seats, one per line. None where no worked bead names a group,
 /// so an old yard shows no tooltip.
 pub(crate) fn working_tip(groups: &[WorkingGroup]) -> Option<String> {
     if groups.is_empty() {
@@ -582,17 +560,17 @@ pub(crate) fn working_tip(groups: &[WorkingGroup]) -> Option<String> {
 }
 
 /// What the tooltip says for one working group: its name with its
-/// agents where a current stage names them, the name alone where none
+/// seats where a current stage names them, the name alone where none
 /// does. Paused reads as paused, as a stage column's head does.
 pub(crate) fn working_group_words(group: &WorkingGroup) -> String {
     match (group.limit, group.taken) {
         (Some(0), _) => format!("{} · paused", group.name),
         (Some(limit), Some(taken)) => {
-            let agents = match limit {
-                1 => "agent",
-                _ => "agents",
+            let seats = match limit {
+                1 => "seat",
+                _ => "seats",
             };
-            format!("{} · {taken} of {limit} {agents}", group.name)
+            format!("{} · {taken} of {limit} {seats}", group.name)
         }
         _ => group.name.clone(),
     }
@@ -610,14 +588,8 @@ pub(crate) fn left_words(left: usize) -> String {
     plural(left, "", "left", "left")
 }
 
-/// The colour of a timetable remark with the yard's `tone` and
-/// holder, for the person `me` reads as: a stalled bead reads the
-/// error red, and a held bead only where they hold it; a wait that
-/// names them reads the waiting text rust, and the rest dim — a hold
-/// by anyone else or no one known, a blocked bead, a late mark and a
-/// wait for someone else. Lateness is words, never red; a hold or a
-/// wait for someone else is not theirs to answer, so it never takes
-/// the accent.
+/// Holds are informational. Distinguish the reader's own hold with
+/// normal text and reserve red for failures.
 pub(crate) fn remark_color(
     remark: &str,
     tone: &str,
@@ -627,11 +599,11 @@ pub(crate) fn remark_color(
 ) -> Rgba {
     if is_held(remark) {
         if held_by_you(held_by, me) {
-            palette.warn
+            palette.text
         } else {
             palette.faint
         }
-    } else if tone == "red" {
+    } else if failed(remark, tone) {
         palette.warn
     } else if waits_on_you(remark, me) {
         palette.text_accent
@@ -642,24 +614,24 @@ pub(crate) fn remark_color(
 
 /// In priority order, flow and depot dots show red for `fault`, rust for
 /// the reader's turn (`you`), green for `moving`, then quiet strong for
-/// another person's `turn`. No dot where no lamp burns.
+/// another person's turn, holds or dependencies. No dot for an empty stage.
 pub(crate) fn lamp_color(lamp: &str, palette: Palette) -> Option<Rgba> {
     match lamp {
         "fault" => Some(palette.warn),
         "you" => Some(palette.accent),
         "moving" => Some(palette.ok),
-        "turn" => Some(palette.strong),
+        "turn" | "waiting" => Some(palette.strong),
         _ => None,
     }
 }
 
 /// The shape a lamp of [`lamp_color`] is drawn in: what moves or waits on
-/// the reader is a dot, what waits on another person a ring, a fault a
+/// the reader is a dot, what waits on another person, a hold or another bead a ring, a fault a
 /// triangle.
 pub(crate) fn lamp_shape(lamp: &str) -> ui::MarkShape {
     match lamp {
         "fault" => ui::MarkShape::Triangle,
-        "turn" => ui::MarkShape::Ring,
+        "turn" | "waiting" => ui::MarkShape::Ring,
         _ => ui::MarkShape::Dot,
     }
 }
@@ -685,30 +657,9 @@ pub(crate) fn lamp_dot(lamp: &str, selector: String, palette: Palette) -> Option
     Some(ui::status_mark(lamp_shape(lamp), color, palette).debug_selector(move || selector.clone()))
 }
 
-/// A plain chip's headcode colour on the panel, for the person `me`
-/// reads as: a bead being worked reads in the text colour, a stalled
-/// bead in the error red, a held bead in red only where they hold it,
-/// and anything else plain in the text colour. A bead waiting on the
-/// reader takes [`chip_you`]'s filled accent chip instead, so a plain
-/// chip never takes the accent — even where a remark lists several
-/// names including the reader.
-pub(crate) fn headcode_color(
-    working: bool,
-    remark: &str,
-    tone: &str,
-    held_by: &str,
-    me: &str,
-    palette: Palette,
-) -> Rgba {
-    if working {
-        palette.text
-    } else if is_held(remark) {
-        if held_by_you(held_by, me) {
-            palette.warn
-        } else {
-            palette.text
-        }
-    } else if tone == "red" {
+/// Holds and dependency waits keep the ordinary bead ID colour.
+pub(crate) fn headcode_color(working: bool, remark: &str, tone: &str, palette: Palette) -> Rgba {
+    if !working && failed(remark, tone) {
         palette.warn
     } else {
         palette.text

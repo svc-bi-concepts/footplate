@@ -209,8 +209,7 @@ fn a_row_of_two_lines_is_set_alike_in_every_list(cx: &mut TestAppContext) {
             );
         }
     }
-    // Lines' places say one line each, alike; a flow under its depot says two
-    // and stands as the rows above.
+    // Lines' tree says one line a row, its depots and their flows alike.
     click_on(cx, "rail timetable");
     wait(cx, "the depots", |cx| drawn(cx, "row yardr"));
     let one = bounds_of(cx, "row arrivals").size.height;
@@ -220,8 +219,8 @@ fn a_row_of_two_lines_is_set_alike_in_every_list(cx: &mut TestAppContext) {
     }
     click_on(cx, "row yardr");
     wait(cx, "its flows", |cx| drawn(cx, "flow row yardr default"));
-    let two = bounds_of(cx, "flow row yardr default").size.height;
-    assert!((f32::from(two) - tall).abs() <= 1., "{two}, not {tall}");
+    let flow = bounds_of(cx, "flow row yardr default").size.height;
+    assert_eq!(flow, one);
 }
 
 /// The person's own message stands on a ground of its own, which is there

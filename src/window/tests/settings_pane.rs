@@ -120,6 +120,11 @@ fn nothing_of_a_section_leaves_a_narrow_pane(cx: &mut TestAppContext) {
         "{control:?} beside {words:?}"
     );
     holds(cx, Section::Plugins, &["check-plugins", "pick-plugin"]);
+    holds(
+        cx,
+        Section::Updates,
+        &["update check now", "update check switch"],
+    );
 }
 
 /// The Plugins section has each installed view as a row with its switch and

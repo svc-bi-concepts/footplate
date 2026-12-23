@@ -272,7 +272,7 @@ expect_launch() {
         far|settings-yards-rename)
             settings="{\"yards\": [{\"name\": \"far\", \"address\": \"https://yard.example.net\", \"token_file\": \"far.token\"}], \"open\": \"far\", \"look\": \"$look\"}"
             ;;
-        away|switcher|switcher-shut|signedout|screen-hosted|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-depots-far|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on) settings="(none)" ;;
+        yard-connection-edge|switcher|screen-hosted) settings="(none)" ;;
         *) settings="{\"look\": \"$look\"}" ;;
     esac
     grep -F -q "settings: $settings" "$log" \
@@ -426,7 +426,7 @@ grep -F -q 'switches: [18] [1] [1]' "$tmp/bin/footplate-shoot.log" \
 # is a state like the others, and the states that write their own settings
 # are shot like them: they find no file standing, and take the look from
 # SHOT_LOOK.
-for state in yardmaster weighty-mapping far settings-yards-rename away switcher switcher-shut signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-depots-far yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
+for state in yardmaster weighty-mapping far settings-yards-rename yard-connection-edge switcher screen-hosted; do
     for look in light dark; do
         export MOCK_LOG="$tmp/log-$state-$look"
         set +e

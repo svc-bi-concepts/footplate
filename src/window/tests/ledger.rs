@@ -131,6 +131,7 @@ const LEDGER: &[(&str, &str, Option<&str>)] = &[
     ("]", "PageNewer", Some("FootplatePages")),
     ("c", "PageComments", Some("FootplatePages")),
     ("f", "PageFiles", Some("FootplatePages")),
+    ("a", "PageCommentOn", Some("FootplatePages")),
     ("secondary-o", "PageOpenHost", Some("FootplatePages")),
     ("o", "PageOpenAsked", Some("FootplatePages")),
     ("x", "PageDismissAsked", Some("FootplatePages")),
@@ -437,11 +438,16 @@ fn the_cheatsheets_name_the_keys_that_are_bound_and_no_other(cx: &mut TestAppCon
                     drawer,
                     inline: false,
                     plugin: false,
+                    depot: None,
                 };
                 // The view's own rows are asked after on either system.
                 let own = keys::rows(view, drawer, mac);
                 let mut rows = shortcuts::columns(shown, mac).0;
                 rows.retain(|row| own.iter().any(|own| own.code == row.code) || stands(row));
+                // The bead sidebar's are heard by the window itself, with no
+                // binding (`the_bead_sidebar_s_keys_do_what_the_sheet_says`).
+                let heard = keys::BEAD_KEYS.map(|(keys, what)| keys::row(keys, what, mac).code);
+                rows.retain(|row| !heard.contains(&row.code));
                 sheets.push((format!("{view:?}"), rows, contexts.to_vec()));
             }
         }

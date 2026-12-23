@@ -14,6 +14,7 @@
 use std::fs;
 
 use super::super::commands;
+use super::super::metrics::LINES_SIDE;
 use super::*;
 use crate::api::{Client, FlowDepot};
 use crate::setup::{ListedFlow, Yardr};
@@ -678,7 +679,7 @@ impl Footplate {
             && Self::build_depot_choices(model, self.offers_new_line()).len() > 1;
         let margin = match form.over {
             Selected::Flow(..) => build_margin(pane),
-            _ => PANE_SIDE,
+            _ => LINES_SIDE,
         };
         let kind = form.kind.read(cx).value().trim().to_string();
         let held = self.new_line_held(form, cx);

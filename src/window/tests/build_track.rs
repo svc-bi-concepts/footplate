@@ -188,7 +188,7 @@ fn an_undo_holds_while_the_line_reads_as_the_write_left_it() {
 /// what the notes on a title are under the pointer, and names no key for the
 /// way back at the floor, since Esc has no step for it.
 #[gpui::test]
-fn the_panel_s_quiet_words_are_under_the_pointer(cx: &mut TestAppContext) {
+fn the_panel_says_its_quiet_words_and_its_page_leads_back(cx: &mut TestAppContext) {
     use crate::window::ui::{key_tip_given, key_tips_forget};
     key_tips_forget();
     let yard = Yard::start();
@@ -199,21 +199,13 @@ fn the_panel_s_quiet_words_are_under_the_pointer(cx: &mut TestAppContext) {
     let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
     click_on(cx, "build stage review");
     wait(cx, "the fold", |cx| drawn(cx, "build read stagefile whole"));
-    assert_eq!(
-        key_tip_given("build read stagefile whole").as_deref(),
-        Some("4 more lines")
-    );
     click_on(cx, "build read stagefile whole");
     assert!(!drawn(cx, "build read stagefile whole"));
 
     click_on(cx, "build stage approved");
     wait(cx, "the members", |cx| drawn(cx, "build members note"));
-    let members = key_tip_given("build members note").unwrap();
-    assert!(members.contains("changed in a terminal"), "{members}");
     click_on(cx, "build stage merged");
     wait(cx, "the command", |cx| drawn(cx, "build cmd note"));
-    let command = key_tip_given("build cmd note").unwrap();
-    assert!(command.contains("changed where it lives"), "{command}");
 
     cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
     wait(cx, "the page", |cx| drawn(cx, "build back"));
@@ -257,6 +249,10 @@ fn a_form_s_buttons_come_in_view_as_it_opens_and_grows(cx: &mut TestAppContext) 
         v.switch_path = Some("/usr/bin:/bin".into());
         cx.notify();
     });
+    view.update(cx, |v, cx| {
+        v.settings.text = 20;
+        cx.notify();
+    });
     cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
     cx.run_until_parked();
     let within = |cx: &mut VisualTestContext, id: &str| {
@@ -268,7 +264,7 @@ fn a_form_s_buttons_come_in_view_as_it_opens_and_grows(cx: &mut TestAppContext) 
             "{id}: {row:?} in {pane:?}"
         );
     };
-    click_on(cx, "build plus 1");
+    click_on(cx, "build plus 0");
     within(cx, "build naming cancel");
     within(cx, "build naming add");
     // The page is the reader's after that.
@@ -528,16 +524,15 @@ fn a_refused_rename_keeps_what_was_typed(cx: &mut TestAppContext) {
     );
 }
 
-/// The Name column of a stage's panel holds its words at every text size: the
-/// name whole, with Rename beside it or under it, and Cancel inside the panel
-/// while it is renamed. A name longer than the column is whole under the
-/// pointer.
+/// The heading of a stage's panel holds its words at every text size: the
+/// name whole, however long it is, with Rename beside it, and Cancel inside
+/// the panel while it is renamed.
 // The stand-in yardr is a shell script.
 #[cfg(unix)]
 #[gpui::test]
 fn a_stage_s_name_is_whole_at_a_larger_text_size(cx: &mut TestAppContext) {
     use crate::setup::standin;
-    use crate::window::ui::{key_tip_given, key_tips_forget, measured_text};
+    use crate::window::ui::measured_text;
     let yard = Yard::start();
     let dir = tempfile::tempdir().unwrap();
     let program = standin::make(dir.path());
@@ -549,7 +544,7 @@ fn a_stage_s_name_is_whole_at_a_larger_text_size(cx: &mut TestAppContext) {
             "{part:?} in {panel:?}"
         );
     };
-    let wide = |cx: &mut VisualTestContext| bounds_of(cx, "build type herdr on").size.width;
+    let wide = |cx: &mut VisualTestContext| bounds_of(cx, "build caption Type").size.width;
     let usual = wide(cx);
     for text in [settings::TEXT_MIN, 20] {
         view.update(cx, |v, cx| {
@@ -573,36 +568,26 @@ fn a_stage_s_name_is_whole_at_a_larger_text_size(cx: &mut TestAppContext) {
                 bounds_of(cx, "build rename field"),
                 bounds_of(cx, "build type herdr on"),
             );
-            assert!(field.right() < tile.left() || field.bottom() < tile.top());
+            assert!(field.bottom() < tile.top());
             click_on(cx, "build rename cancel");
         }
         cx.simulate_resize(gpui::size(px(1200.), px(800.)));
         cx.run_until_parked();
         match text == 20 {
             true => assert!(wide(cx) > usual),
-            false => assert_eq!(wide(cx), usual),
+            false => assert!(wide(cx) < usual),
         }
     }
 
-    key_tips_forget();
-    cx.run_until_parked();
-    assert_eq!(key_tip_given("build panel name"), None);
     let long = "production-approval-of-the-release";
     yard.answer_for("Line", "depot", "yardr", &review_named(long).to_string());
     view.update(cx, |v, cx| v.build_read_again("yardr", cx));
     let stage = format!("build stage {long}");
     wait(cx, "the long name", |cx| drawn(cx, &stage));
     click_on(cx, &stage);
-    assert_eq!(key_tip_given("build panel name").as_deref(), Some(long));
+    assert_eq!(measured_text("build panel name").0, long);
     within(cx, "build panel name");
     within(cx, "build rename");
-    let (name, rename) = (
-        bounds_of(cx, "build panel name"),
-        bounds_of(cx, "build rename"),
-    );
-    assert!(rename.top() >= name.bottom(), "Rename under a long name");
-    let tile = bounds_of(cx, "build type herdr on");
-    assert!(name.right() < tile.left(), "{name:?} before {tile:?}");
 }
 
 /// An Undo of a rename that puts the flow back and not its route says that it
@@ -788,6 +773,7 @@ fn build_stands_as_a_yard_is_found_again(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let program = standin::make(dir.path());
     let (view, cx) = on_review(&yard, &program, cx);
+    click_on(cx, "build chat");
     view.update_in(cx, |v, window, cx| {
         window.focus(&v.line.focus_handle(cx), cx)
     });
@@ -831,6 +817,8 @@ fn a_drawer_and_a_board_stand_as_a_yard_is_found_again(cx: &mut TestAppContext) 
     let line = panel_line(&numbered("the check", 12));
     yard.answer_for("Line", "depot", "yardr", &line.to_string());
     let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    click_on(cx, "exit line edit");
+    wait(cx, "the flow's views", |cx| drawn(cx, "flow board"));
     click_on(cx, "flow board");
     found_again(&yard, &view, cx);
     view.read_with(cx, |v, _| {
@@ -1390,8 +1378,11 @@ fn esc_keeps_a_build_form_that_is_not_in_view(cx: &mut TestAppContext) {
         shown("repo", cx);
         assert!(!drawn(cx, field), "{press}");
         assert_eq!(view.read_with(cx, |v, _| v.layer_over()), None, "{press}");
+        // Esc leaves Edit Line there, and nothing that waits in it.
         cx.simulate_keystrokes("escape");
+        wait(cx, "the list", |cx| drawn(cx, "edit line"));
         stands(cx);
+        click_on(cx, "edit line");
         shown("default", cx);
         wait(cx, "the field again", |cx| drawn(cx, field));
         stands(cx);
@@ -1413,7 +1404,7 @@ fn esc_keeps_a_build_form_that_is_not_in_view(cx: &mut TestAppContext) {
 
 /// A new group half written in Who works it waits as the "+" does: through a
 /// look at Decide and at another flow, where Esc is not its own. It goes with
-/// another stage picked, or with Build left for the flow's list.
+/// another stage picked, and waits while Edit Line is left for the list.
 // The stand-in yardr is a shell script.
 #[cfg(unix)]
 #[gpui::test]
@@ -1452,6 +1443,8 @@ fn a_worker_half_written_waits_while_build_is_out_of_view(cx: &mut TestAppContex
     assert_eq!(written(cx).as_deref(), Some("checkers"));
     to("repo", cx);
     cx.simulate_keystrokes("escape");
+    wait(cx, "the list", |cx| drawn(cx, "edit line"));
+    click_on(cx, "edit line");
     to("default", cx);
     wait(cx, "the fields again", |cx| drawn(cx, "build group name"));
     assert_eq!(written(cx).as_deref(), Some("checkers"));
@@ -1472,5 +1465,9 @@ fn a_worker_half_written_waits_while_build_is_out_of_view(cx: &mut TestAppContex
     wait(cx, "the panel", |cx| drawn(cx, "build worker"));
     half_written(cx);
     view.update(cx, |v, cx| v.set_flow_view(FlowView::List, cx));
-    assert!(view.read_with(cx, |v, _| v.build_worker.is_none()));
+    cx.run_until_parked();
+    assert!(!drawn(cx, "build group name"));
+    view.update(cx, |v, cx| v.set_flow_view(FlowView::Build, cx));
+    wait(cx, "the fields again", |cx| drawn(cx, "build group name"));
+    assert_eq!(written(cx).as_deref(), Some("checkers"));
 }

@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>footplate Updates mock</title>
+<!--
+  The sketches of docs/design/2026-12-20-footplate-jfj4-updates.md.
+  Open it with no query for the index; ?f=<frame>&t=<dark|light> draws one frame at 1280 by 800,
+  which is how the PNGs beside it were taken. The frames are current, available, downloading, ready,
+  failed, recovered, cargo, package, developer and rail.
+  The tokens are copied from yardr-design (tokens/colors.css, typography.css, spacing.css, at 3a2f54c,
+  unchanged since the 7ea3bfc the Yard entry's mock copied), the rail from its footplate-window kit
+  (ui_kits/footplate-window/window.css and Rail.jsx), and the sheet and the rows from that mock
+  (docs/design/2026-12-10-footplate-wccm-yard-entry/mock.html), with the rail's foot as it stands at
+  311e82e (Feedback, Pages, Yard, the gear) and the Plugins section's buttons and lines.
+  The versions, sizes, times and notes in a frame are made up; the words of the controls are proposed.
+-->
+<style>
+:root{
+--dusk-950:#101112;--dusk-900:#161718;--dusk-850:#1C1D1F;--dusk-800:#232426;--dusk-750:#2A2B2E;--dusk-700:#333538;--dusk-600:#46484C;--dusk-500:#5F6266;
+--ink-50:#F5F5F5;--ink-100:#E9E9EA;--ink-300:#ABADB0;--ink-500:#808286;
+--yard-300:#EBA17E;--yard-400:#E2794A;--yard-500:#D3602F;--yard-600:#B54E22;--yard-700:#8F3C19;
+--signal-green:#4CC38A;--signal-red:#E5675A;
+--button-primary:#B54E22;--button-primary-hover:#C0552A;--button-primary-pressed:#8F3C19;
+--surface-app:var(--dusk-900);--surface-sunken:var(--dusk-950);--surface-raised:var(--dusk-850);--surface-hover:var(--dusk-800);--surface-pressed:var(--dusk-750);
+--border-subtle:#27282B;--border-strong:var(--dusk-700);--border-hover:var(--dusk-600);
+--text-primary:var(--ink-100);--text-secondary:var(--ink-300);--text-disabled:var(--ink-500);--text-on-accent:#FFFFFF;--text-accent:var(--yard-400);--text-error:var(--signal-red);--text-link:#7AA2F7;
+--accent:var(--yard-500);
+--switch-off:var(--dusk-600);--switch-thumb:var(--ink-50);
+--status-running:var(--signal-green);--status-stopped:var(--ink-500);--status-error:var(--signal-red);
+--font-sans:"IBM Plex Sans","Noto Sans","Cantarell","Segoe UI",system-ui,sans-serif;
+--font-mono:"IBM Plex Mono","JetBrains Mono","DejaVu Sans Mono",ui-monospace,monospace;
+--type-title:600 15px/20px var(--font-sans);--type-section:600 13px/18px var(--font-sans);--type-body:400 13px/18px var(--font-sans);
+--type-label:500 13px/18px var(--font-sans);--type-meta:400 12px/16px var(--font-sans);--type-code:400 12px/16px var(--font-mono);
+--radius-sm:4px;--radius-md:6px;--radius-lg:8px;--radius-full:999px;
+}
+[data-theme="light"]{
+--surface-app:#F7F7F6;--surface-sunken:#EDEDEB;--surface-raised:#FFFFFF;--surface-hover:#EDEDEB;--surface-pressed:#E2E2DF;
+--border-subtle:#E2E2DF;--border-strong:#CFCFCB;--border-hover:#B3B3AE;
+--text-primary:#161718;--text-secondary:#5B5E64;--text-disabled:#8E9196;--text-accent:var(--yard-700);--text-error:#B3382C;--text-link:#1A56C8;
+--switch-off:#CFCFCB;--switch-thumb:#FFFFFF;
+--status-running:#1F9A60;--status-stopped:#8E9196;--status-error:#B3382C;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#808080;font:var(--type-body);-webkit-font-smoothing:antialiased}
+.win{width:1280px;height:800px;display:flex;overflow:hidden;background:var(--surface-app);color:var(--text-primary);font:var(--type-body);text-align:left;position:relative}
+.g{width:28px;height:28px;flex:none;display:block}
+/* the rail: the kit's, 64 wide, 52-wide tiles, 10px labels; word tiles take 29 of the foot */
+.rail{width:64px;flex:none;display:flex;flex-direction:column;align-items:center;background:var(--surface-sunken);border-right:1px solid var(--border-subtle);padding:8px 0;height:100%}
+.chip{width:40px;height:40px;flex:none;border-radius:var(--radius-md);display:flex;align-items:center;justify-content:center;font:600 13px/18px var(--font-sans)}
+.tile{width:52px;border-radius:var(--radius-md);position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px 0;gap:4px;margin-top:4px;color:var(--text-secondary)}
+.tile.first{margin-top:8px}
+.tile.open{background:var(--surface-pressed);color:var(--text-primary)}
+.tile .l{font-size:10px;line-height:12px;white-space:nowrap}
+.tile.word{display:block;text-align:center}
+.tile.word .l{display:block;line-height:16px}
+.badge{position:absolute;top:0;right:0;height:16px;min-width:16px;padding:0 4px;border-radius:var(--radius-full);font:600 12px/16px var(--font-sans);text-align:center;background:var(--accent);color:#161718}
+.badge.muted{background:color-mix(in srgb,var(--text-secondary) 25%,transparent);color:var(--text-primary)}
+.dot6{position:absolute;top:2px;right:2px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.grow{flex:1;min-height:0}
+/* a list column and its rows */
+.list{flex:none;display:flex;flex-direction:column;background:var(--surface-app);border-right:1px solid var(--border-subtle);height:100%;overflow:hidden}
+.status{display:flex;align-items:center;gap:8px;padding:10px 12px;font-size:12.8px;line-height:18px;flex:none}
+.status .d{width:8px;height:8px;border-radius:50%;background:var(--status-running);flex:none}
+.status .s{flex:1}
+.ghost{color:var(--text-secondary);font:var(--type-label);padding:0 6px}
+.rows{flex:1;overflow:hidden;padding:4px 0 8px}
+.entry{margin:0 4px 1px;padding:6px 8px 6px 10px;border-radius:var(--radius-md);display:flex;align-items:center;gap:8px}
+.entry.on{background:var(--surface-pressed)}
+.entry .t{flex:1;min-width:0;display:flex;flex-direction:column}
+.entry .n{font:var(--type-label)}
+.entry .c{font:var(--type-meta);color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.entry .p{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+/* the yard head of the Yard view's list: the chip, the name, how it is reached */
+.yhead{padding:6px 12px 10px;border-bottom:1px solid var(--border-subtle);margin-bottom:4px}
+.yhead .h{display:flex;align-items:center;gap:8px}
+.yhead .c{width:8px;height:8px;border-radius:50%;flex:none}
+.yhead .n{font:var(--type-label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.yhead .r{font:var(--type-meta);color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:16px}
+/* a pane: the page head 52 high with its pills, the body that scrolls */
+.pane{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--surface-app)}
+.phead{height:52px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 20px;border-bottom:1px solid var(--border-subtle)}
+.phead .t{font:var(--type-title)}
+.pills{display:flex;gap:8px}
+.pill{height:24px;border:1px solid var(--border-strong);border-radius:var(--radius-full);padding:0 10px;display:flex;align-items:center;gap:6px;font:var(--type-meta);color:var(--text-primary)}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--status-running)}
+.pill.need{border-color:color-mix(in srgb,var(--accent) 60%,transparent);color:var(--text-accent)}
+.pbody{flex:1;padding:16px 20px;display:flex;flex-direction:column;gap:16px;overflow:hidden}
+/* the rows the sections keep, as the settings draw them */
+.set{display:flex;flex-direction:column;gap:4px}
+.set .n{font:var(--type-section)}
+.set .h{font:var(--type-meta);color:var(--text-secondary)}
+.set .b{font:var(--type-body)}
+.seg{display:inline-flex;height:24px;border:1px solid var(--border-strong);border-radius:var(--radius-md);overflow:hidden;align-self:flex-start}
+.seg span{padding:0 10px;font:var(--type-body);line-height:22px;color:var(--text-primary);border-right:1px solid var(--border-strong)}
+.seg span:last-child{border-right:0}
+.seg span.on{background:var(--surface-pressed)}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface-raised);font:var(--type-label);color:var(--text-primary);align-self:flex-start;white-space:nowrap}
+.btn.small{height:24px;padding:0 8px;font:var(--type-body)}
+.field{display:flex;align-items:center;gap:8px}
+.field .k{width:96px;flex:none}
+.field .i{flex:1;max-width:448px;height:32px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface-sunken);padding:0 12px;font:var(--type-body);line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.field .i.empty{color:var(--text-disabled)}
+.sw{position:relative;flex:none;width:28px;height:16px;border-radius:var(--radius-full);background:var(--switch-off)}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--switch-thumb)}
+.sw.on{background:var(--button-primary)}.sw.on::after{left:14px}
+.row2{display:flex;align-items:center;gap:8px}
+.row2 .x{flex:1;min-width:0}
+.faint{color:var(--text-secondary)}
+.sm{font-size:12px;line-height:16px}
+.mt{margin-top:8px}
+.link{color:var(--text-link)}
+/* the Settings sheet */
+.sheetwrap{flex:1;min-width:0;display:flex;justify-content:center;background:var(--surface-sunken)}
+.sheet{width:896px;max-width:100%;display:flex;flex-direction:column;background:var(--surface-app);border-left:1px solid var(--border-subtle);border-right:1px solid var(--border-subtle)}
+.shead{flex:none;padding:12px;border-bottom:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center}
+.shead .t{font-weight:600}
+.sbody{flex:1;min-height:0;display:flex}
+.secs{width:144px;flex:none;background:var(--surface-sunken);border-right:1px solid var(--border-subtle);padding:8px 0}
+.sec{margin:0 4px;padding:8px;border-radius:var(--radius-md)}
+.sec.on{background:var(--surface-pressed)}
+.spane{flex:1;min-width:0;padding:16px;display:flex;flex-direction:column;gap:16px}
+.sfoot{flex:none;border-top:1px solid var(--border-subtle);padding:8px 16px;display:flex;justify-content:space-between;font-size:12px;line-height:16px;color:var(--text-secondary)}
+.ycard{border:1px solid var(--border-subtle);border-radius:var(--radius-lg);background:var(--surface-sunken);padding:12px;display:flex;flex-direction:column;gap:8px}
+.ycard .top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ycard .nm{font-weight:600}
+.ycard .kd{display:flex;gap:8px}
+.ycard .kd span{font-size:12px;line-height:16px;color:var(--text-secondary)}
+.ycard .rc{font-size:12px;line-height:16px;color:var(--text-secondary)}
+.ycard .ct{font-size:12px;line-height:16px;color:var(--text-secondary);text-align:right}
+.acts{display:flex;gap:8px;align-items:center}
+.dots{width:32px;height:32px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface-raised);text-align:center;line-height:26px;font-weight:600}
+.addrow{display:flex;gap:8px;flex-wrap:wrap}
+/* Decide, only so that the rail stands in a window */
+.card{padding:24px 32px;display:flex;flex-direction:column;gap:12px;max-width:640px}
+.card .meta{font:var(--type-meta);color:var(--text-secondary)}
+.card .q{font:600 22px/28px var(--font-sans)}
+.lever{display:flex;gap:8px;padding:6px 8px;border:1px solid var(--border-strong);border-radius:var(--radius-md);min-height:32px}
+.lever.rec{border-color:var(--accent)}
+.lever .num{font-weight:600;color:var(--text-secondary);width:16px}
+.lever .tt{font:var(--type-label)}
+.lever .cc{font:var(--type-meta);color:var(--text-secondary)}
+.btn.primary{background:var(--button-primary);border-color:var(--button-primary);color:#fff}
+.sect{display:flex;justify-content:space-between;padding:8px 12px 4px;font:var(--type-section)}
+.sect .c{font:var(--type-meta);color:var(--text-secondary);font-weight:400}
+.drow{margin:0 4px;padding:6px 8px;border-radius:var(--radius-md);display:flex;gap:8px}
+.drow.on{background:var(--surface-pressed)}
+.drow .lamp{width:8px;height:8px;border-radius:50%;background:var(--accent);margin-top:5px;flex:none}
+.drow .n{font:600 13px/18px var(--font-sans)}
+.drow .m{font:var(--type-meta);color:var(--text-secondary)}
+/* the Updates section's own pieces: a version pair, a step list, a bar, a line of words in warn or accent, a popover */
+.versions{display:flex;gap:32px}
+.versions .v{display:flex;flex-direction:column;gap:2px}
+.versions .k{font:var(--type-meta);color:var(--text-secondary)}
+.versions .n{font:400 15px/20px var(--font-mono)}
+.versions .n.new{color:var(--text-accent)}
+.acts2{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn.dis{color:var(--text-disabled)}
+.head2{flex:none;padding-top:8px;border-top:1px solid var(--border-subtle);font:var(--type-section)}
+.notes{display:flex;flex-direction:column;gap:6px;font:var(--type-body)}
+.notes ul{padding-left:18px;display:flex;flex-direction:column;gap:4px}
+.notes code{font:var(--type-code);background:var(--surface-sunken);border-radius:var(--radius-sm);padding:0 4px}
+.steps{display:flex;flex-direction:column;gap:6px}
+.step{display:flex;gap:8px;align-items:flex-start;font:var(--type-body)}
+.step .m{width:14px;flex:none;text-align:center;font:600 12px/18px var(--font-sans);color:var(--text-secondary)}
+.step.ok .m{color:var(--status-running)}
+.step.now .m{color:var(--text-accent)}
+.step.bad .m{color:var(--text-error)}
+.step.wait{color:var(--text-disabled)}
+.step .s{font:var(--type-meta);color:var(--text-secondary)}
+.bar{width:360px;height:4px;border-radius:2px;background:var(--border-strong);position:relative;margin:4px 0 2px}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--text-primary)}
+.warn{color:var(--text-error)}
+.accent{color:var(--text-accent)}
+.mono{font:var(--type-code)}
+.notice{border:1px solid var(--border-subtle);border-left:2px solid var(--accent);border-radius:var(--radius-md);background:var(--surface-raised);padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.notice.bad{border-left-color:var(--text-error)}
+.pop{position:absolute;width:400px;border:1px solid var(--border-strong);border-radius:var(--radius-lg);background:var(--surface-raised);box-shadow:0 8px 24px rgba(0,0,0,.28);padding:14px;display:flex;flex-direction:column;gap:10px;z-index:2}
+.pop .q{font:var(--type-section)}
+.pop .foot{display:flex;justify-content:flex-end;gap:8px}
+.btn.danger{background:var(--button-primary);border-color:var(--button-primary);color:#fff}
+.sec{position:relative}
+.sec .p{position:absolute;right:10px;top:14px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.foothint{font:var(--type-meta);color:var(--text-secondary)}
+.tip{position:absolute;left:62px;bottom:20px;padding:4px 8px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface-raised);box-shadow:0 4px 12px rgba(0,0,0,.25);font:var(--type-meta);color:var(--text-primary);white-space:nowrap;z-index:3}
+.index a{display:block;margin:6px 0;color:#fff;font:14px/20px system-ui}
+</style></head>
+<body>
+<script>
+const Q = new URLSearchParams(location.search);
+const GL = {
+  lamp: '<svg class="g" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="21" x2="12" y2="13"/><circle cx="12" cy="7" r="4"/></g></svg>',
+  semaphore: '<svg class="g" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="21" x2="6" y2="4"/><line x1="6" y1="5" x2="17" y2="11"/></g><circle cx="6" cy="4" r="1.4" fill="currentColor"/></svg>',
+  track: '<svg class="g" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="7" y1="1.5" x2="7" y2="22.5"/><line x1="17" y1="1.5" x2="17" y2="22.5"/><g stroke-width="3"><line x1="4.5" y1="5.5" x2="19.5" y2="5.5"/><line x1="4.5" y1="12" x2="19.5" y2="12"/><line x1="4.5" y1="18.5" x2="19.5" y2="18.5"/></g></g></svg>',
+  gear: '<svg class="g" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7" stroke-dasharray="3.2 2.6"/></g></svg>'
+};
+const CHIPS = {
+  dark:  { 'this machine': ['#E2794A', '#161718'], airy: ['#EBA17E', '#161718'] },
+  light: { 'this machine': ['#B54E22', '#FFFFFF'], airy: ['#D3602F', '#161718'] }
+};
+function tile(kind, label, o = {}) {
+  const cls = ['tile', o.first ? 'first' : '', o.open ? 'open' : '', o.word ? 'word' : ''].join(' ');
+  const glyph = o.word ? '' : GL[kind];
+  const badge = o.badge ? `<span class="badge${o.muted ? ' muted' : ''}">${o.badge}</span>` : '';
+  const dot = o.dot ? '<span class="dot6"></span>' : '';
+  return `<div class="${cls}">${glyph}<span class="l">${label}</span>${badge}${dot}</div>`;
+}
+// The rail as it stands at 311e82e: the modes, then Feedback, Pages, Yard and the gear.
+// `gearDot` is the one new mark: a newer footplate is available.
+function rail(theme, o) {
+  const [bg, ink] = CHIPS[theme]['this machine'];
+  return `<nav class="rail"><div class="chip" style="background:${bg};color:${ink}">th</div>
+    ${tile('lamp', 'Crew', { first: true, open: o.mode === 'chat', badge: 1 })}
+    ${tile('semaphore', 'Decide', { open: o.mode === 'decide', badge: 2 })}
+    ${tile('track', 'Lines', { open: o.mode === 'lines', badge: 3, muted: true })}
+    <div class="grow"></div>
+    ${tile(null, 'Feedback', { word: true })}${tile(null, 'Pages', { word: true })}${tile(null, 'Yard', { word: true })}
+    ${tile('gear', 'Settings', { open: o.settings, dot: o.gearDot })}</nav>`;
+}
+const sw = on => `<span class="sw${on ? ' on' : ''}"></span>`;
+const SECTIONS = ['This window', 'Appearance', 'Notifications', 'Yards', 'Voice', 'Plugins', 'Updates'];
+// The Settings sheet, open on Updates, with `body` as the section's rows.
+function sheet(theme, body, o = {}) {
+  const secs = SECTIONS.map(s => `<div class="sec${s === 'Updates' ? ' on' : ''}">${s}${s === 'Updates' && o.dot ? '<span class="p"></span>' : ''}</div>`).join('');
+  return `<div class="win" data-theme="${theme}">${rail(theme, { mode: 'chat', settings: true, gearDot: o.dot })}
+    <div class="sheetwrap"><div class="sheet">
+      <div class="shead"><span class="t">Settings</span><span class="btn">back (esc)</span></div>
+      <div class="sbody"><div class="secs">${secs}</div>
+        <div class="spane" style="position:relative">${body}</div></div>
+      <div class="sfoot"><span>${o.foot || 'Footplate.app in /Applications · footplate installs its own updates here'}</span><span>cmd+, or esc goes back · <span class="link">? all keys</span></span></div>
+    </div></div></div>`;
+}
+const versions = (installed, available, o = {}) => `<div class="versions">
+  <div class="v"><span class="k">installed</span><span class="n">${installed}</span></div>
+  <div class="v"><span class="k">available</span><span class="n${o.newer ? ' new' : ''}">${available}</span></div></div>`;
+const title = (signer) => `<div class="set"><div class="n">footplate</div><div class="h">${signer || 'Signed by yardr · from yardr.dev'}</div></div>`;
+const checking = (o = {}) => `<div class="head2">Checking</div>
+  <div class="set"><div class="row2"><span class="x">Check on start and every day</span>${sw(o.check !== false)}</div>
+    <div class="h">Reads which version is newest from yardr.dev. Nothing about you or your yards is sent.</div></div>
+  <div class="set"><div class="row2"><span class="x">Download in the background</span>${sw(!!o.bg)}</div>
+    <div class="h">Downloads and checks a newer version as soon as it is found. footplate never restarts by itself.</div></div>`;
+const NOTES = `<div class="head2">What is new in 0.12.0 <span class="foothint" style="font-weight:400">· 9 Dec 2026</span></div>
+  <div class="notes">
+    <ul>
+      <li>The Yard entry at the foot of the rail holds the open yard's own settings: providers, agent groups, routing, Agents &amp; you, Connection, Telemetry and Start at login.</li>
+      <li>Lines views: install a signed view from Settings, Plugins, and show it below Lines.</li>
+      <li>Pages opens a kept page in the window, on a Mac and on Linux with WPE WebKit.</li>
+      <li>Routing edits a route's links in place, and <code>cmd+z</code> takes the last edit back.</li>
+    </ul>
+    <div class="h">The notes of 0.11.0 are on <span class="link">github.com/yardr-dev/footplate/releases</span>.</div>
+  </div>`;
+
+const FRAMES = {
+  // 1. Updates when up to date
+  current: theme => sheet(theme, `${title()}
+    ${versions('0.12.0', '0.12.0')}
+    <div class="acts2"><span class="btn small">Check for updates</span><span class="foothint">This is the newest version. Checked today at 14:02.</span></div>
+    ${checking()}`),
+  // 2. an update available, with its release notes
+  available: theme => sheet(theme, `${title()}
+    ${versions('0.10.0', '0.12.0', { newer: true })}
+    <div class="acts2"><span class="btn primary">Download and restart</span><span class="btn">Later</span><span class="foothint">15.1 MB · checked today at 14:02</span></div>
+    ${NOTES}
+    ${checking()}`, { dot: true }),
+  // 3. downloading and verifying
+  downloading: theme => sheet(theme, `${title()}
+    ${versions('0.10.0', '0.12.0', { newer: true })}
+    <div class="steps">
+      <div class="step ok"><span class="m">✓</span><div>checksums.txt is signed with yardr's release key<div class="s">RWSzUPGB…V/WB, the key this footplate was built with</div></div></div>
+      <div class="step now"><span class="m">●</span><div>Downloading Footplate_0.12.0_darwin_arm64.zip<div class="bar"><i style="width:47%"></i></div><div class="s">7.1 of 15.1 MB</div></div></div>
+      <div class="step wait"><span class="m">○</span><div>Its sum matches the signed checksums.txt</div></div>
+      <div class="step wait"><span class="m">○</span><div>Footplate.app is signed by yardr's Developer ID and notarized by Apple</div></div>
+    </div>
+    <div class="acts2"><span class="btn small">Cancel</span><span class="foothint">You can go on working. Nothing is installed until you restart.</span></div>
+    ${NOTES}`, { dot: true }),
+  // 4. ready to restart, with Later
+  ready: theme => sheet(theme, `${title()}
+    ${versions('0.10.0', '0.12.0', { newer: true })}
+    <div class="notice"><div class="b">0.12.0 is downloaded and checked, and ready to install.</div>
+      <div class="h">Restarting installs it, then opens this window again on the same yard, with the conversation you have open and what you have typed and attached but not sent. The yards keep running: restarting stops only this window.</div></div>
+    <div class="acts2"><span class="btn primary">Restart now</span><span class="btn">Later</span><span class="foothint">Later keeps it ready. It installs when you press Restart now.</span></div>
+    ${NOTES}`, { dot: true }),
+  // 5. a failed verification
+  failed: theme => sheet(theme, `${title()}
+    ${versions('0.10.0', '0.12.0', { newer: true })}
+    <div class="steps">
+      <div class="step ok"><span class="m">✓</span><div>checksums.txt is signed with yardr's release key</div></div>
+      <div class="step ok"><span class="m">✓</span><div>Downloaded Footplate_0.12.0_darwin_arm64.zip<div class="s">15.1 MB, by way of yardr.dev</div></div></div>
+      <div class="step bad"><span class="m">✕</span><div class="warn">Its sum does not match the signed checksums.txt</div></div>
+    </div>
+    <div class="notice bad"><div class="b">0.12.0 was not installed. Footplate_0.12.0_darwin_arm64.zip is not the file yardr's makers signed: its checksum differs. Nothing of it was kept, and 0.10.0 is still installed.</div>
+      <div class="h">This can be a download cut short or a copy changed on its way. Trying again downloads it afresh. The log has the sums: ~/Library/Logs/footplate/footplate.log.</div></div>
+    <div class="acts2"><span class="btn">Try again</span></div>
+    ${checking()}`, { dot: true }),
+  // 6. a recovered start: the new version did not start, the previous one runs
+  recovered: theme => sheet(theme, `${title()}
+    ${versions('0.10.0', '0.12.0', { newer: true })}
+    <div class="notice bad"><div class="b">0.12.0 did not start, so 0.10.0 was put back and is running again.</div>
+      <div class="h">The new version drew no window within a minute of the restart. Its files were removed and Footplate.app is 0.10.0 as it was. Your windows, yard and drafts are as you left them.</div>
+      <div class="h">footplate will not download 0.12.0 again by itself, and the Settings dot stays off for it until a newer version comes out. What it printed is in ~/Library/Logs/footplate/footplate.log.</div></div>
+    <div class="acts2"><span class="btn">Try 0.12.0 again</span><span class="btn small">Show the log</span></div>
+    ${checking()}`, { dot: false }),
+  // 7. an install footplate does not manage: Cargo, with the explicit switch, its question open
+  cargo: theme => sheet(theme, `${title()}
+    ${versions('0.10.0', '0.12.0', { newer: true })}
+    <div class="set"><div class="b">This footplate was installed with cargo, at <span class="mono">~/.cargo/bin/footplate</span>, so cargo updates it and footplate will not replace it.</div>
+      <div class="h">To update it there: <span class="mono">cargo install --locked --git https://github.com/yardr-dev/footplate --tag v0.12.0</span></div></div>
+    <div class="acts2"><span class="btn small">Copy command</span><span class="btn small">Switch to release builds…</span></div>
+    <div class="pop" style="left:170px;top:236px">
+      <div class="q">Install footplate 0.12.0 from yardr's releases?</div>
+      <div class="b">It goes to <span class="mono">~/.local/bin/footplate</span>, checked as every update is, and footplate restarts into it. From then on footplate updates that copy itself.</div>
+      <div class="h">The cargo build at <span class="mono">~/.cargo/bin/footplate</span> is left as it is. A terminal that finds it first on PATH still runs 0.10.0. <span class="mono">cargo uninstall footplate</span> removes it.</div>
+      <div class="foot"><span class="btn small">Cancel</span><span class="btn small primary" style="height:24px">Install 0.12.0</span></div>
+    </div>
+    ${NOTES}`, { dot: true, foot: '~/.cargo/bin/footplate · installed with cargo: cargo updates it' }),
+  // 8. a package manager's install: words only
+  package: theme => sheet(theme, `${title()}
+    ${versions('0.10.0', '0.12.0', { newer: true })}
+    <div class="set"><div class="b">This footplate was installed by pacman, as the package footplate-bin from the AUR, at <span class="mono">/usr/bin/footplate</span>. Your package manager updates it, and footplate will not replace it.</div>
+      <div class="h">The AUR's footplate-bin follows each release within the day: update it with your AUR helper, or <span class="mono">makepkg -si</span> in its checkout.</div></div>
+    ${NOTES}
+    <div class="head2">Checking</div>
+    <div class="set"><div class="row2"><span class="x">Check on start and every day</span>${sw(true)}</div>
+      <div class="h">Reads which version is newest from yardr.dev, to say so here and on the gear. Nothing about you or your yards is sent.</div></div>`,
+    { dot: true, foot: '/usr/bin/footplate · installed by pacman (footplate-bin): pacman updates it' }),
+  // 9. a developer build: checked by a press alone, versions and notes, no dot
+  developer: theme => sheet(theme, `${title()}
+    ${versions('0.11.0', '0.12.0', { newer: true })}
+    <div class="set"><div class="b">This is a developer build, from <span class="mono">~/projects/repos/footplate</span>, so footplate will not replace it. It is updated from its checkout, with git and cargo.</div>
+      <div class="h">To build the release that is out there: <span class="mono">git fetch --tags &amp;&amp; git checkout v0.12.0 &amp;&amp; cargo build --release</span></div></div>
+    <div class="acts2"><span class="btn small">Check for updates</span><span class="foothint">Checked today at 14:02, when you pressed it.</span></div>
+    ${NOTES}
+    <div class="head2">Checking</div>
+    <div class="set"><div class="row2"><span class="x" style="color:var(--text-disabled)">Check on start and every day</span>${sw(false)}</div>
+      <div class="h">A developer build checks only when you press Check for updates, so a build run for a test or a screenshot reads nothing from yardr.dev. It puts no dot on Settings.</div></div>`,
+    { dot: false, foot: '~/projects/repos/footplate/target/debug/footplate · a developer build: its checkout updates it' }),
+  // 10. the Settings dot on the rail, in a window showing a conversation
+  rail: theme => `<div class="win" data-theme="${theme}">${rail(theme, { mode: 'chat', gearDot: true })}
+    <div class="list" style="width:288px"><div class="status"><span class="d"></span><span class="s">Yard running</span><span class="ghost">Stop</span></div>
+      <div class="sect"><span>Crew</span><span class="c">1 unread</span></div>
+      <div class="drow on"><span class="lamp"></span><div><div class="n">yardmaster</div><div class="m">The release is out: footplate 0.12.0 and its notes.</div></div></div>
+      <div class="drow"><span class="lamp" style="background:transparent"></span><div><div class="n">mayor</div><div class="m">Landed footplate-0vt1.</div></div></div>
+      <div class="drow"><span class="lamp" style="background:transparent"></span><div><div class="n">Yard log</div><div class="m">3 notices today</div></div></div>
+    </div>
+    <div class="pane"><div class="card" style="max-width:720px">
+      <div class="meta">yardmaster · 14:01</div>
+      <div class="b">The release is out: footplate 0.12.0, signed and on yardr.dev. Its notes are on the release.</div>
+    </div></div></div>`
+};
+const _r = FRAMES.rail; FRAMES.rail = t => _r(t).replace('<nav class="rail">', '<span class="tip">Settings (cmd+,) · footplate 0.12.0 is available</span><nav class="rail">');
+const f = Q.get('f'), t = Q.get('t') || 'dark';
+if (f && FRAMES[f]) { document.body.style.background = 'none'; document.body.innerHTML = FRAMES[f](t); }
+else { document.body.className = 'index'; document.body.innerHTML = '<div style="padding:24px">' + Object.keys(FRAMES).map(k => `<a href="?f=${k}&t=dark">${k}, dark</a><a href="?f=${k}&t=light">${k}, light</a>`).join('') + '</div>'; }
+</script>
+</body></html>

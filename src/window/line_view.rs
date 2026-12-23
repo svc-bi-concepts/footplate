@@ -1,6 +1,6 @@
 //! Installed presentations share the Lines selection and the native bead drawer.
 use super::keys::{MAC, row, spell};
-use super::metrics::{DRAWER_WIDTH, RADIUS_CONTROL};
+use super::metrics::RADIUS_CONTROL;
 use super::{
     Footplate,
     agents::key_bar_fitted,
@@ -324,7 +324,7 @@ impl Panel {
 // Keep a steady cadence through small scheduling delays. A slow frame
 // starts the clock afresh instead of queuing catch-up requests.
 fn next_frame(previous: Instant, now: Instant) -> Instant {
-    (previous + Duration::from_secs(1) / 12).max(now)
+    (previous + Duration::from_secs(1) / 30).max(now)
 }
 
 // macOS can coalesce a 50 ms dispatch_after into over 100 ms. Use the
@@ -380,7 +380,7 @@ fn reveal(right: f32, width: f32, drawer: f32) -> f32 {
 impl Footplate {
     fn view_drawer_width(&self) -> f32 {
         if self.drawer.is_some() {
-            DRAWER_WIDTH.max(DRAWER_WIDTH / 16. * f32::from(self.settings.rem()))
+            self.inspector.width
         } else {
             0.
         }
@@ -446,9 +446,7 @@ impl Footplate {
     ) -> Div {
         let mut list = self.list_body().child(depots_head(None, palette));
         for depot in model.depots() {
-            list = list
-                .child(self.depot_tree_row(model, depot, palette, cx))
-                .children(self.open_depot_flows(model, depot, palette, cx));
+            list = list.child(self.depot_group(model, depot, false, palette, cx));
         }
         self.column(
             super::ui::scrolls(list, &self.rows),
@@ -466,16 +464,7 @@ impl Footplate {
         let mut rows = Vec::new();
         for d in model.depots() {
             rows.push(Selected::Line(d.name.clone()));
-            for f in Model::moving_flows(d)
-                .into_iter()
-                .chain(Model::quiet_flows(d))
-            {
-                rows.push(Selected::Flow(
-                    d.name.clone(),
-                    f.name.clone(),
-                    f.flow_type.clone(),
-                ));
-            }
+            rows.extend(model.flow_stops(d));
         }
         if rows.is_empty() {
             return;
@@ -981,8 +970,8 @@ mod tests {
     #[test]
     fn external_views_keep_the_wagon_visible_without_rescaling() {
         let start = Instant::now();
-        let tick = next_frame(start, start + Duration::from_millis(50));
-        assert_eq!(tick - start, Duration::from_secs(1) / 12);
+        let tick = next_frame(start, start + Duration::from_millis(20));
+        assert_eq!(tick - start, Duration::from_secs(1) / 30);
         let late = start + Duration::from_millis(190);
         assert_eq!(next_frame(tick, late), late);
         let screen = Screen {

@@ -55,6 +55,8 @@ pub(crate) enum Layer {
     BuildPlus,
     /// The question before a stage of Build's is deleted.
     BuildDelete,
+    /// Where the flow of Build is read from, or how its two sources differ.
+    LineSource,
     /// The field a stage of Build's is renamed in.
     BuildRename,
     /// The Teammates page's form.
@@ -77,6 +79,8 @@ pub(crate) enum Layer {
     /// The Yard view.
     Yard,
     Pages,
+    /// Work, with its bead sidebar or the bead over the whole pane.
+    Work,
     /// The editor of a stage file or a prompt over Build's track, its review
     /// too.
     BuildEditor,
@@ -98,6 +102,7 @@ impl Layer {
             self,
             Layer::NewLine
                 | Layer::BuildPlus
+                | Layer::LineSource
                 | Layer::BuildRename
                 | Layer::BuildEditor
                 | Layer::GroupPrompt
@@ -108,7 +113,7 @@ impl Layer {
 impl Footplate {
     /// Each layer and whether it stands, the nearest to the person first: the
     /// order Esc leaves them in (`leave_step`).
-    pub(crate) fn layers_standing(&self) -> [(Layer, bool); 35] {
+    pub(crate) fn layers_standing(&self) -> [(Layer, bool); 37] {
         let yard = self.agents_shown() && !self.settings_open;
         let on = |entry| yard && self.yard_entry() == entry;
         let away = self.down.is_some() && !self.reconnecting();
@@ -145,6 +150,7 @@ impl Footplate {
                 building && self.station_form_shown(StationForm::Add),
             ),
             (Layer::BuildDelete, building && self.build_delete.is_some()),
+            (Layer::LineSource, building && self.source_stands()),
             (Layer::BuildRename, building && self.build_rename_shown()),
             (
                 Layer::Invite,
@@ -172,6 +178,7 @@ impl Footplate {
             (Layer::Settings, self.settings_open),
             (Layer::Yard, self.agents_shown()),
             (Layer::Pages, self.pages_shown()),
+            (Layer::Work, self.home_open),
             (Layer::BuildEditor, building && self.build_editor_stands()),
             (Layer::FirstRun, self.first_run.is_some()),
             (Layer::Away, away),
@@ -198,7 +205,7 @@ impl Footplate {
         if self.editor_unplaced(depot) {
             return true;
         }
-        if let Some(at) = edit.at.stage() {
+        if let Some(at) = edit.at.file() {
             return at.depot == *depot && at.flow == *name && at.flow_type == *kind;
         }
         let Some((at, PromptOwner::Group(group))) = edit.at.prompt_of() else {
@@ -265,6 +272,7 @@ impl Footplate {
             Layer::NewLine
             | Layer::BuildPlus
             | Layer::BuildDelete
+            | Layer::LineSource
             | Layer::BuildRename
             | Layer::GroupEdit
             | Layer::RouteEdit
@@ -272,6 +280,7 @@ impl Footplate {
             | Layer::DepotRemoval
             | Layer::Yard
             | Layer::Pages
+            | Layer::Work
             | Layer::BuildEditor
             | Layer::ContextPage
             | Layer::History => None,
@@ -313,6 +322,10 @@ impl Footplate {
         let root = beside!(root =>
             super::NextInline, super::PreviousInline, super::keys::InlineAction,
         );
+        let root = only!(root, [None] => super::EditFlowFile);
+        let root = only!(root, [None, Some(LineSource)] =>
+            super::AskYardmaster, super::ShowLineSource,
+        );
         let root = only!(root, [None, Some(Switcher)] => super::Decide);
         let root = only!(root, [Some(Switcher)] => super::NextOrder, super::PreviousOrder);
         let root = only!(root, [None, Some(History)] => super::FocusFilter);
@@ -340,8 +353,8 @@ impl Footplate {
         );
         only!(root, [Some(Pages)] =>
             super::PageOlder, super::PageNewer, super::VersionUp, super::VersionDown,
-            super::PageComments, super::PageFiles, super::PageOpenAsked,
-            super::PageDismissAsked, super::PageReload,
+            super::PageComments, super::PageFiles, super::PageCommentOn,
+            super::PageOpenAsked, super::PageDismissAsked, super::PageReload,
         )
     }
 

@@ -108,7 +108,7 @@ fn editor_is(at: &EditAt, depot: &str, owner: &PromptOwner) -> bool {
             owner: whose,
             ..
         } => of == depot && whose == owner,
-        EditAt::StageFile(_) => false,
+        EditAt::StageFile(_) | EditAt::FlowFile { .. } => false,
     }
 }
 
@@ -409,6 +409,7 @@ impl Footplate {
                     "Prompt",
                     &open.group,
                     format!("as {depot} reads it"),
+                    mono.clone(),
                     palette,
                 )
                 .flex_1()

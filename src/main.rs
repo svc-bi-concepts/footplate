@@ -64,6 +64,9 @@ mod shot;
 // rule is plain and its tests run on any system.
 #[cfg(any(target_os = "linux", test))]
 mod shown;
+// Linux's under sway or i3, where closing keeps the window in the
+// scratchpad. The rules are plain and their tests run on any system.
+mod sway;
 // A Linux desktop's: its tests name paths of a unix system's, so Windows
 // has neither.
 #[cfg(any(target_os = "linux", all(test, unix)))]
@@ -73,6 +76,7 @@ mod titlebar;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod tray;
 mod unlock;
+mod update;
 #[cfg(any(target_os = "macos", test))]
 mod view_cage;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
@@ -165,7 +169,16 @@ fn attach_parent_console() {}
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
-        AudioLines, Flag, Link, Paperclip, Scan, UserPlus, ZoomIn, ZoomOut
+        AudioLines,
+        Flag,
+        GitBranch,
+        Link,
+        MessageCircle,
+        Paperclip,
+        Scan,
+        UserPlus,
+        ZoomIn,
+        ZoomOut
     ]
 );
 
@@ -320,19 +333,19 @@ fn main() {
         // keys, which an item shows as they stand when it is set.
         cx.set_menus(commands::gpui_menus(&Bar::first(window::MAC)));
         // The one window is the application: once it has closed, footplate
-        // quits. Where closing hides instead (the window asks its view,
-        // Footplate::closing_hides), it never closes, and only Quit quits.
+        // quits. Where closing hides or keeps instead (the window asks its
+        // view, Footplate::closing), it never closes, and only Quit quits.
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 #[cfg(windows)]
                 if let Some(exited) = webview::browser_exit() {
                     // A missing event must not strand the process. The
                     // next run sweeps any folder still in use at quit.
-                    // Leave room for gpui to shut down within two seconds.
+                    // End the wait at 1.25 s so gpui has time to shut down within two seconds.
                     let deadline = exited.clone();
                     let timeout = cx.spawn(async move |cx| {
                         cx.background_executor()
-                            .timer(std::time::Duration::from_millis(1750))
+                            .timer(std::time::Duration::from_millis(1250))
                             .await;
                         let folder = webview::user_data_folder(
                             std::env::var_os("LOCALAPPDATA").as_deref(),
@@ -343,7 +356,7 @@ fn main() {
                             |text| eprintln!("{text}"),
                             crate::log::file().as_deref(),
                             &format!(
-                                "WebView2's browser process had not exited 1.75 s after \
+                                "WebView2's browser process had not exited 1.25 s after \
                                  the window closed; its folder {} is left for the next run",
                                 folder.display()
                             ),

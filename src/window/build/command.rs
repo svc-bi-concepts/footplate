@@ -320,8 +320,8 @@ impl Footplate {
 
     /// A script's command, whole and in the code face, with an Edit… that
     /// opens its editor in the panel where this window is the operator's on
-    /// the yard's machine; its title says under the pointer that a script
-    /// file it names is changed where it lives. Nothing of the file stands
+    /// the yard's machine, and a quiet line that a script file it names is
+    /// changed where it lives. Nothing of the file stands
     /// here: the yard has the command and not the file.
     pub(super) fn build_command(
         &self,
@@ -341,9 +341,15 @@ impl Footplate {
             .flex_row()
             .items_center()
             .gap_2()
-            .child(noted_title("Command", "build cmd note", COMMAND_NOTE));
+            .child(read_title("Command"));
+        // A script file the command names is changed where it lives.
+        let note = div()
+            .debug_selector(|| "build cmd note".to_string())
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child(COMMAND_NOTE);
         let parts = div().flex().flex_col().gap(px(6.));
-        match editing {
+        let parts = match editing {
             Some(edit) => {
                 let mut input = div()
                     .debug_selector(|| "build cmd editor".to_string())
@@ -393,7 +399,8 @@ impl Footplate {
                     .child(title.child(div().flex_1()).children(edit))
                     .child(code)
             }
-        }
+        };
+        parts.child(note)
     }
 
     /// The row under the command's field: what Save reaches, or why it is
@@ -418,7 +425,7 @@ impl Footplate {
             ),
         };
         let off = held.is_some() || self.line_held() || self.reconnecting();
-        div()
+        self.clear_of_toast(div())
             .relative()
             .flex()
             .flex_row()

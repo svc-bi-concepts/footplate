@@ -317,39 +317,13 @@ impl WorkerEdit {
         }
     }
 
-    /// Who works the stage, over `meta`. The Select is off where it is
-    /// `held`: while a write is with the yard, or by another form of the
-    /// panel, which `meta` names then.
-    pub(super) fn picker(&self, palette: Palette, meta: String, held: bool) -> Div {
+    /// The groups that can work the stage, as the panel's Group row has
+    /// them. The Select is off where it is `held`: while a write is with the
+    /// yard, or by another form of the panel, which the line under it names.
+    pub(super) fn picker(&self, held: bool) -> Div {
         div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
             .debug_selector(|| "build worker".into())
-            .child(
-                div()
-                    .debug_selector(|| "build caption Who works it".to_string())
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child("Who works it"),
-            )
             .child(self.fields.worker_select(self.placeholder(), held))
-            .when(
-                self.fields.worker.is_empty() || self.fields.worker == self.current,
-                |el| {
-                    el.child(
-                        div()
-                            .debug_selector(|| match held {
-                                true => format!("build works held {meta}"),
-                                false => "build works meta".to_string(),
-                            })
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(meta.clone()),
-                    )
-                },
-            )
     }
 
     fn prepare(&self, m: &Model, cx: &App) -> Result<ChangeWorker, String> {
@@ -401,7 +375,7 @@ impl Footplate {
         Some((pick, group.map(|g| g.name.clone()).unwrap_or_default()))
     }
 
-    /// A press on a Type tile: Who works it lists that kind's groups alone,
+    /// A press on a kind of the Type row: Group lists that kind's groups alone,
     /// opened, and New group… makes one of that kind. A press on the
     /// station's own type lists every kind again. Not while a write is with
     /// the yard, whose answer is said where it was made, and not over what is
@@ -525,7 +499,7 @@ impl Footplate {
         }
         Some(
             block.child(
-                div()
+                self.clear_of_toast(div())
                     .relative()
                     .children(self.build_foot_in_view())
                     .flex()
@@ -697,9 +671,24 @@ impl Footplate {
             return;
         }
         self.sync_worker(window, cx);
-        if let Some(edit) = &mut self.build_worker {
-            edit.open_asked = true;
-        }
+        // The yardr that may change it is known a moment later than the line.
+        cx.spawn(async move |view, cx| {
+            for _ in 0..50 {
+                let opened = view.update(cx, |this, cx| {
+                    let edit = this.build_worker.as_mut();
+                    edit.map(|edit| edit.open_asked = true)
+                        .inspect(|_| cx.notify())
+                });
+                match opened {
+                    Ok(None) => {
+                        let wait = std::time::Duration::from_millis(100);
+                        cx.background_executor().timer(wait).await
+                    }
+                    _ => return,
+                }
+            }
+        })
+        .detach();
         cx.notify();
     }
 }

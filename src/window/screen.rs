@@ -2,10 +2,12 @@
 //! shows, drawn like the terminal — monospace, dark, the styling as
 //! printed — from the `SessionScreen` answer, parsed by [`crate::ansi`].
 
+use std::time::Duration;
+
 use gpui::{
     App, Context, DefiniteLength, FocusHandle, FontStyle, FontWeight, Rgba, SharedString,
-    StyledText, TextRun, TextStyle, UnderlineStyle, Window, div, phi, prelude::*, px, rems, rgb,
-    rgba,
+    StyledText, Task, TextRun, TextStyle, UnderlineStyle, Window, div, phi, prelude::*, px, rems,
+    rgb, rgba,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -15,9 +17,15 @@ use super::metrics::{IMAGE_MARGIN, PANE_HEAD};
 use super::motion;
 use super::ui::{Level, button_plain, button_symbol, floating, in_row, tip_of, tipped};
 use crate::ansi::{self, Color, Span};
+use crate::api;
 use crate::model;
 use crate::select;
-use crate::theme::{Look, Palette, TYPE_TITLE};
+use crate::theme::{Look, Palette, TYPE_BODY, TYPE_TITLE};
+
+/// How long an answered screen stands before it is read again. It counts
+/// from the answer and not from the request, so a slow link is never asked
+/// twice at once.
+pub(crate) const READ_AGAIN: Duration = Duration::from_secs(2);
 
 /// The screen open over the window: the session it reads, what the read
 /// has of it, and the focus to give back when it shuts.
@@ -26,9 +34,32 @@ pub(crate) struct ScreenOpen {
     pub(crate) shown: Shown,
     pub(crate) back: Option<FocusHandle>,
     pub(super) request: u64,
+    /// The text `shown` was parsed from, as the yard answered it: the same
+    /// again changes nothing.
+    text: String,
+    /// Why the screen shown is not the session's now, where the last read
+    /// it made by itself failed.
+    pub(super) not_updating: Option<String>,
+    /// The wait until the next read, which ends with this. None while a
+    /// read is out, and none where the reading stopped. A wait that ended
+    /// with the window out of view stays here until it is in view again.
+    next: Option<Task<()>>,
 }
 
 impl ScreenOpen {
+    /// The session's screen, not read yet.
+    pub(super) fn new(session: String, back: Option<FocusHandle>) -> ScreenOpen {
+        ScreenOpen {
+            session,
+            shown: Shown::Asked,
+            back,
+            request: 0,
+            text: String::new(),
+            not_updating: None,
+            next: None,
+        }
+    }
+
     /// Whether this answer is still the newest read of this open screen.
     fn takes(&self, session: &str, request: u64) -> bool {
         self.session == session && self.request == request
@@ -51,7 +82,7 @@ pub(crate) enum Shown {
 }
 
 /// What the entries' hover says: what opening the screen shows.
-pub(crate) const SCREEN_TIP: &str = "What the session's pane shows.";
+pub(crate) const SCREEN_TIP: &str = "What the session shows.";
 
 /// A monospaced character's width, in ems: Menlo, the widest face
 /// [`select::mono`] names, measures about 0.602.
@@ -178,6 +209,12 @@ fn run(span: &Span, face: &TextStyle, dark: &Palette, mono: Option<&SharedString
     run
 }
 
+/// Whether a failed read may be answered the next time. A `Refused` or
+/// `NotLetIn` ends the watch; every other error is tried again.
+fn passes(err: &api::Error) -> bool {
+    !matches!(err, api::Error::Refused { .. } | api::Error::NotLetIn)
+}
+
 impl Footplate {
     /// Opens the session's screen over the window: the read goes out,
     /// and the screen shows when it answers. Over one already shown the
@@ -195,12 +232,7 @@ impl Footplate {
             .take()
             .and_then(|open| open.back)
             .or_else(|| window.focused(cx));
-        self.screen_open = Some(ScreenOpen {
-            session,
-            shown: Shown::Asked,
-            back,
-            request: 0,
-        });
+        self.screen_open = Some(ScreenOpen::new(session, back));
         // A pane is read from its left edge, where its lines begin, and
         // from its bottom, which the answer stands it at: the handle
         // outlives the card, and how far the last one was read sideways
@@ -211,69 +243,137 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Reads the open screen again: the refresh, and the open. An answer
-    /// for a read that no longer stands current is dropped: a shut
-    /// screen stays shut, and a refresh keeps its own answer. A yard that
-    /// refused a screen as a request come down the link from its edge is not
-    /// asked again: the card says where the screen is read.
+    /// Reads the open screen as the person asks for it: the open, and the
+    /// refresh, which also starts the reading again where it stopped. What
+    /// was shown goes, and the answer stands at the pane's bottom. A yard
+    /// that refused a screen as a request come down the link from its edge
+    /// is not asked again: the card says where the screen is read.
     pub(crate) fn read_screen(&mut self, cx: &mut Context<Self>) {
+        let on_the_yard = self.model.as_ref().is_some_and(|m| m.screen_on_the_yard());
         let Some(open) = self.screen_open.as_mut() else {
             return;
         };
-        let session = open.session.clone();
-        self.screen_read = self.screen_read.wrapping_add(1);
-        let request = self.screen_read;
-        open.request = request;
-        if self.model.as_ref().is_some_and(|m| m.screen_on_the_yard()) {
+        open.not_updating = None;
+        if on_the_yard {
             open.shown = Shown::OnTheYard;
             cx.notify();
             return;
         }
         open.shown = Shown::Asked;
+        self.ask_screen(cx);
+    }
+
+    /// The window is in view again: a screen whose next read was waited for
+    /// is read at once. One whose read is out has its answer coming, and one
+    /// that stopped waits for the refresh.
+    pub(crate) fn screen_in_view(&mut self, cx: &mut Context<Self>) {
+        if self
+            .screen_open
+            .as_ref()
+            .is_some_and(|open| open.next.is_some())
+        {
+            self.ask_screen(cx);
+        }
+    }
+
+    /// Asks the yard for the open screen, and keeps what is shown until it
+    /// answers. An answer for a read that no longer stands current is
+    /// dropped: a shut screen stays shut, and a refresh keeps its own.
+    fn ask_screen(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.screen_open.as_mut() else {
+            return;
+        };
+        self.screen_read = self.screen_read.wrapping_add(1);
+        let request = self.screen_read;
+        open.request = request;
+        open.next = None;
+        let session = open.session.clone();
         self.ask(
             cx,
             {
                 let session = session.clone();
                 move |client, _| client.session_screen(&session)
             },
-            move |this, answer, cx| {
-                if !this
-                    .screen_open
-                    .as_ref()
-                    .is_some_and(|open| open.takes(&session, request))
-                {
+            move |this, answer, cx| this.screen_answered(&session, request, answer, cx),
+        );
+    }
+
+    /// Takes the answer to a read of the open screen, and waits for the next
+    /// read where there is to be one.
+    fn screen_answered(
+        &mut self,
+        session: &str,
+        request: u64,
+        answer: api::Result<api::SessionScreen>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self
+            .screen_open
+            .as_mut()
+            .filter(|open| open.takes(session, request))
+        else {
+            return;
+        };
+        // Lines still shown when an answer comes are those of a read the
+        // window made by itself: one the person asks for clears them first.
+        let by_itself = matches!(open.shown, Shown::Here(_));
+        match answer {
+            Ok(screen) => {
+                if open.not_updating.take().is_some() {
+                    cx.notify();
+                }
+                if !by_itself || screen.screen != open.text {
+                    // The pane's now is at its bottom, where the agent's
+                    // input line is: the open and the refresh stand there,
+                    // and a reader who is there stays there. One who
+                    // scrolled up is left where they are. How far the bottom
+                    // is, only the layout knows: gpui's flag is taken in the
+                    // prepaint of the frame that first draws these lines,
+                    // from its own measure.
+                    let scroll = &self.screen_scroll;
+                    if !by_itself || scroll.offset().y <= px(1.) - scroll.max_offset().y {
+                        scroll.scroll_to_bottom();
+                    }
+                    open.shown = Shown::Here(ansi::parse(&screen.screen));
+                    open.text = screen.screen;
+                    cx.notify();
+                }
+            }
+            // A yard from before it served the screen down the link from its
+            // edge, however the client came by it: no Screen is offered from
+            // here, and the refusal's advice is not shown, since the device
+            // did nothing wrong.
+            Err(err) if model::screen_over_the_link(&err) => {
+                if let Some(model) = self.model.as_mut() {
+                    model.screen_refused_down_the_link();
+                }
+                open.not_updating = None;
+                open.shown = Shown::OnTheYard;
+                cx.notify();
+                return;
+            }
+            Err(err) if by_itself => {
+                open.not_updating = Some(err.to_string());
+                cx.notify();
+                if !passes(&err) {
                     return;
                 }
-                let shown = match answer {
-                    Ok(screen) => {
-                        // The pane's now is at its bottom, where the agent's
-                        // input line is, for the open and for each refresh.
-                        // How far that is, only the layout knows: gpui's flag
-                        // is taken in the prepaint of the frame that first
-                        // draws these lines, from its own measure.
-                        this.screen_scroll.scroll_to_bottom();
-                        Shown::Here(ansi::parse(&screen.screen))
-                    }
-                    // A yard from before it served the screen down the
-                    // link from its edge, however the client came by it:
-                    // no Screen is offered from here, and the refusal's
-                    // advice is not shown, since the device did nothing
-                    // wrong.
-                    Err(err) if model::screen_over_the_link(&err) => {
-                        if let Some(model) = this.model.as_mut() {
-                            model.screen_refused_down_the_link();
-                        }
-                        Shown::OnTheYard
-                    }
-                    Err(err) => Shown::Not(format!("The screen could not be read: {err}")),
-                };
-                this.screen_open
-                    .as_mut()
-                    .expect("the screen stands open")
-                    .shown = shown;
+            }
+            Err(err) => {
+                open.shown = Shown::Not(format!("The screen could not be read: {err}"));
                 cx.notify();
-            },
-        );
+                return;
+            }
+        }
+        open.next = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(READ_AGAIN).await;
+            this.update(cx, |this, cx| {
+                if !this.pages.window_hidden {
+                    this.ask_screen(cx);
+                }
+            })
+            .ok();
+        }));
     }
 
     /// Shuts the screen shown over the window, and the focus goes back
@@ -485,6 +585,24 @@ impl Footplate {
                                     })
                                     .child(session.clone()),
                             )
+                            .children(open.not_updating.clone().map(|why| {
+                                div()
+                                    .id("screen not updating")
+                                    .debug_selector(|| "screen not updating".to_string())
+                                    .flex_none()
+                                    .mx_2()
+                                    .text_size(rems(TYPE_BODY))
+                                    .text_color(dark.faint)
+                                    // The yard's words may be many: they wrap.
+                                    .tooltip(move |window, cx| {
+                                        let why = why.clone();
+                                        select::Tooltip::element(move |_, _| {
+                                            div().max_w(rems(CARD_MIN)).child(why.clone())
+                                        })
+                                        .build(window, cx)
+                                    })
+                                    .child("Not updating")
+                            }))
                             .child(
                                 dark_button(
                                     button_symbol(
@@ -547,15 +665,33 @@ mod tests {
 
     #[test]
     fn only_the_latest_read_of_the_open_session_is_taken() {
-        let open = ScreenOpen {
-            session: "assembly".into(),
-            shown: Shown::Asked,
-            back: None,
-            request: 2,
-        };
+        let mut open = ScreenOpen::new("assembly".into(), None);
+        open.request = 2;
 
         assert!(!open.takes("assembly", 1));
         assert!(!open.takes("yardmaster", 2));
         assert!(open.takes("assembly", 2));
+    }
+    #[test]
+    fn a_read_is_tried_again_after_other_errors_and_not_after_a_refusal() {
+        let refused = |code: &str| api::Error::Refused {
+            code: code.into(),
+            message: "no".into(),
+        };
+        assert!(!passes(&refused("error")));
+        assert!(!passes(&refused("not-found")));
+        assert!(!passes(&api::Error::NotLetIn));
+        for code in ["away", "no_answer", "busy"] {
+            assert!(!passes(&refused(code)), "{code}");
+        }
+        assert!(passes(&api::Error::Gateway));
+        assert!(passes(&api::Error::NotSignedIn));
+        assert!(passes(&api::Error::NoDevice));
+        assert!(passes(&api::Error::Protocol("bad answer".into())));
+        assert!(passes(&api::Error::Slow {
+            idempotent: true,
+            sent: true
+        }));
+        assert!(passes(&api::Error::Down(std::io::Error::other("gone"))));
     }
 }

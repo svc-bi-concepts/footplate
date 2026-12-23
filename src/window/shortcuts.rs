@@ -55,6 +55,8 @@ pub(crate) struct Shown {
     pub inline: bool,
     /// An installed view has the pane's keys.
     pub plugin: bool,
+    /// A depot's page has the pane's keys.
+    pub depot: Option<super::depot::DepotKeys>,
 }
 
 /// The two columns: the keys of the view that shows, and the ones that answer
@@ -68,6 +70,13 @@ pub(crate) fn columns(shown: Shown, mac: bool) -> (Vec<Row>, Vec<Row>) {
         own.extend(keys::line_view_keys(mac));
     }
     own.extend(keys::rows(shown.view, shown.drawer, mac));
+    own.extend(
+        shown
+            .depot
+            .into_iter()
+            .flat_map(super::depot::DepotKeys::rows)
+            .map(|(keys, what)| keys::row(keys, what, mac)),
+    );
     // The table's commands of this view, where no row has their key.
     for command in commands::TABLE {
         let here = matches!(command.listed, Listed::Views(views) if views.contains(&shown.view));
@@ -134,6 +143,7 @@ impl Footplate {
         Shown {
             view,
             drawer,
+            depot: self.depot_hints(),
             inline: cards && !self.inline_cards.is_empty(),
             // The view's keys answer while no bead drawer stands beside it
             // (`line_view::CONTEXT`).
@@ -261,6 +271,7 @@ mod tests {
             drawer: false,
             inline: false,
             plugin: false,
+            depot: None,
         }
     }
 

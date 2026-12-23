@@ -607,7 +607,10 @@ impl Footplate {
             .child(
                 self.yard_button(palette, cx)
                     .flex_1()
-                    .max_w(px(build_column(self.settings.rem().into()))),
+                    .max_w(px(build_column(
+                        self.panel_spots.window().width,
+                        self.settings.rem().into(),
+                    ))),
             )
     }
 

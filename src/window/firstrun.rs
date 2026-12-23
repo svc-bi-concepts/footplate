@@ -45,6 +45,7 @@ use crate::fetch::{self, Machine};
 use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Offer, Reach, Yardr};
 use crate::theme::{LINE_QUESTION, Palette, TYPE_BODY, TYPE_META, TYPE_QUESTION};
 use crate::titlebar::{self, Gesture};
+use crate::update::Checks;
 use crate::voice::{Mic, Queue, Start, Update};
 
 /// Gives the yardr to run: where it is, and what there is to say of it
@@ -147,6 +148,8 @@ pub struct Means {
     /// draws, since the Mac's answer loads WebKit; a test has none, as
     /// Linux, unless it stands one in.
     pub web: Rc<dyn Fn() -> super::pages::Engine>,
+    /// How the window learns that a newer footplate is out.
+    pub updates: Checks,
     /// Whether the frame the window is moved or resized to is kept in the
     /// settings, for the next launch to open in (place.rs). Shut in a
     /// test's window unless the test opens it, so that no test's settings
@@ -332,6 +335,7 @@ impl Means {
             system: Rc::new(system),
             #[cfg(test)]
             system: Rc::new(|_, _, _| {}),
+            updates: Checks::real(),
         }
     }
 }

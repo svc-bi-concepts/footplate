@@ -62,6 +62,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::key_bar_fitted;
+use super::bead::PICTURE_ASKS;
 use super::chrome::{RAIL_AWAY, fault_line, rail_tile, read_failed, row_shell, tile_ink};
 use super::keys::{MAC, Row, spell};
 use super::metrics::{
@@ -71,12 +72,14 @@ use super::metrics::{
 use super::painted::PageText;
 use super::providers::{meta_line, when};
 use super::ui::{
-    button_bezel, button_filled, button_plain, button_symbol, empty_state, file_glyph, group,
-    group_row, in_row, kit_link, measure, pane_head, scrolls, section_label, segmented,
-    set_textarea_value, setting_note, textarea as kit_textarea, tip_of, tip_words, tipped,
-    tipped_row,
+    Choice, Picker, SEARCH_AT, button_bezel, button_filled, button_plain, button_symbol,
+    empty_state, file_glyph, group, group_row, in_row, kit_link, measure, pane_head, scrolls,
+    section_label, segmented, select as kit_select, set_textarea_value, setting_note,
+    text_measured, textarea as kit_textarea, tip_of, tip_words, tipped, tipped_row,
 };
-use crate::api::{Address, Bead, BeadNote, BlobRef, Event as YardEvent, PageRow};
+use crate::api::{
+    Address, Bead, BeadNote, BlobRef, Event as YardEvent, PageAnchor, PageAt, PageRow,
+};
 use crate::model::{self, Model, READ_INTERVAL};
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META};
 use crate::webview::{ASK_HOLD, Event, Rect, ask_ready};
@@ -125,6 +128,14 @@ const HEAD_SIDES: f32 = 2. * PANE_SIDE + HEAD_GAP;
 /// The most an opened fold of the foot takes before it scrolls: the page
 /// keeps the rest of the pane.
 const FOOT_OPEN: f32 = 220.;
+
+/// The most the "Comment on" field takes, in rems: a heading's line, with
+/// the pane's rest left empty where it is wide.
+const COMMENT_ON: f32 = 20.;
+
+/// The least it takes: in the narrowest pane the count beside it wraps under
+/// it.
+const COMMENT_ON_LEAST: f32 = 8.;
 
 /// Whether Open in Browser stands in words in the head of a pane `pane`
 /// pixels wide at the text size `rem`: where the words would leave the title
@@ -597,7 +608,7 @@ impl Drawn for crate::webview::WebView {
 /// even where its file has the same bytes, so nothing carries from one to
 /// the next.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ViewKey {
+pub(crate) struct ViewKey {
     page: String,
     note: u64,
     hash: String,
@@ -647,6 +658,23 @@ pub(crate) fn host_url(host: Option<&str>) -> Option<String> {
     match !host.is_empty() && host.chars().all(plain) {
         true => Some(format!("https://{host}/")),
         false => None,
+    }
+}
+
+/// Whether a page declares itself a deck, whose slides a browser presents.
+fn is_deck(file: &BlobRef) -> bool {
+    file.page_kind == "deck"
+}
+
+/// What a page file's row says of it: its name, or what it is where it has
+/// none, then that it is a deck where its name does not say so, and its size.
+fn file_words(file: &BlobRef) -> (String, String) {
+    let size = model::size(file.bytes);
+    match (file.name.as_str(), is_deck(file)) {
+        ("", false) => ("Page".to_string(), size),
+        ("", true) => ("Deck".to_string(), size),
+        (name, false) => (name.to_string(), size),
+        (name, true) => (name.to_string(), format!("Deck · {size}")),
     }
 }
 
@@ -716,6 +744,28 @@ pub(crate) fn page_news(kind: &str, bead: &str, shown: Option<&str>, known: bool
 /// taken away under the person. None leaves what is picked as it is.
 pub(crate) fn stay_on(picked: Option<usize>, before: usize, after: usize) -> Option<usize> {
     (picked.is_none() && before > 0 && after > before).then_some(before)
+}
+
+/// What a slide or a frame is called: its first heading, or its id where it
+/// has none.
+fn anchor_words(id: &str, heading: &str) -> String {
+    match heading.trim() {
+        "" => id.to_string(),
+        heading => heading.to_string(),
+    }
+}
+
+/// Where a comment points, as the page's other views say it.
+pub(crate) fn on_words(on: &PageAt) -> String {
+    let place = anchor_words(&on.id, &on.heading);
+    format!("On {place}, version {}", on.version)
+}
+
+/// What stands beside "Comment on" where the file has more slides or frames
+/// than the yard lists.
+pub(crate) fn first_words(file: &BlobRef) -> Option<String> {
+    let listed = file.anchors.len();
+    (file.anchors_total > listed).then(|| format!("First {listed} of {}", file.anchors_total))
 }
 
 /// Who a page is for, as its head says it: an empty originator reads as the
@@ -820,6 +870,14 @@ pub(crate) struct Pages {
     pub(crate) page_asked: (u64, u64),
     /// What the yard's events have the sheet read again.
     pub(crate) follow: Follow,
+    /// The slide or frame the next comment on each page points at, by the
+    /// page: its id, in the version it was chosen on. None is the whole page.
+    pub(crate) comment_on: HashMap<String, (ViewKey, String)>,
+    /// The "Comment on" list, where the version shown has slides or frames.
+    pub(crate) comment_on_picker: Option<Picker>,
+    /// That list stands open this frame: it floats over the page, and its
+    /// keys are its own.
+    pub(crate) choosing: bool,
     /// The page file shown in the web view, by its hash, as it was read.
     pub(crate) bytes: Option<(String, Bytes)>,
     /// The web view, where one stands: shared with the element that places
@@ -912,6 +970,7 @@ impl Footplate {
             return;
         }
         self.pages.open = opening;
+        self.home_open = false;
         self.settings_open = false;
         self.agents_open = false;
         self.sheet_changed(cx);
@@ -1265,19 +1324,7 @@ impl Footplate {
             })
             .unwrap_or_default();
         for hash in hashes {
-            self.images.insert(hash.clone(), super::Picture::Asked);
-            self.ask(
-                cx,
-                {
-                    let hash = hash.clone();
-                    move |client, _| client.blob(&hash)
-                },
-                move |this, answer, cx| {
-                    let picture = super::Picture::of(&hash, answer);
-                    this.images.insert(hash, picture);
-                    cx.notify();
-                },
-            );
+            self.fetch_picture(hash, PICTURE_ASKS, cx);
         }
         self.view_probe(cx);
     }
@@ -1359,9 +1406,118 @@ impl Footplate {
         (self.means.open)(&url, cx);
     }
 
+    /// Keeps the "Comment on" list in step with the page file shown, at the
+    /// start of each frame: the whole page, then the file's slides or
+    /// frames. A choice made on another version goes back to the whole
+    /// page, since the same id may name something else there.
+    pub(crate) fn sync_comment_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pages.choosing = false;
+        if !self.pages_shown() || self.page_read().is_none() {
+            return;
+        }
+        let shown = self.page_file();
+        let key = shown.as_ref().map(|(key, _)| key);
+        if let Some(page) = self.page_shown() {
+            (self.pages.comment_on).retain(|at, (on, _)| at != &page || Some(&*on) == key);
+        }
+        let Some((_, file)) = shown.filter(|(_, file)| !file.anchors.is_empty()) else {
+            self.pages.comment_on_picker = None;
+            return;
+        };
+        #[cfg(debug_assertions)]
+        self.shot_comment_on();
+        let whole = Choice::new("", "The Whole Page", "page on the whole page");
+        let items: Vec<Choice> = std::iter::once(whole)
+            .chain(file.anchors.iter().map(|PageAnchor { id, heading }| {
+                Choice::new(id, anchor_words(id, heading), format!("page on {id}"))
+            }))
+            .collect();
+        let chosen = (self.page_shown())
+            .and_then(|page| self.pages.comment_on.get(&page))
+            .map(|(_, id)| id.clone())
+            .unwrap_or_default();
+        let make = |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
+            let picker = Picker::new(
+                searchable,
+                |this, id, window, cx| this.pick_comment_on(id, window, cx),
+                window,
+                cx,
+            );
+            picker.on_open(|_, cx| cx.notify(), cx);
+            picker
+        };
+        let mut picker = (self.pages.comment_on_picker.take())
+            .unwrap_or_else(|| make(items.len() > SEARCH_AT, window, cx));
+        picker.sync(items, &chosen, make, window, cx);
+        // The shot holds the list open so it shows how the choices float
+        // over a native page. The same key and the same Select open it.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("pages-comment-on")
+            && self.pages.shot_posed == 1
+        {
+            picker.open_later(window, cx);
+            self.pages.shot_posed = 2;
+        }
+        self.pages.choosing = picker.is_open(cx);
+        self.pages.comment_on_picker = Some(picker);
+    }
+
+    /// Points the next comment at the slide or frame `id` of the version
+    /// shown, or at the whole page where it is empty, and gives the note box
+    /// the keys, since the words come next.
+    fn pick_comment_on(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((key, _)) = self.page_file() {
+            let page = key.page.clone();
+            match id.is_empty() {
+                true => self.pages.comment_on.remove(&page),
+                false => self.pages.comment_on.insert(page, (key, id)),
+            };
+        }
+        if let Some(field) = &self.pages.comment {
+            window.focus(&field.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    /// What the "Comment on" field shows chosen, by its id, empty for the
+    /// whole page; none where there is no field.
+    #[cfg(test)]
+    pub(crate) fn comment_on_shown(&self, cx: &App) -> Option<String> {
+        let picker = self.pages.comment_on_picker.as_ref()?;
+        picker.state.read(cx).selected_value().cloned()
+    }
+
+    /// Opens the "Comment on" list, where one stands (`a`).
+    pub(crate) fn open_comment_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(picker) = self.pages.comment_on_picker.as_ref()
+            && self.pages_shown()
+        {
+            picker.open_later(window, cx);
+        }
+    }
+
+    /// The comment-on shot stands with the comments open and a frame
+    /// chosen, as a person leaves it before typing. Once. A debug build's
+    /// alone.
+    #[cfg(debug_assertions)]
+    fn shot_comment_on(&mut self) {
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("pages-comment-on")
+            && self.pages.shot_posed == 0
+        {
+            self.pages.shot_posed = 1;
+            self.pages.comments_open = true;
+            if let Some((key, file)) = self.page_file()
+                && let Some(frame) = file.anchors.get(1)
+            {
+                (self.pages.comment_on).insert(key.page.clone(), (key, frame.id.clone()));
+            }
+        }
+    }
+
     /// Sends what the note box holds as a comment on the page shown: one
-    /// note with no files. The yard takes it to whoever published the page.
-    /// What it refuses stays in that page's box, with its words under it, and
+    /// note with no files, or on the slide or frame chosen in "Comment on".
+    /// The yard takes it to whoever published the page. What it refuses stays
+    /// in that page's box, with its words under it and the choice kept, and
     /// is told of in the toast where the person has gone on to another page,
     /// place or yard.
     /// What it took leaves the box where it still stands there: words typed
@@ -1383,11 +1539,16 @@ impl Footplate {
         self.pages.sending = true;
         self.pages.said.remove(&id);
         let (bead, text) = (id.clone(), words.clone());
+        let on = self.pages.comment_on.get(&id).cloned();
+        let sent_on = on.clone();
         let (opening, session) = (self.opening, self.session);
         self.ask_in(
             session,
             cx,
-            move |client, me| client.add_note(&bead, &text, me, &[]),
+            move |client, me| match &on {
+                Some((at, anchor)) => client.comment_page(&bead, &text, &at.hash, anchor, me),
+                None => client.add_note(&bead, &text, me, &[]),
+            },
             move |this, answer, cx| {
                 // Another yard was opened since: this one's pages were let go
                 // of with it, and what it refused is told of in the toast.
@@ -1419,6 +1580,10 @@ impl Footplate {
                 this.pages.sending = false;
                 match answer {
                     Ok(()) => {
+                        // Another choice made since is for the next comment.
+                        if this.pages.comment_on.get(&id) == sent_on.as_ref() {
+                            this.pages.comment_on.remove(&id);
+                        }
                         match (this.pages.drafted == Some(id.clone()), &this.pages.comment) {
                             (true, Some(field)) => {
                                 if field.read(cx).value().trim() == words {
@@ -1480,6 +1645,7 @@ impl Footplate {
             || self.open_menu.is_some()
             || self.usage_shown()
             || self.app_menu.is_open()
+            || self.pages.choosing
     }
 
     /// Keeps the web view in step with the pane, at the start of each
@@ -1792,7 +1958,11 @@ impl Footplate {
 
     /// The rail's Pages, over the Yard: its word alone, as the Yard's is,
     /// for a window whose yard answers.
-    pub(crate) fn pages_tile(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn pages_tile(
+        &self,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let live = self.pages_open_here();
         let tip = tip_of("Pages", Some(spell("secondary-shift-p", MAC)));
         rail_tile(
@@ -2684,6 +2854,9 @@ impl Footplate {
         if has_files {
             keys.push(super::keys::row("f", "files", MAC));
         }
+        if self.pages.comment_on_picker.is_some() {
+            keys.push(super::keys::row("a", "comment on", MAC));
+        }
         if self.pages.asked.is_some() {
             keys.push(super::keys::row("o", "open address", MAC));
             keys.push(super::keys::row("x", "dismiss", MAC));
@@ -2726,9 +2899,39 @@ impl Footplate {
             .children(hints.then(|| key_bar_fitted("page", &keys, palette)))
     }
 
-    /// The note box under a page: one frame round the field and Comment, as
-    /// the composer's, and under it what the yard said of the last comment
-    /// that did not go. Comment is filled once there is something to send.
+    /// "Comment on" over the note box: the list of the shown file's slides
+    /// or frames, and how many it lists where the file has more. Nothing on
+    /// a page with none.
+    fn comment_on_row(&self, palette: Palette) -> Option<Div> {
+        let picker = self.pages.comment_on_picker.as_ref()?;
+        let (_, file) = self.page_file()?;
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(meta_line("Comment on".to_string(), palette).flex_none())
+                .child(
+                    div()
+                        .debug_selector(|| "page comment on".to_string())
+                        .flex_1()
+                        .min_w(rems(COMMENT_ON_LEAST))
+                        .max_w(rems(COMMENT_ON))
+                        .child(kit_select(picker)),
+                )
+                .children(first_words(&file).map(|words| {
+                    meta_line(words, palette)
+                        .debug_selector(|| "page comment on first".to_string())
+                        .flex_none()
+                })),
+        )
+    }
+
+    /// The note box under a page, with "Comment on" over it: one frame round
+    /// the field and Comment, as the composer's, and under it what the yard
+    /// said of the last comment that did not go. Comment is filled once there
+    /// is something to send.
     fn note_box(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let field = self.pages.comment.as_ref()?;
         let typed = !field.read(cx).value().trim().is_empty();
@@ -2739,6 +2942,7 @@ impl Footplate {
                 .flex()
                 .flex_col()
                 .gap_1()
+                .children(self.comment_on_row(palette))
                 .child(
                     div()
                         .flex()
@@ -2806,6 +3010,9 @@ impl Footplate {
     ///
     /// Where the page's row has a host (`host`, its address), Open in Browser
     /// goes there, with neither line nor sentence: the view is not needed.
+    ///
+    /// A deck has Present after it: the same address at its first slide, so
+    /// that the two never disagree about where the page opens.
     fn page_open_row(
         &self,
         file: &BlobRef,
@@ -2841,15 +3048,23 @@ impl Footplate {
         };
         let unset = host.is_none() && self.view_base().is_none();
         let url = host.or_else(|| self.page_open_url(&hash));
-        let open = self.means.open.clone();
+        let present = is_deck(file).then(|| url.as_ref().map(|url| format!("{url}#s1")));
         let line = match &gate {
             Some(Ok(())) => Some((named("page first time"), FIRST_TIME.to_string())),
             Some(Err(why)) => Some((named("page held"), why.clone())),
             None => None,
         };
-        let name = match file.name.is_empty() {
-            true => "Page".to_string(),
-            false => file.name.clone(),
+        let (name, said) = file_words(file);
+        let button = |id: &str, label: &'static str, url: Option<String>| {
+            let open = self.means.open.clone();
+            button_bezel(named(id), label)
+                .tab_stop(false)
+                .disabled(url.is_none())
+                .on_click(move |_, _, cx| {
+                    if let Some(url) = &url {
+                        (open)(url, cx)
+                    }
+                })
         };
         row.child(
             div()
@@ -2871,18 +3086,16 @@ impl Footplate {
                                 .text_size(rems(TYPE_BODY))
                                 .child(name),
                         )
-                        .child(meta_line(model::size(file.bytes), palette).flex_none()),
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child(text_measured(&named("page words"), said)),
+                        ),
                 )
-                .child(
-                    button_bezel(named("page open"), OPEN_IN_BROWSER)
-                        .tab_stop(false)
-                        .disabled(url.is_none())
-                        .on_click(move |_, _, cx| {
-                            if let Some(url) = &url {
-                                (open)(url, cx)
-                            }
-                        }),
-                ),
+                .child(button("page open", OPEN_IN_BROWSER, url))
+                .children(present.map(|url| button("page present", "Present", url))),
         )
         .children(
             build.map(|build| setting_note(&named("page held back"), held_back(build), palette)),
@@ -3069,6 +3282,15 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
                 .flex_col()
                 .gap_0p5()
                 .child(meta_line(who, palette))
+                .children(note.on.as_ref().map(|on| {
+                    let name = format!("page comment on {seq}");
+                    let words = text_measured(&name, on_words(on));
+                    div()
+                        .debug_selector(move || name.clone())
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(words)
+                }))
                 .child(
                     div()
                         .text_size(rems(TYPE_BODY))
@@ -3078,13 +3300,16 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
         .collect()
 }
 
-/// What the Pages shots of Linux's own check pose the engine as, on any
-/// system: the build being checked, or a check that could not run because
-/// `/dev/net/tun` is not open. None for any other shot. A debug build's
+/// What the Pages shots pose the engine as, on any system: a Mac's WebKit
+/// not proved for the deck's row, and for Linux's own check the build being
+/// checked, or a check that could not run because `/dev/net/tun` is not
+/// open. None for any other shot. A debug build's
 /// alone.
 #[cfg(debug_assertions)]
 pub(crate) fn shot_engine() -> Option<Engine> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
+        // A proved system draws the page in the pane, with no file row.
+        Ok("pages-deck") => Some(Engine::Held(Held::WebKit("20622.1.3".into()))),
         Ok("pages-checking") => Some(Engine::Held(Held::Checking("2.54.6".into()))),
         Ok("pages-check-failed") => Some(Engine::Held(Held::CheckBlocked(
             "2.54.6".into(),
@@ -3100,9 +3325,10 @@ pub(crate) fn shot_engine() -> Option<Engine> {
 #[cfg(debug_assertions)]
 fn shot_view_as() -> Option<String> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-        Ok("pages" | "pages-crew" | "pages-preedit" | "pages-checking" | "pages-check-failed") => {
-            Some("jo".to_string())
-        }
+        Ok(
+            "pages" | "pages-crew" | "pages-deck" | "pages-comment-on" | "pages-preedit"
+            | "pages-checking" | "pages-check-failed",
+        ) => Some("jo".to_string()),
         Ok("pages-held") => Some("mckean".to_string()),
         _ => None,
     }
@@ -3404,6 +3630,47 @@ mod tests {
         assert_eq!(step_page(&ordered, Some("old"), -1).as_deref(), Some("mid"));
         assert_eq!(step_page(&ordered, Some("mid"), -1).as_deref(), Some("new"));
         assert_eq!(step_page(&[], None, 1), None);
+    }
+
+    #[test]
+    fn a_page_s_words_name_a_deck_and_no_other_kind() {
+        let words = |name: &str, kind: &str| {
+            let (name, said) = file_words(&BlobRef {
+                name: name.into(),
+                bytes: 2048,
+                page_kind: kind.into(),
+                ..BlobRef::default()
+            });
+            format!("{name}, {said}")
+        };
+        let size = model::size(2048);
+        for kind in ["", "board"] {
+            assert_eq!(words("", kind), format!("Page, {size}"));
+            assert_eq!(words("week.html", kind), format!("week.html, {size}"));
+        }
+        assert_eq!(words("", "deck"), format!("Deck, {size}"));
+        assert_eq!(
+            words("week.html", "deck"),
+            format!("week.html, Deck · {size}")
+        );
+    }
+
+    #[test]
+    fn a_comment_s_place_and_a_long_list_are_said_in_words() {
+        let on = |heading: &str| PageAt {
+            id: "signup-b".into(),
+            heading: heading.into(),
+            version: 3,
+        };
+        assert_eq!(on_words(&on("B: two steps")), "On B: two steps, version 3");
+        assert_eq!(on_words(&on("")), "On signup-b, version 3");
+        let file = |total: usize| BlobRef {
+            anchors: vec![PageAnchor::default(); 200],
+            anchors_total: total,
+            ..BlobRef::default()
+        };
+        assert_eq!(first_words(&file(205)).as_deref(), Some("First 200 of 205"));
+        assert_eq!(first_words(&file(0)), None);
     }
 
     #[test]

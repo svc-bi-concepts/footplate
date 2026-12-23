@@ -92,6 +92,7 @@ pub const STATES: &[&str] = &[
     "decide-many",
     "decide-ask-long",
     "decide-none",
+    "decide-clear",
     "decide-several",
     "decide-several-decided",
     "decide-aside",
@@ -126,6 +127,9 @@ pub const STATES: &[&str] = &[
     "yard-depots-edit",
     "yard-depots-remove",
     "yard-depots-far",
+    "updates-current",
+    "updates-available",
+    "rail-update-dot",
     "yard-connection",
     "yard-connection-edge",
     "settings-voice",
@@ -137,6 +141,8 @@ pub const STATES: &[&str] = &[
     "pages-held",
     "pages-edge",
     "pages-preedit",
+    "pages-deck",
+    "pages-comment-on",
     "pages-checking",
     "pages-check-failed",
     "pages-unread",
@@ -235,6 +241,7 @@ pub const STATES: &[&str] = &[
     "lines-flow",
     "lines-folded",
     "lines-board-wide",
+    "lines-tree",
     "lines-view-refused",
     "lines-view-failed",
     "settings-view-refused",
@@ -242,6 +249,10 @@ pub const STATES: &[&str] = &[
     "settings-catalog-down",
     "lines-board",
     "lines-context",
+    "lines-overview",
+    "lines-depot",
+    "lines-bead",
+    "work",
     "lines-served",
     "lines-no-flow",
     "lines-no-flow-form",
@@ -273,6 +284,10 @@ pub const STATES: &[&str] = &[
     "build-new-line",
     "build-new-line-made",
     "build-line-menu",
+    "build-repo-review",
+    "build-repo-saved",
+    "build-repo-refused",
+    "build-repo-flow",
     "build-typed",
     "crew-context",
     "crew-prime",
@@ -320,8 +335,71 @@ pub const STATES: &[&str] = &[
     "screen",
     "screen-hosted",
     "screen-refused",
+    "screen-stopped",
     "screen-wide",
 ];
+
+/// The states that write their own settings file, and refuse one that
+/// stands. The shot scripts read this list (scripts/shot-states.sh): they
+/// write no settings for these, which take the look from `SHOT_LOOK`, and
+/// shot-linux.sh refuses them a text size, which they do not read. What
+/// each writes is [`own_settings`], held to this list by a test.
+pub const OWN_SETTINGS: &[&str] = &[
+    "demo",
+    "yard-depots-far",
+    "yard-connection-edge",
+    "pages-edge",
+    "yard-shell-cards-far",
+    "yard-shell-cards-far-confirm",
+    "yard-shell-cards-far-on",
+    "page-unset",
+    "page-unset-many",
+    "mail-edge",
+    "signedout",
+    "away",
+    "switcher",
+    "switcher-shut",
+    "switcher-many",
+    "switcher-member",
+    "member-pair",
+    "screen-hosted",
+];
+
+/// Which settings a state of [`OWN_SETTINGS`] writes, each with the yards it
+/// opens.
+#[derive(Clone, Copy, PartialEq)]
+enum OwnSettings {
+    Demo,
+    Hosted,
+    Away,
+    Far,
+    Switcher,
+    Member,
+    MemberPair,
+}
+
+/// The settings `state` writes itself, or none where the script writes them.
+/// `start_for_state` takes its branches from here, so that a test can hold
+/// them to [`OWN_SETTINGS`] with no yard started and no settings written.
+fn own_settings(state: &str) -> Option<OwnSettings> {
+    match state {
+        "signedout" | "screen-hosted" | "pages-edge" => Some(OwnSettings::Hosted),
+        "away" => Some(OwnSettings::Away),
+        "page-unset"
+        | "page-unset-many"
+        | "mail-edge"
+        | "yard-connection-edge"
+        | "yard-depots-far"
+        | "yard-shell-cards-far"
+        | "yard-shell-cards-far-confirm"
+        | "yard-shell-cards-far-on" => Some(OwnSettings::Far),
+        "switcher" | "switcher-shut" | "switcher-many" => Some(OwnSettings::Switcher),
+        "demo" => Some(OwnSettings::Demo),
+        "switcher-member" => Some(OwnSettings::Member),
+        "member-pair" => Some(OwnSettings::MemberPair),
+        _ => None,
+    }
+}
 
 /// The two drafts of `decide-files-texts`.
 const WELCOME_SHORT: &str =
@@ -400,20 +478,36 @@ fn shot_page_rows(state: &str) -> String {
 
 /// The page the Pages shots show: two versions and a comment, published
 /// from a bead.
-fn shot_page(page: &[u8]) -> String {
+fn shot_page(state: &str, page: &[u8]) -> String {
     let html = |hash: &str, bytes: u64| json!({"hash": hash, "type": "text/html; charset=utf-8", "bytes": bytes, "name": "index.html"});
+    let mut current = html(&crate::fetch::sha256(page), page.len() as u64);
+    if state == "pages-deck" {
+        current["page_kind"] = json!("deck");
+    }
+    let mut comment = json!({"seq": 4, "kind": "note", "author": "jo",
+        "text": "Can it show the landing times too?", "at": "2026-12-09T17:02:00Z"});
+    if state == "pages-comment-on" {
+        current["page_kind"] = json!("board");
+        current["anchors"] = json!([
+            {"id": "signup-a", "heading": "A: one step"},
+            {"id": "signup-b", "heading": "B: two steps"},
+            {"id": "signup-c"}
+        ]);
+        comment["text"] = json!("The second step can ask for the name.");
+        comment["on"] = json!({"hash": "cd".repeat(32), "id": "signup-b",
+            "heading": "B: two steps", "version": 1});
+    }
     json!({"result": {
         "id": "pg-weekly", "title": "Weekly summary", "stage": "published", "status": "open",
         "page_from": "footplate-1wmf",
         "notes": [
             {"seq": 2, "kind": "note", "author": "yardmaster", "text": "The week in one page.",
              "at": "2026-12-09T15:40:00Z", "files": [html(&"cd".repeat(32), 14200)]},
-            {"seq": 4, "kind": "note", "author": "jo", "text": "Can it show the landing times too?",
-             "at": "2026-12-09T17:02:00Z"},
+            comment,
             {"seq": 6, "kind": "note", "author": "yardmaster",
              "text": "With the landing times, and the chart of the week.",
              "at": "2026-12-10T16:05:00Z", "files": [
-                html(&crate::fetch::sha256(page), page.len() as u64),
+                current,
                 {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len(), "name": "week.png"},
                 {"hash": "12".repeat(32), "type": "text/csv", "bytes": 2048, "name": "landings.csv"}
              ]}
@@ -432,10 +526,22 @@ const SCRIPT_TEST: &[u8] = include_bytes!("fixtures/script-test.html");
 /// progress (`Footplate::shot_preedit`).
 const PAGE_FIELD: &[u8] = include_bytes!("fixtures/page-field.html");
 
+/// The current version's page in the comment-on shot: a board of the three
+/// frames its file lists.
+const PAGE_BOARD: &[u8] = br#"<!doctype html><html><head><meta charset="utf-8">
+<meta name="yardr:kind" content="board"><style>
+body{font:14px system-ui;margin:16px;display:flex;gap:16px;background:#f7f7f6;color:#22242a}
+section{flex:1;height:180px;padding:12px;background:#fff;border:1px solid #cfcfcb}
+h2{font-size:15px;margin:0 0 8px}</style></head><body>
+<section class="frame" id="signup-a"><h2>A: one step</h2>Address and name together.</section>
+<section class="frame" id="signup-b"><h2>B: two steps</h2>The address first, then the name.</section>
+<section class="frame" id="signup-c">Notes on both.</section></body></html>"#;
+
 /// The current version's page the Pages state `state` shows.
 fn shot_page_html(state: &str) -> &'static [u8] {
     match state {
         "pages-preedit" => PAGE_FIELD,
+        "pages-comment-on" => PAGE_BOARD,
         _ => SCRIPT_TEST,
     }
 }
@@ -486,13 +592,27 @@ pub(crate) const SCREEN_OPEN: &str = "yardmaster";
 const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link: this request came down the link from the edge. Read it on the yard's machine. The edge saw the device's token with it: remove the device and add it again (yardr user device rm).";
 
 /// Pose the pointer on the first row's name or harness once the window
-/// has drawn it. This opens the real tooltip even with the system pointer
-/// parked outside the window by the shot script.
+/// has drawn it.
 pub(crate) fn model_tip(cell: gpui::Div, head: &str, state: &str) -> gpui::Div {
-    if head != "Anthropic" || std::env::var("FOOTPLATE_SHOT").as_deref() != Ok(state) {
-        return cell;
+    match head {
+        "Anthropic" => pointed(cell, state),
+        _ => cell,
     }
-    cell.on_children_prepainted(|bounds, window, _| {
+}
+
+/// Pose the pointer on the rail's gear in the `rail-update-dot` state.
+pub(crate) fn gear_tip(tile: gpui::Div) -> gpui::Div {
+    pointed(tile, "rail-update-dot")
+}
+
+/// `el` with the pointer on its last child in `state`, once the window has
+/// drawn it. This opens the real tooltip even with the system pointer
+/// parked outside the window by the shot script.
+fn pointed(el: gpui::Div, state: &str) -> gpui::Div {
+    if std::env::var("FOOTPLATE_SHOT").as_deref() != Ok(state) {
+        return el;
+    }
+    el.on_children_prepainted(|bounds, window, _| {
         let Some(last) = bounds.last() else { return };
         let position = gpui::point(last.center().x, last.bottom() - gpui::px(1.));
         if window.is_window_active() && window.mouse_position() != position {
@@ -1423,6 +1543,11 @@ fn frame_routes_shot() -> String {
 /// of many words that stays red and has to wrap inside the card.
 const SCREEN_REFUSAL: &str = "a session's screen is taken over https only, or from the yard's own machine: this request reached the yard's listener in plain HTTP from another machine. Put the proxy or tunnel that ends TLS on the yard's machine, or Read it on the yard's machine. The device's token was sent with it and may have crossed a network in the clear: if it did, remove the device and add it again (yardr user device rm).";
 
+/// What the yard says to a screen asked again once its session has ended:
+/// the `screen-stopped` state's answer to every read but the first, which
+/// keeps the lines and has the head say "Not updating".
+const SCREEN_ENDED: &str = "crew member yardmaster has no pane";
+
 /// The mail the `held-message`, `delivered-message` and `hook-message`
 /// states show, as the Cloudflare worker posts it and the yard stores it:
 /// long enough for its body to run over a few lines, and short of the fold.
@@ -1448,6 +1573,10 @@ const MAIL_PAGE_HASH: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
 /// The file in the `page` state: the note's third row, under its name,
 /// which Open takes to the browser. Named, never served, as the pages.
 const FILE_HASH: &str = "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef";
+
+/// The film in the `page-unset` state: a row with Play and Save, which take
+/// it from the yard. Named, never served, as the file.
+const FILM_HASH: &str = "5656565656565656565656565656565656565656565656565656565656565656";
 
 /// The second and third pages in the `page-unset-many` state: the note's
 /// rows beside `PAGE_HASH`, named, never served, as its pages.
@@ -1864,6 +1993,15 @@ fn stand_voice() -> Talking {
 /// carries Open in the first, and the settings stand on Connection in the
 /// second.
 fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
+    // The scripts go by the list: a state it has wrong would find a settings
+    // file standing, or open in no look that was asked.
+    let own = own_settings(state);
+    if own.is_some() != OWN_SETTINGS.contains(&state) {
+        eprintln!(
+            "footplate: OWN_SETTINGS and own_settings (src/shot.rs) differ on whether the {state} shot writes its own settings"
+        );
+        std::process::exit(2);
+    }
     let (socket, mut shot) = match ShotYard::start(&std::env::temp_dir(), state) {
         Ok(shot) => shot,
         Err(error) => {
@@ -1871,7 +2009,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
             std::process::exit(1);
         }
     };
-    if matches!(state, "signedout" | "screen-hosted" | "pages-edge") {
+    if own == Some(OwnSettings::Hosted) {
         // The window opens south through the edge, as the sign-in-again
         // test has it: the session stands in its file, and the edge
         // knows it until it is revoked there. Signedout's is revoked,
@@ -1886,7 +2024,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
         write_hosted_settings(edge.address(), state);
         shot.edge = Some((hosted, edge));
     }
-    if state == "away" {
+    if own == Some(OwnSettings::Away) {
         // The window opens far at its address, as the pair-again test
         // has it: the token stands in its file, and the yard knew the
         // device until its operator removed it there. The yard is held
@@ -1898,17 +2036,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
         write_away_settings(far.address());
         shot.extra = vec![std::sync::Arc::new(far)];
     }
-    if matches!(
-        state,
-        "page-unset"
-            | "page-unset-many"
-            | "mail-edge"
-            | "yard-connection-edge"
-            | "yard-depots-far"
-            | "yard-shell-cards-far"
-            | "yard-shell-cards-far-confirm"
-            | "yard-shell-cards-far-on"
-    ) {
+    if own == Some(OwnSettings::Far) {
         // The window opens far at its address, as the away shot has it:
         // the token stands in its file, and the yard knows the device,
         // so the window opens on the yard, whose web view is unset, or,
@@ -1926,7 +2054,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
         write_far_settings(far.address(), state);
         shot.extra = vec![std::sync::Arc::new(far)];
     }
-    if matches!(state, "switcher" | "switcher-shut" | "switcher-many") {
+    if own == Some(OwnSettings::Switcher) {
         // The switcher's other live yards, held from the start: adventuretime
         // with two mails and one decision, plantime with twelve mails, so
         // the counts stand one and two figures in their column.
@@ -1943,10 +2071,10 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
             std::sync::Arc::new(plantime),
         ];
     }
-    if state == "demo" {
+    if own == Some(OwnSettings::Demo) {
         shot.extra = demo_yards();
     }
-    if state == "switcher-member" {
+    if own == Some(OwnSettings::Member) {
         // The member shot's hosted yards, held from the start: an own yard
         // and a member yard of another account's behind one edge, each with
         // one mail, so the list marks the member with its operator's
@@ -1962,7 +2090,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
         write_member_settings(edge.address());
         shot.edge = Some((far, edge));
     }
-    if state == "member-pair" {
+    if own == Some(OwnSettings::MemberPair) {
         // A member's yard of another account's behind an edge that knows
         // their session. The shot opens the settings' yards and its pair
         // this device action; the form asks for a QR the operator opened on
@@ -2927,7 +3055,7 @@ fn serve_pages(yard: &Yard, state: &str) {
     yard.blob(IMAGE_HASH, IMAGE);
     yard.blob(&crate::fetch::sha256(html), html);
     yard.answer("Pages", &shot_page_rows(state));
-    yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(html));
+    yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(state, html));
 }
 
 /// Serves `state` from `yard`: the yard of the window's tests, with the
@@ -2940,7 +3068,10 @@ fn populate(yard: &Yard, state: &str) {
     // These shots differ only in what the window opens over the same yard.
     let state = match state {
         "lines-lamps" => "lines-arrivals",
-        "lines-folded"
+        // Over the sample routes, which take the place of its flows below.
+        "work" | "lines-overview" | "lines-depot" => "lines-arrivals",
+        "lines-bead"
+        | "lines-folded"
         | "lines-board-wide"
         | "lines-view-refused"
         | "lines-view-failed"
@@ -3267,6 +3398,29 @@ fn populate(yard: &Yard, state: &str) {
                     .to_string(),
             );
         }
+        // A repository's files, read and saved in place; the refused save is
+        // a push the remote did not take.
+        if state.starts_with("build-repo-") {
+            yard.repository(
+                "yardr",
+                BUILD_REPO_COMMIT,
+                &[
+                    (".yardr/flows/default/review.md", BUILD_REVIEW_FILE),
+                    (".yardr/flows/default/approved.md", BUILD_APPROVED_FILE),
+                    (".yardr/flows/default.flow", BUILD_REPO_FLOW),
+                ],
+            );
+            if state == "build-repo-refused" {
+                yard.answer_for(
+                    "DepotFile",
+                    "read_at",
+                    BUILD_REPO_COMMIT,
+                    &json!({"error": {"code": "error", "message":
+                        "origin took no push of main: it moved since. Nothing was saved."}})
+                    .to_string(),
+                );
+            }
+        }
         // The drawer's depot reads the same way: footplate's default
         // flow at new, with its stage file, its serving group and the
         // group's prompt, and review standing unserved.
@@ -3336,6 +3490,8 @@ fn populate(yard: &Yard, state: &str) {
             | "pages-held"
             | "pages-edge"
             | "pages-preedit"
+            | "pages-deck"
+            | "pages-comment-on"
             | "pages-checking"
             | "pages-check-failed"
             | "pages-unread"
@@ -3375,6 +3531,8 @@ fn populate(yard: &Yard, state: &str) {
         | "pages-held"
         | "pages-edge"
         | "pages-preedit"
+        | "pages-deck"
+        | "pages-comment-on"
         | "pages-checking"
         | "pages-check-failed"
         | "pages-unread"
@@ -3393,6 +3551,9 @@ fn populate(yard: &Yard, state: &str) {
         | "yard-depots-edit"
         | "yard-depots-remove"
         | "yard-depots-far"
+        | "updates-current"
+        | "updates-available"
+        | "rail-update-dot"
         | "yard-connection"
         | "yard-connection-edge"
         | "settings-voice"
@@ -3425,6 +3586,7 @@ fn populate(yard: &Yard, state: &str) {
         | "flow"
         | "lines-arrivals"
         | "lines-flow"
+        | "lines-tree"
         | "lines-board"
         | "lines-context"
         | "lines-served"
@@ -3455,6 +3617,10 @@ fn populate(yard: &Yard, state: &str) {
         | "build-new-line"
         | "build-new-line-made"
         | "build-line-menu"
+        | "build-repo-review"
+        | "build-repo-saved"
+        | "build-repo-refused"
+        | "build-repo-flow"
         | "build-typed"
         | "crew-context"
         | "crew-prime"
@@ -3502,6 +3668,7 @@ fn populate(yard: &Yard, state: &str) {
         | "screen"
         | "screen-hosted"
         | "screen-refused"
+        | "screen-stopped"
         | "screen-wide" => {
             // The conversation reads over two days, with a mail in each
             // sender's group: the yardmaster shot shows the column, the
@@ -3553,6 +3720,19 @@ fn populate(yard: &Yard, state: &str) {
                 yard.answer(
                     "SessionScreen",
                     &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
+                );
+            }
+            // That pane read once, and its session ended by the next read,
+            // which the window makes by itself.
+            if state == "screen-stopped" {
+                yard.answer_once_status(
+                    "SessionScreen",
+                    200,
+                    &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
+                );
+                yard.answer(
+                    "SessionScreen",
+                    &json!({"error": {"code": "error", "message": SCREEN_ENDED}}).to_string(),
                 );
             }
             // The wide pane the screen-wide shot opens with.
@@ -4003,6 +4183,7 @@ fn populate(yard: &Yard, state: &str) {
                 ], "decided": []}})
                 .to_string(),
             );
+            yard.answer("Bead", &bead_move());
             yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"title": "Paint the barn", "stage": "new", "type": "task", "originator": "jo"}}"#);
         }
         "crew-empty" => {
@@ -4043,34 +4224,7 @@ fn populate(yard: &Yard, state: &str) {
                 ], "decided": []}})
                 .to_string(),
             );
-            yard.answer(
-                "Bead",
-                &json!({"result": {
-                    "id": "bead-a", "title": "Move the links",
-                    "body": "The body of bead-a.",
-                    "stage": "new", "labels": ["topic:linear-out"],
-                    "notes": [{"seq": 2, "kind": "note", "author": "yardmaster",
-                               "text": "the test passed", "at": "2026-10-10T09:30:00Z"}],
-                    "asks": [{
-                        "ask": 3, "to": "jo", "asker": "yardmaster",
-                        "since": "2026-10-10T10:00:00Z",
-                        "question": "Move them now?",
-                        "context": ["The links file declares the new source.",
-                                    "The move was tested."],
-                        "options": [
-                            {"label": "Move them now",
-                             "consequence": "all 64 links point tonight"},
-                            {"label": "After Friday",
-                             "consequence": "keep the old source"},
-                            {"label": "You decide",
-                             "consequence": "leave it to yardmaster"}
-                        ],
-                        "recommend": 1, "why": "the test passed",
-                        "state": "open"
-                    }]
-                }})
-                .to_string(),
-            );
+            yard.answer("Bead", &bead_move());
             // The lines badge's bead: one of jo's added past the head,
             // so the rail's Lines carries its badge beside the others.
             if state == "lines" {
@@ -4148,11 +4302,10 @@ fn populate(yard: &Yard, state: &str) {
         }
         "page-unset" | "page-unset-many" => {
             // The plain ask above, on a yard whose web view is unset: the
-            // note carries a page and a file in the first state, so the
-            // sentence stands once under both rows, and three pages and a
-            // file in the second. The pages and the file are never asked
-            // for, since Open would take them to the browser; with no view
-            // there is no Open. The mail carries none.
+            // note carries a page, a film and a file in the first state, so
+            // the sentence stands once under the rows, and three pages and a
+            // file in the second. None is asked for until Save or Play is
+            // pressed; with no view there is no Open. The mail carries none.
             yard.answer(
                 "UserInbox",
                 &json!({"result": {"mail": [
@@ -4193,6 +4346,8 @@ fn populate(yard: &Yard, state: &str) {
                 false => vec![
                     json!({"hash": PAGE_HASH, "type": "text/html; charset=utf-8",
                            "bytes": 42000}),
+                    json!({"hash": FILM_HASH, "type": "video/mp4",
+                           "bytes": 7235174, "name": "walkthrough.mp4"}),
                     json!({"hash": FILE_HASH, "type": "application/pdf",
                            "bytes": 900, "name": "figures.pdf"}),
                 ],
@@ -4384,7 +4539,9 @@ fn populate(yard: &Yard, state: &str) {
             // The yardmaster's conversation naming the bead the drawer
             // shows beside it: yd-zulu travels on the board every state
             // serves, and is read whole for the drawer, as a click on
-            // its chip reads it.
+            // its chip reads it. Its newest note carries a picture, which
+            // the yard holds.
+            yard.blob(IMAGE_HASH, IMAGE);
             yard.answer(
                 "UserInbox",
                 &json!({"result": {"mail": [
@@ -4407,10 +4564,13 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            yard.answer(
-                "Bead",
-                &bead_zulu("The turn the yard waits on: its tests are green, and the landing waits for the review."),
-            );
+            let mut bead: serde_json::Value = serde_json::from_str(&bead_zulu(
+                "The turn the yard waits on: its tests are green, and the landing waits for the review.",
+            ))
+            .expect("the bead's JSON");
+            bead["result"]["notes"][1]["files"] =
+                json!([{"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len()}]);
+            yard.answer("Bead", &bead.to_string());
         }
         "refs" | "refs-default" => {
             // The yardmaster's conversation naming an ask and two bead
@@ -4463,6 +4623,21 @@ fn populate(yard: &Yard, state: &str) {
                 ], "decided": []}})
                 .to_string(),
             );
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "yardr-e9f0",
+                &json!({"result": {
+                    "id": "yardr-e9f0", "title": "Docs grant", "stage": "decide",
+                    "asks": [{
+                        "ask": 6926, "to": "jo", "asker": "yardmaster",
+                        "since": "2026-10-14T07:55:00Z",
+                        "question": "Grant yardmaster \"replace\" on google-docs?",
+                        "run": run_of(), "state": "open"
+                    }]
+                }})
+                .to_string(),
+            );
         }
         "inline-ask-run"
         | "inline-ask-weighty"
@@ -4496,7 +4671,19 @@ fn populate(yard: &Yard, state: &str) {
                     if put {
                         mail.push(json!({"seq": 13, "at": at(-4), "from": "yardmaster",
                             "to": "jo", "read": true, "text": "I also checked the redirects on staging."}));
+                        mail.push(json!({"seq": 14, "at": at(-3), "from": "jo",
+                            "to": "yardmaster", "read": true, "text": "Good. Keep the old links until Friday."}));
+                        mail.push(json!({"seq": 15, "at": at(-1), "from": "jo",
+                            "to": "yardmaster", "read": true, "text": "And tell me when the staging run ends."}));
                     }
+                    // Between jo's two letters, which do not name it.
+                    let decided = match put {
+                        true => json!([{"bead": "yardr-rel", "bead_title": "Release timing",
+                            "ask": 45, "question": "When should the release branch cut?",
+                            "asker": "yardmaster", "since": at(-2),
+                            "state": "answered", "option": 1, "option_label": "After Friday"}]),
+                        false => json!([]),
+                    };
                     if state == "inline-ask-run" {
                         ask["run"] = frame_run();
                     } else if !put {
@@ -4509,7 +4696,7 @@ fn populate(yard: &Yard, state: &str) {
                     yard.answer("Conversation", &json!({"result": mail}).to_string());
                     yard.answer(
                         "UserAsks",
-                        &json!({"result": {"open": [ask], "decided": []}}).to_string(),
+                        &json!({"result": {"open": [ask], "decided": decided}}).to_string(),
                     );
                     ask["state"] = json!("open");
                     ask["to"] = json!("jo");
@@ -5860,14 +6047,19 @@ fn populate(yard: &Yard, state: &str) {
         }
         "decide-triage" | "decide-menu" | "decide-ask" | "toast-done" | "toast-fault"
         | "toast-answered" | "toast-undo" | "decide-unfolded" | "decide-run" | "decide-many"
-        | "decide-ask-long" | "decide-none" => {
+        | "decide-ask-long" | "decide-none" | "decide-clear" => {
             // Decide's rows and one-card pane on the yard's own cards of 3
             // Dec 2026: 36 issues in triage, or 33 of them with three asks,
             // including the core question, the security review's run with
             // its real one-line command, and the provider's Use question.
             // The long ask's state tells its context four times over, to
             // pass the fold.
-            let asks = !matches!(state, "decide-triage" | "decide-menu" | "decide-none");
+            // The clear state has the 36 parked and no question, and two
+            // answered today.
+            let asks = !matches!(
+                state,
+                "decide-triage" | "decide-menu" | "decide-none" | "decide-clear"
+            );
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
@@ -5879,6 +6071,18 @@ fn populate(yard: &Yard, state: &str) {
                 yard.answer("Waiting", &decide_triage_shot(asks));
             }
             let mut decided = Vec::new();
+            if state == "decide-clear" {
+                let midnight = shot_midnight();
+                for (bead, ask, question, min) in [
+                    ("yd-p1js", 31590, "Cut the core out in place?", 20),
+                    ("yardr-55a8", 31600, "Use the new provider?", 10),
+                ] {
+                    decided.push(json!({"bead": bead, "ask": ask, "state": "answered",
+                        "question": question, "asker": "yardmaster",
+                        "since": shot_since(&midnight, 0, 0, min),
+                        "option": 1, "option_label": "Yes"}));
+                }
+            }
             if matches!(state, "toast-done" | "toast-fault") {
                 let failed = state == "toast-fault";
                 let result = if failed {
@@ -6298,6 +6502,13 @@ fn populate(yard: &Yard, state: &str) {
         };
         yard.answer("Flows", &served.to_string());
     }
+    if matches!(named, "work" | "lines-overview" | "lines-depot") {
+        // Six depots at work, each bead with what it is and its session.
+        let served = crate::window::home::sample_flows();
+        crate::window::home::serve_beads(yard);
+        crate::window::home::serve_lines(yard, &served);
+        yard.answer("Flows", &served.to_string());
+    }
     if matches!(
         state,
         "lines-no-flow" | "lines-no-flow-form" | "lines-no-flow-depot"
@@ -6350,6 +6561,38 @@ fn populate(yard: &Yard, state: &str) {
             .to_string(),
         );
     }
+    if state == "lines-tree" {
+        // The tree mckean asked about (footplate-8khq), open on
+        // contributors.pr: one ask on jo, on yardr.dev's bead at decide,
+        // and no bead parked for jo's move.
+        yard.answer("Flows", &tree_flows().to_string());
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [
+                {"bead": "yardr.dev-d1", "bead_title": "A bead on the stage",
+                 "ask": 1, "question": "Publish the new front page?",
+                 "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"},
+            ], "decided": []}})
+            .to_string(),
+        );
+        yard.answer("Waiting", r#"{"result": []}"#);
+        // The bead of that ask, which the window reads for its card.
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "yardr.dev-d1",
+            &json!({"result": {
+                "id": "yardr.dev-d1", "title": "A bead on the stage", "body": "",
+                "stage": "decide", "depot": "yardr.dev", "labels": [], "notes": [],
+                "asks": [
+                    {"ask": 1, "to": "jo", "asker": "yardmaster",
+                     "since": "2026-10-10T10:00:00Z",
+                     "question": "Publish the new front page?", "state": "open"},
+                ],
+            }})
+            .to_string(),
+        );
+    }
     if state == "lines-arrivals"
         || state == "lines-flow"
         || state == "lines-context"
@@ -6372,6 +6615,42 @@ fn populate(yard: &Yard, state: &str) {
             ], "decided": []}})
             .to_string(),
         );
+        // Each one's bead, which the window reads for its card.
+        for (bead, title, stage, remark, ask, question, since) in [
+            (
+                "footplate-p512",
+                "The sign-in's password label",
+                "new",
+                "held by jo",
+                1,
+                "Hold it for the release?",
+                "2026-10-10T10:00:00Z",
+            ),
+            (
+                "yd-zulu",
+                "Zulu's late turn",
+                "review",
+                "late by 40m",
+                2,
+                "Land it past the late mark?",
+                "2026-10-10T10:05:00Z",
+            ),
+        ] {
+            yard.answer_for(
+                "Bead",
+                "bead",
+                bead,
+                &json!({"result": {
+                    "id": bead, "title": title, "stage": stage,
+                    "depot": "yardr", "body": remark,
+                    "asks": [{
+                        "ask": ask, "to": "jo", "asker": "yardmaster",
+                        "since": since, "question": question, "state": "open"
+                    }]
+                }})
+                .to_string(),
+            );
+        }
         let midnight = shot_midnight();
         yard.answer(
             "Waiting",
@@ -6503,6 +6782,10 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-new-line"
             | "build-new-line-made"
             | "build-line-menu"
+            | "build-repo-review"
+            | "build-repo-saved"
+            | "build-repo-refused"
+            | "build-repo-flow"
             | "build-typed"
     )
 }
@@ -6750,8 +7033,21 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
             | "build-person"
             | "build-prompt-edit"
             | "build-prompt-review"
-    ) {
+    ) || state.starts_with("build-repo-")
+    {
         build_texts(&mut default);
+    }
+    if state.starts_with("build-repo-") {
+        default["source"] = json!(format!("repo@{}", &BUILD_REPO_COMMIT[..7]));
+        for stage in default["stages"].as_array_mut().into_iter().flatten() {
+            let path = format!(
+                ".yardr/flows/default/{}.md",
+                stage["stage"].as_str().unwrap_or_default()
+            );
+            if stage["stage_file"].is_object() {
+                stage["stage_file"]["path"] = json!(path);
+            }
+        }
     }
     json!({"result": {"depot": "yardr", "kind": "git", "flows": [default, design, release],
         "crew": []}})
@@ -6764,6 +7060,11 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
 const BUILD_REVIEW_FILE: &str = "Review the bead against its goal, on its branch.\n\nBefore the bead leaves as `done`:\n\n- the goal is met, and nothing outside it changed;\n- the tests the bead names ran, and you read their output;\n- what you could fix, you fixed, and said so in a note.\n\nOutcomes:\n\n- `done`: the bead goes on to approved.\n- `changes`: it goes back to new, with what must change in the note.\n";
 const BUILD_REVIEW_PROMPT: &str = "You review one bead at a time, in its own worktree.\n\nRead the bead first (`yardr prime --bead <id>`).\nJudge the change against its goal, not against how you would have written it.\nFix what you can. Send the bead back only for what you cannot.\n\nSay what you checked, and what you did not.\n";
 const BUILD_APPROVED_FILE: &str = "A person says whether this change lands.\n\n## Ask\nkind: moves\nquestion: Is this change ready to approve?\ncontext:\n- The reviewer found nothing left to fix.\n- The tests the bead names are green.\n";
+
+/// The commit yardr's repository stands at in the `build-repo-` shots, and
+/// the file of its default flow.
+const BUILD_REPO_COMMIT: &str = "abcdef0123456789abcdef0123456789abcdef01";
+const BUILD_REPO_FLOW: &str = "# The way of every bead that names no other flow.\nbacklog -> new\nnew -> review\nreview -> approved on done\nreview -> new on changes\napproved -> merged\n";
 
 /// What the review stage's file is edited into in `build-agent-edit`: one
 /// bullet put in and one line made longer, as the kit's editor shows.
@@ -6964,6 +7265,103 @@ fn with_quiet_flows(mut flows: serde_json::Value) -> serde_json::Value {
             ]}
         ));
     flows
+}
+
+/// The flows of the `lines-tree` shot, as mckean's yard stood on 20 Dec
+/// 2026 (footplate-8khq): yardr with work moving on its default flow, two
+/// pull requests waiting at the outside contributor's stage of
+/// contributors.pr, issues in triage, 17 designs in design.design's backlog
+/// and three flows with nothing in them; then yardr.dev, with one bead on
+/// jo, and footplate; two beads with no flow; and two quiet depots. Nothing
+/// on yardr is jo's and none of its stages is at fault, so by
+/// footplate-3dx6's order its dot is green.
+fn tree_flows() -> serde_json::Value {
+    let bead = |bead: String, remark: &str, working: bool| {
+        json!({"bead": bead, "title": "A bead on the stage", "expected": "1h–2h",
+               "remark": remark, "tone": "none", "working": working})
+    };
+    let beads = |prefix: &str, n: usize, remark: &str, working: usize| -> Vec<serde_json::Value> {
+        (1..=n)
+            .map(|i| bead(format!("{prefix}{i}"), remark, i <= working))
+            .collect()
+    };
+    let stage =
+        |stage: &str, group: &str, human: bool, lamp: &str, beads: Vec<serde_json::Value>| {
+            json!({"stage": stage, "group": group, "human": human, "lamp": lamp,
+               "terminal": false, "limit": 2, "taken": 0, "beads": beads})
+        };
+    let end = |stage: &str| {
+        json!({"stage": stage, "group": "", "human": false, "lamp": "none",
+               "terminal": true, "beads": []})
+    };
+    let empty = |name: &str, flow_type: &str| {
+        json!({"name": name, "type": flow_type, "source": "store", "stages": [
+            stage("backlog", "mckean", true, "none", vec![]),
+            stage("work", "opus-builders", false, "none", vec![]),
+            end("done"),
+        ]})
+    };
+    json!({"result": {
+        "travelling": 15,
+        "depots": [
+            {"name": "yardr", "kind": "git", "travelling": 10, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    stage("backlog", "mckean", true, "none", beads("yd-b", 4, "", 0)),
+                    stage("new", "opus-builders", false, "none", beads("yd-n", 2, "", 2)),
+                    stage("review", "reviewers", false, "none", beads("yd-r", 1, "", 0)),
+                    end("merged"),
+                ]},
+                {"name": "contributors.issue", "type": "issue", "source": "store", "stages": [
+                    stage("triage", "yardmaster", true, "turn",
+                          beads("yd-i", 5, "waits for yardmaster", 0)),
+                    end("closed"),
+                ]},
+                {"name": "contributors.pr", "type": "pr", "source": "store", "stages": [
+                    stage("triage", "yardmaster", true, "none", vec![]),
+                    stage("contributor", "outside", true, "turn",
+                          beads("yd-pr", 2, "waits for the contributor", 0)),
+                    end("merged"),
+                    end("closed"),
+                ]},
+                {"name": "design.design", "type": "design", "source": "store", "stages": [
+                    stage("backlog", "mckean", true, "none", beads("yd-dz", 17, "", 0)),
+                    stage("draft", "opus-builders", false, "none", vec![]),
+                    stage("decide", "decisions", true, "none", vec![]),
+                    end("merged"),
+                ]},
+                empty("by-hand", ""),
+                empty("type/hand", "hand"),
+                empty("type/release", "release"),
+            ], "elsewhere": []},
+            {"name": "yardr.dev", "kind": "git", "travelling": 3, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    stage("new", "opus-builders", false, "none", beads("yardr.dev-n", 2, "", 1)),
+                    stage("decide", "decisions", true, "none", beads("yardr.dev-d", 1, "", 0)),
+                    end("merged"),
+                ]},
+            ], "elsewhere": []},
+            {"name": "footplate", "kind": "git", "travelling": 2, "flows": [
+                {"name": "default", "type": "task", "source": "store", "stages": [
+                    stage("new", "opus-builders", false, "none", beads("footplate-n", 2, "", 1)),
+                    end("merged"),
+                ]},
+            ], "elsewhere": []},
+            {"name": "signalbox", "kind": "git", "travelling": 0, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    stage("backlog", "mckean", true, "none", beads("signalbox-b", 4, "", 0)),
+                    end("merged"),
+                ]},
+            ], "elsewhere": []},
+            {"name": "drafts", "kind": "dir", "travelling": 0,
+             "flows": [], "elsewhere": []},
+        ],
+        "unassigned": [
+            {"bead": "yd-s1", "title": "Travels light", "expected": "2h–3h",
+             "remark": "", "tone": "none", "working": false},
+            {"bead": "yd-s2", "title": "Waits with no flow", "expected": "—",
+             "remark": "", "tone": "none", "working": false},
+        ],
+    }})
 }
 
 /// The command of the run ask: longer than the window is wide.
@@ -7659,6 +8057,35 @@ fn run_with_files() -> serde_json::Value {
     run
 }
 
+/// The bead of the ask "Move them now?", whole, as the Bead call answers it.
+fn bead_move() -> String {
+    json!({"result": {
+        "id": "bead-a", "title": "Move the links",
+        "body": "The body of bead-a.",
+        "stage": "new", "labels": ["topic:linear-out"],
+        "notes": [{"seq": 2, "kind": "note", "author": "yardmaster",
+                   "text": "the test passed", "at": "2026-10-10T09:30:00Z"}],
+        "asks": [{
+            "ask": 3, "to": "jo", "asker": "yardmaster",
+            "since": "2026-10-10T10:00:00Z",
+            "question": "Move them now?",
+            "context": ["The links file declares the new source.",
+                        "The move was tested."],
+            "options": [
+                {"label": "Move them now",
+                 "consequence": "all 64 links point tonight"},
+                {"label": "After Friday",
+                 "consequence": "keep the old source"},
+                {"label": "You decide",
+                 "consequence": "leave it to yardmaster"}
+            ],
+            "recommend": 1, "why": "the test passed",
+            "state": "open"
+        }]
+    }})
+    .to_string()
+}
+
 /// The arrival yd-zulu whole, as the Bead call answers it.
 fn bead_zulu(body: &str) -> String {
     json!({"result": {
@@ -8075,6 +8502,18 @@ mod tests {
     /// their run's socket names a yard that is down.
     #[test]
     fn every_state_loads_as_the_window_reads_it() {
+        // What each state answers stands in one match, and a debug build's
+        // frame of it is more than the 2 MiB a test's thread has.
+        let states = std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(each_state_loads)
+            .unwrap();
+        if let Err(why) = states.join() {
+            std::panic::resume_unwind(why);
+        }
+    }
+
+    fn each_state_loads() {
         for state in STATES {
             if matches!(
                 *state,
@@ -8154,6 +8593,23 @@ mod tests {
             let yard = Yard::start();
             populate(&yard, state);
             let loaded = session::load(&yard.client(), "shot").unwrap();
+            // The window reads the bead of each open ask it draws a card
+            // of: one the state does not serve is an error over the picture.
+            for ask in &loaded.asks.open {
+                let bead = yard
+                    .client()
+                    .bead(&ask.bead)
+                    .unwrap_or_else(|e| panic!("{state}: no answer for bead {}: {e}", ask.bead));
+                assert_eq!(bead.id, ask.bead, "{state}");
+                assert!(
+                    bead.asks
+                        .iter()
+                        .any(|a| a.ask == ask.ask && a.question == ask.question),
+                    "{state}: bead {} does not hold ask {}",
+                    ask.bead,
+                    ask.ask
+                );
+            }
             // A person can open Lines from any shot, including a Build demo.
             let mut ids = std::collections::BTreeSet::new();
             ids.extend(loaded.parked.iter().map(|row| &row.bead));
@@ -8207,12 +8663,14 @@ mod tests {
                 | "toast-fault"
                 | "toast-answered"
                 | "delivered-message"
+                | "inline-ask-put"
                 | "decide-several-decided"
                 | "decide-default"
                 | "decide-default-taken"
                 | "decide-default-change" => {
                     assert_eq!(history(&loaded).len(), 1, "{state}")
                 }
+                "decide-clear" => assert_eq!(history(&loaded).len(), 2, "{state}"),
                 "decide-aside" | "decide-aside-decline" | "decide-aside-gone" | "toast-kept" => {
                     // Both rows stay put aside in the history; the gone
                     // state omits the question from the bead's read.
@@ -8235,6 +8693,8 @@ mod tests {
                 | "pages-held"
                 | "pages-edge"
                 | "pages-preedit"
+                | "pages-deck"
+                | "pages-comment-on"
                 | "pages-checking"
                 | "pages-check-failed"
                 | "pages-unread"
@@ -8253,6 +8713,9 @@ mod tests {
                 | "yard-depots-edit"
                 | "yard-depots-remove"
                 | "yard-depots-far"
+                | "updates-current"
+                | "updates-available"
+                | "rail-update-dot"
                 | "yard-connection"
                 | "yard-connection-edge"
                 | "settings-voice"
@@ -8390,7 +8853,7 @@ mod tests {
                             let line = yard.client().line("web").unwrap();
                             crate::model::build_who(&line.flows[0].stages[1]).0
                         };
-                        assert_eq!(works(), "nobody");
+                        assert_eq!(works(), "Unassigned");
                         yard.answer("Routes", r#"{"result": []}"#);
                         yard.answer(
                             "Groups",
@@ -8399,7 +8862,7 @@ mod tests {
                         let route = yardr.add_route("new", "web", "builders").unwrap();
                         assert_eq!(works(), "builders");
                         yardr.remove_route(&route).unwrap();
-                        assert_eq!(works(), "nobody");
+                        assert_eq!(works(), "Unassigned");
                         let copied = yardr.store_flow("sketch").unwrap().0;
                         assert!(copied.contains("transitions"), "{copied}");
                         assert!(yardr.remove_flow("sketch").is_err());
@@ -8727,6 +9190,7 @@ mod tests {
                 "lines-arrivals"
                 | "lines-lamps"
                 | "lines-flow"
+                | "lines-bead"
                 | "lines-folded"
                 | "lines-board-wide"
                 | "lines-view-refused"
@@ -8783,6 +9247,96 @@ mod tests {
                         "{state}"
                     );
                 }
+                "work" | "lines-overview" | "lines-depot" => {
+                    // The sample routes in place of the yard's own flows,
+                    // with a page and a line for each of what they name.
+                    let sample = crate::window::home::sample_flows();
+                    let named = |at: &serde_json::Value, key: &str| -> Vec<String> {
+                        (at[key].as_array().unwrap().iter())
+                            .map(|of| of["name"].as_str().unwrap().to_string())
+                            .collect()
+                    };
+                    let depots = &loaded.flows.depots;
+                    assert!(depots.iter().any(|d| d.travelling > 0), "{state}");
+                    assert_eq!(
+                        depots.iter().map(|d| d.name.clone()).collect::<Vec<_>>(),
+                        named(&sample["result"], "depots"),
+                        "{state}"
+                    );
+                    for (at, depot) in depots.iter().enumerate() {
+                        let line = yard.client().line(&depot.name).unwrap();
+                        assert_eq!(
+                            line.flows
+                                .iter()
+                                .map(|f| f.name.clone())
+                                .collect::<Vec<_>>(),
+                            named(&sample["result"]["depots"][at], "flows"),
+                            "{state} {}",
+                            depot.name
+                        );
+                        let beads = (depot.flows.iter())
+                            .flat_map(|flow| &flow.stages)
+                            .flat_map(|stage| &stage.beads);
+                        for row in beads {
+                            let bead = yard.client().bead(&row.bead).unwrap();
+                            assert_eq!(bead.title, row.title, "{state} {}", row.bead);
+                        }
+                    }
+                }
+                "lines-tree" => {
+                    // mckean's tree: yardr's seven flows, three with
+                    // nothing in them and design.design's 17 in backlog,
+                    // yardr.dev next with the one ask on jo, two beads
+                    // with no flow and two quiet depots.
+                    assert_eq!(
+                        loaded
+                            .asks
+                            .open
+                            .iter()
+                            .map(|ask| ask.bead.as_str())
+                            .collect::<Vec<_>>(),
+                        ["yardr.dev-d1"],
+                        "{state}"
+                    );
+                    assert!(loaded.parked.is_empty(), "{state}");
+                    let depots = &loaded.flows.depots;
+                    assert_eq!(
+                        depots.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+                        ["yardr", "yardr.dev", "footplate", "signalbox", "drafts"],
+                        "{state}"
+                    );
+                    let yardr = &depots[0];
+                    assert_eq!(
+                        yardr
+                            .flows
+                            .iter()
+                            .map(|f| f.name.as_str())
+                            .collect::<Vec<_>>(),
+                        [
+                            "default",
+                            "contributors.issue",
+                            "contributors.pr",
+                            "design.design",
+                            "by-hand",
+                            "type/hand",
+                            "type/release"
+                        ],
+                        "{state}"
+                    );
+                    let held = |flow: &crate::api::Flow| -> Vec<usize> {
+                        flow.stages.iter().map(|s| s.beads.len()).collect()
+                    };
+                    assert_eq!(held(&yardr.flows[3]), [17, 0, 0, 0], "{state}");
+                    for empty in &yardr.flows[4..] {
+                        assert_eq!(held(empty), [0, 0, 0], "{state}");
+                    }
+                    assert_eq!(loaded.flows.unassigned.len(), 2, "{state}");
+                    assert_eq!(
+                        depots.iter().map(|d| d.travelling).collect::<Vec<_>>(),
+                        [10, 3, 2, 0, 0],
+                        "{state}"
+                    );
+                }
                 "build-rest"
                 | "build-depots"
                 | "build-twelve"
@@ -8810,6 +9364,10 @@ mod tests {
                 | "build-new-line"
                 | "build-new-line-made"
                 | "build-line-menu"
+                | "build-repo-review"
+                | "build-repo-saved"
+                | "build-repo-refused"
+                | "build-repo-flow"
                 | "build-typed" => {
                     if matches!(
                         *state,
@@ -9011,11 +9569,7 @@ mod tests {
                         );
                     }
                     let stages = &line.flows[0].stages;
-                    let open = std::collections::HashSet::new();
-                    // The pane at 1200 holds seven stops at the least step
-                    // (metrics' `build_fits_its_stops_to_the_pane`).
-                    let stops = crate::model::build_stops(stages, 7, &open);
-                    let (exits, ways) = crate::model::build_routes(stages, &stops);
+                    let (exits, ways) = crate::model::build_routes(stages);
                     match *state {
                         "build-deleted-toast"
                         | "build-add-box"
@@ -9027,12 +9581,6 @@ mod tests {
                         }
                         "build-twelve" => {
                             assert_eq!(stages.len(), 12, "{state}");
-                            assert_eq!(stops.len(), 7, "{state}");
-                            assert_eq!(
-                                crate::model::build_runs(stages),
-                                vec![0..2, 3..8],
-                                "{state}"
-                            );
                             assert_eq!(exits.len(), 2, "{state}");
                             assert_eq!(
                                 ways.iter()
@@ -9044,7 +9592,6 @@ mod tests {
                         }
                         _ => {
                             assert_eq!(stages.len(), 5, "{state}");
-                            assert_eq!(stops.len(), 5, "{state}");
                             assert_eq!(exits.len(), 1, "{state}");
                             assert_eq!(ways.len(), 1, "{state}");
                             assert_eq!(ways[0].words, "changes: back to new", "{state}");
@@ -9079,10 +9626,12 @@ mod tests {
                             );
                             if texts {
                                 let file = file.unwrap();
-                                assert_eq!(
-                                    file.path, "/home/jo/.yardr/flows/default/review.md",
-                                    "{state}"
-                                );
+                                // A repository's file is named in the depot.
+                                let home = match state.starts_with("build-repo-") {
+                                    true => ".yardr/flows/default/review.md",
+                                    false => "/home/jo/.yardr/flows/default/review.md",
+                                };
+                                assert_eq!(file.path, home, "{state}");
                                 // Twelve lines, which the panel folds at eight.
                                 assert_eq!(file.text.lines().count(), 12, "{state}");
                                 let prompt = group.unwrap().prompt.as_ref().unwrap();
@@ -9333,13 +9882,18 @@ mod tests {
                 "decide-triage" | "decide-menu" | "decide-ask" | "key-hints" | "other-menu"
                 | "quick" | "quick-typed" | "toast-done" | "toast-fault" | "toast-answered"
                 | "toast-undo" | "decide-unfolded" | "decide-run" | "decide-run-refused"
-                | "toast-moved" | "behind" | "decide-many" | "decide-ask-long" | "decide-none" => {
+                | "toast-moved" | "behind" | "decide-many" | "decide-ask-long" | "decide-none"
+                | "decide-clear" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the
                     // three asks, the run's command one line.
                     let asks = !matches!(
                         *state,
-                        "decide-triage" | "toast-moved" | "decide-menu" | "decide-none"
+                        "decide-triage"
+                            | "toast-moved"
+                            | "decide-menu"
+                            | "decide-none"
+                            | "decide-clear"
                     );
                     let parked = if *state == "decide-none" {
                         0
@@ -9619,11 +10173,13 @@ mod tests {
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
                     let bead = yard.client().bead("bead-a").unwrap();
                     assert_eq!(bead.notes.len(), 1, "{state}");
-                    assert_eq!(bead.notes[0].files.len(), 2, "{state}");
+                    assert_eq!(bead.notes[0].files.len(), 3, "{state}");
                     assert!(crate::model::is_page(&bead.notes[0].files[0]), "{state}");
-                    assert!(!crate::model::is_page(&bead.notes[0].files[1]), "{state}");
-                    assert!(!crate::model::is_image(&bead.notes[0].files[1]), "{state}");
-                    assert_eq!(bead.notes[0].files[1].name, "figures.pdf", "{state}");
+                    assert!(crate::model::is_film(&bead.notes[0].files[1]), "{state}");
+                    assert!(!crate::model::is_page(&bead.notes[0].files[2]), "{state}");
+                    assert!(!crate::model::is_image(&bead.notes[0].files[2]), "{state}");
+                    assert!(!crate::model::is_film(&bead.notes[0].files[2]), "{state}");
+                    assert_eq!(bead.notes[0].files[2].name, "figures.pdf", "{state}");
                 }
                 "page-unset-many" => {
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
@@ -9778,6 +10334,10 @@ mod tests {
                     assert!(letters[0].text.contains("yd-zulu"), "{state}");
                     let bead = yard.client().bead("yd-zulu").unwrap();
                     assert_eq!(bead.title, "Zulu's late turn", "{state}");
+                    // Its newest note's picture, which the yard holds.
+                    assert_eq!(bead.notes[1].files[0].hash, IMAGE_HASH, "{state}");
+                    let image = yard.client().blob(IMAGE_HASH).unwrap().unwrap();
+                    assert_eq!(image, IMAGE, "{state}");
                 }
                 "refs" | "refs-default" => {
                     // The run ask the first mail names, and the two bead
@@ -10193,6 +10753,18 @@ mod tests {
                         "{state}: {err:?}"
                     );
                     assert!(crate::model::screen_over_the_link(&err), "{state}");
+                }
+                "screen-stopped" => {
+                    // The first read is the captured pane, and the next is
+                    // refused for good, so the card keeps the lines under
+                    // "Not updating".
+                    let screen = yard.client().session_screen(SCREEN_OPEN).unwrap();
+                    assert_eq!(screen.screen, SCREEN_SHOT, "{state}");
+                    let Err(err) = yard.client().session_screen(SCREEN_OPEN) else {
+                        panic!("{state}: the screen was read again");
+                    };
+                    assert_eq!(err.to_string(), SCREEN_ENDED, "{state}");
+                    assert!(!crate::model::screen_over_the_link(&err), "{state}");
                 }
                 "screen-wide" => {
                     // The pane the overlay opens with is 200 columns wide,
@@ -10693,11 +11265,12 @@ mod tests {
     /// so that a state is refused by neither script once it is added here,
     /// as `weighty-mapping` was on the Mac while each kept a copy. A line of
     /// the list that the read does not take, a trailing comment on it for
-    /// one, leaves its state out and fails this.
+    /// one, leaves its state out and fails this. So it is with
+    /// `OWN_SETTINGS`, which the script asks by `writes_own_settings`.
     #[test]
     fn the_shot_scripts_read_the_states_served_here() {
         let read = std::process::Command::new("sh")
-            .args(["-c", r#". scripts/shot-states.sh; printf %s "$states""#])
+            .args(["-c", r#". scripts/shot-states.sh; printf '%s\n' "$states"; for state in $states; do if writes_own_settings "$state"; then echo "$state"; fi; done"#])
             .env("shot_rs", "src/shot.rs")
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .output()
@@ -10707,7 +11280,19 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&read.stderr)
         );
-        assert_eq!(String::from_utf8_lossy(&read.stdout), STATES.join(" "));
+        let read = String::from_utf8_lossy(&read.stdout);
+        let mut lines = read.lines();
+        assert_eq!(lines.next(), Some(STATES.join(" ").as_str()));
+        // Those of `STATES` whose branch writes settings, which are these
+        // and no others: a name the list has and `STATES` has not, or a
+        // branch that writes and is not listed, fails here.
+        let writes: Vec<_> = STATES
+            .iter()
+            .copied()
+            .filter(|state| own_settings(state).is_some())
+            .collect();
+        assert_eq!(lines.collect::<Vec<_>>(), writes);
+        assert_eq!(OWN_SETTINGS, writes);
 
         for (name, script) in [
             ("shot-linux.sh", include_str!("../scripts/shot-linux.sh")),

@@ -1718,6 +1718,7 @@ impl Footplate {
         self.agents_row_to = opening;
         self.leave_page(cx);
         // One sheet stands at a time.
+        self.home_open = false;
         self.settings_open = false;
         self.pages.open = false;
         self.sheet_changed(cx);
@@ -2760,7 +2761,7 @@ impl Footplate {
         needing: usize,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::Stateful<gpui::Div> {
         let live = self.down.is_none();
         let pairing = live && self.phone_pairing().is_some();
         rail_tile(

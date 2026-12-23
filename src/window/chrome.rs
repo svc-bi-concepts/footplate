@@ -55,15 +55,15 @@ use super::build::StationForm;
 use super::firstrun::{Ended, FirstRun, SystemAct};
 use super::keys::{KeysView, MAC, spell};
 use super::metrics::{
-    AGENTS_LIST, BUILD_COLUMN, CONTEXT_WIDTH, ContextRoom, DRAWER_WIDTH, FORM_WIDTH, GROUP_GAP,
-    LIST, LIST_INSET, MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT, RAIL_FILL_X,
-    RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP, ROW_ONE,
-    ROW_SIDE, ROW_TWO, SETTING_ROW, build_column_fits, build_pane, context_room, drawer_fits,
-    grown, letters_column, list_cap, list_shown, notices_head_counts, pane_width, pane_width_at,
-    rail_label,
+    AGENTS_LIST, CONTEXT_WIDTH, ContextRoom, FORM_WIDTH, GROUP_GAP, LINE_MARK, LIST, LIST_INSET,
+    MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT, RAIL_FILL_X, RAIL_FILL_Y,
+    RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP, ROW_ONE, ROW_SIDE,
+    ROW_TWO, SETTING_ROW, build_column, build_column_fits, build_pane, context_room, drawer_fits,
+    letters_column, list_cap, list_shown, notices_head_counts, pane_width, pane_width_at,
+    rail_label, rail_tile_h,
 };
 use super::motion;
-use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
+use super::rail::{Film, PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
 use super::state::{
@@ -78,6 +78,7 @@ use super::ui::{
     set_input_value, setting_note, setting_row, status_mark, switch, text_measured, tip_of,
     tip_words, tipped, tipped_row, track_glyph,
 };
+use super::updates::gear_tip;
 use super::views::{Stop, View};
 use super::words::{
     crew_shape, footplate_words, reveal, tray_label, unread_words, yardr_place, yardr_words,
@@ -88,6 +89,7 @@ use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
 /// A tile of the rail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Tile {
+    Work,
     Crew,
     Decide,
     Lines,
@@ -102,6 +104,7 @@ pub(crate) enum Tile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sheet {
     None,
+    Work,
     Settings,
     Yard,
     Pages,
@@ -114,7 +117,8 @@ pub(crate) fn lit(view: View, sheet: Sheet, live: bool) -> Option<Tile> {
         (Sheet::Settings, _) => Some(Tile::Settings),
         (Sheet::Yard, _) => Some(Tile::Yard),
         (Sheet::Pages, _) => Some(Tile::Pages),
-        (Sheet::None, _) if !live => None,
+        (Sheet::None | Sheet::Work, _) if !live => None,
+        (Sheet::Work, _) => Some(Tile::Work),
         (Sheet::None, View::Mode(Mode::Chat)) => Some(Tile::Crew),
         (Sheet::None, View::Mode(Mode::Decisions)) => Some(Tile::Decide),
         (Sheet::None, View::Mode(Mode::Timetable)) => Some(Tile::Lines),
@@ -518,15 +522,21 @@ fn general_groups(tray: bool, feedback: bool) -> Vec<Vec<General>> {
     vec![window, help, vec![General::File]]
 }
 
-/// What closing the window does and what the item is for, on a Mac or
-/// elsewhere: closing hides on a Mac alone, and quits either way elsewhere.
-pub(crate) fn closing_words(mac: bool) -> String {
-    match mac {
-        true => format!(
+/// What closing the window does and what the item is for, by system: closing
+/// hides on a Mac, is kept in the scratchpad under sway or i3 while a bar
+/// draws the item, and quits either way elsewhere.
+pub(crate) fn closing_words(system: settings::System) -> String {
+    let tray = "While it is on, footplate has an item in the desktop's tray, where a bar or a panel draws one: its icon says how many things wait, a click on it shows the window, and its menu lists the yards.";
+    match system {
+        settings::System::Mac => format!(
             "While it is on, closing the window hides footplate, which goes on following its yards: its item in the menu bar says what waits and shows it again, as a click on its icon in the dock does. {} quits. Off, there is no item and closing quits.",
-            spell("secondary-q", mac)
+            spell("secondary-q", true)
         ),
-        false => "While it is on, footplate has an item in the desktop's tray, where a bar or a panel draws one: its icon says how many things wait, a click on it shows the window, and its menu lists the yards. Off, there is no item.".to_string(),
+        settings::System::Sway => format!(
+            "{tray} Closing the window then keeps it in the scratchpad, and footplate goes on following its yards; {} quits. Off, or with no bar that draws it, closing quits.",
+            spell("secondary-q", false)
+        ),
+        _ => format!("{tray} Off, there is no item."),
     }
 }
 
@@ -670,6 +680,10 @@ impl Footplate {
                 this.settings_open = true;
                 this.settings.section = section;
             }
+        }
+        #[cfg(debug_assertions)]
+        if let Some(seen) = super::updates::shot_seen() {
+            this.updates.seen = Some(seen);
         }
         // Picking Plugins through the settings would start a real fetch.
         #[cfg(debug_assertions)]
@@ -1257,11 +1271,23 @@ impl Footplate {
         #[cfg(not(test))]
         crate::unhide();
         cx.activate(true);
+        #[cfg(target_os = "linux")]
+        let stowed = self.stowed.take();
         let (this, handle) = (cx.weak_entity(), self.handle);
         // Afterwards: the window is not to be had from here.
         cx.defer(move |cx| {
             // A window that is closed has nothing to bring forward.
             let _ = handle.update(cx, |_, window, cx| {
+                // Out of sway's scratchpad first, where closing kept it.
+                #[cfg(target_os = "linux")]
+                if let (Some(stowed), Some(socket)) = (stowed, crate::sway::socket()) {
+                    let (pid, x11) = Self::sway_window(window);
+                    if let Err(err) = crate::sway::show(&socket, pid, x11, stowed) {
+                        // Kept for the next Show to try again.
+                        eprintln!("footplate: the window stays in the scratchpad: {err}");
+                        let _ = this.update(cx, |this, _| this.stowed = Some(stowed));
+                    }
+                }
                 window.activate_window();
                 this.update(cx, |this, cx| {
                     let Some(yard) = yard else {
@@ -1538,6 +1564,12 @@ impl Footplate {
             // in, which beside Build is not the open row.
             let typed_in = self.model.as_ref().and_then(Self::line_row).unwrap_or(from);
             self.keep_typed(&typed_in, None, cx);
+        } else if self.model.is_some()
+            && self.mode() == Mode::Decisions
+            && let Some(kept) = self.places.get_mut(&self.yard)
+        {
+            // Decide with no card open, as in `set_mode`.
+            kept.rows[Mode::Decisions.index()] = None;
         }
         self.returning = None;
         // The pointer's mark on a letter is of the yard that is left: a
@@ -1549,6 +1581,9 @@ impl Footplate {
         // yard that is left.
         self.react_hover = None;
         self.drawer = None;
+        self.depot_panel = None;
+        self.inspector.line_return = None;
+        self.bead_full = false;
         self.context = None;
         // So do a session's screen, which would ask the next yard for a
         // session of that name, and a picture. The keys go by the row of the
@@ -1634,6 +1669,9 @@ impl Footplate {
         self.switching = None;
         self.away_details = false;
         self.images.clear();
+        // An answer that comes after the yard is left is dropped (`ask`), so
+        // a film on its way would read as fetched for good.
+        self.films.retain(|_, film| *film != Film::Fetching);
         self.ask_texts.clear();
         // Build's forms are of a line of the yard that is left.
         self.build_cmd = None;
@@ -1643,12 +1681,13 @@ impl Footplate {
         self.build_worker = None;
         self.build_new_line = None;
         self.build_undo = None;
+        self.build_return = None;
         self.usage_open = false;
         self.build_delete = None;
+        self.source_details = None;
         self.agents_prompt = None;
-        self.stage_copy = None;
+        self.repo_opening = None;
         self.stage_saved = None;
-        self.flows_copied.clear();
         self.line_filing = false;
         self.line_served_marks.clear();
         self.line_served_sending = None;
@@ -1710,7 +1749,7 @@ impl Footplate {
         );
         model.expand(&kept.expanded);
         model.show_texts(&kept.texts);
-        model.show_empty_open(&kept.empty_open);
+        model.show_expanded_landings(&kept.expanded_landings);
         model.fold_stages(&kept.folded_stages);
         model.set_decided_chip(kept.decided_chip);
         model.show_folds(&kept.decided_folds);
@@ -2276,11 +2315,15 @@ impl Footplate {
                     // The drawer shot opens the bead beside the
                     // yardmaster's conversation, as a click on its chip
                     // does: the bead is read whole, and the drawer shows
-                    // it once the call answers. A debug build's alone,
-                    // as above.
+                    // it once the call answers, its notes and their
+                    // pictures with it. A debug build's alone, as above.
                     #[cfg(debug_assertions)]
-                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("drawer") {
+                    if matches!(
+                        std::env::var("FOOTPLATE_SHOT").as_deref(),
+                        Ok("drawer" | "lines-bead")
+                    ) {
                         self.drawer = Some("yd-zulu".into());
+                        self.inspector.side.tab = super::inspector::BeadTab::Activity;
                         effects.extend(model.read_bead("yd-zulu"));
                     }
                     // The context shot opens the drawer on footplate's
@@ -2453,6 +2496,12 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::PairPhone;
                         }
+                        // The depot's settings over its page, once that is
+                        // the open row, as a press on their button opens them.
+                        Ok("lines-depot") => {
+                            let view = cx.entity();
+                            cx.defer(move |cx| view.update(cx, |v, cx| v.toggle_depot(cx)));
+                        }
                         // OpenAI's row, whose groups are paused, with its
                         // "…" menu open: Turn on and Remove sign-in. A shot
                         // has no pointer to press it.
@@ -2468,8 +2517,9 @@ impl Footplate {
                         // conversation, as a press on its item leaves it:
                         // its note box is made as the frame is drawn.
                         Ok(
-                            "pages" | "pages-crew" | "pages-held" | "pages-edge" | "pages-preedit"
-                            | "pages-checking" | "pages-check-failed" | "pages-unread",
+                            "pages" | "pages-crew" | "pages-held" | "pages-edge" | "pages-deck"
+                            | "pages-comment-on" | "pages-preedit" | "pages-checking"
+                            | "pages-check-failed" | "pages-unread",
                         ) => {
                             self.pages.open = true;
                             self.read_pages(cx);
@@ -2726,7 +2776,10 @@ impl Footplate {
                 // screen is read on the yard's machine. The
                 // screen-refused shot opens it too, and its yard
                 // refuses the read in many words, which the card
-                // shows in red. So does the screen-wide shot, whose
+                // shows in red. The screen-stopped shot's yard answers
+                // the first read and refuses the next, which the
+                // window makes by itself. The screen-wide shot opens it
+                // too, whose
                 // pane is wider than the window, and which stands it
                 // scrolled to the end of its lines, as a swipe to the
                 // right would: past the end, where the layout stops,
@@ -2735,14 +2788,16 @@ impl Footplate {
                 #[cfg(all(debug_assertions, unix))]
                 if matches!(
                     std::env::var("FOOTPLATE_SHOT").as_deref(),
-                    Ok("screen") | Ok("screen-hosted") | Ok("screen-refused") | Ok("screen-wide")
+                    Ok("screen")
+                        | Ok("screen-hosted")
+                        | Ok("screen-refused")
+                        | Ok("screen-stopped")
+                        | Ok("screen-wide")
                 ) {
-                    self.screen_open = Some(super::screen::ScreenOpen {
-                        session: crate::shot::SCREEN_OPEN.to_string(),
-                        shown: super::screen::Shown::Asked,
-                        back: None,
-                        request: 0,
-                    });
+                    self.screen_open = Some(super::screen::ScreenOpen::new(
+                        crate::shot::SCREEN_OPEN.to_string(),
+                        None,
+                    ));
                     if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("screen-wide") {
                         self.screen_scroll
                             .set_offset(gpui::point(px(-1_000_000.), px(0.)));
@@ -2980,6 +3035,7 @@ impl Footplate {
     ) {
         let (before_card, before_ask) = (self.answering(), self.open_ask());
         let (read_only, takes_secret) = (self.reads_only(), self.secret_open.is_some());
+        let line_preview = self.drawer.is_some() && self.line_list_open();
         let Some(model) = self.model.as_mut() else {
             return;
         };
@@ -2999,6 +3055,11 @@ impl Footplate {
                 .update(cx, |selection, cx| selection.clear(cx));
         }
         let after_sel = model.selected().cloned();
+        // The sidebar beside a line's beads goes with the line, and with its
+        // List and Board.
+        if line_preview && (before_sel != after_sel || model.flow_view() == FlowView::Build) {
+            self.drawer = None;
+        }
         let after_row = Self::line_row(model);
         if let (
             Some(Selected::Conversation(name)),
@@ -3015,6 +3076,12 @@ impl Footplate {
             _ => None,
         };
         if before_sel != after_sel {
+            // A bead opened from Lines is left with its row, and so are the
+            // settings of a depot.
+            if self.inspector.line_return.take().is_some() {
+                self.bead_full = false;
+            }
+            self.depot_panel = None;
             // Another row is open than the one the yard was left on.
             self.returning = None;
             // And another than the card that was filed from a view.
@@ -3515,7 +3582,9 @@ impl Footplate {
         kept.quiet_expanded = model.is_some_and(Model::quiet_expanded);
         kept.departures = model.is_some_and(Model::departures);
         kept.flow_view = model.map(Model::flow_view).unwrap_or_default();
-        kept.empty_open = model.map(|m| m.empty_open().clone()).unwrap_or_default();
+        kept.expanded_landings = model
+            .map(|m| m.expanded_landings().clone())
+            .unwrap_or_default();
         kept.folded_stages = model.map(|m| m.folded_stages().clone()).unwrap_or_default();
         kept.decided_chip = model.and_then(|m| m.decided_chip());
         kept.decided_folds = model.map(|m| m.decided_folds().clone()).unwrap_or_default();
@@ -3699,8 +3768,22 @@ impl Footplate {
         if self.people_shown().is_some() {
             return Some(&self.people_scroll);
         }
+        // The bead of Work's sidebar, and one over the whole pane. Work's own
+        // columns are lists.
+        if self.sheet() == Sheet::Work {
+            self.drawer.as_ref()?;
+            return Some(self.inspector.scroll(self.bead_full, &self.drawer_scroll));
+        }
         if self.sheet_open() {
             return None;
+        }
+        if self.inspector.line_return.is_some() {
+            return Some(self.inspector.scroll(self.bead_full, &self.decision));
+        }
+        // Build's track scrolls by itself, and the pages are its own where no
+        // panel stands beside it.
+        if self.model.as_ref().is_some_and(Model::building) && self.build_track_scrolls() {
+            return Some(&self.build_scroll);
         }
         match self.model.as_ref()?.selected() {
             Some(Selected::Yard) => Some(&self.conversation),
@@ -4766,7 +4849,7 @@ impl Footplate {
                 } else {
                     div()
                         .debug_selector(|| "toast done".into())
-                        .child(outcome_glyph(model::Outcome::Approved, 16., ink))
+                        .child(outcome_glyph(model::Outcome::Approved, LINE_MARK, ink))
                 }
                 .flex_none()
                 .h(first)
@@ -5318,7 +5401,7 @@ impl Footplate {
                     .detach();
                 }
                 // Made when the drawer or Build stands on a depot anew,
-                // and again after a save or a copy, or where a flow changed.
+                // and again after a save, or where a flow changed.
                 Effect::Line { depot, generation } => {
                     self.ask_in(
                         session,
@@ -5334,12 +5417,11 @@ impl Footplate {
                                     Vec::new()
                                 });
                                 if session == this.session {
-                                    this.copies_read(&depot);
                                     this.drop_stale_build_undo(&depot);
                                     this.build_pick_follows(&depot);
                                     this.build_forms_follow(&depot, cx);
                                     this.stage_editor_follows(&depot);
-                                    this.stage_line_read(&depot, cx);
+                                    this.repo_line_read(&depot, cx);
                                 }
                                 // The editor's shots open once the line
                                 // is read: a debug build's alone.
@@ -5351,9 +5433,6 @@ impl Footplate {
                                     m.line_failed(&depot, generation, &err);
                                     Vec::new()
                                 });
-                                if session == this.session {
-                                    this.stage_line_failed(&depot, cx);
-                                }
                             }
                         },
                     )
@@ -5809,8 +5888,7 @@ impl Footplate {
         if YardEntry::of_people(&sel).is_some() {
             return self.show_people(&sel, window, cx);
         }
-        if self.panel.plugin.is_some()
-            && let Selected::Line(name) = &sel
+        if let Selected::Line(name) | Selected::Flow(name, ..) = &sel
             && self.model.as_ref().is_some_and(|m| {
                 !m.quiet_expanded() && m.depot(name).is_some_and(|d| d.travelling == 0)
             })
@@ -5940,6 +6018,10 @@ impl Footplate {
         if self.agents_shown() {
             return self.step_agents(by, cx);
         }
+        // Work has no row to step, and what is under it is not in view.
+        if self.sheet() == Sheet::Work {
+            return;
+        }
         if self.panel.plugin.is_some() && !self.sheet_open() {
             return self.step_panel(by, window, cx);
         }
@@ -5967,10 +6049,30 @@ impl Footplate {
     /// not the stop that shows.
     pub(crate) fn step_mode(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         match self.next_stop(by) {
+            Stop::Work => self.show_work(window, cx),
             Stop::View(view) => self.show_view(view, window, cx),
             Stop::Pages if self.pages_shown() => {}
             Stop::Pages => self.toggle_pages(window, cx),
         }
+    }
+
+    /// Opens Work, over the place that shows: a bead opened from Lines goes
+    /// back to its line first, so that the line is there as it was once Work
+    /// is left.
+    pub(crate) fn show_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.is_none() || self.sheet() == Sheet::Work {
+            return;
+        }
+        if self.inspector.line_return.is_some() {
+            self.return_to_line(window, cx);
+        }
+        self.shut_sheets();
+        self.home_open = true;
+        self.bead_full = false;
+        self.depot_panel = None;
+        self.sheet_changed(cx);
+        window.focus(&self.focus.clone(), cx);
+        cx.notify();
     }
 
     /// A press on the tile of `view`: it shows, and the list column comes
@@ -6013,7 +6115,10 @@ impl Footplate {
     pub(crate) fn list_stands(&self) -> bool {
         let place = self.sheet_open();
         let away = self.down.is_some() && !self.reconnecting();
+        // Work and a bead over the whole pane have the list's room.
+        let whole = self.bead_full && self.inspected_bead().is_some();
         match self.model.as_ref() {
+            _ if self.sheet() == Sheet::Work || whole && !place => false,
             _ if place => true,
             None => false,
             Some(_) if away || self.list_gives_way() => false,
@@ -6049,9 +6154,12 @@ impl Footplate {
             }
             return;
         }
-        if let Some(open) = self.model.as_ref().and_then(|m| m.selected().cloned()) {
+        // Decide left with no card open is come back to so: the row kept of
+        // an earlier visit would open a parked bead by itself.
+        let open = self.model.as_ref().and_then(|m| m.selected().cloned());
+        if open.is_some() || from == Mode::Decisions {
             let mut kept = self.places.get(&self.yard).cloned().unwrap_or_default();
-            kept.rows[from.index()] = Some(open);
+            kept.rows[from.index()] = open;
             kept.lists[from.index()] = (px(0.) - self.rows.offset().y).max(px(0.));
             self.places.insert(self.yard.clone(), kept);
         }
@@ -6153,6 +6261,8 @@ pub(crate) struct LeaveState {
     pub build_plus: bool,
     /// The question before a stage of Build's is deleted.
     pub build_delete: bool,
+    /// What is said of where the flow of Build is read from.
+    pub line_source: bool,
     /// The field a stage of Build's is renamed in.
     pub build_rename: bool,
     pub build_worker: bool,
@@ -6207,12 +6317,20 @@ pub(crate) struct LeaveState {
     pub in_editor: bool,
     /// One of Build's fields.
     pub in_build_field: bool,
+    /// A bead opened from Lines over the whole pane.
+    pub from_line: bool,
+    /// The bead of Work's sidebar over the whole pane.
+    pub bead_full: bool,
+    /// A depot's settings.
+    pub depot_panel: bool,
     /// The bead drawer.
     pub drawer: bool,
     /// The context drawer.
     pub context: bool,
     /// A card of the open conversation, or a field of it.
     pub in_inline_card: bool,
+    /// The line editor, with no text being typed in it nor a menu open.
+    pub line_edit: bool,
     /// One of Decide's history lists.
     pub history: bool,
     /// The parked bead whose moves are in view.
@@ -6258,6 +6376,7 @@ pub(crate) enum LeaveStep {
     NewLine,
     BuildPlus,
     BuildDelete,
+    LineSource,
     BuildRename,
     /// Another worker chosen for the picked stage and not saved.
     BuildWorker,
@@ -6287,9 +6406,16 @@ pub(crate) enum LeaveStep {
     Filter,
     /// The field of an editor, or one of Build's.
     Field,
+    /// A bead opened from Lines, for the line it was opened from.
+    ToLine,
+    /// The bead over the whole pane, for the sidebar.
+    BeadFull,
+    DepotPanel,
     Drawer,
     Context,
     InlineCard,
+    /// The line editor, for the flow's list.
+    LineEdit,
     History,
     Parked {
         bead: String,
@@ -6338,6 +6464,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.new_line && !sheet => LeaveStep::NewLine,
         _ if state.build_plus && !sheet => LeaveStep::BuildPlus,
         _ if state.build_delete => LeaveStep::BuildDelete,
+        _ if state.line_source && !sheet => LeaveStep::LineSource,
         _ if state.build_rename && !sheet => LeaveStep::BuildRename,
         _ if state.build_worker && !sheet => LeaveStep::BuildWorker,
         // The Teammates pane's Invite form shuts first, filing nothing.
@@ -6395,6 +6522,11 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         // what is typed stays: Cancel is what drops it. So it does in the
         // name its review takes back and in Build's command field.
         _ if state.in_editor || state.in_build_field => LeaveStep::Field,
+        // A bead opened from Lines goes back to its line, past the field of a
+        // card on it or of its moves' note.
+        _ if state.from_line && !state.in_inline_card && !state.in_line => LeaveStep::ToLine,
+        _ if state.bead_full && state.drawer => LeaveStep::BeadFull,
+        _ if state.depot_panel => LeaveStep::DepotPanel,
         // Esc shuts the bead drawer: the focus is in it or the reading
         // pane from here on, past the overlays, the away fields, the
         // decline and the filter above, and ahead of the card's own
@@ -6404,6 +6536,10 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         // above it: one right-side panel stands at a time.
         _ if state.context => LeaveStep::Context,
         _ if state.in_inline_card => LeaveStep::InlineCard,
+        // Fields, menus and forms own Esc first: with none, it leaves the
+        // editor for the line's list, as Exit Edit Mode does. Each edit was
+        // saved as it was made, and what is begun in a form waits there.
+        _ if state.line_edit && !sheet => LeaveStep::LineEdit,
         // A history list has no waiting card under the pointer. Escape
         // returns to the waiting cards; it must not act on the hidden row.
         _ if state.history => LeaveStep::History,
@@ -6463,7 +6599,8 @@ impl Footplate {
     pub(crate) fn leave_state(&self, window: &Window, cx: &App) -> LeaveState {
         // The away screen hides the cards of a yard that was read before:
         // what is picked or typed on one is not in view, nor Esc's.
-        let hidden = self.down.is_some() && !self.reconnecting();
+        let work = self.sheet() == Sheet::Work;
+        let hidden = work || self.down.is_some() && !self.reconnecting();
         let card = self.card().filter(|_| !hidden);
         let picked = card.as_ref().is_some_and(|(_, ask)| self.ask_picked(*ask));
         // What Build has open waits for it, with what was typed: in another
@@ -6489,6 +6626,7 @@ impl Footplate {
             new_line: !self.sheet_open() && self.new_line_form().is_some(),
             build_plus: building && self.station_form_shown(StationForm::Add),
             build_delete: building && self.build_delete.is_some(),
+            line_source: building && self.source_stands(),
             build_rename: building && self.build_rename_shown(),
             // Not under an editor, which has the panel's place or the drawer's.
             build_worker: building
@@ -6535,9 +6673,18 @@ impl Footplate {
             in_review: self.stage_review_at_hand(window, cx),
             in_editor: self.stage_field_focused(window, cx),
             in_build_field: self.build_field_focused(window, cx),
+            from_line: self.inspector.line_return.is_some(),
+            bead_full: self.bead_full,
+            depot_panel: self.depot_panel.is_some(),
             drawer: self.drawer.is_some(),
             context: self.context.is_some(),
             in_inline_card: self.inline_focused(window, cx).is_some(),
+            line_edit: building
+                && !hidden
+                && !self.build_editor_stands()
+                && !self.build_depot_open(cx)
+                && !self.build_flow_open(cx)
+                && !self.line.focus_handle(cx).is_focused(window),
             history: self.decide_history_list(),
             parked: self.waiting_card().filter(|_| !hidden),
             card,
@@ -6594,6 +6741,7 @@ impl Footplate {
             LeaveStep::NewLine => self.build_cancel_new_line(window, cx),
             LeaveStep::BuildPlus => self.build_cancel_plus(window, cx),
             LeaveStep::BuildDelete => self.cancel_build_delete(cx),
+            LeaveStep::LineSource => self.shut_line_source(cx),
             LeaveStep::BuildRename => self.build_cancel_rename(window, cx),
             LeaveStep::BuildWorker => self.build_cancel_worker(window, cx),
             LeaveStep::Usage => {
@@ -6641,6 +6789,16 @@ impl Footplate {
             LeaveStep::Filter | LeaveStep::Field | LeaveStep::Number | LeaveStep::Line => {
                 window.focus(&self.focus.clone(), cx)
             }
+            LeaveStep::ToLine => self.return_to_line(window, cx),
+            LeaveStep::BeadFull => {
+                self.bead_full = false;
+                window.focus(&self.focus.clone(), cx);
+                cx.notify();
+            }
+            LeaveStep::DepotPanel => {
+                self.depot_panel = None;
+                cx.notify();
+            }
             LeaveStep::Drawer => {
                 self.drawer = None;
                 cx.notify();
@@ -6657,6 +6815,10 @@ impl Footplate {
                     }
                     cx.notify();
                 }
+            }
+            LeaveStep::LineEdit => {
+                window.focus(&self.focus.clone(), cx);
+                self.set_flow_view(FlowView::List, cx);
             }
             LeaveStep::History => self.show_decide(super::decide::DecideSection::Waiting, cx),
             LeaveStep::Parked { bead } => self.leave_waiting(bead, window, cx),
@@ -6699,6 +6861,7 @@ impl Footplate {
         // context drawer shuts with it, here and in the model.
         self.react_hover = None;
         self.drawer = None;
+        self.depot_panel = None;
         self.shut_context(cx);
         // The question before stopping hangs from the Yard view: where
         // another view is asked for it goes, and the yard runs on.
@@ -6709,12 +6872,12 @@ impl Footplate {
         self.shown(cx);
     }
 
-    /// Whether a sheet stands where the conversation is: the settings, or
-    /// the Agents view. The keys are the window's while one does, and
+    /// Whether a sheet stands where the conversation is: the settings, the
+    /// Agents view, the Pages or Work. The keys are the window's while one does, and
     /// nothing of the row it covers is laid out, scrolled, answered or
     /// told of as seen.
     pub(crate) fn sheet_open(&self) -> bool {
-        self.settings_open || self.agents_shown() || self.pages_shown()
+        self.settings_open || self.agents_shown() || self.pages_shown() || self.home_open
     }
 
     /// Whether a sheet stands over the open conversation and its cards. The
@@ -6730,6 +6893,11 @@ impl Footplate {
         self.settings_open = false;
         self.agents_open = false;
         self.pages.open = false;
+        // Work goes with its sidebar.
+        if std::mem::take(&mut self.home_open) {
+            self.drawer = None;
+            self.bead_full = false;
+        }
         // It hangs from the Yard view, and goes with it.
         self.switch_question = None;
     }
@@ -6755,7 +6923,7 @@ impl Footplate {
         }
         let conversation = self.model.as_ref().and_then(|m| m.selected_conversation());
         let focus = match conversation {
-            Some(_) if !self.settings_open => self.line.focus_handle(cx),
+            Some(_) if !self.sheet_open() => self.line.focus_handle(cx),
             _ => self.focus.clone(),
         };
         window.focus(&focus, cx);
@@ -6841,10 +7009,26 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether closing the window hides footplate where it would else
-    /// quit, on this system and by the settings.
-    pub(crate) fn closing_hides(&self) -> bool {
-        self.settings.closing_hides(cfg!(target_os = "macos"))
+    /// The system the settings' words on closing are for: this one, or
+    /// where a Mac draws the window as another system's, a Linux desktop.
+    fn closes_on(&self, mac: bool) -> settings::System {
+        match settings::System::here() {
+            _ if mac => settings::System::Mac,
+            settings::System::Mac => settings::System::Linux,
+            here => here,
+        }
+    }
+
+    /// What closing the window does, on this system and by the settings.
+    /// Whether a host draws the tray's item is asked only where it decides
+    /// anything: under sway, with the item on.
+    pub(crate) fn closing(&self) -> settings::Closing {
+        let system = settings::System::here();
+        #[cfg(target_os = "linux")]
+        let host = system == settings::System::Sway && self.settings.menu_bar && self.tray.drawn();
+        #[cfg(not(target_os = "linux"))]
+        let host = false;
+        self.settings.closing(system, host)
     }
 
     /// Whether the window draws its key hints: the hint bars at a pane's
@@ -7190,6 +7374,9 @@ impl Footplate {
         }
         if self.down.is_some() && !self.reconnecting() {
             return KeysView::Away;
+        }
+        if self.sheet() == Sheet::Work {
+            return KeysView::Work;
         }
         if self.decide_history_list() {
             return KeysView::DecideHistory;
@@ -8095,6 +8282,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let open = self.settings.section;
+        let newer = self.update_told().is_some();
         let sections = Section::ALL.map(|section| {
             let row = format!("settings section {}", section.name());
             row_shell(row, section == open, palette)
@@ -8106,6 +8294,16 @@ impl Footplate {
                         .text_size(rems(TYPE_LABEL))
                         .child(section.title()),
                 )
+                .when(section == Section::Updates && newer, |el| {
+                    el.justify_between().child(
+                        div()
+                            .debug_selector(|| "settings section updates dot".to_string())
+                            .flex_none()
+                            .size(px(ROW_LAMP))
+                            .rounded_full()
+                            .bg(palette.accent),
+                    )
+                })
         });
         let list = div()
             .id("settings sections")
@@ -8125,6 +8323,7 @@ impl Footplate {
             Section::Yards => vec![self.talk_yards(palette, cx)],
             Section::Voice => self.voice_setting(stacked, palette, cx),
             Section::Plugins => self.plugin_settings(stacked, palette, cx),
+            Section::Updates => self.updates_settings(palette, cx),
         };
         let rows = div()
             .w_full()
@@ -8229,7 +8428,8 @@ impl Footplate {
                     first,
                     palette,
                 );
-                let note = setting_note("menu bar note", closing_words(mac), palette);
+                let note =
+                    setting_note("menu bar note", closing_words(self.closes_on(mac)), palette);
                 block.child(noted(row)).child(under_row(note))
             }
             General::Mark => {
@@ -8958,6 +9158,8 @@ impl Footplate {
             (true, _, _) => Sheet::Settings,
             (_, true, _) => Sheet::Yard,
             (_, _, true) => Sheet::Pages,
+            // The others stand over Work, and leave it as it was.
+            _ if self.home_open => Sheet::Work,
             _ => Sheet::None,
         }
     }
@@ -8989,6 +9191,10 @@ impl Footplate {
         // current to show.
         let away = self.down.is_some();
         let counts = rail_counts(self.model.as_ref(), away);
+        // Work, the Pages and the settings stand in every rail. In a low window
+        // the tiles stand closer, so that each stays in view.
+        let count = self.plugin_rail().len() + 3 + usize::from(self.yard_open());
+        let tile_h = rail_tile_h(f32::from(self.panel_spots.window().height), count);
         let mut tiles = div()
             .id("rail modes")
             .flex_1()
@@ -8999,6 +9205,24 @@ impl Footplate {
             .pt(px(RAIL_PAD_TOP))
             .overflow_y_scroll();
         let lit = self.lit_tile();
+        let work = rail_tile(
+            "home",
+            super::ui::work_glyph(tile_ink(live, palette)).into_any_element(),
+            "Work",
+            lit == Some(Tile::Work),
+            live,
+            None,
+            match live {
+                true => tip_words("Work"),
+                false => tip_words("Work").help(RAIL_AWAY),
+            },
+            palette,
+        )
+        .min_h(px(tile_h))
+        .when(live, |tile| {
+            tile.on_click(cx.listener(|this, _, window, cx| this.show_work(window, cx)))
+        });
+        tiles = tiles.child(work);
         for view in self.plugin_rail() {
             let ink = tile_ink(live, palette);
             let glyph: AnyElement = match view {
@@ -9045,7 +9269,8 @@ impl Footplate {
                 dot,
                 tip,
                 palette,
-            );
+            )
+            .min_h(px(tile_h));
             #[cfg(all(debug_assertions, unix))]
             let posed = view == View::Mode(Mode::Chat)
                 && self.pages_shown()
@@ -9063,7 +9288,7 @@ impl Footplate {
                 .when(posed, crate::shot::crew_tile);
             tiles = tiles.child(tile);
         }
-        let tiles = tiles.child(self.pages_tile(palette, cx));
+        let tiles = tiles.child(self.pages_tile(palette, cx).min_h(px(tile_h)));
         let providers = self.yard_open().then(|| {
             (self.model.as_ref())
                 .filter(|model| model.providers_offered())
@@ -9071,8 +9296,23 @@ impl Footplate {
                     model.providers_needing(&chrono::Utc::now()).len()
                 })
         });
-        // The Pages and the settings stand in every rail.
-        let count = self.plugin_rail().len() + 2 + usize::from(providers.is_some());
+        // The gear carries the Yard tile's mark where a newer footplate is
+        // out, and its tooltip says so.
+        let newer = self.update_told();
+        let gear = rail_tile(
+            "settings",
+            gear_glyph(palette.text).into_any_element(),
+            "Settings",
+            lit == Some(Tile::Settings),
+            true,
+            newer.is_some().then_some(palette.accent),
+            gear_tip(newer.as_ref()),
+            palette,
+        )
+        .min_h(px(tile_h))
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)));
+        #[cfg(all(debug_assertions, unix))]
+        let gear = crate::shot::gear_tip(div()).child(gear);
         div()
             .debug_selector(|| "rail".to_string())
             .w(px(RAIL))
@@ -9090,21 +9330,11 @@ impl Footplate {
                     .child(self.rail_top_part(cx)),
             )
             .child(tiles)
-            .children(providers.map(|needing| self.agents_tile(needing, palette, cx)))
-            .children(self.rail_usage(count, !away, palette, cx))
-            .child(
-                rail_tile(
-                    "settings",
-                    gear_glyph(palette.text).into_any_element(),
-                    "Settings",
-                    lit == Some(Tile::Settings),
-                    true,
-                    None,
-                    tip_of("Settings", Some(spell("secondary-,", MAC))),
-                    palette,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
+            .children(
+                providers.map(|needing| self.agents_tile(needing, palette, cx).min_h(px(tile_h))),
             )
+            .children(self.rail_usage(count, tile_h, !away, palette, cx))
+            .child(gear)
     }
 
     /// The left column: the open yard's head and what there is to say of it
@@ -9219,7 +9449,8 @@ impl Footplate {
         let thread = self
             .talk_conversation(model, model::YARDMASTER, Thread::Column, palette, cx)
             .into_any_element();
-        self.column_of(grown(BUILD_COLUMN), thread, palette, top, cx)
+        let wide = build_column(self.panel_spots.window().width, self.settings.rem().into());
+        self.column_of(div().w(px(wide)), thread, palette, top, cx)
             .debug_selector(|| "build column".to_string())
     }
 
@@ -9282,7 +9513,7 @@ impl Footplate {
         if self.context_stands() && context_room(wide, rem) != ContextRoom::Page {
             beside(CONTEXT_WIDTH)
         } else if self.drawer.is_some() && drawer_fits(wide, rem) {
-            beside(DRAWER_WIDTH)
+            self.inspector.width
         } else {
             0.
         }
@@ -9679,23 +9910,10 @@ impl Footplate {
                     .into_any_element()
             }
             Some(Selected::Arrivals) => self
-                .talk_arrivals(
-                    model,
-                    self.pane(window),
-                    f32::from(window.rem_size()),
-                    palette,
-                    cx,
-                )
+                .talk_arrivals(model, self.pane(window), window, palette, cx)
                 .into_any_element(),
             Some(Selected::Line(line)) => self
-                .talk_flow(
-                    model,
-                    line,
-                    self.pane(window),
-                    f32::from(window.rem_size()),
-                    palette,
-                    cx,
-                )
+                .talk_flow(model, line, self.pane(window), window, palette, cx)
                 .into_any_element(),
             Some(Selected::Flow(depot, name, flow_type)) => self
                 .talk_flow_list(
@@ -9704,7 +9922,7 @@ impl Footplate {
                     name,
                     flow_type,
                     self.flow_pane(model, window),
-                    f32::from(window.rem_size()),
+                    window,
                     palette,
                     cx,
                 )
@@ -9789,11 +10007,12 @@ impl Footplate {
             .on_click(cx.listener(|this, _, window, cx| this.jump(window, cx)))
     }
 
-    /// The bead drawer at the window's right: one bead beside what is
-    /// open, as [`Footplate::talk_bead`] draws it, with its own head
-    /// above — the bead's id, Open for the bead full width, and its × —
-    /// and the cheatsheet's hint below. None where no bead is open in
-    /// it. The reading pane narrows to make room; nothing overlaps it.
+    /// The bead sidebar at the window's right: one bead beside what is open,
+    /// as [`Footplate::talk_bead`] draws it under its toolbar
+    /// ([`Footplate::inspector_toolbar`]), with the cheatsheet's hint below
+    /// and its left edge to drag. None where no bead is open in it. The
+    /// reading pane narrows to make room; beside a line's beads, in a window
+    /// with no room for both, it stands over them.
     pub(crate) fn talk_drawer(
         &self,
         model: &Model,
@@ -9802,50 +10021,23 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let bead = self.drawer.clone()?;
-        let full = bead.clone();
-        let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
-        let room = pane_width(wide, rem, self.list_stands());
         Some(motion::enter(
-            // A window made narrow under it leaves it less than its width: it
-            // gives that up, so that Close stays in the window.
-            grown(DRAWER_WIDTH)
+            div()
+                .w(px(self.inspector.width))
+                .relative()
                 .flex_none()
-                .min_w(px(DRAWER_WIDTH.min(room)))
-                .max_w(px(room))
                 .h_full()
                 .flex()
                 .flex_col()
                 .bg(palette.ground)
                 .border_l_1()
                 .border_color(palette.line)
+                .when(self.line_sidebar_overlays(window), |panel| {
+                    panel.absolute().top_0().right_0().occlude()
+                })
                 .id("drawer")
                 .debug_selector(|| "drawer".to_string())
-                .child(
-                    super::ui::pane_head("drawer", bead.clone(), palette).trail(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(super::ui::button_bezel("drawer open", "Open").on_click(
-                                cx.listener(move |this, _, window, cx| {
-                                    this.select(Selected::Bead(full.clone()), window, cx)
-                                }),
-                            ))
-                            .child(
-                                super::ui::button_symbol(
-                                    "drawer close",
-                                    IconName::Close,
-                                    tip_of("Close", Some("Esc".into())),
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.drawer = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    ),
-                )
+                .child(self.inspector_toolbar(&bead, palette, cx))
                 // The bead fills what the head and the hint leave: its pane
                 // is full height, so it stands in a wrapper that flexes.
                 .child(div().flex_1().min_h_0().child(self.talk_bead(
@@ -9869,7 +10061,8 @@ impl Footplate {
                         .justify_end()
                         .text_size(rems(TYPE_META))
                         .child(keys_hint("keys hint drawer", cx))
-                })),
+                }))
+                .child(self.inspector_grip(palette, cx)),
             "drawer enters",
             motion::Kind::Slide,
             motion::Side::Below,
@@ -9939,6 +10132,8 @@ fn shot_view() -> Option<Reach> {
         | Ok("pages-crew")
         | Ok("pages-held")
         | Ok("pages-preedit")
+        | Ok("pages-deck")
+        | Ok("pages-comment-on")
         | Ok("pages-checking")
         | Ok("pages-check-failed")
         | Ok("pages-unread")
@@ -9978,6 +10173,7 @@ fn shot_section(state: &str) -> Option<Section> {
         "settings-yards-rename" => Some(Section::Yards),
         "member-pair" => Some(Section::Yards),
         "settings-notifications" => Some(Section::Notifications),
+        "updates-current" | "updates-available" => Some(Section::Updates),
         "settings-voice" | "settings-voice-list" | "settings-voice-microphone" => {
             Some(Section::Voice)
         }
@@ -10106,22 +10302,33 @@ fn shot_selected() -> Option<Selected> {
         | Ok("lines-panel-turn")
         | Ok("lines-departures")
         | Ok("lines-arrivals")
-        | Ok("lines-context")
+        | Ok("lines-context" | "lines-overview")
         | Ok("lines-no-flow" | "lines-no-flow-form")
         | Ok("lines-served") => return Some(Selected::Arrivals),
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-no-flow-depot") => return Some(Selected::Line("drafts".into())),
-        Ok("lines-board" | "lines-lamps") => return Some(Selected::Line("footplate".into())),
+        Ok("lines-board" | "lines-lamps" | "lines-depot") => {
+            return Some(Selected::Line("footplate".into()));
+        }
         Ok(
             "lines-flow"
             | "lines-folded"
+            | "lines-bead"
             | "lines-board-wide"
             | "lines-view-refused"
             | "lines-view-failed"
             | "settings-view-refused",
         ) => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
+        }
+        // The tree shot stands on the flow mckean had open (footplate-8khq).
+        Ok("lines-tree") => {
+            return Some(Selected::Flow(
+                "yardr".into(),
+                "contributors.pr".into(),
+                "pr".into(),
+            ));
         }
         // The typed Build shots stand on the design flow, a flow of a bead
         // type, as the others stand on yardr's default.
@@ -10146,11 +10353,15 @@ fn shot_selected() -> Option<Selected> {
     None
 }
 
-/// The empty Decide shot still opens its mode, though no selected card can
-/// name it. This has no effect in release builds, which have no shots.
+/// The Decide shots with no card open still open their mode, though no
+/// selected card can name it. This has no effect in release builds, which
+/// have no shots.
 fn shot_mode() -> Option<Mode> {
     #[cfg(debug_assertions)]
-    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decide-none") {
+    if matches!(
+        std::env::var("FOOTPLATE_SHOT").as_deref(),
+        Ok("decide-none" | "decide-clear")
+    ) {
         return Some(Mode::Decisions);
     }
     None
@@ -10404,11 +10615,23 @@ mod tests {
         );
     }
 
-    /// Closing the window hides it on a Mac alone, and the words say so there
-    /// and nowhere else; what off means is said on both.
+    /// Closing the window hides it on a Mac and keeps it in the scratchpad
+    /// under sway, and the words say so there and nowhere else; what off
+    /// means is said on each.
     #[test]
     fn what_closing_does_is_said_as_each_system_does_it() {
-        let (mac, other) = (closing_words(true), closing_words(false));
+        use settings::System;
+
+        let (mac, other) = (closing_words(System::Mac), closing_words(System::Linux));
+        let sway = closing_words(System::Sway);
+        for named in [
+            "keeps it in the scratchpad",
+            "Ctrl+Q quits",
+            "with no bar that draws it, closing quits",
+        ] {
+            assert!(sway.contains(named), "{named}");
+            assert!(!other.contains(named), "{named}");
+        }
         for named in [
             "closing the window hides footplate",
             "goes on following its yards",

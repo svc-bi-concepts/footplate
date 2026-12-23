@@ -705,7 +705,7 @@ fn a_page_leads_back_to_the_mail_or_the_card_it_was_opened_from(cx: &mut TestApp
     yard.answer("UserAsks", &queue(&[]));
     yard.emit(&noted_on_the_links(121));
     wait(cx, "the card gone", |cx| {
-        back_of(&view, cx) == (Selected::Arrivals, "Overview".into())
+        back_of(&view, cx) == (Selected::Arrivals, "All Depots".into())
     });
 }
 

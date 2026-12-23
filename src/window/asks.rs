@@ -46,7 +46,7 @@ use super::expanded_text_key;
 use super::keys::{self, APPROVE_FIELD_CONTEXT, MAC, spell};
 use super::metrics::{
     ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, GROUP_GAP, HEAD_INSET, LAMP_LINE_OFFSET,
-    LIST, LIST_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, ROW_LAMP,
+    LINE_MARK, LIST, LIST_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, ROW_LAMP,
     ROW_LAMP_GAP, ROW_MARK, ROW_SIDE, THREAD_PIC_H, THREAD_PIC_W,
 };
 use super::rail::{AskText, Picture, UnsentNote, post_note};
@@ -4742,7 +4742,7 @@ impl Footplate {
                     )
                     .into_any_element()
             }
-            Some(Picture::Not(why)) => frame.child(line(why.clone())).into_any_element(),
+            Some(Picture::Not { why, .. }) => frame.child(line(why.clone())).into_any_element(),
             Some(Picture::Asked) | None => {
                 let hash = file.hash.clone();
                 let bytes = file.bytes;
@@ -4938,7 +4938,7 @@ impl Footplate {
                         .max_h_full()
                         .object_fit(ObjectFit::ScaleDown),
                 ),
-            Some(Picture::Not(why)) => frame.child(line(why.clone())),
+            Some(Picture::Not { why, .. }) => frame.child(line(why.clone())),
             Some(Picture::Asked) | None => {
                 frame.child(line(format!("image, {}…", model::size(file.bytes))))
             }
@@ -6007,10 +6007,15 @@ impl Footplate {
                     .items_start()
                     .gap_2()
                     .child(
+                        // The mark stands on the middle of the state's first
+                        // line.
                         div()
+                            .debug_selector(|| format!("inline mark {bead_id} {ask_seq}"))
                             .flex_none()
-                            .pt(px(2.))
-                            .child(outcome_glyph(outcome, ROW_MARK, icon_color)),
+                            .h(select::line_of(TYPE_BODY))
+                            .flex()
+                            .items_center()
+                            .child(outcome_glyph(outcome, LINE_MARK, icon_color)),
                     )
                     .child(
                         div()
@@ -6028,7 +6033,7 @@ impl Footplate {
             .when_some(pick_words, |el, words| {
                 el.child(
                     div()
-                        .pl(px(ROW_MARK + 8.))
+                        .pl(px(LINE_MARK + 8.))
                         .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .child(select::text(

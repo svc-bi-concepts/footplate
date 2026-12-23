@@ -48,11 +48,11 @@ fn three_dials() -> String {
     )
 }
 
-/// The Overview's filters are one choice: "All" at first, each with its
-/// count, one that counts nothing not drawn, and the picked one drawn though
-/// what it counts has gone.
+/// The Overview's filter is one choice: every status at first, each of the
+/// others with its count, one that counts nothing not offered, and the picked
+/// one kept though what it counts has gone.
 #[gpui::test]
-fn the_overview_s_filters_are_one_choice_and_one_that_counts_nothing_is_not_drawn(
+fn the_overview_s_filters_are_one_choice_and_one_that_counts_nothing_is_not_offered(
     cx: &mut TestAppContext,
 ) {
     let yard = Yard::start();
@@ -61,13 +61,19 @@ fn the_overview_s_filters_are_one_choice_and_one_that_counts_nothing_is_not_draw
     yard.answer("Arrivals", &arrivals_board());
     let (view, cx) = on_lines(&yard, 1280., cx);
     wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
-    assert!(drawn(cx, "stat transit picked"));
-    // Nothing here is worked.
-    assert!(!drawn(cx, "stat moving"));
+    let picked = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().overview_filter())
+    };
+    assert_eq!(picked(cx), None);
+    // Nothing here is worked, so no total says so and nothing offers it.
+    assert!(!drawn(cx, "stat moving") && drawn(cx, "stat held"));
     let (all, held) = (bounds_of(cx, "stat transit"), bounds_of(cx, "stat held"));
     assert_eq!(all.center().y, held.center().y);
-    click_on(cx, "stat held");
-    assert!(drawn(cx, "stat held picked") && !drawn(cx, "stat transit picked"));
+    click_on(cx, "lines filter");
+    wait(cx, "the filters", |cx| drawn(cx, "option Held"));
+    assert!(drawn(cx, "option all") && !drawn(cx, "option Working"));
+    click_on(cx, "option Held");
+    assert_eq!(picked(cx), Some(model::OverviewFilter::Held));
     assert!(drawn(cx, "panel track footplate default"));
     assert!(!drawn(cx, "panel track yardr default"));
     // The bead is held no longer: the filter stands, so that it can be left.
@@ -80,8 +86,9 @@ fn the_overview_s_filters_are_one_choice_and_one_that_counts_nothing_is_not_draw
         v.model.as_mut().unwrap().flows(flows);
         cx.notify();
     });
-    assert!(drawn(cx, "stat held picked") && drawn(cx, "panel filtered empty"));
-    click_on(cx, "stat transit");
+    assert!(drawn(cx, "panel filtered empty"));
+    assert_eq!(picked(cx), Some(model::OverviewFilter::Held));
+    pick_lines_filter(cx, "all");
     assert!(!drawn(cx, "stat held") && drawn(cx, "panel track yardr default"));
 }
 
@@ -111,7 +118,9 @@ fn lines_says_what_a_depot_a_flow_a_stage_and_a_bead_are(cx: &mut TestAppContext
     assert!(filled(cx, "flow row yardr default"));
     assert!(!filled(cx, "row yardr"));
     assert!(said(cx, "flow group default new").starts_with("A stage is"));
-    assert!(said(cx, "flow knot default new").starts_with("A stage is"));
+    // The track over the list says of each stage who works it.
+    let about = said(cx, "panel station yardr default new open");
+    assert!(about.starts_with("new · "), "{about}");
 
     // A yard with nothing on its way.
     let yard = Yard::start();
@@ -183,9 +192,9 @@ fn build_s_head_opens_another_flow_of_the_depot(cx: &mut TestAppContext) {
     );
     let (view, cx) = opened_in_build(&yard, "default", 1280., 800., cx);
     // A plain flow of the yard's own is said once.
-    assert!(drawn(cx, "build meta") && !drawn(cx, "build source words"));
+    assert!(drawn(cx, "build meta") && !drawn(cx, "build flow edit"));
     let (depot, flow) = (bounds_of(cx, "build depot"), bounds_of(cx, "build name"));
-    assert!(depot.right() < flow.left());
+    assert!(depot.bottom() < flow.top());
     let open = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.build_flow_open(cx));
     click_on(cx, "build flow pick");
     wait(cx, "the flows", |cx| drawn(cx, "build flow repo"));
@@ -203,14 +212,14 @@ fn build_s_head_opens_another_flow_of_the_depot(cx: &mut TestAppContext) {
         })
     });
     assert!(!open(cx) && drawn(cx, "build stage new"));
-    // The copy of its flows is offered where the flow is the repository's.
-    assert!(drawn(cx, "build source words") && drawn(cx, "build source copy"));
+    // Its file is edited in place where the flow is the repository's.
+    assert!(drawn(cx, "build source words") && drawn(cx, "build flow edit"));
 }
 
 /// Build's head holds its pickers whole at every text size: the row is as high
 /// as they are, clear of the window's edge and of the row under it, and where
-/// the views leave the depot's no room for all of it, it is narrower with its
-/// mark in view. At the usual size its row is as every pane's.
+/// one row has no room for them and for what the head offers, that has the
+/// second. At the usual size its row is as every pane's.
 #[gpui::test]
 fn build_s_pickers_are_whole_at_the_largest_text(cx: &mut TestAppContext) {
     let yard = Yard::start();
@@ -230,11 +239,15 @@ fn build_s_pickers_are_whole_at_the_largest_text(cx: &mut TestAppContext) {
         cx.simulate_resize(gpui::size(px(width), px(height)));
         cx.run_until_parked();
         let [head, depot, flow, views] =
-            ["flow head", "build depot", "build flow pick", "flow list"]
+            ["flow head", "build depot", "build flow pick", "build chat"]
                 .map(|at| bounds_of(cx, at));
         assert!(depot.size.height > px(metrics::PANE_HEAD), "{depot:?}");
         assert!(depot.top() >= head.top() + px(3.), "{width}: {depot:?}");
-        assert!(depot.right() < views.left(), "{width}: {depot:?} {views:?}");
+        assert!(
+            depot.right() < views.left() || views.top() >= depot.bottom(),
+            "{width}: {depot:?} {views:?}"
+        );
+        assert!(views.right() <= px(width) && views.bottom() <= head.bottom());
         assert!(depot.size.width >= usual.size.width / 2., "{depot:?}");
         assert!(
             flow.left() > depot.right() || flow.top() >= depot.bottom() + px(3.),
@@ -424,8 +437,8 @@ fn the_board_counts_what_waits_with_nothing_under_way(cx: &mut TestAppContext) {
 }
 
 /// The head says nothing more of a plain flow of the yard's own, and of a
-/// repository's where it comes from, with its copy and the words of its
-/// confirmation.
+/// repository's where it comes from, with the way to its file and, over that,
+/// what a save of it comes to.
 #[gpui::test]
 fn build_s_head_says_where_a_repository_s_flow_comes_from(cx: &mut TestAppContext) {
     let yard = Yard::start();
@@ -433,18 +446,25 @@ fn build_s_head_says_where_a_repository_s_flow_comes_from(cx: &mut TestAppContex
     yard.answer("Flows", &panel_flows());
     let line = panel_line(&numbered("the check", 12));
     yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let text = "backlog -> new\nnew -> closed\n";
+    let file = (".yardr/flows/repo.flow", text);
+    yard.repository("yardr", &"abcdef01".repeat(5), &[file]);
     let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
-    assert!(drawn(cx, "build meta") && !drawn(cx, "build source words"));
+    assert!(drawn(cx, "build meta") && !drawn(cx, "build flow edit"));
     view.update_in(cx, |v, window, cx| {
         let repo = Selected::Flow("yardr".into(), "repo".into(), "".into());
         v.select(repo, window, cx)
     });
     wait(cx, "the repository's flow", |cx| {
-        drawn(cx, "build source words") && drawn(cx, "build source copy")
+        drawn(cx, "build source words") && drawn(cx, "build flow edit")
     });
-    click_on(cx, "build source copy");
-    wait(cx, "the confirmation", |cx| {
-        drawn(cx, "build source copy weight") && drawn(cx, "build source copy confirm")
+    click_on(cx, "build flow edit");
+    wait(cx, "the editor", |cx| drawn(cx, "build flowfile editor"));
+    stage_type(&view, cx, &format!("{text}# Slower.\n"));
+    click_on(cx, "build flowfile editor save");
+    wait(cx, "the review", |cx| {
+        drawn(cx, "build flowfile editor review weight")
+            && drawn(cx, "build flowfile editor confirm")
     });
 }
 
@@ -514,7 +534,7 @@ fn a_bead_that_waits_for_you_says_so_in_the_list_and_on_the_board(cx: &mut TestA
         said("yd-asked")
     );
     assert!(!said("yd-asked").contains("agent"), "{}", said("yd-asked"));
-    assert!(said("yd-queued").ends_with("waits for an agent"));
+    assert!(said("yd-queued").ends_with("waits for a seat"));
     assert!(
         said("yd-named").ends_with("waits for you, ada"),
         "{}",
@@ -536,7 +556,7 @@ fn a_bead_that_waits_for_you_says_so_in_the_list_and_on_the_board(cx: &mut TestA
     }
     let said = |card: &str, bead: &str| measured_text(&format!("{card} meta {bead}")).0;
     assert!(said("card", "yd-asked").ends_with("waits for you"));
-    assert!(said("card", "yd-queued").ends_with("waits for an agent"));
+    assert!(said("card", "yd-queued").ends_with("waits for a seat"));
     // Its remark says it, so the line over it does not.
     assert!(drawn(cx, "card remark yd-named"));
     assert!(!said("card", "yd-named").contains("waits for"));
@@ -552,14 +572,16 @@ fn a_bead_that_waits_for_you_says_so_in_the_list_and_on_the_board(cx: &mut TestA
     assert!(said("elsewhere card", "yd-pinned").ends_with("waits for you"));
 }
 
-/// A stage gone wrong has the fault's triangle on the Overview's track and on
-/// a flow's strip, though a bead there waits for the person, and says so
+/// A stage where work failed has the fault's mark on the Overview's track and
+/// on the flow's own, though a bead there waits for the person, and says so
 /// under the pointer; the dot of the accent is a wait's alone.
 #[gpui::test]
 fn a_stage_gone_wrong_is_not_drawn_as_one_that_waits_for_you(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_of_jo(&yard);
-    yard.answer("Flows", &flows_that_wait());
+    let failed = flows_that_wait().replace(r#""remark":"held""#, r#""remark":"stalled""#);
+    assert!(failed.contains("stalled"));
+    yard.answer("Flows", &failed);
     yard.answer("Waiting", &waiting_of(&["yd-asked", "yd-named"]));
     let (view, cx) = on_lines(&yard, 1280., cx);
     wait(cx, "the track", |cx| drawn(cx, "panel track yardr default"));
@@ -573,34 +595,20 @@ fn a_stage_gone_wrong_is_not_drawn_as_one_that_waits_for_you(cx: &mut TestAppCon
         v.select(flow, window, cx);
         v.change(cx, |m| m.set_flow_view(FlowView::List));
     });
-    wait(cx, "the strip", |cx| drawn(cx, "flow knot default review"));
-    let about = said(cx, "flow knot default review");
+    wait(cx, "the strip", |cx| {
+        drawn(cx, "panel station yardr default review open")
+    });
+    let about = said(cx, "panel station yardr default review open");
     assert!(about.contains("Something is wrong here."), "{about}");
-    let about = said(cx, "flow knot default new");
+    let about = said(cx, "panel station yardr default new open");
     assert!(about.contains("A bead here waits for you."), "{about}");
 }
 
-/// Where the Overview's filters or a track's stages run past the pane a mark
-/// at its edge says that more follow, and a flow's name keeps its room before
-/// its backlog is said; where they fit there is no mark.
+/// Where the Overview's totals or a track's stages run past the pane they
+/// wrap, so that none is out of view, and a flow's name keeps its room before
+/// its backlog is said.
 #[gpui::test]
-fn the_overview_says_that_more_stands_past_its_edge(cx: &mut TestAppContext) {
-    use super::metrics::{PANE_SIDE, panel_head_backlog_fits, segments_overflow, track_overflows};
-    let filters = [6, 8, 17, 6, 6];
-    for (pane, more) in [(272., true), (390., true), (608., false), (932., false)] {
-        assert_eq!(segments_overflow(pane, 16., &filters), more, "{pane}");
-    }
-    // Two stages fit the pane the window's floor leaves, and three do not;
-    // nor do two at twice the text size.
-    let floor = WINDOW_MIN - 64. - 270.;
-    assert!(!track_overflows(floor, 16., 2) && track_overflows(floor, 16., 3));
-    assert!(track_overflows(floor, 32., 2));
-    assert!(floor - 2. * PANE_SIDE > 0.);
-    // "default", "2 waiting for you" and "2 in backlog".
-    assert!(!panel_head_backlog_fits(290., 16., 7, 17, 12));
-    assert!(panel_head_backlog_fits(608., 16., 7, 17, 12));
-    assert!(!panel_head_backlog_fits(608., 16., 7, 17, 0));
-
+fn the_overview_keeps_what_it_says_inside_its_edge(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_of_jo(&yard);
     yard.answer("Flows", &flows_that_wait());
@@ -610,18 +618,25 @@ fn the_overview_says_that_more_stands_past_its_edge(cx: &mut TestAppContext) {
     wait(cx, "who it waits for", |cx| {
         drawn(cx, "panel head yardr default status")
     });
-    for mark in ["panel stats more", "panel track more yardr default"] {
-        assert!(drawn(cx, mark), "{mark}");
-        let at = bounds_of(cx, mark);
-        assert!(at.right() <= px(WINDOW_MIN), "{mark} is cut: {at:?}");
-    }
-    assert!(!drawn(cx, "panel head yardr default backlog"));
+    let whole = |cx: &mut VisualTestContext, wide: f32| {
+        for at in [
+            "stat transit",
+            "lines filter",
+            "panel head yardr default name",
+            "panel head yardr default status",
+            "panel head yardr default backlog",
+            "panel station yardr default new",
+            "panel station yardr default review",
+            "panel station yardr default merged",
+        ] {
+            let at = bounds_of(cx, at);
+            assert!(at.size.width > px(0.) && at.right() <= px(wide), "{at:?}");
+        }
+    };
+    whole(cx, WINDOW_MIN);
     cx.simulate_resize(gpui::size(px(1280.), px(800.)));
     cx.run_until_parked();
-    for mark in ["panel stats more", "panel track more yardr default"] {
-        assert!(!drawn(cx, mark), "{mark}");
-    }
-    assert!(drawn(cx, "panel head yardr default backlog"));
+    whole(cx, 1280.);
 }
 
 /// The drawer of a stage keeps what it shows while the line is read again,
@@ -694,4 +709,308 @@ fn a_bead_s_page_calls_the_reader_you(cx: &mut TestAppContext) {
         wait(cx, "the page", |cx| drawn(cx, &at));
         assert_eq!(measured_text(&at).0, says);
     }
+}
+
+/// A row under the pointer on an open depot's ground is told from that ground
+/// and from the chosen row in both looks. A Mac marks no row under the
+/// pointer, so its veil is clear.
+#[test]
+fn a_hovered_row_on_the_recess_differs_from_it_and_from_the_open_row() {
+    use crate::theme::veiled;
+    for look in [Look::Light, Look::Dark] {
+        let palette = Palette::of(look, WindowAppearance::Light);
+        let hover = veiled(palette.under_pointer(false), palette.ground);
+        assert_ne!(hover, palette.ground);
+        assert_ne!(hover, palette.open);
+    }
+}
+
+#[gpui::test]
+fn an_idle_yard_still_lists_its_lines(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut flows: Value = serde_json::from_str(&flows_panel()).unwrap();
+    let drafts = flows["result"]["depots"][2].take();
+    yard.answer(
+        "Flows",
+        &json!({"result":{"depots":[drafts],"travelling":0}}).to_string(),
+    );
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    to_timetable(&view, cx);
+    click_on(cx, "row arrivals");
+    wait(cx, "idle flow", |cx| {
+        drawn(cx, "panel quiet drafts default")
+    });
+    assert!(!drawn(cx, "stat moving"));
+    click_on(cx, "panel quiet drafts default");
+    wait(cx, "idle flow selected", |cx| {
+        drawn(cx, "flow strip default") && drawn(cx, "row drafts")
+    });
+}
+
+#[gpui::test]
+fn ask_yardmaster_keeps_the_draft_and_inserts_the_bead_only_once(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_two_beads(&yard);
+    let mail = "over in bead-a after yd-zulu";
+    mails(&yard, &[mail]);
+    let (view, cx) = opened(&yard, &[mail], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.simulate_input("Keep this draft");
+    for _ in 0..2 {
+        click(cx, 12, mail, 10, 1.);
+        wait(cx, "drawer ready", |cx| drawn(cx, "bead title bead-a"));
+        click_on(cx, "ask yardmaster");
+        assert_eq!(drawer_of(&view, cx), None);
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Conversation("yardmaster".into()))
+        );
+        assert_eq!(typed(&view, cx), "Keep this draft\nbead-a ");
+    }
+    cx.simulate_input("What changed?");
+    assert_eq!(typed(&view, cx), "Keep this draft\nbead-a What changed?");
+    assert!(!yard.calls().iter().any(|m| m == "Mail" || m == "MailPeer"));
+}
+
+#[gpui::test]
+fn line_edit_returns_to_the_same_rows_on_escape(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &flows_landings());
+    yard.answer_for("Line", "depot", "yardr", &panel_line("review").to_string());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(540.)));
+    to_timetable(&view, cx);
+    open_flow_list(&view, cx, "yardr", "default");
+    click_on(cx, "flow group default new");
+    view.update(cx, |v, cx| {
+        v.decision.set_offset(gpui::point(px(0.), px(-100.)));
+        cx.notify();
+    });
+    let before = bounds_of(cx, "flow row yd-b6");
+    assert!(view.read_with(cx, |v, _| v.decision.offset().y < px(0.)));
+    click_on(cx, "edit line");
+    wait(cx, "the editor", |cx| drawn(cx, "build stage new"));
+    assert_eq!(view.read_with(cx, |v, _| v.decision.offset().y), px(0.));
+    cx.simulate_keystrokes("escape");
+    wait(cx, "the list", |cx| drawn(cx, "edit line"));
+    assert_eq!(bounds_of(cx, "flow row yd-b6"), before);
+    assert!(!drawn(cx, "flow row yd-work"));
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn lines_depot_settings_open_copy_and_close_with_the_depot(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &flows_board());
+    yard.answer("Arrivals", &arrivals_board());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let opened = opened_pages(&view, cx);
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("My project");
+    std::fs::create_dir(&folder).unwrap();
+    let program = standin::make(dir.path());
+    standin::answers(
+        &program,
+        "depot-show",
+        0,
+        &json!({
+            "name":"yardr", "kind":"git", "path":folder, "base":"origin/main"
+        }),
+    );
+    to_timetable(&view, cx);
+    cx.run_until_parked();
+    click_on(cx, "row yardr");
+    view.update(cx, |v, _| {
+        v.switch_program = Some(program);
+        v.switch_path = Some("/usr/bin:/bin".into());
+    });
+    click_on(cx, "depot settings");
+    wait(cx, "the local depot", |cx| drawn(cx, "open depot folder"));
+    assert!(!drawn(cx, "copy depot remote"));
+    click_on(cx, "copy depot path");
+    assert_eq!(clipboard(cx).as_deref(), folder.to_str());
+    click_on(cx, "open depot folder");
+    assert_eq!(
+        opened.borrow().as_slice(),
+        [crate::save::file_url(
+            folder.to_str().unwrap(),
+            cfg!(windows)
+        )]
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "depot drawer"));
+    cx.simulate_keystrokes("alt-d");
+    cx.run_until_parked();
+    assert!(drawn(cx, "depot drawer"));
+    click_on(cx, "row footplate");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "depot drawer"));
+    click_on(cx, "depot settings");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "copy depot path"));
+    click_on(cx, "close depot");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "depot drawer"));
+}
+
+#[test]
+fn lines_depot_summary_counts_all_lines_and_handles_missing_kinds() {
+    use crate::window::arrivals::depot_summary;
+    use gpui_kit::assets::IconName;
+
+    let mut depot = FlowDepot::default();
+    let (icon, text) = depot_summary(&depot);
+    assert!(icon.is_none());
+    assert_eq!(text, "0 lines · 0 in transit");
+
+    depot.kind = "dir".into();
+    depot.flows.push(Flow::default());
+    let (icon, text) = depot_summary(&depot);
+    assert!(matches!(icon, Some(IconName::Folder)));
+    assert_eq!(text, "Directory · 1 line · 0 in transit");
+
+    depot.kind = "git".into();
+    depot.flows.push(Flow::default());
+    depot.travelling = 8;
+    let (icon, text) = depot_summary(&depot);
+    assert!(matches!(icon, Some(IconName::GitBranch)));
+    assert_eq!(text, "Git repository · 2 lines · 8 in transit");
+}
+
+#[gpui::test]
+fn lines_sample_remote_copies_and_opens_the_full_url(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &flows_board());
+    yard.answer("Arrivals", &arrivals_board());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let opened = opened_pages(&view, cx);
+    to_timetable(&view, cx);
+    wait(cx, "the depot", |cx| drawn(cx, "row footplate"));
+    click_on(cx, "row footplate");
+    view.update(cx, |v, cx| {
+        v.depot_panel = Some(crate::window::depot::DepotPanel::sample_repository());
+        cx.notify();
+    });
+    wait(cx, "the remote", |cx| drawn(cx, "copy depot remote"));
+    let url = "https://github.com/yardr-dev/footplate";
+    click_on(cx, "copy depot remote");
+    assert_eq!(clipboard(cx).as_deref(), Some(url));
+    click_on(cx, "open depot remote");
+    assert_eq!(opened.borrow().as_slice(), [url]);
+    click_on(cx, "copy depot path");
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("/home/jo/projects/footplate")
+    );
+}
+
+#[gpui::test]
+fn the_line_view_keeps_long_group_names_inside_the_list(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Arrivals", &arrivals_board());
+    yard.answer("Flows", &flows_mixed_groups());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    to_timetable(&view, cx);
+    open_flow_list(&view, cx, "yardr", "default");
+    for text in [settings::TEXT_MIN, settings::TEXT, settings::TEXT_MAX] {
+        view.update(cx, |v, cx| {
+            v.set(
+                Settings {
+                    text,
+                    ..v.settings.clone()
+                },
+                cx,
+            )
+        });
+        let new = bounds_of(cx, "flow group default new");
+        let review = bounds_of(cx, "flow group default review");
+        assert_eq!(new.size.height, review.size.height);
+        assert!(bounds_of(cx, "flow group count default new 1").right() <= new.right());
+    }
+}
+
+#[gpui::test]
+fn a_line_s_click_shows_every_backlog_row_and_landed_beads_in_order(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Arrivals", &arrivals_board());
+    yard.answer("Flows", &flows_landings());
+    yard.answer_for("Bead", "bead", "yd-r9pn", &bead_landed());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(1100.)));
+    to_timetable(&view, cx);
+    open_flow_list(&view, cx, "yardr", "default");
+    assert!(drawn(cx, "flow group count default backlog 8"));
+    for n in 1..=8 {
+        assert!(drawn(cx, &format!("flow row yd-b{n}")));
+    }
+    for bead in ["yd-work", "yd-zulu", "yd-blocked", "yd-plain"] {
+        assert!(drawn(cx, &format!("flow row {bead}")), "{bead}");
+    }
+    assert!(!drawn(cx, "flow landed yd-r9pn"));
+    click_on(cx, "flow group default merged");
+    wait(cx, "the landings", |cx| drawn(cx, "flow landed yd-q04p"));
+    assert!(
+        bounds_of(cx, "flow landed yd-r9pn").top() < bounds_of(cx, "flow landed yd-q04p").top()
+    );
+    click_on(cx, "flow landed yd-r9pn");
+    wait(cx, "the preview", |cx| drawn(cx, "bead title yd-r9pn"));
+    click_on(cx, "drawer open");
+    wait(cx, "the landed bead", |cx| drawn(cx, "drawer collapse"));
+    assert_eq!(open_row(&view, cx), Some(Selected::Bead("yd-r9pn".into())));
+    cx.simulate_keystrokes("escape");
+    wait(cx, "back to the line", |cx| {
+        drawn(cx, "flow landed yd-q04p")
+    });
+    cx.simulate_keystrokes("escape");
+    open_flow_list(&view, cx, "yardr", "no-landings");
+    assert!(!drawn(cx, "flow group no-landings merged"));
+}
+
+/// The bead sidebar's keys do what the shortcuts sheet says of them, though no
+/// binding names them, and rest while something stands over the sidebar.
+#[gpui::test]
+fn the_bead_sidebar_s_keys_do_what_the_sheet_says(cx: &mut TestAppContext) {
+    use crate::window::inspector::BeadTab;
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Arrivals", &arrivals_board());
+    yard.answer("Flows", &flows_panel());
+    yard.answer("Bead", &bead_zulu());
+    let (view, cx) = on_lines(&yard, 1440., cx);
+    open_flow_list(&view, cx, "yardr", "default");
+    click_on(cx, "flow row yd-zulu");
+    wait(cx, "the sidebar", |cx| drawn(cx, "bead title yd-zulu"));
+    let tab = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.inspector.side.tab);
+    for (keys, shown) in [
+        ("alt-2", BeadTab::Activity),
+        ("alt-3", BeadTab::Details),
+        ("alt-1", BeadTab::Description),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert!(tab(cx) == shown, "{keys}");
+    }
+    // Under what stands over the window they are nobody's.
+    cx.simulate_keystrokes("secondary-k");
+    assert!(view.read_with(cx, |v, _| v.going.is_some()));
+    cx.simulate_keystrokes("alt-2 alt-c");
+    assert!(tab(cx) == BeadTab::Description);
+    assert_eq!(clipboard(cx), None);
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("alt-c");
+    assert_eq!(clipboard(cx).as_deref(), Some("yd-zulu"));
+    cx.simulate_keystrokes("alt-enter");
+    wait(cx, "the bead whole", |cx| drawn(cx, "drawer collapse"));
+    cx.simulate_keystrokes("alt-enter");
+    wait(cx, "the sidebar again", |cx| {
+        drawer_of(&view, cx).as_deref() == Some("yd-zulu")
+    });
 }

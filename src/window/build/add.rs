@@ -24,7 +24,7 @@ pub(crate) struct WorkerFields {
     members: Vec<String>,
     like: String,
     templates: Picker,
-    /// The runner a Type tile asked for: the list holds that kind's groups
+    /// The runner the Type row asked for: the list holds that kind's groups
     /// alone, and New group… makes one of it. `None` lists every kind.
     pub(crate) kind: Option<&'static str>,
     /// A new command group's command.
@@ -90,7 +90,7 @@ pub(super) fn command_group_options(cmd: &str) -> Result<Vec<String>, String> {
 }
 
 /// A group in Who works it, by its name and what works it in the words of the
-/// Type tiles.
+/// panel's Type row.
 fn worker_choice(g: &Group) -> Option<Choice> {
     let name = &g.name;
     let words = match g.runner.as_str() {
@@ -124,7 +124,7 @@ fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
         w,
         cx,
     );
-    // The list a Type tile opened was shut with nobody picked: the stage is
+    // The list the Type row opened was shut with nobody picked: the stage is
     // of the type it was, and the panel says so again.
     cx.subscribe(&picker.state, |this, _, _: &DismissEvent, cx| {
         if let Some(edit) = &mut this.build_worker
@@ -309,7 +309,7 @@ impl WorkerFields {
         Some(fault_line("build form refused", why, palette))
     }
 
-    /// The runner of the group New group… makes: the tile's, else AI or
+    /// The runner of the group New group… makes: the Type row's, else AI or
     /// people as chosen.
     fn new_runner(&self) -> &'static str {
         self.kind
@@ -417,7 +417,7 @@ impl WorkerFields {
                 .child(label(title))
         };
         if self.worker == NEW && self.kind.is_some() {
-            // A Type tile chose the kind: the name, and what that kind needs.
+            // The Type row chose the kind: the name, and what that kind needs.
             block = block.child(
                 column("Group name")
                     .debug_selector(|| "build group name".into())
@@ -428,7 +428,7 @@ impl WorkerFields {
                 true => ("build type AI off", "build type People on"),
                 false => ("build type AI on", "build type People off"),
             };
-            // The Type tiles' words; the two are found by the names they had.
+            // The Type row's words; the two are found by the names they had.
             let kinds = [(ai, "Agents", None), (people, "People", None)];
             let types = ui::segmented(
                 "build type",
@@ -1007,11 +1007,13 @@ impl Footplate {
         cx.notify();
     }
 
+    /// The form of a stage being added, in the panel's place while it stands:
+    /// what it is called and who works it, what Add does or why it is held,
+    /// and the ready stages of the yard's lines under them.
     pub(super) fn build_naming(
         &self,
         depot: &str,
         flow: &LineFlow,
-        pane: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -1039,20 +1041,14 @@ impl Footplate {
         let mut block = div()
             .debug_selector(|| "build naming".into())
             .key_context(keys::FORM_CONTEXT)
-            .mx(px(build_margin(pane)))
-            .mt_2()
-            .mb_4()
-            .p_4()
-            .rounded(px(RADIUS_CARD))
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.raised)
+            .p_6()
+            .max_w(rems(READING_WIDTH / 16.))
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_4()
             .child(
                 div()
-                    .text_size(rems(TYPE_TITLE))
+                    .text_size(rems(crate::theme::TYPE_SECTION))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(p.title()),
             )

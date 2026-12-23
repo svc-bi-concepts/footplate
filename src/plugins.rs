@@ -38,7 +38,7 @@ const NO_LAUNCHER: &str = "This build has no launcher for views on this system";
 
 #[cfg(any(target_os = "linux", test, all(debug_assertions, unix)))]
 const NAMESPACES_REFUSED: &str =
-    "The kernel or a security module refused user namespaces for bubblewrap";
+    "Views need bubblewrap 0.8 or later and permission to create user namespaces";
 
 /// Only opening the view needs a launcher. Its signed package can still
 /// be inspected, installed and managed.
@@ -618,7 +618,7 @@ impl Plugin {
     fn command(
         &self,
         source: Packages<'_>,
-        nodes: &[String],
+        nodes: &[linux::RenderNode],
     ) -> Result<(std::process::Command, Stage)> {
         let bytes = read(&self.path, MAX)?;
         let zip = self.payload(source, &bytes)?;
@@ -747,24 +747,33 @@ mod linux {
         PROBE.get_or_init(probe).result()
     }
 
+    // --unshare-all alone only tries to create a user namespace. Require
+    // one and forbid nesting, both for the check and for every view.
+    fn bubblewrap() -> Command {
+        let mut cmd = Command::new(BWRAP);
+        cmd.env_clear().args([
+            "--unshare-all",
+            "--unshare-user",
+            "--disable-userns",
+            "--die-with-parent",
+        ]);
+        cmd
+    }
+
+    pub(super) fn probe_command() -> Command {
+        let mut cmd = bubblewrap();
+        cmd.args(["--ro-bind", "/", "/", "/bin/true"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd
+    }
+
     #[cfg(target_os = "linux")]
     fn probe() -> Probe {
         use std::time::{Duration, Instant};
-        let mut child = match Command::new(BWRAP)
-            .env_clear()
-            .args([
-                "--unshare-all",
-                "--die-with-parent",
-                "--ro-bind",
-                "/",
-                "/",
-                "/bin/true",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
+
+        let mut child = match probe_command().spawn() {
             Ok(child) => child,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Probe::Missing,
             Err(_) => return Probe::Failed,
@@ -784,37 +793,79 @@ mod linux {
         failure
     }
 
+    pub(super) struct RenderNode {
+        path: PathBuf,
+        char_link: PathBuf,
+        render: PathBuf,
+        device: PathBuf,
+    }
+
+    pub(super) fn render_node(
+        name: &str,
+        major: u32,
+        minor: u32,
+        canonical: impl Fn(&Path) -> Option<PathBuf>,
+    ) -> Option<RenderNode> {
+        let digits = name.strip_prefix("renderD")?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let char_link = PathBuf::from(format!("/sys/dev/char/{major}:{minor}"));
+        let render = canonical(&char_link)?;
+        let device = canonical(&char_link.join("device"))?;
+        // Never substitute an ancestor or a different device if the
+        // render node disappeared or its links don't match.
+        let devices = Path::new("/sys/devices");
+        if device == devices
+            || !device.starts_with(devices)
+            || render != device.join("drm").join(name)
+        {
+            return None;
+        }
+        Some(RenderNode {
+            path: Path::new("/dev/dri").join(name),
+            char_link,
+            render,
+            device,
+        })
+    }
+
     #[cfg(target_os = "linux")]
-    pub(super) fn render_nodes() -> Vec<String> {
-        use std::os::unix::fs::FileTypeExt;
+    pub(super) fn render_nodes() -> Vec<RenderNode> {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
         let Ok(entries) = std::fs::read_dir("/dev/dri") else {
             return Vec::new();
         };
         entries
             .flatten()
-            .filter(|item| item.file_type().is_ok_and(|t| t.is_char_device()))
-            .filter_map(|item| item.file_name().into_string().ok())
+            .filter_map(|item| {
+                let metadata = item.metadata().ok()?;
+                if !metadata.file_type().is_char_device() {
+                    return None;
+                }
+                let dev = metadata.rdev();
+                render_node(
+                    item.file_name().to_str()?,
+                    libc::major(dev),
+                    libc::minor(dev),
+                    |path| path.canonicalize().ok(),
+                )
+            })
             .collect()
     }
 
     pub(super) fn command(
         view: &Manifest,
         stage: &Path,
-        nodes: &[String],
+        nodes: &[RenderNode],
         read_link: impl Fn(&str) -> Option<PathBuf>,
     ) -> Result<Command, &'static str> {
-        let mut cmd = Command::new(BWRAP);
-        cmd.env_clear()
-            .stdin(Stdio::piped())
+        let mut cmd = bubblewrap();
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .args([
-                "--unshare-all",
-                "--die-with-parent",
-                "--new-session",
-                "--clearenv",
-            ])
+            .args(["--new-session", "--clearenv"])
             .args(["--ro-bind", "/usr/lib", "/usr/lib"])
             .args(["--ro-bind-try", "/usr/lib64", "/usr/lib64"])
             .args(["--ro-bind", "/usr/share", "/usr/share"]);
@@ -832,22 +883,17 @@ mod linux {
             .args(["--setenv", "HOME", "/home/view"])
             .args(["--setenv", "XDG_RUNTIME_DIR", "/tmp"]);
         if view.allows("gpu") {
-            for path in ["/sys/dev", "/sys/devices", "/sys/class/drm"] {
-                cmd.args(["--ro-bind", path, path]);
+            if nodes.is_empty() {
+                return Err(
+                    "This view needs a GPU render node in /dev/dri with a matching sysfs entry",
+                );
             }
-            let mut found = false;
-            for name in nodes {
-                if name
-                    .strip_prefix("renderD")
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                {
-                    let path = format!("/dev/dri/{name}");
-                    cmd.args(["--dev-bind", &path, &path]);
-                    found = true;
-                }
-            }
-            if !found {
-                return Err("This view needs a GPU render node in /dev/dri");
+            for node in nodes {
+                // A bind at the char link itself would move the render
+                // directory and break its relative link back to the device.
+                cmd.arg("--ro-bind").arg(&node.device).arg(&node.device);
+                cmd.arg("--symlink").arg(&node.render).arg(&node.char_link);
+                cmd.arg("--dev-bind").arg(&node.path).arg(&node.path);
             }
         }
         cmd.arg("--ro-bind")
@@ -1103,10 +1149,21 @@ pub(crate) mod tests {
     #[test]
     fn bubblewrap_refusals_say_which_check_failed() {
         use linux::Probe;
+        let cmd = linux::probe_command();
+        assert_eq!(cmd.get_program(), "/usr/bin/bwrap");
+        assert_eq!(cmd.get_envs().count(), 0);
+        assert!(
+            cmd.get_args().eq(
+                "--unshare-all --unshare-user --disable-userns --die-with-parent
+                --ro-bind / / /bin/true"
+                    .split_whitespace()
+            )
+        );
         assert_eq!(Probe::Ready.result(), Ok(()));
         for (outcome, words) in [
             (Probe::Missing, "Install bubblewrap at /usr/bin/bwrap"),
-            (Probe::Refused, "refused user namespaces"),
+            (Probe::Refused, "bubblewrap 0.8 or later"),
+            (Probe::Refused, "user namespaces"),
             (Probe::TimedOut, "timed out"),
             (Probe::Failed, "Could not run"),
         ] {
@@ -1118,15 +1175,30 @@ pub(crate) mod tests {
     fn only_a_gpu_view_gets_render_nodes_and_it_needs_one() {
         let mut view = checked(OLD, TEST, SOURCE.os, SOURCE.arch).unwrap().0.view;
         let stage = Path::new("/private/stage");
+        let node = |name: &str, minor, device: &str| {
+            linux::render_node(name, 226, minor, |path| {
+                let char_link = PathBuf::from(format!("/sys/dev/char/226:{minor}"));
+                if path == char_link {
+                    Some(Path::new(device).join("drm").join(name))
+                } else {
+                    assert_eq!(path, char_link.join("device"));
+                    Some(device.into())
+                }
+            })
+        };
+        let first = "/sys/devices/pci0000:00/0000:00:02.0";
+        for name in ["card0", "renderD", "renderD+1", "renderD0/foo"] {
+            assert!(node(name, 128, first).is_none());
+        }
+        for path in ["/sys/devices", "/sys/devices-other", "/sys/class/drm"] {
+            assert!(node("renderD128", 128, path).is_none());
+        }
+        assert!(linux::render_node("renderD128", 226, 128, |_| None).is_none());
+        assert!(linux::render_node("renderD128", 226, 128, |_| Some(first.into())).is_none());
         let nodes = [
-            "card0",
-            "renderD",
-            "renderD+1",
-            "renderD0/foo",
-            "renderD128",
-            "renderD130",
-        ]
-        .map(String::from);
+            node("renderD128", 128, first).unwrap(),
+            node("renderD130", 131, "/sys/devices/pci0000:00/0000:00:03.0").unwrap(),
+        ];
         let args = |view: &Manifest, merged: bool| {
             let command = linux::command(view, stage, &nodes, |path| match (merged, path) {
                 (true, "/lib") => Some("usr/lib".into()),
@@ -1141,16 +1213,20 @@ pub(crate) mod tests {
                 .map(|a| a.to_str().unwrap().to_owned())
                 .collect::<Vec<_>>()
         };
-        let common = "--unshare-all --die-with-parent --new-session --clearenv
+        let common = "--unshare-all --unshare-user --disable-userns --die-with-parent
+            --new-session --clearenv
             --ro-bind /usr/lib /usr/lib --ro-bind-try /usr/lib64 /usr/lib64
             --ro-bind /usr/share /usr/share";
         let split = "--ro-bind /lib /lib --ro-bind-try /lib64 /lib64";
         let merged = "--symlink usr/lib /lib --symlink /usr/lib64 /lib64";
         let private = "--proc /proc --dev /dev --tmpfs /tmp --dir /home/view
             --setenv HOME /home/view --setenv XDG_RUNTIME_DIR /tmp";
-        let gpu = "--ro-bind /sys/dev /sys/dev --ro-bind /sys/devices /sys/devices
-            --ro-bind /sys/class/drm /sys/class/drm
+        let gpu =
+            "--ro-bind /sys/devices/pci0000:00/0000:00:02.0 /sys/devices/pci0000:00/0000:00:02.0
+            --symlink /sys/devices/pci0000:00/0000:00:02.0/drm/renderD128 /sys/dev/char/226:128
             --dev-bind /dev/dri/renderD128 /dev/dri/renderD128
+            --ro-bind /sys/devices/pci0000:00/0000:00:03.0 /sys/devices/pci0000:00/0000:00:03.0
+            --symlink /sys/devices/pci0000:00/0000:00:03.0/drm/renderD130 /sys/dev/char/226:131
             --dev-bind /dev/dri/renderD130 /dev/dri/renderD130";
         let run = "--ro-bind /private/stage /view --chdir /view -- /view/render";
         let expected = |libs: &str, extra: &str| {
@@ -1165,12 +1241,10 @@ pub(crate) mod tests {
         view.permissions.push("gpu".into());
         assert_eq!(args(&view, false), expected(split, gpu));
         assert_eq!(args(&view, true), expected(merged, gpu));
-        for absent in [&nodes[..0], &nodes[..4]] {
-            assert_eq!(
-                linux::command(&view, stage, absent, |_| None).unwrap_err(),
-                "This view needs a GPU render node in /dev/dri"
-            );
-        }
+        assert_eq!(
+            linux::command(&view, stage, &[], |_| None).unwrap_err(),
+            "This view needs a GPU render node in /dev/dri with a matching sysfs entry"
+        );
     }
     #[test]
     fn staging_survives_another_launch_and_is_reclaimed_after_a_crash() {
@@ -1186,6 +1260,24 @@ pub(crate) mod tests {
         reclaim(root.path()).unwrap();
         assert!(!path.exists());
         drop(inherited);
+    }
+    // The clone stands for the copy a child holds while it is started.
+    #[test]
+    fn a_lock_let_go_is_free_while_a_copy_of_its_file_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let guard = lock(root.path()).unwrap();
+        let _copy = guard.0.try_clone().unwrap();
+        assert!(lock(root.path()).is_err());
+        drop(guard);
+        drop(lock(root.path()).unwrap());
+
+        let (e, zip) = checked(NEW, TEST, "linux", "x86_64").unwrap();
+        let stage = unpack(root.path(), zip, &e.view, "linux").unwrap();
+        let _copy = stage._lease.0.try_clone().unwrap();
+        let path = stage._dir.keep();
+        drop(stage._lease);
+        reclaim(root.path()).unwrap();
+        assert!(!path.exists());
     }
     #[test]
     fn rejects_tampering_wrong_signer_and_unsafe_paths() {

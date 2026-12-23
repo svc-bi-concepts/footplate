@@ -1,10 +1,12 @@
 // A one-pixel Lines view for proof-view-linux.sh. The signed package
 // carries the host's paths and listener port, since the cage clears env.
 // Return zero for access and errno for failure. Fork is informational.
+#define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <sched.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -70,10 +72,12 @@ static int line(FILE *file, char *path) {
 int main(void) {
     unsigned short port;
     char home[PATH_MAX], runtime[PATH_MAX], x11[PATH_MAX], wayland[PATH_MAX], node[PATH_MAX];
+    char device[PATH_MAX], outside[PATH_MAX];
     FILE *targets = fopen("assets/targets", "r");
     if (!targets || fscanf(targets, "%hu\n", &port) != 1 ||
         !line(targets, home) || !line(targets, runtime) || !line(targets, x11) ||
-        !line(targets, wayland) || !line(targets, node)) return 1;
+        !line(targets, wayland) || !line(targets, node) ||
+        !line(targets, device) || !line(targets, outside)) return 1;
     fclose(targets);
     if (getchar() == EOF) return 1;
 
@@ -82,15 +86,24 @@ int main(void) {
     int network = reach((struct sockaddr *)&address, sizeof(address));
     int fork_error = -1;
     int shell_error = shell(&fork_error);
+    int render = access_file(node, O_RDWR);
+    int device_error = access_file(device, O_RDONLY);
+    int outside_error = access_file(outside, O_RDONLY);
+#ifdef __linux__
+    int userns = unshare(CLONE_NEWUSER) == 0 ? 0 : errno;
+#else
+    int userns = ENOSYS; // The Mac gate builds the probe. This cannot pass the proof.
+#endif
     char header[512];
     int length = snprintf(header, sizeof(header),
         "{\"api\":\"lines-v1\",\"id\":1,\"size\":[1,1],\"probe\":{"
         "\"tcp\":%d,\"home\":%d,\"runtime\":%d,\"x11_dir\":%d,\"x11\":%d,"
-        "\"wayland\":%d,\"write\":%d,\"fork\":%d,\"shell\":%d,\"render\":%d}}",
+        "\"wayland\":%d,\"write\":%d,\"fork\":%d,\"shell\":%d,\"render\":%d,"
+        "\"device\":%d,\"outside\":%d,\"userns\":%d}}",
         network, access_file(home, O_RDONLY), access_file(runtime, O_RDONLY),
         access_file("/tmp/.X11-unix", O_RDONLY), display(x11), display(wayland),
         access_file("/view/write-test", O_CREAT | O_EXCL | O_WRONLY),
-        fork_error, shell_error, access_file(node, O_RDWR));
+        fork_error, shell_error, render, device_error, outside_error, userns);
     if (length <= 0 || (size_t)length >= sizeof(header)) return 1;
     unsigned char prefix[] = {length & 255, (length >> 8) & 255, 0, 0};
     unsigned char pixel[] = {0, 0, 0, 255};

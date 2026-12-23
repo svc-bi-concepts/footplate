@@ -1103,7 +1103,16 @@ fn a_page_s_foot_draws_no_bar_or_cap_with_hints_off_and_the_page_has_the_bar_s_h
     sheet_lists(
         &view,
         cx,
-        &["c", "f", "[ \u{b7} ]", "\u{2191}\u{2193}", "o", "x", "r"],
+        &[
+            "c",
+            "f",
+            "a",
+            "[ \u{b7} ]",
+            "\u{2191}\u{2193}",
+            "o",
+            "x",
+            "r",
+        ],
     );
 
     // What the page asked to open: its two buttons say their keys.

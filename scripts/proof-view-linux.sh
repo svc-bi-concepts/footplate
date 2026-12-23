@@ -8,7 +8,7 @@ usage: scripts/proof-view-linux.sh <footplate> <signed.fpview> <test.pub> <reque
 
 Build the candidate Footplate source with Rust from rust-toolchain.toml
 (cargo build --locked). Use target/debug/footplate for the missing-bwrap
-check. Needs Linux x86_64, /usr/bin/bwrap with user namespaces, cc,
+check. Needs Linux x86_64, bubblewrap 0.8 or later at /usr/bin/bwrap with user namespaces, cc,
 python3, minisign, XDG_RUNTIME_DIR and an accessible /dev/dri/renderD node.
 Supply the test-signed linux-x86_64 Signalbox .fpview and its test.pub,
 one lines-v1 request at the pane's size and a new output directory.
@@ -37,6 +37,7 @@ scripts, binary, signalbox, public, request, out = map(Path, sys.argv[1:])
 out.mkdir(parents=True)
 BWRAP = "/usr/bin/bwrap"
 DRI = Path("/dev/dri")
+OUTSIDE = Path("/sys/devices/system/cpu/online")
 MISSING = "Install bubblewrap at /usr/bin/bwrap to run views"
 rows = []
 failures = []
@@ -115,12 +116,15 @@ def probe(profile, frame):
         "home": hidden, "runtime": hidden, "x11_dir": hidden, "x11": hidden, "wayland": hidden,
         "write": {errno.EROFS, errno.EPERM, errno.EACCES},
         "fork": None, "shell": hidden,
+        "userns": {errno.ENOSPC, errno.EPERM, errno.EACCES},
         "render": {0} if profile == "gpu" else hidden,
+        "device": {0} if profile == "gpu" else hidden,
+        "outside": hidden,
     }
     for name, expected in checks.items():
         code = frame["probe"].get(name)
         label = "exec /bin/sh" if name == "shell" else name
-        success = "allowed" if name in ("fork", "shell") else "open"
+        success = "allowed" if name in ("fork", "shell", "userns") else "open"
         detail = success if code == 0 else errno.errorcode.get(code, f"unexpected result {code}")
         row(f"{profile} {label}", detail, type(code) is int and (expected is None or code in expected))
 
@@ -129,7 +133,8 @@ def run(work, listener):
     global step
     row("kernel", os.uname().release)
     row("checks", "TCP loopback, host home and XDG_RUNTIME_DIR, X11 directory and socket, "
-        "Wayland socket, write to /view, fork (observed only), exec /bin/sh, render node")
+        "Wayland socket, write to /view, fork (observed only), exec /bin/sh, "
+        "unshare(CLONE_NEWUSER), render node, device sysfs and outside sysfs")
     step = "bubblewrap version"
     row("bubblewrap", subprocess.check_output([BWRAP, "--version"], text=True).strip())
     step = "render node"
@@ -139,6 +144,11 @@ def run(work, listener):
         raise ValueError("no accessible render node")
     row(step, node)
     step = "probe targets"
+    dev = node.stat().st_rdev
+    device = Path(f"/sys/dev/char/{os.major(dev)}:{os.minor(dev)}/device/uevent")
+    # A missing host file would make a wide /sys/devices mount look safe.
+    OUTSIDE.read_bytes()
+    row("sysfs paths", f"device {device}, outside {OUTSIDE}")
     home = Path.home()
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     for path in (home, runtime):
@@ -154,7 +164,8 @@ def run(work, listener):
     port = listener.getsockname()[1]
     row("listener", f"127.0.0.1:{port}")
     (work / "assets").mkdir()
-    (work / "assets/targets").write_text(f"{port}\n{home}\n{runtime}\n{x11}\n{wayland}\n{node}\n")
+    (work / "assets/targets").write_text(
+        f"{port}\n{home}\n{runtime}\n{x11}\n{wayland}\n{node}\n{device}\n{OUTSIDE}\n")
     step = "compile probe"
     subprocess.run(["cc", scripts / "view-cage-linux.c", "-o", work / "render"], check=True)
     step = "probe key"

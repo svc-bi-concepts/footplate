@@ -117,8 +117,13 @@ impl Footplate {
             Selected::Waiting(bead) => Some(bead.clone()),
             // The details draw "Reading the bead." and no block until the
             // bead is read; a drawer beside another row shuts as a bead
-            // opens full width, so none is open here.
-            Selected::Bead(bead) if model.has_moves(bead) && model.has_bead(bead) => {
+            // opens full width, so none is open here. Opened from Lines
+            // the moves end its Description, and no other tab has them.
+            Selected::Bead(bead)
+                if model.has_moves(bead)
+                    && model.has_bead(bead)
+                    && self.inspector.page_has_moves() =>
+            {
                 Some(bead.clone())
             }
             _ => None,

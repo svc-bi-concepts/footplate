@@ -173,6 +173,19 @@ impl Error {
         matches!(self, Error::Refused { code, .. } if matches!(code.as_str(), "away" | "no_answer" | "busy"))
     }
 
+    /// Whether what failed may pass by itself, so that a read is worth
+    /// asking again in a while: nothing answered, or not in time, or what
+    /// answered was the edge or a gateway and not the yard. An answer of
+    /// the yard's, a device or session that is let in no longer and what
+    /// cannot be read come back the same.
+    pub fn passes(&self) -> bool {
+        match self {
+            Error::Slow { .. } | Error::Down(_) | Error::Silent | Error::Gateway => true,
+            Error::Refused { .. } => self.edge_link(),
+            Error::Protocol(_) | Error::NotLetIn | Error::NotSignedIn | Error::NoDevice => false,
+        }
+    }
+
     /// Whether the call may have run all the same: the edge sent it down
     /// the link and heard nothing back in time. (Away and busy are
     /// answered before it is sent.)
@@ -372,11 +385,47 @@ pub struct BlobRef {
     /// pasted, and for a letter from before files carried names.
     #[serde(default)]
     pub name: String,
+    /// What a page declares itself to be: `deck` or `board`; empty for a
+    /// document, for a file that is no page, and from an older yard.
+    #[serde(default)]
+    pub page_kind: String,
+    /// A deck's slides or a board's frames, in file order: what a comment
+    /// on the page can point at ([`Client::comment_page`]). The yard lists
+    /// the first 200; empty on every other file and from an older yard.
+    #[serde(default, deserialize_with = "or_default")]
+    pub anchors: Vec<PageAnchor>,
+    /// How many slides or frames the file has, where that is more than
+    /// `anchors` lists; 0 otherwise.
+    #[serde(default)]
+    pub anchors_total: usize,
     /// On mail from a linked yard and on a hook delivery's file only: why
     /// this yard did not take the file, when it did not. There is none to
     /// ask for then, and no hash.
     #[serde(default)]
     pub not_taken: String,
+}
+
+/// One slide or frame of a page file: its element's `id`, and the first
+/// heading inside it, empty where it has none.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PageAnchor {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub heading: String,
+}
+
+/// Where a comment on a page points: a slide or a frame of one version, as
+/// that version had it, whatever a later one holds.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PageAt {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub heading: String,
+    /// The page's version, counted from 1.
+    #[serde(default)]
+    pub version: u64,
 }
 
 /// What `PutBlobPart` answers for a part: how many bytes of the file the
@@ -595,6 +644,9 @@ pub struct FlowStage {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct FlowBead {
     pub bead: String,
+    /// The bead's own type, independent of the flow's routing filters.
+    #[serde(default, rename = "type")]
+    pub bead_type: String,
     #[serde(default)]
     pub title: String,
     /// The expected arrival as the yard prints it: the usual range, one
@@ -682,6 +734,10 @@ pub struct LineFlow {
     /// on a yard from before the field (yardr-449y).
     #[serde(default)]
     pub shadows: Option<LineShadow>,
+    /// Optional comparison side, read at shadows.source. Older yards only
+    /// report whether a stage file differs.
+    #[serde(default, deserialize_with = "or_default")]
+    pub repository_stages: Vec<LineStage>,
     /// Beads stranded in this flow at stages it no longer has.
     #[serde(default, deserialize_with = "or_default")]
     pub warnings: Vec<String>,
@@ -952,42 +1008,37 @@ pub struct ReadyGroup {
     pub card: bool,
 }
 
-/// What `CopyRepoFlows` answers: the depot, the repository commit its
-/// flows were copied from, each flow copied into the yard's store, and
-/// the flow files it left in the repository (`kept`).
+/// A flow or stage file of a depot's repository as `DepotFile` reads it at
+/// the tip of the depot's base: the text as the repository has it, with
+/// `{{operator}}` where the `Line` read fills in a name, and the commit it
+/// was read at, which a save is held to. A file that is not there is
+/// `found` false and no error.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct CopiedFlows {
-    pub depot: String,
-    /// `repo@<commit>` of the checkout the flows were read at.
+pub struct DepotFile {
+    pub path: String,
     #[serde(default)]
-    pub source: String,
-    #[serde(default, deserialize_with = "or_default")]
-    pub flows: Vec<CopiedFlow>,
-    #[serde(default, deserialize_with = "or_default")]
-    pub kept: Vec<String>,
+    pub text: String,
+    #[serde(default)]
+    pub found: bool,
+    pub commit: String,
 }
 
-/// One flow `CopyRepoFlows` copied into the store: the bead type it
-/// governs, the repository file it came from, the store flow it is now
-/// (the depot's own `default` is `<depot>.default`, a typed flow gets
-/// `.local` after its name), how many stage files came with it, whether
-/// it replaced a flow already there, and the command that goes back to
-/// the repository's.
+/// What `DepotFile` answers to a save: the commit it made, on which base,
+/// and the remote it was pushed to.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct CopiedFlow {
-    /// The bead type, `""` for the depot's own: what the flow read before
-    /// the copy is matched to this one by.
-    #[serde(default, rename = "type")]
-    pub flow_type: String,
+pub struct DepotFileSaved {
+    pub commit: String,
+    pub base: String,
+    /// Empty where the depot's landings push nowhere: the commit is the
+    /// yard's alone.
     #[serde(default)]
-    pub from: String,
-    pub flow: String,
+    pub pushed_to: String,
+    /// The remote has the commit and the yard's own base is not at it yet;
+    /// `warning` then says why.
     #[serde(default)]
-    pub stage_files: usize,
+    pub behind: bool,
     #[serde(default)]
-    pub replaced: bool,
-    #[serde(default)]
-    pub back: String,
+    pub warning: String,
 }
 
 /// One crew member of the line, with its prompt where its config
@@ -2745,6 +2796,10 @@ pub struct BeadNote {
     /// The files it carries, in the order they were attached with.
     #[serde(default, deserialize_with = "or_default")]
     pub files: Vec<BlobRef>,
+    /// The slide or frame a comment on a page points at; none on a comment
+    /// on the whole page and on every other note.
+    #[serde(default)]
+    pub on: Option<PageAt>,
 }
 
 /// A published page as `Pages` lists it: the page bead's handle and title,
@@ -2777,9 +2832,40 @@ pub struct PageRow {
     pub host: Option<String>,
 }
 
+/// A recorded transition. Only moves still in the event log are served.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct StageMove {
+    pub from: String,
+    pub to: String,
+    pub at: String,
+    pub outcome: String,
+    pub instead_of: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct BeadNow {
+    pub session: Option<BeadSession>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct BeadSession {
+    pub group: String,
+    pub kind: String,
+    pub model: String,
+    pub state: String,
+    pub started_at: String,
+}
+
 /// One bead whole: body, stage, labels, notes and its asks.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Bead {
+    #[serde(default, deserialize_with = "or_default")]
+    pub moves: Vec<StageMove>,
+    #[serde(default)]
+    pub now: Option<BeadNow>,
     #[serde(default)]
     pub id: String,
     #[serde(default)]
@@ -4806,9 +4892,10 @@ impl Client {
     /// Who the token is: the user every call is made as, the device and
     /// the yard. Of a yard at an address only; the socket has no such path.
     pub fn me(&self) -> Result<Me> {
-        let (status, bytes, request) = self.get_body("/me", "", Some(CALL_TIMEOUT), |status| {
-            status == 200 || self.hosted() && status == 403
-        })?;
+        let (status, bytes, request, _) =
+            self.get_body("/me", "", Some(CALL_TIMEOUT), |status| {
+                status == 200 || self.hosted() && status == 403
+            })?;
         let sent = Sent {
             verb: "GET",
             path: "/me",
@@ -4881,7 +4968,8 @@ impl Client {
     }
 
     /// Sends a finite GET and reads the body where its status needs one,
-    /// and gives the status, the body and the edge's id for the request. A
+    /// and gives the status, the body, the edge's id for the request and
+    /// what the edge refused it for ([`Body::refusal`]). A
     /// timeout anywhere in the request or body gets the same one retry: the
     /// yard's `/me` and blob answers are safe to ask for again. A body that
     /// cannot be read leaves its line ([`Sent`]), as a try that fails
@@ -4892,7 +4980,7 @@ impl Client {
         headers: &str,
         timeout: Option<Duration>,
         read_body: impl Fn(u16) -> bool,
-    ) -> Result<(u16, Vec<u8>, Option<String>)> {
+    ) -> Result<Got> {
         if self.sealed() {
             // A sealed GET, whole like a sealed call: the same tries,
             // on the timeouts a plain GET is tried again for.
@@ -4913,7 +5001,9 @@ impl Client {
                             true => bytes,
                             false => Vec::new(),
                         };
-                        return Ok((status, bytes, request));
+                        // What the edge refuses outside the seal is an
+                        // error of the exchange already.
+                        return Ok((status, bytes, request, None));
                     }
                     Err(Error::Slow { sent: false, .. }) if tries > 1 => {
                         tries -= 1;
@@ -4947,7 +5037,7 @@ impl Client {
                     body.read_to_end(&mut bytes)
                         .map_err(|err| sent.failed(err.into()))?;
                 }
-                Ok((status, bytes, body.request))
+                Ok((status, bytes, body.request, body.refusal))
             })();
             match result {
                 // A GET whose connect gave up is asked again too: it sent
@@ -5540,7 +5630,7 @@ impl Client {
     /// file and the prompts of its groups and of the crew, whole. The
     /// operator's to read: on the socket the operator's alone, and over
     /// the listener a device of the operator's. Made when the context
-    /// drawer or Build stands on a depot anew, after a save or a copy, where
+    /// drawer or Build stands on a depot anew, after a save, where
     /// an event says that a flow changed, right before Build writes a flow, and
     /// for each other depot of the yard, once, as a prompt's editor opens,
     /// to say where the prompt is used.
@@ -5735,19 +5825,40 @@ impl Client {
         )
     }
 
-    /// Copies the depot's repository flows into the yard's store, whole
-    /// with their stage files, so that they edit in place as store flows
-    /// do; the repository's own are kept, and the yard says the command
-    /// that goes back to them. `weighed` is the client's word that its
-    /// person saw the change's weight and passed its gate: the yard
-    /// refuses the call without it. It goes only where it is said. Not a
-    /// read: a timeout on it may have copied them.
-    pub fn copy_repo_flows(&self, depot: &str, actor: &str, weighed: bool) -> Result<CopiedFlows> {
-        let mut args = json!({ "depot": depot, "actor": actor });
+    /// Reads a flow or stage file of a depot's repository at the tip of its
+    /// base. `DepotFile` with no `text` changes nothing; it is not in
+    /// `READS` all the same, since the same call with a text saves.
+    pub fn depot_file(&self, depot: &str, path: &str) -> Result<DepotFile> {
+        self.answer("DepotFile", json!({ "depot": depot, "path": path }))
+    }
+
+    /// Saves `text` whole as that file, in one commit on the depot's base,
+    /// pushed as the depot's landings push. `read_at` is the commit the file
+    /// was read at: one that changed since is refused, in the yard's words,
+    /// as is a remote that takes no push. `weighed` is the client's word that
+    /// its person saw the change's weight and passed its gate: the yard
+    /// refuses a save without it. Not a read: a timeout on it may have saved
+    /// the file.
+    pub fn save_depot_file(
+        &self,
+        depot: &str,
+        path: &str,
+        text: &str,
+        read_at: &str,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<DepotFileSaved> {
+        let mut args = json!({
+            "depot": depot,
+            "path": path,
+            "text": text,
+            "read_at": read_at,
+            "actor": actor,
+        });
         if weighed {
             args["weighed"] = json!(true);
         }
-        self.answer("CopyRepoFlows", args)
+        self.answer("DepotFile", args)
     }
 
     /// Every grant of the yard's sources: who may make which calls of
@@ -6220,6 +6331,26 @@ impl Client {
         self.call("AddNote", args).map(drop)
     }
 
+    /// Puts a comment on the page `bead` that points at one slide or frame
+    /// of it: the element `id` of the page file `hash`, which ties it to
+    /// that version's bytes. The yard refuses a place its versions do not
+    /// list. A comment on the whole page is [`Client::add_note`].
+    pub fn comment_page(
+        &self,
+        bead: &str,
+        text: &str,
+        hash: &str,
+        id: &str,
+        actor: &str,
+    ) -> Result<()> {
+        let at = format!("{hash}#{id}");
+        self.call(
+            "CommentPage",
+            json!({ "bead": bead, "text": text, "at": at, "actor": actor }),
+        )
+        .map(drop)
+    }
+
     /// Sends mail to a crew member or a user of this yard, with the files
     /// `files` names by the hash `PutBlob` answered, each with its base
     /// name. With one, the text may be empty. `on` is the one line the
@@ -6333,11 +6464,11 @@ impl Client {
             return Ok(None);
         }
         let path = format!("/blobs/{hash}");
-        let (status, bytes, request) = self.get_body(
+        let (status, bytes, request, refusal) = self.get_body(
             &path,
             "Connection: close\r\n",
             Some(CALL_TIMEOUT),
-            |status| status == 200 || self.hosted() && status == 403,
+            |status| status == 200 || self.hosted() && matches!(status, 403 | 503 | 504 | 429),
         )?;
         let sent = Sent {
             verb: "GET",
@@ -6346,19 +6477,26 @@ impl Client {
             request: request.as_deref(),
             status: Some(status),
         };
-        self.blob_of(hash, status, bytes)
+        self.blob_of(hash, status, refusal.as_deref(), bytes)
             .map_err(|err| sent.failed(err))
     }
 
     /// The image `hash`, from the answer to its request: its bytes, none
     /// for one the yard does not hold, or why it is neither.
-    fn blob_of(&self, hash: &str, status: u16, bytes: Vec<u8>) -> Result<Option<Vec<u8>>> {
+    fn blob_of(
+        &self,
+        hash: &str,
+        status: u16,
+        refusal: Option<&str>,
+        bytes: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>> {
         // Through the edge, a 403 is the router's noYard where no yard
-        // is ready, not this call's own refusal; of any other shape
-        // today's arms run, on the status alone.
+        // is ready, and a 503, 504 or 429 its refuseCall for the link,
+        // not this call's own refusal; of any other shape today's arms
+        // run, on the status alone.
         if self.hosted()
-            && status == 403
-            && let Some(edge) = no_yard(status, &bytes)
+            && let Some(edge) =
+                no_yard(status, &bytes).or_else(|| edge_call_refusal(status, refusal, &bytes))
         {
             return Err(edge);
         }
@@ -7226,6 +7364,11 @@ fn respond_with_location(conn: Conn) -> Result<(u16, Option<String>, Refuser, Bo
         },
     ))
 }
+
+/// What a finite GET answered ([`Client::get_body`]): the status, the body
+/// where its status needs one, and what [`Body`] keeps of the edge's: its id
+/// for the request, and what it refused it for.
+type Got = (u16, Vec<u8>, Option<String>, Option<String>);
 
 /// The body of a response, as the server frames it. Go's server sends a
 /// short reply with its length and a long or a streamed one in chunks.
@@ -9923,6 +10066,15 @@ mod tests {
                 [refused("POST", "/call/Head", status, "30s")],
                 "{set}"
             );
+            // An image is refused in the same words, as what passes.
+            let err = client.blob(HASH).unwrap_err();
+            assert!(err.passes(), "{set}: {err:?}");
+            assert_eq!(err.to_string(), message, "{set}");
+            assert_eq!(
+                take_said(),
+                [refused("GET", &format!("/blobs/{HASH}"), status, "30s")],
+                "{set}"
+            );
         }
         assert_eq!(yard.requests(), 0);
 
@@ -10155,6 +10307,34 @@ mod tests {
         // No other refusal is one for its size.
         assert!(!refused("away", "the yard is away").too_large());
         assert!(!Error::Protocol("PutBlob: status 413".into()).too_large());
+    }
+
+    /// What is worth asking again by itself: no answer, a late one, and the
+    /// words of the edge or a gateway. Never what the yard said, nor what a
+    /// person must right.
+    #[test]
+    fn what_passes_is_no_answer_and_no_word_of_the_yard() {
+        let slow = |idempotent, sent| Error::Slow { idempotent, sent };
+        for (err, passes) in [
+            (Error::Down(io::ErrorKind::ConnectionRefused.into()), true),
+            (slow(true, true), true),
+            (slow(false, false), true),
+            (Error::Silent, true),
+            (Error::Gateway, true),
+            (refused("away", "the yard is away"), true),
+            (refused("no_answer", "the yard gave no answer"), true),
+            (refused("busy", "the link is full"), true),
+            (refused("no_yard", "the yard is building"), false),
+            (refused(TOO_LARGE, "the call is too large"), false),
+            (refused(NOT_FOUND, "no such image"), false),
+            (refused("error", "no"), false),
+            (Error::Protocol("status 500".into()), false),
+            (Error::NotLetIn, false),
+            (Error::NotSignedIn, false),
+            (Error::NoDevice, false),
+        ] {
+            assert_eq!(err.passes(), passes, "{err:?}");
+        }
     }
 
     #[test]
@@ -12324,94 +12504,82 @@ mod tests {
         }
     }
 
-    /// A depot's repository flows are copied into the store in their own
-    /// call, which names the depot and the operator, with the client's
-    /// word that its person passed the gate where it is said. The yard
-    /// answers each flow it copied by the bead type it governs, the store
-    /// flow it is now and the command that goes back, and any it left.
+    /// A file of a depot's repository is read and saved by one call: with no
+    /// text it reads, and answers the commit the file was read at, or that
+    /// there is no such file; with one it saves over that commit, for the
+    /// operator, with the client's word that its person passed the gate only
+    /// where it is said.
     #[test]
-    fn a_depots_repository_flows_are_copied_by_name_and_answered_by_type() {
+    fn a_depot_s_file_is_read_and_saved_over_the_commit_it_was_read_at() {
+        let (path, at) = (".yardr/flows/default/new.md", "4f".repeat(20));
         for yard in [Yard::start(), Yard::start_tcp()] {
             let client = yard.client();
             let way = client.place();
+            let save =
+                |weighed: bool| client.save_depot_file("yardr", path, "", &at, "jo", weighed);
             // A yard from before the call says so, as of any method.
-            let err = client.copy_repo_flows("yardr", "jo", true).unwrap_err();
-            assert_eq!(err.to_string(), "no such method CopyRepoFlows", "{way}");
+            for err in [
+                client.depot_file("yardr", path).unwrap_err(),
+                save(true).unwrap_err(),
+            ] {
+                assert_eq!(err.to_string(), "no such method DepotFile", "{way}");
+            }
             yard.answer(
-                "CopyRepoFlows",
-                r#"{"result": {"depot": "yardr", "source": "repo@abcdef0", "flows": [
-                    {"type": "", "from": ".yardr/flows/default.flow", "flow": "yardr.default",
-                     "stage_files": 5, "replaced": false, "back": "yardr depot source yardr flow depot"},
-                    {"type": "train", "from": ".yardr/flows/train.flow", "flow": "yardr.train.local",
-                     "stage_files": 0, "replaced": true, "back": "yardr depot source yardr flow train"}],
-                  "kept": ["type/design"]}}"#,
+                "DepotFile",
+                &json!({"result": {"path": path, "text": "For {{operator}}.\n",
+                    "found": true, "commit": at}})
+                .to_string(),
             );
-            let copied = client.copy_repo_flows("yardr", "jo", true).unwrap();
+            let file = client.depot_file("yardr", path).unwrap();
             assert_eq!(
-                yard.asked("CopyRepoFlows").last(),
-                Some(&json!({"depot": "yardr", "actor": "jo", "weighed": true})),
+                yard.asked("DepotFile").last(),
+                Some(&json!({"depot": "yardr", "path": path})),
                 "{way}"
             );
             assert_eq!(
-                (copied.depot.as_str(), copied.source.as_str()),
-                ("yardr", "repo@abcdef0")
+                (file.text.as_str(), file.found, &file.commit),
+                ("For {{operator}}.\n", true, &at),
+                "{way}"
             );
-            assert_eq!(copied.flows.len(), 2, "{way}");
-            let (own, typed) = (&copied.flows[0], &copied.flows[1]);
+            yard.answer(
+                "DepotFile",
+                &json!({"result": {"path": path, "commit": at, "base": "main",
+                    "pushed_to": "origin", "behind": true, "warning": "the checkout is not clean"}})
+                .to_string(),
+            );
+            // An empty text is a text, and is sent as one.
+            let saved = save(true).unwrap();
             assert_eq!(
-                (
-                    own.flow_type.as_str(),
-                    own.flow.as_str(),
-                    own.stage_files,
-                    own.replaced
+                yard.asked("DepotFile").last(),
+                Some(
+                    &json!({"depot": "yardr", "path": path, "text": "", "read_at": at,
+                    "actor": "jo", "weighed": true})
                 ),
-                ("", "yardr.default", 5, false),
                 "{way}"
             );
-            assert_eq!(own.back, "yardr depot source yardr flow depot", "{way}");
             assert_eq!(
-                (
-                    typed.flow_type.as_str(),
-                    typed.flow.as_str(),
-                    typed.replaced
-                ),
-                ("train", "yardr.train.local", true),
+                (saved.base.as_str(), saved.pushed_to.as_str(), saved.behind),
+                ("main", "origin", true),
                 "{way}"
             );
-            assert_eq!(copied.kept, ["type/design"], "{way}");
-            // Fields the yard leaves out read as empty, and the client's
-            // word is left out where it is not said.
+            assert_eq!(saved.warning, "the checkout is not clean", "{way}");
+            // Fields the yard leaves out read as empty.
             yard.answer(
-                "CopyRepoFlows",
-                r#"{"result": {"depot": "yardr", "flows": [{"flow": "yardr.default"}]}}"#,
-            );
-            let bare = client.copy_repo_flows("yardr", "jo", false).unwrap();
-            assert_eq!(
-                yard.asked("CopyRepoFlows").last(),
-                Some(&json!({"depot": "yardr", "actor": "jo"})),
-                "{way}"
-            );
-            assert_eq!(bare.flows[0].flow_type, "", "{way}");
-            assert!(
-                bare.flows[0].back.is_empty() && bare.kept.is_empty(),
-                "{way}"
-            );
-            // A write is no read: a timeout on it may have copied them.
-            assert!(!reads("CopyRepoFlows"), "{way}");
-            // The yard says no, in its words, whole.
-            let refusal = "depot yardr has no repository flows to copy";
-            yard.answer(
-                "CopyRepoFlows",
-                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
-            );
-            assert_eq!(
-                client
-                    .copy_repo_flows("yardr", "jo", true)
-                    .unwrap_err()
+                "DepotFile",
+                &json!({"result": {"path": path, "commit": at, "base": "main", "behind": false}})
                     .to_string(),
-                refusal,
+            );
+            let bare = save(false).unwrap();
+            assert_eq!(
+                yard.asked("DepotFile").last().unwrap()["weighed"],
+                Value::Null
+            );
+            assert!(
+                bare.pushed_to.is_empty() && bare.warning.is_empty(),
                 "{way}"
             );
+            // The call saves, so a timeout on it may have saved the file.
+            assert!(!reads("DepotFile"), "{way}");
         }
     }
 
@@ -13420,6 +13588,20 @@ mod tests {
             yard.asked("AddNote"),
             vec![json!({"bead": "yd-greet", "text": "the newcomer arrives Monday", "actor": "jo"})]
         );
+        // A comment on a page's slide names the file and the slide as one.
+        yard.answer(
+            "CommentPage",
+            r#"{"result": {"id": "total", "version": 1}}"#,
+        );
+        client
+            .comment_page("yd-report", "last week's", "a568", "total", "jo")
+            .unwrap();
+        assert_eq!(
+            yard.asked("CommentPage"),
+            vec![
+                json!({"bead": "yd-report", "text": "last week's", "at": "a568#total", "actor": "jo"})
+            ]
+        );
         // A note with files names each hash with its name; without, no
         // argument goes, and a yard from before takes the call as it
         // always did.
@@ -13702,6 +13884,9 @@ mod tests {
                 kind: "image/png".into(),
                 bytes: 70,
                 name: String::new(),
+                page_kind: String::new(),
+                anchors: Vec::new(),
+                anchors_total: 0,
                 not_taken: String::new()
             }
         );
@@ -13994,6 +14179,9 @@ mod tests {
             kind: "image/png".into(),
             bytes: 70,
             name: "fence.png".into(),
+            page_kind: String::new(),
+            anchors: Vec::new(),
+            anchors_total: 0,
             not_taken: String::new(),
         };
         assert_eq!(letters[0].files, vec![png.clone()]);
@@ -14064,6 +14252,9 @@ mod tests {
                         kind: "image/png".into(),
                         bytes: 70,
                         name: String::new(),
+                        page_kind: String::new(),
+                        anchors: Vec::new(),
+                        anchors_total: 0,
                         not_taken: String::new(),
                     },
                     BlobRef {
@@ -14071,6 +14262,9 @@ mod tests {
                         kind: String::new(),
                         bytes: 1048576,
                         name: "shed-plans.pdf".into(),
+                        page_kind: String::new(),
+                        anchors: Vec::new(),
+                        anchors_total: 0,
                         not_taken: "document of 1048576 bytes, over the yard's limit of 8192"
                             .into(),
                     },
@@ -15230,7 +15424,7 @@ mod tests {
             second.write_all(reply).unwrap();
         });
         let client = Client::remote(Address::parse(&address).unwrap(), TOKEN);
-        let (status, bytes, request) = client
+        let (status, bytes, request, _) = client
             .get_body("/me", "", Some(Duration::from_millis(100)), |_| true)
             .unwrap();
         assert_eq!(status, 200);

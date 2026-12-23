@@ -42,12 +42,15 @@ mod chrome;
 pub(crate) mod commands;
 mod context;
 mod decide;
+mod depot;
 mod depots;
 mod feedback;
 mod find_yard;
 mod firstrun;
 mod go_to;
 mod group_prompt;
+pub(crate) mod home;
+mod inspector;
 mod invite;
 mod keys;
 mod layer;
@@ -73,6 +76,7 @@ mod shortcuts;
 mod stagefile;
 mod state;
 mod ui;
+mod updates;
 mod usage;
 mod views;
 mod waiting;
@@ -92,7 +96,7 @@ use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 use yard::YardEntry;
 // The window's floor, which main.rs sets as the window's minimum.
 pub(crate) use metrics::{RADIUS_CARD, RADIUS_CONTROL, WINDOW_MIN, WINDOW_MIN_H};
-use rail::{AskText, ImageOpen, Picture, PictureMenu, ViewUp};
+use rail::{AskText, Film, ImageOpen, Picture, PictureMenu, ViewUp};
 use screen::ScreenOpen;
 use state::{
     About, Adding, Anchor, ApprovalPairing, Away, Held, MailSeen, OperatorBusy, Piece, Place,
@@ -112,6 +116,9 @@ actions!(
         Previous,
         NextInline,
         PreviousInline,
+        EditFlowFile,
+        AskYardmaster,
+        ShowLineSource,
         NextMode,
         PreviousMode,
         Dismiss,
@@ -138,6 +145,7 @@ actions!(
         OpenSettings,
         OpenYard,
         OpenPages,
+        OpenWork,
         OpenAbout,
         Larger,
         Smaller,
@@ -181,6 +189,7 @@ actions!(
         VersionUp,
         VersionDown,
         PageComments,
+        PageCommentOn,
         PageFiles,
         PageOpenHost,
         PageOpenAsked,
@@ -368,6 +377,11 @@ pub fn bind_keys(cx: &mut App) {
     // shift every one, and on a card the same keys pick, put aside, decline
     // and expand. With the line focused those keys are the line's text.
     cx.bind_keys([
+        KeyBinding::new("alt-f", EditFlowFile, Some(NO_LINE_CONTEXT)),
+        KeyBinding::new("alt-s", ShowLineSource, Some(NO_LINE_CONTEXT)),
+        KeyBinding::new("alt-y", AskYardmaster, Some(NO_LINE_CONTEXT)),
+        // From the line of the column it opened, too.
+        KeyBinding::new("alt-y", AskYardmaster, Some(keys::THREAD_CONTEXT)),
         KeyBinding::new("x", Dismiss, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("shift-x", DismissAll, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("1", Pick1, Some(NO_LINE_CONTEXT)),
@@ -442,6 +456,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("[", PageOlder, Some(PAGES_CONTEXT)),
         KeyBinding::new("]", PageNewer, Some(PAGES_CONTEXT)),
         KeyBinding::new("c", PageComments, Some(PAGES_CONTEXT)),
+        KeyBinding::new("a", PageCommentOn, Some(PAGES_CONTEXT)),
         KeyBinding::new("f", PageFiles, Some(PAGES_CONTEXT)),
         key("secondary-o", PageOpenHost, Some(PAGES_CONTEXT), cx),
         KeyBinding::new("o", PageOpenAsked, Some(PAGES_CONTEXT)),
@@ -643,6 +658,18 @@ pub struct Footplate {
     drawer: Option<String>,
     /// The drawer's own scroll: the reading pane's never moves it.
     drawer_scroll: ScrollHandle,
+    /// The bead sidebar and the bead over the whole pane (`inspector.rs`).
+    inspector: inspector::Inspector,
+    /// The bead of the sidebar, or the one opened from Lines, over the whole
+    /// pane.
+    bead_full: bool,
+    /// A depot's settings beside its page (`depot.rs`).
+    depot_panel: Option<depot::DepotPanel>,
+    /// Work, over the place the rail's other tiles open (`home.rs`).
+    home_open: bool,
+    dashboard: home::Dashboard,
+    home_picker: Option<ui::Picker>,
+    lines_picker: Option<ui::Picker>,
     /// The stage the context drawer at the window's right stands open
     /// on, if one does: a station's stage, beside or over the Lines
     /// views. One right-side panel shows: the bead drawer shuts with it.
@@ -666,10 +693,14 @@ pub struct Footplate {
     /// What is selected of the open conversation's messages.
     selection: Entity<Selection>,
     /// The images of the conversations and cards that were open, by hash:
-    /// an image never changes under its hash, so each is asked for once.
+    /// an image never changes under its hash, so each is asked for once, or
+    /// a few times where its fetch fails for a reason that passes
+    /// ([`Footplate::fetch_picture`]).
     images: HashMap<String, Picture>,
-    /// The texts of the open cards' asks, by hash, as [`Self::images`]:
-    /// each asked for once.
+    /// The films fetched or saved from a mail's or a note's row, by hash: a
+    /// second Play opens the copy that stands.
+    films: HashMap<String, Film>,
+    /// The texts of the open cards' asks, by hash: each asked for once.
     ask_texts: HashMap<String, AskText>,
     /// The image shown full size over the window, while one is: a click
     /// on a thumbnail opens it, and Esc, a click outside or its × shuts
@@ -686,25 +717,31 @@ pub struct Footplate {
     /// The newest read of a session's screen, so a slower earlier answer
     /// cannot replace a refresh.
     screen_read: u64,
-    /// The open screen's own scroll: each answer stands it at the pane's
-    /// bottom, where the input line is.
+    /// The open screen's own scroll: the open and the refresh stand it at
+    /// the pane's bottom, where the input line is, and a read it makes by
+    /// itself keeps it there or where the reader scrolled to.
     screen_scroll: ScrollHandle,
     /// The stage Build has picked, if any: a press on a stage picks it and
-    /// another on it lets it go. Its panel stands under the track, and its
+    /// another on it lets it go. Its panel stands beside the track, and its
     /// stage file is edited in a sheet.
     build_pick: Option<build::BuildPick>,
     /// The stage the panel stands on that was renamed, and its new name,
     /// until the line is read with it (`build_pick_follows`).
     build_pick_to: Option<(build::BuildPick, String)>,
     build_delete: Option<build::BuildPick>,
-    /// The runs of Build's track a press opened, each by its depot, its
-    /// flow and its first stage: they stand open while Build does.
-    build_open: HashSet<build::BuildOpen>,
+    /// Build was opened and has not drawn yet: it picks the stage it opens on
+    /// (`sync_build_opening`).
+    build_opening: bool,
+    /// The row Build was opened over and where its pane was scrolled to, which
+    /// the way back out stands on again.
+    build_return: Option<(Selected, gpui::Pixels)>,
+    /// The flow whose source was pressed, while what is said of it stands.
+    source_details: Option<stagefile::StageAt>,
     /// The texts of the stage's panel a press opened whole, each by the
     /// key `build::text_key` makes: they stand open while Build does.
     build_whole: HashSet<String>,
-    /// Where Build's track is scrolled to, so that the panel's notch stays
-    /// under the stage's disc where a run opened on it runs past the pane.
+    /// Where Build's track is scrolled to: it scrolls by itself, beside the
+    /// panel.
     build_scroll: ScrollHandle,
     /// Build's depot picker (the kit's Select), made when Build first draws.
     build_depot_picker: Option<ui::Picker>,
@@ -749,19 +786,12 @@ pub struct Footplate {
     /// and the text typed over it. It saves straight to the yard, after the
     /// weighty gate, and holds no mail or card.
     stage_edit: Option<stagefile::StageEdit>,
-    /// The confirmation of copying a depot's repository flows into the
-    /// yard, while one stands open under the top line of the flow it was
-    /// asked from.
-    stage_copy: Option<stagefile::StageCopy>,
+    /// An Edit of a repository's file that waits for the file to be read, or
+    /// why it was not.
+    repo_opening: Option<stagefile::RepoOpening>,
     /// What the last stage file or prompt save left under it, until another
     /// is made or the yard is left.
     stage_saved: Option<stagefile::StageSaved>,
-    /// The flows this window made by copying a depot's repository flows,
-    /// each with the command the yard names for going back, until the yard
-    /// is left or a read says the same: what a store flow's top line says of
-    /// a copy it saw where the yard sends no `shadows` (yardr-449y), whose
-    /// read says nothing of a copy where nothing differs.
-    flows_copied: Vec<stagefile::FlowCopied>,
     /// A write of Build's, or the drawer's filing by mail, is with the yard,
     /// so no second one goes after it.
     line_filing: bool,
@@ -920,6 +950,7 @@ pub struct Footplate {
     panel: line_view::Panel,
     installed: Vec<Arc<crate::plugins::Plugin>>,
     plugins: plugin_settings::Manager,
+    updates: updates::Updates,
     /// The mail the pointer stands on, by seq, and the piece of it, if
     /// any: its bar of reactions to tap floats over it.
     react_hover: Option<(u64, Piece)>,
@@ -1388,6 +1419,11 @@ pub struct Footplate {
     /// it is held here.
     #[cfg(any(target_os = "macos", target_os = "linux", test))]
     _tray_heeding: Task<()>,
+    /// What closing kept of the window it moved to sway's scratchpad, for
+    /// the tray's Show to bring it back as it stood; none while it is not
+    /// there.
+    #[cfg(target_os = "linux")]
+    stowed: Option<crate::sway::Stowed>,
 }
 
 impl Footplate {
@@ -1714,7 +1750,7 @@ impl Footplate {
         // and the system tells of the rest.
         cx.observe_window_activation(window, |this, window, cx| {
             this.front = window.is_window_active();
-            if this.panel.plugin.is_some() {
+            if this.home_open || this.panel.plugin.is_some() {
                 cx.notify();
             }
         })
@@ -1749,8 +1785,12 @@ impl Footplate {
         // window. Unmap the page at the visibility change, even where the
         // compositor stops giving the window frames before it can render
         // again.
-        cx.observe_window_visibility(window, |this, visibility, window, _| {
+        cx.observe_window_visibility(window, |this, visibility, window, cx| {
             this.pages.window_hidden = !visibility.is_visible();
+            // An open screen is not read while nobody can see it.
+            if !this.pages.window_hidden {
+                this.screen_in_view(cx);
+            }
             if this.pages.window_hidden
                 && let Some((_, since)) = &mut this.pages.asked
             {
@@ -1766,10 +1806,11 @@ impl Footplate {
         })
         .detach();
         // The window's close button asks here first. Where closing hides,
-        // the window is kept and the application hidden with it, so this
-        // view, its followers, its models and its drafts go on; else the
-        // window closes, and the application quits with its one window.
-        // Quitting does not ask here.
+        // the window is kept and the application hidden with it, and where
+        // it keeps, the window is moved to sway's scratchpad: either way
+        // this view, its followers, its models and its drafts go on. Else,
+        // or where sway would not take it, the window closes, and the
+        // application quits with its one window. Quitting does not ask here.
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             // The frame is kept while the window is there to read it from:
@@ -1778,14 +1819,27 @@ impl Footplate {
                 this.keep_frame_of(window, cx);
                 this.prepare_to_close(cx)
             });
-            let hides = this.read_with(cx, |this, _| this.closing_hides());
-            if !hides.unwrap_or(false) {
-                return true;
+            match this.read_with(cx, |this, _| this.closing()) {
+                Ok(settings::Closing::Hide) => {
+                    // A test hides nothing: gpui's test platform has no hide.
+                    #[cfg(not(test))]
+                    cx.hide();
+                    false
+                }
+                #[cfg(target_os = "linux")]
+                Ok(settings::Closing::Keep) => {
+                    let stowed = crate::sway::socket().and_then(|socket| {
+                        let (pid, x11) = Self::sway_window(window);
+                        crate::sway::stow(&socket, pid, x11)
+                            .map_err(|err| eprintln!("footplate: closing quits: {err}"))
+                            .ok()
+                    });
+                    let kept = stowed.is_some();
+                    let _ = this.update(cx, |this, _| this.stowed = stowed);
+                    !kept
+                }
+                _ => true,
             }
-            // A test hides nothing: gpui's test platform has no hide.
-            #[cfg(not(test))]
-            cx.hide();
-            false
         });
         // Whatever changes what waits in a yard has the window drawn
         // again: the dock's icon is told there, of every yard at once and
@@ -1843,6 +1897,14 @@ impl Footplate {
             decision: ScrollHandle::new(),
             drawer: None,
             drawer_scroll: ScrollHandle::new(),
+            inspector: inspector::Inspector::default(),
+            bead_full: false,
+            depot_panel: None,
+            home_open: home::is_sample()
+                && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("work"),
+            dashboard: home::Dashboard::default(),
+            home_picker: None,
+            lines_picker: None,
             context: None,
             context_scroll: ScrollHandle::new(),
             context_room: None,
@@ -1851,6 +1913,7 @@ impl Footplate {
             row_to: Cell::new(false),
             selection,
             images: HashMap::new(),
+            films: HashMap::new(),
             ask_texts: HashMap::new(),
             image_open: None,
             picture_menu: None,
@@ -1860,7 +1923,9 @@ impl Footplate {
             build_pick: None,
             build_pick_to: None,
             build_delete: None,
-            build_open: HashSet::new(),
+            build_opening: false,
+            build_return: None,
+            source_details: None,
             build_whole: HashSet::new(),
             build_scroll: ScrollHandle::new(),
             build_depot_picker: None,
@@ -1882,9 +1947,8 @@ impl Footplate {
             usage_open: false,
             build_hot: None,
             stage_edit: None,
-            stage_copy: None,
+            repo_opening: None,
             stage_saved: None,
-            flows_copied: Vec::new(),
             line_filing: false,
             line_filed: None,
             line_served_marks: HashMap::new(),
@@ -1940,6 +2004,7 @@ impl Footplate {
             panel: Default::default(),
             installed: crate::plugins::installed(),
             plugins: Default::default(),
+            updates: Default::default(),
             react_hover: None,
             secret,
             filter,
@@ -2114,7 +2179,22 @@ impl Footplate {
             tray,
             #[cfg(any(target_os = "macos", target_os = "linux", test))]
             _tray_heeding: tray_heeding,
+            #[cfg(target_os = "linux")]
+            stowed: None,
         }
+    }
+
+    /// Where footplate's window is to sway: its process, or under X11 (as
+    /// under i3) its X11 window, which gpui's handle gives.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn sway_window(window: &Window) -> (u32, Option<u32>) {
+        use raw_window_handle::HasWindowHandle;
+
+        // The trait's, not the window's own handle of the same name.
+        let x11 = HasWindowHandle::window_handle(window)
+            .ok()
+            .and_then(|handle| crate::taskbar::xcb_window(handle.as_raw()));
+        (std::process::id(), x11)
     }
 
     /// Stop work that must not outlive the window. Windows calls this before
@@ -2231,6 +2311,10 @@ impl Render for Footplate {
         self.sync_voice_fields(window, cx);
         self.sync_build_fields(window, cx);
         self.sync_flow_picker(window, cx);
+        self.size_inspector(window);
+        self.sync_inspector_stage(cx);
+        self.sync_home_picker(window, cx);
+        self.sync_lines_picker(window, cx);
         self.sync_menus(window, cx);
         self.sync_dialogs(window, cx);
         // So do People & Access's pages the yard.
@@ -2245,6 +2329,8 @@ impl Render for Footplate {
         self.shot_depots(window, cx);
         // Telemetry's read-only sentence asks whether the web view answers.
         self.sync_telemetry(cx);
+        // The first frame starts the look for a newer footplate.
+        self.sync_updates(cx);
         self.sync_stop_let_go();
         self.reconcile_scroll(window, cx);
         self.sync_inline_fields(window, cx);
@@ -2264,6 +2350,7 @@ impl Render for Footplate {
         // window at hand.
         self.pages_box(window, cx);
         self.sync_page_draft(window, cx);
+        self.sync_comment_on(window, cx);
         // The page's web view follows the pane: hidden under a layer or
         // another sheet, taken away for another page or version.
         self.sync_page_view(window, cx);
@@ -2281,6 +2368,9 @@ impl Render for Footplate {
             .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
                 this.key_released(Some(&event.keystroke.key))
             }))
+            .on_mouse_move(cx.listener(Self::resize_bead))
+            .capture_key_down(cx.listener(Self::depot_keys))
+            .capture_key_down(cx.listener(Self::inspector_keys))
             // A Mac says nothing of a key let go under ⌘, only that ⌘ is.
             .on_modifiers_changed(cx.listener(|this, _, _, _| this.key_released(None)))
             .on_action(cx.listener(|this, _: &PageOlder, _, cx| this.step_version(-1, cx)))
@@ -2289,6 +2379,9 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &VersionDown, _, cx| this.step_version(-1, cx)))
             .on_action(cx.listener(|this, _: &PageComments, _, cx| this.fold_comments(cx)))
             .on_action(cx.listener(|this, _: &PageFiles, _, cx| this.fold_files(cx)))
+            .on_action(
+                cx.listener(|this, _: &PageCommentOn, window, cx| this.open_comment_on(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &PageOpenAsked, _, cx| this.open_asked(cx)))
             .on_action(cx.listener(|this, _: &PageDismissAsked, _, cx| this.dismiss_asked(cx)))
             .on_action(cx.listener(|this, _: &PageReload, _, cx| this.reload_page(cx)))
@@ -2381,6 +2474,16 @@ impl Render for Footplate {
                     false => cx.propagate(),
                 }
             }))
+            .on_action(
+                cx.listener(|this, _: &EditFlowFile, window, cx| this.edit_flow_file(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &AskYardmaster, window, cx| {
+                match this.model.as_ref().is_some_and(Model::building) {
+                    true => this.toggle_build_chat(window, cx),
+                    false => cx.propagate(),
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ShowLineSource, _, cx| this.toggle_line_source(cx)))
             // A conversation hears these itself, over its own cards.
             .on_action(
                 cx.listener(|this, _: &NextInline, window, cx| this.step_inline(false, window, cx)),
@@ -2504,8 +2607,7 @@ mod tests {
     use super::firstrun::SystemAct;
     use super::keys::{KeysView, SECONDARY, keys_for};
     use super::metrics::{
-        BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_HEIGHT, IMAGE_MARGIN, RAIL, TRACK_STATION,
-        drawer_fits,
+        BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_HEIGHT, IMAGE_MARGIN, RAIL, drawer_fits,
     };
     use super::panel::{column_rule_color, panel_stage_name, waits_head};
     use super::rail::{PROBE_AGAIN, post, post_note, run_address_of};
@@ -2514,10 +2616,10 @@ mod tests {
     use super::words::{
         LineCounts, ask_words, bead_back_name, bead_sub, bead_words, chip_you, decide_move_words,
         decide_words, decided_words, depot_lamp, flow_path, flow_status, footplate_words,
-        headcode_color, lamp_color, line_counts, moving_quiet_words, moving_tip, next_stage,
-        on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp, stage_state,
-        station_node, unread_words, waiting_words, waits_for_seat, worker_words,
-        working_group_words, working_tip, working_words, yardr_place, yardr_words, your_turn_tip,
+        headcode_color, lamp_color, line_counts, moving_tip, next_stage, on_you_words, panel_beads,
+        remark_color, stage_group_words, stage_lamp, stage_state, station_node, unread_words,
+        waiting_words, waits_for_seat, worker_words, working_group_words, working_tip,
+        working_words, yardr_place, yardr_words, your_turn_tip,
     };
     use super::*;
     use crate::api::{Bead, Flow, FlowBead, FlowDepot, FlowStage, Reach};
@@ -3227,7 +3329,7 @@ mod tests {
         view.read_with(cx, |v, _| match v.images.get(hash) {
             Some(Picture::Here(_)) => "here".to_string(),
             Some(Picture::Asked) => "asked".to_string(),
-            Some(Picture::Not(why)) => why.clone(),
+            Some(Picture::Not { why, .. }) => why.clone(),
             None => String::new(),
         })
     }
@@ -5177,8 +5279,12 @@ mod tests {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("UserAsks", &drawer_asks());
-        yard.answer("Bead", &bead_three());
-        let mail = "over in bead-a now";
+        let (held, jpeg, read) = ("ab".repeat(32), "cd".repeat(32), "ef".repeat(32));
+        yard.blob(&held, &png());
+        yard.blob(&jpeg, include_bytes!("fixtures/pixel.jpg"));
+        yard.blob(&read, &png());
+        yard.answer("Bead", &bead_note_pictures(&held, &jpeg));
+        let mail = "over in bead-a after yd-zulu";
         mails(&yard, &[mail]);
         let (view, cx) = opened(&yard, &[mail], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
@@ -5186,10 +5292,10 @@ mod tests {
 
         // The chip opens the bead beside the conversation, which stays
         // open on its row, in its mode, with its scroll.
-        let (rows, conversation) = view.read_with(cx, |v, _| {
+        let (rows, mail_scroll) = view.read_with(cx, |v, _| {
             (v.rows.offset(), v.mail.scroll_px_offset_for_scrollbar())
         });
-        click(cx, 12, mail, 8, 1.);
+        click(cx, 12, mail, 10, 1.);
         assert_eq!(drawer_of(&view, cx), Some("bead-a".to_string()));
         assert_eq!(
             open_row(&view, cx),
@@ -5198,13 +5304,57 @@ mod tests {
         assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Chat);
         view.read_with(cx, |v, _| {
             assert_eq!(v.rows.offset(), rows);
-            assert_eq!(v.mail.scroll_px_offset_for_scrollbar(), conversation);
+            assert_eq!(v.mail.scroll_px_offset_for_scrollbar(), mail_scroll);
         });
         wait(cx, "bead-a read whole", |cx| has_bead(&view, cx, "bead-a"));
         assert!(drawn(cx, "drawer"));
         assert!(drawn(cx, "drawer open"));
         assert!(drawn(cx, "drawer close"));
         assert!(drawn(cx, "bead title bead-a"));
+        // Notes stand in the drawer's Activity tab. Both supported picture
+        // formats are requested and drawn while the conversation stays put.
+        wait(cx, "the note's PNG", |cx| {
+            picture(&view, cx, &held) == "here"
+        });
+        wait(cx, "the note's JPEG", |cx| {
+            picture(&view, cx, &jpeg) == "here"
+        });
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Conversation("yardmaster".into()))
+        );
+        cx.simulate_keystrokes("alt-2");
+        assert!(drawn(cx, &format!("image open {held}")));
+        assert!(drawn(cx, &format!("image open {jpeg}")));
+        let mut asked = yard.blobs_asked();
+        asked.sort();
+        assert_eq!(asked, [held.clone(), jpeg.clone()]);
+
+        // Read before the drawer opens on it: its picture is not asked
+        // for until then, and the opening reads no bead.
+        let mut zulu: Value = serde_json::from_str(&bead_zulu()).unwrap();
+        zulu["result"]["notes"][0]["files"] =
+            json!([{"hash": read, "type": "image/png", "bytes": 70}]);
+        let zulu = serde_json::from_value::<crate::api::Bead>(zulu["result"].clone()).unwrap();
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                m.bead_loaded(zulu);
+                Vec::new()
+            })
+        });
+        assert_eq!(picture(&view, cx, &read), "");
+        let beads = yard.asked("Bead").len();
+        click(cx, 12, mail, 24, 1.);
+        assert_eq!(drawer_of(&view, cx), Some("yd-zulu".to_string()));
+        wait(cx, "the read bead's picture", |cx| {
+            picture(&view, cx, &read) == "here"
+        });
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Conversation("yardmaster".into()))
+        );
+        assert_eq!(yard.asked("Bead").len(), beads);
+        assert_eq!(yard.blobs_asked().len(), 3);
     }
 
     /// The yard read again keeps the drawer's bead: the window reads
@@ -5214,6 +5364,15 @@ mod tests {
     fn the_drawer_reads_its_bead_again_when_the_yard_is_read_again(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_two_beads(&yard);
+        // Its note's pictures, which the yard holds no longer: a line that
+        // says so is asked for again when the yard is read again.
+        let gone = ["ab".repeat(32), "cd".repeat(32)];
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-a",
+            &bead_note_pictures(&gone[0], &gone[1]),
+        );
         let mail = "over in bead-a now";
         mails(&yard, &[mail]);
         let (view, cx) = opened(&yard, &[mail], cx);
@@ -5230,7 +5389,12 @@ mod tests {
         wait(cx, "bead-a selected", |cx| {
             open_row(&view, cx) == Some(Selected::Decision("bead-a".into()))
         });
+        wait(cx, "that the pictures are gone", |cx| {
+            gone.iter()
+                .all(|hash| picture(&view, cx, hash).ends_with("the yard no longer has it"))
+        });
         let asked = yard.asked("Bead").len();
+        let pictures = yard.blobs_asked().len();
 
         // The yard is lost and comes back: the drawer stands open, but
         // the new model holds no bead, so it reads "Reading the bead."
@@ -5245,6 +5409,9 @@ mod tests {
         thread::sleep(Duration::from_millis(100));
         frames(cx);
         assert_eq!(yard.asked("Bead").len(), asked + 1);
+        // Both the drawer and the open card name the pictures: each is
+        // asked for once.
+        assert_eq!(yard.blobs_asked().len(), pictures + gone.len());
     }
 
     /// A shut drawer reads no bead when the yard is read again: the bead
@@ -5605,10 +5772,16 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(does(KeysView::Conversation, false), Vec::<String>::new());
-        assert_eq!(does(KeysView::Conversation, true), ["shut the bead drawer"]);
-        assert_eq!(does(KeysView::Yard, true), ["shut the bead drawer"]);
-        assert_eq!(does(KeysView::Timetable, true), ["shut the bead drawer"]);
-        assert_eq!(does(KeysView::Build, true), ["shut the bead drawer"]);
+        assert_eq!(
+            does(KeysView::Conversation, true),
+            ["shut the bead sidebar"]
+        );
+        assert_eq!(does(KeysView::Yard, true), ["shut the bead sidebar"]);
+        assert_eq!(does(KeysView::Timetable, true), ["shut the bead sidebar"]);
+        assert_eq!(
+            does(KeysView::Build, true),
+            ["shut the bead sidebar, then leave the editor for the line's list"]
+        );
         // Build draws no list: its cheatsheet names no row to step.
         let keys = |view: KeysView| {
             keys_for(view, false)
@@ -5623,12 +5796,12 @@ mod tests {
         assert_eq!(
             does(KeysView::Card, true),
             [
-                "leave the decline and shut the bead drawer, then the words, the pick, then the words"
+                "leave the decline and shut the bead sidebar, then the words, the pick, then the words"
             ]
         );
         assert_eq!(
             does(KeysView::Waiting, true),
-            ["shut the bead drawer, then leave the line, the pick, then the note"]
+            ["shut the bead sidebar, then leave the line, the pick, then the note"]
         );
         assert_eq!(
             does(KeysView::Waiting, false),
@@ -5700,8 +5873,8 @@ mod tests {
             bounds_now(cx, "text 12"),
         );
         assert!(
-            (f32::from(drawer.size.width) - DRAWER_WIDTH).abs() < 1.,
-            "the drawer is no 320 pixels: {drawer:?}"
+            (f32::from(drawer.size.width) - 420.).abs() < 1.,
+            "unexpected default drawer width: {drawer:?}"
         );
         assert!(
             (drawer.right() - window.width).abs() < px(1.),
@@ -5716,10 +5889,15 @@ mod tests {
             "the mail runs under the drawer: {text:?} over {drawer:?}"
         );
 
-        // Larger text grows it, and smaller never narrows it under 320.
-        for (text_size, width) in [(20u8, 320. / 16. * (16. * 20. / 14.)), (11u8, 320.)] {
+        // A saved minimum width still accommodates larger text.
+        for (text_size, width) in [
+            (14u8, DRAWER_WIDTH),
+            (20, DRAWER_WIDTH * 20. / 14.),
+            (11, DRAWER_WIDTH),
+        ] {
             view.update(cx, |v, cx| {
                 let set = Settings {
+                    bead_width: Some(DRAWER_WIDTH as u16),
                     text: text_size,
                     ..v.settings.clone()
                 };
@@ -5793,7 +5971,10 @@ mod tests {
         assert!(drawn(cx, "text 12"));
         let offsets = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| {
-                (v.drawer_scroll.offset().y, v.decision.offset().y)
+                (
+                    v.inspector.scroll(false, &v.drawer_scroll).offset().y,
+                    v.decision.offset().y,
+                )
             })
         };
 
@@ -5801,13 +5982,18 @@ mod tests {
         wait(cx, "bead-a read whole", |cx| has_bead(&view, cx, "bead-a"));
         assert_eq!(drawer_of(&view, cx), Some("bead-a".to_string()));
         assert_eq!(offsets(&view, cx), (px(0.), px(0.)));
-        // Down over the drawer's asks line moves the drawer past its
-        // top, and the reading pane's scroll stands.
-        scroll_on(cx, "bead asks bead-a", gpui::point(px(0.), px(-600.)));
+        // The sixty notes are in Activity. Description is a single line.
+        cx.simulate_keystrokes("alt-2");
+        assert!(drawn(cx, "bead content"));
+        scroll_on(cx, "bead content", gpui::point(px(0.), px(-600.)));
         let (drawer, decision) = offsets(&view, cx);
         assert!(drawer < px(0.), "the drawer did not scroll: {drawer:?}");
         assert_eq!(decision, px(0.));
 
+        cx.simulate_keystrokes("alt-1");
+        assert_eq!(offsets(&view, cx), (px(0.), px(0.)));
+        cx.simulate_keystrokes("alt-2");
+        assert_eq!(offsets(&view, cx).0, drawer);
         // The card the drawer stands beside moves on its own: expanded
         // over sixty notes it scrolls, and the drawer stands.
         view.update_in(cx, |v, window, cx| {
@@ -5943,6 +6129,51 @@ mod tests {
                     .any(|a| a.bead == "bead-a" && a.ask == 4 && a.state == "answered")
             );
         });
+    }
+
+    /// A card that no letter names, between two letters of one sender: it
+    /// stands clear of the letter under it, and its mark on the middle of
+    /// its answer's line.
+    #[gpui::test]
+    fn an_answered_card_stands_clear_of_the_next_letter_with_its_mark_on_its_line(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [], "decided": [
+                {"bead": "bead-a", "ask": 2, "question": "Move them?",
+                 "asker": "yardmaster", "since": "2026-10-08T09:33:00Z",
+                 "state": "answered", "option": 1, "option_label": "Move them now"},
+            ]}})
+            .to_string(),
+        );
+        let mail = |seq: u64, text: &str| {
+            json!({"seq": seq, "at": mailed(seq - 12), "from": "jo", "to": "yardmaster",
+                "text": text, "read": true})
+        };
+        yard.answer(
+            "Conversation",
+            &json!({"result": [mail(12, "Go on."), mail(13, "And then?")]}).to_string(),
+        );
+        let (_view, cx) = opened(&yard, &["Go on.", "And then?"], cx);
+        wait(cx, "the answered card", |cx| {
+            drawn(cx, "inline decided bead-a 2")
+        });
+        let card = bounds_of(cx, "inline decided bead-a 2");
+        let bubble = bounds_of(cx, "bubble 13");
+        assert!(
+            bubble.top() - card.bottom() >= px(8.),
+            "{card:?} {bubble:?}"
+        );
+        let state = bounds_of(cx, "inline state bead-a 2");
+        let mark = bounds_of(cx, "inline mark bead-a 2");
+        assert!(state.size.height < px(26.), "the state wraps: {state:?}");
+        assert!(
+            (mark.center().y - state.center().y).abs() <= px(1.),
+            "{mark:?} {state:?}"
+        );
     }
 
     #[gpui::test]
@@ -8890,6 +9121,7 @@ yardr.dev
         let held = "ab".repeat(32);
         let gone = "cd".repeat(32);
         yard.blob(&held, &png());
+        yard.blob_unanswered(&held, 1);
         yard.answer("Bead", &bead_note_pictures(&held, &gone));
         cx.update(|cx| {
             bind_keys(cx);
@@ -8909,14 +9141,22 @@ yardr.dev
         });
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
         // Folded, the thread under the cards already asks for the note's
-        // images: the image the yard holds stands there compact, and the
-        // one it holds no longer is a line that says so.
+        // images. A failed fetch keeps its reason until the wait ends, then
+        // asks again; the image the yard holds stands there compact.
+        wait(cx, "why the picture is not here", |cx| {
+            picture(&view, cx, &held).contains("the yard does not answer")
+        });
+        assert_eq!(asked_for(&yard, &held), 1);
+        cx.executor().advance_clock(session::RETRY);
         wait(cx, "the thread's image", |cx| {
             picture(&view, cx, &held) == "here"
         });
+        assert_eq!(asked_for(&yard, &held), 2);
+        // The one the yard no longer has will not come: asked for once.
         wait(cx, "that the other image is gone", |cx| {
             picture(&view, cx, &gone) == "Image cdcdcdcd: the yard no longer has it"
         });
+        assert_eq!(asked_for(&yard, &gone), 1);
         // The newest note stands directly under the cards, before the
         // older note in the same thread.
         let first = bounds_of(cx, "thread note bead-a 0");
@@ -8983,7 +9223,79 @@ yardr.dev
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        assert_eq!(yard.blobs_asked().len(), 2);
+        // A page version's image takes the same retry path.
+        let chart = "12".repeat(32);
+        yard.blob(&chart, &png());
+        yard.blob_unanswered(&chart, 1);
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&"34".repeat(32), &chart, &"56".repeat(32), &[]),
+        );
+        click_on(cx, "pages tile");
+        wait(cx, "why the page's image is not here", |cx| {
+            picture(&view, cx, &chart).contains("the yard does not answer")
+        });
+        cx.executor().advance_clock(session::RETRY);
+        wait(cx, "the page's image", |cx| {
+            picture(&view, cx, &chart) == "here"
+        });
+        assert_eq!(asked_for(&yard, &chart), 2);
+
+        // Keep checking the same picture path: after every failure it is
+        // asked again twice, then waits for the next read of the yard.
+        click_on(cx, "rail decisions");
+        yard.blob_unanswered(&gone, usize::MAX);
+        let failed = |cx: &mut VisualTestContext, asked: usize| {
+            wait(cx, &format!("failure {asked}"), |cx| {
+                asked_for(&yard, &gone) == asked
+                    && picture(&view, cx, &gone).contains("the yard does not answer")
+            });
+        };
+        let up = |cx: &mut VisualTestContext| {
+            let state = session::load(&yard.client(), "jo").unwrap();
+            view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+        };
+        up(cx);
+        for asked in 2..=4 {
+            failed(cx, asked);
+            // Not before the wait is over.
+            cx.executor().advance_clock(session::RETRY / 2);
+            cx.run_until_parked();
+            assert_eq!(asked_for(&yard, &gone), asked);
+            cx.executor().advance_clock(session::RETRY / 2);
+        }
+        cx.executor().advance_clock(session::RETRY * 4);
+        cx.run_until_parked();
+        assert_eq!(asked_for(&yard, &gone), 4);
+        assert!(picture(&view, cx, &gone).contains("the yard does not answer"));
+
+        // The yard is read again, and once more within the wait of the
+        // failure that follows: the third to come is of the last read.
+        up(cx);
+        failed(cx, 5);
+        cx.executor().advance_clock(session::RETRY / 2);
+        up(cx);
+        failed(cx, 6);
+        cx.executor().advance_clock(session::RETRY / 2);
+        cx.run_until_parked();
+        assert_eq!(asked_for(&yard, &gone), 6);
+
+        // The wait ends while the yard is down: nothing is asked.
+        view.update(cx, |v, cx| {
+            v.told(Update::Down("the yard went away".into(), "away"), cx)
+        });
+        cx.executor().advance_clock(session::RETRY);
+        cx.run_until_parked();
+        assert_eq!(asked_for(&yard, &gone), 6);
+        assert!(picture(&view, cx, &gone).contains("the yard does not answer"));
+    }
+
+    /// How many times `yard` was asked for the image `hash`.
+    fn asked_for(yard: &Yard, hash: &str) -> usize {
+        yard.blobs_asked().iter().filter(|h| *h == hash).count()
     }
 
     /// The window on `yard`, whose bead-a asks three, its note naming
@@ -9094,16 +9406,18 @@ yardr.dev
     }
 
     /// The page `pg-new` as the yard answers it: two versions (the first a
-    /// page alone, the current one a page, an image and a file), the bead
+    /// document alone, the current one a deck, an image and a file), the bead
     /// that published it, and `comments` after them.
     fn page_bead(page: &str, image: &str, file: &str, comments: &[(u64, &str)]) -> String {
         let html = |hash: &str| json!({"hash": hash, "type": "text/html; charset=utf-8", "bytes": 2048, "name": "index.html"});
+        let mut deck = html(page);
+        deck["page_kind"] = json!("deck");
         let mut notes = vec![
             json!({"seq": 2, "kind": "note", "author": "yardmaster", "text": "first cut",
                    "at": "2026-12-01T09:30:00Z", "files": [html(&"cd".repeat(32))]}),
             json!({"seq": 5, "kind": "note", "author": "yardmaster", "text": "with the figures",
             "at": "2026-12-02T09:30:00Z", "files": [
-                html(page),
+                deck,
                 {"hash": image, "type": "image/png", "bytes": 70, "name": "chart.png"},
                 {"hash": file, "type": "application/pdf", "bytes": 4096, "name": "figures.pdf"}
             ]}),
@@ -9244,6 +9558,19 @@ yardr.dev
         click_on(cx, &format!("page open {page}"));
         cx.run_until_parked();
         assert_eq!(opened.borrow().as_slice(), [format!("{base}/blobs/{page}")]);
+        // It is a deck: its row says so, and Present opens the same address
+        // at its first slide.
+        let size = crate::model::size(2048);
+        assert_eq!(
+            measured_text(&format!("page words {page}")).0,
+            format!("Deck · {size}")
+        );
+        click_on(cx, &format!("page present {page}"));
+        cx.run_until_parked();
+        assert_eq!(
+            opened.borrow().last(),
+            Some(&format!("{base}/blobs/{page}#s1"))
+        );
         // Its other file opens for download, as a note's does.
         wait(cx, "the web view", |cx| {
             view_answered(&view, cx) == Some(Reach::Up)
@@ -9265,6 +9592,9 @@ yardr.dev
         click_on(cx, "page pick 1");
         assert!(drawn(cx, "page version 1"));
         let first = "cd".repeat(32);
+        // That one is a document: no Present, and no kind in its words.
+        assert!(!drawn(cx, &format!("page present {first}")));
+        assert_eq!(measured_text(&format!("page words {first}")).0, size);
         click_on(cx, &format!("page open {first}"));
         cx.run_until_parked();
         assert_eq!(
@@ -9381,6 +9711,84 @@ yardr.dev
                 .to_string()
         });
         assert_eq!(typed, "");
+        // It points at no slide, and the version lists none to choose.
+        assert!(!drawn(cx, "page comment on 9"));
+        assert!(!drawn(cx, "page comment on"));
+
+        // The current version lists its slides, one with no heading, and
+        // jo's second comment was made on one of version 3.
+        let anchored = |comments: &[(u64, &str)]| {
+            let bead = page_bead(&page, &image, &file, comments);
+            let mut bead: serde_json::Value = serde_json::from_str(&bead).unwrap();
+            let notes = bead["result"]["notes"].as_array_mut().unwrap();
+            notes[1]["files"][0]["anchors"] = json!([
+                {"id": "signup-a", "heading": "A: one step"},
+                {"id": "signup-b", "heading": "B: two steps"},
+                {"id": "signup-c"}
+            ]);
+            notes[1]["files"][0]["anchors_total"] = json!(205);
+            if let Some(note) = notes.iter_mut().find(|note| note["seq"] == 10) {
+                note["on"] = json!({"hash": page, "id": "signup-b",
+                    "heading": "B: two steps", "version": 3});
+            }
+            bead.to_string()
+        };
+        let one = anchored(&[(9, "Looks right.")]);
+        yard.answer_for("Bead", "bead", "pg-new", &one);
+        view.update(cx, |v, cx| v.open_page("pg-new".into(), cx));
+        wait(cx, "the slides offered", |cx| drawn(cx, "page comment on"));
+        assert!(drawn(cx, "page comment on first"));
+        let chosen = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            view.read_with(cx, |v, cx| v.comment_on_shown(cx))
+        };
+        let pick = |cx: &mut VisualTestContext, id: &str| {
+            click_on(cx, "page comment on");
+            let row = format!("page on {id}");
+            wait(cx, "the slides listed", |cx| drawn(cx, &row));
+            click_on(cx, &row);
+        };
+        assert_eq!(chosen(&view, cx).as_deref(), Some(""));
+        // Another version, which lists none, takes the choice away for good.
+        pick(cx, "signup-c");
+        assert_eq!(chosen(&view, cx).as_deref(), Some("signup-c"));
+        view.update(cx, |v, cx| v.pick_version(1, cx));
+        assert!(!drawn(cx, "page comment on"));
+        view.update(cx, |v, cx| v.pick_version(2, cx));
+        assert!(drawn(cx, "page comment on"));
+        assert_eq!(chosen(&view, cx).as_deref(), Some(""));
+
+        // A pick gives the box the keys; a refused comment keeps its words
+        // and its choice, and goes again to the same slide.
+        yard.answer(
+            "CommentPage",
+            r#"{"error": {"code": "error", "message": "the yard is busy"}}"#,
+        );
+        pick(cx, "signup-b");
+        cx.simulate_input("Ask for the name.");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the refusal", |cx| drawn(cx, "page comment said"));
+        assert_eq!(chosen(&view, cx).as_deref(), Some("signup-b"));
+        yard.answer(
+            "CommentPage",
+            r#"{"result": {"id": "signup-b", "version": 2}}"#,
+        );
+        let two = anchored(&[(9, "Looks right."), (10, "Ask for the name.")]);
+        yard.answer_for("Bead", "bead", "pg-new", &two);
+        click_on(cx, "page comment send");
+        wait(cx, "the comment on the slide", |cx| {
+            drawn(cx, "page comment on 10")
+        });
+        let sent = json!({"bead": "pg-new", "text": "Ask for the name.",
+            "at": format!("{page}#signup-b"), "actor": "jo"});
+        assert_eq!(yard.asked("CommentPage"), [sent.clone(), sent]);
+        assert_eq!(yard.asked("AddNote").len(), 1);
+        assert_eq!(
+            ui::measured_text("page comment on 10").0,
+            "On B: two steps, version 3"
+        );
+        assert!(!drawn(cx, "page comment on 9"));
+        assert_eq!(chosen(&view, cx).as_deref(), Some(""));
     }
 
     #[gpui::test]
@@ -9409,14 +9817,15 @@ yardr.dev
         let opened = opened_pages(&view, cx);
         let held =
             |view: &Entity<Footplate>, cx: &mut VisualTestContext, line: &Result<(), String>| {
-                // The page still lists, Open stands with the line, and a press
-                // opens nothing.
+                // The page still lists, Open and Present stand over the one
+                // line, and a press on either opens nothing.
                 assert!(drawn(cx, "page row pg-new"));
                 assert!(drawn(cx, &format!("page held {page}")));
                 assert!(!drawn(cx, &format!("page first time {page}")));
                 assert_eq!(page_gate(view, cx).as_ref(), Some(line));
                 assert_eq!(view.read_with(cx, |v, _| v.page_open_url(&page)), None);
                 click_on(cx, &format!("page open {page}"));
+                click_on(cx, &format!("page present {page}"));
                 cx.run_until_parked();
                 assert!(opened.borrow().is_empty(), "{:?}", opened.borrow());
             };
@@ -9473,6 +9882,9 @@ yardr.dev
             click_on(cx, &format!("page open {page}"));
             cx.run_until_parked();
             assert_eq!(opened.borrow().as_slice(), std::slice::from_ref(&address));
+            click_on(cx, &format!("page present {page}"));
+            cx.run_until_parked();
+            assert_eq!(opened.borrow().last(), Some(&format!("{address}#s1")));
             assert_eq!(view.read_with(cx, |v, _| v.page_host_url("pg-old")), None);
         }
         // A Mac held back, for a window not the operator's.
@@ -10317,6 +10729,31 @@ yardr.dev
         assert!(drawn(cx, &format!("image open {image}")));
         cx.simulate_keystrokes("f");
         assert!(!drawn(cx, "page files open"));
+        // `a` opens the list of the page's frames, long enough to search. It
+        // floats over the page, so the web view hides while it stands, and
+        // what is typed there is the search's and folds nothing.
+        assert!(!drawn(cx, "page key a"));
+        let mut board = same_page_versions.clone();
+        let frames: Vec<_> = (1..=12)
+            .map(|n| json!({"id": format!("f{n}"), "heading": format!("Frame {n}")}))
+            .collect();
+        for note in board["result"]["notes"].as_array_mut().unwrap() {
+            if note["files"][0]["hash"] == json!(page) {
+                note["files"][0]["anchors"] = json!(frames);
+            }
+        }
+        yard.answer_for("Bead", "bead", "pg-new", &board.to_string());
+        view.update(cx, |v, cx| v.open_page("pg-new".into(), cx));
+        wait(cx, "the frames offered", |cx| drawn(cx, "page key a"));
+        cx.simulate_keystrokes("a");
+        wait(cx, "the frames listed", |cx| drawn(cx, "page on f1"));
+        assert!(seen.hidden.get());
+        cx.simulate_keystrokes("c f");
+        assert!(!drawn(cx, "page comments open") && !drawn(cx, "page files open"));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "page on f1"));
+        assert!(!seen.hidden.get());
+        assert!(view.read_with(cx, |v, _| v.pages_shown()));
         // A press anywhere outside the page takes the keys back from it.
         let before = seen.keys_back.get();
         click_on(cx, "page title");
@@ -11181,6 +11618,12 @@ yardr.dev
         // Save takes the bytes from the yard, not the view: it stands.
         assert!(drawn(cx, &format!("file save {report}")));
         assert!(drawn(cx, &format!("file save {bare}")));
+        // While the view is asked again the rows keep it, with no Open.
+        view.update(cx, |v, _| v.view_up = ViewUp::Unknown);
+        assert!(drawn_untick(cx, &format!("file save {report}")));
+        assert!(drawn_untick(cx, &format!("file save {bare}")));
+        assert!(!drawn_untick(cx, &format!("file refused {report}")));
+        assert!(!drawn_untick(cx, &format!("file open {report}")));
         // The view answers at its address: each row carries Open, and the
         // yard is asked for none of the files' bytes.
         let base = view_up();
@@ -11272,11 +11715,21 @@ yardr.dev
             opened.borrow().as_slice(),
             [format!("{base_here}/blobs/{here}/figures.pdf")]
         );
+        // A film on its way as the yard is left is forgotten, since its
+        // answer is dropped; one that was saved still plays from its copy.
+        view.update(cx, |v, _| {
+            v.films.insert(here.clone(), Film::Fetching);
+            v.films.insert(away.clone(), Film::Saved("film.mp4".into()));
+        });
         // The other yard, switched to, opens its file at its own address,
         // as it stands: setting the views opened no yard anew.
         cx.simulate_keystrokes("secondary-2");
         wait(cx, "the second home's conversation", |cx| {
             texts(&view, cx) == ["From the second home."]
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.films.get(&here), None);
+            assert_eq!(v.films.get(&away), Some(&Film::Saved("film.mp4".into())));
         });
         wait(cx, "the second home's view", |cx| {
             view_answered(&view, cx) == Some(Reach::Up)
@@ -12421,6 +12874,201 @@ yardr.dev
         assert_eq!(yard.asked("SessionScreen").len(), asked + 1);
     }
 
+    /// An open screen is read again two seconds after each answer, for as
+    /// long as it is open and the window can be seen. A read it makes by
+    /// itself keeps the lines and the reader's place, and one that fails
+    /// says so in the head: a passing failure is tried again, and a refusal
+    /// ends it until Refresh.
+    #[gpui::test]
+    fn an_open_screen_is_read_again_by_itself(cx: &mut TestAppContext) {
+        let pace = screen::READ_AGAIN;
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        // A pane taller and wider than its card, from line `first` on.
+        let pane = |first: usize| {
+            let lines: Vec<_> = (first..first + 120)
+                .map(|n| format!("{n:03} {}", "x".repeat(400)))
+                .collect();
+            json!({"result": {"screen": lines.join("\n")}}).to_string()
+        };
+        let asked = || yard.asked("SessionScreen").len();
+        yard.answer("SessionScreen", &pane(1));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        let top_line = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                match v.screen_open.as_ref().map(|open| &open.shown) {
+                    Some(screen::Shown::Here(screen)) => screen.lines[0][0].text[..3].to_string(),
+                    _ => String::new(),
+                }
+            })
+        };
+        let why = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.screen_open.as_ref().and_then(|o| o.not_updating.clone())
+            })
+        };
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the screen", |cx| top_line(cx) == "001");
+        assert_eq!(asked(), 1);
+        let (at, max) = screen_stand(&view, cx);
+        assert_eq!(at, gpui::point(px(0.), -max.y));
+
+        // The next read is the pace after the answer and not before it, and
+        // a reader at the bottom stays there.
+        yard.answer("SessionScreen", &pane(2));
+        cx.executor().advance_clock(pace - Duration::from_millis(1));
+        cx.run_until_parked();
+        assert_eq!(asked(), 1);
+        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.run_until_parked();
+        assert_eq!((asked(), top_line(cx).as_str()), (2, "002"));
+        let (at, max) = screen_stand(&view, cx);
+        assert_eq!(at, gpui::point(px(0.), -max.y));
+
+        // The same text again changes nothing: the window is not drawn for it.
+        let drew = std::rc::Rc::new(std::cell::Cell::new(0));
+        let watch = cx.update(|_, cx| {
+            let drew = drew.clone();
+            cx.observe(&view, move |_, _| drew.set(drew.get() + 1))
+        });
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        assert_eq!((asked(), drew.get()), (3, 0));
+        drop(watch);
+
+        // One who scrolled up, and sideways, keeps their place over a read.
+        scroll_on(cx, "screen body yardmaster", gpui::point(px(-200.), px(0.)));
+        scroll_on(cx, "screen body yardmaster", gpui::point(px(0.), px(300.)));
+        let (place, max) = screen_stand(&view, cx);
+        assert_eq!(place, gpui::point(px(-200.), px(300.) - max.y));
+        yard.answer("SessionScreen", &pane(3));
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        assert_eq!((asked(), top_line(cx).as_str()), (4, "003"));
+        assert_eq!(screen_stand(&view, cx).0, place);
+
+        // While a read it makes by itself is out the lines stand, and no
+        // second one goes out beside it.
+        view.update(cx, |v, cx| {
+            v.screen_in_view(cx);
+            v.screen_in_view(cx);
+        });
+        assert_eq!(screen_of(&view, cx), "120 lines");
+        cx.run_until_parked();
+        assert_eq!(asked(), 5);
+
+        // A window out of sight asks nothing, and asks at once when it is
+        // seen again.
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        cx.executor().advance_clock(pace * 3);
+        cx.run_until_parked();
+        assert_eq!(asked(), 5);
+        yard.answer("SessionScreen", &pane(4));
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        cx.run_until_parked();
+        assert_eq!((asked(), top_line(cx).as_str()), (6, "004"));
+
+        // A failure that passes keeps the lines and says so, and is tried
+        // again at the same pace: the words go with the next answer, though
+        // it is the same as the last.
+        assert_eq!(why(cx), None);
+        assert!(!drawn(cx, "screen not updating"));
+        yard.answer_nothing("SessionScreen");
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        let failed = asked();
+        assert!(failed > 6, "the failing read was not made");
+        assert_eq!(top_line(cx), "004");
+        assert!(why(cx).is_some_and(|why| why.starts_with("the yard does not answer")));
+        assert!(drawn(cx, "screen not updating"));
+        yard.answer("SessionScreen", &pane(4));
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        assert_eq!((asked(), why(cx)), (failed + 1, None));
+        frames(cx);
+        assert!(!drawn(cx, "screen not updating"));
+        assert_eq!(screen_stand(&view, cx).0, place);
+
+        // The yard's refusal keeps them too, and ends the reading: neither
+        // the time nor the window seen again asks more.
+        yard.answer(
+            "SessionScreen",
+            r#"{"error": {"code": "error", "message": "crew member yardmaster has no pane"}}"#,
+        );
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        let stopped = asked();
+        assert_eq!(stopped, failed + 2);
+        assert_eq!(top_line(cx), "004");
+        assert_eq!(
+            why(cx).as_deref(),
+            Some("crew member yardmaster has no pane")
+        );
+        assert!(drawn(cx, "screen not updating"));
+        cx.executor().advance_clock(pace * 3);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        cx.run_until_parked();
+        assert_eq!(asked(), stopped);
+
+        // Refresh starts it again, at the bottom.
+        yard.answer("SessionScreen", &pane(5));
+        click_on(cx, "screen refresh");
+        wait(cx, "the screen refreshed", |cx| top_line(cx) == "005");
+        assert_eq!((asked(), why(cx)), (stopped + 1, None));
+        let (at, max) = screen_stand(&view, cx);
+        assert_eq!(at, gpui::point(px(-200.), -max.y));
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        assert_eq!(asked(), stopped + 2);
+
+        // A shut screen is asked for no more.
+        cx.simulate_keystrokes("escape");
+        cx.executor().advance_clock(pace * 3);
+        cx.run_until_parked();
+        assert_eq!(overlay_screen(&view, cx), None);
+        assert_eq!(asked(), stopped + 2);
+
+        // A first read that fails says why in the card, and is not repeated.
+        yard.answer(
+            "SessionScreen",
+            r#"{"error": {"code": "away", "message": "the yard is away"}}"#,
+        );
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the refusal", |cx| {
+            screen_of(&view, cx) == "The screen could not be read: the yard is away"
+        });
+        cx.executor().advance_clock(pace * 3);
+        cx.run_until_parked();
+        assert_eq!(asked(), stopped + 3);
+    }
+
+    /// Another yard may have a session of the same name (every yard has a
+    /// yardmaster), and an open screen is read again by itself: it shuts
+    /// with the yard it was opened in, and the next one is not asked.
+    #[gpui::test]
+    fn an_open_screen_shuts_with_its_yard(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        a_yard_of_jo(&near);
+        near.answer("SessionScreen", r#"{"result": {"screen": "hi"}}"#);
+        let second = Yard::start();
+        a_second_yard_of_jo(&second);
+        let told = Told::new();
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the screen", |cx| screen_of(&view, cx) == "1 lines");
+        cx.simulate_keystrokes("secondary-2");
+        wait(cx, "the second home's conversation", |cx| {
+            texts(&view, cx) == ["From the second home."]
+        });
+        assert_eq!(overlay_screen(&view, cx), None);
+        cx.executor().advance_clock(screen::READ_AGAIN * 2);
+        cx.run_until_parked();
+        assert_eq!(near.asked("SessionScreen").len(), 1);
+        assert!(second.asked("SessionScreen").is_empty());
+    }
+
     #[gpui::test]
     fn a_worked_bead_s_screen_opens_from_its_rows(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -13165,6 +13813,159 @@ yardr.dev
         click_on(cx, &format!("page run {page}"));
         cx.run_until_parked();
         assert_eq!(opened.borrow().as_slice(), [format!("{run}/blobs/{page}")]);
+    }
+
+    /// A note's film has Play, with no web view: it is saved as Save saves
+    /// it and opened in the system's player, once fetched and once written
+    /// for as long as the copy stands, and only ever under a name that ends
+    /// in `.mp4`.
+    #[gpui::test]
+    fn a_note_s_film_plays_from_the_copy_it_saved(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let far = Yard::start_tcp();
+        a_far_yard_of_jo(&far);
+        far.answer("UserAsks", &asks_three());
+        let film = "ab".repeat(32);
+        let odd = "cd".repeat(32);
+        let report = "ef".repeat(32);
+        let gone = "0a".repeat(32);
+        far.blob(&film, b"a film");
+        far.blob(&odd, b"an odd film");
+        far.blob(&report, b"%PDF figures");
+        let mut bead: Value = serde_json::from_str(&bead_note_file_sets(&[(&[], &[])])).unwrap();
+        bead["result"]["notes"][0]["files"] = json!([
+            {"hash": film, "type": "video/mp4", "bytes": 6, "name": "film.mp4"},
+            {"hash": odd, "type": "video/mp4; codecs=avc1", "bytes": 11, "name": "film.command"},
+            {"hash": report, "type": "application/pdf", "bytes": 12, "name": "figures.pdf"},
+            {"hash": gone, "type": "video/mp4", "bytes": 12, "name": "box.mp4"},
+        ]);
+        far.answer("Bead", &bead.to_string());
+        let file = dir.path().join("footplate/settings.json");
+        Settings {
+            yards: vec![settings::Yard::far("far", far.address(), "yard-far.token")],
+            open: "far".to_string(),
+            ..Settings::default()
+        }
+        .write(&file)
+        .unwrap();
+        yard::keep_token(
+            &dir.path().join("footplate/yard-far.token"),
+            crate::fake::TOKEN,
+        )
+        .unwrap();
+        let env = Env {
+            socket: dir.path().join("yard.sock"),
+            ..Env::default()
+        };
+        let (view, cx) = opened_at(env, &file, cx);
+        wait(cx, "the decision", |cx| {
+            to_decisions(&view, cx);
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .is_some_and(|m| m.selected() == Some(&Selected::Decision("bead-a".into())))
+            })
+        });
+        wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
+        view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("e");
+        assert!(expanded_of(&view, cx, "bead-a", 3));
+        view.read_with(cx, |v, _| assert_eq!(v.view_base(), None));
+        // Every film has Play beside Save, and the PDF has Save alone.
+        for hash in [&film, &odd, &gone] {
+            assert!(drawn(cx, &format!("file play {hash}")));
+            assert!(drawn(cx, &format!("file save {hash}")));
+        }
+        assert!(drawn(cx, &format!("file save {report}")));
+        assert!(!drawn(cx, &format!("file play {report}")));
+
+        let downloads = dir.path().join("Downloads");
+        view.update(cx, |v, _| v.means.downloads = Some(downloads.clone()));
+        let opened = opened_pages(&view, cx);
+        let url =
+            |path: &std::path::Path| crate::save::file_url(&path.to_string_lossy(), cfg!(windows));
+        let played = |cx: &mut VisualTestContext, count: usize| {
+            wait(cx, "the player", |_| opened.borrow().len() == count);
+            opened.borrow().last().unwrap().clone()
+        };
+        let films = |view: &Entity<Footplate>, cx: &mut VisualTestContext, hash: &str| {
+            view.read_with(cx, |v, _| match v.films.get(hash) {
+                Some(Film::Fetching) => "fetching".to_string(),
+                Some(Film::Saved(path)) => path.display().to_string(),
+                None => String::new(),
+            })
+        };
+        // While it is fetched its row says so, and a press asks for nothing.
+        view.update(cx, |v, cx| {
+            v.films.insert(film.clone(), Film::Fetching);
+            cx.notify();
+        });
+        let play = format!("file play {film}");
+        click_on(cx, &play);
+        assert_eq!(measured_text(&play).0, "Fetching…");
+        assert_eq!(far.blobs_asked(), Vec::<String>::new());
+        view.update(cx, |v, cx| {
+            v.films.clear();
+            cx.notify();
+        });
+        // A press writes the yard's bytes and opens exactly that file.
+        click_on(cx, &play);
+        let saved = downloads.join("film.mp4");
+        assert_eq!(played(cx, 1), url(&saved));
+        assert_eq!(std::fs::read(&saved).unwrap(), b"a film");
+        assert_eq!(notice(&view, cx), format!("Saved to {}", saved.display()));
+        assert!(drawn(cx, &play));
+        assert_eq!(measured_text(&play).0, "Play");
+        // Another opens the same file: no fetch and no second copy.
+        click_on(cx, &play);
+        assert_eq!(played(cx, 2), url(&saved));
+        assert_eq!(far.blobs_asked(), std::slice::from_ref(&film));
+        assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 1);
+        // With the file gone it is fetched again.
+        std::fs::remove_file(&saved).unwrap();
+        click_on(cx, &play);
+        assert_eq!(played(cx, 3), url(&saved));
+        assert_eq!(std::fs::read(&saved).unwrap(), b"a film");
+        assert_eq!(far.blobs_asked(), [film.clone(), film.clone()]);
+        // Save writes a numbered copy as ever and opens nothing; Play opens
+        // the copy that was saved last.
+        click_on(cx, &format!("file save {film}"));
+        let second = downloads.join("film (2).mp4");
+        wait(cx, "the second copy", |cx| {
+            films(&view, cx, &film) == second.display().to_string()
+        });
+        assert_eq!(opened.borrow().len(), 3);
+        click_on(cx, &play);
+        assert_eq!(played(cx, 4), url(&second));
+        assert_eq!(far.blobs_asked().len(), 3);
+
+        // A name with another ending would start another program. What Save
+        // wrote under it is not opened, and Play saves the film by its hash.
+        click_on(cx, &format!("file save {odd}"));
+        let command = downloads.join("film.command");
+        wait(cx, "the odd name saved", |cx| {
+            notice(&view, cx) == format!("Saved to {}", command.display())
+        });
+        assert_eq!(films(&view, cx, &odd), "");
+        let hashed = downloads.join(format!("{odd}.mp4"));
+        for count in [5, 6] {
+            click_on(cx, &format!("file play {odd}"));
+            assert_eq!(played(cx, count), url(&hashed));
+        }
+        assert_eq!(std::fs::read(&hashed).unwrap(), b"an odd film");
+        assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 4);
+        assert_eq!(far.blobs_asked().len(), 5);
+
+        // One the yard no longer holds says so, opens nothing, and offers
+        // Play again.
+        click_on(cx, &format!("file play {gone}"));
+        wait(cx, "the film gone", |cx| {
+            notice(&view, cx) == "not saved: the yard no longer holds this file"
+        });
+        assert_eq!(films(&view, cx, &gone), "");
+        assert_eq!(opened.borrow().len(), 6);
+        assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 4);
     }
 
     /// The words of a card are typed in the same line as a mail: shift
@@ -15848,6 +16649,17 @@ yardr.dev
         file: &std::path::Path,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        opened_kept_with(yard, file, None, cx)
+    }
+
+    /// As [`opened_kept`], with `checks` for a newer footplate from the
+    /// first frame on where a test stands them in.
+    fn opened_kept_with<'a>(
+        yard: &Yard,
+        file: &std::path::Path,
+        checks: Option<crate::update::Checks>,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         cx.update(|cx| {
             crate::theme::kit_ensure(cx);
             cx.set_reduce_motion(true);
@@ -15857,8 +16669,11 @@ yardr.dev
         let mut built = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| {
-                let view =
+                let mut view =
                     Footplate::new(client, "jo".into(), window, cx).kept_in(Some(file), window, cx);
+                if let Some(checks) = checks {
+                    view.means.updates = checks;
+                }
                 window.focus(&view.line.focus_handle(cx), cx);
                 view
             });
@@ -15870,6 +16685,228 @@ yardr.dev
             texts(&view, cx) == ["Shall I land it?"]
         });
         (view, cx)
+    }
+
+    /// What a test's checks for a newer footplate are answered with, how
+    /// often they asked, and the clock they go by.
+    struct Site {
+        answer: Arc<Mutex<Result<String, String>>>,
+        asked: Arc<AtomicUsize>,
+        now: Rc<Cell<u64>>,
+    }
+
+    impl Site {
+        /// The clock stands at a time of its own; no answer comes until
+        /// [`Site::names`] gives one.
+        fn new() -> Site {
+            Site {
+                answer: Arc::new(Mutex::new(Err("no route to the site".to_string()))),
+                asked: Arc::default(),
+                now: Rc::new(Cell::new(1_800_000_000)),
+            }
+        }
+
+        fn names(&self, version: &str) {
+            *self.answer.lock().unwrap() = Ok(version.to_string());
+        }
+
+        fn fails(&self, why: &str) {
+            *self.answer.lock().unwrap() = Err(why.to_string());
+        }
+
+        fn asked(&self) -> usize {
+            self.asked.load(Ordering::SeqCst)
+        }
+
+        fn checks(&self, by_itself: bool) -> crate::update::Checks {
+            let (answer, asked, now) = (self.answer.clone(), self.asked.clone(), self.now.clone());
+            crate::update::Checks {
+                by_itself,
+                ask: Arc::new(move || {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    let answer = answer.lock().unwrap().clone();
+                    answer.map(|version| semver::Version::parse(&version).unwrap())
+                }),
+                now: Rc::new(move || now.get()),
+            }
+        }
+
+        /// Lets `hours` pass, an hour at a time, as the window's timer has
+        /// them.
+        fn hours(&self, hours: u64, cx: &mut VisualTestContext) {
+            for _ in 0..hours {
+                self.now.set(self.now.get() + 3600);
+                cx.executor().advance_clock(crate::update::WAKE);
+                cx.run_until_parked();
+            }
+        }
+    }
+
+    /// The window looks for a newer footplate at its first frame and a day
+    /// after each answer. The dot stands from the kept answer with no
+    /// network, a look of its own that fails says nothing and leaves that
+    /// answer, a press says why it failed, and switched off there is neither
+    /// look nor dot.
+    #[gpui::test]
+    fn the_window_looks_daily_for_a_newer_footplate_and_marks_the_gear(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let site = Site::new();
+        let start = site.now.get();
+        let kept = |version: &str, at: u64| {
+            Some(crate::update::Seen {
+                version: version.to_string(),
+                at,
+            })
+        };
+        Settings {
+            update_seen: kept("99.0.0", start - 3600),
+            ..Settings::default()
+        }
+        .write(&file)
+        .unwrap();
+        let (view, cx) = opened_kept_with(&yard, &file, Some(site.checks(true)), cx);
+        // One look at the start, which got no answer: the kept one stands.
+        assert_eq!(site.asked(), 1);
+        assert!(drawn(cx, "settings dot"));
+        click_on(cx, "settings");
+        assert!(drawn(cx, "settings section updates dot"));
+        click_on(cx, "settings section updates");
+        let installed = format!("updates installed {}", env!("CARGO_PKG_VERSION"));
+        assert!(drawn(cx, &installed) && drawn(cx, "updates available 99.0.0"));
+        assert!(drawn(cx, "update notes") && drawn(cx, "updates how"));
+        assert!(!drawn(cx, "updates failed no route to the site"));
+        assert_eq!(
+            Settings::read(&file).update_seen,
+            kept("99.0.0", start - 3600)
+        );
+
+        // None before the day has passed, one when it has.
+        site.names("99.1.0");
+        site.hours(22, cx);
+        assert_eq!(site.asked(), 1);
+        site.hours(1, cx);
+        assert_eq!(site.asked(), 2);
+        let answered = site.now.get();
+        assert!(drawn(cx, "updates available 99.1.0"));
+        assert_eq!(Settings::read(&file).update_seen, kept("99.1.0", answered));
+        site.hours(23, cx);
+        assert_eq!(site.asked(), 2);
+
+        // The next one fails, and is made again an hour later, with nothing
+        // said and the answer as it was.
+        site.fails("the line is down");
+        site.hours(2, cx);
+        assert_eq!(site.asked(), 4);
+        assert!(drawn(cx, "updates available 99.1.0") && drawn(cx, "settings dot"));
+        assert!(!drawn(cx, "updates failed the line is down"));
+        assert_eq!(Settings::read(&file).update_seen, kept("99.1.0", answered));
+
+        // A press says why, under the answer that stands; so does one while
+        // a look of the window's own is underway, which stays the one look.
+        click_on(cx, "update check now");
+        cx.run_until_parked();
+        assert_eq!(site.asked(), 5);
+        assert!(drawn(cx, "updates failed the line is down"));
+        assert!(drawn(cx, "updates available 99.1.0"));
+        site.fails("still down");
+        view.update(cx, |v, cx| {
+            v.check_updates(false, cx);
+            v.check_updates(true, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(site.asked(), 6);
+        assert!(drawn(cx, "updates failed still down"));
+        site.names("99.1.0");
+        click_on(cx, "update check now");
+        cx.run_until_parked();
+        assert!(!drawn(cx, "updates failed still down"));
+
+        // Switched off: no dot, and no look however long it stands, nor at
+        // the next start.
+        click_on(cx, "update check switch");
+        assert!(!settings_of(&view, cx).update_check);
+        assert!(!Settings::read(&file).update_check);
+        assert!(!drawn(cx, "settings dot") && !drawn(cx, "settings section updates dot"));
+        let asked = site.asked();
+        site.hours(48, cx);
+        assert_eq!(site.asked(), asked);
+        let (again, cx) = opened_kept_with(&yard, &file, Some(site.checks(true)), cx);
+        assert_eq!(site.asked(), asked);
+        assert!(!drawn(cx, "settings dot"));
+        // Switched on again, the hour's timer finds the day long past.
+        click_on(cx, "settings");
+        click_on(cx, "update check switch");
+        assert!(settings_of(&again, cx).update_check && drawn(cx, "settings dot"));
+        site.hours(1, cx);
+        assert_eq!(site.asked(), asked + 1);
+    }
+
+    /// A debug build looks for nothing until a person presses, goes by no
+    /// kept answer and keeps none: the dot is that run's.
+    #[gpui::test]
+    fn a_debug_build_looks_for_a_newer_footplate_only_when_pressed(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let kept = Settings {
+            update_seen: Some(crate::update::Seen {
+                version: "99.0.0".to_string(),
+                at: 1,
+            }),
+            section: Section::Updates,
+            ..Settings::default()
+        };
+        kept.write(&file).unwrap();
+        assert_eq!(
+            crate::update::Checks::real().by_itself,
+            !cfg!(debug_assertions)
+        );
+        let site = Site::new();
+        let (view, cx) = opened_kept_with(&yard, &file, Some(site.checks(false)), cx);
+        let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+        let pages = opened.clone();
+        view.update(cx, |v, _| {
+            v.means.open = Rc::new(move |url, _| pages.borrow_mut().push(url.to_string()))
+        });
+        site.hours(48, cx);
+        click_on(cx, "settings");
+        assert_eq!(site.asked(), 0);
+        assert!(!drawn(cx, "settings dot") && !drawn(cx, "updates available 99.0.0"));
+        assert!(!drawn(cx, "updates said This is the newest version."));
+
+        // The version that runs, and an older one, are the newest there is.
+        for version in [env!("CARGO_PKG_VERSION"), "0.0.1"] {
+            site.names(version);
+            click_on(cx, "update check now");
+            cx.run_until_parked();
+            assert!(drawn(cx, "updates said This is the newest version."));
+            assert!(!drawn(cx, "settings dot") && !drawn(cx, "update notes"));
+        }
+        site.names("99.1.0");
+        click_on(cx, "update check now");
+        cx.run_until_parked();
+        assert_eq!(site.asked(), 3);
+        assert!(drawn(cx, "settings dot") && drawn(cx, "updates available 99.1.0"));
+        let newer = view.read_with(cx, |v, _| v.update_told());
+        let (title, key, help) = super::ui::tip_text(&super::updates::gear_tip(newer.as_ref()));
+        assert_eq!((title.as_str(), key.is_some()), ("Settings", true));
+        assert_eq!(help.as_deref(), Some("footplate 99.1.0 is available."));
+        assert_eq!(super::ui::tip_text(&super::updates::gear_tip(None)).2, None);
+        click_on(cx, "update notes");
+        assert_eq!(
+            *opened.borrow(),
+            ["https://github.com/yardr-dev/footplate/releases/tag/v99.1.0"]
+        );
+        // Another change is written with the kept answer as it stood.
+        click_on(cx, "update check switch");
+        assert!(!drawn(cx, "settings dot"));
+        let written = Settings::read(&file);
+        assert!(!written.update_check);
+        assert_eq!(written.update_seen, kept.update_seen);
     }
 
     #[cfg(unix)]
@@ -16680,7 +17717,8 @@ yardr.dev
                 "Notifications",
                 "Yards",
                 "Voice",
-                "Plugins"
+                "Plugins",
+                "Updates"
             ]
         );
         assert!(!drawn(cx, "settings section telemetry"));
@@ -18883,18 +19921,19 @@ yardr.dev
         assert!(drawn(cx, "decide waiting count"));
         assert!(!drawn(cx, "section Timetable"));
         // Lines' column has no Timetable head: the whole yard's two views,
-        // Overview and Arrivals, stand first under no head.
+        // All Depots and Arrivals, stand first under the depots' head.
         to_timetable(&view, cx);
         cx.run_until_parked();
         assert!(!drawn(cx, "section Timetable"));
-        let (rows, overview, arrivals) = (
-            bounds_of(cx, "rows"),
+        let (head, overview, arrivals) = (
+            bounds_of(cx, "section Depots"),
             bounds_of(cx, "row arrivals"),
             bounds_of(cx, "row arrivals board"),
         );
+        let between = overview.top() - head.bottom();
         assert!(
-            overview.top() - rows.top() < px(16.),
-            "Overview is not the list's first row: {overview:?} in {rows:?}"
+            px(0.) <= between && between < px(8.),
+            "All Depots is not the first row under the head: {head:?} {overview:?}"
         );
         assert!(
             overview.bottom() <= arrivals.top(),
@@ -21481,7 +22520,7 @@ yardr.dev
 
     /// What the yard answers to a filing of a role file's bead.
     fn role_bead_filed() -> String {
-        json!({"result": {"id": "yd-role", "title": ".yardr/roles/builders.md: update the role file",
+        json!({"result": {"id": "yd-role", "title": "`.yardr/roles/builders.md`: update the role file",
             "type": "task", "stage": "new", "status": "open", "priority": 2,
             "depot": "yardr", "labels": [], "created_by": "jo", "originator": "jo"}})
         .to_string()
@@ -21820,19 +22859,6 @@ yardr.dev
         json!({"name": name, "type": flow_type, "source": source, "stages": stages})
     }
 
-    /// Whether the line the window read of yardr has the store flow `name`
-    /// standing in front of a repository file, as the yard's read says a copy.
-    fn copy_read(v: &Footplate, name: &str) -> bool {
-        v.model
-            .as_ref()
-            .and_then(|m| m.line_read_for("yardr"))
-            .is_some_and(|line| {
-                line.flows
-                    .iter()
-                    .any(|flow| flow.name == name && flow.shadows.is_some())
-            })
-    }
-
     /// The text typed in the open stage file editor.
     fn stage_typed(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
         view.read_with(cx, |v, cx| {
@@ -21892,6 +22918,7 @@ yardr.dev
         wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
         click_on(cx, "panel station yardr default new open");
         wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
+        click_on(cx, "context tab stage");
         wait(cx, "the read", |cx| drawn(cx, "context stage file"));
         click_on(cx, "context stage edit");
         stage_type(&view, cx, "Start here, then test.\n");
@@ -22019,12 +23046,11 @@ yardr.dev
     /// over the stage it stands on. A pack's stage file edits in place
     /// through the review and the gate (here the stage's name typed back) and
     /// saves with `weighed`, and Restore prior text… puts back the text it
-    /// replaced. A repository's stage file has an Edit too, and the first
-    /// save from the drawer copies the depot's flows (the review says so,
-    /// and one unlock is for both writes) and saves over the copy: the
-    /// drawer then stands on the store flow it became.
+    /// replaced. A repository's stage file opens on the file itself and saves
+    /// as one commit over the one it was read at, with the same way back, and a
+    /// folder's names the file to edit there.
     #[gpui::test]
-    fn the_context_drawer_s_stage_tab_edits_a_packs_stage_file_and_saves_a_repository_flow_over_its_copy(
+    fn the_context_drawer_s_stage_tab_edits_a_pack_s_a_repository_s_and_no_folder_s_file(
         cx: &mut TestAppContext,
     ) {
         use stagefile::StageStep::Review;
@@ -22046,11 +23072,20 @@ yardr.dev
             "Line",
             "depot",
             "notes",
-            &json!({"result": {"depot": "notes", "kind": "dir", "flows": [
-                stage_flow("main", "", "repo (directory)", &[
+            &json!({"result": {"depot": "notes", "kind": "git", "flows": [
+                stage_flow("main", "", "repo@abcdef0", &[
+                    ("inbox", Some(stage_file_read(
+                        ".yardr/flows/main/inbox.md", "Sort for jo.\n", "", "")))]),
+                stage_flow("folder", "", "repo (directory)", &[
                     ("inbox", Some(stage_file_read("inbox.md", "Sort.\n", "", "")))])],
               "crew": []}})
             .to_string(),
+        );
+        let read_at = "abcdef01".repeat(5);
+        yard.repository(
+            "notes",
+            &read_at,
+            &[(".yardr/flows/main/inbox.md", "Sort for {{operator}}.\n")],
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1440.), px(1600.)));
@@ -22120,80 +23155,112 @@ yardr.dev
                 "actor": "jo", "weighed": true})
         );
 
-        // A repository's stage file has an Edit and no copy of its own, and
-        // its first save copies the depot's flows and saves over the copy.
-        view.update(cx, |v, cx| {
-            v.open_context(
-                "notes".into(),
-                "main".into(),
-                String::new(),
-                "inbox".into(),
-                cx,
-            )
-        });
-        wait(cx, "the repository's line", |cx| {
-            view.read_with(cx, |v, _| {
-                v.model
-                    .as_ref()
-                    .is_some_and(|m| m.line_read_for("notes").is_some())
-            })
-        });
-        assert!(!drawn(cx, "context stage copy"));
+        // A repository's stage file opens on the file itself, which has the
+        // operator's name as the repository keeps it, and its Save is one
+        // commit over the commit it was read at.
+        let open = |view: &Entity<Footplate>, cx: &mut VisualTestContext, flow: &str| {
+            view.update(cx, |v, cx| {
+                v.open_context(
+                    "notes".into(),
+                    flow.into(),
+                    String::new(),
+                    "inbox".into(),
+                    cx,
+                )
+            });
+            wait(cx, "the repository's line", |cx| {
+                view.read_with(cx, |v, _| {
+                    v.model
+                        .as_ref()
+                        .is_some_and(|m| m.line_read_for("notes").is_some())
+                })
+            });
+        };
+        open(&view, cx, "main");
+        assert!(!drawn(cx, "context stage folder"));
         click_on(cx, "context stage edit");
-        assert_eq!(stage_typed(&view, cx).as_deref(), Some("Sort.\n"));
-        stage_type(&view, cx, "Sort.\nThen file it.\n");
+        wait(cx, "the file", |cx| drawn(cx, "context stage editor"));
+        assert_eq!(
+            yard.asked("DepotFile"),
+            vec![json!({"depot": "notes", "path": ".yardr/flows/main/inbox.md"})]
+        );
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("Sort for {{operator}}.\n")
+        );
+        let typed = "Sort for {{operator}}.\nThen file it.\n";
+        stage_type(&view, cx, typed);
         click_on(cx, "context stage editor save");
         assert_eq!(stage_step(&view, cx), Some(Review));
-        // The review says once that the save copies, under the change, with
-        // both weights, and asks nothing of the yard yet.
-        for part in [
-            "review diff",
-            "review copies",
-            "review weight",
-            "review copy weight",
-        ] {
-            assert!(drawn(cx, &format!("context stage editor {part}")), "{part}");
-        }
-        assert_eq!(yard.asked("CopyRepoFlows"), Vec::<Value>::new());
-        // An unlock that is cancelled copies nothing and saves nothing, and
-        // the review stands as it was.
+        assert!(drawn(cx, "context stage editor review diff"));
+        assert!(drawn(cx, "context stage editor review weight"));
+        assert!(!drawn(cx, "context stage editor bead"));
+        // An unlock that is cancelled saves nothing, and the review stands
+        // as it was.
         unlock_as(&view, cx, true, false);
         click_on(cx, "context stage editor confirm");
         cx.run_until_parked();
-        assert_eq!(yard.asked("CopyRepoFlows"), Vec::<Value>::new());
-        assert_eq!(yard.asked("PutStageFile").len(), 2);
+        assert_eq!(yard.asked("DepotFile").len(), 1);
         assert_eq!(stage_step(&view, cx), Some(Review));
         view.read_with(cx, |v, _| assert!(!v.stage_edit.as_ref().unwrap().sending));
         unlock_as(&view, cx, true, true);
         click_on(cx, "context stage editor confirm");
-        wait(cx, "the save", |_| yard.asked("PutStageFile").len() == 3);
+        wait(cx, "the saved line", |cx| drawn(cx, "context stage saved"));
         assert_eq!(
-            yard.asked("CopyRepoFlows"),
-            vec![json!({"depot": "notes", "actor": "jo", "weighed": true})]
+            yard.asked("DepotFile")[1..],
+            [
+                json!({"depot": "notes", "path": ".yardr/flows/main/inbox.md", "text": typed,
+                "read_at": read_at, "actor": "jo", "weighed": true})
+            ]
         );
-        assert_eq!(
-            yard.asked("PutStageFile")[2],
-            json!({"flow": "notes.main", "stage": "inbox", "text": "Sort.\nThen file it.\n",
-                "expect_digest": crate::fake::digest("Sort.\n"), "actor": "jo", "weighed": true})
-        );
-        wait(cx, "the saved line", |cx| {
-            view.read_with(cx, |v, _| {
-                v.stage_edit.is_none()
-                    && v.stage_saved
-                        .as_ref()
-                        .is_some_and(|saved| saved.at.stage().unwrap().flow == "notes.main")
-            })
-        });
+        assert_eq!(yard.asked("PutStageFile").len(), 2);
         view.read_with(cx, |v, _| {
-            let open = v.context.as_ref().unwrap();
-            assert!(matches!(&open.subject,
-                model::ContextSubject::Stage { flow, .. } if flow == "notes.main"));
-            assert_eq!(v.model.as_ref().unwrap().context(), Some(&open.subject));
-            // The drawer has no top line: its saved line says the copy went.
-            assert!(v.stage_saved.as_ref().unwrap().words.starts_with(
-                "The depot's flows are copied into the yard, and this stage file is saved."
-            ));
+            assert!(v.stage_edit.is_none());
+            let words = &v.stage_saved.as_ref().unwrap().words;
+            assert!(
+                words.starts_with("Saved: commit ")
+                    && words.ends_with(
+                        " on main of notes, pushed to origin. Restore Prior Text… puts back the text it replaced."
+                    ),
+                "{words}"
+            );
         });
+
+        // Its way back is the text the save replaced, over the commit it made:
+        // the review stands at once, and the save goes through the same gate.
+        wait(cx, "the way back", |cx| {
+            view.read_with(cx, |v, _| !v.line_stale()) && drawn(cx, "context stage restore")
+        });
+        click_on(cx, "context stage restore");
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("Sort for {{operator}}.\n")
+        );
+        let made = view.read_with(cx, |v, _| {
+            let edit = v.stage_edit.as_ref().unwrap();
+            edit.repo.as_ref().unwrap().read_at.clone()
+        });
+        assert_ne!(made, read_at);
+        click_on(cx, "context stage editor confirm");
+        wait(cx, "the restore", |cx| {
+            view.read_with(cx, |v, _| v.stage_edit.is_none())
+        });
+        assert_eq!(
+            yard.asked("DepotFile")[2..],
+            [
+                json!({"depot": "notes", "path": ".yardr/flows/main/inbox.md",
+                "text": "Sort for {{operator}}.\n", "read_at": made, "actor": "jo",
+                "weighed": true})
+            ]
+        );
+
+        // A folder's stage file has no Edit: its line names the file.
+        open(&view, cx, "folder");
+        wait(cx, "the folder's line", |cx| {
+            drawn(cx, "context stage folder")
+        });
+        assert!(!drawn(cx, "context stage edit"));
     }
 
     /// Where the yard says a store flow reads other than the repository's
@@ -22252,8 +23319,7 @@ yardr.dev
         cx.simulate_resize(gpui::size(px(1440.), px(2400.)));
         to_timetable(&view, cx);
 
-        // The drawer says so under the stage file of either stage, and the
-        // window made no copy: the read alone says the flow is one.
+        // The drawer says so under the stage file of either stage.
         view.update(cx, |v, cx| {
             v.open_context(
                 "yardr".into(),
@@ -22266,7 +23332,6 @@ yardr.dev
         wait(cx, "the second stage's line", |cx| {
             drawn(cx, "context stage drift")
         });
-        view.read_with(cx, |v, _| assert!(v.flows_copied.is_empty()));
 
         // The drawer on a flow with no key says where the text comes from
         // and no more; on the drifted flow it says so.
@@ -22416,16 +23481,21 @@ yardr.dev
         wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
         assert_eq!(yard.asked("Line"), Vec::<Value>::new());
 
-        // A press on the station opens the drawer on its Stage tab: the
-        // stage file with its path, and the depot's line read once.
+        // A press on the station opens the drawer on the beads at it, and
+        // has the depot's line read once for the tabs beside them:
+        // Instructions has the stage file with its path.
         click_on(cx, "panel station yardr default new open");
         wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
         assert_eq!(yard.asked("Line"), vec![json!({"depot": "yardr"})]);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.context.as_ref().unwrap().tab, context::ContextTab::Beads)
+        });
+        click_on(cx, "context tab stage");
         wait(cx, "the stage file", |cx| drawn(cx, "context stage file"));
         for selector in [
             "context head",
-            "context title",
-            "context quiet",
+            "context location",
+            "context tab beads",
             "context tab stage",
             "context tab group",
             "context tab prompt",
@@ -22536,6 +23606,7 @@ yardr.dev
         click_on(cx, "context tab prompt");
         wait(cx, "no prompt", |cx| drawn(cx, "context prompt none"));
         click_on(cx, "panel station yardr default new open");
+        click_on(cx, "context tab stage");
         wait(cx, "the yardr drawer", |cx| drawn(cx, "context stage file"));
 
         // The pane is never covered. At 960 it has no room beside the
@@ -22622,9 +23693,9 @@ yardr.dev
                 "{selector} extends past the crew drawer"
             );
         }
-        let prime_label = |view: &Entity<Footplate>, cx: &mut VisualTestContext, member: &str| {
+        let prime_count = |view: &Entity<Footplate>, cx: &mut VisualTestContext, member: &str| {
             view.read_with(cx, |v, _| {
-                super::context::prime_label(v.model.as_ref().unwrap().prime_read_for(member))
+                super::context::prime_count(v.model.as_ref().unwrap().prime_read_for(member))
             })
         };
         click_on(cx, "context tab prime");
@@ -22640,7 +23711,7 @@ yardr.dev
                     drawn(cx, "context prime depots")
                 });
                 assert_eq!(yard.asked("Prime"), vec![json!({"crew": "yardmaster"})]);
-                assert_eq!(prime_label(&view, cx, "yardmaster"), "Prime 4");
+                assert_eq!(prime_count(&view, cx, "yardmaster"), Some(4));
                 for selector in [
                     "context prime role",
                     "context prime operator",
@@ -22672,7 +23743,7 @@ yardr.dev
                     drawn(cx, "context prime on the yard")
                 });
                 assert_eq!(yard.asked("Prime"), Vec::<Value>::new());
-                assert_eq!(prime_label(&view, cx, "yardmaster"), "Prime");
+                assert_eq!(prime_count(&view, cx, "yardmaster"), None);
             }
         }
         assert!(bounds_of(cx, "context prime about").right() <= drawer.right());
@@ -22711,7 +23782,7 @@ yardr.dev
             });
             assert!(drawn(cx, "context prime role"));
             assert!(drawn(cx, "context prime operator"));
-            assert_eq!(prime_label(&view, cx, "assembly"), "Prime 4");
+            assert_eq!(prime_count(&view, cx, "assembly"), Some(4));
             assert_eq!(
                 yard.asked("Prime")[2],
                 json!({"crew": "assembly"}),
@@ -22796,7 +23867,7 @@ yardr.dev
             });
             assert!(drawn(cx, "context prime role"));
             assert!(!drawn(cx, "context prime operator"));
-            assert_eq!(prime_label(&plain_view, cx, "yardmaster"), "Prime 3");
+            assert_eq!(prime_count(&plain_view, cx, "yardmaster"), Some(3));
         }
 
         // The prime's tab stands on its own call, and not on the line's:
@@ -22822,7 +23893,7 @@ yardr.dev
             wait(cx, "the prime of a refused line", |cx| {
                 drawn(cx, "context prime depots")
             });
-            assert_eq!(prime_label(&noline_view, cx, "yardmaster"), "Prime 4");
+            assert_eq!(prime_count(&noline_view, cx, "yardmaster"), Some(4));
 
             let refused = Yard::start();
             a_yard_of_jo(&refused);
@@ -22860,7 +23931,7 @@ yardr.dev
             wait(cx, "the prime after the retry", |cx| {
                 drawn(cx, "context prime depots")
             });
-            assert_eq!(prime_label(&refused_view, cx, "yardmaster"), "Prime 4");
+            assert_eq!(prime_count(&refused_view, cx, "yardmaster"), Some(4));
         }
 
         // A yard at an address serves the prime to no device, down the
@@ -22881,7 +23952,7 @@ yardr.dev
             drawn(cx, "context prime on the yard")
         });
         assert_eq!(remote.asked("Prime"), Vec::<Value>::new());
-        assert_eq!(prime_label(&remote_view, cx, "yardmaster"), "Prime");
+        assert_eq!(prime_count(&remote_view, cx, "yardmaster"), None);
 
         // A device that is not the operator's does not get a Context
         // button in the conversation head, even for a crew member. Its
@@ -22920,7 +23991,7 @@ yardr.dev
             drawn(cx, "context prime operator only")
         });
         assert_eq!(other.asked("Prime"), Vec::<Value>::new());
-        assert_eq!(prime_label(&other_view, cx, "operator_probe"), "Prime");
+        assert_eq!(prime_count(&other_view, cx, "operator_probe"), None);
     }
 
     /// Edit in the drawer's Prompt tab opens the stage file's editor under
@@ -23077,7 +24148,7 @@ yardr.dev
             (filed[0]["project"].as_str(), filed[0]["title"].as_str()),
             (
                 Some("yardr"),
-                Some(".yardr/roles/builders.md: update the role file")
+                Some("`.yardr/roles/builders.md`: update the role file")
             )
         );
         assert!(
@@ -23142,7 +24213,9 @@ yardr.dev
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
         click_on(cx, "panel station yardr default new open");
-        wait(cx, "the drawer", |cx| drawn(cx, "context stage none"));
+        wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
+        click_on(cx, "context tab stage");
+        wait(cx, "no instructions", |cx| drawn(cx, "context stage none"));
         click_on(cx, "context tab group");
         wait(cx, "the facts", |cx| drawn(cx, "context facts runner"));
 
@@ -23272,7 +24345,9 @@ yardr.dev
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
         click_on(cx, "panel station yardr default new open");
-        wait(cx, "the drawer", |cx| drawn(cx, "context stage none"));
+        wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
+        click_on(cx, "context tab stage");
+        wait(cx, "no instructions", |cx| drawn(cx, "context stage none"));
         click_on(cx, "context tab group");
         click_on(cx, "context served");
         wait(cx, "the picker", |cx| {
@@ -23710,11 +24785,10 @@ yardr.dev
         to_timetable(&view, cx);
         click_on(cx, "row arrivals");
         wait(cx, "the panel with triage, siding and contributor", |cx| {
-            drawn(cx, "panel chip yd-triage")
-                && drawn(cx, "panel chip yd-side")
-                && drawn(cx, "panel chip yd-working")
-                && drawn(cx, "panel more yardr default new")
-                && drawn(cx, "panel chip fp-pr")
+            drawn(cx, "panel count yardr contributors.issue triage")
+                && drawn(cx, "panel count yardr default siding")
+                && drawn(cx, "panel count yardr default new")
+                && drawn(cx, "panel count footplate contributors.pr contributor")
                 && view.read_with(cx, |v, _| {
                     v.model
                         .as_ref()
@@ -23773,12 +24847,6 @@ yardr.dev
                             "{}",
                             stage.stage
                         );
-                        assert_ne!(
-                            column_rule_color(lamp, palette),
-                            palette.accent,
-                            "{}",
-                            stage.stage
-                        );
                         for bead in &stage.beads {
                             assert!(
                                 !chip_you(bead, model.me(), &on_you, model.waiting_too_old()),
@@ -23786,14 +24854,7 @@ yardr.dev
                                 bead.bead
                             );
                             assert_eq!(
-                                headcode_color(
-                                    bead.working,
-                                    &bead.remark,
-                                    &bead.tone,
-                                    &bead.held_by,
-                                    model.me(),
-                                    palette
-                                ),
+                                headcode_color(bead.working, &bead.remark, &bead.tone, palette),
                                 palette.text,
                                 "{}",
                                 bead.bead
@@ -23828,7 +24889,7 @@ yardr.dev
         );
         wait(cx, "the open ask lights yd-ask", |cx| {
             drawn(cx, "panel node yardr default new you")
-                && drawn(cx, "panel chip yd-ask")
+                && drawn(cx, "panel count yardr default new")
                 && view.read_with(cx, |v, _| {
                     v.model
                         .as_ref()
@@ -23936,7 +24997,7 @@ yardr.dev
         to_timetable(&old_view, old_cx);
         click_on(old_cx, "row arrivals");
         wait(old_cx, "the old yard panel", |cx| {
-            drawn(cx, "panel chip yd-triage")
+            drawn(cx, "panel count yardr contributors.issue triage")
         });
         assert!(drawn(
             old_cx,
@@ -24065,15 +25126,8 @@ yardr.dev
     /// open track; and the stage past the backlog.
     #[test]
     fn the_tree_and_the_tracks_word_their_counts_nodes_and_paths() {
-        assert_eq!(
-            moving_quiet_words(2, 3),
-            Some("2 flows moving, 3 quiet".to_string())
-        );
-        assert_eq!(moving_quiet_words(1, 0), Some("1 flow moving".to_string()));
-        assert_eq!(moving_quiet_words(0, 1), Some("1 quiet".to_string()));
-        assert_eq!(moving_quiet_words(0, 0), None);
-        assert_eq!(on_you_words(3), "3 waiting for you");
-        assert_eq!(on_you_words(1), "1 waiting for you");
+        assert_eq!(on_you_words(3), "3 waiting on you");
+        assert_eq!(on_you_words(1), "1 waiting on you");
         let bead = |working: bool, remark: &str| FlowBead {
             bead: "yd-a".to_string(),
             working,
@@ -24101,7 +25155,7 @@ yardr.dev
         // Waiting on the reader first, then working, then waiting.
         assert_eq!(
             flow_status(&flow, 3),
-            ("3 waiting for you".to_string(), "you")
+            ("3 waiting on you".to_string(), "you")
         );
         assert_eq!(flow_status(&flow, 0), ("1 working".to_string(), "working"));
         let waiting = Flow {
@@ -24132,13 +25186,21 @@ yardr.dev
         let on_you = HashSet::from(["yd-ask"]);
         assert_eq!(depot_lamp(&depot, &on_you, "jo", false), "you");
         depot.flows[1].stages[2].lamp = "fault".into();
+        depot.flows[1].stages[2].beads[0].remark = "held by Ada".into();
+        depot.flows[1].stages[2].beads[0].tone = "red".into();
+        assert_eq!(depot_lamp(&depot, &empty, "jo", false), "moving");
+        assert_eq!(depot_lamp(&depot, &on_you, "jo", false), "you");
+        depot.flows[1].stages[2]
+            .beads
+            .push(bead(false, "stalled · session failed"));
         assert_eq!(depot_lamp(&depot, &on_you, "jo", false), "fault");
-        // Lamp and rule colours: rust for reader-side `you` alone,
+        // Lamp colours: rust for reader-side `you` alone,
         // quiet strong for another person's `turn`.
         let palette = Palette::of(Look::Dark, WindowAppearance::Dark);
         assert_eq!(lamp_color("fault", palette), Some(palette.warn));
         assert_eq!(lamp_color("you", palette), Some(palette.accent));
         assert_eq!(lamp_color("turn", palette), Some(palette.strong));
+        assert_eq!(lamp_color("waiting", palette), Some(palette.strong));
         assert_eq!(lamp_color("moving", palette), Some(palette.ok));
         assert_eq!(lamp_color("none", palette), None);
         assert_eq!(column_rule_color("fault", palette), palette.warn);
@@ -24167,7 +25229,7 @@ yardr.dev
         ));
         assert!(!chip_you(&bead(true, "waits for jo"), "jo", &on_you, false));
         assert!(!chip_you(&bead(true, "waits for jo"), "jo", &empty, true));
-        // The end square, the fault's triangle, the rust fill for reader-side you,
+        // The end square, red for failure, rust for the reader,
         // the hollow ring for another person's turn or a people stage,
         // the working ring, and the plain dot.
         assert_eq!(
@@ -24190,18 +25252,14 @@ yardr.dev
         );
         assert_eq!(
             station_node(
-                &stage("new", "fault", false, false, vec![bead(false, "")]),
+                &stage(
+                    "new",
+                    "fault",
+                    false,
+                    false,
+                    vec![bead(false, "stalled · session failed")]
+                ),
                 &empty,
-                "jo",
-                false
-            ),
-            "fault"
-        );
-        // A bead there that waits on the reader leaves it a fault.
-        assert_eq!(
-            station_node(
-                &stage("new", "fault", false, false, vec![bead(false, "")]),
-                &on_you,
                 "jo",
                 false
             ),
@@ -24262,21 +25320,17 @@ yardr.dev
         assert_eq!(next_stage(&waiting), Some("new"));
     }
 
-    /// A remark reads waiting only where it waits on the reader: a
-    /// stalled bead reads red, a held bead only where they hold it, a
-    /// wait naming them reads waiting, and a hold by anyone else or
-    /// no one known, late, blocked, a wait for anyone else and
-    /// nothing read dim.
+    /// Stalls use red. Holds keep neutral text, including the reader's own.
     #[test]
     fn remarks_read_waiting_only_where_they_wait_on_the_reader() {
         let palette = Palette::of(Look::Dark, WindowAppearance::Dark);
         assert_eq!(
             remark_color("held by jo", "red", "jo", "jo", palette),
-            palette.warn
+            palette.text
         );
         assert_eq!(
             remark_color("held by jo", "none", "jo", "jo", palette),
-            palette.warn
+            palette.text
         );
         assert_eq!(
             remark_color("stalled · session failed", "red", "", "jo", palette),
@@ -24334,7 +25388,7 @@ yardr.dev
             };
         assert_eq!(
             stage_group_words(&stage("muse-builders", false, Some(3), Some(2))),
-            "muse-builders · 2 of 3 agents"
+            "muse-builders · 2 of 3 seats"
         );
         // A person's group has no seats to count: a manual group's limit
         // is a ceiling nobody reaches, and its taken counts its beads in
@@ -24486,7 +25540,7 @@ yardr.dev
                 group("old-builders", None, None),
             ]),
             Some(
-                "muse-builders · 3 of 5 agents\nopus-builders · 2 of 2 agents\nfootplate-assembly · 1 of 1 agent\nold-builders"
+                "muse-builders · 3 of 5 seats\nopus-builders · 2 of 2 seats\nfootplate-assembly · 1 of 1 seat\nold-builders"
                     .to_string()
             )
         );
@@ -24510,7 +25564,7 @@ yardr.dev
         };
         assert_eq!(
             moving_tip(5, &split).as_deref(),
-            Some("5 working: 3 claude, 1 codex\nopus-builders · 3 of 5 agents\ncodex-builders")
+            Some("5 working: 3 claude, 1 codex\nopus-builders · 3 of 5 seats\ncodex-builders")
         );
         let lone = WorkingSplit {
             kinds: vec![],
@@ -24527,10 +25581,7 @@ yardr.dev
         assert_eq!(your_turn_tip(false, 0, 11).as_deref(), Some("11 to move"));
         assert_eq!(your_turn_tip(false, 3, 0).as_deref(), Some("3 to decide"));
         assert_eq!(your_turn_tip(false, 0, 0), None);
-        assert_eq!(
-            your_turn_tip(true, 0, 0).as_deref(),
-            Some("waiting for you")
-        );
+        assert_eq!(your_turn_tip(true, 0, 0).as_deref(), Some("waiting on you"));
     }
 
     /// A bead waits for a seat where it is unclaimed, its remark names
@@ -24596,11 +25647,30 @@ yardr.dev
             beads: (0..beads)
                 .map(|n| FlowBead {
                     bead: format!("yd-{n}"),
+                    tone: if lamp == "fault" {
+                        "red".into()
+                    } else {
+                        String::new()
+                    },
                     ..FlowBead::default()
                 })
                 .collect(),
             ..FlowStage::default()
         };
+        let mut held = stage("fault", 2);
+        held.beads[0].remark = "held by kit".into();
+        held.beads[1].remark = "blocked by yd-0".into();
+        held.beads[1].tone = "amber".into();
+        assert_eq!(stage_state(&held, &empty, "jo", false), "waiting");
+        held.beads.push(FlowBead {
+            working: true,
+            ..FlowBead::default()
+        });
+        assert_eq!(stage_state(&held, &empty, "jo", false), "moving");
+        assert_eq!(stage_state(&held, &on_you, "jo", false), "you");
+        held.beads[1].remark = "stalled · session failed".into();
+        held.beads[1].tone = "red".into();
+        assert_eq!(station_node(&held, &on_you, "jo", false), "fault");
         assert_eq!(stage_lamp(&stage("fault", 1), &empty, "jo", false), "fault");
         assert_eq!(
             stage_lamp(&stage("fault", 1), &on_you, "jo", false),
@@ -24711,6 +25781,11 @@ yardr.dev
             beads: (0..worked + waiting)
                 .map(|n| FlowBead {
                     bead: format!("{name}-{n}"),
+                    tone: if lamp == "fault" {
+                        "red".into()
+                    } else {
+                        String::new()
+                    },
                     working: n < worked,
                     ..FlowBead::default()
                 })
@@ -24730,12 +25805,17 @@ yardr.dev
         assert_eq!(
             line_counts(&moving, &empty, "jo", false),
             LineCounts {
+                held: 0,
                 working: 2,
                 waiting: 3,
                 backlog: 2,
                 lamp: "moving"
             }
         );
+        let mut mixed = stage("review", "fault", 1, 2);
+        mixed.beads[2].remark = "held by jo".into();
+        let counts = line_counts(&flow(vec![mixed]), &empty, "jo", false);
+        assert_eq!((counts.working, counts.held, counts.waiting), (1, 1, 1));
         // Running work beats someone else's turn, but not the reader's.
         let lamp = |stages: Vec<FlowStage>, you: &HashSet<&str>| {
             line_counts(&flow(stages), you, "jo", false).lamp
@@ -24776,6 +25856,7 @@ yardr.dev
                 false
             ),
             LineCounts {
+                held: 0,
                 working: 0,
                 waiting: 0,
                 backlog: 1,
@@ -24788,73 +25869,34 @@ yardr.dev
         );
     }
 
-    /// A plain chip's headcode reads its marker: working in the text
-    /// colour, stalled in red, a held bead in red only where the reader
-    /// holds it, and any other wait (including one naming the reader),
-    /// a hold by anyone else or no one known, blocked, late or plain in
-    /// the text colour. Working stands first, whatever else the bead
-    /// carries.
+    /// A plain chip's headcode reads its marker: a failure in red, and a hold
+    /// or a wait, whoever it is of, in the text colour. Working stands first.
     #[test]
-    fn headcodes_mark_working_held_and_waiting() {
+    fn headcodes_mark_failures_but_keep_holds_and_waits_neutral() {
         let palette = Palette::of(Look::Dark, WindowAppearance::Dark);
+        for (remark, tone) in [
+            ("held by jo", "red"),
+            ("held by ada", "red"),
+            ("held", "red"),
+            ("waits for jo", "amber"),
+            ("waits for jo, yardmaster", "amber"),
+            ("blocked by yd-x", "amber"),
+            ("late by 40m", "amber"),
+            ("", "none"),
+        ] {
+            assert_eq!(
+                headcode_color(false, remark, tone, palette),
+                palette.text,
+                "{remark}"
+            );
+        }
         assert_eq!(
-            headcode_color(true, "held by jo", "red", "jo", "jo", palette),
+            headcode_color(true, "held by jo", "red", palette),
             palette.text
         );
         assert_eq!(
-            headcode_color(true, "waits for jo", "amber", "", "jo", palette),
-            palette.text
-        );
-        assert_eq!(
-            headcode_color(false, "held by jo", "red", "jo", "jo", palette),
+            headcode_color(false, "stalled · session failed", "red", palette),
             palette.warn
-        );
-        assert_eq!(
-            headcode_color(false, "held by jo", "none", "jo", "jo", palette),
-            palette.warn
-        );
-        assert_eq!(
-            headcode_color(false, "stalled · session failed", "red", "", "jo", palette),
-            palette.warn
-        );
-        assert_eq!(
-            headcode_color(false, "held by ada", "red", "ada", "jo", palette),
-            palette.text
-        );
-        assert_eq!(
-            headcode_color(false, "held", "red", "", "jo", palette),
-            palette.text
-        );
-        assert_eq!(
-            headcode_color(false, "waits for jo", "amber", "", "jo", palette),
-            palette.text
-        );
-        assert_eq!(
-            headcode_color(
-                false,
-                "waits for jo, yardmaster",
-                "amber",
-                "",
-                "jo",
-                palette
-            ),
-            palette.text
-        );
-        assert_eq!(
-            headcode_color(false, "waits for jo", "amber", "", "ada", palette),
-            palette.text
-        );
-        assert_eq!(
-            headcode_color(false, "blocked by yd-x", "amber", "", "jo", palette),
-            palette.text
-        );
-        assert_eq!(
-            headcode_color(false, "late by 40m", "amber", "", "jo", palette),
-            palette.text
-        );
-        assert_eq!(
-            headcode_color(false, "", "none", "", "jo", palette),
-            palette.text
         );
     }
 
@@ -24862,7 +25904,7 @@ yardr.dev
     /// departures, the depot, the flow, or No flow.
     #[test]
     fn the_bead_s_back_link_names_where_it_came_from() {
-        assert_eq!(bead_back_name(&Selected::Arrivals, false), "Overview");
+        assert_eq!(bead_back_name(&Selected::Arrivals, false), "All Depots");
         assert_eq!(bead_back_name(&Selected::Arrivals, true), "Arrivals");
         assert_eq!(
             bead_back_name(&Selected::Line("yardr".into()), false),
@@ -24928,6 +25970,7 @@ yardr.dev
                 drawer: false,
                 inline: false,
                 plugin: false,
+                depot: None,
             };
             let (own, all) = shortcuts::columns(sheet, keys::MAC);
             for key in &window {
@@ -26469,7 +27512,9 @@ yardr.dev
         let gear = bounds_of(cx, "settings");
 
         let rail = bounds_of(cx, "rail");
+        // Low as this window is, the tiles stand closer.
         let order = [
+            "home",
             "rail chat",
             "rail decisions",
             "rail timetable",
@@ -26482,7 +27527,7 @@ yardr.dev
             let tile = bounds_of(cx, name);
             assert_eq!(
                 tile.size,
-                gpui::size(px(RAIL), px(metrics::RAIL_TILE_H)),
+                gpui::size(px(RAIL), px(metrics::RAIL_TILE_LOW)),
                 "{name}"
             );
             assert!(
@@ -29894,9 +30939,21 @@ yardr.dev
                     showing(cx, tile);
                     cx.simulate_keystrokes(bracket);
                     if m == Mode::Timetable {
-                        // The Pages stand between the last and the first.
+                        // The Pages and Work stand between the last and the
+                        // first.
+                        let home = |cx: &mut VisualTestContext| {
+                            assert!(view.read_with(cx, |v, _| v.home_open));
+                        };
+                        if bracket == "secondary-[" {
+                            home(cx);
+                            cx.simulate_keystrokes(bracket);
+                        }
                         showing(cx, "pages tile");
                         cx.simulate_keystrokes(bracket);
+                        if bracket == "secondary-]" {
+                            home(cx);
+                            cx.simulate_keystrokes(bracket);
+                        }
                     }
                     assert!(!view.read_with(cx, |v, _| v.sheet_open()));
                     assert_eq!(view.read_with(cx, |v, _| v.rail_view()), target);
@@ -30229,6 +31286,8 @@ yardr.dev
             );
         });
         assert_eq!(selected(&view, cx), 1);
+        // A depot with no flows has none to stand on a recess with.
+        assert!(!drawn(cx, "recess drafts"));
         // Folded again the row is gone.
         click_on(cx, "quiet");
         wait(cx, "the quiet line gone", |cx| !drawn(cx, "row drafts"));
@@ -30236,6 +31295,85 @@ yardr.dev
             assert!(!v.model.as_ref().unwrap().quiet_expanded());
         });
         assert_eq!(selected(&view, cx), 1);
+    }
+
+    /// Tab and shift+tab from a depot the folded Quiet depots hides, a
+    /// flow of one or a bead opened from there go to its neighbours in
+    /// the unfolded list, and Quiet depots stands unfolded where the step
+    /// ends under it.
+    #[gpui::test]
+    fn the_keys_step_from_a_quiet_depot_that_is_folded_away(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Arrivals", &arrivals_board());
+        let mut flows: Value = serde_json::from_str(&flows_quiet()).unwrap();
+        flows["result"]["depots"].as_array_mut().unwrap().insert(
+            1,
+            json!({"name": "signalbox", "kind": "git", "travelling": 0, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    {"stage": "backlog", "group": "mckean", "human": true,
+                     "lamp": "none", "beads": [
+                        {"bead": "sb-b1", "title": "To shape", "expected": "—",
+                         "remark": "", "tone": "none", "working": false}]}]},
+            ], "elsewhere": []}),
+        );
+        yard.answer("Flows", &flows.to_string());
+        yard.answer("Bead", &bead_zulu());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        to_timetable(&view, cx);
+        cx.run_until_parked();
+        let depot = |name: &str| Selected::Line(name.into());
+        let flow = Selected::Flow("signalbox".into(), "default".into(), "".into());
+        let folded = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| !v.model.as_ref().unwrap().quiet_expanded())
+        };
+        let bead = Selected::Bead("yd-zulu".into());
+        // From where, the key, where to, and whether it stays folded.
+        for (from, opens, key, to, stays) in [
+            (depot("signalbox"), None, "tab", flow.clone(), false),
+            (depot("signalbox"), None, "shift-tab", depot("yardr"), true),
+            (flow.clone(), None, "tab", depot("drafts"), false),
+            (flow.clone(), None, "shift-tab", depot("signalbox"), false),
+            (flow.clone(), Some(&bead), "tab", depot("drafts"), false),
+            (depot("drafts"), None, "tab", Selected::Arrivals, true),
+            // They are no stops for a row elsewhere while they are folded.
+            (depot("yardr"), None, "shift-tab", Selected::Arrivals, true),
+            (Selected::Arrivals, None, "shift-tab", depot("yardr"), true),
+        ] {
+            if folded(&view, cx) {
+                click_on(cx, "quiet");
+            }
+            let row = match &from {
+                Selected::Line(name) => format!("row {name}"),
+                Selected::Flow(..) => {
+                    click_on(cx, "row signalbox");
+                    // An open quiet depot stands on a recess as any does.
+                    let recess = bounds_of(cx, "recess signalbox");
+                    let row = bounds_of(cx, "flow row signalbox default");
+                    assert!(row.bottom() < recess.bottom(), "{row:?} {recess:?}");
+                    assert!(recess.bottom() < bounds_of(cx, "row drafts").top());
+                    "flow row signalbox default".to_string()
+                }
+                _ => "row arrivals".to_string(),
+            };
+            click_on(cx, &row);
+            if let Some(bead) = opens {
+                view.update(cx, |v, cx| v.change(cx, |m| m.select(bead.clone())));
+            }
+            click_on(cx, "quiet");
+            assert!(folded(&view, cx));
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            view.read_with(cx, |v, _| {
+                assert_eq!(
+                    v.model.as_ref().unwrap().selected(),
+                    Some(&to),
+                    "{key} from {from:?}"
+                );
+            });
+            assert_eq!(folded(&view, cx), stays, "{key} from {from:?}");
+            assert_eq!(drawn(cx, "row signalbox"), !stays, "{key} from {from:?}");
+        }
     }
 
     /// A board row's click opens the bead's details: the title, id,
@@ -30472,6 +31610,8 @@ yardr.dev
             body: String::new(),
             notes: Vec::new(),
             open_asks: 0,
+            moves: Vec::new(),
+            session: None,
         };
         let route = Route {
             stages: vec![
@@ -30493,6 +31633,50 @@ yardr.dev
             ..detail.clone()
         };
         assert_eq!(bead_sub(&unserved, None), "draft");
+    }
+
+    /// A bead's page has its notes and the stage changes the yard recorded
+    /// in one order, by the instant and whatever zone each stamp is of, and
+    /// says who is at work. A yard from before both has the notes alone.
+    #[test]
+    fn a_bead_s_activity_is_its_notes_and_its_stage_changes_by_instant() {
+        use super::bead::{Happened, activity_order, at_work_words, move_words};
+        let bead: api::Bead = serde_json::from_value(json!({
+            "id": "yd-12", "stage": "review",
+            "moves": [{"from": "build", "to": "review", "outcome": "done",
+                "instead_of": "land", "at": "2026-12-22T13:20:00Z"}],
+            "now": {"session": {"state": "running", "group": "reviewers", "model": "test"}},
+        }))
+        .unwrap();
+        let note = |at: &str| model::CardNote {
+            author: "Sam".into(),
+            at: at.into(),
+            text: "Ready".into(),
+            files: vec![],
+        };
+        let notes = [
+            note("2026-12-22T14:15:00+01:00"),
+            note("2026-12-22T13:25:00Z"),
+        ];
+        assert_eq!(
+            activity_order(&notes, &bead.moves),
+            [Happened::Note(1), Happened::Move(0), Happened::Note(0)]
+        );
+        assert_eq!(
+            activity_order(&notes, &[]),
+            [Happened::Note(1), Happened::Note(0)]
+        );
+        assert_eq!(
+            move_words(&bead.moves[0]),
+            "build → review · done · instead of land"
+        );
+        let session = bead.now.unwrap().session.unwrap();
+        assert_eq!(
+            at_work_words(&session, &chrono::Local::now()).as_deref(),
+            Some("At work: reviewers · test · running")
+        );
+        let old: api::Bead = serde_json::from_value(json!({"id": "yd-13"})).unwrap();
+        assert!(old.now.is_none() && old.moves.is_empty());
     }
 
     /// The timetable's list holds the arrivals row with the yard-wide
@@ -30522,6 +31706,23 @@ yardr.dev
             .as_array_mut()
             .unwrap()
             .push(typed);
+        let tree_flow = |name: &str, beads: Value| {
+            json!({"name": name, "type": "", "source": "store", "stages": [
+                {"stage": "backlog", "group": "mckean", "human": true,
+                 "lamp": "none", "beads": beads}]})
+        };
+        flows["result"]["depots"][0]["flows"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                tree_flow("by-hand", json!([])),
+                tree_flow(
+                    "design",
+                    json!([{"bead": "yd-b1", "title": "To shape", "expected": "—",
+                            "remark": "", "tone": "none", "working": false}]),
+                ),
+                tree_flow("release", json!([])),
+            ]);
         flows["result"]["depots"][0]["travelling"] = json!(3);
         flows["result"]["travelling"] = json!(4);
         yard.answer("Flows", &flows.to_string());
@@ -30552,8 +31753,13 @@ yardr.dev
         });
         // The served order from the top: the board, then each depot, with
         // no flow under it.
-        let arrivals = bounds_of(cx, "row arrivals").top();
-        let yardr = bounds_of(cx, "row yardr").top();
+        let all = bounds_of(cx, "row arrivals");
+        let first = bounds_of(cx, "row yardr");
+        assert_eq!(all.left(), first.left());
+        assert_eq!(all.right(), first.right());
+        assert_eq!(all.size.height, first.size.height);
+        let arrivals = all.top();
+        let yardr = first.top();
         let footplate = bounds_of(cx, "row footplate").top();
         assert!(
             arrivals < yardr && yardr < footplate,
@@ -30569,19 +31775,96 @@ yardr.dev
         assert!(!drawn(cx, "stat landed"));
         // A depot's row opens the depot's board; a flow's card in the pane
         // opens the flow's list, grouped by stage.
+        let first = bounds_of(cx, "row yardr");
         click_on(cx, "row yardr");
         wait(cx, "the depot", |cx| drawn(cx, "flow head yardr"));
-        // The open depot's flows stand under its row, and no other depot's.
         assert!(drawn(cx, "flow row yardr default · depot flow"));
         assert!(drawn(cx, "flow row yardr default · type task"));
         assert!(!drawn(cx, "flow row footplate default"));
+        let fold = bounds_of(cx, "quiet lines yardr");
+        let last = bounds_of(cx, "flow row yardr design");
+        let recess = bounds_of(cx, "recess yardr");
+        assert!(bounds_of(cx, "flow row yardr default · depot flow").bottom() <= last.top());
+        assert!(last.bottom() <= fold.top(), "{last:?} {fold:?}");
+        assert!(fold.bottom() < recess.bottom(), "{fold:?} {recess:?}");
+        assert!(recess.bottom() < bounds_of(cx, "row footplate").top());
+        let empty = ["flow row yardr by-hand", "flow row yardr release"];
+        assert!(empty.iter().all(|row| !drawn(cx, row)));
+        assert!(!drawn(cx, "quiet lines footplate"));
+
+        // The fold does not select a flow or move; an unfolded empty flow
+        // stays where it stood when it is selected.
+        click_on(cx, "quiet lines yardr");
+        assert_eq!(open_row(&view, cx), Some(Selected::Line("yardr".into())));
+        assert_eq!(bounds_of(cx, "quiet lines yardr"), fold);
+        let rows = empty.map(|row| bounds_of(cx, row));
+        assert!(fold.bottom() <= rows[0].top() && rows[0].bottom() <= rows[1].top());
+        assert!(rows[1].bottom() < bounds_of(cx, "recess yardr").bottom());
+        click_on(cx, empty[1]);
+        let release = Selected::Flow("yardr".into(), "release".into(), "".into());
+        assert_eq!(open_row(&view, cx), Some(release.clone()));
+        assert_eq!(empty.map(|row| bounds_of(cx, row)), rows);
+        click_on(cx, "quiet lines yardr");
+        assert_eq!(open_row(&view, cx), Some(release));
+        assert!(!drawn(cx, empty[0]));
+        let own = bounds_of(cx, empty[1]);
+        assert!(last.bottom() <= own.top());
+        assert!(own.bottom() <= bounds_of(cx, "quiet lines yardr").top());
+
+        click_on(cx, "flow row yardr default · type task");
+        wait(cx, "the typed flow", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().selected()
+                    == Some(&Selected::Flow(
+                        "yardr".into(),
+                        "default".into(),
+                        "task".into(),
+                    ))
+            })
+        });
         let (depot, flow) = (
             bounds_of(cx, "row yardr"),
             bounds_of(cx, "flow row yardr default · depot flow"),
         );
         assert!(depot.bottom() <= flow.top(), "{depot:?} {flow:?}");
         assert!(flow.top() < bounds_of(cx, "row footplate").top());
-        // A flow's row opens its list, and the depot's flows stay.
+        // The open depot's row stands where it stood shut, and it and its
+        // flows on one recess, which ends before the next depot, with the
+        // guide ending inside it.
+        assert_eq!(depot, first);
+        let recess = bounds_of(cx, "recess yardr");
+        let typed = bounds_of(cx, "flow row yardr default · type task");
+        let design = bounds_of(cx, "flow row yardr design");
+        let last = bounds_of(cx, "quiet lines yardr");
+        assert!(typed.bottom() <= design.top() && design.bottom() <= last.top());
+        for row in [depot, flow, typed, design, last] {
+            assert!(
+                recess.left() <= row.left()
+                    && row.right() <= recess.right()
+                    && recess.top() <= row.top()
+                    && row.bottom() < recess.bottom(),
+                "{recess:?} {row:?}"
+            );
+        }
+        assert!(recess.bottom() < bounds_of(cx, "row footplate").top());
+        // The guide ends inside the recess, after its Quiet lines.
+        let guide = bounds_of(cx, "guide yardr");
+        assert!(
+            depot.bottom() <= guide.top()
+                && last.bottom() <= guide.bottom()
+                && guide.bottom() < recess.bottom(),
+            "{guide:?} {recess:?}"
+        );
+        // Selecting a different depot replaces the one group of child rows.
+        click_on(cx, "row footplate");
+        assert!(!drawn(cx, "flow row yardr default · depot flow"));
+        assert!(drawn(cx, "flow row footplate default"));
+        assert!(!drawn(cx, "quiet lines footplate"));
+        assert!(!drawn(cx, "recess yardr") && drawn(cx, "recess footplate"));
+        click_on(cx, "row yardr");
+        assert!(!drawn(cx, "flow row footplate default"));
+        assert!(drawn(cx, "recess yardr") && !drawn(cx, "recess footplate"));
+        assert!(drawn(cx, "flow row yardr default · depot flow"));
         click_on(cx, "flow row yardr default · type task");
         wait(cx, "the typed flow from its row", |cx| {
             view.read_with(cx, |v, _| {
@@ -30595,8 +31878,11 @@ yardr.dev
         });
         assert!(drawn(cx, "flow row yardr default · depot flow"));
         click_on(cx, "row arrivals");
+        assert!(!drawn(cx, "flow row yardr default · depot flow"));
+        assert!(!drawn(cx, "recess yardr") && !drawn(cx, "recess footplate"));
         click_on(cx, "panel head yardr default · depot flow name");
         wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
+        assert!(drawn(cx, "flow row yardr default · depot flow"));
         view.read_with(cx, |v, _| {
             assert_eq!(
                 v.model.as_ref().unwrap().selected(),
@@ -30661,17 +31947,9 @@ yardr.dev
         assert!(!drawn(cx, "line view status"));
     }
 
-    /// A flow's list groups its beads by stage: the crumbs with the
-    /// source and the List/Board toggle, the stages' strip, and one
-    /// group per stage with beads — the backlog's with where each
-    /// stands next, the landed end's with what landed under it — with
-    /// the empty stages folded to one row. The board stands under the
-    /// toggle, the flow's columns as the depot's board draws them. A
-    /// row opens the bead whole, and back returns to the flow. At the
-    /// narrowest window its short strip has no mark, and its long one
-    /// marks the track that runs past the pane.
+    /// The line list keeps its stage track and opens both active and empty stages without an extra empty group.
     #[gpui::test]
-    fn a_flow_s_list_groups_its_beads_by_stage_with_the_empty_folded(cx: &mut TestAppContext) {
+    fn a_flow_s_list_groups_its_beads_and_keeps_empty_stages_on_the_track(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Arrivals", &arrivals_board());
@@ -30701,17 +31979,18 @@ yardr.dev
             )
         });
         wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
-        // The crumbs and the views, on the list. Where the flow comes from is
-        // said under the pointer on its name.
+        // The depot breadcrumb and the single edit action.
         assert!(drawn(cx, "flow depot yardr default"));
         assert!(drawn(cx, "flow head yardr default"));
         assert!(!drawn(cx, "flow source yardr default"));
-        assert!(ui::key_tip_given("flow head yardr default").is_some());
-        assert!(drawn(cx, "flow list"));
-        assert!(drawn(cx, "flow board"));
-        // One group per stage with beads, the landings under the
-        // landed end, and no empty fold: every stage holds a bead or
-        // a landing.
+        assert!(drawn(cx, "edit line"));
+        // The Board stands beside the List here, which upstream has no way to.
+        assert!(drawn(cx, "flow list") && drawn(cx, "flow board"));
+        click_on(cx, "flow board");
+        wait(cx, "the board", |cx| drawn(cx, "column default new"));
+        click_on(cx, "flow list");
+        wait(cx, "the list", |cx| drawn(cx, "flow strip default"));
+        // Completed work keeps a count and opens on request.
         for group in ["backlog", "new", "review", "approved"] {
             assert!(drawn(cx, &format!("flow group default {group}")), "{group}");
         }
@@ -30727,30 +32006,63 @@ yardr.dev
         ] {
             assert!(drawn(cx, &format!("flow row {bead}")), "{bead}");
         }
+        assert!(drawn(cx, "flow group count default approved 2"));
+        assert!(!drawn(cx, "flow landed yd-old1"));
+        click_on(cx, "flow group default approved");
+        wait(cx, "completed work", |cx| drawn(cx, "flow landed yd-old2"));
         assert!(drawn(cx, "flow landed yd-old1"));
-        assert!(drawn(cx, "flow landed yd-old2"));
-        // The board under the toggle, and back to the list.
-        click_on(cx, "flow board");
-        wait(cx, "the board", |cx| drawn(cx, "column default new"));
-        click_on(cx, "flow list");
-        wait(cx, "the list", |cx| drawn(cx, "flow strip default"));
-        // A row opens the bead whole; back returns to the flow.
-        click_on(cx, "flow row yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            assert_eq!(
-                model.bead_back(),
-                Selected::Flow("yardr".into(), "default".into(), "".into())
-            );
+        // Keep the list selected while previewing either kind of row.
+        cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+        let line = Selected::Flow("yardr".into(), "default".into(), "".into());
+        yard.answer("Bead", &bead_landed().replace("yd-r9pn", "yd-old1"));
+        click_on(cx, "flow landed yd-old1");
+        wait(cx, "completed preview", |cx| {
+            drawn(cx, "bead title yd-old1")
         });
-        click_on(cx, "bead back");
-        wait(cx, "the flow again", |cx| drawn(cx, "flow strip default"));
+        assert_eq!(open_row(&view, cx), Some(line.clone()));
+        assert!(bounds_now(cx, "flow strip default").right() <= bounds_now(cx, "drawer").left());
+
+        yard.answer("Bead", &bead_zulu());
+        click_on(cx, "flow row yd-zulu");
+        wait(cx, "the next preview", |cx| drawn(cx, "bead title yd-zulu"));
+        assert_eq!(drawer_of(&view, cx).as_deref(), Some("yd-zulu"));
+        assert_eq!(open_row(&view, cx), Some(line.clone()));
+        cx.simulate_keystrokes("alt-2");
+        click_on(cx, "drawer open");
+        wait(cx, "expanded bead", |cx| drawn(cx, "drawer collapse"));
+        assert_eq!(open_row(&view, cx), Some(Selected::Bead("yd-zulu".into())));
+        assert_eq!(drawer_of(&view, cx), None);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.model.as_ref().unwrap().bead_back(), line)
+        });
+        click_on(cx, "drawer collapse");
+        wait(cx, "the original preview", |cx| {
+            drawer_of(&view, cx).as_deref() == Some("yd-zulu") && drawn(cx, "flow strip default")
+        });
+        view.read_with(cx, |v, _| {
+            assert!(v.inspector.side.tab == super::inspector::BeadTab::Activity)
+        });
+        click_on(cx, "flow row yd-zulu");
+        assert_eq!(drawer_of(&view, cx), None);
+
+        // On a narrow window the preview overlays the track. Escape backs
+        // out one level at a time, with no navigation away from the line.
+        cx.simulate_resize(gpui::size(px(947.), px(900.)));
+        let width = bounds_now(cx, "flow strip default").size.width;
+        click_on(cx, "flow row yd-zulu");
+        wait(cx, "narrow sidebar", |cx| drawer_of(&view, cx).is_some());
+        assert_eq!(bounds_now(cx, "flow strip default").size.width, width);
+        assert!(bounds_now(cx, "drawer").left() < bounds_now(cx, "flow strip default").right());
+        click_on(cx, "drawer open");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(open_row(&view, cx), Some(line));
+        assert_eq!(drawer_of(&view, cx).as_deref(), Some("yd-zulu"));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(drawer_of(&view, cx), None);
         // The depot's crumb opens the depot's board.
         click_on(cx, "flow depot yardr default");
         wait(cx, "the depot", |cx| drawn(cx, "flow head yardr"));
-        // A flow with an empty stage folds it to one row, unfolding
-        // to a head each.
+        // Empty stages open directly from the track.
         view.update_in(cx, |v, window, cx| {
             v.select(
                 Selected::Flow("yardr".into(), "design".into(), "".into()),
@@ -30760,16 +32072,16 @@ yardr.dev
         });
         wait(cx, "the flow", |cx| drawn(cx, "flow strip design"));
         assert!(drawn(cx, "flow group design draft"));
-        assert!(drawn(cx, "flow empty yardr design"));
-        assert!(!drawn(cx, "flow empty stage design critique"));
-        click_on(cx, "flow empty yardr design");
-        wait(cx, "the unfolded stages", |cx| {
-            drawn(cx, "flow empty stage design critique")
+        assert!(!drawn(cx, "flow group design critique"));
+        click_on(cx, "panel station yardr design critique open");
+        wait(cx, "empty stage drawer", |cx| drawn(cx, "context drawer"));
+        view.read_with(cx, |v, _| {
+            let open = v.context.as_ref().unwrap();
+            assert!(open.stands_on("yardr", "design", "", "critique"));
+            assert_eq!(open.tab, super::context::ContextTab::Stage);
         });
-        // A short flow's knots fit the strip with no mark; a long bead title
-        // in the narrow pane ends in gpui's ellipsis inside its element; and
-        // the long flow's track runs past its edge, with the mark inside the
-        // pane.
+        click_on(cx, "context close");
+        // Long bead titles and statuses still fit at the window minimum.
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         view.update_in(cx, |v, window, cx| {
             v.select(
@@ -30816,7 +32128,7 @@ yardr.dev
             )
         });
         wait(cx, "the short flow", |cx| drawn(cx, "flow strip design"));
-        assert!(!drawn(cx, "flow strip more design"));
+        assert!(bounds_now(cx, "panel station yardr design critique").right() <= px(WINDOW_MIN));
         view.update_in(cx, |v, window, cx| {
             v.select(
                 Selected::Flow("yardr".into(), "release".into(), "release".into()),
@@ -30824,31 +32136,18 @@ yardr.dev
                 cx,
             )
         });
-        wait(cx, "the long flow", |cx| {
-            drawn(cx, "flow strip more release")
-        });
-        let last = bounds_of(cx, "flow knot release closed");
+        wait(cx, "the long flow", |cx| drawn(cx, "flow strip release"));
+        let first = bounds_now(cx, "panel station yardr release build");
+        let last = bounds_now(cx, "panel station yardr release closed");
+        assert!(last.right() <= px(WINDOW_MIN));
         assert!(
-            px(WINDOW_MIN) < last.right(),
-            "the long flow stands inside the pane, scrolling nowhere: {last:?}"
-        );
-        let mark = bounds_of(cx, "flow strip more release");
-        assert!(
-            mark.right() <= px(WINDOW_MIN),
-            "the mark runs past the pane: {mark:?}"
+            last.top() > first.top(),
+            "the track wraps within the narrow pane"
         );
     }
 
-    /// A press on a stage's head in a flow's list folds its group to the
-    /// head, and a second press stands the rows again. The head keeps its
-    /// mark, its name, and its count and words, with its chevron at its right
-    /// end, and no other stage's rows move against their head; the landings
-    /// under the landed end fold with their group. A bead that comes to a
-    /// folded stage does not open it, and the keys step the lists' rows as
-    /// they did: a flow's beads are none of them. The groups stand folded
-    /// before the list is first drawn here: a selector once drawn stays in
-    /// the frame buffers (see `drawn`), so only what was never drawn can
-    /// stand witness to the rows' going and to the head's standing.
+    /// A folded group keeps its leading chevron, count and capacity.
+    /// Folding one stage leaves other groups and keyboard navigation intact.
     #[gpui::test]
     fn a_press_on_a_stage_s_head_folds_its_group_to_the_head_and_a_second_press_opens_it(
         cx: &mut TestAppContext,
@@ -30874,13 +32173,9 @@ yardr.dev
                     .stage_folded("yardr", "default", "", stage)
             })
         };
-        // The backlog and the landed end stand folded before the list is
-        // drawn: what a press on their heads did, or what a yard left and
-        // found again has kept.
+        // The backlog is explicitly folded. Completed work folds by default.
         view.update(cx, |v, cx| {
-            for stage in ["backlog", "approved"] {
-                v.toggle_stage_fold("yardr", "default", "", stage, cx);
-            }
+            v.toggle_stage_fold("yardr", "default", "", "backlog", cx)
         });
         view.update_in(cx, |v, window, cx| {
             v.select(
@@ -30890,10 +32185,7 @@ yardr.dev
             )
         });
         wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
-        // Every stage keeps its head with its count and words, and its
-        // chevron at the right end of it; the rows of the folded ones, and
-        // the landings under the landed end, are not drawn. Another
-        // stage's rows are.
+        assert!(drawn(cx, "flow group count default approved 2"));
         for stage in ["backlog", "new", "review", "approved"] {
             assert!(drawn(cx, &format!("flow group default {stage}")), "{stage}");
             assert!(
@@ -30905,7 +32197,6 @@ yardr.dev
             "backlog 2 · mckean · waiting on a person",
             "new 3 · muse-builders",
             "review 2 · muse-reviewers",
-            "approved the end of the flow",
         ] {
             assert!(
                 drawn(cx, &format!("flow group words default {words}")),
@@ -30932,12 +32223,12 @@ yardr.dev
             "flow group words default backlog 2 · mckean · waiting on a person",
         );
         assert!(
-            words.right() <= chevron.left() && head.contains(&chevron.center()),
+            chevron.right() <= words.left() && head.contains(&chevron.center()),
             "{words:?} {chevron:?} in {head:?}"
         );
         assert!(
-            head.right() - chevron.right() <= px(17.),
-            "the chevron stands at the head's right end: {chevron:?} in {head:?}"
+            chevron.left() - head.left() <= px(17.),
+            "the chevron belongs at the leading edge: {chevron:?} in {head:?}"
         );
         // The heads after a folded group stand where its rows left them.
         let top = |cx: &mut VisualTestContext, stage: &str| {
@@ -30945,11 +32236,10 @@ yardr.dev
         };
         let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
         let (backlog, new, review) = (top(cx, "backlog"), top(cx, "new"), top(cx, "review"));
-        let between = new - backlog;
-        assert!(between >= head.size.height && between <= head.size.height + px(20.));
+        assert!(near(new - backlog, head.size.height + px(8.)));
 
         // A press on the backlog's head stands its two rows again, the heads
-        // after it move down their height (a row is 32 high), and nothing
+        // after it move down their height (a row is 40 high), and nothing
         // else moves against its own head: the stage after it keeps its
         // three rows.
         click_on(cx, "flow group default backlog");
@@ -30957,7 +32247,7 @@ yardr.dev
         assert!(drawn(cx, "flow row yd-b1"));
         assert!(!folded(&view, cx, "backlog") && folded(&view, cx, "approved"));
         assert!(near(top(cx, "backlog"), backlog));
-        assert!(near(top(cx, "new"), new + px(64.)));
+        assert!(near(top(cx, "new"), new + px(80.)));
         assert!(near(top(cx, "review") - top(cx, "new"), review - new));
         // The landed end's head, pressed, stands its landings.
         click_on(cx, "flow group default approved");
@@ -30976,7 +32266,7 @@ yardr.dev
         assert!(near(top(cx, "review"), review));
         click_on(cx, "flow group default new");
         wait(cx, "the new stage folded", |cx| {
-            near(top(cx, "review"), review - px(96.))
+            near(top(cx, "review"), review - px(120.))
         });
         assert!(folded(&view, cx, "new"));
         click_on(cx, "flow group default new");
@@ -31021,16 +32311,79 @@ yardr.dev
         );
     }
 
-    /// Build, the flow pane's third view, draws the depot's line as a track
-    /// of round stages. The list asks the yard for no line; Build asks for the
-    /// depot's, and draws a disc for each stage of a line that fits the pane.
-    /// A straight line of twelve does not, so its middle run stands as one
-    /// fold stop, which a press opens in place, and a press on a disc picks
-    /// it. Another flow of the depot opens from the line already read, and
-    /// the depot picker in the head opens another depot's line, whose
-    /// refusal the pane says.
+    /// The count opens a stage list without replacing the overview.
     #[gpui::test]
-    fn build_draws_a_depots_line_as_discs_and_folds_what_does_not_fit(cx: &mut TestAppContext) {
+    fn a_stage_bead_keeps_the_panel_in_place(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Arrivals", &arrivals_board());
+        yard.answer("Flows", &flows_panel());
+        yard.answer("Bead", &bead_zulu());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1320.), px(800.)));
+        to_timetable(&view, cx);
+        click_on(cx, "row arrivals");
+        wait(cx, "overview", |cx| {
+            drawn(cx, "panel count yardr default review")
+        });
+        let before = bounds_of(cx, "panel track yardr default");
+        click_on(cx, "panel count yardr default review");
+        wait(cx, "review", |cx| drawn(cx, "panel bead yd-zulu"));
+        let track = bounds_of(cx, "panel track yardr default");
+        // The status summary can wrap as the drawer takes its width.
+        assert_eq!(before.left(), track.left());
+        assert!(track.right() <= bounds_of(cx, "context drawer").left());
+        click_on(cx, "panel bead yd-zulu");
+        wait(cx, "full detail from Lines", |cx| {
+            drawn(cx, "expanded bead")
+                && drawn(cx, "drawer collapse")
+                && has_bead(&view, cx, "yd-zulu")
+        });
+        assert!(!drawn(cx, "context drawer"));
+        assert!(!drawn(cx, "drawer"));
+        cx.simulate_keystrokes("alt-c");
+        assert_eq!(clipboard(cx).as_deref(), Some("yd-zulu"));
+        cx.simulate_keystrokes("escape");
+        wait(cx, "back to the same stage", |cx| {
+            drawn(cx, "panel bead yd-zulu") && drawn(cx, "panel track yardr default")
+        });
+        assert_eq!(open_row(&view, cx), Some(Selected::Arrivals));
+        assert_eq!(bounds_of(cx, "panel track yardr default"), track);
+    }
+
+    /// Held beads appear first without hiding other beads at the same stage.
+    #[gpui::test]
+    fn the_panel_prioritizes_matches_inside_the_stage(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Arrivals", &arrivals_board());
+        let mut flows: Value = serde_json::from_str(&flows_panel()).unwrap();
+        flows["result"]["depots"][0]["flows"][0]["stages"][1]["beads"]
+            .as_array_mut()
+            .unwrap()
+            .swap(0, 2);
+        yard.answer("Flows", &flows.to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        to_timetable(&view, cx);
+        click_on(cx, "row arrivals");
+        wait(cx, "filter", |cx| drawn(cx, "stat held"));
+        pick_lines_filter(cx, "Held");
+        click_on(cx, "panel count yardr default new");
+        wait(cx, "mixed stage", |cx| drawn(cx, "panel bead yd-extra"));
+        assert!(
+            bounds_of(cx, "panel bead footplate-p512").bottom()
+                <= bounds_of(cx, "panel bead yd-extra").top()
+        );
+    }
+
+    /// Edit Line on a flow draws the depot's line as a vertical track: a disc
+    /// for each of its stages in order, however long it is, which scrolls by
+    /// itself, and a "+" in each gap. The list asks the yard for no line. A
+    /// press on a disc picks it and another lets it go. Another flow of the
+    /// depot opens from the line already read, and the depot picker in the
+    /// head opens another depot's line, whose refusal the pane says.
+    #[gpui::test]
+    fn build_draws_the_vertical_track_and_switches_depots(cx: &mut TestAppContext) {
         let bead = |id: &str| {
             json!({"bead": id, "title": "A", "expected": "1h", "remark": "",
                    "tone": "none", "working": false})
@@ -31104,13 +32457,13 @@ yardr.dev
             )
         });
         wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
-        // The list asks for no line, and the head offers the three views.
-        for view in ["flow list", "flow board", "flow build"] {
+        // The list asks for no line, and the head offers the two views and Edit Line.
+        for view in ["flow list", "flow board", "edit line"] {
             assert!(drawn(cx, view), "{view}");
         }
         assert!(yard.asked("Line").is_empty());
         view.update(cx, |v, _| v.switch_program = Some("unused-yardr".into()));
-        click_on(cx, "flow build");
+        click_on(cx, "edit line");
         wait(cx, "the line", |cx| drawn(cx, "build stage s0"));
         assert_eq!(yard.asked("Line"), vec![json!({"depot": "yardr"})]);
         // The view is what the window keeps of the yard when it is left for
@@ -31128,45 +32481,22 @@ yardr.dev
         // and what it holds under it.
         assert!(drawn(cx, "build depot"));
         assert!(drawn(cx, "build name") && drawn(cx, "build meta"));
-        // The twelve do not fit: the first and the last stage stand whole
-        // and the ten between them are one stop, named under it.
-        assert!(drawn(cx, "build stage s11"));
-        assert!(drawn(cx, "build fold s1"));
-        assert!(drawn(cx, "build fold names s1"));
-        for folded in ["s1", "s5", "s10"] {
-            assert!(!drawn(cx, &format!("build stage {folded}")), "{folded}");
-        }
-        // The stops fit the pane: no mark at its edge. A "+" stands after
-        // each stop except the last.
-        assert!(!drawn(cx, "build more"));
-        for at in 0..2 {
-            assert!(drawn(cx, &format!("build plus {at}")), "{at}");
-        }
-        assert!(!drawn(cx, "build plus 2"));
-        // A press on the stop opens its run in place: twelve discs, in order.
-        click_on(cx, "build fold s1");
-        wait(cx, "the opened run", |cx| drawn(cx, "build stage s10"));
-        let lefts: Vec<Pixels> = (0..12)
-            .map(|at| bounds_of(cx, &format!("build stage s{at}")).left())
-            .collect();
-        assert!(lefts.windows(2).all(|pair| pair[0] < pair[1]), "{lefts:?}");
-        view.read_with(cx, |v, _| assert_eq!(v.build_open.len(), 1));
-        // A "+" is 28 across and round, on the line the discs stand on,
-        // halfway between a disc and the next.
-        let step = lefts[1] - lefts[0];
         for at in 0..11 {
-            let (plus, disc) = (
-                bounds_of(cx, &format!("build plus {at}")),
-                bounds_of(cx, &format!("build stage s{at}")),
-            );
-            assert_eq!(plus.size, gpui::size(px(28.), px(28.)), "{at}");
-            assert!((plus.center().y - disc.center().y).abs() < px(0.5), "{at}");
-            let apart = plus.center().x - disc.center().x - step / 2.;
-            assert!(apart.abs() < px(0.5), "{at}: {apart:?}");
+            let plus = bounds_of(cx, &format!("build plus {at}"));
+            let disc = bounds_of(cx, &format!("build stage s{at}"));
+            let next = bounds_of(cx, &format!("build stage s{}", at + 1));
+            assert_eq!(disc.size, gpui::size(px(36.), px(36.)));
+            assert_eq!(plus.size, gpui::size(px(22.), px(22.)));
+            assert_eq!(plus.center().x, disc.center().x);
+            assert_eq!(disc.center().x, next.center().x);
+            assert!(plus.top() > disc.bottom() && next.top() > plus.bottom());
         }
+        // Nothing goes after the line's end.
         assert!(!drawn(cx, "build plus 11"));
-        // The twelve stand open and run on past the pane: a › says so.
-        assert!(drawn(cx, "build more"));
+        view.read_with(cx, |v, _| {
+            assert!(v.scrolled().unwrap().max_offset().y > px(0.));
+            assert_eq!(v.scrolled().unwrap().max_offset().x, px(0.));
+        });
         // A press on a disc picks it, and another on it lets it go.
         let pick = build::BuildPick {
             depot: "yardr".into(),
@@ -31185,10 +32515,8 @@ yardr.dev
         });
         click_on(cx, "build stage s4");
         view.read_with(cx, |v, _| assert_eq!(v.build_pick, None));
-        // No other flow stands under the track: the depot's flow rows open
-        // them. Another flow of the depot opens in Build from the line
-        // already read: a disc each, and none folded, since four fit.
-        assert!(!drawn(cx, "build others"));
+        // Another flow of the depot opens in Build from the line
+        // already read.
         view.update_in(cx, |v, window, cx| {
             v.select(
                 Selected::Flow("yardr".into(), "hotfix".into(), String::new()),
@@ -31200,7 +32528,6 @@ yardr.dev
         for stage in ["a", "b", "c"] {
             assert!(drawn(cx, &format!("build stage {stage}")), "{stage}");
         }
-        assert!(!drawn(cx, "build fold a"));
         assert_eq!(yard.asked("Line").len(), 1);
         // A script's stage says its command, whole and in the code face; a
         // person's its member.
@@ -31225,9 +32552,7 @@ yardr.dev
             depot_row.top() >= depot_field.bottom() && depot_row.bottom() <= room.height,
             "{depot_row:?} under {depot_field:?}"
         );
-        // The list hangs over the line's name, so the press is on the words
-        // under a stop, clear of it.
-        click_on(cx, "build who c");
+        click_on(cx, "build name");
         assert!(!depots(cx));
         let track = bounds_of(cx, "build stage d");
         click_on(cx, "build depot");
@@ -31266,10 +32591,9 @@ yardr.dev
         );
         // The list again, and Build once more on a fresh window at the
         // floor: the pane has all the width the rail leaves, with no list
-        // and no column beside it, and one row at a fixed step.
-        click_on(cx, "flow list");
+        // and no column beside it, and the stages one under another.
+        click_on(cx, "exit line edit");
         wait(cx, "the list", |cx| drawn(cx, "flow strip inbox"));
-        view.read_with(cx, |v, _| assert!(v.build_open.is_empty()));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         to_timetable(&view, cx);
@@ -31281,7 +32605,7 @@ yardr.dev
             )
         });
         wait(cx, "the flow", |cx| drawn(cx, "flow strip hotfix"));
-        click_on(cx, "flow build");
+        click_on(cx, "edit line");
         wait(cx, "the floor's line", |cx| drawn(cx, "build stage a"));
         assert!(drawn(cx, "build name"));
         view.read_with(cx, |v, _| {
@@ -31291,24 +32615,20 @@ yardr.dev
         let pane = bounds_of(cx, "flow build");
         assert_eq!(pane.left(), px(RAIL));
         assert_eq!(pane.right(), px(WINDOW_MIN));
-        // Four stages are what the floor holds with room to spare: a disc
-        // each, a fixed hundred pixels apart, and none folded.
-        assert!(!drawn(cx, "build fold b"));
-        let centers: Vec<Pixels> = ["a", "b", "c", "d"]
-            .map(|stage| bounds_of(cx, &format!("build stage {stage}")).center().x)
-            .to_vec();
+        let centers = ["a", "b", "c", "d"]
+            .map(|stage| bounds_of(cx, &format!("build stage {stage}")).center());
         assert!(
-            centers.windows(2).all(|pair| pair[1] - pair[0] == px(100.)),
-            "{centers:?}"
+            centers
+                .windows(2)
+                .all(|p| p[0].x == p[1].x && p[0].y < p[1].y)
         );
-        // The head holds both: the picker and the segmented stand clear of
+        // The head holds both: the picker and the exit button stand clear of
         // one another.
         assert!(
-            !bounds_of(cx, "build depot").intersects(&bounds_of(cx, "flow list")),
-            "the picker and the segmented meet"
+            !bounds_of(cx, "build depot").intersects(&bounds_of(cx, "exit line edit")),
+            "the picker and the exit button meet"
         );
-        // The twelve do not: past the floor's five stops the middle of the
-        // line is one stop, and the line scrolls no further than its end.
+        // The narrow track scrolls vertically, with all twelve stages.
         view.update_in(cx, |v, window, cx| {
             v.select(
                 Selected::Flow("yardr".into(), "default".into(), String::new()),
@@ -31316,7 +32636,7 @@ yardr.dev
                 cx,
             )
         });
-        wait(cx, "the twelve", |cx| drawn(cx, "build fold s1"));
+        wait(cx, "the twelve", |cx| drawn(cx, "build stage s1"));
         assert!(drawn(cx, "build stage s11"));
     }
 
@@ -31331,7 +32651,7 @@ yardr.dev
     /// none is drawn and the pane has the width, which is the drawing's
     /// floor at the window's minimum.
     #[gpui::test]
-    fn build_stands_the_yardmasters_conversation_where_the_list_was(cx: &mut TestAppContext) {
+    fn build_opens_yardmaster_on_request_and_preserves_the_draft(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &panel_flows());
@@ -31349,6 +32669,11 @@ yardr.dev
             })
         };
 
+        // The pane has all of the window, and the yardmaster's mail is not
+        // read, until Ask Yardmaster is pressed.
+        assert_eq!(beside(&view, cx), (true, false, false));
+        assert_eq!(bounds_of(cx, "flow build").left(), px(RAIL));
+        click_on(cx, "build chat");
         // The column stands against the rail where the list did, 300 wide,
         // and the pane has the rest of the window.
         assert_eq!(beside(&view, cx), (true, true, true));
@@ -31434,6 +32759,10 @@ yardr.dev
         // window narrowed past it has none and an empty line, and wide
         // again has it back. Crew opens the same conversation with it.
         cx.simulate_input("Mind the hotfix flow too");
+        click_on(cx, "build chat");
+        assert_eq!(beside(&view, cx), (true, false, false));
+        cx.simulate_keystrokes("alt-y");
+        assert_eq!(typed(&view, cx), "Mind the hotfix flow too");
         cx.simulate_resize(gpui::size(px(900.), px(800.)));
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
@@ -31469,9 +32798,9 @@ yardr.dev
         assert_eq!(beside(&view, cx), (true, true, true));
         assert_eq!(typed(&view, cx), "Mind the hotfix flow too");
 
-        // List gives the list of lines back: the yardmaster's conversation
+        // Exit Edit Mode gives the list of lines back: the yardmaster's conversation
         // is the Crew view's alone again, and what is typed stays its draft.
-        click_on(cx, "flow list");
+        click_on(cx, "exit line edit");
         wait(cx, "the flow's list", |cx| drawn(cx, "flow strip default"));
         assert_eq!(beside(&view, cx), (false, false, false));
         assert_eq!(
@@ -31483,6 +32812,161 @@ yardr.dev
         let (rows, strip) = (bounds_of(cx, "rows"), bounds_of(cx, "flow strip default"));
         assert_eq!(rows.left(), px(RAIL));
         assert!(rows.size.width > px(260.) && strip.left() >= rows.right());
+    }
+
+    /// Where the window has no room for the column, Ask Yardmaster opens the
+    /// conversation in Crew with what was open in the draft, and sends
+    /// nothing. Where the line is read from stands under the way back.
+    #[gpui::test]
+    fn narrow_editor_opens_crew_with_the_stage_in_an_unsent_draft(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for("Line", "depot", "yardr", &panel_line("read").to_string());
+        let (view, cx) = opened_in_build(&yard, "repo", WINDOW_MIN, 800., cx);
+        click_on(cx, "build stage new");
+        let back = bounds_of(cx, "build back");
+        click_on(cx, "build source details");
+        assert!(bounds_of(cx, "build source panel").top() >= back.bottom());
+        click_on(cx, "build compare close");
+        click_on(cx, "build chat");
+        assert!(typed(&view, cx).contains("yardr · repo · new"));
+        assert!(yard.asked("Mail").is_empty());
+    }
+
+    /// Esc leaves Edit Line for the flow's list as it stood: scrolled where it
+    /// was, with the same groups folded.
+    #[gpui::test]
+    fn line_edit_returns_to_the_same_rows_on_escape(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &flows_landings());
+        yard.answer_for("Line", "depot", "yardr", &panel_line("review").to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(540.)));
+        to_timetable(&view, cx);
+        let flow = Selected::Flow("yardr".into(), "default".into(), String::new());
+        view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
+        wait(cx, "the flow list", |cx| {
+            drawn(cx, "flow head yardr default")
+        });
+        click_on(cx, "flow group default new");
+        view.update(cx, |v, cx| {
+            v.decision.set_offset(gpui::point(px(0.), px(-100.)));
+            cx.notify();
+        });
+        let before = bounds_of(cx, "flow row yd-b6");
+        assert!(view.read_with(cx, |v, _| v.decision.offset().y < px(0.)));
+        click_on(cx, "edit line");
+        wait(cx, "the editor", |cx| drawn(cx, "build stage new"));
+        assert_eq!(view.read_with(cx, |v, _| v.decision.offset().y), px(0.));
+        cx.simulate_keystrokes("escape");
+        wait(cx, "the list", |cx| drawn(cx, "edit line"));
+        assert_eq!(bounds_of(cx, "flow row yd-b6"), before);
+        assert!(!drawn(cx, "flow row yd-work"));
+    }
+
+    /// A command half changed in Edit Line waits through a look at the list,
+    /// and nothing is sent of it.
+    #[gpui::test]
+    fn line_edit_keeps_a_draft_without_sending_it(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for("Line", "depot", "yardr", &panel_line("review").to_string());
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        view.update(cx, |v, _| v.switch_program = Some("unused-yardr".into()));
+        click_on(cx, "build stage merged");
+        wait(cx, "command", |cx| drawn(cx, "build cmd edit"));
+        click_on(cx, "build cmd edit");
+        click_on(cx, "build cmd editor");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("scripts/land");
+        click_on(cx, "exit line edit");
+        wait(cx, "the list", |cx| drawn(cx, "edit line"));
+        assert!(!drawn(cx, "build cmd editor"));
+        click_on(cx, "edit line");
+        wait(cx, "the draft", |cx| drawn(cx, "build cmd editor"));
+        view.read_with(cx, |v, cx| {
+            assert_eq!(
+                v.build_cmd
+                    .as_ref()
+                    .unwrap()
+                    .field
+                    .read(cx)
+                    .value()
+                    .to_string(),
+                "scripts/land"
+            )
+        });
+        assert!(yard.asked("Mail").is_empty());
+    }
+
+    /// Compare Sources shows how a stage differs between the yard's copy and
+    /// the repository. Adopting the repository's puts it in the editor, whose
+    /// review and gate it still passes; asking for the line to be read from the
+    /// repository again is a draft for the yardmaster, which nothing sends.
+    #[gpui::test]
+    fn build_compare_adopts_only_on_confirmation_and_restore_stays_a_draft(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        let mut line = panel_line("Local instructions.\n");
+        let flow = &mut line["result"]["flows"][0];
+        flow["shadows"] = json!({"file":".yardr/flows/type/fix.flow","source":"repo@abc1234","back":"yardr depot source yardr flow --type fix depot"});
+        flow["differs_from_repo"] = json!(true);
+        flow["stages"][1]["differs_from_repo"] = json!(true);
+        flow["repository_stages"] = flow["stages"].clone();
+        flow["repository_stages"][1]["stage_file"] = stage_file_read(
+            ".yardr/flows/type/fix/review.md",
+            "Check the change.\n",
+            "",
+            "",
+        );
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        wait(cx, "comparison", |cx| drawn(cx, "build source details"));
+        click_on(cx, "build source details");
+        wait(cx, "incoming diff", |cx| {
+            drawn(cx, "build incoming review review diff")
+        });
+        click_on(cx, "build adopt review");
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("Check the change.\n")
+        );
+        assert!(yard.asked("PutStageFile").is_empty());
+        unlock_as(&view, cx, true, true);
+        click_on(cx, "build stagefile review editor confirm");
+        wait(cx, "yard adoption", |_| {
+            yard.asked("PutStageFile").len() == 1
+        });
+        assert_eq!(
+            yard.asked("PutStageFile")[0]["expect_digest"],
+            crate::fake::digest("Local instructions.\n")
+        );
+        wait(cx, "reread", |cx| {
+            view.read_with(cx, |v, _| {
+                v.stage_edit.is_none() && v.model.as_ref().unwrap().line_read_for("yardr").is_some()
+            })
+        });
+        click_on(cx, "build chat");
+        click_on(cx, "composer");
+        cx.simulate_input("Existing draft.");
+        click_on(cx, "build chat");
+        click_on(cx, "build source details");
+        click_on(cx, "build restore request");
+        let draft = typed(&view, cx);
+        assert!(
+            draft.starts_with("Existing draft.") && draft.contains(".yardr/flows/type/fix.flow")
+        );
+        assert!(
+            yard.asked("Mail").is_empty()
+                && yard.asked("DepotFile").is_empty()
+                && yard.asked("FileBead").is_empty()
+        );
     }
 
     /// The board's flows of the Build panel's tests: yardr's default flow,
@@ -31911,13 +33395,13 @@ yardr.dev
         wait(cx, "the flow", |cx| {
             drawn(cx, &format!("flow strip {name}"))
         });
-        click_on(cx, "flow build");
+        click_on(cx, "edit line");
         wait(cx, "the line", |cx| drawn(cx, "build stage new"));
         (view, cx)
     }
 
-    /// A stage picked in Build opens its panel under the track: the three
-    /// types as tiles with the stage's own filled, who works it, and its
+    /// A stage picked in Build opens its panel beside the track: its type, who
+    /// works it, and its
     /// stage file and its group's prompt, each read in place and folded
     /// past eight lines behind "Show the whole file". The stage file's Edit
     /// opens its editor in a sheet under the line's name, whose field takes
@@ -31938,21 +33422,21 @@ yardr.dev
         let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
 
         // No stage is picked: no panel. A press on a disc picks it, and its
-        // panel stands under the track with a notch at the disc.
+        // panel stands beside the track, which keeps its place.
         assert!(!drawn(cx, "build panel"));
         click_on(cx, "build stage review");
         wait(cx, "the panel", |cx| drawn(cx, "build panel"));
-        let (track, panel) = (bounds_of(cx, "build row"), bounds_of(cx, "build panel"));
-        assert!(panel.top() >= track.bottom(), "{panel:?} under {track:?}");
-        // The panel stands in from the pane's sides by 40.
+        let (track, panel) = (bounds_of(cx, "build row"), bounds_of(cx, "build details"));
+        assert!(panel.left() >= track.right(), "{panel:?} beside {track:?}");
+        assert!(panel.top() == track.top() && panel.bottom() == track.bottom());
+        // The two have the pane's width, the track a third of it at most.
         let pane = bounds_of(cx, "flow build");
-        assert_eq!(panel.left() - pane.left(), px(40.));
-        assert_eq!(pane.right() - panel.right(), px(40.));
+        assert_eq!((track.left(), panel.right()), (pane.left(), pane.right()));
+        assert!(track.size.width <= px(360.) && track.size.width >= px(260.));
 
-        // Three tiles, the stage's own filled, and who works it.
-        assert!(drawn(cx, "build type herdr on"));
-        assert!(drawn(cx, "build type exec off") && drawn(cx, "build type manual off"));
-        assert!(!drawn(cx, "build type exec on") && !drawn(cx, "build type manual on"));
+        // The stage's type, and who works it. This window changes neither.
+        assert!(drawn(cx, "build type herdr"));
+        assert!(!drawn(cx, "build type exec off") && !drawn(cx, "build type manual off"));
         assert!(drawn(cx, "build panel name") && drawn(cx, "build works name"));
         assert!(drawn(cx, "build works meta"));
 
@@ -31986,17 +33470,15 @@ yardr.dev
         wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
         assert!(drawn(cx, "build stagefile review editor"));
         let (sheet, name) = (bounds_of(cx, "build sheet"), bounds_of(cx, "build meta"));
-        let covered = bounds_of(cx, "build stage review");
+        let covered = bounds_of(cx, "build panel");
         assert!(sheet.top() >= name.bottom(), "{sheet:?} under {name:?}");
         assert!(sheet.size.width <= px(756.) && sheet.size.height <= px(584.));
         assert!(sheet.left() > pane.left() && sheet.right() < pane.right());
         assert!(sheet.intersects(&covered), "{sheet:?} over {covered:?}");
-        // Where a flow of the yard's own store keeps its files is no news,
-        // and the head of a flow that comes from elsewhere says where.
-        for part in ["kicker", "title", "path"] {
+        // Its head says what it is, of which stage, and where its text is.
+        for part in ["kicker", "title", "path", "source"] {
             assert!(drawn(cx, &format!("build sheet {part}")), "{part}");
         }
-        assert!(!drawn(cx, "build sheet source"));
         // Its field takes what the buttons and words leave, well past the
         // eight rems it has at the least, and the sheet ends below them.
         let field = bounds_of(cx, "build stagefile review editor");
@@ -32083,11 +33565,11 @@ yardr.dev
         );
         let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
 
-        // The script's own tile is filled, its command stands whole, and
+        // The panel says that it is a command's, which stands whole, and
         // nothing of a stage file or a prompt does.
         click_on(cx, "build stage merged");
         wait(cx, "the script's panel", |cx| drawn(cx, "build cmd note"));
-        assert!(drawn(cx, "build type exec on") && drawn(cx, "build type herdr off"));
+        assert!(drawn(cx, "build type exec") && !drawn(cx, "build type herdr"));
         assert!(drawn(cx, "build cmd scripts/assemble --squash"));
         assert!(drawn(cx, "build works name") && drawn(cx, "build works meta"));
         for part in ["build read stagefile", "build read prompt", "build members"] {
@@ -32098,7 +33580,7 @@ yardr.dev
         // an Edit, which holds the `## Ask`.
         click_on(cx, "build stage approved");
         wait(cx, "the person's panel", |cx| drawn(cx, "build members"));
-        assert!(drawn(cx, "build type manual on"));
+        assert!(drawn(cx, "build type manual"));
         assert!(drawn(cx, "build member ada") && drawn(cx, "build member hal"));
         assert!(drawn(cx, "build read stagefile edit"));
         assert!(!drawn(cx, "build read prompt"));
@@ -32114,7 +33596,7 @@ yardr.dev
         wait(cx, "the agents' panel", |cx| {
             drawn(cx, "build read prompt why")
         });
-        assert!(drawn(cx, "build type herdr on"));
+        assert!(drawn(cx, "build type herdr"));
         assert!(drawn(cx, "build read stagefile edit"));
         assert!(!drawn(cx, "build read prompt edit"));
         // The pick follows the press: the stage's name and nothing of the
@@ -32759,6 +34241,7 @@ yardr.dev
         wait(cx, "the panel", |cx| {
             drawn(cx, "build read stagefile discuss")
         });
+        click_on(cx, "build chat");
         view.update(cx, |v, cx| v.set_line("Hi.".into(), cx));
         click_on(cx, "build read stagefile discuss");
         let about = "About review in yardr (flow default, stage file flows/default/review.md, worked by reviewers):";
@@ -33004,15 +34487,15 @@ yardr.dev
             wait(cx, "the local confirmation", |cx| {
                 drawn(cx, "build confirm delete")
             });
-            assert!(
-                bounds_of(cx, "build confirm").top() >= bounds_of(cx, "build who review").bottom()
+            let (asked, name) = (
+                bounds_of(cx, "build confirm"),
+                bounds_of(cx, "build name review"),
             );
-            assert!(
-                (bounds_of(cx, "build confirm").center().x
-                    - bounds_of(cx, "build stage review").center().x)
-                    .abs()
-                    <= px(1.)
-            );
+            assert!(asked.top() >= name.bottom() || asked.bottom() <= name.top());
+            // It hangs from the ×, which stands beside the name.
+            let x = bounds_of(cx, "build delete review");
+            assert!(x.left() >= name.right() && x.left() - name.right() < px(12.));
+            assert!((asked.left() - x.left()).abs() < px(24.), "{asked:?} {x:?}");
             cx.simulate_keystrokes("escape");
             wait(cx, "cancelled", |cx| !drawn(cx, "build confirm"));
             assert!(standin::calls(&program).is_empty());
@@ -33270,16 +34753,14 @@ yardr.dev
         assert!(!drawn(cx, "build plus 1"));
     }
 
-    /// A repository flow's stage files are not the yard's own, and Build says
-    /// so once, in its head beside the flow's name, with Copy flows into
-    /// yard… under which its confirmation stands: the panel reads the file
-    /// with an Edit all the same, whose sheet's review says that the first
-    /// save copies the depot's flows. Confirm copy asks the yard once; the
-    /// copy renames the flow, and the pane and its pick follow it.
+    /// Build says where a repository's flow comes from once, in its head
+    /// beside the flow's name, with an Edit of the flow's own file: it opens
+    /// on the file as the repository has it, comments and all, and saves it
+    /// behind the flow's name typed back. A flow with no file of its own is
+    /// read from the depot's `line.yaml`; one in neither opens nothing and
+    /// says so.
     #[gpui::test]
-    fn a_repository_flow_s_head_says_so_and_offers_its_copy_and_its_stage_file_has_an_edit(
-        cx: &mut TestAppContext,
-    ) {
+    fn a_repository_flow_s_file_is_edited_from_build_s_head(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &panel_flows());
@@ -33287,91 +34768,89 @@ yardr.dev
         line["result"]["flows"][0]["shadows"] = json!({"file": ".yardr/flows/default.flow",
             "source": "repo@abcdef0", "back": "yardr depot source yardr flow depot"});
         yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        let (own, holds_all) = (".yardr/flows/repo.flow", ".yardr/line.yaml");
+        let first = "abcdef01".repeat(5);
+        yard.repository("yardr", &first, &[(own, "# Ours.\nnew terminal\n")]);
         let (view, cx) = opened_in_build(&yard, "repo", 1200., 800., cx);
-        view.update(cx, |v, cx| {
-            v.switch_program = Some("unused-yardr".into());
-            cx.notify();
-        });
         click_on(cx, "build stage new");
         wait(cx, "the panel", |cx| drawn(cx, "build read stagefile text"));
-        assert!(!drawn(cx, "build delete new"));
         // The head says where the flow comes from, on the row under its name, and the
         // stage says nothing of it again; the stage file has an Edit.
         assert!(drawn(cx, "build source words"));
-        assert!(drawn(cx, "build source copy"));
         assert!(!drawn(cx, "build stagefile new source"));
-        assert!(!drawn(cx, "build stagefile new copy"));
         assert!(drawn(cx, "build read stagefile edit"));
         let (name, meta, source) = (
             bounds_of(cx, "build name"),
             bounds_of(cx, "build meta"),
             bounds_of(cx, "build source words"),
         );
-        assert!(source.left() >= meta.right(), "{source:?} after {meta:?}");
-        assert!(meta.top() >= name.bottom(), "{meta:?} under {name:?}");
+        assert!(source.right() <= meta.left(), "{source:?} before {meta:?}");
+        assert!(source.top() >= name.bottom(), "{source:?} under {name:?}");
 
-        // Its sheet's review says the save copies the depot's flows first,
-        // and asks nothing of the yard.
-        click_on(cx, "build read stagefile edit");
-        wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
-        stage_type(&view, cx, "Build it, then test it.\n");
-        click_on(cx, "build stagefile new editor save");
-        wait(cx, "the review", |cx| {
-            drawn(cx, "build stagefile new editor review copies")
-        });
-        assert!(drawn(cx, "build stagefile new editor review copy weight"));
-        assert_eq!(yard.asked("CopyRepoFlows"), Vec::<Value>::new());
-        click_on(cx, "build stagefile new editor cancel");
+        // The flow's own file, by its key.
+        cx.simulate_keystrokes("alt-f");
+        wait(cx, "the sheet", |cx| drawn(cx, "build flowfile editor"));
+        assert_eq!(
+            yard.asked("DepotFile"),
+            vec![json!({"depot": "yardr", "path": own})]
+        );
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("# Ours.\nnew terminal\n")
+        );
+        click_on(cx, "build flowfile editor cancel");
         view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
 
-        // Copy flows into yard… opens its confirmation under the head, and
-        // Confirm copy, once the gate is passed, asks the yard once. The
-        // copy renames the flow, and the pane and its pick follow it.
-        click_on(cx, "build source copy");
-        wait(cx, "the confirmation", |cx| {
-            drawn(cx, "build source copy confirm")
+        // The flow has no file of its own now: the one of all of them opens.
+        let second = "abcdef02".repeat(5);
+        yard.repository("yardr", &second, &[(holds_all, "flows: {}\n")]);
+        click_on(cx, "build flow edit");
+        wait(cx, "the file of all flows", |cx| {
+            drawn(cx, "build flowfile editor")
         });
-        let (confirm, source) = (
-            bounds_of(cx, "build source copy confirm"),
-            bounds_of(cx, "build source words"),
-        );
-        assert!(
-            confirm.top() >= source.bottom(),
-            "{confirm:?} under {source:?}"
-        );
-        unlock_as(&view, cx, true, true);
-        click_on(cx, "build source copy confirm");
-        wait(cx, "the copy", |_| yard.asked("CopyRepoFlows").len() == 1);
         assert_eq!(
-            yard.asked("CopyRepoFlows"),
-            vec![json!({"depot": "yardr", "actor": "jo", "weighed": true})]
+            yard.asked("DepotFile")[1..],
+            [
+                json!({"depot": "yardr", "path": own}),
+                json!({"depot": "yardr", "path": holds_all})
+            ]
         );
-        wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.model.as_ref().unwrap().selected(),
-                Some(&Selected::Flow(
-                    "yardr".into(),
-                    "yardr.repo".into(),
-                    String::new()
-                ))
-            );
-            assert_eq!(
-                v.build_pick.as_ref().map(|pick| pick.flow.as_str()),
-                Some("yardr.repo")
-            );
+        stage_type(&view, cx, "flows: {repo: {}}\n");
+        click_on(cx, "build flowfile editor save");
+        click_on(cx, "build flowfile editor review typeback");
+        cx.simulate_input("new");
+        click_on(cx, "build flowfile editor confirm");
+        assert!(drawn(cx, "build flowfile editor said"));
+        assert_eq!(yard.asked("DepotFile").len(), 3);
+        view.update_in(cx, |v, window, cx| {
+            let field = v.stage_edit.as_ref().unwrap().typeback.clone();
+            field.update(cx, |field, cx| field.set_value("repo", window, cx));
         });
-        // The read says the copy itself, with the file the flow stands in
-        // front of, and no answer is held for it: the head's top line is the
-        // read's.
-        wait(cx, "the read of the copy", |cx| {
-            view.read_with(cx, |v, _| copy_read(v, "yardr.repo"))
+        click_on(cx, "build flowfile editor confirm");
+        wait(cx, "the saved line", |cx| drawn(cx, "build flow saved"));
+        assert_eq!(
+            yard.asked("DepotFile")[3..],
+            [
+                json!({"depot": "yardr", "path": holds_all, "text": "flows: {repo: {}}\n",
+                "read_at": second, "actor": "jo", "weighed": true})
+            ]
+        );
+        // Its way back stands under the line that names it.
+        wait(cx, "the way back", |cx| drawn(cx, "build flow restore"));
+        // The stage's file was not the one saved.
+        assert!(!drawn(cx, "build stagefile new saved"));
+
+        // Neither file is there: nothing opens, and the head says so.
+        yard.repository("yardr", &"abcdef03".repeat(5), &[]);
+        click_on(cx, "build flow edit");
+        wait(cx, "why it did not open", |cx| {
+            drawn(cx, "build flow unread")
         });
-        view.read_with(cx, |v, _| assert!(v.flows_copied.is_empty()));
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+
         // The default flow is a store flow in front of a repository file, as
-        // the yard's read says: Build's head says it is a copy of it, with
-        // the command the yard names for going back. (The stand-in's timetable does not know the flow the copy
-        // renamed, so the head of that one is not drawn here.)
+        // the yard's read says: Build's head says so, with the command the
+        // yard names for going back, and it has no file to edit.
         view.update_in(cx, |v, window, cx| {
             v.select(
                 Selected::Flow("yardr".into(), "default".into(), String::new()),
@@ -33379,91 +34858,417 @@ yardr.dev
                 cx,
             )
         });
-        wait(cx, "the copied flow's head", |cx| {
-            drawn(cx, "build source back")
+        wait(cx, "the shadowing flow's head", |cx| {
+            drawn(cx, "build source details") && !drawn(cx, "build flow edit")
         });
-        assert!(drawn(cx, "build source file") && drawn(cx, "build source then"));
+        cx.simulate_keystrokes("alt-s");
+        wait(cx, "the two sources", |cx| drawn(cx, "build source back"));
+        assert!(drawn(cx, "build source file"));
+        cx.simulate_keystrokes("alt-s");
+        wait(cx, "the line alone", |cx| !drawn(cx, "build source back"));
+        let reads = yard.asked("DepotFile").len();
+        cx.simulate_keystrokes("alt-f");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("DepotFile").len(), reads);
     }
 
-    /// A repository flow's stage file saves from Build's sheet as it does in
-    /// the drawer: one unlock for the copy of the depot's flows and the save
-    /// over the copy, the flow the yard named for it. The sheet closes,
-    /// and Build's pane and pick stand on the copy, whose panel reads the
-    /// line again and still has its Edit.
+    /// A yard on `repo`'s stage new in Build, its line read, whose
+    /// repository stands at `commit` with the stage's file.
+    fn repo_stage_in_build<'a>(
+        yard: &Yard,
+        commit: Option<&str>,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for("Line", "depot", "yardr", &panel_line("read").to_string());
+        yard.answer("FileBead", &role_bead_filed());
+        if let Some(commit) = commit {
+            yard.repository("yardr", commit, &[(REPO_NEW, "Build it.\n")]);
+        }
+        let (view, cx) = opened_in_build(yard, "repo", 1200., 800., cx);
+        click_on(cx, "build stage new");
+        wait(cx, "the file", |cx| drawn(cx, "build read stagefile edit"));
+        click_on(cx, "build read stagefile edit");
+        wait(cx, "the sheet", |cx| {
+            drawn(cx, "build stagefile new editor")
+        });
+        unlock_as(&view, cx, true, true);
+        (view, cx)
+    }
+
+    /// The stage file `repo_stage_in_build` opens.
+    const REPO_NEW: &str = ".yardr/flows/repo/new.md";
+
+    /// What the open editor says of its last save.
+    fn stage_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
+        view.read_with(cx, |v, _| {
+            let edit = v.stage_edit.as_ref();
+            edit.and_then(|edit| edit.said.clone()).unwrap_or_default()
+        })
+    }
+
+    /// The yard's line of the depot now reads its repository at `source`,
+    /// and the window reads it again.
+    fn line_moves_to(
+        yard: &Yard,
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+        source: &str,
+    ) {
+        let mut line = panel_line("read");
+        line["result"]["flows"][1]["source"] = source.into();
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        let reads = yard.asked("DepotFile").len();
+        view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+        wait(cx, "the file again", |cx| {
+            yard.asked("DepotFile").len() == reads + 1
+                && view.read_with(cx, |v, _| {
+                    v.stage_edit
+                        .as_ref()
+                        .and_then(|edit| edit.repo.as_ref())
+                        .is_some_and(|repo| repo.source == source)
+                })
+        });
+    }
+
+    /// A save the yard refuses keeps the text with the yard's words under
+    /// it, and offers a bead with that text beside another try.
     #[gpui::test]
-    fn a_repository_flow_s_stage_file_saves_from_build_s_sheet_after_copying_the_flows(
+    fn a_refused_repository_save_keeps_the_text_and_files_it_as_a_bead(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let commit = "abcdef01".repeat(5);
+        let (view, cx) = repo_stage_in_build(&yard, Some(&commit), cx);
+        let typed = "A draft with ``` inside.\n";
+        stage_type(&view, cx, typed);
+        click_on(cx, "build stagefile new editor save");
+        assert!(!drawn(cx, "build stagefile new editor bead"));
+        let why = json!({"error": {"code": "error", "message": "origin took no push"}});
+        yard.answer_once_status("DepotFile", 200, &why.to_string());
+        click_on(cx, "build stagefile new editor confirm");
+        wait(cx, "the refusal", |cx| {
+            drawn(cx, "build stagefile new editor bead")
+        });
+        assert_eq!(stage_said(&view, cx), "not saved: origin took no push");
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+        assert!(drawn(cx, "build stagefile new editor confirm"));
+        click_on(cx, "build stagefile new editor bead");
+        wait(cx, "the receipt", |cx| {
+            drawn(cx, "build stagefile new saved")
+        });
+        let filed = yard.asked("FileBead");
+        assert_eq!(filed.len(), 1);
+        let body = filed[0]["body"].as_str().unwrap();
+        assert!(
+            body.contains(REPO_NEW) && body.contains(&commit) && body.contains(typed.trim()),
+            "{body}"
+        );
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+        assert!(yard.asked("PutStageFile").is_empty());
+    }
+
+    /// A yard from before `DepotFile` opens the editor on the line's text,
+    /// and its review has the bead alone, with the line that says why.
+    #[gpui::test]
+    fn a_yard_that_saves_no_repository_file_offers_a_bead_alone(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = repo_stage_in_build(&yard, None, cx);
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some("Build it.\n"));
+        stage_type(&view, cx, "Build it, then test it.\n");
+        click_on(cx, "build stagefile new editor save");
+        assert!(drawn(cx, "build stagefile new editor review weight"));
+        assert!(!drawn(cx, "build stagefile new editor confirm"));
+        view.update(cx, |v, cx| v.confirm_stage_edit(cx));
+        cx.run_until_parked();
+        assert_eq!(yard.asked("DepotFile").len(), 1);
+        click_on(cx, "build stagefile new editor bead");
+        wait(cx, "the bead", |_| yard.asked("FileBead").len() == 1);
+        let filed = yard.asked("FileBead");
+        let body = filed[0]["body"].as_str().unwrap();
+        assert!(
+            body.contains("repository at abcdef0 ") && body.contains("Build it, then test it."),
+            "{body}"
+        );
+    }
+
+    /// A save with no answer may have gone: the file is read again. One that
+    /// reads as it was opened leaves the text and says so, and one that
+    /// reads as it was typed is saved.
+    #[gpui::test]
+    fn a_repository_save_with_no_answer_is_settled_by_the_file(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = repo_stage_in_build(&yard, Some(&"abcdef01".repeat(5)), cx);
+        let typed = "Build it, then test it.\n";
+        stage_type(&view, cx, typed);
+        click_on(cx, "build stagefile new editor save");
+        let none = json!({"error": {"code": "no_answer", "message": "the yard did not answer"}});
+        yard.answer_once_status("DepotFile", 200, &none.to_string());
+        click_on(cx, "build stagefile new editor confirm");
+        wait(cx, "the file again", |cx| {
+            yard.asked("DepotFile").len() == 3
+                && view.read_with(cx, |v, _| !v.stage_edit.as_ref().unwrap().sending)
+        });
+        let said = stage_said(&view, cx);
+        assert!(
+            said.starts_with("This may have been saved, no answer came"),
+            "{said}"
+        );
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+        assert!(!drawn(cx, "build stagefile new editor bead"));
+        // The next one went, though its answer was lost as well.
+        yard.repository("yardr", &"abcdef02".repeat(5), &[(REPO_NEW, typed)]);
+        yard.answer_once_status("DepotFile", 200, &none.to_string());
+        click_on(cx, "build stagefile new editor confirm");
+        wait(cx, "the saved line", |cx| {
+            drawn(cx, "build stagefile new saved")
+        });
+        view.read_with(cx, |v, _| {
+            assert!(v.stage_edit.is_none());
+            let words = &v.stage_saved.as_ref().unwrap().words;
+            assert!(
+                words.contains("reads as you wrote it, at commit abcdef0"),
+                "{words}"
+            );
+        });
+    }
+
+    /// Where the read that was to settle a save fails too, the next read of
+    /// the line has the file read again: it reads as the save has it, so what
+    /// was typed since stands over that, and saves over its commit.
+    #[gpui::test]
+    fn a_lost_repository_save_is_settled_at_the_next_line_and_keeps_what_was_typed_since(
         cx: &mut TestAppContext,
     ) {
         let yard = Yard::start();
+        let (view, cx) = repo_stage_in_build(&yard, Some(&"abcdef01".repeat(5)), cx);
+        let (sent, more) = (
+            "Build it, then test it.\n",
+            "Build it, then test it twice.\n",
+        );
+        stage_type(&view, cx, sent);
+        click_on(cx, "build stagefile new editor save");
+        let none = json!({"error": {"code": "no_answer", "message": "the yard did not answer"}});
+        yard.answer_once_status("DepotFile", 200, &none.to_string());
+        yard.answer_once_status("DepotFile", 200, &none.to_string());
+        click_on(cx, "build stagefile new editor confirm");
+        wait(cx, "both calls lost", |cx| {
+            yard.asked("DepotFile").len() == 3
+                && view.read_with(cx, |v, _| !v.stage_edit.as_ref().unwrap().sending)
+        });
+        click_on(cx, "build stagefile new editor back");
+        stage_type(&view, cx, more);
+        let went = "abcdef02".repeat(5);
+        yard.repository("yardr", &went, &[(REPO_NEW, sent)]);
+        line_moves_to(&yard, &view, cx, "repo@abcdef02");
+        assert!(!drawn(cx, "build stagefile new editor moved"));
+        assert_eq!(stage_said(&view, cx), "");
+        click_on(cx, "build stagefile new editor save");
+        click_on(cx, "build stagefile new editor confirm");
+        wait(cx, "the save", |cx| {
+            view.read_with(cx, |v, _| v.stage_edit.is_none())
+        });
+        let put = yard.asked("DepotFile").pop().unwrap();
+        assert_eq!(
+            (&put["read_at"], &put["text"]),
+            (&json!(went), &json!(more))
+        );
+    }
+
+    /// The way back of a repository's save is a commit held to the one that
+    /// save made: a file that changed since is refused, and the text stays.
+    #[gpui::test]
+    fn a_repository_restore_over_a_file_that_changed_since_is_refused(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let first = "abcdef01".repeat(5);
+        let (view, cx) = repo_stage_in_build(&yard, Some(&first), cx);
+        let (was, typed) = ("Build it.\n", "Build it, then test it.\n");
+        stage_type(&view, cx, typed);
+        click_on(cx, "build stagefile new editor save");
+        click_on(cx, "build stagefile new editor confirm");
+        let restore = "build stagefile new restore";
+        wait(cx, "the way back", |cx| {
+            view.read_with(cx, |v, _| !v.line_stale()) && drawn(cx, restore)
+        });
+        assert!(
+            bounds_of(cx, restore).top() >= bounds_of(cx, "build stagefile new saved").bottom()
+        );
+        click_on(cx, restore);
+        wait(cx, "the review", |cx| {
+            drawn(cx, "build stagefile new editor confirm")
+        });
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(was));
+        // It is looked at and left, and is there still.
+        click_on(cx, "build stagefile new editor cancel");
+        wait(cx, "the way back again", |cx| drawn(cx, restore));
+        click_on(cx, restore);
+        // Another wrote the file meanwhile, which the line has not told.
+        let why = json!({"error": {"code": "error", "message":
+            format!("{REPO_NEW} changed since it was read. Nothing was written.")}});
+        yard.answer_once_status("DepotFile", 200, &why.to_string());
+        click_on(cx, "build stagefile new editor confirm");
+        wait(cx, "the refusal", |cx| {
+            drawn(cx, "build stagefile new editor said")
+        });
+        let put = yard.asked("DepotFile").pop().unwrap();
+        assert_eq!(put["text"], was);
+        assert_ne!(put["read_at"], first);
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(was));
+        assert!(drawn(cx, "build stagefile new editor bead"));
+    }
+
+    /// An Edit whose file is still being read opens nothing over what the
+    /// person went to meanwhile.
+    #[gpui::test]
+    fn a_repository_file_read_late_opens_no_editor_elsewhere(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = repo_stage_in_build(&yard, Some(&"abcdef01".repeat(5)), cx);
+        click_on(cx, "build stagefile new editor cancel");
+        view.update_in(cx, |v, window, cx| {
+            let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+            let at = stagefile::StageAt::of("yardr", &line.flows[1], "new");
+            v.edit_repo_file(at, window, cx);
+            v.toggle_agents(window, cx);
+        });
+        wait(cx, "the answer", |cx| {
+            yard.asked("DepotFile").len() == 2
+                && view.read_with(cx, |v, _| v.repo_opening.is_none())
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+    }
+
+    /// The repository moves on under an open editor: where the file reads as
+    /// it did, the save is held to the new commit; where it changed, Save is
+    /// held and the editor says so.
+    #[gpui::test]
+    fn a_repository_file_is_read_again_when_its_line_moves(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = repo_stage_in_build(&yard, Some(&"abcdef01".repeat(5)), cx);
+        let typed = "Build it, then test it.\n";
+        stage_type(&view, cx, typed);
+        click_on(cx, "build stagefile new editor save");
+        yard.repository(
+            "yardr",
+            &"abcdef02".repeat(5),
+            &[(REPO_NEW, "Build it.\n"), ("other.md", "New.\n")],
+        );
+        line_moves_to(&yard, &view, cx, "repo@abcdef02");
+        assert!(!drawn(cx, "build stagefile new editor moved"));
+        yard.repository("yardr", &"abcdef03".repeat(5), &[(REPO_NEW, "Build.\n")]);
+        line_moves_to(&yard, &view, cx, "repo@abcdef03");
+        assert!(drawn(cx, "build stagefile new editor moved"));
+        let reads = yard.asked("DepotFile").len();
+        view.update(cx, |v, cx| v.confirm_stage_edit(cx));
+        cx.run_until_parked();
+        assert_eq!(yard.asked("DepotFile").len(), reads);
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+        // It reads as it did again, and the save goes over that commit.
+        let last = "abcdef04".repeat(5);
+        yard.repository("yardr", &last, &[(REPO_NEW, "Build it.\n")]);
+        line_moves_to(&yard, &view, cx, "repo@abcdef04");
+        click_on(cx, "build stagefile new editor confirm");
+        wait(cx, "the save", |cx| {
+            view.read_with(cx, |v, _| v.stage_edit.is_none())
+        });
+        assert_eq!(yard.asked("DepotFile").last().unwrap()["read_at"], last);
+
+        // A missing file that appears empty has changed too, even though its
+        // text is still empty. Do not move the save's read point over it.
+        let missing = "abcdef05".repeat(5);
+        yard.repository("yardr", &missing, &[]);
+        let mut line = panel_line("read");
+        line["result"]["flows"][1]["source"] = json!(format!("repo@{}", &missing[..8]));
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+        wait(cx, "the line at the missing file", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .and_then(|m| m.line_read_for("yardr"))
+                    .is_some_and(|line| line.flows[1].source == format!("repo@{}", &missing[..8]))
+            })
+        });
+        click_on(cx, "build read stagefile edit");
+        wait(cx, "the empty editor", |cx| {
+            drawn(cx, "build stagefile new editor")
+        });
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(""));
+        stage_type(&view, cx, "New instructions.\n");
+        click_on(cx, "build stagefile new editor save");
+
+        let appeared = "abcdef06".repeat(5);
+        yard.repository("yardr", &appeared, &[(REPO_NEW, "")]);
+        line_moves_to(&yard, &view, cx, &format!("repo@{}", &appeared[..8]));
+        assert!(drawn(cx, "build stagefile new editor moved"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.stage_edit
+                    .as_ref()
+                    .unwrap()
+                    .repo
+                    .as_ref()
+                    .unwrap()
+                    .read_at,
+                missing
+            )
+        });
+        let reads = yard.asked("DepotFile").len();
+        view.update(cx, |v, cx| v.confirm_stage_edit(cx));
+        cx.run_until_parked();
+        assert_eq!(yard.asked("DepotFile").len(), reads);
+    }
+
+    /// A stage with no file in the repository opens an empty editor, and its
+    /// save writes the new file; the line is read again and shows it.
+    #[gpui::test]
+    fn a_new_stage_file_is_saved_in_the_repository_from_build_s_sheet(cx: &mut TestAppContext) {
+        let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &panel_flows());
-        yard.answer_for(
-            "Line",
-            "depot",
-            "yardr",
-            &panel_line(&numbered("the check", 12)).to_string(),
-        );
+        let mut line = panel_line(&numbered("the check", 12));
+        line["result"]["flows"][1]["stages"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("stage_file");
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        let commit = "abcdef01".repeat(5);
+        yard.repository("yardr", &commit, &[]);
         let (view, cx) = opened_in_build(&yard, "repo", 1200., 800., cx);
         click_on(cx, "build stage new");
         wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
         click_on(cx, "build read stagefile edit");
         wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(""));
         let typed = "Build it, then test it.\n";
         stage_type(&view, cx, typed);
         click_on(cx, "build stagefile new editor save");
-        wait(cx, "the review", |cx| {
-            drawn(cx, "build stagefile new editor review copies")
-        });
         unlock_as(&view, cx, true, true);
         click_on(cx, "build stagefile new editor confirm");
-        wait(cx, "the save", |_| yard.asked("PutStageFile").len() == 1);
+        wait(cx, "the saved line", |cx| {
+            drawn(cx, "build stagefile new saved")
+        });
+        // It was not there before, so there is no way back, and it says so.
+        assert!(!drawn(cx, "build stagefile new restore"));
+        view.read_with(cx, |v, _| {
+            let words = &v.stage_saved.as_ref().unwrap().words;
+            assert!(words.contains("The file was not there before"), "{words}");
+        });
         assert_eq!(
-            yard.asked("CopyRepoFlows"),
-            vec![json!({"depot": "yardr", "actor": "jo", "weighed": true})]
+            yard.asked("DepotFile")[1..],
+            [json!({"depot": "yardr", "path": REPO_NEW, "text": typed,
+                "read_at": commit, "actor": "jo", "weighed": true})]
         );
-        assert_eq!(
-            yard.asked("PutStageFile"),
-            vec![json!({"flow": "yardr.repo", "stage": "new", "text": typed,
-                "expect_digest": crate::fake::digest("Build it.\n"), "actor": "jo", "weighed": true})]
-        );
-        // The sheet is gone and the line read again: the pane and the pick
-        // stand on the copy, which holds the text saved.
-        wait(cx, "the line again", |_| yard.asked("Line").len() == 3);
         wait(cx, "the saved file", |cx| {
             view.read_with(cx, |v, _| {
-                v.stage_edit.is_none()
-                    && v.model
-                        .as_ref()
-                        .and_then(|m| m.line_read_for("yardr"))
-                        .and_then(|line| {
-                            line.flows
-                                .iter()
-                                .find(|flow| flow.name == "yardr.repo")?
-                                .stages[0]
-                                .stage_file
-                                .as_ref()
-                                .map(|file| file.text == typed)
-                        })
-                        .unwrap_or(false)
+                v.model
+                    .as_ref()
+                    .and_then(|m| m.line_read_for("yardr"))
+                    .and_then(|line| line.flows[1].stages[0].stage_file.as_ref())
+                    .is_some_and(|file| file.text == typed)
             })
         });
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.model.as_ref().unwrap().selected(),
-                Some(&Selected::Flow(
-                    "yardr".into(),
-                    "yardr.repo".into(),
-                    String::new()
-                ))
-            );
-            assert_eq!(
-                v.build_pick.as_ref().map(|pick| pick.flow.as_str()),
-                Some("yardr.repo")
-            );
-            assert!(copy_read(v, "yardr.repo"));
-            assert!(v.flows_copied.is_empty());
-        });
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
     }
 
     /// At the window's floor the panel of a picked stage is a page under the
@@ -33482,14 +35287,10 @@ yardr.dev
         );
         let (view, cx) = opened_in_build(&yard, "default", WINDOW_MIN, WINDOW_MIN_H, cx);
         assert!(!drawn(cx, "build back"));
-        // A long command under a build step at the floor ends in gpui's
-        // ellipsis inside the step's label column.
+        // The vertical track gives the script enough room for its command.
         let who_box = bounds_now(cx, "build who merged");
         let (who_drawn, who_layout) = measured_text("build who merged");
-        assert!(
-            who_drawn.ends_with('…') && who_drawn.len() < "scripts/assemble --squash".len(),
-            "build step who did not ellipsize: {who_drawn:?}"
-        );
+        assert_eq!(who_drawn, "scripts/assemble --squash");
         assert!(
             who_layout.size.width <= who_box.size.width,
             "build step who {who_layout:?} ran past {who_box:?}"
@@ -33670,8 +35471,8 @@ yardr.dev
                 words,
                 [
                     "mckean · waiting on a person",
-                    "muse-builders · 2 of 3 agents",
-                    "muse-reviewers · 2 of 2 agents",
+                    "muse-builders · 2 of 3 seats",
+                    "muse-reviewers · 2 of 2 seats",
                     "decisions · waiting on a person · paused",
                     "no route matches",
                     "no route matches",
@@ -33756,52 +35557,35 @@ yardr.dev
         open_flow_board(&view, cx, "yardr", "no-landings");
         assert!(!drawn(cx, "column no-landings merged empty"));
         open_flow_board(&view, cx, "yardr", "default");
-        // A landing's tap opens the whole bead, and back returns to
-        // the line.
-        click_on(cx, "landing default merged yd-r9pn");
-        wait(cx, "the landed bead", |cx| drawn(cx, "bead page"));
-        assert_eq!(yard.asked("Bead"), [json!({"bead": "yd-r9pn"})]);
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            assert_eq!(model.selected(), Some(&Selected::Bead("yd-r9pn".into())));
-            assert_eq!(
-                model.bead_back(),
-                Selected::Flow("yardr".into(), "default".into(), String::new())
-            );
-        });
-        click_on(cx, "bead back");
-        wait(cx, "the line again", |cx| {
+        // A landing's press opens its bead beside the board, from where it
+        // opens whole, and back returns to the line. A card's does the same.
+        let line = Selected::Flow("yardr".into(), "default".into(), String::new());
+        for (press, bead) in [
+            ("landing default merged yd-r9pn", "yd-r9pn"),
+            ("card yd-zulu", "yd-zulu"),
+        ] {
+            click_on(cx, press);
+            wait(cx, "the bead's sidebar", |cx| drawn(cx, "drawer open"));
+            assert_eq!(yard.asked("Bead").last(), Some(&json!({"bead": bead})));
+            assert!(drawn(cx, "column default new"), "{bead}");
             view.read_with(cx, |v, _| {
-                v.model.as_ref().unwrap().selected()
-                    == Some(&Selected::Flow(
-                        "yardr".into(),
-                        "default".into(),
-                        String::new(),
-                    ))
-            })
-        });
-        // A card's click opens its bead, and back returns to the line.
-        click_on(cx, "card yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            assert_eq!(model.selected(), Some(&Selected::Bead("yd-zulu".into())));
-            assert_eq!(
-                model.bead_back(),
-                Selected::Flow("yardr".into(), "default".into(), String::new())
-            );
-        });
-        click_on(cx, "bead back");
-        wait(cx, "the line again", |cx| {
+                let model = v.model.as_ref().unwrap();
+                assert_eq!(model.selected(), Some(&line));
+            });
+            click_on(cx, "drawer open");
+            wait(cx, "the bead whole", |cx| drawn(cx, "drawer collapse"));
             view.read_with(cx, |v, _| {
-                v.model.as_ref().unwrap().selected()
-                    == Some(&Selected::Flow(
-                        "yardr".into(),
-                        "default".into(),
-                        String::new(),
-                    ))
-            })
-        });
+                let model = v.model.as_ref().unwrap();
+                assert_eq!(model.selected(), Some(&Selected::Bead(bead.into())));
+                assert_eq!(model.bead_back(), line);
+            });
+            click_on(cx, "drawer collapse");
+            wait(cx, "the line again", |cx| {
+                view.read_with(cx, |v, _| {
+                    v.model.as_ref().unwrap().selected() == Some(&line)
+                })
+            });
+        }
     }
 
     /// A flow with two terminal stages stands its landings once,
@@ -33849,21 +35633,18 @@ yardr.dev
         assert!(!drawn(cx, "column default closed empty"));
     }
 
-    /// A line's held beads read red only where the reader holds
-    /// them: one bead held by jo and one by ada, and only the first
-    /// draws warn. A test reads no colours from the frame, so it reads
-    /// the rows the window draws and the colours it draws them in.
+    /// Owning a hold changes its wording without marking a failure.
     #[gpui::test]
-    fn a_line_s_held_beads_read_red_only_where_the_reader_holds_them(cx: &mut TestAppContext) {
+    fn a_line_s_held_beads_keep_neutral_colours(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Arrivals", &arrivals_board());
         yard.answer("Flows", &flows_held());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_timetable(&view, cx);
-        open_flow_board(&view, cx, "yardr", "default");
-        assert!(drawn(cx, "card remark yd-mine"));
-        assert!(drawn(cx, "card remark yd-theirs"));
+        open_flow_list(&view, cx, "yardr", "default");
+        assert!(drawn(cx, "flow row yd-mine"));
+        assert!(drawn(cx, "flow row yd-theirs"));
         let palette = palette(cx);
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
@@ -33881,7 +35662,7 @@ yardr.dev
             assert_eq!(you_first(&beads[0].remark, model.me()), "held by you");
             assert_eq!(you_first(&beads[1].remark, model.me()), "held by ada");
             for (bead, remark, headcode) in [
-                (0, palette.warn, palette.warn),
+                (0, palette.text, palette.text),
                 (1, palette.faint, palette.text),
             ] {
                 let bead = &beads[bead];
@@ -33892,14 +35673,7 @@ yardr.dev
                     bead.bead,
                 );
                 assert_eq!(
-                    headcode_color(
-                        bead.working,
-                        &bead.remark,
-                        &bead.tone,
-                        &bead.held_by,
-                        model.me(),
-                        palette
-                    ),
+                    headcode_color(bead.working, &bead.remark, &bead.tone, palette),
                     headcode,
                     "{}",
                     bead.bead,
@@ -33943,7 +35717,7 @@ yardr.dev
             "Elsewhere stands above the flows: {flow:?} {elsewhere:?} {pinned:?}"
         );
         click_on(cx, "elsewhere card yardr-pinned");
-        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
+        wait(cx, "the bead", |cx| drawn(cx, "drawer collapse"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(
@@ -33952,7 +35726,7 @@ yardr.dev
             );
             assert_eq!(model.bead_back(), Selected::Line("yardr".into()));
         });
-        click_on(cx, "bead back");
+        click_on(cx, "drawer collapse");
         wait(cx, "the line again", |cx| {
             view.read_with(cx, |v, _| {
                 v.model.as_ref().unwrap().selected() == Some(&Selected::Line("yardr".into()))
@@ -33974,20 +35748,28 @@ yardr.dev
         to_timetable(&view, cx);
         // From a depot's page: its name, back to the depot.
         click_on(cx, "row yardr");
-        wait(cx, "the depot", |cx| drawn(cx, "panel chip yd-zulu"));
-        click_on(cx, "panel chip yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(800.)));
+        wait(cx, "the depot", |cx| {
+            drawn(cx, "panel count yardr default new")
+        });
+        click_on(cx, "panel count yardr default new");
+        wait(cx, "the stage's drawer", |cx| drawn(cx, "context drawer"));
+        press_stage_bead(&view, cx, "yd-zulu");
+        wait(cx, "the bead", |cx| drawn(cx, "drawer collapse"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(model.selected(), Some(&Selected::Bead("yd-zulu".into())));
             assert_eq!(model.bead_back(), Selected::Line("yardr".into()));
         });
-        click_on(cx, "bead back");
+        click_on(cx, "drawer collapse");
         wait(cx, "the line again", |cx| {
             view.read_with(cx, |v, _| {
                 v.model.as_ref().unwrap().selected() == Some(&Selected::Line("yardr".into()))
             })
         });
+        // The stage's drawer is there again.
+        assert!(drawn(cx, "context drawer"));
+        click_on(cx, "context close");
         // From No flow: back to No flow.
         click_on(cx, "row No flow");
         wait(cx, "No flow", |cx| drawn(cx, "no line bead yd-shed"));
@@ -34586,32 +36368,27 @@ yardr.dev
             new.left() < review.left() && review.left() < approved.left(),
             "the stations stand out of travel order: {new:?} {review:?} {approved:?}"
         );
-        for (what, station) in [("review", &review), ("approved", &approved)] {
-            assert!(
-                (station.size.width - new.size.width).abs() < px(1.),
-                "the {what} station shares no width with the new station: {station:?} {new:?}"
-            );
+        for station in [new, review, approved] {
+            assert!(station.right() <= bounds_of(cx, "panel track yardr default").right());
         }
-        // The nodes read their state: the fault's triangle where the lamp
-        // burns for one, the rust fill where it burns for a person's
-        // turn, the working ring where a bead is worked, the hollow ring
-        // on an empty people stage, the plain dot on an empty crew stage,
-        // the end square on a terminal.
-        assert!(drawn(cx, "panel node yardr default new fault"));
+        // Stage roles remain available even without a permanent legend.
+        // A hold and a dependency are both neutral.
+        assert!(drawn(cx, "panel node yardr default new crew"));
         assert!(drawn(cx, "panel node yardr default review you"));
         assert!(drawn(cx, "panel node yardr default approved end"));
         assert!(drawn(cx, "panel node yardr design draft people"));
         assert!(drawn(cx, "panel node yardr design critique people"));
         assert!(drawn(cx, "panel node footplate default new crew"));
-        // One chip and "+N" past two beads; two where two stand; every
-        // other bead on its station.
-        assert!(drawn(cx, "panel chip footplate-p512"));
-        assert!(!drawn(cx, "panel chip yd-blocked"));
-        assert!(!drawn(cx, "panel chip yd-extra"));
-        assert!(drawn(cx, "panel more yardr default new"));
-        for bead in ["yd-zulu", "yd-work", "yd-qskt", "footplate-fc47"] {
-            assert!(drawn(cx, &format!("panel chip {bead}")), "{bead}");
+        assert!(!drawn(cx, "panel legend"));
+        for station in [
+            "yardr default new",
+            "yardr default review",
+            "yardr design draft",
+            "footplate default new",
+        ] {
+            assert!(drawn(cx, &format!("panel count {station}")));
         }
+        assert!(!drawn(cx, "panel count yardr default approved"));
         // Elsewhere hangs under its depot's tracks as one line; No flow
         // has its own section with its line; the quiet depots stand on
         // no track, folded in the list alone.
@@ -34624,7 +36401,9 @@ yardr.dev
             "Elsewhere hangs off its depot's last track: {design:?} {stub:?} {footplate:?}"
         );
         assert!(drawn(cx, "panel loose show"));
-        assert!(!drawn(cx, "panel chip yd-shed"));
+        assert!(!drawn(cx, "panel bead yd-shed"));
+        assert!(drawn(cx, "quiet lines"));
+        assert!(!drawn(cx, "panel quiet drafts default"));
         assert!(!drawn(cx, "panel track drafts default"));
         assert!(drawn(cx, "quiet"));
         assert!(!drawn(cx, "row drafts"));
@@ -34643,6 +36422,7 @@ yardr.dev
             // A filter that would show nothing is not offered.
             assert_eq!(drawn(cx, stat), stat != "stat late" || late > 0, "{stat}");
         }
+        assert!(!drawn(cx, "stat moving dot"));
         view.read_with(cx, |v, _| {
             assert_eq!(v.model.as_ref().unwrap().overview_filter(), None);
         });
@@ -34651,8 +36431,7 @@ yardr.dev
         assert!(!drawn(cx, "arrivals departures"));
         assert!(!drawn(cx, "waits banner"));
         assert!(!drawn(cx, "arrival yd-zulu"));
-        // The Arrivals row opens the board, and the Overview row steps
-        // back to the panel.
+        // The Overview row also returns from a legacy board preview.
         to_departures(cx);
         wait(cx, "the departures", |cx| drawn(cx, "arrival yd-zulu"));
         assert!(drawn(cx, "waits banner"));
@@ -34681,6 +36460,7 @@ yardr.dev
         a_yard_of_jo(&yard);
         yard.answer("Arrivals", &arrivals_board());
         yard.answer("Flows", &flows_moving());
+        yard.answer("Bead", &bead_parked("yd-qskt", "A bead"));
         let mut waiting: Value = serde_json::from_str(&waiting_of(&["yd-qskt"])).unwrap();
         waiting["result"][0]["stage"] = json!("draft");
         waiting["result"][0]["group"] = json!("mckean");
@@ -34698,23 +36478,30 @@ yardr.dev
                         .is_some_and(|model| model.on_you_beads().contains("yd-qskt"))
                 })
         });
-        // `new` lists its two waiting beads first and its worked ones
-        // last. Its one chip is the first worked one, and the three
-        // others stand in the "+N".
-        assert!(drawn(cx, "panel chip yd-run1"));
-        for hidden in ["yd-wait1", "yd-wait2", "yd-run2"] {
-            assert!(!drawn(cx, &format!("panel chip {hidden}")), "{hidden}");
+        // The stage count opens every bead. Concurrent work comes first.
+        for stage in [
+            "yardr default new",
+            "yardr default review",
+            "footplate default new",
+            "yardr design draft",
+        ] {
+            assert!(drawn(cx, &format!("panel count {stage}")));
         }
-        assert!(drawn(cx, "panel more yardr default new"));
-        // `review` draws both its beads, the worked one before the
-        // waiting one it is listed after.
-        assert!(drawn(cx, "panel chip yd-run3"));
-        assert!(drawn(cx, "panel chip yd-late"));
-        assert!(!drawn(cx, "panel more yardr default review"));
-        // Three waiting beads stand as one chip with "+2".
-        assert!(drawn(cx, "panel chip footplate-a"));
-        assert!(drawn(cx, "panel more footplate default new"));
-        assert!(drawn(cx, "panel chip yd-qskt"));
+        assert!(!drawn(cx, "stat late"));
+        click_on(cx, "panel count yardr default new");
+        wait(cx, "the stage's drawer", |cx| drawn(cx, "context drawer"));
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let flow = model.flow("yardr", "default", "").unwrap();
+            let stage = flow.stages.iter().find(|s| s.stage == "new").unwrap();
+            let beads = panel_beads(&stage.beads, &model.on_you_beads(), model.me(), false);
+            assert_eq!(
+                beads.iter().map(|b| b.bead.as_str()).collect::<Vec<_>>(),
+                ["yd-run1", "yd-run2", "yd-wait1", "yd-wait2"]
+            );
+        });
+        cx.simulate_keystrokes("escape");
+        wait(cx, "closed stage", |cx| !drawn(cx, "context drawer"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             let on_you = model.on_you_beads();
@@ -34768,11 +36555,10 @@ yardr.dev
         });
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
-        // The flow's board draws the served lamp alone: no lamp on a stage
-        // whose own lamp is none, though a bead is worked there.
-        open_flow_board(&view, cx, "yardr", "default");
-        wait(cx, "the board", |cx| drawn(cx, "column default new"));
-        assert!(!drawn(cx, "column default new lamp"));
+        open_flow_list(&view, cx, "yardr", "default");
+        assert!(drawn(cx, "flow mark yd-run1"));
+        assert!(drawn(cx, "flow mark yd-run2"));
+        assert!(!drawn(cx, "flow mark yd-wait1"));
         // The narrowest window, at every text size: the stations stand no
         // narrower than their floor, and the "+N" stands inside its station.
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
@@ -34788,13 +36574,7 @@ yardr.dev
             });
             drawn(cx, "panel");
             let station = bounds_now(cx, "panel station yardr default new");
-            // The stations never bind narrower than their floor: where the
-            // pane has room they stand wider.
-            assert!(
-                f32::from(station.size.width) >= TRACK_STATION - 1.,
-                "at {text} px the station is {station:?}, narrower than its floor {TRACK_STATION}"
-            );
-            let more = bounds_now(cx, "panel more yardr default new");
+            let more = bounds_now(cx, "panel count yardr default new");
             assert!(
                 station.left() <= more.left() && more.right() <= station.right(),
                 "at {text} px the +N stands off its station: {station:?} {more:?}"
@@ -34828,10 +36608,10 @@ yardr.dev
         assert!(!drawn(cx, "row drafts"));
     }
 
-    /// A chip's click opens the bead's details, and the quiet back
-    /// link names the panel and returns to it.
+    /// A bead opened from the panel, as its stage's drawer opens it, stands
+    /// whole, and its way back names the panel and returns to it.
     #[gpui::test]
-    fn a_chip_s_click_opens_the_bead_and_back_returns_to_the_panel(cx: &mut TestAppContext) {
+    fn a_stage_bead_opens_whole_and_back_returns_to_the_panel(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Arrivals", &arrivals_board());
@@ -34840,19 +36620,21 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_timetable(&view, cx);
         click_on(cx, "row arrivals");
-        wait(cx, "the panel", |cx| drawn(cx, "panel chip yd-zulu"));
-        click_on(cx, "panel chip yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
+        wait(cx, "the panel", |cx| {
+            drawn(cx, "panel count yardr default review")
+        });
+        press_stage_bead(&view, cx, "yd-zulu");
+        wait(cx, "the bead", |cx| drawn(cx, "drawer collapse"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(model.selected(), Some(&Selected::Bead("yd-zulu".into())));
             assert_eq!(model.bead_back(), Selected::Arrivals);
             assert_eq!(
                 bead_back_name(&model.bead_back(), model.departures()),
-                "Overview"
+                "All Depots"
             );
         });
-        click_on(cx, "bead back");
+        click_on(cx, "drawer collapse");
         wait(cx, "the panel again", |cx| {
             view.read_with(cx, |v, _| {
                 v.model.as_ref().unwrap().selected() == Some(&Selected::Arrivals)
@@ -34904,6 +36686,8 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_timetable(&view, cx);
         click_on(cx, "row arrivals");
+        wait(cx, "quiet lines fold", |cx| drawn(cx, "quiet lines"));
+        click_on(cx, "quiet lines");
         wait(cx, "the panel", |cx| {
             drawn(cx, "panel quiet yardr release · type release")
                 && drawn(cx, "panel quiet yardr release · type task")
@@ -34939,13 +36723,14 @@ yardr.dev
                     ))
             }) && drawn(cx, "flow strip release")
         });
-        // The quiet depot stands on no track: its fold is the list's
-        // alone, and its row opens the depot's board.
+        // A quiet depot has a path on Overview even when the navigation
+        // is folded, and a full stage track on its own page.
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| {
             drawn(cx, "panel quiet yardr release · type release")
                 && drawn(cx, "panel quiet yardr release · type task")
         });
+        assert!(drawn(cx, "panel quiet drafts default"));
         assert!(!drawn(cx, "panel track drafts default"));
         assert!(drawn(cx, "quiet"));
         assert!(!drawn(cx, "row drafts"));
@@ -34953,6 +36738,8 @@ yardr.dev
         wait(cx, "the quiet depots", |cx| drawn(cx, "row drafts"));
         click_on(cx, "row drafts");
         wait(cx, "the depot", |cx| drawn(cx, "flow head drafts"));
+        assert!(drawn(cx, "panel track drafts default"));
+        assert!(drawn(cx, "panel label drafts default new"));
     }
 
     /// "N your turn" narrows the panel in place to the flows with a bead
@@ -34974,33 +36761,30 @@ yardr.dev
             assert_eq!(model.waiting_on_you().len(), 2);
             assert_eq!(model.overview_stats().your_turn, 2);
         });
-        click_on(cx, "stat turn");
+        pick_lines_filter(cx, "Waiting on You");
         wait(cx, "the flows waiting on jo", |cx| {
-            drawn(cx, "stat turn picked") && !drawn(cx, "panel track yardr design")
+            !drawn(cx, "panel track yardr design")
         });
         assert_eq!(rail_mode(&view, cx), Mode::Timetable);
+        assert_eq!(
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().overview_filter()),
+            Some(model::OverviewFilter::YourTurn)
+        );
         assert!(drawn(cx, "panel track yardr default"));
         for gone in [
             "panel track footplate default",
             "panel depot footplate",
             "panel elsewhere yardr",
             "panel loose",
-            "stat transit picked",
         ] {
             assert!(!drawn(cx, gone), "{gone}");
         }
     }
 
-    /// The Overview's pills narrow the panel in place. "N moving" keeps
-    /// the tracks of flows with a worked bead, whole, and no quiet flow,
-    /// Elsewhere or No flow without one, with the mode left as it is; a
-    /// press on it again, or on "in transit", brings the rest back. A
-    /// depot whose flows could not be read stands whatever is picked. A
-    /// picked filter whose count falls to none on a new read says
-    /// "Nothing held." and stays picked; once unpicked, a pill of none is
-    /// not drawn.
+    /// A filter keeps complete matching lines and unreadable depots. It
+    /// remains clearable when the last matching bead moves away.
     #[gpui::test]
-    fn the_panel_s_pills_narrow_it_in_place(cx: &mut TestAppContext) {
+    fn the_panel_s_dropdown_narrows_it_in_place(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Arrivals", &arrivals_board());
@@ -35022,9 +36806,9 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_timetable(&view, cx);
         click_on(cx, "row arrivals");
-        wait(cx, "the panel", |cx| {
-            drawn(cx, "panel quiet yardr release") && drawn(cx, "stat transit picked")
-        });
+        wait(cx, "quiet lines fold", |cx| drawn(cx, "quiet lines"));
+        click_on(cx, "quiet lines");
+        wait(cx, "the panel", |cx| drawn(cx, "panel quiet yardr release"));
         let filter = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().overview_filter())
         };
@@ -35040,62 +36824,61 @@ yardr.dev
             assert!(drawn(cx, shown), "{shown}");
         }
 
-        click_on(cx, "stat moving");
+        pick_lines_filter(cx, "Working");
         wait(cx, "the worked flows alone", |cx| {
-            drawn(cx, "stat moving picked") && !drawn(cx, "panel track yardr design")
+            !drawn(cx, "panel track yardr design")
         });
         assert_eq!(filter(&view, cx), Some(model::OverviewFilter::Moving));
         assert_eq!(rail_mode(&view, cx), Mode::Timetable);
         assert!(drawn(cx, "panel track yardr default"));
         // The track stands whole: its bead that is not worked too.
-        assert!(drawn(cx, "panel chip yd-zulu"));
+        assert!(drawn(cx, "panel count yardr default review"));
         for gone in &whole[1..] {
             assert!(!drawn(cx, gone), "{gone}");
         }
-        assert!(!drawn(cx, "stat transit picked"));
+
         assert!(drawn(cx, "panel depot drafts"));
         assert!(!drawn(cx, "panel filtered empty"));
 
-        // Again, and the rest comes back; picked again, "in transit"
-        // brings it back too.
-        click_on(cx, "stat moving");
+        // Return to All statuses and repeat to check the picker stays in sync.
+        pick_lines_filter(cx, "all");
         wait(cx, "every flow again", |cx| {
-            drawn(cx, "panel track yardr design") && drawn(cx, "stat transit picked")
+            drawn(cx, "panel track yardr design")
         });
         assert_eq!(filter(&view, cx), None);
-        click_on(cx, "stat moving");
+        pick_lines_filter(cx, "Working");
         wait(cx, "the worked flows again", |cx| {
             !drawn(cx, "panel track yardr design")
         });
-        click_on(cx, "stat transit");
+        pick_lines_filter(cx, "all");
         wait(cx, "every flow from in transit", |cx| {
             whole.iter().all(|shown| drawn(cx, shown))
         });
         assert_eq!(filter(&view, cx), None);
 
         // Held, then the hold lifts on a new read: the panel says so, and
-        // the pill stays picked and takes its press.
-        click_on(cx, "stat held");
+        // the filter stays selected until cleared.
+        pick_lines_filter(cx, "Held");
         wait(cx, "the held flow", |cx| {
-            drawn(cx, "stat held picked") && !drawn(cx, "panel track footplate default")
+            !drawn(cx, "panel track footplate default")
         });
         flows["result"]["depots"][0]["flows"][0]["stages"][1]["beads"][0]["remark"] = json!("");
         flows["result"]["depots"][0]["flows"][0]["stages"][1]["beads"][0]["tone"] = json!("none");
         yard.answer("Flows", &flows.to_string());
         yard.emit(r#"{"seq": 21, "kind": "advanced", "actor": "yardmaster", "bead": "footplate-p512", "data": {}}"#);
         wait(cx, "nothing held", |cx| drawn(cx, "panel filtered empty"));
-        assert!(drawn(cx, "stat held picked"));
+        assert_eq!(filter(&view, cx), Some(model::OverviewFilter::Held));
         assert!(!drawn(cx, "panel track yardr default"));
         assert!(drawn(cx, "panel depot drafts"));
         view.read_with(cx, |v, _| {
             assert_eq!(v.model.as_ref().unwrap().overview_stats().held, 0);
         });
-        click_on(cx, "stat held");
+        pick_lines_filter(cx, "all");
         wait(cx, "every flow once unpicked", |cx| {
-            drawn(cx, "panel track yardr default") && drawn(cx, "stat transit picked")
+            drawn(cx, "panel track yardr default")
         });
-        // At none and not picked, it is not offered.
-        wait(cx, "no filter of none", |cx| !drawn(cx, "stat held"));
+        // Zero-count filters disappear once cleared.
+        assert!(!drawn(cx, "stat held"));
         assert_eq!(filter(&view, cx), None);
         assert!(drawn(cx, "panel track yardr design"));
     }
@@ -35103,9 +36886,8 @@ yardr.dev
     /// At the narrowest window the panel holds: the tracks stand in
     /// order down the pane, each fitting the pane's width with its head
     /// above its stations, and No flow's section stands below the fold,
-    /// reached by scrolling down. Nothing but the tracks' stations runs
-    /// past the pane's right edge: the stations keep their narrowest
-    /// and the track scrolls. Each head's meta stands on one line with
+    /// reached by scrolling down. Stages stay within the pane.
+    /// Each head's meta stands on one line with
     /// its status, the backlog never wrapping under it. The stats'
     /// longer worked pill, split by kind, holds inside the pane too.
     #[gpui::test]
@@ -35218,35 +37000,25 @@ yardr.dev
                 card.right() <= px(WINDOW_MIN),
                 "the {depot} {flow} card runs past the pane: {card:?}"
             );
-            for part in [
-                format!("panel head {depot} {flow}"),
-                format!("panel head {depot} {flow} backlog"),
-            ] {
-                if part.ends_with(" backlog") && !drawn(cx, &part) {
-                    continue;
-                }
-                let at = bounds_of(cx, &part);
-                assert!(
-                    at.right() <= px(WINDOW_MIN),
-                    "{part} runs past the pane: {at:?}"
-                );
+            for part in ["name", "status"] {
+                let at = bounds_of(cx, &format!("panel head {depot} {flow} {part}"));
+                assert!(at.right() <= card.right(), "{part} off card {at:?}");
             }
-            // The head's meta stands on one line with its status: the
-            // backlog never wraps under it starting with its dot.
+            // The head's meta stands on one line with its status.
             let status = bounds_of(cx, &format!("panel head {depot} {flow} status"));
-            let backlog = format!("panel head {depot} {flow} backlog");
-            if drawn(cx, &backlog) {
-                let backlog = bounds_now(cx, &backlog);
+            if depot == "yardr" && flow == "default" {
+                let backlog = bounds_of(cx, "panel head yardr default backlog");
+                assert!(backlog.right() <= card.right());
                 assert!(
                     (status.top() - backlog.top()).abs() < px(1.),
-                    "the {depot} {flow} meta wraps under its status: {status:?} {backlog:?}"
+                    "the meta wraps under its status: {status:?} {backlog:?}"
                 );
             }
             for stage in stages {
                 let station = bounds_of(cx, &format!("panel station {depot} {flow} {stage}"));
                 assert!(
-                    TRACK_STATION - 1. <= f32::from(station.size.width),
-                    "the {depot} {flow} {stage} station squeezes past its narrowest: {station:?}"
+                    station.left() >= card.left() && station.right() <= card.right(),
+                    "stage outside card: {station:?}"
                 );
             }
         }
@@ -35283,12 +37055,11 @@ yardr.dev
         }
     }
 
-    /// At the narrowest window a flow too long to fit scrolls
-    /// sideways: its stations stand on one row at their narrowest, the
-    /// last past the pane's edge, while the card stops at it and a
-    /// short track stands whole inside.
+    /// At the narrowest window a flow too long to fit wraps: each of its
+    /// stations stands inside the pane, and so do its card and a short
+    /// track.
     #[gpui::test]
-    fn the_panel_s_tracks_scroll_a_long_flow_sideways(cx: &mut TestAppContext) {
+    fn the_panel_keeps_long_flows_inside_the_card(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Arrivals", &arrivals_board());
@@ -35311,27 +37082,17 @@ yardr.dev
             "done",
             "closed",
         ];
-        // Every station keeps its narrowest, the long flow's and the
-        // short one's.
         for stage in stages {
             let station = bounds_of(cx, &format!("panel station yardr release {stage}"));
             assert!(
-                TRACK_STATION - 1. <= f32::from(station.size.width),
-                "the {stage} station squeezes past its narrowest: {station:?}"
+                station.right() <= px(WINDOW_MIN),
+                "station outside pane: {station:?}"
             );
         }
-        // The long flow stands on one row, its last station past the
-        // pane's edge; the card stops at it.
+        // The long flow's last station stands under its first or beside it.
         let first = bounds_of(cx, "panel station yardr release build");
         let last = bounds_of(cx, "panel station yardr release closed");
-        assert!(
-            (first.top() - last.top()).abs() < px(1.),
-            "the long flow wraps to another row: {first:?} {last:?}"
-        );
-        assert!(
-            px(WINDOW_MIN) < last.right(),
-            "the long flow stands inside the pane, scrolling nowhere: {last:?}"
-        );
+        assert!(first.top() <= last.top() && last.right() <= px(WINDOW_MIN));
         let card = bounds_of(cx, "panel track yardr release");
         assert!(
             card.right() <= px(WINDOW_MIN),
@@ -35388,10 +37149,10 @@ yardr.dev
                 last.bottom() <= loose.top(),
                 "at {text} px the last track runs over the No flow section: {last:?} {loose:?}"
             );
-            // A flow's track with three beads on one stage, two of them
-            // worked: its chip and its "+N" stand inside the station.
+            // All three beads share one count within the station.
             let station = bounds_now(cx, "panel station yardr default new");
-            for chip in ["panel chip yd-first", "panel more yardr default new"] {
+            {
+                let chip = "panel count yardr default new";
                 let at = bounds_now(cx, chip);
                 assert!(
                     station.left() <= at.left() + px(1.)
@@ -35538,12 +37299,10 @@ yardr.dev
         }
     }
 
-    /// A label that wraps, which none of this yard's names does in a
-    /// wide station, stays inside its station: its words stand whole
-    /// between the node and the chips, never up over the node row, and
-    /// the chip stands under them inside the station.
+    /// A long stage name stays inside its station at the window's floor:
+    /// beside its node, and clear of the count after it.
     #[gpui::test]
-    fn a_label_that_wraps_stays_inside_its_station(cx: &mut TestAppContext) {
+    fn a_long_label_stays_inside_its_station(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Arrivals", &arrivals_board());
@@ -35576,23 +37335,10 @@ yardr.dev
         let station = bounds_of(cx, "panel station yardr default review-security-gate");
         let label = bounds_now(cx, "panel label yardr default review-security-gate");
         let node = bounds_now(cx, "panel node yardr default review-security-gate people");
-        let chip = bounds_now(cx, "panel chip yd-long");
-        assert!(
-            1.5 * rem < f32::from(label.size.height),
-            "the label stands on one line, truncated: {label:?}"
-        );
-        assert!(
-            station.top() <= label.top(),
-            "the label runs up over the node row: {station:?} {label:?}"
-        );
-        assert!(
-            node.bottom() <= label.top(),
-            "the label runs up over its node: {node:?} {label:?}"
-        );
-        assert!(
-            label.bottom() <= chip.top() && chip.bottom() <= station.bottom(),
-            "the chip stands off its station: {label:?} {chip:?} {station:?}"
-        );
+        let count = bounds_now(cx, "panel count yardr default review-security-gate");
+        assert!(f32::from(label.size.width) > rem);
+        assert!(station.left() <= node.left() && node.right() <= label.left());
+        assert!(label.right() <= count.left() && count.right() <= station.right() + px(1.));
     }
 
     #[test]
@@ -35621,8 +37367,8 @@ yardr.dev
             view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
             wait(cx, "the panel", |cx| drawn(cx, "panel loose show"));
             let panel = bounds_of(cx, "panel");
-            // The body's side padding, 24 pixels each side.
-            let wanted = panel.size.width - px(48.);
+            // The body's side padding, 16 pixels each side.
+            let wanted = panel.size.width - px(32.);
             for track in [
                 "panel track yardr default",
                 "panel track yardr design",
@@ -36464,9 +38210,11 @@ yardr.dev
         assert!(drawn(cx, "rail decisions"));
         assert!(!drawn(cx, "rail dot decisions"));
         assert_eq!(badge_of(&parked_view, cx), 0);
-        // Decide opened has them as bands, and still no badge.
+        // Decide opened lists them and opens none by itself, and still no
+        // badge.
         to_decisions(&parked_view, cx);
-        wait(cx, "the bands", |cx| drawn(cx, "decide bands"));
+        wait(cx, "the rest", |cx| drawn(cx, "decide empty"));
+        assert!(!drawn(cx, "decide bands"));
         assert!(!drawn(cx, "rail dot decisions"));
         assert_eq!(badge_of(&parked_view, cx), 0);
     }
@@ -38231,6 +39979,47 @@ yardr.dev
             click_on(cx, &row);
         }
         wait(cx, "the band open", |cx| is_open(cx));
+    }
+
+    /// Opens an untyped flow on its grouped list.
+    fn open_flow_list(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+        depot: &str,
+        name: &str,
+    ) {
+        open_typed_flow_list(view, cx, depot, name, "");
+    }
+
+    /// [`open_flow_list`] for the flow of `flow_type`.
+    fn open_typed_flow_list(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+        depot: &str,
+        name: &str,
+        flow_type: &str,
+    ) {
+        let flow = Selected::Flow(depot.into(), name.into(), flow_type.into());
+        view.update_in(cx, |v, window, cx| {
+            v.select(flow, window, cx);
+        });
+        let head = format!("flow head {depot} {name}");
+        wait(cx, "the flow list", |cx| drawn(cx, &head));
+    }
+
+    /// Opens `bead` as a press on it in its stage's drawer does.
+    fn press_stage_bead(view: &Entity<Footplate>, cx: &mut VisualTestContext, bead: &str) {
+        view.update_in(cx, |v, window, cx| {
+            v.open_line_bead(bead.into(), window, cx)
+        });
+    }
+
+    /// Picks `name` in the filter over the lines ("all" is every status).
+    fn pick_lines_filter(cx: &mut VisualTestContext, name: &str) {
+        click_on(cx, "lines filter");
+        let option = format!("option {name}");
+        wait(cx, "the line filters", |cx| drawn(cx, &option));
+        click_on(cx, &option);
     }
 
     /// Opens the flow `name` of `depot` (its own, of no type) on its Board:
@@ -51742,7 +53531,8 @@ yardr.dev
 
     /// A yard whose jo has the first seven issues of `triage_board` parked,
     /// and no questions, opened on Decide: the column shows the first five
-    /// rows and an "N more" link, and the first card is open in the pane.
+    /// rows and an "N more" link, and the first card is open in the pane,
+    /// picked with down from the pane's "Nothing waits for you.".
     fn opened_on_seven_parked<'a>(
         yard: &Yard,
         cx: &'a mut TestAppContext,
@@ -51756,6 +53546,17 @@ yardr.dev
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
         wait(cx, "the parked section", |cx| drawn(cx, "decide parked"));
+        // None opens by itself: the pane says that nothing waits. Up does
+        // nothing there, and down opens the newest.
+        assert_eq!(open_row(&view, cx), None);
+        wait(cx, "the empty words", |cx| drawn(cx, "decide clear"));
+        let (words, pane) = (bounds_of(cx, "decide clear"), bounds_of(cx, "decide empty"));
+        let off = words.center() - pane.center();
+        assert!(off.x.abs() < px(1.) && off.y.abs() < px(1.), "{off:?}");
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        assert_eq!(open_row(&view, cx), None);
+        cx.simulate_keystrokes("down");
         wait(cx, "the newest open", |cx| {
             drawn(cx, "decide open signalbox-t006")
         });
@@ -52313,6 +54114,25 @@ yardr.dev
             })
         });
         assert!(drawn(cx, "decide aside count"));
+        // The last question gone, no card opens by itself; Decide left and
+        // come back to stands the same, though a card was open there before.
+        wait(cx, "nothing open", |cx| open_row(&view, cx).is_none());
+        view.update_in(cx, |v, window, cx| {
+            v.set_mode(Mode::Chat, window, cx);
+            v.set_mode(Mode::Decisions, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(open_row(&view, cx), None);
+        // A field that held the keys as its card went gives them back, so
+        // that down still steps: to the first card.
+        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
+        wait(cx, "the window's keys", |cx| {
+            cx.update(|window, cx| view.read(cx).focus.is_focused(window))
+        });
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        assert!(matches!(open_row(&view, cx), Some(Selected::Waiting(_))));
+        click_on(cx, "decide row signalbox-t000");
         wait(cx, "the parked card behind history", |cx| {
             open_row(&view, cx) == Some(Selected::Waiting("signalbox-t000".into()))
         });
@@ -52962,7 +54782,7 @@ yardr.dev
         to_timetable(&view, cx);
         click_on(cx, "row arrivals");
         wait(cx, "the panel", |cx| {
-            drawn(cx, "panel chip bead-p") && drawn(cx, "stat turn")
+            drawn(cx, "panel count plantime default ready") && drawn(cx, "stat turn")
         });
         // What waits on jo is the question with the two parked beads
         // after it, as the panel's summary and the board's banner count
@@ -52981,30 +54801,39 @@ yardr.dev
         // Found on the panel, or in its line, the details hold the same keys
         // for the moves, and the back link leads to where the bead was
         // opened from.
-        click_on(cx, "panel chip bead-p");
+        click_on(cx, "panel count plantime default ready");
+        wait(cx, "the stage's drawer", |cx| drawn(cx, "context drawer"));
+        press_stage_bead(&view, cx, "bead-p");
         wait(cx, "the bead from the panel", |cx| {
             has_bead(&view, cx, "bead-p")
                 && open_row(&view, cx) == Some(Selected::Bead("bead-p".into()))
         });
         assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Moves);
         assert_eq!(back_to(&view, cx), Selected::Arrivals);
-        click_on(cx, "bead back");
+        assert!(drawn(cx, "waiting move bead-p 1"));
+        click_on(cx, "drawer collapse");
         wait(cx, "the panel again", |cx| {
             open_row(&view, cx) == Some(Selected::Arrivals)
         });
+        click_on(cx, "context close");
         click_on(cx, "row plantime");
-        wait(cx, "the depot", |cx| drawn(cx, "panel chip bead-p"));
-        click_on(cx, "panel chip bead-p");
+        wait(cx, "the depot", |cx| {
+            drawn(cx, "panel count plantime default ready")
+        });
+        click_on(cx, "panel count plantime default ready");
+        wait(cx, "the stage's drawer", |cx| drawn(cx, "context drawer"));
+        press_stage_bead(&view, cx, "bead-p");
         wait(cx, "the bead from its line", |cx| {
             open_row(&view, cx) == Some(Selected::Bead("bead-p".into()))
         });
         assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Moves);
         assert_eq!(back_to(&view, cx), Selected::Line("plantime".into()));
-        click_on(cx, "bead back");
+        click_on(cx, "drawer collapse");
         wait(cx, "the line again", |cx| {
             open_row(&view, cx) == Some(Selected::Line("plantime".into()))
         });
 
+        click_on(cx, "context close");
         // On the board, the details end with the card's moves, under the
         // bead's head.
         click_on(cx, "row arrivals");
@@ -53165,7 +54994,7 @@ yardr.dev
         // A stage of people is no trigger: a bead the yard does not park
         // for jo is read whole and ends with nothing, though bead-r waits
         // in the same stage as bead-p did.
-        click_on(cx, "row arrivals board");
+        to_departures(cx);
         wait(cx, "the board", |cx| drawn(cx, "arrival bead-r"));
         click_on(cx, "arrival bead-r");
         wait(cx, "bead-r", |cx| {

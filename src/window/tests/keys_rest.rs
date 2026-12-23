@@ -72,12 +72,14 @@ fn under(layer: Layer) -> Under {
         | Layer::Settings
         | Layer::Yard
         | Layer::Pages
+        | Layer::Work
         | Layer::FirstRun
         | Layer::Away
         | Layer::History => Under::TheCard,
         Layer::NewLine
         | Layer::BuildPlus
         | Layer::BuildDelete
+        | Layer::LineSource
         | Layer::BuildRename
         | Layer::BuildEditor => Under::Build,
         Layer::ContextPage => Under::Talk,
@@ -106,9 +108,12 @@ fn own(layer: Layer) -> &'static [&'static str] {
         Layer::Yard => &["Next", "Previous", "ChoiceUp", "ChoiceDown"],
         // The page's rows.
         Layer::Pages => &["Next", "Previous", "ChoiceUp", "ChoiceDown"],
+        // It is shut by the key that opened it, and the talk is beside it.
+        Layer::LineSource => &["AskYardmaster", "ShowLineSource"],
         // The filter of the list that shows.
         Layer::History => &["FocusFilter"],
         Layer::Keys
+        | Layer::Work
         | Layer::About
         | Layer::PluginRemoval
         | Layer::YardRemoval
@@ -271,6 +276,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         new_line,
         build_plus,
         build_delete,
+        line_source,
         build_rename,
         // A worker chosen in the picked stage's panel and not saved: it
         // stands in the pane, over nothing. Esc drops it first.
@@ -308,12 +314,17 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         in_editor: _,
         in_build_field: _,
         in_inline_card: _,
+        line_edit: _,
         in_secret: _,
         in_number: _,
         in_line: _,
         // A bead's details stand in a flow's pane, where no card is open but
         // their own.
         drawer: _,
+        from_line: _,
+        bead_full: _,
+        // A depot's settings stand beside its page, over no card.
+        depot_panel: _,
         // The open card itself, and what is begun on it.
         declining: _,
         parked: _,
@@ -340,6 +351,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         (Layer::NewLine, new_line),
         (Layer::BuildPlus, build_plus),
         (Layer::BuildDelete, build_delete),
+        (Layer::LineSource, line_source),
         (Layer::BuildRename, build_rename),
         (Layer::Invite, invite),
         (Layer::GroupPrompt, group_prompt),
@@ -453,6 +465,10 @@ fn at_the_card<'a>(
     };
     wait(cx, "the card", |cx| {
         to_decisions(&view, cx);
+        // A parked bead opens by a press on its row alone.
+        if card == Card::Parked && drawn(cx, "decide row signalbox-t006") {
+            click_on(cx, "decide row signalbox-t006");
+        }
         open_row(&view, cx).as_ref() == Some(&open)
     });
     wait(cx, "every place read", |cx| {
@@ -586,6 +602,7 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
             pick_stage("review", view, cx);
             click_on(cx, "build delete review");
         }
+        Layer::LineSource => cx.dispatch_action(ShowLineSource),
         Layer::BuildRename => {
             pick_stage("review", view, cx);
             click_on(cx, "build rename");
@@ -645,6 +662,7 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
         Layer::Settings => cx.dispatch_action(OpenSettings),
         Layer::Yard => cx.dispatch_action(OpenYard),
         Layer::Pages => cx.dispatch_action(OpenPages),
+        Layer::Work => cx.dispatch_action(OpenWork),
         Layer::FirstRun => view.update_in(cx, |v, window, cx| {
             let (means, socket) = (with.means.clone(), v.env.socket.clone());
             let (name, handle) = (v.name.clone(), v.handle);
@@ -701,6 +719,8 @@ fn leave_it(layer: Layer, view: &Entity<Footplate>, cx: &mut VisualTestContext) 
         }),
         Layer::GroupPrompt => click_on(cx, "agents prompt editor cancel"),
         Layer::BuildEditor => click_on(cx, "build stagefile review editor cancel"),
+        // A place of the rail, which Esc does not leave: its neighbour does.
+        Layer::Work => view.update_in(cx, |v, window, cx| v.set_mode(v.mode(), window, cx)),
         _ => cx.simulate_keystrokes("escape"),
     }
     cx.run_until_parked();
@@ -1043,13 +1063,22 @@ fn no_key_reaches_the_words_begun_on_a_bead_s_page(cx: &mut TestAppContext) {
     over_the_card(Card::PageWords, cx);
 }
 
+/// yardr's line whose default flow stands in front of a repository's file,
+/// so that Build has a source to show.
+fn shadowing_line() -> String {
+    let mut line = panel_line(&numbered("the check", 12));
+    line["result"]["flows"][0]["shadows"] = json!({"file": ".yardr/flows/default.flow",
+        "source": "repo@abcdef0", "back": "yardr depot source yardr flow depot"});
+    line.to_string()
+}
+
 /// What Build stands over its track, and a drawer that has the whole window,
 /// with a card open in Decide that no key reaches from there. What this
 /// machine's yardr would be asked to write is asked of nobody.
 #[gpui::test]
 fn no_key_writes_under_what_build_or_a_drawer_stands(cx: &mut TestAppContext) {
     use crate::setup::standin;
-    let line = panel_line(&numbered("the check", 12)).to_string();
+    let line = shadowing_line();
     let yard = Yard::start();
     a_yard_with(&yard, Card::Options, (&panel_flows(), &line));
     let dir = tempfile::tempdir().unwrap();
@@ -1213,6 +1242,7 @@ fn no_key_reaches_the_words_begun_under_any_form_of_it(cx: &mut TestAppContext) 
         Section::Yards,
         Section::Voice,
         Section::Plugins,
+        Section::Updates,
     ] {
         let open = move |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             cx.dispatch_action(OpenSettings);
@@ -1375,7 +1405,7 @@ fn a_chord_of_the_system_s_passes_a_field_that_rests(cx: &mut TestAppContext) {
 /// first, by the press on the card itself.
 #[gpui::test]
 fn a_card_beside_build_keeps_its_keys(cx: &mut TestAppContext) {
-    let line = panel_line(&numbered("the check", 12)).to_string();
+    let line = shadowing_line();
     let yard = Yard::start();
     a_yard_with(&yard, Card::Options, (&panel_flows(), &line));
     mails(&yard, &["bead-a ask 4 waits for you"]);
@@ -1392,6 +1422,7 @@ fn a_card_beside_build_keeps_its_keys(cx: &mut TestAppContext) {
         let flow = Selected::Flow("yardr".into(), "default".into(), String::new());
         v.select(flow, window, cx);
         v.set_flow_view(model::FlowView::Build, cx);
+        v.toggle_build_chat(window, cx);
     });
     wait(cx, "the card beside it", |cx| {
         drawn(cx, "build plus 1") && drawn(cx, "inline card bead-a 4")

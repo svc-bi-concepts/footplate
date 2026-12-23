@@ -359,16 +359,16 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The Name column of the picked stage's panel, as wide as the panel sets
-    /// it: its name, with Rename beside it where the flow can be renamed
-    /// here, or under it where the name needs the width; while renaming,
-    /// the field over the name, what holds it under the field, and Cancel
-    /// and Rename.
-    pub(super) fn build_name_column(
+    /// The heading of the picked stage's panel: its name, where it stands on
+    /// the line (`count`), and Rename where the flow can be renamed here;
+    /// while renaming, the field in the name's place, what holds it under the
+    /// field, and Cancel and Rename.
+    pub(super) fn build_heading(
         &self,
         depot: &str,
         flow: &LineFlow,
         stage: &LineStage,
+        count: String,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -378,55 +378,46 @@ impl Footplate {
             flow_type: flow.flow_type.clone(),
             stage: stage.stage.clone(),
         };
-        let label = div()
-            .debug_selector(|| "build caption Name".to_string())
+        let count = div()
+            .debug_selector(|| "build panel place".to_string())
+            .flex_none()
             .text_size(rems(TYPE_META))
             .text_color(palette.faint)
-            .child("Name");
+            .child(count);
         let editing = self.build_rename.as_ref().filter(|open| open.pick == pick);
-        let column = div().flex_none().flex().flex_col().gap(px(6.));
         let Some(open) = editing else {
             let rename = self.renamable(&pick).is_some().then(|| {
                 ui::in_row(ui::button_plain("build rename", "Rename"))
+                    .flex_none()
                     .disabled(self.line_held())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.build_start_rename(pick.clone(), window, cx)
                     }))
             });
-            let name = div()
-                .id("build panel name")
-                .debug_selector(|| "build panel name".to_string())
-                .min_w_0()
-                .truncate()
-                .overflow_hidden()
-                .text_size(rems(TYPE_TITLE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(text_measured("build panel name", stage.stage.clone()));
-            let name = match build_name_cut(stage.stage.chars().count()) {
-                true => {
-                    ui::tipped_row(name, "build panel name", ui::tip_words(stage.stage.clone()))
-                }
-                false => name,
-            };
-            return column.child(label).child(
-                div()
-                    .min_h(rems(CONTROL_H / 16.))
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .child(name)
-                    .children(rename.map(|rename| rename.flex_none())),
-            );
+            return div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .debug_selector(|| "build panel name".to_string())
+                        .min_w_0()
+                        .text_size(rems(TYPE_QUESTION))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(ui::text_measured("build panel name", stage.stage.clone())),
+                )
+                .child(count)
+                .children(rename);
         };
+        let column = div().flex().flex_col().gap(px(6.));
         let held = self.build_rename_held(cx).filter(|_| !open.sending);
         let blocked = held.is_some() || self.line_held();
         let why = held.filter(|why| !why.is_empty());
         let save = (!blocked)
             .then(|| cx.listener(|this, _, window, cx| this.build_rename_stage(window, cx)));
         column
-            .child(label)
+            .child(count)
             .child(
                 div()
                     .debug_selector(|| "build rename field".to_string())
@@ -444,7 +435,7 @@ impl Footplate {
                     .child(why)
             }))
             .child(
-                div()
+                self.clear_of_toast(div())
                     .relative()
                     .flex()
                     .flex_row()
@@ -472,16 +463,21 @@ impl Footplate {
     }
 
     /// Discuss on a stage's file: puts what the person will talk about in
-    /// the yardmaster's line beside Build, with the lines they selected in
-    /// the file quoted, and the focus with it. The mail says it was written
-    /// from the stage (`build_on`).
+    /// the yardmaster's line, beside Build or in Crew where there is no room
+    /// for both, with the lines they selected in the file quoted, and the
+    /// focus with it. A mail from beside Build says it was written from the
+    /// stage (`build_on`).
     pub(super) fn build_discuss_stage(
         &mut self,
         pick: &BuildPick,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(model) = self.model.as_ref().filter(|m| m.beside()) else {
+        let Some(model) = self
+            .model
+            .as_ref()
+            .filter(|m| m.can_write(model::YARDMASTER))
+        else {
             return;
         };
         let Some(stage) = model.line_read_for(&pick.depot).and_then(|line| {
@@ -511,6 +507,9 @@ impl Footplate {
             works: &works,
             quote: selection.text_in(key),
         });
+        if !self.show_line_chat(window, cx) {
+            return;
+        }
         let typed = self.line.read(cx).value().to_string();
         self.set_line_in_window(model::build_discuss_line(&typed, &words), Some(window), cx);
         window.focus(&self.line.focus_handle(cx), cx);

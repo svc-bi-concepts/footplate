@@ -781,6 +781,7 @@ fn a_double_click_moves_one_parked_bead(cx: &mut TestAppContext) {
         other => panic!("no parked bead is open: {other:?}"),
     };
     wait(cx, "the row", |cx| drawn(cx, "decide row bead-q"));
+    click_on(cx, "decide row bead-q");
     let first = open(cx);
     wait(cx, "its moves", |cx| {
         drawn(cx, &format!("decide move {first} 1"))

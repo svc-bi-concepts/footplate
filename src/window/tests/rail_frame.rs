@@ -106,24 +106,47 @@ fn the_environment_s_yard_is_named_and_is_no_button(cx: &mut TestAppContext) {
     assert!(switching(&view, cx).is_none() && !drawn(cx, "switcher"));
 }
 
-/// Pages is the last stop of the keys that go along the rail, between the
-/// last view and the first, and a step onto it never shuts it.
+/// Work is the first stop of the keys that go along the rail and Pages the
+/// last, with the views between them, and a step onto one never shuts it.
 #[gpui::test]
-fn the_keys_along_the_rail_stop_at_pages(cx: &mut TestAppContext) {
+fn the_keys_along_the_rail_stop_at_work_and_pages(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_of_jo(&yard);
     let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-    let at =
-        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.pages_shown(), Some(v.mode())));
-    assert_eq!(at(cx), (false, Some(Mode::Chat)));
+    let at = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| (v.home_open, v.pages_shown(), v.mode()))
+    };
+    assert_eq!(at(cx), (false, false, Mode::Chat));
     cx.simulate_keystrokes("secondary-[");
-    assert_eq!(at(cx), (true, Some(Mode::Chat)));
+    assert_eq!(at(cx), (true, false, Mode::Chat));
     cx.simulate_keystrokes("secondary-[");
-    assert_eq!(at(cx), (false, Some(Mode::Timetable)));
+    assert_eq!(at(cx), (false, true, Mode::Chat));
+    cx.simulate_keystrokes("secondary-[");
+    assert_eq!(at(cx), (false, false, Mode::Timetable));
     cx.simulate_keystrokes("secondary-]");
-    assert_eq!(at(cx), (true, Some(Mode::Timetable)));
+    assert_eq!(at(cx), (false, true, Mode::Timetable));
     cx.simulate_keystrokes("secondary-]");
-    assert_eq!(at(cx), (false, Some(Mode::Chat)));
+    assert_eq!(at(cx), (true, false, Mode::Timetable));
+    cx.simulate_keystrokes("secondary-]");
+    assert_eq!(at(cx), (false, false, Mode::Chat));
+}
+
+/// The head of Work keeps the page's name whole at the window's floor with a
+/// bead in the sidebar beside it.
+#[gpui::test]
+fn the_name_of_work_stays_whole_beside_its_sidebar(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+    cx.simulate_keystrokes("secondary-[");
+    let whole = bounds_of(cx, "work title").size.width;
+    view.update(cx, |v, cx| {
+        v.drawer = Some("yd-1".into());
+        cx.notify();
+    });
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    assert_eq!(bounds_of(cx, "work title").size.width, whole);
 }
 
 /// While the yard is away the tiles that need its rows say so and take no

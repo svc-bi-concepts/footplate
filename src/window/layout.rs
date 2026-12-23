@@ -83,6 +83,8 @@ impl Footplate {
             {
                 PAGE_WEB_CONTEXT
             }
+            // The open "Comment on" list and its search take the letters.
+            _ if self.pages_shown() && self.pages.choosing => CONTEXT,
             // The Pages sheet's web view has its own keys, but for its note
             // box. Elsewhere its pane keeps the keys it had before the view.
             _ if self.pages_shown()
@@ -93,6 +95,9 @@ impl Footplate {
                 PAGES_CONTEXT
             }
             _ if self.pages_shown() => CONTEXT,
+            // Work has no field: its keys are the window's, and those of the
+            // card under it rest (`layer.rs`).
+            _ if self.home_open => NO_LINE_CONTEXT,
             // The keys that pick are not for the window with Build's list of
             // depots or flows open, whose search input takes letters when
             // there are many.
@@ -417,6 +422,51 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
+        // A bead over the whole pane, opened from Lines or from the sidebar
+        // of Work.
+        if self.bead_full
+            && let Some(id) = self.inspected_bead()
+        {
+            let page = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.inspector_toolbar(id, palette, cx))
+                .child(self.expanded_bead(model, id, palette, window, cx));
+            if !self.home_open {
+                self.recheck_page(window, cx);
+            }
+            return vec![rail, page.into_any_element()];
+        }
+        if self.home_open {
+            let page = self.home_page(palette, window, cx);
+            let panel = self.talk_drawer(model, palette, window, cx);
+            let beside = self.home_beside(window);
+            let work = div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(page)
+                .children(panel.map(|panel| {
+                    match beside {
+                        true => panel.into_any_element(),
+                        // Without the room beside it the sidebar stands over it.
+                        false => div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .h_full()
+                            .occlude()
+                            .child(panel)
+                            .into_any_element(),
+                    }
+                }));
+            return vec![rail, work.into_any_element()];
+        }
         // Where no list stands, the pane names the yard itself: Build's too,
         // in a window too narrow for the column beside it, so that what is
         // saved there is never saved in a yard nothing names.

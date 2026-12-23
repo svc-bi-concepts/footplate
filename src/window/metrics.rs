@@ -118,6 +118,10 @@ pub(crate) const LAMP_LINE_OFFSET: f32 = 5.;
 /// that sits in the lamp's room with a gap before the title.
 pub(crate) const ROW_MARK: f32 = 12.;
 
+/// An outcome's mark beside a line of body text, in pixels: an answered
+/// card's in a conversation, and the done toast's.
+pub(crate) const LINE_MARK: f32 = 16.;
+
 pub(crate) const RADIUS_CONTROL: f32 = 6.;
 pub(crate) const RADIUS_CARD: f32 = 10.;
 
@@ -139,11 +143,12 @@ pub(crate) const RAIL: f32 = 64.;
 pub(crate) const WINDOW_MIN: f32 = 560. + RAIL;
 
 /// The window's shortest height in pixels, which main.rs sets as its
-/// minimum beside [`WINDOW_MIN`]: the top line and seven of the rail's tiles
-/// ([`RAIL_TILE_H`]) with the rail's own ends, so that no tile is out of
+/// minimum beside [`WINDOW_MIN`]: the top line and eight of the rail's tiles
+/// ([`RAIL_TILE_LOW`]) with the rail's own ends, so that no tile is out of
 /// reach in a window with no Lines view. More tiles than that scroll.
 pub(crate) const WINDOW_MIN_H: f32 = 418.;
-const _: () = assert!(PANE_HEAD + 7. * RAIL_TILE_H + RAIL_PAD_TOP + RAIL_PAD_FOOT <= WINDOW_MIN_H);
+const _: () =
+    assert!(PANE_HEAD + 8. * RAIL_TILE_LOW + RAIL_PAD_TOP + RAIL_PAD_FOOT <= WINDOW_MIN_H);
 
 /// The size a first launch opens the window at, in pixels, where the
 /// display has the room for it (place.rs). A display with less gives the
@@ -163,6 +168,20 @@ pub(crate) const OPEN_MARGIN: f32 = 24.;
 /// that two filled tiles, the open one and the one under the pointer, do not
 /// touch.
 pub(crate) const RAIL_TILE_H: f32 = 52.;
+/// What a rail tile is high in a window too low for them all at
+/// [`RAIL_TILE_H`], in pixels.
+pub(crate) const RAIL_TILE_LOW: f32 = 44.;
+
+/// The least height of each of the rail's `tiles` in a window `high` pixels
+/// high, the providers' dials counted as one more.
+pub(crate) fn rail_tile_h(high: f32, tiles: usize) -> f32 {
+    let room = high - PANE_HEAD - RAIL_PAD_TOP - RAIL_PAD_FOOT;
+    match (tiles + 1) as f32 * RAIL_TILE_H <= room {
+        true => RAIL_TILE_H,
+        false => RAIL_TILE_LOW,
+    }
+}
+
 pub(crate) const RAIL_FILL_X: f32 = 6.;
 pub(crate) const RAIL_FILL_Y: f32 = 2.;
 
@@ -210,17 +229,6 @@ pub(crate) const ROW_SIDE: f32 = HEAD_INSET - LIST_INSET;
 /// under it, in pixels.
 pub(crate) const HEAD_TRAIL: f32 = 12.;
 
-/// A track's station at its narrowest, in pixels at the usual text
-/// size, drawn through [`grown`]: the board's 82, room for the node
-/// with the track through it and one bead chip. Stations share the
-/// card's width past that, and the track scrolls sideways past the
-/// pane's edge.
-pub(crate) const TRACK_STATION: f32 = 82.;
-
-/// A stage's mark on the Overview's track, in pixels: the board's 14, with
-/// the track's line through its middle.
-pub(crate) const TRACK_MARK: f32 = 14.;
-
 /// A quiet flow's name in its one line, in pixels at the usual text
 /// size, drawn through [`grown`]: the board's 150, past which the name
 /// ends in an ellipsis and the path takes the rest of the row.
@@ -264,110 +272,31 @@ pub(crate) fn panel_head_chip_fits(
     room >= floor
 }
 
-/// Whether the flow strip's stations run past the pane's edge: their knots
-/// and ties with their labels' chars, against the strip's inner width. The
-/// labels' advance runs under typical text, with a margin past the edge, so
-/// the overflow mark stands only where the track plainly runs on: a strip
-/// past the edge by a few pixels shows no mark, and a fitting one never
-/// grows one.
-pub(crate) fn flow_strip_overflows(pane: f32, rem: f32, labels: &[usize]) -> bool {
-    if labels.is_empty() {
-        return false;
-    }
-    let scale = rem / 16.;
-    let stations: f32 = labels
-        .iter()
-        .map(|chars| 10. + 0.375 * rem + *chars as f32 * 6. * scale)
-        .sum();
-    let ties = (labels.len() - 1) as f32 * (20. + 0.75 * rem);
-    stations + ties > pane - 2. * rem + 16. * scale
-}
-
-/// Whether the segments of a head's second row, by their labels' characters,
-/// run past a pane `pane` pixels wide: the words of each at a typical
-/// advance, the kit's room at its sides and the bar's own. As
-/// [`flow_strip_overflows`], so that the mark stands only where they plainly
-/// run on.
-pub(crate) fn segments_overflow(pane: f32, rem: f32, labels: &[usize]) -> bool {
-    /// A character of a label at the usual text size, and what a segment
-    /// has at its two sides.
-    const ADVANCE: f32 = 6.4;
-    const SIDES: f32 = 22.;
-    let words: f32 = (labels.iter())
-        .map(|chars| *chars as f32 * ADVANCE * rem / 16. + SIDES)
-        .sum();
-    words > pane - 2. * PANE_SIDE
-}
-
-/// Whether the `stages` of one of the Overview's tracks run past its card in
-/// a pane `pane` pixels wide: each keeps [`TRACK_STATION`], and past that the
-/// track scrolls.
-pub(crate) fn track_overflows(pane: f32, rem: f32, stages: usize) -> bool {
-    // The pane's sides, the card's padding and its border.
-    let inner = pane - 2. * PANE_SIDE - 2. * rem - 2.;
-    stages as f32 * TRACK_STATION * rem / 16. > inner
-}
-
-/// Whether a track's head says its backlog beside who the flow waits for:
-/// only where the flow's name keeps its room then, by the sum its chip goes
-/// by. The flow's own page and its row say the backlog too.
-pub(crate) fn panel_head_backlog_fits(
-    pane: f32,
-    rem: f32,
-    name_len: usize,
-    status_len: usize,
-    backlog_len: usize,
-) -> bool {
-    panel_head_chip_fits(pane, rem, name_len, backlog_len, status_len, 0)
-}
-
-/// Build's measures are the kit's drawing of the line (`Build.jsx` and
-/// `window.css` of yardr-design), in pixels: a stage's disc, a fold stop,
-/// the step between two of them and the strokes are drawn at the size they
-/// are drawn, and the words under them are cut to the step instead.
-///
-/// A stage's disc: 44 across.
-pub(crate) const BUILD_DISC: f32 = 44.;
-
-/// A fold stop's width: 56 across and as high as a disc.
-pub(crate) const BUILD_FOLD: f32 = 56.;
-
-/// The "+" between two stops and after the last: 28 across, with a halo of
-/// the pane's own ground 6 round it, which cuts the track under it.
-pub(crate) const BUILD_PLUS: f32 = 28.;
-pub(crate) const BUILD_PLUS_HALO: f32 = 6.;
-
-/// The widest step between two stops' centres, which a short line leaves
-/// at: 148.4, the step of five stages at the drawing's pane.
-pub(crate) const BUILD_STEP_MOST: f32 = 148.4;
-
-/// The drawing's least step, which its twelve-stage line is set at: below
-/// it the names under the discs would meet. A line that does not fit at it
-/// folds.
-pub(crate) const BUILD_STEP_LEAST: f32 = 96.;
-
-/// The step at the floor, where the pane is the window's narrowest and the
-/// line is one row of fixed steps that scrolls.
-pub(crate) const BUILD_STEP_FLOOR: f32 = 100.;
-
-/// What each level a curve under the track is stacked at takes in height:
-/// its corner, the words under it and a gap.
-pub(crate) const BUILD_LEVEL: f32 = 40.;
-
-/// The yardmaster's column beside a flow in Build, in pixels at the usual
-/// text size, drawn through [`grown`]: the drawing's 300, the list's place
-/// while Build is open.
-pub(crate) const BUILD_COLUMN: f32 = 300.;
+/// The editor's vertical track, with a small insertion button in each gap.
+pub(crate) const BUILD_DISC: f32 = 36.;
+pub(crate) const BUILD_STAGE_GAP: f32 = 48.;
+pub(crate) const BUILD_PLUS: f32 = 22.;
+pub(crate) const BUILD_PLUS_HALO: f32 = 3.;
 
 /// A flow's pane in Build at its narrowest, in pixels at the usual text
 /// size: what the window's minimum leaves it, 560, with neither the list
 /// nor the column beside it. The drawing's floor is this pane.
 pub(crate) const BUILD_PANE: f32 = WINDOW_MIN - RAIL;
 
-/// How wide the yardmaster's column stands in Build, in pixels, at a rem of
-/// `rem` pixels: [`grown`]'s width.
-pub(crate) fn build_column(rem: f32) -> f32 {
-    BUILD_COLUMN.max(BUILD_COLUMN / 16. * rem)
+/// The yardmaster's column at its narrowest, in pixels at the usual text
+/// size: beside Build it grows from here ([`build_column`]), and beside a
+/// group's prompt it stands at this, drawn through [`grown`].
+pub(crate) const BUILD_COLUMN: f32 = 300.;
+
+/// How wide the yardmaster's column stands beside Build in a window
+/// `window` pixels wide, at a rem of `rem` pixels: a share of the window,
+/// so that the conversation grows on a wide screen, between 300 and 400 at
+/// the usual text size.
+pub(crate) fn build_column(window: Pixels, rem: f32) -> f32 {
+    let scale = (rem / 16.).max(1.);
+    (f32::from(window) * 0.22)
+        .round()
+        .clamp(BUILD_COLUMN * scale, 400. * scale)
 }
 
 /// Whether the window `window` pixels wide holds the yardmaster's column
@@ -377,113 +306,34 @@ pub(crate) fn build_column(rem: f32) -> f32 {
 /// the rail's Crew opens the same conversation. `rem` is the window's rem in
 /// pixels.
 pub(crate) fn build_column_fits(window: Pixels, rem: f32) -> bool {
-    f32::from(window) - RAIL - build_column(rem) > BUILD_PANE * rem / 16.
+    f32::from(window) - RAIL - build_column(window, rem) > BUILD_PANE * rem / 16.
 }
 
 /// The width of a flow's pane in Build in a window `window` pixels wide:
 /// what the rail leaves, less the column where one stands. The list is not
 /// beside it while Build is open.
 pub(crate) fn build_pane(window: Pixels, rem: f32, column: bool) -> f32 {
-    let column = if column { build_column(rem) } else { 0. };
+    let column = if column {
+        build_column(window, rem)
+    } else {
+        0.
+    };
     f32::from(window) - RAIL - column
 }
 
-/// Whether the pane is at its floor, which the window's minimum width
-/// leaves it at, 560 at the usual text size ([`BUILD_PANE`]): Build draws
-/// one row at a fixed step and leaves the other flows out. The column
-/// beside the pane is drawn only where it keeps the pane past this
-/// ([`build_column_fits`]).
+/// At the minimum editor width a sheet fills the available pane.
 pub(crate) fn build_floor(pane: f32, rem: f32) -> bool {
     pane <= BUILD_PANE * rem / 16.
 }
 
-/// Where the first stop's centre stands from the pane's left, and how far
-/// the track runs past the last: the drawing's 84 and 32, and at the floor
-/// its 56 and a smaller one, since the floor's track scrolls.
-fn build_margins(pane: f32, rem: f32) -> (f32, f32) {
-    match build_floor(pane, rem) {
-        true => (56., 16.),
-        false => (84., 32.),
-    }
+/// Reserve room for a stage name and the selected stage's details.
+/// With less room, the stage opens as a page with a back button.
+pub(crate) fn build_rail(pane: f32, rem: f32) -> Option<f32> {
+    let scale = (rem / 16.).max(1.);
+    (pane >= 760. * scale).then(|| (pane / 3.).clamp(260. * scale, 360. * scale))
 }
 
-/// How the track stands in a pane: where the first stop's centre is, the
-/// step between centres, and how wide the whole is, which is the pane's
-/// where the stops fit and wider where the track scrolls.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct BuildTrack {
-    pub(crate) left: f32,
-    pub(crate) step: f32,
-    pub(crate) width: f32,
-}
-
-/// How far past the last stop's words a track that scrolls runs: a hairline
-/// of room, where the margin the pane is asked for to fit them is more.
-const BUILD_TAIL: f32 = 8.;
-
-/// The track of `stops` stops in a pane of `pane` pixels: the step is the
-/// pane less its margins over the stops less a half, since the line runs on
-/// half a step past the last stop, held between the least step and the most
-/// and fixed at the floor's. The track is as wide as the pane, or wider
-/// where the last stop's words would be cut by it: a line that stands in the
-/// pane with less than its margin to spare does not scroll.
-pub(crate) fn build_track(pane: f32, rem: f32, stops: usize) -> BuildTrack {
-    let (left, edge) = build_margins(pane, rem);
-    let count = stops.max(1) as f32 - 0.5;
-    let step = match build_floor(pane, rem) {
-        true => BUILD_STEP_FLOOR,
-        false => ((pane - left - edge) / count).clamp(BUILD_STEP_LEAST, BUILD_STEP_MOST),
-    };
-    BuildTrack {
-        left,
-        step,
-        width: pane.max(left + count * step + BUILD_TAIL),
-    }
-}
-
-/// How many stops the pane holds at the least step: a line with more
-/// stages than this folds its runs, and a line with no more stands whole.
-pub(crate) fn build_room(pane: f32, rem: f32) -> usize {
-    let (left, edge) = build_margins(pane, rem);
-    let least = match build_floor(pane, rem) {
-        true => BUILD_STEP_FLOOR,
-        false => BUILD_STEP_LEAST,
-    };
-    (((pane - left - edge) / least + 0.5).floor().max(1.)) as usize
-}
-
-/// The levels the curves under the track stand at, so that none runs over
-/// another. `rooms` is each curve's room from left to right, its span or
-/// its words, whichever is wider; the shortest is placed first, each at the
-/// lowest level where it meets no curve already there. Level 0 is the
-/// nearest the track.
-pub(crate) fn build_levels(rooms: &[(f32, f32)]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..rooms.len()).collect();
-    order.sort_by(|a, b| {
-        let width = |at: &usize| rooms[*at].1 - rooms[*at].0;
-        width(a).total_cmp(&width(b)).then(a.cmp(b))
-    });
-    let mut levels = vec![0; rooms.len()];
-    let mut placed: Vec<(usize, (f32, f32))> = Vec::new();
-    for at in order {
-        let (left, right) = rooms[at];
-        let mut level = 0;
-        while placed
-            .iter()
-            .any(|(at, (a, b))| *at == level && left < *b && *a < right)
-        {
-            level += 1;
-        }
-        placed.push((level, (left, right)));
-        levels[at] = level;
-    }
-    levels
-}
-
-/// The stage's panel and the sheet its stage file is edited in are the
-/// kit's drawing too (`StageEditor.jsx` and `window.css`), in pixels. Both
-/// stand in from the pane's sides by 40 where the pane has the room, and by
-/// the pane's own 16 where it does not.
+/// Side margins for the stage file and prompt sheets on wide screens.
 pub(crate) const BUILD_MARGIN: f32 = 40.;
 
 /// The sheet's width at the most, and its height: the drawing's 756 by 584,
@@ -491,55 +341,9 @@ pub(crate) const BUILD_MARGIN: f32 = 40.;
 pub(crate) const BUILD_SHEET_WIDE: f32 = 756.;
 pub(crate) const BUILD_SHEET_HIGH: f32 = 584.;
 
-/// A type tile of the panel: 96 by 64, three in a row 8 apart, as narrow as
-/// 64 where the pane is the floor's and has not the room for 96.
-pub(crate) const BUILD_TILE_WIDE: f32 = 96.;
-pub(crate) const BUILD_TILE_LEAST: f32 = 64.;
-pub(crate) const BUILD_TILE_HIGH: f32 = 64.;
-
 /// How many lines of a text the panel reads in place before it folds the
-/// rest behind Show All. The drawer folds at 30.
+/// rest behind Show the Whole File. The drawer folds at 30.
 pub(crate) const BUILD_FOLD_LINES: usize = 8;
-
-/// The notch under which the panel points at its stage: 16 across at its
-/// base and 8 high.
-pub(crate) const BUILD_NOTCH_WIDE: f32 = 16.;
-pub(crate) const BUILD_NOTCH_HIGH: f32 = 8.;
-
-/// The least a text of the panel is across, what stands between two of
-/// them, and how wide a person's members stand: two texts side by side, or
-/// the members and a text, where the panel has the room for both, else one
-/// under the other.
-pub(crate) const BUILD_COLUMN_LEAST: f32 = 240.;
-pub(crate) const BUILD_COLUMN_GAP: f32 = 24.;
-pub(crate) const BUILD_MEMBERS_WIDE: f32 = 200.;
-
-/// The panel's head at the usual text size: the stage's name 160 across, the
-/// three tiles in a row of 304 and who works the stage, which has 120 at the
-/// least. The name and the tiles grow with the text ([`build_grow`]).
-pub(crate) const BUILD_NAME_WIDE: f32 = 160.;
-pub(crate) const BUILD_WHO_LEAST: f32 = 120.;
-
-/// How much wider the name and the tiles of the panel's head stand at a rem
-/// of `rem` pixels than at the usual text size, and never narrower:
-/// [`grown`]'s rule, for widths that the head adds up.
-pub(crate) fn build_grow(rem: f32) -> f32 {
-    (rem / 16.).max(1.)
-}
-
-/// Whether a stage's name of `chars` characters may be cut in the panel's
-/// Name column, by a typical advance of a title's letter: the whole of it is
-/// under the pointer then.
-pub(crate) fn build_name_cut(chars: usize) -> bool {
-    const ADVANCE: f32 = 8.5;
-    chars as f32 * ADVANCE > BUILD_NAME_WIDE
-}
-
-/// How wide the three tiles stand in a row, 8 apart, at a rem of `rem`
-/// pixels.
-pub(crate) fn build_tiles_wide(rem: f32) -> f32 {
-    3. * BUILD_TILE_WIDE * build_grow(rem) + 2. * 8.
-}
 
 /// How far in from the pane's sides the panel and the sheet stand: 40 where
 /// the pane is 600 wide or more, else the pane's 16.
@@ -554,67 +358,6 @@ pub(crate) fn build_margin(pane: f32) -> f32 {
 /// 756.
 pub(crate) fn build_sheet_wide(pane: f32) -> f32 {
     (pane - 2. * build_margin(pane)).clamp(0., BUILD_SHEET_WIDE)
-}
-
-/// What the panel's texts stand in from its edge, at every text size: the
-/// widths below are counted from it.
-pub(crate) const BUILD_PANEL_PAD: f32 = 16.;
-
-/// How wide the panel's texts stand across: the pane less the panel's
-/// margins, its edge and its padding, or less its padding alone for the page
-/// of the floor.
-pub(crate) fn build_panel_inner(pane: f32, page: bool) -> f32 {
-    match page {
-        true => pane - 2. * BUILD_PANEL_PAD,
-        false => pane - 2. * build_margin(pane) - 2. * BUILD_PANEL_PAD - 2.,
-    }
-}
-
-/// How the panel's two columns stand in `inner` across: side by side, as
-/// wide as each is, where each has its least and the gap stands between
-/// them, else none, and each stands under the other across the whole.
-/// `first` is the first column's own width where it has one (a person's
-/// members). Each width is given to the column and not left to a row's
-/// flexing, which gpui does not hand on to the text laid out inside it: the
-/// text wraps for a width of its own, wider than the column it stands in.
-pub(crate) fn build_widths(inner: f32, first: Option<f32>) -> Option<(f32, f32)> {
-    let least = first.unwrap_or(BUILD_COLUMN_LEAST);
-    if inner < least + BUILD_COLUMN_GAP + BUILD_COLUMN_LEAST {
-        return None;
-    }
-    let first = first.unwrap_or((inner - BUILD_COLUMN_GAP) / 2.);
-    Some((first, inner - BUILD_COLUMN_GAP - first))
-}
-
-/// How the panel's head is set in `inner` across, at a rem of `rem` pixels:
-/// the name, the tiles and who works the stage in one row where the last has
-/// its least beside the other two; the name and the tiles in a row and who
-/// works it under them where they fit; and each under the last where they do
-/// not.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum BuildHead {
-    Row,
-    Pair,
-    Stack,
-}
-
-pub(crate) fn build_head(inner: f32, rem: f32) -> BuildHead {
-    let pair = BUILD_NAME_WIDE * build_grow(rem) + BUILD_COLUMN_GAP + build_tiles_wide(rem);
-    match inner {
-        inner if inner >= pair + BUILD_COLUMN_GAP + BUILD_WHO_LEAST => BuildHead::Row,
-        inner if inner >= pair => BuildHead::Pair,
-        _ => BuildHead::Stack,
-    }
-}
-
-/// Where the panel's notch stands from the panel's left edge: under the
-/// stage's disc, which stands `disc` from the pane's left on a track that is
-/// scrolled `scrolled` (zero or less), and held clear of the panel's
-/// corners so that the notch never sits on one.
-pub(crate) fn build_notch(disc: f32, scrolled: f32, pane: f32) -> f32 {
-    let margin = build_margin(pane);
-    let clear = BUILD_NOTCH_WIDE / 2. + 12.;
-    (disc + scrolled - margin).clamp(clear, (pane - 2. * margin - clear).max(clear))
 }
 
 /// A line view's stage column in pixels at the usual text size, and no
@@ -636,6 +379,13 @@ pub(crate) const LINE_HEAD: f32 = 4.5;
 /// The room Lines' choice of List, Board and Build takes in a flow's head,
 /// in pixels at the usual text size, and the head's two gaps beside it.
 const FLOW_VIEWS: f32 = 176.;
+
+/// What stands in a flow's head past that: Edit Line beside the two views,
+/// and in Build, which has no views, Ask Yardmaster and Exit Edit Mode, or
+/// Hide Chat in the first one's place.
+pub(crate) const FLOW_EDIT: f32 = 24.;
+pub(crate) const BUILD_ACTS: f32 = 100.;
+pub(crate) const BUILD_ACTS_CHAT: f32 = 64.;
 
 /// The room the ⋯ of a line takes beside its head, in pixels at the usual text
 /// size, with the gap before it.
@@ -775,11 +525,25 @@ pub(crate) const BACKLOG_TITLES: usize = 6;
 /// the composer's, and an ask's card's with its pinned foot.
 pub(crate) const READING_WIDTH: f32 = 720.;
 
+/// The widest a page of columns stands, in logical pixels, inside its
+/// gutters: Work's, and a bead's in full view.
+pub(crate) const WIDE_WIDTH: f32 = 1280.;
+/// The least room on each side of centred content, in rems.
+pub(crate) const PAGE_GUTTER: f32 = 1.;
+
+/// Use the same limits when sizing columns and measuring the text inside them.
+/// The pane excludes the rail and any docked sidebars.
+pub(crate) fn content_width(pane: f32, rem: f32, limit: f32) -> f32 {
+    (pane - 2. * PAGE_GUTTER * rem).clamp(0., limit)
+}
+
 /// What a pane is set by, one measure for every pane, whatever it shows: the
 /// least height of its head and the room at both sides of its head and its
 /// body, in pixels.
 pub(crate) const PANE_HEAD: f32 = titlebar::HEIGHT;
 pub(crate) const PANE_SIDE: f32 = 24.;
+/// The same for Lines and Work, whose cards and tracks need the width.
+pub(crate) const LINES_SIDE: f32 = 16.;
 
 /// The widths of what is not read but filled in or looked up, in pixels at
 /// the usual text size, for a view to draw in rems. A form and a table stand
@@ -896,6 +660,16 @@ pub(crate) const ASK_TEXT_H: f32 = 240.;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_width_reserves_gutters_before_capping_the_page() {
+        assert_eq!(content_width(2496., 16., WIDE_WIDTH), 1280.);
+        assert_eq!(content_width(1200., 16., READING_WIDTH), 720.);
+        assert_eq!(content_width(1200., 16., WIDE_WIDTH), 1168.);
+        assert_eq!(content_width(783., 16., WIDE_WIDTH), 751.);
+        assert_eq!(content_width(560., 20., READING_WIDTH), 520.);
+        assert_eq!(content_width(0., 16., WIDE_WIDTH), 0.);
+    }
     use crate::select;
 
     #[test]
@@ -1166,77 +940,26 @@ mod tests {
             "idle".len(),
             "· 0 backlog".chars().count(),
         ));
-        // The flow list: the nine-stage track runs past the narrow pane
-        // and the one-stage one stands whole; at 960 the five-stage track
-        // fits, and at 624 it runs past.
-        let release = [8, 4, 6, 6, 7, 9, 4, 4, 6];
-        assert!(flow_strip_overflows(
-            pane_width(px(624.), 16., true),
-            16.,
-            &release
-        ));
-        assert!(!flow_strip_overflows(
-            pane_width(px(624.), 16., true),
-            16.,
-            &[7]
-        ));
-        let default = [7, 6, 10, 19, 8];
-        assert!(!flow_strip_overflows(
-            pane_width(px(960.), 16., true),
-            16.,
-            &default
-        ));
-        assert!(flow_strip_overflows(
-            pane_width(px(624.), 16., true),
-            16.,
-            &default
-        ));
-        assert!(!flow_strip_overflows(
-            pane_width(px(624.), 16., true),
-            16.,
-            &[]
-        ));
     }
 
-    /// Build's line fits its stops to the pane as the drawing does: five
-    /// stages stand at its widest step in the wide pane, twelve do not fit
-    /// at the least one, and the floor is one row at a fixed step that
-    /// scrolls and holds two stops.
     #[test]
-    fn build_fits_its_stops_to_the_pane() {
-        // 1200 wide, the yardmaster's column beside: the pane is the
-        // drawing's 836. Five stages stand at the widest step; eight are the
-        // most that fit at the least.
+    fn build_shares_the_pane_when_there_is_room_for_stage_details() {
         let wide = build_pane(px(1200.), 16., true);
         assert_eq!(wide, 836.);
         assert!(!build_floor(wide, 16.));
-        let five = build_track(wide, 16., 5);
-        assert_eq!(
-            (five.left, five.step, five.width),
-            (84., BUILD_STEP_MOST, wide)
-        );
-        assert_eq!(build_room(wide, 16.), 8);
-        let seven = build_track(wide, 16., 7);
-        assert!((seven.step - (836. - 116.) / 6.5).abs() < 1e-4 && seven.step > BUILD_STEP_LEAST);
-        // At the usual window's 960 the column leaves the pane 596: the
-        // five-stage line has its five stops' room at the least step, and
-        // stands inside the pane: it does not scroll.
-        let usual = build_pane(px(960.), 16., true);
-        assert_eq!(usual, 596.);
-        assert!(!build_floor(usual, 16.));
-        assert_eq!(build_room(usual, 16.), 5);
-        assert_eq!(build_track(usual, 16., 5).width, usual);
-        // Twelve stops do not fit: the step stops at the least and the
-        // track runs on past the pane.
-        let twelve = build_track(wide, 16., 12);
-        assert_eq!(twelve.step, BUILD_STEP_LEAST);
-        assert!(twelve.width > wide);
+        assert_eq!(build_rail(wide, 16.), Some(wide / 3.));
+        assert_eq!(build_rail(759., 16.), None);
+        assert_eq!(build_rail(900., 20.), None);
+        assert_eq!(build_rail(1600., 16.), Some(360.));
         // The column stands where the pane keeps more than its floor: not
         // at the window's 624, nor up to 924, and from 925 on. A larger
         // text widens the column and the floor with it.
         assert!(!build_column_fits(px(WINDOW_MIN), 16.) && !build_column_fits(px(924.), 16.));
         assert!(build_column_fits(px(925.), 16.) && build_column_fits(px(960.), 16.));
-        assert_eq!((build_column(16.), build_column(20.)), (300., 375.));
+        assert_eq!(
+            (build_column(px(1200.), 16.), build_column(px(1200.), 20.)),
+            (300., 375.)
+        );
         assert!(!build_column_fits(px(1139.), 20.) && build_column_fits(px(1140.), 20.));
         // Where it does not, nothing stands beside the pane, which has all
         // the rail leaves: at the window's minimum that is the floor, 560.
@@ -1245,22 +968,18 @@ mod tests {
         assert!(build_floor(floor, 16.));
         assert!(!build_floor(build_pane(px(700.), 16., false), 16.));
         assert!(build_floor(700., 20.) && !build_floor(701., 20.));
-        // At the floor: a fixed step, the five stops of the drawing's floor
-        // shot, a line of five that stands inside the pane and one of six
-        // that scrolls.
-        assert_eq!(build_room(floor, 16.), 5);
-        let track = build_track(floor, 16., 5);
-        assert_eq!((track.left, track.step), (56., BUILD_STEP_FLOOR));
-        assert_eq!(track.width, floor);
-        assert!(build_track(floor, 16., 6).width > floor);
-        assert_eq!(build_track(floor, 16., 1).width, floor);
+        assert_eq!(build_rail(floor, 16.), None);
     }
 
-    /// The panel and the sheet stand in from the pane's sides as the
-    /// drawing has them, and give up what the pane cannot spare: 40 each
-    /// side in a wide pane and 16 in one under 600, the sheet at its
-    /// drawing's 756 at the most, and the notch under the disc, held clear
-    /// of the corners wherever the track is scrolled to.
+    #[test]
+    fn build_chat_shares_the_available_width_with_the_stage_editor() {
+        for (window, expected) in [(1200., 300.), (1600., 352.), (1920., 400.)] {
+            let width = build_column(px(window), 16.);
+            assert_eq!(width, expected);
+            assert_eq!(width + RAIL + build_pane(px(window), 16., true), window);
+        }
+    }
+
     #[test]
     fn build_panel_and_sheet_stand_in_from_the_pane() {
         assert_eq!(build_margin(836.), 40.);
@@ -1274,90 +993,5 @@ mod tests {
         assert_eq!(build_sheet_wide(1236.), 756.);
         assert_eq!(build_sheet_wide(400.), 368.);
         assert_eq!(build_sheet_wide(10.), 0.);
-        // The notch is the disc's centre less the margin, and moves with the
-        // track where a run opened on it is scrolled.
-        assert_eq!(build_notch(400., 0., 836.), 360.);
-        assert_eq!(build_notch(400., -100., 836.), 260.);
-        // The first stop of a line at the drawing's pane is 44 in, and a
-        // disc under the margin or past the panel's end is held clear of
-        // both ends of the panel.
-        assert_eq!(build_notch(84., 0., 836.), 44.);
-        assert_eq!(build_notch(40., 0., 836.), 20.);
-        assert_eq!(build_notch(836., 0., 836.), 756. - 20.);
-        assert_eq!(build_notch(100., -400., 836.), 20.);
-    }
-
-    /// The panel's two texts stand side by side where each has its 240 and
-    /// the 24 between them, and one under the other where it has not: at the
-    /// usual 1200 window's pane, at the narrowest pane that keeps its 16
-    /// margins, and not on the floor's page. A person's members, 200 across,
-    /// leave the stage file the same 240.
-    #[test]
-    fn build_panel_sets_its_columns_side_by_side_where_they_fit() {
-        assert_eq!(build_panel_inner(784., false), 670.);
-        assert_eq!(build_panel_inner(290., true), 258.);
-        assert_eq!(build_panel_inner(584., false), 518.);
-        // The usual 1200 window's panel holds two columns of 323, and the
-        // narrowest pane that keeps its 16 margins two of 247.
-        assert_eq!(build_widths(670., None), Some((323., 323.)));
-        assert_eq!(build_widths(518., None), Some((247., 247.)));
-        assert_eq!(build_widths(258., None), None);
-        assert!(build_widths(503., None).is_none());
-        assert_eq!(build_widths(504., None), Some((240., 240.)));
-        // A person's members keep their 200, and the stage file has the rest.
-        assert_eq!(
-            build_widths(670., Some(BUILD_MEMBERS_WIDE)),
-            Some((200., 446.))
-        );
-        assert!(build_widths(463., Some(BUILD_MEMBERS_WIDE)).is_none());
-        assert_eq!(
-            build_widths(464., Some(BUILD_MEMBERS_WIDE)),
-            Some((200., 240.))
-        );
-        // The head: one row where who works the stage has its 120 beside the
-        // name and the tiles (632), the pair of them above who works it
-        // where they fit (488), else each on its own.
-        assert_eq!(build_head(670., 16.), BuildHead::Row);
-        assert_eq!(build_head(632., 16.), BuildHead::Row);
-        assert_eq!(build_head(631., 16.), BuildHead::Pair);
-        assert_eq!(build_head(488., 16.), BuildHead::Pair);
-        assert_eq!(build_head(487., 16.), BuildHead::Stack);
-        assert_eq!(build_head(258., 16.), BuildHead::Stack);
-        // A larger text has the name and the tiles wider, 200 and 376 of
-        // 744 and 600, and a smaller one no narrower.
-        assert_eq!(build_head(744., 20.), BuildHead::Row);
-        assert_eq!(build_head(743., 20.), BuildHead::Pair);
-        assert_eq!(build_head(600., 20.), BuildHead::Pair);
-        assert_eq!(build_head(599., 20.), BuildHead::Stack);
-        assert_eq!(build_head(632., 13.), BuildHead::Row);
-        assert_eq!(build_head(487., 13.), BuildHead::Stack);
-        assert!(!build_name_cut("approved".len()));
-        assert!(build_name_cut("production-approval".len()));
-    }
-
-    /// The curves under the track stack in levels so that none runs over
-    /// another: nested ones stand above the longer, ones side by side share
-    /// a level, and ones that cross take a level each.
-    #[test]
-    fn build_stacks_its_curves_in_levels() {
-        assert_eq!(build_levels(&[]), Vec::<usize>::new());
-        // Nested: the short one is at the track, the long one under it.
-        assert_eq!(build_levels(&[(0., 400.), (100., 200.)]), vec![1, 0]);
-        // Side by side, and meeting at an end, share level 0.
-        assert_eq!(
-            build_levels(&[(0., 100.), (100., 200.), (300., 400.)]),
-            vec![0, 0, 0]
-        );
-        // Crossing: each takes its own level, the shorter first.
-        assert_eq!(build_levels(&[(0., 200.), (100., 250.)]), vec![1, 0]);
-        // Three nested stand three deep, in any order given.
-        assert_eq!(
-            build_levels(&[(0., 500.), (100., 300.), (150., 200.)]),
-            vec![2, 1, 0]
-        );
-        assert_eq!(
-            build_levels(&[(150., 200.), (0., 500.), (100., 300.)]),
-            vec![0, 2, 1]
-        );
     }
 }

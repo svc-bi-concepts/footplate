@@ -420,6 +420,7 @@ fn build_stands_as_it_was_when_the_yard_is_found_again(cx: &mut TestAppContext) 
     to_build(&view, cx);
     with_yardr(&view, &program, cx);
     wait(cx, "the plus", |cx| drawn(cx, "build plus 1"));
+    click_on(cx, "build chat");
     view.update_in(cx, |v, window, cx| {
         assert!(v.model.as_ref().unwrap().beside());
         window.focus(&v.line.focus_handle(cx), cx);
@@ -794,6 +795,7 @@ fn the_words_beside_build_are_there_after_another_yard(cx: &mut TestAppContext) 
     a_second_yard_of_jo(&second);
     let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
     to_build(&view, cx);
+    click_on(cx, "build chat");
     view.update_in(cx, |v, window, cx| {
         assert!(v.model.as_ref().unwrap().beside());
         window.focus(&v.line.focus_handle(cx), cx);
@@ -1392,15 +1394,27 @@ fn a_stage_file_saved_as_its_yard_is_left_does_not_come_back(cx: &mut TestAppCon
     let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
     unlock_as(&view, cx, true, true);
     to_build(&view, cx);
+    // What the yard answers a repository's save, once.
+    let before = std::cell::Cell::new(None::<&str>);
     let save_and_leave = |flow: &str, stage: &str, cx: &mut VisualTestContext| {
-        let flow = Selected::Flow("yardr".into(), flow.into(), String::new());
-        view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
-        click_on(cx, &format!("build stage {stage}"));
+        let at = Selected::Flow("yardr".into(), flow.into(), String::new());
+        view.update_in(cx, |v, window, cx| v.select(at, window, cx));
+        // A press on the stage that is picked would shut its panel.
+        let picked = view.read_with(cx, |v, _| {
+            let pick = v.build_pick.as_ref();
+            pick.is_some_and(|pick| pick.flow == flow && pick.stage == stage)
+        });
+        if !picked {
+            click_on(cx, &format!("build stage {stage}"));
+        }
         wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
         click_on(cx, "build read stagefile edit");
         wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
         stage_type(&view, cx, "Check it well.\n");
         click_on(cx, &format!("build stagefile {stage} editor save"));
+        if let Some(answer) = before.take() {
+            near.answer_once_status("DepotFile", 200, answer);
+        }
         view.update(cx, |v, cx| {
             v.confirm_stage_edit(cx);
             v.show("second home", true, cx);
@@ -1451,82 +1465,52 @@ fn a_stage_file_saved_as_its_yard_is_left_does_not_come_back(cx: &mut TestAppCon
     assert_eq!((told.0, told.1.as_str()), (true, refused));
     click_on(cx, "build stagefile new editor cancel");
 
-    // A save that copies the depot's flows first goes on over the copy, and
-    // what is typed stands on it.
+    // A repository's file goes the same way: refused, the text is there with
+    // why, and a bead beside another try.
+    let path = ".yardr/flows/repo/new.md";
+    near.repository("yardr", &"abcdef01".repeat(5), &[(path, "Build it.\n")]);
+    before.replace(Some(
+        r#"{"error": {"code": "error", "message": "origin took no push"}}"#,
+    ));
     save_and_leave("repo", "new", cx);
-    wait(cx, "the save after the copy", |cx| said(cx).is_some());
-    assert_eq!(near.asked("CopyRepoFlows").len(), 1);
-    let put = near.asked("PutStageFile").pop().unwrap();
-    assert_eq!(put["flow"], "yardr.repo");
-    view.read_with(cx, |v, _| {
-        let edit = &v.kept_edits[settings::HERE];
-        assert_eq!(edit.at.stage().unwrap().flow, "yardr.repo");
-        assert!(!edit.sending);
+    wait(cx, "the refusal of the repository", |cx| said(cx).is_some());
+    near_again(cx);
+    wait(cx, "the sheet once more", |cx| {
+        drawn(cx, "build stagefile new editor bead")
     });
-    assert!(second.asked("PutStageFile").is_empty());
-
-    // What the copy holds is another text than the one read: the way on is
-    // as in the open yard, over what stands there now.
-    let copy = |flows: &mut Vec<Value>| flows[1]["name"] = "yardr.repo".into();
-    let board: Value = serde_json::from_str(&panel_flows()).unwrap();
-    near.answer("Flows", &with_flows(board, copy));
-    let hold = |text: &str| {
-        let line = with_flows(panel_line(&numbered("the check", 12)), |flows| {
-            copy(flows);
-            flows[1]["source"] = "store".into();
-            let file = &mut flows[1]["stages"][0]["stage_file"];
-            file["text"] = text.into();
-            file["digest"] = crate::fake::digest(text).into();
-        });
-        near.answer_for("Line", "depot", "yardr", &line);
-    };
-    let on_the_copy = |cx: &mut VisualTestContext| {
-        cx.simulate_keystrokes("secondary-1");
-        view.update(cx, |v, cx| v.change(cx, |_| vec![model::Effect::Flows]));
-        wait(cx, "the copy", |cx| {
-            view.read_with(cx, |v, _| {
-                let depot = v.model.as_ref().and_then(|m| m.depot("yardr"));
-                depot.is_some_and(|d| d.flows.iter().any(|flow| flow.name == "yardr.repo"))
-            })
-        });
-        let flow = Selected::Flow("yardr".into(), "yardr.repo".into(), String::new());
-        view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
-        click_on(cx, "flow build");
-        wait(cx, "its line", |cx| {
-            view.read_with(cx, |v, _| {
-                v.model.as_ref().unwrap().line_now("yardr").is_some()
-            })
-        });
-        cx.run_until_parked();
-    };
-    hold("Build it by the book.\n");
-    on_the_copy(cx);
     assert_eq!(stage_typed(&view, cx).as_deref(), Some("Check it well.\n"));
-    assert!(drawn(cx, "build sheet") && !drawn(cx, "build stagefile new editor moved"));
-    click_on(cx, "build stagefile new editor confirm");
-    wait(cx, "the second try", |_| {
-        near.asked("PutStageFile").len() == 4
-    });
-    let put = near.asked("PutStageFile").pop().unwrap();
-    let over = crate::fake::digest("Build it by the book.\n");
-    assert_eq!(
-        (&put["flow"], &put["expect_digest"]),
-        (&json!("yardr.repo"), &json!(over))
-    );
+    let refused = "The stage file of new was not saved: origin took no push";
+    assert_eq!(toast(cx), (true, refused.to_string()));
+    click_on(cx, "build stagefile new editor cancel");
 
-    // It holds what is typed: the save went, and only its answer was lost.
-    view.update(cx, |v, cx| {
-        let edit = v.stage_edit.as_mut().unwrap();
-        (edit.sending, edit.refresh_after_copy) = (false, true);
-        v.show("second home", true, cx);
+    // One that got no answer is settled by the file, the yard away or not.
+    before.replace(Some(
+        r#"{"error": {"code": "no_answer", "message": "the yard did not answer"}}"#,
+    ));
+    save_and_leave("repo", "new", cx);
+    wait(cx, "the lost answer", |cx| {
+        view.read_with(cx, |v, _| {
+            let kept = v.kept_edits.get(settings::HERE);
+            kept.is_some_and(|edit| !edit.sending)
+        })
     });
-    hold("Check it well.\n");
-    on_the_copy(cx);
-    assert_eq!(stage_typed(&view, cx), None);
-    view.read_with(cx, |v, _| assert!(v.stage_saved.is_some()));
-    // No stage of the copy is picked, so no panel says it.
-    let went = "The stage file of new: The depot's flows are copied into the yard, and this stage file is saved.";
-    assert_eq!(toast(cx), (false, went.to_string()));
+    assert!(said(cx).unwrap().starts_with("This may have been saved"));
+    near_again(cx);
+    click_on(cx, "build stagefile new editor cancel");
+
+    // One that went leaves no editor, and the toast names its commit.
+    save_and_leave("repo", "new", cx);
+    wait(cx, "the commit", |cx| {
+        view.read_with(cx, |v, _| v.kept_edits.is_empty())
+    });
+    near_again(cx);
+    assert!(!drawn(cx, "build sheet"));
+    let (fault, told) = toast(cx);
+    assert!(
+        !fault && told.starts_with("The stage file of new: Saved: commit "),
+        "{told}"
+    );
+    assert!(second.asked("DepotFile").is_empty());
 }
 
 /// What became of a save is said where the person looks: in the editor or
@@ -1641,7 +1625,7 @@ fn a_save_answered_out_of_view_is_said_by_the_toast(cx: &mut TestAppContext) {
     assert_eq!(toast(cx), (false, filed.to_string()));
 }
 
-/// So is a stage file's, and the copy before it that was refused, where the
+/// So is a stage file's, the yard's own or a repository's, where the
 /// Yard view was opened over Build before the answer.
 #[gpui::test]
 fn a_stage_file_s_save_answered_out_of_view_is_said_by_the_toast(cx: &mut TestAppContext) {
@@ -1651,7 +1635,10 @@ fn a_stage_file_s_save_answered_out_of_view_is_said_by_the_toast(cx: &mut TestAp
     let line = panel_line(&numbered("the check", 12)).to_string();
     yard.answer_for("Line", "depot", "yardr", &line);
     let refused = r#"{"error": {"code": "error", "message": "the store is locked"}}"#;
-    yard.answer("CopyRepoFlows", refused);
+    let commit = "abcdef01".repeat(5);
+    let files = [(".yardr/flows/repo/new.md", "Build it.\n")];
+    yard.repository("yardr", &commit, &files);
+    yard.answer_for("DepotFile", "read_at", &commit, refused);
     let (view, cx) = opened_in_build(&yard, "default", 1280., 860., cx);
     unlock_as(&view, cx, true, true);
     let mut save = |flow: &str, stage: &str| {
@@ -1811,7 +1798,11 @@ fn an_editor_whose_flow_is_gone_can_still_be_left(cx: &mut TestAppContext) {
     let open = |flow: &str, kind: &str, cx: &mut VisualTestContext| {
         let flow = Selected::Flow("yardr".into(), flow.into(), kind.into());
         view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
-        click_on(cx, "flow build");
+        cx.run_until_parked();
+        // In Build as another flow of the depot is opened, it is there still.
+        if drawn(cx, "edit line") {
+            click_on(cx, "edit line");
+        }
     };
     let mut seq = 20;
     let mut lose = |was: (&str, &str), part: &str, new: &str, cx: &mut VisualTestContext| {
@@ -2267,7 +2258,7 @@ fn to_build(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
         v.select(flow, window, cx)
     });
     wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
-    click_on(cx, "flow build");
+    click_on(cx, "edit line");
     wait(cx, "the line", |cx| drawn(cx, "build stage new"));
 }
 

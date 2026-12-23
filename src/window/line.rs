@@ -441,6 +441,7 @@ impl Footplate {
         if !matches!(
             shot.as_str(),
             "line-stage-review"
+                | "build-rest"
                 | "build-agent"
                 | "build-agent-edit"
                 | "build-rename"
@@ -465,9 +466,13 @@ impl Footplate {
                 | "build-new-line"
                 | "build-new-line-made"
                 | "build-line-menu"
+                | "build-repo-review"
+                | "build-repo-saved"
+                | "build-repo-refused"
+                | "build-repo-flow"
         ) || self.stage_edit.is_some()
-            || self.stage_copy.is_some()
-            || !self.flows_copied.is_empty()
+            || self.repo_opening.is_some()
+            || self.stage_saved.is_some()
             || self.build_cmd.is_some()
             || self.build_hot.is_some()
             || self.build_plus.is_some()
@@ -487,7 +492,8 @@ impl Footplate {
     /// line is read.
     fn shot_line_edit(&mut self, shot: &str, window: &mut Window, cx: &mut Context<Self>) {
         match shot {
-            "build-hover"
+            "build-rest"
+            | "build-hover"
             | "build-prompt-edit"
             | "build-prompt-review"
             | "build-delete-held"
@@ -595,6 +601,28 @@ impl Footplate {
             {
                 self.shot_build_panel(shot, window, cx)
             }
+            "build-repo-review" | "build-repo-saved" | "build-repo-refused" | "build-repo-flow" => {
+                // A repository's flow: the Edit of review's stage file, or
+                // of the flow's own, whose file is read first; what is typed
+                // and pressed then is `shot_repo_file`'s.
+                let stage = match shot {
+                    "build-repo-flow" => "",
+                    _ => "review",
+                };
+                self.build_pick = Some(super::build::BuildPick {
+                    depot: "yardr".into(),
+                    flow: "default".into(),
+                    flow_type: String::new(),
+                    stage: "review".into(),
+                });
+                let at = StageAt {
+                    depot: "yardr".into(),
+                    flow: "default".into(),
+                    flow_type: String::new(),
+                    stage: stage.into(),
+                };
+                self.edit_repo_file(at, window, cx);
+            }
             "line-stage-review" => {
                 // The drawer stands on the pack's flow at new: the editor
                 // opens over its stage file with a change typed (one line
@@ -628,6 +656,35 @@ impl Footplate {
         }
     }
 
+    /// The shots of a repository's file, once its editor is open over what
+    /// `DepotFile` answered: `build-repo-review` types a change over the
+    /// stage file and stands at its review, `build-repo-saved` saves it,
+    /// `build-repo-refused` has the yard refuse that, and `build-repo-flow`
+    /// is the flow file as it opens.
+    #[cfg(unix)]
+    pub(crate) fn shot_repo_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shot = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
+        if !matches!(
+            shot.as_str(),
+            "build-repo-review" | "build-repo-saved" | "build-repo-refused"
+        ) {
+            return;
+        }
+        if let Some(edit) = self.stage_edit.as_ref() {
+            edit.field.update(cx, |line, cx| {
+                line.set_value(crate::shot::build_review_edited(), window, cx)
+            });
+        }
+        self.review_stage_edit(window, cx);
+        if shot != "build-repo-review" {
+            let typeback = self.stage_edit.as_ref().map(|edit| edit.typeback.clone());
+            if let Some(field) = typeback {
+                field.update(cx, |field, cx| field.set_value("review", window, cx));
+            }
+            self.confirm_stage_edit(cx);
+        }
+    }
+
     /// The shots of what is changed in Build, on yardr's default flow once
     /// its line is read: `build-hover` holds the "+" after review in the fill
     /// the pointer gives it; `build-prompt-edit` is the reviewers' prompt in
@@ -654,6 +711,13 @@ impl Footplate {
             return;
         }
         match shot {
+            // Ask Yardmaster pressed, where the window has the room. Once.
+            "build-rest"
+                if self.model.as_ref().is_some_and(|m| m.room() && !m.beside())
+                    && !std::mem::replace(&mut self.build_delete_posed, true) =>
+            {
+                self.toggle_build_chat(window, cx)
+            }
             "build-hover" => self.build_hot = Some(2),
             "build-new-line" | "build-new-line-made" => self.shot_new_line(shot, window, cx),
             // The switch may be read later: the first frame that has a local

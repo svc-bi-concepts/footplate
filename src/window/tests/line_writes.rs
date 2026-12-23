@@ -772,6 +772,10 @@ fn what_is_typed_in_the_panel_keeps_its_place(cx: &mut TestAppContext) {
         cx,
         &format!("build works held {first} command first.")
     ));
+    assert!(
+        drawn(cx, "build works meta"),
+        "what runs it is said meanwhile"
+    );
     click_on(cx, "build cmd editor cancel");
     wait(cx, "the command", |cx| drawn(cx, "build cmd edit"));
 
@@ -898,6 +902,7 @@ fn what_is_begun_waits_under_a_new_line(cx: &mut TestAppContext) {
         let plus = v.build_plus.as_ref().unwrap();
         assert_eq!(plus.field.read(cx).value(), "approve");
     });
+    click_on(cx, "build naming cancel");
 
     in_panel(cx);
     begin_rename(cx);
@@ -1001,7 +1006,11 @@ fn what_is_typed_comes_in_view_in_a_low_window(cx: &mut TestAppContext) {
     let yard = Yard::start();
     let dir = tempfile::tempdir().unwrap();
     let (view, _, cx) = with_groups(&yard, dir.path(), cx);
-    let height = px(480.);
+    let height = px(WINDOW_MIN_H);
+    view.update(cx, |v, cx| {
+        v.settings.text = 20;
+        cx.notify();
+    });
     cx.simulate_resize(gpui::size(px(1100.), height));
     let to_the_top = |cx: &mut VisualTestContext| {
         view.update(cx, |v, cx| {
@@ -1083,6 +1092,7 @@ fn the_form_s_depot_is_the_one_in_view(cx: &mut TestAppContext) {
     let yard = Yard::start();
     let dir = tempfile::tempdir().unwrap();
     let (_view, _, cx) = in_build(&yard, dir.path(), "default", cx);
+    click_on(cx, "build chat");
     click_on(cx, "build stage review");
     click_on(cx, "build depot");
     wait(cx, "the depots", |cx| drawn(cx, "build depot notes"));

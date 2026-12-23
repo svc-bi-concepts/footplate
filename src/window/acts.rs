@@ -17,6 +17,7 @@ use super::state::SwitchFor;
 use super::yard::YardEntry;
 use super::{AskAbout, Expand, FocusFilter, FocusWords, Footplate, JumpNewest, JumpOldest};
 use crate::model::{FlowView, Mode, Model, NoticeAct, Selected, Undo};
+use crate::settings::Closing;
 use crate::theme::Look;
 
 /// The commands the application hears itself, wherever the focus is and
@@ -206,6 +207,7 @@ impl Footplate {
             // Not under a form, which is drawn over it (`toggle_keys`).
             Id::Shortcuts => !self.form_over(),
             id if EVERYWHERE.contains(&id) => true,
+            Id::OpenWork => self.decides(),
             Id::MakeLine => self.new_line_depot().is_some(),
             Id::DeleteLine => self.line_to_delete().is_some(),
             Id::AttachFiles => self.attaches(),
@@ -393,6 +395,7 @@ impl Footplate {
             Id::ViewFit => self.fit_line(cx),
             Id::ReloadPage => self.reload_page(cx),
             Id::ToggleFullScreen => window.toggle_fullscreen(),
+            Id::OpenWork => self.show_work(window, cx),
             Id::OpenPages => self.toggle_pages(window, cx),
             Id::OpenYard => self.toggle_agents(window, cx),
             Id::Places => self.open_place(0, window, cx),
@@ -484,9 +487,9 @@ impl Footplate {
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_frame_of(window, cx);
         self.prepare_to_close(cx);
-        let act = match self.closing_hides() {
-            true => SystemAct::Hide,
-            false => SystemAct::Close,
+        let act = match self.closing() {
+            Closing::Hide => SystemAct::Hide,
+            _ => SystemAct::Close,
         };
         self.system(act, window, cx);
     }
@@ -875,6 +878,9 @@ impl Footplate {
         }
         if self.pages_shown() {
             return "Pages".to_string();
+        }
+        if self.home_open {
+            return "Work".to_string();
         }
         match &self.model {
             // The rail stands while the yard reconnects, and not while it is

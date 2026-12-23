@@ -134,9 +134,9 @@ key2=$(printf '%s' "$tmp/t2/checkout" | cksum | cut -d' ' -f1)
 [ "$dir1" != "$dir2" ] || fail "two checkouts share $dir1"
 
 # Footplate launches from the checkout's own tree, never the shared root.
-grep -F -q -- "-- /target/checkout-$key1/debug/footplate" "$tmp/log-t1" \
+grep -F -q -- '-- $SHOT_LAUNCH '"/target/checkout-$key1/debug/footplate" "$tmp/log-t1" \
     || fail "the first checkout launched no binary of its own"
-if grep -F -q -- '-- /target/debug/footplate' "$tmp/log-t1" "$tmp/log-t2"; then
+if grep -F -q -- '-- $SHOT_LAUNCH /target/debug/footplate' "$tmp/log-t1" "$tmp/log-t2"; then
     fail "a shot launched the shared root's binary"
 fi
 

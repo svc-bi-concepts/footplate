@@ -49,6 +49,7 @@ maybe_skip_uncompiled() {
     n=0
     compiled=
     view_changed=
+    shots_changed=
     git_failed=
     while IFS= read -r path; do
         [ -n "$path" ] || continue
@@ -60,6 +61,9 @@ maybe_skip_uncompiled() {
         case "$path" in
             .yardr/flows/type/view.flow|.yardr/flows/type/view/*|scripts/view-stage|scripts/test-view-stage.sh|scripts/proof-view-mac.py|scripts/sign-view-mac.sh|scripts/codesign-retry.sh|scripts/notarize.sh)
                 view_changed=1
+                ;;
+            scripts/shot-*|scripts/test-shot-*|scripts/test-shots.sh)
+                shots_changed=1
                 ;;
             src/*|assets/*|vendor/gpui-pre-apple/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh)
                 compiled="$path"
@@ -91,6 +95,10 @@ EOF
     # A view flow or script can change without touching compiled code.
     if [ -n "$view_changed" ]; then
         sh scripts/test-view-stage.sh
+    fi
+    # So can a shot script.
+    if [ -n "$shots_changed" ]; then
+        sh scripts/test-shots.sh
     fi
     echo "test: nothing compiled changed since $base ($n files): fmt, clippy, tests and build skipped"
     exit 0
@@ -235,6 +243,7 @@ cargo build --locked
 if [ -f scripts/test-gate.sh ]; then
     sh scripts/test-gate.sh
     sh scripts/test-view-stage.sh
+    sh scripts/test-shots.sh
 fi
 # The gate passed: clean footplate out of this worktree's target, and leave the
 # dependencies for the next fresh worktree. Each compile of footplate leaves

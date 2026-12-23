@@ -22,19 +22,18 @@ use super::metrics::{CONTEXT_WIDTH, PANE_SIDE, READING_WIDTH, grown};
 use super::motion;
 use super::stagefile::{EditAt, StageAt};
 use super::ui::{
-    MarkShape, button_bezel, button_plain, button_symbol, kit_link, measure, pane_head, segmented,
-    status_mark, tip_of,
+    MarkShape, button_bezel, button_plain, button_symbol, kit_link, measure, status_mark, tip_of,
 };
 use super::words::begun;
 use crate::api::{
-    Line, LineFlow, LineGroup, LinePrompt, LineStage, PrimeDepot, PrimeFile, PrimeInputs,
-    PrimeMemory, PrimeOperator,
+    FlowStage, Line, LineFlow, LineGroup, LinePrompt, LineStage, PrimeDepot, PrimeFile,
+    PrimeInputs, PrimeMemory, PrimeOperator,
 };
 use crate::model::{self, ContextSubject, Model, PromptOwner};
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Selectable as _};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, tab::TabBar};
 
 /// What had the keys where a context drawer became a page, which draws none
 /// of the pane: the line of the open row, or a card in its conversation.
@@ -45,11 +44,12 @@ pub(crate) struct KeysWait {
     pub(crate) card: Option<((String, u64), FocusHandle)>,
 }
 
-/// Which of the drawer's tabs stands open: the stage's three — the
-/// stage file, the serving group, the group's prompt — or the crew
+/// Which of the drawer's tabs stands open: the stage's four — the beads at
+/// it, the stage file, the serving group, the group's prompt — or the crew
 /// member's two — its role, what its session reads when it starts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ContextTab {
+    Beads,
     Stage,
     Group,
     Prompt,
@@ -70,6 +70,21 @@ pub(crate) struct ContextOpen {
 }
 
 impl ContextOpen {
+    /// The stage as the board has it, with its beads. The board is read apart
+    /// from the line, by every window and not the operator's alone.
+    fn board_stage<'a>(&self, model: &'a Model) -> Option<&'a FlowStage> {
+        let ContextSubject::Stage {
+            depot,
+            flow,
+            flow_type,
+            stage,
+        } = &self.subject
+        else {
+            return None;
+        };
+        (model.flow(depot, flow, flow_type)?.stages.iter()).find(|read| read.stage == *stage)
+    }
+
     /// The member the drawer stands on, where it stands on one's
     /// conversation rather than on a stage.
     pub(crate) fn crew_member(&self) -> Option<&str> {
@@ -259,14 +274,11 @@ fn prime_items(prime: &PrimeInputs) -> usize {
     )
 }
 
-/// The Prime tab's label: its items counted where a prime stands read,
-/// and the word alone where none does (it is being read, or the yard
-/// serves none to this window).
-pub(super) fn prime_label(prime: Option<&PrimeInputs>) -> String {
-    match prime {
-        Some(prime) => format!("Prime {}", prime_items(prime)),
-        None => "Prime".to_string(),
-    }
+/// The Prime tab's count: its items where a prime stands read, and none
+/// where none does (it is being read, or the yard serves none to this
+/// window), which is not a count of zero.
+pub(super) fn prime_count(prime: Option<&PrimeInputs>) -> Option<usize> {
+    prime.map(prime_items)
 }
 
 /// A role's or a rules file's quiet line: its lines counted, and for the
@@ -546,6 +558,26 @@ pub(crate) fn edit_note(prompt: &LinePrompt, depot: &str) -> String {
 }
 
 impl Footplate {
+    /// A press on a stage's name, dot or count on the board: its drawer on
+    /// the beads at it, or, at a stage with none, on what the stage is.
+    pub(super) fn open_station(
+        &mut self,
+        depot: String,
+        flow: String,
+        flow_type: String,
+        stage: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.depot_panel = None;
+        self.open_context(depot, flow, flow_type, stage, cx);
+        if let (Some(open), Some(model)) = (&self.context, &self.model)
+            && open.tab != ContextTab::Beads
+            && (open.board_stage(model)).is_some_and(|stage| !stage.beads.is_empty())
+        {
+            self.context_tab(ContextTab::Beads, cx);
+        }
+    }
+
     /// Stands the context drawer open on `stage` of the flow, and reads
     /// the depot's line where the one held is another depot's or none.
     /// One right-side panel shows: the bead drawer shuts with it. A
@@ -692,7 +724,7 @@ impl Footplate {
                 ContextTab::Stage => open.stage_whole = true,
                 ContextTab::Prompt => open.prompt_whole = true,
                 ContextTab::Role => open.role_whole = true,
-                ContextTab::Group | ContextTab::Prime => {}
+                ContextTab::Beads | ContextTab::Group | ContextTab::Prime => {}
             }
         }
         cx.notify();
@@ -811,6 +843,7 @@ impl Footplate {
             .id("context drawer")
             .debug_selector(|| "context drawer".to_string())
             .child(self.context_head(open, model, palette, cx))
+            .child(self.context_tabs(open, model, palette, cx))
             .children(page.then(|| self.lead_status(palette, cx)).flatten());
         // The stage's tabs stand on its stage as read; the member's on
         // its depot's line, and say themselves where the read has no
@@ -818,6 +851,17 @@ impl Footplate {
         // and not the line: it stands, and says what it has, with the
         // line unread or refused.
         let (body, footer): (Div, Option<Div>) = match &open.subject {
+            ContextSubject::Stage { .. } if open.tab == ContextTab::Beads => {
+                let list = match open.board_stage(model) {
+                    Some(stage) => self.station_beads(model, stage, palette, cx),
+                    None => div()
+                        .p(px(PANE_SIDE))
+                        .text_color(palette.faint)
+                        .debug_selector(|| "context empty".to_string())
+                        .child("This stage is no longer on the line."),
+                };
+                (list, None)
+            }
             ContextSubject::Stage { .. } => match Self::context_stage(open, model) {
                 Some(stage) => (
                     self.context_body(open, model, stage, palette, cx),
@@ -837,11 +881,12 @@ impl Footplate {
             },
         };
         // What stands is from before a read that failed: it says so over it.
-        // A member's prime is not the line's.
+        // Neither a stage's beads nor a member's prime are the line's.
         let depot = open.subject.depot();
-        let unread = (open.tab != ContextTab::Prime && model.line_read_for(depot).is_some())
-            .then(|| self.line_failed_row(model, depot, palette, cx))
-            .flatten();
+        let unread = (!matches!(open.tab, ContextTab::Beads | ContextTab::Prime)
+            && model.line_read_for(depot).is_some())
+        .then(|| self.line_failed_row(model, depot, palette, cx))
+        .flatten();
         drawer = drawer.children(unread.map(|row| row.flex_none().px(px(PANE_SIDE)).py_4()));
         drawer = drawer.child(
             div()
@@ -863,11 +908,9 @@ impl Footplate {
         ))
     }
 
-    /// The drawer's head: the stage or the member it stands on, with where
-    /// that is in quiet words, Close, and its tabs under them: the stage
-    /// file, the serving group and the group's prompt, or the member's role
-    /// and its prime with how many items it lists. Where no list column
-    /// stands and the drawer is a page, it names the yard too.
+    /// The drawer's head: the stage it stands on over its depot and line, or
+    /// the member whose context it is, with Close. Where no list column stands
+    /// and the drawer is a page, it names the yard too.
     fn context_head(
         &self,
         open: &ContextOpen,
@@ -875,58 +918,70 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (name, path) = match &open.subject {
+        let lead = (self.context_paged())
+            .then(|| self.yard_lead(palette, cx))
+            .flatten();
+        let titles = div().flex_1().min_w_0();
+        let titles = match &open.subject {
             ContextSubject::Stage {
                 depot,
                 flow,
                 flow_type,
                 stage,
-            } => (
-                stage.clone(),
-                match flow_type.is_empty() {
-                    true => format!("{depot} · {flow}"),
-                    false => format!("{depot} · {flow_type} · {flow}"),
-                },
-            ),
-            ContextSubject::Crew { member, .. } => (member.clone(), "context".to_string()),
-        };
-        let listed: Vec<(ContextTab, &str, String)> = match &open.subject {
-            ContextSubject::Stage { .. } => vec![
-                (ContextTab::Stage, "context tab stage", "Stage".into()),
-                (ContextTab::Group, "context tab group", "Group".into()),
-                (ContextTab::Prompt, "context tab prompt", "Prompt".into()),
-            ],
-            ContextSubject::Crew { member, .. } => vec![
-                (ContextTab::Role, "context tab role", "Role".into()),
-                (
-                    ContextTab::Prime,
-                    "context tab prime",
-                    prime_label(model.prime_read_for(member)),
+            } => {
+                let line = (model.depot(depot))
+                    .zip(model.flow(depot, flow, flow_type))
+                    .map(|(depot, read)| Self::flow_label(depot, read))
+                    .unwrap_or_else(|| flow.clone());
+                titles
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .debug_selector(|| "context head".into())
+                            .truncate()
+                            .text_size(rems(TYPE_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(stage.clone()),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "context location".into())
+                            .truncate()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(format!("{depot} · {line}")),
+                    )
+            }
+            ContextSubject::Crew { member, .. } => titles
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(super::build::kind_chip("crew", select::mono(cx), palette))
+                .child(
+                    div()
+                        .debug_selector(|| "context head".into())
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(rems(TYPE_LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("{member}'s context")),
                 ),
-            ],
         };
-        let shown: Vec<ContextTab> = listed.iter().map(|(tab, _, _)| *tab).collect();
-        let picked = shown.iter().position(|tab| *tab == open.tab).unwrap_or(0);
-        let segments: Vec<_> = (listed.iter())
-            .map(|(_, selector, label)| (*selector, label.as_str(), None))
-            .collect();
-        let tabs = segmented(
-            "context tabs",
-            &segments,
-            picked,
-            cx.listener(move |this, at: &usize, _, cx| {
-                if let Some(tab) = shown.get(*at) {
-                    this.context_tab(*tab, cx)
-                }
-            }),
-        );
-        let lead = (self.context_paged())
-            .then(|| self.yard_lead(palette, cx))
-            .flatten();
-        pane_head("context", name, palette)
-            .when_some(lead, |head, lead| head.lead(lead))
-            .quiet(path)
-            .trail(
+        div()
+            .flex_none()
+            .min_h(px(super::metrics::PANE_HEAD))
+            .py_2()
+            .pl(px(PANE_SIDE))
+            .pr_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_color(palette.text)
+            .children(lead.map(|lead| div().flex_none().child(lead)))
+            .child(titles)
+            .child(
                 button_symbol(
                     "context close",
                     IconName::Close,
@@ -934,7 +989,63 @@ impl Footplate {
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.shut_context(cx))),
             )
-            .second(tabs)
+    }
+
+    /// The drawer's tabs: the beads at the stage, its instructions, the
+    /// serving group and the group's prompt, or the member's role and its
+    /// prime. The beads and the prime's items are counted where they are read.
+    fn context_tabs(
+        &self,
+        open: &ContextOpen,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let listed = match &open.subject {
+            ContextSubject::Stage { .. } => vec![
+                (
+                    ContextTab::Beads,
+                    "context tab beads",
+                    "Beads",
+                    open.board_stage(model).map(|stage| stage.beads.len()),
+                ),
+                (ContextTab::Stage, "context tab stage", "Instructions", None),
+                (ContextTab::Group, "context tab group", "Group", None),
+                (ContextTab::Prompt, "context tab prompt", "Prompt", None),
+            ],
+            ContextSubject::Crew { member, .. } => vec![
+                (ContextTab::Role, "context tab role", "Role", None),
+                (
+                    ContextTab::Prime,
+                    "context tab prime",
+                    "Prime",
+                    prime_count(model.prime_read_for(member)),
+                ),
+            ],
+        };
+        let shown: Vec<ContextTab> = listed.iter().map(|(tab, ..)| *tab).collect();
+        let picked = shown.iter().position(|tab| *tab == open.tab).unwrap_or(0);
+        let mut tabs = TabBar::new("context tabs")
+            .underline()
+            .small()
+            .flex_none()
+            .px_3()
+            .border_b_1()
+            .border_color(palette.line)
+            .selected_index(picked)
+            .on_click(cx.listener(move |this, at: &usize, _, cx| {
+                if let Some(tab) = shown.get(*at) {
+                    this.context_tab(*tab, cx)
+                }
+            }));
+        for (_, selector, label, count) in listed {
+            tabs = tabs.child(
+                super::ui::counted_tab(label, count, palette)
+                    .text_size(rems(TYPE_META))
+                    .debug_selector(move || selector.to_string()),
+            );
+        }
+        tabs
     }
 
     /// The drawer's body where the line has nothing for it: the flow or
@@ -999,8 +1110,8 @@ impl Footplate {
             ContextTab::Stage => self.context_stage_tab(open, model, stage, palette, cx),
             ContextTab::Group => self.context_group_tab(open, model, stage, palette, cx),
             ContextTab::Prompt => self.context_prompt_tab(open, stage, palette, cx),
-            // No crew tab stands on a stage.
-            ContextTab::Role | ContextTab::Prime => div(),
+            // The beads are not the line's, and no crew tab stands on a stage.
+            ContextTab::Beads | ContextTab::Role | ContextTab::Prime => div(),
         }
     }
 
@@ -1127,7 +1238,7 @@ impl Footplate {
     /// section, over a head that names the depot and where the flow is
     /// read from — and the stage file editor in place of the
     /// rendered text while one stands open over the stage. A stage with no
-    /// file says so and offers Add Stage File…, on a repository's flow too,
+    /// file says so and offers Add Instructions…, on a repository's flow too,
     /// whose first save copies the depot's flows.
     fn context_stage_tab(
         &self,
@@ -1154,7 +1265,7 @@ impl Footplate {
                         div()
                             .debug_selector(|| "context stage none".to_string())
                             .text_color(palette.faint)
-                            .child("No stage file."),
+                            .child(format!("No instructions for {} yet.", stage.stage)),
                     ),
                 );
             }
@@ -1750,7 +1861,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         match open.tab {
-            ContextTab::Group => None,
+            ContextTab::Beads | ContextTab::Group => None,
             // No crew tab stands on a stage.
             ContextTab::Role | ContextTab::Prime => None,
             ContextTab::Stage => {
@@ -1790,7 +1901,7 @@ impl Footplate {
     }
 
     /// The foot under a prompt, a group's or a crew member's: what an edit of
-    /// it does, or why it has none, over Copy Path and Edit…. None while its
+    /// it does, or why it has none, under Edit… and Copy Path. None while its
     /// editor stands open.
     fn context_prompt_foot(
         &self,
@@ -1818,6 +1929,15 @@ impl Footplate {
         });
         Some(
             Self::context_foot(palette)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .children(edit)
+                        .child(Self::copy_path(&prompt.path)),
+                )
                 .children(note.map(|(selector, words)| {
                     div().max_w(rems(READING_WIDTH / 16.)).child(
                         div()
@@ -1826,16 +1946,7 @@ impl Footplate {
                             .debug_selector(move || selector.to_string())
                             .child(words),
                     )
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(Self::copy_path(&prompt.path))
-                        .children(edit),
-                ),
+                })),
         )
     }
 
@@ -2064,17 +2175,17 @@ mod tests {
         // saying where it has nothing; the operator's where the prime has
         // their words.
         assert_eq!(prime_items(&prime), 4);
-        assert_eq!(prime_label(Some(&prime)), "Prime 4");
+        assert_eq!(prime_count(Some(&prime)), Some(4));
         prime.operator = None;
-        assert_eq!(prime_label(Some(&prime)), "Prime 3");
+        assert_eq!(prime_count(Some(&prime)), Some(3));
         // An operator with neither style nor note is none.
         prime.operator = Some(PrimeOperator {
             name: "jo".into(),
             ..Default::default()
         });
-        assert_eq!(prime_label(Some(&prime)), "Prime 3");
+        assert_eq!(prime_count(Some(&prime)), Some(3));
         // No prime read, as while it is read and where it is not made.
-        assert_eq!(prime_label(None), "Prime");
+        assert_eq!(prime_count(None), None);
         // The words of its files and memories.
         assert_eq!(
             prime_file_meta(12, true),

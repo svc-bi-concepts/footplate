@@ -59,7 +59,7 @@ in a folder of its run's own, `%LOCALAPPDATA%\footplate\WebView2\process-<pid>`
 (the temporary folder's `footplate-WebView2` where there is no
 `%LOCALAPPDATA%`). footplate removes it once WebView2's browser process has
 let go of it, when the last view is gone. On closing the window footplate
-waits up to 1.75 seconds for that notification; when the wait runs out, it
+waits up to 1.25 seconds for that notification; when the wait runs out, it
 says in the log that the browser process had not exited and that the folder
 is left for the next run. At a run's first view it also removes the
 `process-*` folders of runs that no longer run. A folder it cannot remove
@@ -88,9 +88,9 @@ limit, reopen it to see it again.
 
 **Left out of Windows for now.** The system's unlock before a weighty
 approval: the card asks for the ask's number typed back, as it does where a
-system offers none, and a save of a stage file or a prompt and a copy of a
-repository's flows ask for a name typed back: the stage's, the group's or crew
-member's, or the depot's. System notifications, which the settings say there are
+system offers none, and a save of a stage file, a flow file or a prompt
+asks for a name typed back: the stage's, the flow's, or the group's or crew
+member's. System notifications, which the settings say there are
 none of; the item in the tray, whose setting is not shown; the number on
 the taskbar. The title bar is the system's. An installer, and signing, are
 for later. The release's zip is not signed, and [Installing](../README.md#windows-pc) says

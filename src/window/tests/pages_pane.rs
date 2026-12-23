@@ -219,10 +219,9 @@ fn the_bead_drawer_stays_in_a_window_made_narrow(cx: &mut TestAppContext) {
         cx.notify();
     });
     wait(cx, "the drawer", |cx| drawn(cx, "drawer"));
-    assert_eq!(
-        bounds_of(cx, "drawer").size.width,
-        px(metrics::DRAWER_WIDTH)
-    );
+    // As wide as the person last left it.
+    let wide = view.read_with(cx, |v, _| v.inspector.width);
+    assert_eq!(bounds_of(cx, "drawer").size.width, px(wide));
     cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
     wait(cx, "the drawer's way out", |cx| drawn(cx, "drawer close"));
     assert!(bounds_of(cx, "drawer").right() <= px(WINDOW_MIN));

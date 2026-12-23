@@ -21,7 +21,7 @@ use super::Footplate;
 use super::agents::{EDIT_TALL, kit_hang_beside, popped};
 use super::metrics::{
     PANE_HEAD, RADIUS_CONTROL, RAIL, RAIL_DIALS_GAP, RAIL_DIALS_PAD, RAIL_FILL_X, RAIL_FILL_Y,
-    RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H,
+    RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP,
 };
 use super::providers::{WindowRow, as_of_line, login_words, provider_label, window_row};
 use super::ui::{button_bezel, in_row, tip_of, tip_words, tipped_row};
@@ -339,9 +339,7 @@ pub(crate) fn usage_meters(rows: &[UsageOf], most: usize) -> (Vec<Meter>, usize)
 /// `tiles` tiles in a window `high` pixels high, at a text size of `rem`: as
 /// many as stand there with every tile whole, up to [`METERS`], and one at
 /// the least, for which the tiles over it scroll.
-pub(crate) fn rail_dials(high: f32, tiles: usize, told: usize, rem: f32) -> usize {
-    // No text a person can set makes a tile taller than its least height.
-    let tiles = tiles as f32 * RAIL_TILE_H;
+pub(crate) fn rail_dials(high: f32, tiles: f32, told: usize, rem: f32) -> usize {
     let room = high - PANE_HEAD - RAIL_PAD_TOP - RAIL_PAD_FOOT - tiles;
     let group = |dials: usize| {
         let rest = match told > dials {
@@ -588,6 +586,7 @@ impl Footplate {
     pub(crate) fn rail_usage(
         &self,
         tiles: usize,
+        tile_h: f32,
         live: bool,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -595,7 +594,10 @@ impl Footplate {
         let rows = self.rail_told()?;
         let high = f32::from(self.panel_spots.window().height);
         let rem = f32::from(self.settings.rem());
-        let (meters, more) = usage_meters(&rows, rail_dials(high, tiles, rows.len(), rem));
+        let (meters, more) = usage_meters(
+            &rows,
+            rail_dials(high, tiles as f32 * tile_h, rows.len(), rem),
+        );
         let open = self.usage_open;
         let ink = |color: gpui::Rgba| match live {
             true => color,
@@ -860,6 +862,7 @@ impl Footplate {
 
 #[cfg(test)]
 mod tests {
+    use super::super::metrics::RAIL_TILE_H;
     use super::*;
     use crate::api::{LimitWindow, ProviderLimits};
 
@@ -918,21 +921,29 @@ mod tests {
     #[test]
     fn the_rail_has_the_dials_there_is_room_for() {
         // Six tiles, and seven with a view of Lines or Feedback.
-        assert_eq!(rail_dials(418., 6, 3, 16.), 1);
-        assert_eq!(rail_dials(418., 7, 3, 16.), 1);
-        assert_eq!(rail_dials(460., 6, 3, 16.), 2);
+        assert_eq!(rail_dials(418., 6. * RAIL_TILE_H, 3, 16.), 1);
+        assert_eq!(rail_dials(418., 7. * RAIL_TILE_H, 3, 16.), 1);
+        assert_eq!(rail_dials(460., 6. * RAIL_TILE_H, 3, 16.), 2);
         for high in [640., 860.] {
             for rem in [16., 18. * 16. / 14.] {
-                assert_eq!(rail_dials(high, 7, 3, rem), 3, "{high} {rem}");
-                assert_eq!(rail_dials(high, 7, 5, rem), 3, "{high} {rem}");
+                assert_eq!(
+                    rail_dials(high, 7. * RAIL_TILE_H, 3, rem),
+                    3,
+                    "{high} {rem}"
+                );
+                assert_eq!(
+                    rail_dials(high, 7. * RAIL_TILE_H, 5, rem),
+                    3,
+                    "{high} {rem}"
+                );
             }
         }
         // A larger text has room for fewer.
-        assert_eq!(rail_dials(478., 6, 3, 16.), 3);
-        assert_eq!(rail_dials(478., 6, 3, 18. * 16. / 14.), 2);
+        assert_eq!(rail_dials(478., 6. * RAIL_TILE_H, 3, 16.), 3);
+        assert_eq!(rail_dials(478., 6. * RAIL_TILE_H, 3, 18. * 16. / 14.), 2);
         // No more than are told of.
-        assert_eq!(rail_dials(860., 6, 1, 16.), 1);
-        assert_eq!(rail_dials(860., 6, 0, 16.), 0);
+        assert_eq!(rail_dials(860., 6. * RAIL_TILE_H, 1, 16.), 1);
+        assert_eq!(rail_dials(860., 6. * RAIL_TILE_H, 0, 16.), 0);
     }
 
     /// A dial in the rail has no words beside it: they are in its tip.

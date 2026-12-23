@@ -357,6 +357,8 @@ pub(crate) enum KeysView {
     /// web view: the arrows walk its list and versions beside the window's
     /// keys.
     PagesFallback,
+    /// Work: the bead sidebar's keys, where it stands.
+    Work,
     Conversation,
     Card,
     Waiting,
@@ -384,7 +386,7 @@ const LAST_ANSWER_AGAIN: &str = "change the last answer, where it can be picked 
 /// Every key the open `view` answers to as its own, each with what it does;
 /// the ones that answer everywhere are the command table's
 /// (`commands::everywhere`). Each is written as its binding writes it, and drawn as `mac` spells it.
-/// With the bead drawer open, the views it stands beside name esc shutting
+/// With the bead sidebar open, the views it stands beside name esc shutting
 /// it.
 pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
     let mut rows: Vec<(&str, &str)> = match view {
@@ -441,6 +443,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
                 ("[ · ]", "the version before, after"),
                 ("c", "open or shut the comments"),
                 ("f", "open or shut the version's words and files"),
+                ("a", "list the slides or frames a comment can point at"),
                 (
                     "o",
                     "open what the page asked to, in the browser, a second after it asked",
@@ -459,6 +462,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ("alt-up · alt-down", "the newer, older version"),
             ("escape", "back to what was open"),
         ],
+        KeysView::Work => vec![("?", "show these shortcuts")],
         KeysView::Conversation => vec![
             ("enter", "send the draft as one mail"),
             ("shift-enter", "break the line"),
@@ -581,6 +585,16 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
                 "pageup · pagedown",
                 "scroll by a page, the yardmaster's conversation with its line focused",
             ),
+            (
+                "alt-y",
+                "ask the yardmaster beside the line, or hide the chat",
+            ),
+            (
+                "alt-s",
+                "where the line is read from, or how its two sources compare",
+            ),
+            ("alt-f", "edit the flow's file, where a repository holds it"),
+            ("escape", "leave the editor for the line's list"),
             ("?", "show these shortcuts"),
         ],
         KeysView::Away => vec![
@@ -588,24 +602,43 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ("escape", "leave the way's fields"),
         ],
     };
-    // With the bead drawer open, esc shuts it: the views whose reading
+    // With the bead sidebar open, esc shuts it: the views whose reading
     // pane it stands beside name that key. A card's esc row says it with
     // the decline, ahead of the card's own leavings; the switcher's esc
     // leaves the list, the settings shut the drawer as they open, and
     // the away screen stands in place of the reading pane it shuts from.
     if drawer {
+        // The sidebar stands beside these views alone: under any other
+        // sheet its keys rest (`Footplate::inspector_keys`).
+        if matches!(
+            view,
+            KeysView::Conversation
+                | KeysView::Yard
+                | KeysView::Timetable
+                | KeysView::Build
+                | KeysView::Work
+                | KeysView::Card
+                | KeysView::Waiting
+        ) {
+            rows.extend(BEAD_KEYS);
+        }
         match view {
-            KeysView::Conversation | KeysView::Yard | KeysView::Timetable | KeysView::Build => {
-                rows.insert(0, ("escape", "shut the bead drawer"));
+            KeysView::Conversation | KeysView::Yard | KeysView::Timetable | KeysView::Work => {
+                rows.insert(0, ("escape", "shut the bead sidebar"));
+            }
+            KeysView::Build => {
+                if let Some(esc) = rows.iter_mut().find(|(key, _)| *key == "escape") {
+                    esc.1 = "shut the bead sidebar, then leave the editor for the line's list";
+                }
             }
             KeysView::Card => {
                 if let Some(esc) = rows.iter_mut().find(|(key, _)| *key == "escape") {
-                    esc.1 = "leave the decline and shut the bead drawer, then the words, the pick, then the words";
+                    esc.1 = "leave the decline and shut the bead sidebar, then the words, the pick, then the words";
                 }
             }
             KeysView::Waiting => {
                 if let Some(esc) = rows.iter_mut().find(|(key, _)| *key == "escape") {
-                    esc.1 = "shut the bead drawer, then leave the line, the pick, then the note";
+                    esc.1 = "shut the bead sidebar, then leave the line, the pick, then the note";
                 }
             }
             // A bead open full width shuts the drawer, so none stands
@@ -629,6 +662,19 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
         .map(|(keys, what)| row(keys, what, mac))
         .collect()
 }
+
+/// The bead sidebar's own keys, which no binding has: the window hears them
+/// before a field does (`Footplate::inspector_keys`).
+pub(crate) const BEAD_KEYS: [(&str, &str); 5] = [
+    (
+        "alt-1 · alt-2 · alt-3",
+        "the bead's description, activity or details",
+    ),
+    ("alt-c", "copy the bead's id"),
+    ("alt-y", "ask the yardmaster about the bead"),
+    ("alt-w", "watch the screen of who works the bead"),
+    ("alt-enter", "expand the bead, or go back to the sidebar"),
+];
 
 /// What a row's code calls the key that is cmd on a Mac and ctrl elsewhere,
 /// for the tests that find a row by it.
@@ -659,7 +705,7 @@ mod tests {
     }
 
     /// Every view the cheatsheet has keys of.
-    const VIEWS: [KeysView; 19] = [
+    const VIEWS: [KeysView; 20] = [
         KeysView::Switcher,
         KeysView::Finder,
         KeysView::Settings,
@@ -667,6 +713,7 @@ mod tests {
         KeysView::Pages,
         KeysView::PagesHosted,
         KeysView::PagesFallback,
+        KeysView::Work,
         KeysView::Conversation,
         KeysView::Card,
         KeysView::Waiting,
@@ -910,7 +957,7 @@ mod tests {
             assert!(keys(KeysView::Agents).contains(&key.to_string()), "{key}");
         }
         // Pages: the versions, the folds, and what the page asked to open.
-        for key in ["[ · ]", "c", "f", "o", "x", "r"] {
+        for key in ["[ · ]", "c", "f", "a", "o", "x", "r"] {
             assert!(keys(KeysView::Pages).contains(&key.to_string()), "{key}");
         }
         assert!(keys(KeysView::PagesHosted).contains(&format!("{SECONDARY}+o")));

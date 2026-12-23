@@ -1,28 +1,26 @@
-//! Build, the third view of a flow's pane: the depot's line drawn from the
-//! yard's `Line` read as one track of round stages, the way the kit draws it
-//! (`Build.jsx` and `window.css` of yardr-design). Each stage is a disc with
-//! its runner's glyph, its name and who works it under it; a run of stages
-//! with one way in and one way out that the pane has no room for is one fold
-//! stop, which a press opens in place; the outcomes that go back or past the
-//! next stage are dashed curves under the track with their words. A press on a
-//! stage picks it, and its panel opens under the track: the stage's type as
-//! three tiles, a press on which lists that kind's workers, who works it, and
-//! the texts it reads, each read in place and folded at eight lines. The stage
-//! file's Edit opens the window's
-//! stage file editor (`src/window/stagefile.rs`, unchanged) in a sheet over
-//! the pane below the line's name, and the save is that editor's: a review,
-//! the weighty gate, then a write to the yard. A group's prompt has the same
+//! Build, where a flow is edited: the depot's line drawn from the yard's
+//! `Line` read, with its name and where it is read from over it. The stages
+//! stand under one another on one thin line, each a disc with its runner's
+//! glyph, its name and who works it; every gap has a "+" that puts a stage
+//! there and, by name, the ways out of the stage above it. The track scrolls
+//! by itself. A press on a stage picks it, and its panel stands beside the
+//! track, or as a page of its own where the pane has no room for both
+//! (`metrics::build_rail`): who works the stage, and the texts it reads, each
+//! in place and folded at eight lines. A stage that is added has its form in
+//! the panel's place (`build/add.rs`). The stage file's Edit opens the
+//! window's stage file editor (`src/window/stagefile.rs`) in a sheet over the
+//! pane below the line's name, and the save is that editor's: a review, the
+//! weighty gate, then a write to the yard. A group's prompt has the same
 //! Edit, sheet and save over the prompt (`PutPrompt`), and a script's command
-//! an Edit in the panel that saves at once (`build/command.rs`). The read is the
-//! drawer's `Line` read (`Model::read_build_line`); the rules of
-//! what folds and what is drawn are the model's (`build_runs`,
-//! `build_routes`, `build_works`).
-
-use std::collections::HashSet;
+//! an Edit in the panel that saves at once (`build/command.rs`). Nothing is
+//! collected here to be sent later: each edit is written as it is saved, and
+//! has its Undo. The read is the drawer's `Line` read
+//! (`Model::read_build_line`); what is drawn of the outcomes and who works a
+//! stage are the model's rules (`build_routes`, `build_works`).
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Rgba, SharedString, Window,
-    canvas, div, prelude::*, px, rems,
+    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, SharedString, Window, div,
+    prelude::*, px, rems,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -35,26 +33,23 @@ use gpui_kit::component::{
 use super::chrome::{fault_line, read_failed};
 use super::keys;
 use super::metrics::{
-    BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
-    BUILD_NAME_WIDE, BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, BUILD_PANEL_PAD, BUILD_PLUS,
-    BUILD_PLUS_HALO, BUILD_SHEET_HIGH, BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE,
-    BuildHead, CONTROL_H, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, build_floor, build_grow,
-    build_head, build_levels, build_margin, build_name_cut, build_notch, build_panel_inner,
-    build_room, build_sheet_wide, build_tiles_wide, build_track, build_widths,
+    BUILD_DISC, BUILD_FOLD_LINES, BUILD_PLUS, BUILD_PLUS_HALO, BUILD_SHEET_HIGH, BUILD_STAGE_GAP,
+    CONTROL_H, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, build_floor, build_margin,
+    build_pane, build_rail, build_sheet_wide,
 };
 use super::motion;
-use super::stagefile::{EditAt, RESTORE, StageAt};
+use super::stagefile::{EditAt, READING, RESTORE, StageAt, StageEdit};
 use super::ui::{
-    self, Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, person_glyph, plus_glyph,
-    select as kit_select, terminal_glyph_at, text_measured,
+    self, Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, kit_link, person_glyph,
+    plus_glyph, select as kit_select, terminal_glyph_at, text_measured,
 };
 use super::words::begun;
 use super::{Footplate, expanded_text_key};
 use crate::api::{Client, LineFlow, LineGroup, LinePrompt, LineStage, LineStageFile, ReadyStage};
-use crate::model::{self, BuildStop, FlowView, Model, PromptOwner, Selected, TextHeld};
+use crate::model::{self, FlowView, Model, PromptOwner, Selected, TextHeld};
 use crate::select;
 use crate::theme::{
-    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE, veiled,
+    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE, veiled,
 };
 
 /// The stage Build has picked: its depot, flow (name and type) and stage.
@@ -66,10 +61,6 @@ pub(crate) struct BuildPick {
     pub(crate) flow_type: String,
     pub(crate) stage: String,
 }
-
-/// A run of the track a press opened: its depot, its flow's key and its
-/// first stage.
-pub(crate) type BuildOpen = (String, String, String);
 
 mod add;
 mod command;
@@ -108,20 +99,18 @@ fn seat_free(stage: &LineStage) -> bool {
     model::line_who(stage) == "nobody" && stage.stage != BACKLOG
 }
 
-/// How far above the track's centre the words of an exit stand, and how far
-/// below the disc's foot the stage's name does, in pixels, as drawn.
-const EXIT_ABOVE: f32 = 40.;
-const NAME_BELOW: f32 = 10.;
+/// What stands between a disc and its words.
+const BUILD_WORDS_GAP: f32 = 12.;
 
-/// What a char of the meta role takes across at the usual text size, in
-/// pixels, as DejaVu Sans draws it: the room the words under a curve ask of
-/// the levels it is stacked in.
-const META_CHAR: f32 = 6.4;
+/// The width of the panel's quiet labels, and the height of the row over the
+/// narrow page, in rems.
+const FACT_LABEL: f32 = 7.;
+const PAGE_HEAD: f32 = 2.5;
 
-/// What a curve's stubs and corner take before its run: the stub the kit
-/// draws, and the corner's radius.
-const CURVE_STUB: f32 = 6.;
-const CURVE_CORNER: f32 = 20.;
+/// The float that says where a flow is read from: its width, and how far in
+/// from the pane's side it stands, under the words it hangs from.
+const BUILD_SOURCE_WIDE: f32 = 440.;
+const BUILD_SOURCE_SIDE: f32 = 24.;
 
 /// What stands under the buttons of a form in Build: its padding, which comes
 /// in view with them so that the form is seen to end.
@@ -234,6 +223,11 @@ impl Footplate {
         if model.selected() != Some(&open) {
             return false;
         }
+        // A flow's own file is said of in the head, which stands over the
+        // panel.
+        if let EditAt::FlowFile { at, .. } = at {
+            return (&at.depot, &at.flow, &at.flow_type) == (depot, flow, flow_type);
+        }
         if let Some(at) = at.stage() {
             return (&at.depot, &at.flow, &at.flow_type, &at.stage)
                 == (depot, flow, flow_type, stage);
@@ -328,27 +322,111 @@ impl Footplate {
         }
     }
 
-    /// The head's segmented sets which view of the flow stands. Build reads
-    /// the depot's line, and what a press opened on its track stands only
-    /// while it does.
+    /// Which view of the flow stands. Build replaces the list or the board in
+    /// place and reads the depot's line; the stage the context drawer stands
+    /// on comes with it as the picked one, and the list is come back to where
+    /// it stood. What is begun in a form or an editor waits for Build to be
+    /// back; what a press opened on the line, and a question, do not.
     pub(crate) fn set_flow_view(&mut self, view: FlowView, cx: &mut Context<Self>) {
-        if view != FlowView::Build {
-            self.build_open.clear();
+        let selected = self.model.as_ref().and_then(Model::selected).cloned();
+        let was = self.model.as_ref().is_some_and(Model::building);
+        if view == FlowView::Build {
+            if !was {
+                self.build_takes_context(cx);
+                self.build_return = selected.map(|row| (row, self.decision.offset().y));
+                self.decision.set_offset(gpui::point(px(0.), px(0.)));
+                self.build_opening = true;
+            }
+        } else {
+            if was {
+                let back =
+                    (self.build_return.take()).filter(|(row, _)| Some(row) == selected.as_ref());
+                let y = back.map_or(px(0.), |(_, y)| y);
+                self.decision.set_offset(gpui::point(px(0.), y));
+            }
+            self.build_opening = false;
             self.build_whole.clear();
-            self.build_cmd = None;
-            self.build_plus = None;
-            self.build_rename = None;
-            self.build_worker = None;
             self.build_new_line = None;
             self.build_delete = None;
         }
+        self.source_details = None;
         self.build_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.change(cx, |m| m.set_flow_view(view));
+    }
+
+    /// The stage the context drawer stands on is the picked one as its flow
+    /// opens in Build, and the drawer shuts: the panel says the same of it.
+    /// Not where something is begun on another stage, nor from a drawer with
+    /// an editor in it, which stands on.
+    fn build_takes_context(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.context.as_ref().filter(|_| self.stage_edit.is_none()) else {
+            return;
+        };
+        if let model::ContextSubject::Stage {
+            depot,
+            flow,
+            flow_type,
+            stage,
+        } = &open.subject
+            && self.build_cmd.is_none()
+            && self.build_rename.is_none()
+            && self.build_plus.is_none()
+            && !self.worker_chosen()
+            && matches!(self.model.as_ref().and_then(Model::selected),
+                Some(Selected::Flow(d, f, t)) if (d, f, t) == (depot, flow, flow_type))
+        {
+            self.build_pick = Some(BuildPick {
+                depot: depot.clone(),
+                flow: flow.clone(),
+                flow_type: flow_type.clone(),
+                stage: stage.clone(),
+            });
+        }
+        self.shut_context(cx);
+    }
+
+    /// The stage Build opens on: the first of the flow with a bead at work,
+    /// where the pane holds its panel beside the track. A stage that is picked
+    /// already on this flow, or a stage being added to it, stands instead.
+    fn sync_build_opening(&mut self, window: &Window) {
+        if !std::mem::take(&mut self.build_opening) {
+            return;
+        }
+        let rem = f32::from(window.rem_size());
+        let Some(model) = self.model.as_ref().filter(|model| model.building()) else {
+            return;
+        };
+        let pane = build_pane(window.viewport_size().width, rem, model.beside());
+        let Some(Selected::Flow(depot, name, flow_type)) = model.selected() else {
+            return;
+        };
+        let here = |d: &String, f: &String, t: &String| (d, f, t) == (depot, name, flow_type);
+        let stands = (self.build_pick.as_ref())
+            .is_some_and(|pick| here(&pick.depot, &pick.flow, &pick.flow_type))
+            || (self.build_plus.as_ref())
+                .is_some_and(|plus| here(&plus.depot, &plus.flow, &plus.flow_type));
+        if stands || build_rail(pane, rem).is_none() {
+            return;
+        }
+        let working = (model.flow(depot, name, flow_type))
+            .and_then(|flow| {
+                (flow.stages.iter()).find(|stage| stage.beads.iter().any(|bead| bead.working))
+            })
+            .map(|stage| BuildPick {
+                depot: depot.clone(),
+                flow: name.clone(),
+                flow_type: flow_type.clone(),
+                stage: stage.stage.clone(),
+            });
+        if working.is_some() {
+            self.build_pick = working;
+        }
     }
 
     /// A press on a stage picks it, and a press on the one picked lets it
     /// go.
     fn build_pick_stage(&mut self, pick: BuildPick, cx: &mut Context<Self>) {
+        self.decision.set_offset(gpui::point(px(0.), px(0.)));
         self.build_plus = None;
         self.build_pick = match self.build_pick.as_ref() == Some(&pick) {
             true => None,
@@ -361,10 +439,75 @@ impl Footplate {
         cx.notify();
     }
 
-    /// A press on a fold stop opens its run, in place.
-    fn build_open_run(&mut self, run: BuildOpen, cx: &mut Context<Self>) {
-        self.build_open.insert(run);
-        cx.notify();
+    /// The head's way to the yardmaster's conversation beside the line, and
+    /// away from it again.
+    pub(crate) fn build_chat_button(&self, model: &Model, cx: &mut Context<Self>) -> Button {
+        let label = match model.beside() {
+            true => "Hide Chat",
+            false => "Ask Yardmaster",
+        };
+        let button = ui::button_plain("build chat", label)
+            .icon(IconName::MessageCircle)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_build_chat(window, cx)));
+        let key = keys::spell("alt-y", super::MAC);
+        ui::tipped(button, "build chat", ui::tip_of(label, Some(key)))
+    }
+
+    /// Whether a page of the keys scrolls the track: nothing is picked or
+    /// being added on it, and no editor or form stands over it.
+    pub(crate) fn build_track_scrolls(&self) -> bool {
+        self.new_line_form().is_none()
+            && !self.build_editor_stands()
+            && !self.station_form_shown(StationForm::Add)
+            && self.build_picked_place().is_none()
+            && self.model.as_ref().is_some_and(|model| {
+                matches!(model.selected(), Some(Selected::Flow(depot, _, _))
+                    if model.line_read_for(depot).is_some())
+            })
+    }
+
+    /// Where on the flow that shows the picked stage stands.
+    fn build_picked_place(&self) -> Option<usize> {
+        let pick = self.build_pick.as_ref()?;
+        let model = self.model.as_ref()?;
+        let Some(Selected::Flow(depot, name, kind)) = model.selected() else {
+            return None;
+        };
+        if (&pick.depot, &pick.flow, &pick.flow_type) != (depot, name, kind) {
+            return None;
+        }
+        let line = model.line_read_for(depot)?;
+        let flow = (line.flows.iter()).find(|f| f.name == *name && f.flow_type == *kind)?;
+        flow.stages
+            .iter()
+            .position(|stage| stage.stage == pick.stage)
+    }
+
+    /// Ask Yardmaster, and its key: the shared conversation in a column
+    /// beside the line, or, pressed again, away. Where the window has no room
+    /// for the column it is Crew, with what Build shows in the draft, since
+    /// nothing else says there what is asked about.
+    pub(crate) fn toggle_build_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(model) = self
+            .model
+            .as_ref()
+            .filter(|m| m.building() && m.can_write(model::YARDMASTER))
+        else {
+            return;
+        };
+        if self.build_editor_stands() && !model.room() {
+            return;
+        }
+        if model.beside() {
+            self.change_in_window(Some(window), cx, |m| m.set_build_chat(false));
+            window.focus(&self.focus.clone(), cx);
+        } else {
+            let context = match model.room() {
+                true => String::new(),
+                false => format!("{} — ", self.build_on()),
+            };
+            self.open_line_chat(context, window, cx);
+        }
     }
 
     /// At the start of each frame where Build or the form of a new line
@@ -375,6 +518,7 @@ impl Footplate {
         if self.sheet_open() {
             return;
         }
+        self.sync_build_opening(window);
         self.sync_worker(window, cx);
         self.sync_add(window, cx);
         #[cfg(debug_assertions)]
@@ -822,25 +966,17 @@ impl Footplate {
 
         let floor = build_floor(pane, rem);
         let adds = flow.source == "store" && model.is_operator() && self.switch_yardr().is_some();
-        let key = model::line_flow_key(flow);
-        let open: HashSet<String> = self
-            .build_open
-            .iter()
-            .filter(|(at, which, _)| at == depot && *which == key)
-            .map(|(_, _, stage)| stage.clone())
-            .collect();
-        let stops = model::build_stops(&flow.stages, build_room(pane, rem), &open);
-        let naming = self.build_naming(depot, flow, pane, palette, cx);
+        let rail = build_rail(pane, rem);
+        let detail = pane - rail.unwrap_or(0.);
+        let naming = self.build_naming(depot, flow, palette, cx);
         // One with no place of its own left is drawn over any flow.
         let unplaced = self.editor_unplaced(depot);
-        let editing = self
-            .stage_edit
-            .as_ref()
-            .and_then(|edit| edit.at.stage())
-            .filter(|at| {
+        let editing = self.stage_edit.as_ref().filter(|edit| {
+            edit.at.file().is_some_and(|at| {
                 unplaced
                     || (at.depot == depot && at.flow == flow.name && at.flow_type == flow.flow_type)
-            });
+            })
+        });
         let picked = self
             .build_pick
             .as_ref()
@@ -854,8 +990,8 @@ impl Footplate {
             });
         // The layer over the pane, where one stands: the stage file's
         // editor, or a group's prompt's (of a group a stage of this flow
-        // names). One stands at a time, since each is a layer that takes the
-        // presses.
+        // names), or where the flow is read from. One stands at a time, since
+        // each is a layer that takes the presses.
         let prompting = (self.stage_edit.as_ref())
             .and_then(|edit| edit.at.prompt_of())
             .filter(|(at, owner)| match owner {
@@ -866,8 +1002,11 @@ impl Footplate {
                 }),
                 _ => false,
             });
-        let sheet: Option<AnyElement> = if let Some(at) = editing {
-            Some(self.build_sheet(at, flow, floor, pane, palette, cx))
+        // Without the room for both, what is picked or added is a page in the
+        // track's place.
+        let single = rail.is_none() && (picked.is_some() || naming.is_some());
+        let editor: Option<AnyElement> = if let Some(edit) = editing {
+            Some(self.build_sheet(edit, flow, floor, pane, palette, cx))
         } else if let Some((at, owner)) = prompting {
             let of = match unplaced {
                 true => format!("in {at}"),
@@ -877,326 +1016,211 @@ impl Footplate {
         } else {
             None
         };
-        if let Some(sheet) = sheet {
-            // The editor is a layer over this pane, as Feedback is over the
-            // window: the flow's name stays above it, and its track and
-            // panel stand under it until Cancel or a save.
-            if floor {
-                let place = editing
-                    .and_then(|at| flow.stages.iter().position(|stage| stage.stage == at.stage))
-                    .or(picked);
-                let body = body.relative().overflow_hidden();
-                let body = match place {
-                    Some(place) => {
-                        body.child(self.build_page(depot, flow, place, pane, rem, palette, cx))
-                    }
-                    None => body,
-                };
-                return body.child(sheet).into_any_element();
-            }
-
-            let mut content =
+        let covered = editor.is_some();
+        let named = !(single && (floor || !covered));
+        let sheet = editor.or_else(|| {
+            self.build_source_layer(depot, flow, single && picked.is_some(), pane, palette, cx)
+        });
+        let mut content = div().relative().flex().flex_1().min_h_0().overflow_hidden();
+        if !single {
+            content = content.child(self.build_vertical(depot, flow, adds, palette, cx));
+        }
+        let panel = match naming {
+            Some(naming) => Some(naming.into_any_element()),
+            None => picked.map(|place| match single {
+                true => self.build_page(depot, flow, place, palette, cx),
+                false => self.build_panel(depot, flow, place, palette, cx),
+            }),
+        };
+        if let Some(panel) = panel {
+            content = content.child(
                 div()
-                    .relative()
-                    .flex_1()
+                    .id("stage details")
+                    .debug_selector(|| "build details".to_string())
+                    .w(px(detail))
+                    .flex_none()
                     .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(self.build_row(
-                        depot,
-                        flow,
-                        (&key, adds),
-                        &stops,
-                        floor,
-                        pane,
-                        rem,
-                        palette,
-                        cx,
-                    ));
-            if let Some(place) = picked {
-                let track = build_track(pane, rem, stops.len());
-                let stop = stops
-                    .iter()
-                    .position(|stop| stop.places().contains(&place))
-                    .unwrap_or(0);
-                let notch = build_notch(
-                    track.left + stop as f32 * track.step,
-                    f32::from(self.build_scroll.offset().x),
-                    pane,
-                );
-                content = content.child(self.build_panel(
-                    depot,
-                    flow,
-                    place,
-                    Some(notch),
-                    pane,
-                    rem,
-                    palette,
-                    cx,
-                ));
-            }
-            content = content.child(sheet);
-            return body.children(unread).child(content).into_any_element();
-        }
-
-        let body = body.overflow_y_scroll().track_scroll(&self.decision);
-        // At the floor the panel of a picked stage is a page, with a way back
-        // to the line, where the line stood.
-        if let (true, Some(place)) = (floor, picked) {
-            return body
-                .children(unread)
-                .child(self.build_page(depot, flow, place, pane, rem, palette, cx))
-                .into_any_element();
-        }
-        let mut body = body.children(unread);
-        body = body.child(self.build_row(
-            depot,
-            flow,
-            (&key, adds),
-            &stops,
-            floor,
-            pane,
-            rem,
-            palette,
-            cx,
-        ));
-        body = body.children(naming);
-        if let Some(place) = picked {
-            // The notch points at the stop the stage stands in, wherever
-            // the track is scrolled to.
-            let track = build_track(pane, rem, stops.len());
-            let stop = stops
-                .iter()
-                .position(|stop| stop.places().contains(&place))
-                .unwrap_or(0);
-            let notch = build_notch(
-                track.left + stop as f32 * track.step,
-                f32::from(self.build_scroll.offset().x),
-                pane,
+                    .when(!single, |el| el.border_l_1().border_color(palette.line))
+                    // An editor's sheet has the scroll while it stands.
+                    .when(!covered, |el| {
+                        el.overflow_y_scroll().track_scroll(&self.decision)
+                    })
+                    .when(covered, |el| el.overflow_hidden())
+                    .child(panel),
             );
-            body = body.child(self.build_panel(
-                depot,
-                flow,
-                place,
-                Some(notch),
-                pane,
-                rem,
-                palette,
-                cx,
-            ));
         }
-        body.into_any_element()
+        body.children(unread)
+            .when(named, |el| {
+                let source = self.flow_source_line(depot, flow, palette, cx);
+                el.child(build_name(flow, source, palette))
+            })
+            .child(content.children(sheet))
+            .into_any_element()
     }
 
-    /// The track: the stops across the pane, each a column of its disc and
-    /// its words, the line under the discs, the words over the exits and the
-    /// ways back and past as dashed curves with their words under it. Placed
-    /// in pixels as the kit places it, in a row that scrolls sideways past
-    /// the pane's edge where the stops do not fit at the least step.
-    #[allow(clippy::too_many_arguments)]
-    fn build_row(
+    /// Where the flow is read from, or how its two sources differ, as a layer
+    /// over the pane: a small float under the source it was opened from, or a
+    /// sheet for the comparison. On the narrow page its trigger is beside
+    /// Back, and both stay in view over it.
+    fn build_source_layer(
         &self,
         depot: &str,
         flow: &LineFlow,
-        (key, adds): (&str, bool),
-        stops: &[BuildStop],
-        floor: bool,
+        paged: bool,
         pane: f32,
-        rem: f32,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let panel = self.source_panel(depot, flow, palette, cx)?;
+        let compares = flow.shadows.is_some();
+        let (name, level) = match compares {
+            true => ("build comparison", ui::Level::Sheet),
+            false => ("build source panel", ui::Level::Pop),
+        };
+        let wide = match compares {
+            true => build_sheet_wide(pane),
+            false => (pane - 2. * BUILD_SOURCE_SIDE).min(BUILD_SOURCE_WIDE),
+        };
+        let card = div()
+            .id(name)
+            .debug_selector(move || name.to_string())
+            .flex_none()
+            .max_h_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .p_4()
+            .bg(palette.float)
+            .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                this.source_details = None;
+                cx.notify();
+            }))
+            .child(panel);
+        let card = ui::floating(card, level, palette).w(px(wide));
+        let layer = div()
+            .id(SharedString::from(format!("{name} overlay")))
+            .debug_selector(move || format!("{name} overlay"))
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .top(rems(match paged {
+                true => PAGE_HEAD,
+                false => 0.,
+            }))
+            .occlude()
+            .pt_4()
+            .pb_2()
+            .flex()
+            .flex_col()
+            .px(px(match compares {
+                true => build_margin(pane),
+                false => BUILD_SOURCE_SIDE,
+            }))
+            .when(compares, |el| el.items_center())
+            .child(motion::enter(
+                card,
+                name,
+                motion::Kind::Drop,
+                motion::Side::Below,
+                cx,
+            ));
+        Some(motion::darken(layer, format!("{name} scrim"), palette.scrim, cx).into_any_element())
+    }
+
+    /// The track, down the pane: a row for each stage on one thin line, and
+    /// in each gap the "+" that puts a stage there and, by name, the ways out
+    /// of the stage above it. A way back stands with the stage it leaves.
+    fn build_vertical(
+        &self,
+        depot: &str,
+        flow: &LineFlow,
+        adds: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let scale = rem / 16.;
-        let track = build_track(pane, rem, stops.len());
-        let xs: Vec<f32> = (0..stops.len())
-            .map(|at| track.left + at as f32 * track.step)
-            .collect();
-        // The disc's centre stands below the words that may stand over the
-        // exits; the stage's words below it, and the curves below those.
-        let ty = EXIT_ABOVE + 4.;
-        let labels = (NAME_BELOW + 20. + 18.) * scale;
-        let curve_top = ty + BUILD_DISC / 2. + labels + 26.;
-        let room = (track.step - 12.).min(140.);
+        let mut track = div()
+            .id("build row")
+            .debug_selector(|| "build row".to_owned())
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.build_scroll)
+            .p_6()
+            .flex()
+            .flex_col();
         let mono = select::mono(cx);
-        let (exits, ways) = model::build_routes(&flow.stages, stops);
-
-        // The curves' rooms: the span from stop to stop, or the words
-        // under it where they are wider (capped so a long route's label
-        // truncates cleanly instead of pushing levels apart).
-        let curves: Vec<(f32, f32, f32, String)> = ways
-            .iter()
-            .map(|way| {
-                let (from, to) = (xs[way.from], xs[way.to]);
-                let wide = (way.words.chars().count() as f32 * META_CHAR * scale).min(240. * scale);
-                (from, to, wide, way.words.clone())
-            })
-            .collect();
-        let rooms: Vec<(f32, f32)> = curves
-            .iter()
-            .map(|(from, to, wide, _)| {
-                let mid = (from + to) / 2.;
-                (
-                    from.min(*to).min(mid - wide / 2.),
-                    from.max(*to).max(mid + wide / 2.),
-                )
-            })
-            .collect();
-        let levels = build_levels(&rooms);
-        let deepest = levels.iter().copied().max().map_or(0, |level| level + 1);
-        let below = match deepest {
-            0 => 16.,
-            deepest => 26. + 4. + 16. * scale + (deepest - 1) as f32 * BUILD_LEVEL + 16.,
-        };
-        let height = curve_top + below;
-
-        let mut inner = div()
-            .relative()
-            .flex_none()
-            .w(px(track.width))
-            .h(px(height))
-            .debug_selector(|| "build track".to_string());
-
-        // The line under the discs, and the curves under it.
-        let geometry: Vec<(f32, f32, f32)> = curves
-            .iter()
-            .zip(&levels)
-            .map(|((from, to, _, _), level)| {
-                (
-                    *from,
-                    *to,
-                    curve_top + CURVE_STUB + CURVE_CORNER + *level as f32 * BUILD_LEVEL,
-                )
-            })
-            .collect();
-        inner = inner.child(
-            canvas(|_, _, _| (), {
-                let line = (xs.first().copied(), xs.last().copied());
-                let (strong, curve) = (palette.strong, palette.curve());
-                move |bounds, _, window, _| {
-                    paint_track(
-                        bounds.origin,
-                        line,
-                        ty,
-                        curve_top,
-                        &geometry,
-                        strong,
-                        curve,
-                        window,
-                    )
-                }
-            })
-            .absolute()
-            .top_0()
-            .left_0()
-            .w(px(track.width))
-            .h(px(height)),
-        );
-
-        for (at, stop) in stops.iter().enumerate() {
-            inner = inner.child(match stop {
-                BuildStop::Stage(place) => self.build_stage_column(
-                    depot,
-                    flow,
-                    &flow.stages[*place],
-                    (xs[at], ty, room),
-                    mono.clone(),
-                    palette,
-                    cx,
-                ),
-                BuildStop::Fold(run) => {
-                    self.build_fold_column(depot, key, flow, run, (xs[at], ty, room), palette, cx)
-                }
-            });
-        }
-        if adds {
-            for (at, stop) in stops.iter().take(stops.len().saturating_sub(1)).enumerate() {
-                let end = stop.places().end;
-                let from = &flow.stages[end - 1];
-                if !from.next.contains(&flow.stages[end].stage) {
-                    continue;
-                }
-                let x = (xs[at] + xs[at + 1]) / 2.;
-                let after = from.stage.clone();
-                inner = inner.child(self.build_plus_control(
+        let (exits, ways) = model::build_routes(&flow.stages);
+        for (at, stage) in flow.stages.iter().enumerate() {
+            let next = flow.stages.get(at + 1);
+            let mut item = div().relative().flex_none().flex().flex_col();
+            if next.is_some() {
+                item = item.child(
+                    div()
+                        .absolute()
+                        .left(px(BUILD_DISC / 2.))
+                        .top(px(BUILD_DISC / 2.))
+                        .bottom(px(-BUILD_DISC / 2.))
+                        .w_px()
+                        .bg(palette.strong),
+                );
+            }
+            item = item.child(self.build_stage_row(depot, flow, stage, mono.clone(), palette, cx));
+            let branching = ways.iter().any(|way| way.from == at);
+            let mut gap = div()
+                .relative()
+                .flex_none()
+                .when(next.is_some(), |el| el.min_h(px(BUILD_STAGE_GAP)))
+                .when(branching, |el| el.pt_1().pb_3().gap_1())
+                .flex()
+                .flex_col()
+                .justify_center()
+                .pl(px(BUILD_DISC + BUILD_WORDS_GAP))
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint);
+            // A stage goes in where the one above leads to the one below.
+            if adds && next.is_some_and(|next| stage.next.contains(&next.stage)) {
+                gap = gap.child(self.build_plus_control(
                     at,
-                    (x, ty),
+                    (BUILD_DISC / 2., BUILD_STAGE_GAP / 2.),
                     (depot, &flow.name, &flow.flow_type),
-                    after,
+                    stage.stage.clone(),
                     palette,
                     cx,
                 ));
             }
-        }
-        // The words over the exits that go straight on.
-        for exit in &exits {
-            if adds && exit.word == "done" {
-                continue;
-            }
-            let mid = (xs[exit.from] + xs[exit.from + 1]) / 2.;
-            inner = inner.child(centred(
-                mid,
-                ty - EXIT_ABOVE,
-                120.,
-                palette.faint,
-                palette.ground,
-                TYPE_META,
-                true,
-                exit.word.clone(),
-            ));
-        }
-        // The words under the curves.
-        for ((from, to, wide, words), level) in curves.iter().zip(&levels) {
-            let top = curve_top + CURVE_STUB + CURVE_CORNER + *level as f32 * BUILD_LEVEL + 4.;
-            let mid = (from + to) / 2.;
-            inner = inner.child(centred(
-                mid,
-                top,
-                wide + 12.,
-                palette.faint,
-                palette.ground,
-                TYPE_META,
-                false,
-                words.clone(),
-            ));
-        }
-
-        let mut scroll = div()
-            .id("build row")
-            .debug_selector(|| "build row".to_string())
-            .w_full()
-            .flex_none()
-            .overflow_x_scroll()
-            .track_scroll(&self.build_scroll)
-            .child(inner);
-        scroll.style().restrict_scroll_to_axis = Some(true);
-        // Where the track runs on past the pane, a › at its edge says so, as
-        // the flow's strip does.
-        let more = track.width > pane + 1.;
-        div()
-            .relative()
-            .pt(px(match floor {
-                true => 8.,
-                false => 24.,
-            }))
-            .child(scroll)
-            .when(more, |el| {
-                el.child(
+            for exit in exits.iter().filter(|exit| exit.from == at) {
+                let words = format!("{} → {}", exit.word, flow.stages[at + 1].stage);
+                gap = gap.child(
                     div()
-                        .debug_selector(|| "build more".to_string())
-                        .absolute()
-                        .right_0()
-                        .top(px(match floor {
-                            true => 8.,
-                            false => 24.,
-                        } + ty
-                            - 10.))
-                        .px_2()
-                        .bg(palette.ground)
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child("›"),
-                )
-            })
+                        .debug_selector({
+                            let key = format!("build exit {words}");
+                            move || key.clone()
+                        })
+                        .child(words),
+                );
+            }
+            for way in ways.iter().filter(|way| way.from == at) {
+                gap = gap.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .debug_selector({
+                            let key = format!("build route {}", way.words);
+                            move || key.clone()
+                        })
+                        .child(div().text_color(palette.curve()).child(match way.to < at {
+                            true => "↰",
+                            false => "↳",
+                        }))
+                        .child(div().flex_1().min_w_0().child(way.words.clone())),
+                );
+            }
+            track = track.child(item.child(gap));
+        }
+        track
     }
 
     pub(crate) fn cancel_build_delete(&mut self, cx: &mut Context<Self>) {
@@ -1284,31 +1308,36 @@ impl Footplate {
         Some((button, panel))
     }
 
-    /// One stage's column on the track: its disc, with its runner's glyph,
-    /// and its name and who works it under it, set where the track puts it.
-    #[allow(clippy::too_many_arguments)]
-    fn build_stage_column(
+    /// One stage on the track: its disc, with its runner's glyph, and beside
+    /// it its name over who works it. A press anywhere on the row picks it,
+    /// but not while a stage is being added, whose form has the panel's
+    /// place. At its right, under the pointer and while it is picked, is the
+    /// × that takes the stage off the line.
+    fn build_stage_row(
         &self,
         depot: &str,
         flow: &LineFlow,
         stage: &LineStage,
-        at: (f32, f32, f32),
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (x, ty, room) = at;
         let pick = BuildPick {
             depot: depot.to_string(),
             flow: flow.name.clone(),
             flow_type: flow.flow_type.clone(),
             stage: stage.stage.clone(),
         };
-        let picked = self.build_delete.as_ref().or(self.build_pick.as_ref()) == Some(&pick);
+        let inserting = self.build_plus.as_ref().is_some_and(|plus| {
+            plus.depot == depot && plus.flow == flow.name && plus.flow_type == flow.flow_type
+        });
+        let picked =
+            !inserting && self.build_delete.as_ref().or(self.build_pick.as_ref()) == Some(&pick);
         let (who, code) = model::build_who(stage);
         let hover = SharedString::from(format!("build hover {}", stage.stage));
-        let (delete, panel) = self
-            .build_delete_button(pick.clone(), palette, cx)
+        let (delete, panel) = (!inserting)
+            .then(|| self.build_delete_button(pick.clone(), palette, cx))
+            .flatten()
             .map_or((None, None), |(button, panel)| (Some(button), panel));
         let name = stage.stage.clone();
         let tint = match picked {
@@ -1324,7 +1353,6 @@ impl Footplate {
                 .text_color(tint)
                 .into_any_element(),
         };
-        let free = seat_free(stage);
         let who_selector = format!("build who {name}");
         let mut who_words = div()
             .debug_selector({
@@ -1349,7 +1377,6 @@ impl Footplate {
             false => palette.raised,
         };
         let disc = div()
-            .id(SharedString::from(format!("build stage {name}")))
             .debug_selector({
                 let name = name.clone();
                 move || format!("build stage {name}")
@@ -1364,133 +1391,85 @@ impl Footplate {
             .when(!picked, |el| el.border_1().border_color(palette.strong))
             .when(picked, |el| el.border_2().border_color(palette.accent))
             // An empty seat, until someone is picked for it.
-            .when(free, |el| el.border_dashed())
-            .child(glyph)
-            .hover(|style| style.bg(veiled(palette.hover, ground)))
-            .active(|style| style.bg(veiled(palette.pressed, ground)))
-            .on_click(cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)));
+            .when(seat_free(stage), |el| el.border_dashed())
+            .when(!inserting, |el| {
+                el.group_hover(hover.clone(), |style| {
+                    style.bg(veiled(palette.hover, ground))
+                })
+            })
+            .child(glyph);
         let name_selector = format!("build name {name}");
-        // Keep the hover target continuous up to the × and clear of
-        // the neighbouring + even at the smallest step.
-        let station = column(x, ty, room)
-            .top_0()
-            .pt(px(ty - BUILD_DISC / 2.))
-            .group(hover.clone())
-            .child(disc)
-            .children(delete.map(|button| {
-                div()
-                    .absolute()
-                    .left(px(room / 2. + 4.))
-                    .top_0()
-                    .when(!picked, |el| {
-                        el.invisible().group_hover(hover, |style| style.visible())
-                    })
-                    .child(button)
-            }))
+        // The × beside the name, no taller than its line. Its question hangs
+        // from it and to its right, so that both the stage and the ones its
+        // beads go to stay in view.
+        let delete = delete.map(|button| {
+            let control = div()
+                .flex_none()
+                .my(px(-BUILD_PLUS / 4.))
+                // A press on the × is not the row's.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .when(!picked, |el| {
+                    el.invisible()
+                        .group_hover(hover.clone(), |style| style.visible())
+                })
+                .child(button);
+            super::agents::kit_hang_aligned(
+                control,
+                format!("build delete {name}"),
+                &self.panel_spots,
+                panel,
+                gpui_kit::base::Align::Start,
+            )
+        });
+        let words = div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_0p5()
             .child(
                 div()
-                    .debug_selector({
-                        let name_selector = name_selector.clone();
-                        move || name_selector.clone()
-                    })
-                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .min_w_0()
-                    .truncate()
-                    .overflow_hidden()
-                    .mt(px(NAME_BELOW))
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(match picked {
-                        true => palette.text_accent,
-                        false => palette.text,
-                    })
-                    .child(text_measured(&name_selector, name.clone())),
+                    .child(
+                        div()
+                            .debug_selector({
+                                let id = name_selector.clone();
+                                move || id.clone()
+                            })
+                            .min_w_0()
+                            .truncate()
+                            .overflow_hidden()
+                            .text_size(rems(TYPE_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(match picked {
+                                true => palette.text_accent,
+                                false => palette.text,
+                            })
+                            .child(text_measured(&name_selector, name.clone())),
+                    )
+                    .children(delete),
             )
             .child(who_words);
-        // Anchor below the whole station so the question leaves both
-        // the station and its destination visible.
-        super::agents::kit_hang_aligned(
-            station,
-            format!("build delete {name}"),
-            &self.panel_spots,
-            panel,
-            gpui_kit::base::Align::Center,
-        )
-        .into_any_element()
-    }
-
-    /// A fold stop's column: the stop, carrying how many stages it folds,
-    /// and their names under it. A press opens the run in place.
-    #[allow(clippy::too_many_arguments)]
-    fn build_fold_column(
-        &self,
-        depot: &str,
-        key: &str,
-        flow: &LineFlow,
-        run: &std::ops::Range<usize>,
-        at: (f32, f32, f32),
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (x, ty, room) = at;
-        let names: Vec<&str> = flow.stages[run.clone()]
-            .iter()
-            .map(|stage| stage.stage.as_str())
-            .collect();
-        let first = names[0].to_string();
-        let opens = (depot.to_string(), key.to_string(), first.clone());
-        let stop = div()
-            .id(SharedString::from(format!("build fold {first}")))
+        div()
+            .id(SharedString::from(format!("build stage {name}")))
             .debug_selector({
-                let first = first.clone();
-                move || format!("build fold {first}")
+                let name = name.clone();
+                move || format!("build stage row {name}")
             })
-            .w(px(BUILD_FOLD))
-            .h(px(BUILD_DISC))
-            .flex_none()
-            .rounded_full()
-            .border_1()
-            .border_color(palette.strong)
-            .bg(palette.raised)
+            .group(hover)
             .flex()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .hover(|style| style.bg(veiled(palette.hover, palette.raised)))
-            .active(|style| style.bg(veiled(palette.pressed, palette.raised)))
-            .on_click(cx.listener(move |this, _, _, cx| this.build_open_run(opens.clone(), cx)))
-            .child(
-                div()
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(names.len().to_string()),
-            )
-            .child(
-                div()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child("›"),
-            );
-        column(x, ty, room)
-            .child(stop)
-            .child(
-                div()
-                    .debug_selector({
-                        let first = first.clone();
-                        move || format!("build fold names {first}")
-                    })
-                    .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .mt(px(NAME_BELOW))
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.faint)
-                    .text_center()
-                    // Two lines, since nothing stands under it but these.
-                    .child(model::build_fold_words(&names)),
-            )
+            .items_start()
+            .gap(px(BUILD_WORDS_GAP))
+            .min_w_0()
+            .when(!inserting, |el| {
+                el.on_click(
+                    cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)),
+                )
+            })
+            .child(disc)
+            .child(words)
             .into_any_element()
     }
 }
@@ -1500,342 +1479,252 @@ impl Footplate {
 const MEMBERS_NOTE: &str = "Who may move a bead out of this stage. A card carries no member list, so it is changed in a terminal.";
 const MEMBERS_NONE: &str = "Anyone may move a bead on.";
 
-/// The three runners the yard has, as the panel's tiles name them: the flow
-/// map's word for who works the stage (`model::line_who`), the tile's label
-/// and its runner. There is no fourth.
+/// The three runners the yard has, as the panel's Type row names them: the
+/// flow map's word for who works the stage (`model::line_who`), the label and
+/// the runner. There is no fourth.
 const TYPES: [(&str, &str, &str); 3] = [
     ("agents", "Agents", "herdr"),
     ("script", "Command", "exec"),
     ("people", "A Person", "manual"),
 ];
 
+/// One fact of the panel: its quiet label in a column of its own, and what
+/// it says.
+fn fact(label: &'static str, value: impl IntoElement, palette: Palette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .debug_selector(move || format!("build caption {label}"))
+                .w(rems(FACT_LABEL))
+                .flex_none()
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.faint)
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(rems(TYPE_TITLE))
+                .child(value),
+        )
+}
+
+/// What a fact says, found by `at`.
+fn fact_words(at: impl Into<String>, words: impl Into<SharedString>) -> Div {
+    let at = at.into();
+    div().debug_selector(move || at.clone()).child(words.into())
+}
+
 impl Footplate {
-    /// The picked stage's panel, under the track at the pane's width where
-    /// `notch` says where the stage stands over it, or a page where it is
-    /// `None`: the name, the three types as tiles, a press on which lists
-    /// that kind's workers, who works the stage, and what it reads, each
-    /// text in place and folded at eight lines. What a stage reads depends on who works it: an agents'
-    /// stage its stage file and its group's prompt, a script's stage its
-    /// command whole, a person's stage its members and the stage file that
-    /// holds its `## Ask`. Nothing here files a card: each Edit writes to
-    /// the yard.
-    #[allow(clippy::too_many_arguments)]
+    /// The picked stage's panel, beside the track or as a page: its name and
+    /// where it stands on the line, the facts of who works it, and then each
+    /// text it reads in a section of its own, folded at eight lines. An
+    /// agents' stage reads its instructions and its group's prompt, a
+    /// script's stage is its command, a person's its members and the
+    /// instructions that hold its `## Ask`. Where this window may change who
+    /// works the stage, Type and Group are how. Nothing here files a card:
+    /// each edit writes to the yard.
     fn build_panel(
         &self,
         depot: &str,
         flow: &LineFlow,
         place: usize,
-        notch: Option<f32>,
-        pane: f32,
-        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let stage = &flow.stages[place];
-        let mono = select::mono(cx);
         let who = model::line_who(stage);
         let group = stage.route.as_ref().and_then(|route| route.chain.first());
-        let (works, served, meta) = model::build_works(stage);
-        let label = |words: &'static str| {
-            div()
-                .debug_selector(move || format!("build caption {words}"))
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(words)
-        };
-
-        // The name and the tiles have their words in rems, and grow with them.
-        let grow = build_grow(rem);
-        let name = self
-            .build_name_column(depot, flow, stage, palette, cx)
-            .w(px(BUILD_NAME_WIDE * grow));
-        let pick = BuildPick {
-            depot: depot.to_string(),
-            flow: flow.name.clone(),
-            flow_type: flow.flow_type.clone(),
-            stage: stage.stage.clone(),
-        };
-        // Where the stage's worker can be changed here, a tile is a way
-        // into Who works it: it lists that kind's groups alone. Not while a
-        // write is with the yard, as the picker itself.
-        let worker_here =
-            !self.line_filing && (self.build_worker.as_ref()).is_some_and(|edit| edit.pick == pick);
-        let choosing = self
-            .build_worker
-            .as_ref()
-            .filter(|e| e.pick == pick)
-            .and_then(|e| e.fields.kind);
-        let tiles: Vec<_> = TYPES
-            .iter()
-            .map(|(key, words, runner)| {
-                let on = who == *key;
-                let chosen = !on && choosing == Some(*runner);
-                let tint = match on {
-                    true => palette.text_accent,
-                    false => palette.faint,
-                };
-                let glyph: AnyElement = match *key {
-                    "agents" => bot_glyph(GLYPH, tint).into_any_element(),
-                    "script" => terminal_glyph_at(GLYPH, tint).into_any_element(),
-                    _ => person_glyph(GLYPH, tint).into_any_element(),
-                };
-                let mut runner_words = div()
-                    .text_size(rems(TYPE_CODE))
-                    .text_color(palette.faint)
-                    .child(*runner);
-                if let Some(mono) = &mono {
-                    runner_words = runner_words.font_family(mono.clone());
-                }
-                let at = format!("build type {runner} {}", if on { "on" } else { "off" });
-                // 96 across at the usual text size where the panel has the
-                // room, and as much as it has down to 64 where it has not:
-                // three stand in a row of the floor's 258.
-                let press = worker_here.then(|| {
-                    let runner: &'static str = runner;
-                    cx.listener(move |this, _, window, cx| {
-                        this.build_pick_kind(runner, on, window, cx)
-                    })
-                });
-                div()
-                    .id(SharedString::from(at.clone()))
-                    .debug_selector(move || at.clone())
-                    .w(px(BUILD_TILE_WIDE * grow))
-                    .min_w(px(BUILD_TILE_LEAST))
-                    .min_h(px(BUILD_TILE_HIGH))
-                    .py_1()
-                    .rounded(px(RADIUS_CONTROL))
-                    .border_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(2.))
-                    .when(on, |el| {
-                        el.border_color(palette.accent).bg(palette.picked())
-                    })
-                    .when(!on && !chosen, |el| {
-                        el.border_color(palette.line).bg(palette.raised)
-                    })
-                    // The kind the picker lists stands dashed in the accent
-                    // until Save writes it.
-                    .when(chosen, |el| {
-                        el.border_dashed()
-                            .border_color(palette.accent)
-                            .bg(palette.raised)
-                    })
-                    .when_some(press, |el, press| {
-                        let ground = match on {
-                            true => palette.picked(),
-                            false => palette.raised,
-                        };
-                        el.hover(|el| el.bg(veiled(palette.hover, ground)))
-                            .active(|el| el.bg(veiled(palette.pressed, ground)))
-                            .on_click(press)
-                    })
-                    .child(glyph)
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_BODY))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.text)
-                            .child(*words),
-                    )
-                    .child(runner_words)
-            })
-            .collect();
-        // The head is set in the panel's width: the name, the tiles and who
-        // works the stage in a row where there is the room, else the name and
-        // the tiles over who works it, else each on its own. Every part has
-        // the width it stands in, which the text in it wraps to.
-        let inner = build_panel_inner(pane, notch.is_none());
-        let set = build_head(inner, rem);
-        let tiles_wide = match set {
-            BuildHead::Stack => inner.min(build_tiles_wide(rem)),
-            _ => build_tiles_wide(rem),
-        };
-        let who_wide = match set {
-            BuildHead::Row => inner - BUILD_NAME_WIDE * grow - tiles_wide - 2. * BUILD_COLUMN_GAP,
-            _ => inner,
-        };
-        let types = div()
-            .w(px(tiles_wide))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(label("Type"))
-            .child(div().flex().flex_row().gap(px(8.)).children(tiles));
+        let count = format!("Stage {} of {}", place + 1, flow.stages.len());
+        let title = self.build_heading(depot, flow, stage, count, palette, cx);
         let worker = self.build_worker.as_ref().filter(|edit| {
             edit.pick.depot == depot
                 && edit.pick.flow == flow.name
                 && edit.pick.flow_type == flow.flow_type
                 && edit.pick.stage == stage.stage
         });
-        let who_col = match worker {
-            Some(edit) => {
-                let typed = self.build_form_typed(cx);
-                let held = self.line_filing || typed.is_some();
-                let meta = typed.map_or(meta, |(_, what)| {
-                    format!("Save or cancel the {what} first.")
-                });
-                edit.picker(palette, meta, held).w(px(who_wide))
+        let mut facts = self.build_facts(stage, worker, palette, cx);
+        if who == "agents" && group.is_some_and(|group| group.prompt.is_none()) {
+            facts = facts.child(fact(
+                "Group prompt",
+                fact_words("build read prompt none", "None"),
+                palette,
+            ));
+        }
+        if !stage.terminal && !stage.next.is_empty() {
+            facts = facts.child(fact(
+                match stage.next.len() {
+                    1 => "Next stage",
+                    _ => "Next stages",
+                },
+                fact_words("build next", stage.next.join(", ")),
+                palette,
+            ));
+        }
+        let section = |content: Div| {
+            div()
+                .border_t_1()
+                .border_color(palette.line)
+                .pt_5()
+                .child(content)
+        };
+        let mut column = div()
+            .w_full()
+            .max_w(rems(READING_WIDTH / 16.))
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(title)
+                    .child(facts)
+                    .children(worker.and_then(|edit| self.worker_actions(edit, palette, cx))),
+            );
+        if who == "script" {
+            column = column.child(section(self.build_command(
+                depot,
+                group,
+                select::mono(cx),
+                palette,
+                cx,
+            )));
+        } else {
+            if let ("people", Some(group)) = (who, group) {
+                column = column.child(section(self.build_members(group, palette)));
             }
-            None => div()
-                .w(px(who_wide))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .child(label(works))
-                .child(
-                    div()
-                        .debug_selector(|| "build works name".to_string())
-                        .mt(px(6.))
-                        .min_h(px(32.))
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .text_size(rems(TYPE_BODY))
-                        .child(div().min_w_0().truncate().overflow_hidden().child(served)),
-                )
-                .child(
+            column = column.child(section(
+                self.build_stage_read(depot, flow, stage, palette, cx),
+            ));
+            if let ("agents", Some(group)) = (who, group)
+                && let Some(prompt) = &group.prompt
+            {
+                column = column.child(section(
+                    self.build_prompt_read(depot, flow, stage, group, prompt, palette, cx),
+                ));
+            }
+        }
+        div()
+            .debug_selector(|| "build panel".to_string())
+            .p_6()
+            .child(column)
+            .into_any_element()
+    }
+
+    /// Who works the stage, as facts: its type, its group and what runs it.
+    /// With `worker`, the change of it that this window may make, Type is the
+    /// choice of a kind, a press on which lists that kind's groups, and Group
+    /// the groups themselves; both are off while another form of the panel
+    /// holds them, which the last row says then.
+    fn build_facts(
+        &self,
+        stage: &LineStage,
+        worker: Option<&WorkerEdit>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let who = model::line_who(stage);
+        let (kind, served, meta) = model::build_works(stage);
+        let facts = div().flex().flex_col().gap_2();
+        let Some(edit) = worker else {
+            let runner = (stage.route.as_ref().and_then(|route| route.chain.first()))
+                .filter(|_| !matches!(who, "end" | "nobody"))
+                .map(|group| group.runner.clone());
+            return match runner {
+                Some(runner) => facts
+                    .child(fact(
+                        "Type",
+                        fact_words(format!("build type {runner}"), kind),
+                        palette,
+                    ))
+                    .child(fact(
+                        "Group",
+                        fact_words("build works name", served),
+                        palette,
+                    ))
+                    .child(fact(
+                        "Runner",
+                        fact_words("build works meta", meta),
+                        palette,
+                    )),
+                None => facts.child(
                     div()
                         .debug_selector(|| "build works meta".to_string())
-                        .text_size(rems(TYPE_META))
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .child(meta),
                 ),
+            };
         };
-        let top = match set {
-            BuildHead::Row => div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap_x(px(BUILD_COLUMN_GAP))
-                .child(name)
-                .child(types)
-                .child(who_col),
-            BuildHead::Pair => div()
-                .flex()
-                .flex_col()
-                .gap_y(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap_x(px(BUILD_COLUMN_GAP))
-                        .child(name)
-                        .child(types),
-                )
-                .child(who_col),
-            BuildHead::Stack => div()
-                .flex()
-                .flex_col()
-                .gap_y(px(12.))
-                .child(name)
-                .child(types)
-                .child(who_col),
-        };
-
-        // What the stage reads, by who works it: two columns where the panel
-        // has the room for them, else one under the other, each as wide as it
-        // is set.
-        let members = (who == "people").then_some(BUILD_MEMBERS_WIDE);
-        let widths = build_widths(inner, members);
-        let column = |at: usize, el: Div| match widths {
-            Some((first, second)) => el.w(px(if at == 0 { first } else { second })).flex_none(),
-            None => el.w(px(inner)),
-        };
-        let mut body = div().flex();
-        body = match widths {
-            Some(_) => body.flex_row().gap_x(px(BUILD_COLUMN_GAP)),
-            None => body.flex_col().gap_y(px(16.)),
-        };
-        match (who, group) {
-            ("script", group) => {
-                body = body.child(
-                    self.build_command(depot, group, mono.clone(), palette, cx)
-                        .w(px(inner)),
-                );
-            }
-            ("people", Some(group)) => {
-                body = body
-                    .child(column(0, self.build_members(group, palette)))
-                    .child(column(
-                        1,
-                        self.build_stage_read(depot, flow, stage, palette, cx),
-                    ));
-            }
-            ("agents", Some(group)) => {
-                body = body
-                    .child(column(
-                        0,
-                        self.build_stage_read(depot, flow, stage, palette, cx),
-                    ))
-                    .child(column(
-                        1,
-                        self.build_prompt_read(depot, flow, stage, group, palette, cx),
-                    ));
-            }
-            _ => {
-                body = body.child(
-                    self.build_stage_read(depot, flow, stage, palette, cx)
-                        .w(px(inner)),
-                );
-            }
-        }
-
-        let panel = div()
-            .debug_selector(|| "build panel".to_string())
-            .flex()
-            .flex_col()
-            .gap_3()
-            // In pixels, as `inner` counts it.
-            .p(px(BUILD_PANEL_PAD))
-            .bg(palette.raised)
-            .when(notch.is_some(), |el| {
-                el.rounded(px(RADIUS_CARD))
-                    .border_1()
-                    .border_color(palette.line)
+        let typed = self.build_form_typed(cx).map(|(_, what)| what);
+        let held = self.line_filing || typed.is_some();
+        let choosing = edit.fields.kind;
+        let kinds = TYPES.map(|(key, words, runner)| {
+            let on = if who == key { "on" } else { "off" };
+            (format!("build type {runner} {on}"), words)
+        });
+        let kinds: Vec<_> = (kinds.iter())
+            .map(|(at, words)| (at.as_str(), *words, None))
+            .collect();
+        // The kind the list is of stands chosen until its group is saved, and
+        // none where nobody works the stage.
+        let chosen = (TYPES.iter())
+            .position(|(key, _, runner)| match choosing {
+                Some(kind) => kind == *runner,
+                None => who == *key,
             })
-            .child(top)
-            .children(worker.and_then(|edit| self.worker_actions(edit, palette, cx)))
-            .child(body);
-        match notch {
-            // Under the track, in from the pane's sides, with its notch over
-            // the panel's edge where the stage's disc stands.
-            Some(at) => div()
-                .relative()
-                .mx(px(build_margin(pane)))
-                .mt(px(BUILD_NOTCH_HIGH + 8.))
-                .mb_4()
-                .child(panel)
-                .child(
-                    canvas(|_, _, _| (), {
-                        let (fill, edge) = (palette.raised, palette.line);
-                        move |bounds, _, window, _| paint_notch(bounds.origin, fill, edge, window)
-                    })
-                    .absolute()
-                    .top(px(-BUILD_NOTCH_HIGH))
-                    .left(px(at - BUILD_NOTCH_WIDE / 2.))
-                    .w(px(BUILD_NOTCH_WIDE))
-                    .h(px(BUILD_NOTCH_HIGH + 1.)),
-                )
-                .into_any_element(),
-            None => panel.into_any_element(),
-        }
+            .unwrap_or(TYPES.len());
+        let own = (TYPES.iter()).position(|(key, _, _)| who == *key);
+        let types = ui::segmented(
+            "build type",
+            &kinds,
+            chosen,
+            cx.listener(move |this, at: &usize, window, cx| {
+                if let Some((_, _, runner)) = TYPES.get(*at) {
+                    this.build_pick_kind(runner, own == Some(*at), window, cx)
+                }
+            }),
+        );
+        let runs = match who {
+            "agents" | "script" | "people" => "Runner",
+            _ => "Now",
+        };
+        // What the group waits for, where another form of the panel holds it.
+        let waits = typed.map(|what| {
+            let words = format!("Save or cancel the {what} first.");
+            div()
+                .debug_selector({
+                    let at = format!("build works held {words}");
+                    move || at.clone()
+                })
+                .ml(rems(FACT_LABEL + 0.75))
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(words)
+        });
+        // What runs it is of the group that was read, not of one chosen.
+        let runner = (!self.worker_chosen()).then_some(meta);
+        facts
+            .child(fact("Type", div().flex().child(types), palette))
+            .child(fact("Group", edit.picker(held), palette))
+            .children(waits)
+            .children(runner.map(|meta| fact(runs, fact_words("build works meta", meta), palette)))
     }
 
-    /// At the floor a picked stage's panel is a page under the head, in
-    /// the place of the track, with a way back to the line.
-    #[allow(clippy::too_many_arguments)]
+    /// Where the pane has no room for the track beside it, the picked stage
+    /// is a page in the track's place: the way back to the line, and where
+    /// the line is read from beside it, over the panel.
     fn build_page(
         &self,
         depot: &str,
         flow: &LineFlow,
         place: usize,
-        pane: f32,
-        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1849,7 +1738,7 @@ impl Footplate {
             .max_w_full()
             .min_w_0()
             .text_size(rems(TYPE_LABEL))
-            .icon(IconName::ChevronLeft)
+            .icon(IconName::ArrowLeft)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.build_pick = None;
                 this.decision.set_offset(gpui::point(px(0.), px(0.)));
@@ -1870,18 +1759,34 @@ impl Footplate {
         div()
             .flex()
             .flex_col()
-            // At its own width, on the panel's left edge.
-            .child(div().flex().px(px(PANE_SIDE - 16.)).pt_2().child(back))
-            .child(self.build_panel(depot, flow, place, None, pane, rem, palette, cx))
+            .child(
+                div()
+                    .min_h(rems(PAGE_HEAD))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .pl_3()
+                    .pr_6()
+                    .pt_2()
+                    .child(back)
+                    .child(
+                        div()
+                            .debug_selector(|| "build page source".into())
+                            .flex_none()
+                            .child(self.source_trigger(depot, flow, palette, cx)),
+                    ),
+            )
+            .child(self.build_panel(depot, flow, place, palette, cx))
             .into_any_element()
     }
 
     /// The stage file read in place: its name, its first eight lines and
-    /// the fold, with Edit… (Add Stage File… where the stage has none),
+    /// the fold, with Edit… (Add Instructions… where the stage has none),
     /// which opens the sheet, on every flow whose source the window knows: a
-    /// repository's too, whose first save copies the depot's flows, which the
-    /// review says. What a save of the file left stands under the read. On a
-    /// flow of a source it does not know the stage file's section
+    /// repository's too, whose file is read first. What a save of the file
+    /// left stands under the read, with its way back. On a directory depot's
+    /// flow, and one of a source it does not know, the stage file's section
     /// (`stage_file_source`) stands under it instead.
     fn build_stage_read(
         &self,
@@ -1894,7 +1799,8 @@ impl Footplate {
         let at = StageAt::of(depot, flow, &stage.stage);
         let source = model::line_stage_source(flow);
         let file = stage.stage_file.as_ref();
-        let discuss = self.model.as_ref().is_some_and(Model::beside).then(|| {
+        let talks = |model: &Model| model.can_write(model::YARDMASTER);
+        let discuss = self.model.as_ref().is_some_and(talks).then(|| {
             let pick = BuildPick {
                 depot: depot.to_string(),
                 flow: flow.name.clone(),
@@ -1907,12 +1813,14 @@ impl Footplate {
         });
         let edit = source.editable().then(|| {
             let (opens, shown) = (at.clone(), file.cloned());
+            let reading = self.repo_reading(&at);
             let words = match file {
+                _ if reading => READING,
                 Some(_) => "Edit…",
-                None => "Add Stage File…",
+                None => "Add Instructions…",
             };
             ui::button_bezel("build read stagefile edit", words)
-                .disabled(self.line_stale())
+                .disabled(self.line_stale() || reading)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.edit_stage_file(opens.clone(), shown.as_ref(), false, window, cx);
                     // The sheet opens at its top, however far down the page
@@ -1946,10 +1854,10 @@ impl Footplate {
                 &flow.flow_type,
                 &stage.stage,
             )),
-            "Stage File",
+            "Stage instructions",
             file.map(|file| model::build_path_words(&file.path, 1)),
             file.map(|file| file.text.as_str()),
-            "No stage file.".to_string(),
+            "No instructions for this stage.".to_string(),
             control,
             palette,
             cx,
@@ -1957,10 +1865,12 @@ impl Footplate {
         let selector = format!("build stagefile {}", stage.stage);
         match source.editable() {
             true => {
-                if let Some(saved) = self.stage_file_saved(&at, stage, &selector, palette) {
-                    read = read
-                        .child(saved)
-                        .children(self.build_restore(at, file, &selector, cx));
+                if let Some(saved) = self.stage_file_saved(&at, stage, &selector, palette, cx) {
+                    let back = match source {
+                        model::StageSource::Repo(_) => self.repo_restore(&at, &selector, cx),
+                        _ => self.build_restore(at, file, &selector, cx),
+                    };
+                    read = read.child(saved).children(back);
                 }
             }
             false => {
@@ -2001,32 +1911,19 @@ impl Footplate {
 
     /// The group's prompt read in place, as the stage file is, with an Edit
     /// where the read says a card can carry it: a prompt that no card can
-    /// carry has its reason where an Edit would stand, and a group with no
-    /// prompt says why. Edit opens the editor in a sheet over the pane; what
+    /// carry has its reason where an Edit would stand. Edit opens the editor in a sheet over the pane; what
     /// a save of the prompt left stands under the read.
+    #[allow(clippy::too_many_arguments)]
     fn build_prompt_read(
         &self,
         depot: &str,
         flow: &LineFlow,
         stage: &LineStage,
         group: &LineGroup,
+        prompt: &LinePrompt,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let Some(prompt) = group.prompt.as_ref() else {
-            return div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(read_title("Prompt"))
-                .child(
-                    div()
-                        .debug_selector(|| "build read prompt none".to_string())
-                        .text_size(rems(TYPE_BODY))
-                        .text_color(palette.faint)
-                        .child(model::line_no_prompt_words(group)),
-                );
-        };
         let owner = PromptOwner::Group(group.name.clone());
         let control = match (model::prompt_editable(prompt), prompt.why.is_empty()) {
             (true, _) => {
@@ -2067,7 +1964,7 @@ impl Footplate {
                 &stage.stage,
                 &group.name,
             )),
-            "Prompt",
+            "Group prompt",
             Some(model::build_path_words(&prompt.path, 2)),
             (!prompt.text.is_empty()).then_some(prompt.text.as_str()),
             prompt_empty(prompt),
@@ -2084,8 +1981,8 @@ impl Footplate {
     /// One text read in place: its head with its title and path and, at the
     /// head's right, `control` (an Edit, or the read's reason where a card
     /// cannot carry the text), then its first eight lines as the window's
-    /// Markdown, and where more stand Show All, which says how many under the
-    /// pointer and opens this text whole until Build is left. `empty` says what
+    /// Markdown, and where more stand how many, with Show the Whole File,
+    /// which opens this text whole until Build is left. `empty` says what
     /// stands where there is no text.
     #[allow(clippy::too_many_arguments)]
     fn build_read(
@@ -2152,22 +2049,28 @@ impl Footplate {
                         hidden => format!("{hidden} more lines"),
                     };
                     let (opens, id) = (key.clone(), format!("{selector} whole"));
-                    let all = ui::in_row(ui::button_plain(id.clone(), "Show All")).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                    let all = kit_link(id, "Show the Whole File").on_click(cx.listener(
+                        move |this, _, _, cx| {
                             this.build_whole.insert(opens.clone());
                             cx.notify();
-                        }),
-                    );
+                        },
+                    ));
                     body = body.child(
                         div()
                             .debug_selector({
                                 let at = format!("{selector} more");
                                 move || at.clone()
                             })
-                            // Set back by its own padding, under the text.
-                            .ml(px(-8.))
                             .flex()
-                            .child(ui::tipped(all, &id, ui::tip_words(words))),
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(words)
+                            .child("·")
+                            .child(all),
                     );
                 }
                 body
@@ -2203,7 +2106,7 @@ impl Footplate {
                     .min_h(px(32.))
                     .flex()
                     .items_center()
-                    .child(noted_title("Members", "build members note", MEMBERS_NOTE)),
+                    .child(read_title("Members")),
             );
         for member in &group.members {
             members = members.child(
@@ -2227,25 +2130,34 @@ impl Footplate {
                     .child(MEMBERS_NONE),
             );
         }
-        members
+        members.child(
+            div()
+                .debug_selector(|| "build members note".to_string())
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(MEMBERS_NOTE),
+        )
     }
 
-    /// The sheet the stage file's editor stands in, over the stage `at` of
-    /// this flow: 756 wide at the most and 584 high, in from the pane's
+    /// The sheet the editor of a stage's file, or of the flow's own, stands in
+    /// over this flow: 756 wide at the most and 584 high, in from the pane's
     /// sides and under the line's name, or the whole pane at the floor.
-    /// Its head names the file and the stage, under it stand where the text
+    /// Its head names the file and the stage or the flow, under it stand where the text
     /// comes from, and the editor of `src/window/stagefile.rs` is drawn
     /// whole under that over a field that takes what the sheet leaves. Its
     /// Cancel, Review…, review and Save are that editor's.
     fn build_sheet(
         &self,
-        at: &StageAt,
+        edit: &StageEdit,
         flow: &LineFlow,
         floor: bool,
         pane: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let Some(at) = edit.at.file() else {
+            return div().into_any_element();
+        };
         // Over another flow, its own being gone, the sheet says which flow of
         // which depot the file is of, and nothing of the one that is drawn.
         let gone = LineFlow {
@@ -2265,18 +2177,25 @@ impl Footplate {
         };
         let stage = flow.stages.iter().find(|stage| stage.stage == at.stage);
         let mono = select::mono(cx);
-        let head = sheet_head("Stage File", &at.stage, of, palette);
-        let path = stage
-            .and_then(|stage| stage.stage_file.as_ref())
-            .map(|file| model::build_path_words(&file.path, 4));
-        // A plain flow of the yard's store is the usual one, and is not said.
-        let source = match model::line_stage_source(flow) {
-            model::StageSource::Store => None,
-            other => other.words(),
+        let (head, selector) = match &edit.at {
+            EditAt::FlowFile { .. } => {
+                let of = format!("in {}", at.depot);
+                let head = sheet_head("Flow File", &at.flow, of, mono.clone(), palette);
+                (head, "build flowfile".to_string())
+            }
+            _ => {
+                let head = sheet_head("Stage File", &at.stage, of, mono.clone(), palette);
+                (head, format!("build stagefile {}", at.stage))
+            }
         };
-        let from = sheet_from(path, source, mono, palette);
-        let editor =
-            self.stage_file_sheet(at, &format!("build stagefile {}", at.stage), palette, cx);
+        // A repository's file is named as it stands there.
+        let path = match &edit.repo {
+            Some(repo) => Some(repo.path.clone()),
+            None => (stage.and_then(|stage| stage.stage_file.as_ref()))
+                .map(|file| model::build_path_words(&file.path, 4)),
+        };
+        let from = sheet_from(path, Some(self.editor_source(flow)), mono.clone(), palette);
+        let editor = self.file_sheet(&edit.at, &selector, palette, cx);
         let mut parts = vec![head.into_any_element(), from.into_any_element()];
         parts.extend(editor.map(IntoElement::into_any_element));
         self.build_layer("build sheet", parts, floor, pane, palette, cx)
@@ -2375,7 +2294,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mono = select::mono(cx);
-        let head = sheet_head("Prompt", owner.name(), of, palette);
+        let head = sheet_head("Prompt", owner.name(), of, mono.clone(), palette);
         let path = self
             .model
             .as_ref()
@@ -2394,8 +2313,8 @@ impl Footplate {
         self.build_layer("build sheet", parts, floor, pane, palette, cx)
     }
 
-    /// A "+" of the track, `at` counting from the first, at `x` over the
-    /// track's centre line `y`: 28 across and round, with a halo of the
+    /// A "+" of the track, `at` counting from the first, with its centre at
+    /// `x` and `y` of the gap it stands in: 22 across and round, with a halo of the
     /// pane's ground that cuts the line under it. Under the pointer it fills
     /// at once with the button's fill, and nothing moves. A press asks for
     /// the name of a stage to stand after `after` in `flow`.
@@ -2436,7 +2355,7 @@ impl Footplate {
             .size(px(BUILD_PLUS))
             .rounded_full()
             .border_1()
-            .border_color(palette.line)
+            .border_color(palette.strong)
             .bg(palette.ground)
             .shadow(vec![gpui::BoxShadow {
                 color: palette.ground.into(),
@@ -2504,7 +2423,7 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        div()
+        self.clear_of_toast(div())
             .relative()
             .flex()
             .flex_row()
@@ -2562,7 +2481,7 @@ impl Footplate {
                 div()
                     .text_size(rems(TYPE_BODY))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Or pick a ready-made one"),
+                    .child("Ready stages"),
             );
         let rows = match (model.ready_stages(), model.ready_notice()) {
             (_, Some(notice)) => return Some(list.child(quiet(begun(notice)))),
@@ -2713,16 +2632,40 @@ fn undo_of(notice: &model::Notice) -> Option<model::Undo> {
     }
 }
 
-/// The head of a sheet over Build's pane: its name in the title role, then
-/// what it is (`kicker`, none where it is empty) and what it is of, quiet.
-pub(crate) fn sheet_head(kicker: &str, title: &str, meta: String, palette: Palette) -> Div {
-    let quiet = |el: Div| el.text_size(rems(TYPE_META)).text_color(palette.faint);
+/// What kind of thing a head names, as a small chip in the code face.
+pub(crate) fn kind_chip(kind: &str, mono: Option<SharedString>, palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .px(px(6.))
+        .rounded(px(RADIUS_CONTROL))
+        .border_1()
+        .border_color(palette.line)
+        .text_size(rems(TYPE_CODE))
+        .text_color(palette.faint)
+        .when_some(mono, |el, mono| el.font_family(mono))
+        .child(kind.to_string())
+}
+
+/// The head of a sheet over Build's pane: what it is (`kicker`, none where it
+/// is empty) as a small chip in the code face, its name in the title role,
+/// and what it is of, quiet.
+pub(crate) fn sheet_head(
+    kicker: &str,
+    title: &str,
+    meta: String,
+    mono: Option<SharedString>,
+    palette: Palette,
+) -> Div {
+    let chip = (!kicker.is_empty()).then(|| {
+        kind_chip(kicker, mono, palette).debug_selector(|| "build sheet kicker".to_string())
+    });
     div()
         .flex()
         .flex_row()
-        .items_baseline()
+        .items_center()
         .gap_2()
-        .min_h(px(24.))
+        .min_h(px(32.))
+        .children(chip)
         .child(
             div()
                 .debug_selector(|| "build sheet title".to_string())
@@ -2733,19 +2676,13 @@ pub(crate) fn sheet_head(kicker: &str, title: &str, meta: String, palette: Palet
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.to_string()),
         )
-        .when(!kicker.is_empty(), |el| {
-            el.child(
-                quiet(div())
-                    .debug_selector(|| "build sheet kicker".to_string())
-                    .flex_none()
-                    .child(kicker.to_string()),
-            )
-        })
         .child(
-            quiet(div())
+            div()
                 .min_w_0()
                 .truncate()
                 .overflow_hidden()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
                 .child(meta),
         )
 }
@@ -2786,27 +2723,42 @@ pub(crate) fn sheet_from(
     from
 }
 
+/// The flow's name over its line, and under it where the line is read from
+/// and what it is made of.
+fn build_name(flow: &LineFlow, source: Div, palette: Palette) -> Div {
+    div()
+        .px_6()
+        .py_4()
+        .border_b_1()
+        .border_color(palette.line)
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .debug_selector(|| "build name".to_string())
+                .min_w_0()
+                .truncate()
+                .overflow_hidden()
+                .text_size(rems(TYPE_QUESTION))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(flow.name.clone()),
+        )
+        .child(source)
+}
+
 /// The key a text of the panel stands open under: its depot, its flow, its
 /// stage and which of the stage's texts it is.
 fn text_key(depot: &str, flow: &LineFlow, stage: &str, which: &str) -> String {
     format!("{depot}\0{}\0{stage}\0{which}", model::line_flow_key(flow))
 }
 
-/// [`read_title`] with a sentence under the pointer, named `at`.
-fn noted_title(title: &'static str, at: &'static str, note: &'static str) -> gpui::Stateful<Div> {
-    ui::tipped_row(
-        div().id(at).debug_selector(move || at.to_string()),
-        at,
-        ui::tip_words(title).help(note),
-    )
-    .child(read_title(title))
-}
-
-/// A text's title in the panel, in the section role.
+/// A text's title in the panel.
 fn read_title(title: &str) -> gpui::Div {
     div()
         .flex_none()
-        .text_size(rems(TYPE_SECTION))
+        .text_size(rems(TYPE_TITLE))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.to_string())
 }
@@ -2821,145 +2773,10 @@ fn prompt_empty(prompt: &LinePrompt) -> String {
     }
 }
 
-/// Paints the notch under which the panel points at its stage: a triangle
-/// of the panel's ground standing on its top edge, which it covers there,
-/// with its two slanted sides in the panel's hairline.
-pub(crate) fn paint_notch(
-    origin: gpui::Point<gpui::Pixels>,
-    fill: Rgba,
-    edge: Rgba,
-    window: &mut Window,
-) {
-    let at = |x: f32, y: f32| gpui::point(origin.x + px(x), origin.y + px(y));
-    let (wide, high) = (BUILD_NOTCH_WIDE, BUILD_NOTCH_HIGH);
-    let mut ground = gpui::PathBuilder::fill();
-    ground.move_to(at(0., high + 1.));
-    ground.line_to(at(wide / 2., 0.));
-    ground.line_to(at(wide, high + 1.));
-    ground.close();
-    if let Ok(path) = ground.build() {
-        window.paint_path(path, fill);
-    }
-    let mut sides = gpui::PathBuilder::stroke(px(1.));
-    sides.move_to(at(0., high));
-    sides.line_to(at(wide / 2., 0.));
-    sides.line_to(at(wide, high));
-    if let Ok(path) = sides.build() {
-        window.paint_path(path, edge);
-    }
-}
-
 /// A line of Build's pane that says where the line is not drawn: quiet, in
 /// no red, and set in the pane's body padding.
 fn body_quiet(el: gpui::Div, palette: Palette) -> gpui::Div {
     el.p_4().text_color(palette.faint)
-}
-
-/// A stop's column on the track: as wide as its words may be, centred on
-/// `x`, from `ty` less the disc's half. Its parts stand centred in it.
-fn column(x: f32, ty: f32, room: f32) -> gpui::Div {
-    div()
-        .absolute()
-        .left(px(x - room / 2.))
-        .top(px(ty - BUILD_DISC / 2.))
-        .w(px(room))
-        .flex()
-        .flex_col()
-        .items_center()
-}
-
-/// Words centred on `x` at `top`, in a box `wide` across: the words over an
-/// exit, and under a curve. `bold` is the exit's. They stand on the pane's
-/// `ground`, so that a deeper curve that comes down beside them is cut and
-/// not they.
-#[allow(clippy::too_many_arguments)]
-fn centred(
-    x: f32,
-    top: f32,
-    wide: f32,
-    color: Rgba,
-    ground: Rgba,
-    size: f32,
-    bold: bool,
-    words: String,
-) -> gpui::Div {
-    div()
-        .absolute()
-        .left(px(x - wide / 2.))
-        .top(px(top))
-        .w(px(wide))
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .overflow_hidden()
-                .px(px(2.))
-                .bg(ground)
-                .text_size(rems(size))
-                .text_color(color)
-                .when(bold, |el| el.font_weight(FontWeight::SEMIBOLD))
-                .child(words),
-        )
-}
-
-/// Paints the track's line, from the first stop's centre to the last's, and
-/// each curve: a dashed stroke down from under a stop's words, round a
-/// corner, along under the track and up to the stop it reaches, with an
-/// arrowhead there. The dashes are the gear's call, `dash_array`, at the
-/// kit's five and four.
-#[allow(clippy::too_many_arguments)]
-fn paint_track(
-    origin: gpui::Point<gpui::Pixels>,
-    line: (Option<f32>, Option<f32>),
-    ty: f32,
-    top: f32,
-    curves: &[(f32, f32, f32)],
-    strong: Rgba,
-    curve: Rgba,
-    window: &mut Window,
-) {
-    let at = |x: f32, y: f32| gpui::point(origin.x + px(x), origin.y + px(y));
-    if let (Some(first), Some(last)) = line {
-        let mut track = gpui::PathBuilder::stroke(px(2.));
-        track.move_to(at(first, ty));
-        track.line_to(at(last, ty));
-        if let Ok(path) = track.build() {
-            window.paint_path(path, strong);
-        }
-    }
-    let dashes = [px(5.), px(4.)];
-    let radii = gpui::point(px(CURVE_CORNER), px(CURVE_CORNER));
-    for &(from, to, run) in curves {
-        // Left of its start the curve turns clockwise, right of it the
-        // other way, down and then up.
-        let turn = to < from;
-        let sign = if turn { -1. } else { 1. };
-        let mut way = gpui::PathBuilder::stroke(px(1.5)).dash_array(&dashes);
-        way.move_to(at(from, top));
-        way.line_to(at(from, run - CURVE_CORNER));
-        way.arc_to(
-            radii,
-            px(0.),
-            false,
-            turn,
-            at(from + sign * CURVE_CORNER, run),
-        );
-        way.line_to(at(to - sign * CURVE_CORNER, run));
-        way.arc_to(radii, px(0.), false, turn, at(to, run - CURVE_CORNER));
-        way.line_to(at(to, top));
-        if let Ok(path) = way.build() {
-            window.paint_path(path, curve);
-        }
-        let mut head = gpui::PathBuilder::stroke(px(1.5));
-        head.move_to(at(to - 6., top + 4.));
-        head.line_to(at(to, top - 3.));
-        head.line_to(at(to + 6., top + 4.));
-        if let Ok(path) = head.build() {
-            window.paint_path(path, curve);
-        }
-    }
 }
 
 #[cfg(test)]

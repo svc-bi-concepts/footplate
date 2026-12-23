@@ -438,7 +438,7 @@ fn the_system_is_asked_through_one_door(cx: &mut TestAppContext) {
     let hides = view.update(cx, |v, _| {
         v.means.system = Rc::new(move |act, _, _| into.borrow_mut().push(act));
         v.kept = Some("/kept/settings.json".into());
-        v.closing_hides()
+        v.closing() == settings::Closing::Hide
     });
     for id in [
         Id::HideApp,

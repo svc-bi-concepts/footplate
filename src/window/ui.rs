@@ -410,7 +410,7 @@ pub(crate) fn send_held(palette: Palette) -> impl IntoElement {
 /// `Copy` is. `id` names it and the test finds it by that name, on the
 /// words inside, since `Link` takes no selector of its own.
 pub(crate) fn kit_link(id: String, label: impl Into<SharedString>) -> Link {
-    let label = label.into();
+    let label = text_measured(&id, label);
     Link::new(SharedString::from(id.clone()))
         .flex_none()
         .text_size(rems(TYPE_META))
@@ -715,8 +715,10 @@ pub(crate) struct PaneHead {
     quiet: Option<SharedString>,
     leads: Vec<AnyElement>,
     back: Option<Button>,
+    after: Option<AnyElement>,
     trails: Vec<AnyElement>,
     second: Option<AnyElement>,
+    side: f32,
     palette: Palette,
 }
 
@@ -732,13 +734,22 @@ pub(crate) fn pane_head(code: &str, title: impl Into<SharedString>, palette: Pal
         quiet: None,
         leads: Vec::new(),
         back: None,
+        after: None,
         trails: Vec::new(),
         second: None,
+        side: PANE_SIDE,
         palette,
     }
 }
 
 impl PaneHead {
+    /// How far in from the pane's sides the head stands, where its rows
+    /// stand nearer to them than [`PANE_SIDE`].
+    pub(crate) fn side(mut self, side: f32) -> Self {
+        self.side = side;
+        self
+    }
+
     /// Words beside the title that are the first to go.
     pub(crate) fn quiet(mut self, words: impl Into<SharedString>) -> Self {
         self.quiet = Some(words.into());
@@ -770,6 +781,13 @@ impl PaneHead {
         let tip = tip_of(format!("Back to {parent}"), None);
         self.back =
             Some(button_symbol(SharedString::from(id), IconName::ChevronLeft, tip).on_click(on));
+        self
+    }
+
+    /// What stands beside the title and is of it: what picks the part of the
+    /// pane's rows that shows. It keeps its size where the title gives way.
+    pub(crate) fn after(mut self, el: impl IntoElement) -> Self {
+        self.after = Some(el.into_any_element());
         self
     }
 
@@ -809,7 +827,7 @@ impl RenderOnce for PaneHead {
         let row = div()
             .w_full()
             .min_h(px(PANE_HEAD - 1.))
-            .px(px(PANE_SIDE))
+            .px(px(self.side))
             .flex()
             .items_center()
             .gap_3()
@@ -850,6 +868,7 @@ impl RenderOnce for PaneHead {
                             None => words,
                         })
                     })
+                    .children(self.after.map(|el| div().flex_none().child(el)))
                     .children(self.quiet.map(|words| {
                         // Where a test reads what the head says.
                         let says = format!("{quiet}: {words}");
@@ -883,7 +902,7 @@ impl RenderOnce for PaneHead {
                 div()
                     .w_full()
                     .min_h(px(PANE_HEAD_SECOND))
-                    .px(px(PANE_SIDE))
+                    .px(px(self.side))
                     .pb_2()
                     .flex()
                     .items_center()
@@ -1459,11 +1478,52 @@ pub(crate) fn promise_row(words: String, selector: &'static str, palette: Palett
         )
 }
 
+/// Counts keep the same type, ink and surface in headings and tabs.
+pub(crate) fn count_chip(count: usize, p: Palette) -> Div {
+    div()
+        .text_size(rems(TYPE_META))
+        .text_color(p.faint)
+        .px_2()
+        .py_0p5()
+        .rounded(px(RADIUS_CONTROL))
+        .bg(p.open)
+        .child(count.to_string())
+}
+
+/// Keep unknown counts distinct from a known zero. TabBar handles the
+/// gap and alignment of the suffix, even when the label grows.
+pub(super) fn counted_tab(label: &'static str, count: Option<usize>, p: Palette) -> Tab {
+    Tab::new().label(label).when_some(count, |tab, n| {
+        tab.suffix(
+            count_chip(n, p)
+                .px_1p5()
+                .debug_selector(move || format!("{label} tab count {n}")),
+        )
+    })
+}
+
+/// Which way a chevron points.
+#[derive(Clone, Copy)]
+enum Chevron {
+    Right,
+    Down,
+    Up,
+}
+
 /// A fold's chevron, which says that a head opens its rows: Lucide's
 /// chevron-right folded and chevron-down open, drawn with two strokes
 /// at the row mark's size, in the head's own colour. A character would
 /// draw on one desktop and stand in for a missing glyph on the next.
 pub(crate) fn fold_chevron(open: bool, color: Rgba) -> impl IntoElement {
+    chevron(if open { Chevron::Down } else { Chevron::Right }, color)
+}
+
+/// The chevron of a note that opens in place: down folded, and up open.
+pub(crate) fn note_chevron(open: bool, color: Rgba) -> impl IntoElement {
+    chevron(if open { Chevron::Up } else { Chevron::Down }, color)
+}
+
+fn chevron(way: Chevron, color: Rgba) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -1475,13 +1535,18 @@ pub(crate) fn fold_chevron(open: bool, color: Rgba) -> impl IntoElement {
                 )
             };
             let mut path = gpui::PathBuilder::stroke(px(1.8 * scale));
-            match open {
-                true => {
+            match way {
+                Chevron::Down => {
                     path.move_to(at(3.5, 6.));
                     path.line_to(at(8., 10.5));
                     path.line_to(at(12.5, 6.));
                 }
-                false => {
+                Chevron::Up => {
+                    path.move_to(at(3.5, 10.));
+                    path.line_to(at(8., 5.5));
+                    path.line_to(at(12.5, 10.));
+                }
+                Chevron::Right => {
                     path.move_to(at(6., 3.5));
                     path.line_to(at(10.5, 8.));
                     path.line_to(at(6., 12.5));
@@ -2087,6 +2152,29 @@ pub(crate) fn signalbox_glyph(color: Rgba) -> impl IntoElement {
         }
         if let Ok(path) = path.build() {
             window.paint_path(path, color);
+        }
+    })
+}
+
+/// A ribbed shipping container on a flat wagon.
+pub(super) fn work_glyph(color: Rgba) -> impl IntoElement {
+    glyph_canvas(move |o, s, w| {
+        let mut path = gpui::PathBuilder::stroke(px(1.85 * s));
+        glyph_poly(
+            &mut path,
+            o,
+            s,
+            &[(3., 15.), (3., 3.), (21., 3.), (21., 15.)],
+        );
+        for x in [7.5, 12., 16.5] {
+            glyph_line(&mut path, o, s, x, 6., x, 12.);
+        }
+        glyph_line(&mut path, o, s, 1., 15., 23., 15.);
+        for x in [6.5, 17.5] {
+            glyph_circle(&mut path, o, s, x, 18., 2.25);
+        }
+        if let Ok(path) = path.build() {
+            w.paint_path(path, color);
         }
     })
 }

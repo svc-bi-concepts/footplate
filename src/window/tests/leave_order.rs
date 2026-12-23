@@ -63,6 +63,7 @@ fn arms() -> Vec<Arm> {
         arm(LeaveStep::NewLine, |s| s.new_line = true),
         arm(LeaveStep::BuildPlus, |s| s.build_plus = true),
         arm(LeaveStep::BuildDelete, |s| s.build_delete = true),
+        arm(LeaveStep::LineSource, |s| s.line_source = true),
         arm(LeaveStep::BuildRename, |s| s.build_rename = true),
         arm(LeaveStep::BuildWorker, |s| s.build_worker = true),
         arm(LeaveStep::Invite, |s| s.invite = true),
@@ -120,9 +121,16 @@ fn arms() -> Vec<Arm> {
         arm(LeaveStep::Filter, |s| s.in_filter = true),
         arm(LeaveStep::Field, |s| s.in_editor = true),
         arm(LeaveStep::Field, |s| s.in_build_field = true),
+        arm(LeaveStep::ToLine, |s| s.from_line = true),
+        arm(LeaveStep::BeadFull, |s| {
+            s.drawer = true;
+            s.bead_full = true;
+        }),
+        arm(LeaveStep::DepotPanel, |s| s.depot_panel = true),
         arm(LeaveStep::Drawer, |s| s.drawer = true),
         arm(LeaveStep::Context, |s| s.context = true),
         arm(LeaveStep::InlineCard, |s| s.in_inline_card = true),
+        arm(LeaveStep::LineEdit, |s| s.line_edit = true),
         arm(LeaveStep::History, |s| s.history = true),
         arm(LeaveStep::Parked { bead: bead() }, |s| {
             s.parked = Some("bead-a".into())
@@ -187,38 +195,43 @@ fn place(step: &LeaveStep) -> usize {
         LeaveStep::NewLine => 14,
         LeaveStep::BuildPlus => 15,
         LeaveStep::BuildDelete => 16,
-        LeaveStep::BuildRename => 17,
-        LeaveStep::BuildWorker => 18,
-        LeaveStep::Invite => 19,
-        LeaveStep::Review => 20,
-        LeaveStep::GroupPrompt => 21,
-        LeaveStep::GroupEdit => 22,
-        LeaveStep::RouteEdit => 23,
-        LeaveStep::RouteDelete => 24,
-        LeaveStep::DepotRemoval => 25,
-        LeaveStep::ShellCards => 26,
-        LeaveStep::BandPopover => 27,
-        LeaveStep::Menu => 28,
-        LeaveStep::Toast { .. } => 29,
-        LeaveStep::YardRename => 30,
-        LeaveStep::Settings => 31,
-        LeaveStep::Yard => 32,
-        LeaveStep::Pages => 33,
-        LeaveStep::FirstRun => 34,
-        LeaveStep::Declining => 35,
-        LeaveStep::Filter => 36,
-        LeaveStep::Field => 37,
-        LeaveStep::Drawer => 38,
-        LeaveStep::Context => 39,
-        LeaveStep::InlineCard => 40,
-        LeaveStep::History => 41,
-        LeaveStep::Parked { .. } => 42,
-        LeaveStep::Secret => 43,
-        LeaveStep::Number => 44,
-        LeaveStep::Line => 45,
-        LeaveStep::Pick { .. } => 46,
-        LeaveStep::Words { .. } => 47,
-        LeaveStep::Nothing => 48,
+        LeaveStep::LineSource => 17,
+        LeaveStep::BuildRename => 18,
+        LeaveStep::BuildWorker => 19,
+        LeaveStep::Invite => 20,
+        LeaveStep::Review => 21,
+        LeaveStep::GroupPrompt => 22,
+        LeaveStep::GroupEdit => 23,
+        LeaveStep::RouteEdit => 24,
+        LeaveStep::RouteDelete => 25,
+        LeaveStep::DepotRemoval => 26,
+        LeaveStep::ShellCards => 27,
+        LeaveStep::BandPopover => 28,
+        LeaveStep::Menu => 29,
+        LeaveStep::Toast { .. } => 30,
+        LeaveStep::YardRename => 31,
+        LeaveStep::Settings => 32,
+        LeaveStep::Yard => 33,
+        LeaveStep::Pages => 34,
+        LeaveStep::FirstRun => 35,
+        LeaveStep::Declining => 36,
+        LeaveStep::Filter => 37,
+        LeaveStep::Field => 38,
+        LeaveStep::ToLine => 39,
+        LeaveStep::BeadFull => 40,
+        LeaveStep::DepotPanel => 41,
+        LeaveStep::Drawer => 42,
+        LeaveStep::Context => 43,
+        LeaveStep::InlineCard => 44,
+        LeaveStep::LineEdit => 45,
+        LeaveStep::History => 46,
+        LeaveStep::Parked { .. } => 47,
+        LeaveStep::Secret => 48,
+        LeaveStep::Number => 49,
+        LeaveStep::Line => 50,
+        LeaveStep::Pick { .. } => 51,
+        LeaveStep::Words { .. } => 52,
+        LeaveStep::Nothing => 53,
     };
     after + 1
 }
@@ -245,6 +258,7 @@ fn leave_takes_the_first_step_that_applies() {
                 // it: the sheet's goes.
                 LeaveStep::NewLine
                 | LeaveStep::BuildPlus
+                | LeaveStep::LineSource
                 | LeaveStep::BuildRename
                 | LeaveStep::BuildWorker
                     if both.settings || both.yard || both.pages =>
@@ -253,6 +267,8 @@ fn leave_takes_the_first_step_that_applies() {
                 }
                 // A card in the conversation beside the prompt has the keys.
                 LeaveStep::GroupPrompt if both.in_inline_card => later.step.clone(),
+                // A field on the bead's page has the keys first.
+                LeaveStep::ToLine if both.in_inline_card || both.in_line => later.step.clone(),
                 // A field that has the keys is left with the toast.
                 LeaveStep::Toast { .. } if both.in_secret || both.in_line => {
                     toast(later.step.clone())

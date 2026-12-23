@@ -77,7 +77,7 @@ fn what_an_edit_does_is_said_by_the_buttons_that_are_drawn(cx: &mut TestAppConte
     assert!(drawn(cx, "context prompt text"));
 }
 
-/// A long change gives way in its sheet and scrolls: what the save copies and
+/// A long change gives way in its sheet and scrolls: what the save commits and
 /// weighs, the name it asks for and its buttons stay in view with nothing
 /// scrolled, in body size. A pane at the window's floor has no room for all of
 /// it, so its sheet scrolls, and the buttons come after every line of it.
@@ -89,6 +89,9 @@ fn a_review_keeps_its_consequences_and_buttons_in_view(cx: &mut TestAppContext) 
     let mut line = panel_line(&numbered("the check", 40));
     line["result"]["flows"][0]["source"] = json!("repo@abcdef0");
     yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let checks = numbered("the check", 40);
+    let files = [(".yardr/flows/default/review.md", checks.as_str())];
+    yard.repository("yardr", &"abcdef01".repeat(5), &files);
     for (wide, high) in [(WINDOW_MIN, WINDOW_MIN_H), (960., 640.), (1280., 860.)] {
         let (view, cx) = opened_in_build(&yard, "default", wide, high, cx);
         view.update_in(cx, |v, window, cx| {
@@ -108,12 +111,7 @@ fn a_review_keeps_its_consequences_and_buttons_in_view(cx: &mut TestAppContext) 
         let pane = bounds_of(cx, "flow build");
         let floor = wide == WINDOW_MIN;
         let confirm = bounds_now(cx, &format!("{editor} confirm"));
-        for part in [
-            "review copies",
-            "review weight",
-            "review copy weight",
-            "review typeback words",
-        ] {
+        for part in ["review weight", "review typeback words"] {
             let part = format!("{editor} {part}");
             reads_as_body(cx, &part);
             let at = bounds_now(cx, &part);
@@ -131,7 +129,9 @@ fn a_review_keeps_its_consequences_and_buttons_in_view(cx: &mut TestAppContext) 
         }
         let change = bounds_now(cx, &format!("{editor} review diff"));
         assert!(change.size.height >= px(40.), "{change:?}");
-        assert_eq!(yard.asked("CopyRepoFlows"), Vec::<Value>::new());
+        // The file was read, and nothing written.
+        let asked = yard.asked("DepotFile");
+        assert!(asked.iter().all(|call| call["text"].is_null()), "{asked:?}");
         assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
     }
 }
@@ -470,14 +470,16 @@ fn a_stage_file_saved_from_build_says_so_in_its_panel(cx: &mut TestAppContext) {
 }
 
 /// A stage file's save waits while the line is read again: what it sends goes
-/// by whether the flow is a repository's still, so its copy is never left out.
+/// by whether the flow is a repository's still, or the yard's own.
 #[gpui::test]
-fn a_save_waits_for_the_line_that_says_what_it_copies(cx: &mut TestAppContext) {
+fn a_save_waits_for_the_line_that_says_where_it_goes(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_of_jo(&yard);
     yard.answer("Flows", &panel_flows());
     let line = panel_line(&numbered("the check", 12));
     yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let files = [(".yardr/flows/repo/new.md", "Build it.\n")];
+    yard.repository("yardr", &"abcdef01".repeat(5), &files);
     let (view, cx) = opened_in_build(&yard, "repo", 1200., 800., cx);
     click_on(cx, "build stage new");
     wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
@@ -486,8 +488,8 @@ fn a_save_waits_for_the_line_that_says_what_it_copies(cx: &mut TestAppContext) {
     stage_type(&view, cx, "Build it, then test it.\n");
     let editor = "build stagefile new editor";
     click_on(cx, &format!("{editor} save"));
-    let copies = format!("{editor} review copies");
-    wait(cx, "the review", |cx| drawn(cx, &copies));
+    let weight = format!("{editor} review weight");
+    wait(cx, "the review", |cx| drawn(cx, &weight));
     unlock_as(&view, cx, true, true);
     view.update(cx, |v, cx| {
         assert_eq!(v.model.as_mut().unwrap().reread_line("yardr").len(), 1);
@@ -500,66 +502,56 @@ fn a_save_waits_for_the_line_that_says_what_it_copies(cx: &mut TestAppContext) {
     wait(cx, "the line read", |cx| {
         view.read_with(cx, |v, _| !v.line_stale())
     });
-    assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+    assert_eq!(yard.asked("DepotFile").len(), 1);
     assert_eq!(
         stage_typed(&view, cx).as_deref(),
         Some("Build it, then test it.\n")
     );
-    assert!(drawn(cx, &copies));
+    assert!(drawn(cx, &weight));
     click_on(cx, &format!("{editor} confirm"));
-    wait(cx, "the save", |_| yard.asked("PutStageFile").len() == 1);
-    assert_eq!(yard.asked("CopyRepoFlows").len(), 1);
+    wait(cx, "the save", |_| yard.asked("DepotFile").len() == 2);
+    assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
 }
 
-/// An editor over one repository flow follows it to its copy where the copy
-/// was asked for from another, and where the line was read again before the
-/// yard's answer, as its word of each flow it copied has it be.
+/// An editor over a repository's file follows its flow to the yard's own that
+/// takes its place, and is held there: it is over a file of the repository,
+/// which that flow is not read from.
 #[gpui::test]
-fn an_editor_follows_its_flow_to_a_copy_already_read(cx: &mut TestAppContext) {
+fn an_editor_follows_a_repository_flow_to_the_yard_s_own_and_is_held(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_of_jo(&yard);
     yard.answer("Flows", &panel_flows());
     let mut line = panel_line(&numbered("the check", 12));
-    let flows = line["result"]["flows"].as_array_mut().unwrap();
-    let mut chores = flows[1].clone();
-    chores["name"] = json!("chores");
-    chores["type"] = json!("chore");
-    flows.push(chores);
     yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let files = [(".yardr/flows/repo/new.md", "Build it.\n")];
+    yard.repository("yardr", &"abcdef01".repeat(5), &files);
     let (view, cx) = opened_in_build(&yard, "repo", 1200., 800., cx);
     unlock_as(&view, cx, true, true);
-    view.update_in(cx, |v, window, cx| {
-        let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
-        let of = |flow: usize| stagefile::StageAt::of("yardr", &line.flows[flow], "new");
-        let (repo, chores) = (of(1), of(2));
-        let file = line.flows[2].stages[0].stage_file.clone();
-        v.edit_stage_file(chores, file.as_ref(), false, window, cx);
-        v.ask_copy_flow(repo, window, cx);
-    });
+    click_on(cx, "build stage new");
+    wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
+    click_on(cx, "build read stagefile edit");
+    wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
     stage_type(&view, cx, "Tidy it.\n");
-    for (at, name) in [(1, "yardr.repo"), (2, "chores.local")] {
-        line["result"]["flows"][at]["name"] = json!(name);
-        line["result"]["flows"][at]["source"] = json!("store");
-    }
+    click_on(cx, "build stagefile new editor save");
+    // The flow that governs the same beads now is the first of its type.
+    let flows = line["result"]["flows"].as_array_mut().unwrap();
+    let mut own = flows.remove(1);
+    own["name"] = json!("yardr.repo");
+    own["source"] = json!("store");
+    flows.insert(0, own);
     yard.answer_for("Line", "depot", "yardr", &line.to_string());
     view.update(cx, |v, cx| v.build_read_again("yardr", cx));
-    wait(cx, "the copies read", |cx| {
+    wait(cx, "the line read", |cx| {
         view.read_with(cx, |v, _| !v.line_stale())
-    });
-    let copied = |kind: &str, flow: &str| {
-        json!({"type": kind, "from": "", "flow": flow, "stage_files": 1,
-               "replaced": false, "back": ""})
-    };
-    let made = json!({"depot": "yardr",
-        "flows": [copied("", "yardr.repo"), copied("chore", "chores.local")]});
-    yard.answer("CopyRepoFlows", &json!({ "result": made }).to_string());
-    view.update(cx, |v, cx| v.confirm_copy_flow(cx));
-    wait(cx, "the copy", |cx| {
-        view.read_with(cx, |v, _| v.stage_copy.is_none() && !v.line_stale())
     });
     view.read_with(cx, |v, _| {
         let edit = v.stage_edit.as_ref().unwrap();
-        assert_eq!(edit.at.stage().unwrap().flow, "chores.local");
+        assert_eq!(edit.at.stage().unwrap().flow, "yardr.repo");
     });
+    view.update(cx, |v, cx| v.confirm_stage_edit(cx));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert!(!v.stage_edit.as_ref().unwrap().sending));
+    assert_eq!(yard.asked("DepotFile").len(), 1);
+    assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
     assert_eq!(stage_typed(&view, cx).as_deref(), Some("Tidy it.\n"));
 }

@@ -9,10 +9,11 @@ pub(super) enum View {
     Mode(Mode),
     Plugin(Arc<Plugin>),
 }
-/// Where a step along the rail goes: a view, or the Pages, which stand last
-/// in the rail's top group and are no view.
+/// Where a step along the rail goes: a view, or Work and the Pages, which
+/// stand first and last in the rail's top group and are no view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Stop {
+    Work,
     View(View),
     Pages,
 }
@@ -45,16 +46,19 @@ impl Footplate {
             .collect()
     }
     /// The stop `by` on from the one that shows, around the ends: the views
-    /// in the rail's order, then the Pages where they can be opened. The
+    /// in the rail's order, Work before them, then the Pages where they can be opened. The
     /// Yard and the settings are not in the round, and a step from one of
     /// them is from the view under it.
     pub(super) fn next_stop(&self, by: isize) -> Stop {
         let pages = self.pages_open_here().then_some(Stop::Pages);
-        let round: Vec<Stop> = (self.plugin_rail().into_iter().map(Stop::View))
+        let work = self.model.is_some().then_some(Stop::Work);
+        let round: Vec<Stop> = (work.into_iter())
+            .chain(self.plugin_rail().into_iter().map(Stop::View))
             .chain(pages)
             .collect();
         let current = match self.pages_shown() {
             true => Stop::Pages,
+            false if self.home_open => Stop::Work,
             false => Stop::View(self.rail_view()),
         };
         let at = round.iter().position(|v| v == &current).unwrap_or(0);

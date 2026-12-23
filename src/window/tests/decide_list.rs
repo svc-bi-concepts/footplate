@@ -66,6 +66,8 @@ fn the_column_follows_the_card_the_keys_open(cx: &mut TestAppContext) {
         );
         list.top() <= row.top() && row.bottom() <= list.bottom()
     };
+    // Nothing waits, so no card is open until a key opens the first.
+    cx.simulate_keystrokes("down");
     assert_eq!((opened(cx).0, offset(cx)), (0, px(0.)));
     for n in 1..=12 {
         cx.simulate_keystrokes("down");

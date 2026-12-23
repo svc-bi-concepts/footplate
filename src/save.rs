@@ -57,6 +57,15 @@ pub fn extension(mime: &str) -> &'static str {
     }
 }
 
+/// Whether the file at `path` is one the system may be asked to play: its
+/// name ends in `.mp4`, in any case. The name is the sender's word and picks
+/// the program the system starts, so a film sent as `film.command` is not
+/// opened under that name.
+pub fn is_mp4(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+}
+
 /// The name the picture `hash` is saved under: the name its file was sent
 /// with, where that is one the yard's rule takes (draft.rs) and, on Windows,
 /// one that system keeps a file under, else the hash with the extension `ext`
@@ -199,6 +208,38 @@ pub fn write(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     ))
 }
 
+/// `path` as a `file:` URL. On Windows, `windows`, a path is
+/// `C:\Users\jo` and its URL `file:///C:/Users/jo`: the backslashes are
+/// slashes and the drive stands after three of them, as a share's
+/// `\\host\share` is `file://host/share`. Elsewhere a backslash is a
+/// character of a name, and is encoded as any other.
+pub fn file_url(path: &str, windows: bool) -> String {
+    let drive =
+        windows && matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+    let share = windows && path.starts_with(r"\\");
+    let path = match windows {
+        true => path.replace('\\', "/"),
+        false => path.to_string(),
+    };
+    let mut url = match (drive, share) {
+        (true, _) => "file:///",
+        (_, true) => "file:",
+        _ => "file://",
+    }
+    .to_string();
+    for (at, byte) in path.bytes().enumerate() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                url.push(byte as char)
+            }
+            // The drive's colon stands as it is.
+            b':' if drive && at == 1 => url.push(':'),
+            _ => url.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    url
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +277,23 @@ mod tests {
         assert_eq!(downloads(None, Some(PathBuf::from("jo"))), None);
         assert_eq!(downloads(None, None), None);
         assert_eq!(downloads(Some("dl".into()), None), None);
+    }
+
+    #[test]
+    fn a_film_is_what_ends_in_mp4() {
+        for (name, plays) in [
+            ("film.mp4", true),
+            ("Film.MP4", true),
+            ("film (2).mp4", true),
+            ("film.command", false),
+            ("film.mp4.command", false),
+            ("film.mp4 ", false),
+            ("film", false),
+            ("mp4", false),
+            (".mp4", false),
+        ] {
+            assert_eq!(is_mp4(&here(name)), plays, "{name:?}");
+        }
     }
 
     #[test]
@@ -494,5 +552,21 @@ mod tests {
         let path = write(dir.path(), "dangling.png", b"theirs").unwrap();
         assert_eq!(path, dir.path().join("dangling (2).png"));
         assert!(!nowhere.exists());
+    }
+
+    #[test]
+    fn a_path_is_a_file_url_on_every_system() {
+        // On Windows the drive stands after three slashes, the backslashes
+        // are slashes, and a share is a host.
+        assert_eq!(
+            file_url(r"C:\Users\Jo Smith\film.mp4", true),
+            "file:///C:/Users/Jo%20Smith/film.mp4"
+        );
+        assert_eq!(
+            file_url(r"\\host\share\film.mp4", true),
+            "file://host/share/film.mp4"
+        );
+        // Elsewhere a backslash is a character of a name.
+        assert_eq!(file_url(r"/home/jo/a\b", false), "file:///home/jo/a%5Cb");
     }
 }
