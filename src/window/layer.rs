@@ -34,6 +34,8 @@ pub(crate) enum Layer {
     Feedback,
     /// What is asked for a yard, in its dialog.
     Adding,
+    /// What is asked for a depot, in its dialog.
+    DepotForm,
     /// A session's screen.
     Screen,
     /// A ⋯ menu, or one at the pointer.
@@ -65,6 +67,8 @@ pub(crate) enum Layer {
     RouteEdit,
     /// The question before a route is deleted.
     RouteDelete,
+    /// The question before a depot is removed.
+    DepotRemoval,
     /// The question before Shell cards are switched on.
     ShellCards,
     /// The question before a sign-in is removed.
@@ -104,7 +108,7 @@ impl Layer {
 impl Footplate {
     /// Each layer and whether it stands, the nearest to the person first: the
     /// order Esc leaves them in (`leave_step`).
-    pub(crate) fn layers_standing(&self) -> [(Layer, bool); 33] {
+    pub(crate) fn layers_standing(&self) -> [(Layer, bool); 35] {
         let yard = self.agents_shown() && !self.settings_open;
         let on = |entry| yard && self.yard_entry() == entry;
         let away = self.down.is_some() && !self.reconnecting();
@@ -124,6 +128,7 @@ impl Footplate {
             ),
             (Layer::Feedback, self.feedback.is_some()),
             (Layer::Adding, in_dialog(self.adding.as_ref())),
+            (Layer::DepotForm, self.depots.form.is_some()),
             (Layer::Screen, self.screen_open.is_some()),
             (
                 Layer::Menu,
@@ -151,6 +156,10 @@ impl Footplate {
             (
                 Layer::RouteDelete,
                 on(YardEntry::Routing) && self.agents_route_confirm.is_some(),
+            ),
+            (
+                Layer::DepotRemoval,
+                on(YardEntry::Depots) && self.depots.confirm.is_some(),
             ),
             (
                 Layer::ShellCards,
@@ -238,6 +247,7 @@ impl Footplate {
             | Layer::YardRemoval
             | Layer::Feedback
             | Layer::Adding
+            | Layer::DepotForm
             | Layer::Screen
             | Layer::Menu
             | Layer::Image
@@ -257,6 +267,7 @@ impl Footplate {
             | Layer::GroupEdit
             | Layer::RouteEdit
             | Layer::RouteDelete
+            | Layer::DepotRemoval
             | Layer::Yard
             | Layer::Pages
             | Layer::BuildEditor
@@ -314,12 +325,12 @@ impl Footplate {
         // The Yard view's bands, and what makes one.
         let root = only!(root, [Some(Yard)] =>
             super::Pull, super::ShowGroups, super::ShowMenu, super::NewRoute,
-            super::InviteTeammate,
+            super::InviteTeammate, super::NewDepot,
         );
         // Enter there is the Edit of a band, the Save of a panel or the
         // Delete of the question, as the key hint bar says.
         let root = only!(root,
-            [Some(Yard), Some(GroupEdit), Some(RouteEdit), Some(RouteDelete)] =>
+            [Some(Yard), Some(GroupEdit), Some(RouteEdit), Some(RouteDelete), Some(DepotRemoval)] =>
             super::EditGroup,
         );
         only!(root, [Some(Pages)] =>

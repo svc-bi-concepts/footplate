@@ -3821,9 +3821,10 @@ impl Footplate {
             self.switching = Some(at.saturating_add_signed(by).min(last));
             return cx.notify();
         }
-        // On the Agents view's Routing the arrows walk the stage's routes.
-        if self.routes_walked() {
-            return self.step_routes(by, cx);
+        // On the Yard view's Routing the arrows walk the stage's routes, and
+        // on Depots its depots.
+        if self.routes_walked() || self.depots_shown() {
+            return self.step_rows(by, cx);
         }
         // On the Pages sheet the arrows walk the list of pages.
         if self.pages_shown() {

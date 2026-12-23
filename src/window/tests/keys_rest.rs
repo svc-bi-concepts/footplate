@@ -53,6 +53,7 @@ fn under(layer: Layer) -> Under {
         | Layer::YardRemoval
         | Layer::Feedback
         | Layer::Adding
+        | Layer::DepotForm
         | Layer::Screen
         | Layer::Menu
         | Layer::Image
@@ -65,6 +66,7 @@ fn under(layer: Layer) -> Under {
         | Layer::GroupEdit
         | Layer::RouteEdit
         | Layer::RouteDelete
+        | Layer::DepotRemoval
         | Layer::ShellCards
         | Layer::SignInRemoval
         | Layer::Settings
@@ -93,9 +95,11 @@ fn own(layer: Layer) -> &'static [&'static str] {
         Layer::Switcher => &["ChoiceUp", "ChoiceDown", "enter", "Decide"],
         Layer::GoTo => &["up", "down", "enter", "tab", "shift-tab"],
         // Its button, or another line of the field that has the keys.
-        Layer::Feedback | Layer::Adding => &["enter", "secondary-enter"],
+        Layer::Feedback | Layer::Adding | Layer::DepotForm => &["enter", "secondary-enter"],
         // A form's Save, and a question's button.
-        Layer::GroupEdit | Layer::RouteEdit | Layer::RouteDelete => &["enter", "EditGroup"],
+        Layer::GroupEdit | Layer::RouteEdit | Layer::RouteDelete | Layer::DepotRemoval => {
+            &["enter", "EditGroup"]
+        }
         // Tab leaves the settings for the next row, as it did before.
         Layer::Settings => &["Next", "Previous"],
         // The Yard view's entries and its page's bands, which are in view.
@@ -257,6 +261,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         yard_removal,
         feedback,
         adding,
+        depot_form,
         screen,
         picture_menu,
         image,
@@ -276,6 +281,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         group_edit,
         route_edit,
         route_delete,
+        depot_removal,
         shell_cards,
         band_popover,
         menu,
@@ -323,6 +329,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         (Layer::YardRemoval, yard_removal),
         (Layer::Feedback, feedback),
         (Layer::Adding, adding),
+        (Layer::DepotForm, depot_form),
         (Layer::Screen, screen),
         (Layer::Menu, menu || card_menu || picture_menu),
         (Layer::Image, image),
@@ -339,6 +346,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         (Layer::GroupEdit, group_edit),
         (Layer::RouteEdit, route_edit),
         (Layer::RouteDelete, route_delete),
+        (Layer::DepotRemoval, depot_removal),
         (Layer::ShellCards, shell_cards),
         (Layer::SignInRemoval, band_popover),
         (Layer::Settings, settings),
@@ -547,6 +555,10 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
         }
         Layer::Feedback => cx.dispatch_action(SendFeedback),
         Layer::Adding => cx.dispatch_action(NewYard),
+        Layer::DepotForm => {
+            entry(cx, "depots", "agents entry depots");
+            view.update_in(cx, |v, window, cx| v.stand_depot_form(None, window, cx));
+        }
         Layer::Screen => view.update_in(cx, |v, window, cx| {
             v.open_screen("s-1".into(), window, cx);
         }),
@@ -607,6 +619,20 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
         Layer::RouteDelete => {
             entry(cx, "routing", "agents route r-1");
             cx.simulate_keystrokes("down secondary-backspace");
+        }
+        Layer::DepotRemoval => {
+            entry(cx, "depots", "agents entry depots");
+            view.update(cx, |v, cx| {
+                v.depots.read = Some(vec![setup::Depot {
+                    name: "web".into(),
+                    path: "/srv/web".into(),
+                    kind: "git".into(),
+                    base: "main".into(),
+                    test: String::new(),
+                }]);
+                v.depots.confirm = Some("web".into());
+                cx.notify();
+            });
         }
         Layer::ShellCards => {
             entry(cx, "agents-you", "shell cards switch");

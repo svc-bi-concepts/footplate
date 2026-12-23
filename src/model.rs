@@ -1504,6 +1504,8 @@ pub enum Undo {
     Group,
     /// The Yard view: the last change of a route.
     Route,
+    /// The Yard view: the last save of a depot.
+    Depot,
     /// The words Esc cleared from an ask's card. A secret never comes here.
     Words {
         bead: String,
@@ -1540,6 +1542,7 @@ impl NoticeAct {
             NoticeAct::Undo(Undo::Line(_)) => "toast undo line",
             NoticeAct::Undo(Undo::Group) => "toast undo group",
             NoticeAct::Undo(Undo::Route) => "toast undo route",
+            NoticeAct::Undo(Undo::Depot) => "toast undo depot",
             NoticeAct::Undo(Undo::Words { .. }) => "toast undo words",
             NoticeAct::Change { .. } => "toast take back",
             NoticeAct::Show(_) => "toast show",
@@ -1559,6 +1562,7 @@ impl Undo {
             Undo::Line(_) => "New Line",
             Undo::Group => "Group Change",
             Undo::Route => "Route Change",
+            Undo::Depot => "Depot Change",
             Undo::Words { .. } => "Clear Draft",
         }
     }
@@ -2818,6 +2822,9 @@ pub struct Model {
     /// The yard has no Flows call: as above, for the flows half of the
     /// Lines view.
     flows_too_old: bool,
+    /// How often the yard said that a depot was added, changed or removed:
+    /// the Depots page reads its list again as this moves on.
+    depots_told: u64,
     /// The read of one depot's line, as `Line` answered it, for the
     /// context drawer and Build: none where neither asked for it, where
     /// the yard serves no such call to this window, and where the read
@@ -3368,6 +3375,7 @@ impl Model {
             flows: state.flows,
             arrivals_too_old: state.arrivals_too_old,
             flows_too_old: state.flows_too_old,
+            depots_told: 0,
             operator: state.operator,
             grants: state.grants,
             grants_too_old: state.grants_too_old,
@@ -3568,6 +3576,8 @@ impl Model {
             ),
         };
         found.room = self.room;
+        // A depot may have changed while the yard was away.
+        found.depots_told = self.depots_told + 1;
         // The counts carry on before a row opens and reads, so that a late
         // answer to the model that is gone is known as older than this one's.
         found.line_generation = self.line_generation;
@@ -6999,6 +7009,11 @@ impl Model {
     /// One line's flows as served, when the yard serves the line.
     pub fn depot(&self, name: &str) -> Option<&FlowDepot> {
         self.flows.depots.iter().find(|d| d.name == name)
+    }
+
+    /// How often the yard said that a depot changed.
+    pub fn depots_told(&self) -> u64 {
+        self.depots_told
     }
 
     /// The lines of the Flows view in the served order, travelling or
@@ -11923,6 +11938,9 @@ impl Model {
         if arrivals {
             effects.extend(self.gated(Read::Arrivals));
         }
+        if e.kind.starts_with("depot_") {
+            self.depots_told += 1;
+        }
         if arrivals || e.kind.as_str() == "depot_removed" {
             effects.extend(self.gated(Read::Flows));
         }
@@ -14412,6 +14430,10 @@ pub fn build_discuss_words(about: &Discussed) -> String {
     }
     words
 }
+
+/// What Ask Yardmaster… puts in its line for a new depot, for the person to
+/// finish.
+pub const DEPOT_WANTED: &str = "Please add a depot to this yard. Clone it from: ";
 
 /// The yardmaster's line with `words` put in it: in place of nothing, after
 /// what was typed, or left as it is where they stand in it already.

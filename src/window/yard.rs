@@ -67,6 +67,9 @@ pub(crate) enum YardEntry {
     Grants,
     /// A pairing of one more device of the operator's.
     PairPhone,
+    /// The yard's depots: the folders and repositories its work is done in,
+    /// added, changed and removed through the yardr of the yard's home.
+    Depots,
     /// Where the yard's web view and its live pages are reached from this
     /// machine: kept in footplate's own file, but each the open yard's.
     Connection,
@@ -81,7 +84,7 @@ pub(crate) enum YardEntry {
 
 impl YardEntry {
     /// The entries in the order the list has them.
-    pub const ALL: [YardEntry; 10] = [
+    pub const ALL: [YardEntry; 11] = [
         YardEntry::Providers,
         YardEntry::Groups,
         YardEntry::Routing,
@@ -89,6 +92,7 @@ impl YardEntry {
         YardEntry::Teammates,
         YardEntry::Grants,
         YardEntry::PairPhone,
+        YardEntry::Depots,
         YardEntry::Connection,
         YardEntry::Telemetry,
         YardEntry::StartAtLogin,
@@ -104,6 +108,7 @@ impl YardEntry {
             YardEntry::Teammates => "Teammates",
             YardEntry::Grants => "Grants",
             YardEntry::PairPhone => "Pair a Phone",
+            YardEntry::Depots => "Depots",
             YardEntry::Connection => "Connection",
             YardEntry::Telemetry => "Telemetry",
             YardEntry::StartAtLogin => "Start at Login",
@@ -120,6 +125,7 @@ impl YardEntry {
             YardEntry::Teammates => "teammates",
             YardEntry::Grants => "grants",
             YardEntry::PairPhone => "pairing",
+            YardEntry::Depots => "depots",
             YardEntry::Connection => "connection",
             YardEntry::Telemetry => "telemetry",
             YardEntry::StartAtLogin => "start-at-login",
@@ -204,9 +210,10 @@ impl Group {
             | YardEntry::Routing
             | YardEntry::AgentsYou => Group::Agents,
             YardEntry::Teammates | YardEntry::Grants | YardEntry::PairPhone => Group::People,
-            YardEntry::Connection | YardEntry::Telemetry | YardEntry::StartAtLogin => {
-                Group::ThisYard
-            }
+            YardEntry::Depots
+            | YardEntry::Connection
+            | YardEntry::Telemetry
+            | YardEntry::StartAtLogin => Group::ThisYard,
         }
     }
 }
@@ -269,6 +276,9 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
             // Read by the yard's operator alone; a yard too old for one
             // says so in its page.
             YardEntry::Teammates | YardEntry::Grants => facts.held && facts.operator,
+            // So are the depots; those of a yard at an address are listed as
+            // the yard tells of them, and changed where it runs.
+            YardEntry::Depots => facts.held && facts.operator,
             YardEntry::PairPhone => facts.held && facts.pairing,
             // The switch is drawn from the yard's answer to the operator.
             YardEntry::Telemetry => facts.held && facts.telemetry,
@@ -1379,6 +1389,7 @@ mod tests {
                 "Teammates",
                 "Grants",
                 "Pair a Phone",
+                "Depots",
                 "Connection",
                 "Telemetry",
                 "Start at Login"

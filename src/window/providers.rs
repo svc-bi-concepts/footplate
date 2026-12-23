@@ -1994,6 +1994,8 @@ impl Footplate {
         }
         self.agents_route_confirm = None;
         self.agents_route_failed = None;
+        self.depots.confirm = None;
+        self.depots.failed = None;
         self.providers_failed = None;
         self.providers_confirm = None;
         self.providers_menu = None;

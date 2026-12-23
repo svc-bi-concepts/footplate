@@ -396,23 +396,23 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
         KeysView::Settings => vec![("escape", "back to what was open")],
         KeysView::Agents => vec![
             ("tab · shift-tab", "the next, the previous row, then page"),
-            ("↑↓", "the route before, after, on Routing"),
+            ("↑↓", "the row before, after, on Routing and Depots"),
             ("space", "turn the row's switch on or off"),
             (
                 "enter",
-                "edit an agent group or a route's links, or save the edit",
+                "edit an agent group, a route's links or a depot, or save the edit",
             ),
             (
                 "secondary-z",
                 "put back what the last edit, add or delete did",
             ),
-            ("n", "a new route, on Routing"),
+            ("n", "a new route, on Routing, or depot, on Depots"),
             (".", "open the row's menu"),
             ("g", "a provider's groups, a route's group"),
             ("secondary-r", "ask the providers' limits again"),
             (
                 "secondary-backspace",
-                "remove a provider's sign-in, or delete a route, after asking",
+                "remove a sign-in, a route or a depot, after asking",
             ),
             (
                 "secondary-c",

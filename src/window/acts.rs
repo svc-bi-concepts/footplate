@@ -67,6 +67,7 @@ fn entry(id: Id) -> Option<YardEntry> {
         Id::OpenTeammates => YardEntry::Teammates,
         Id::OpenGrants => YardEntry::Grants,
         Id::OpenPairing => YardEntry::PairPhone,
+        Id::OpenDepots => YardEntry::Depots,
         Id::OpenConnection => YardEntry::Connection,
         Id::OpenTelemetry => YardEntry::Telemetry,
         Id::OpenStartAtLogin => YardEntry::StartAtLogin,
@@ -262,6 +263,7 @@ impl Footplate {
             | Id::OpenTeammates
             | Id::OpenGrants
             | Id::OpenPairing
+            | Id::OpenDepots
             | Id::OpenConnection
             | Id::OpenTelemetry
             | Id::OpenStartAtLogin => {
@@ -279,6 +281,9 @@ impl Footplate {
                 !self.covered()
                     && !self.route_panel_shown()
                     && self.can_in(Id::OpenRouting, "", window, cx)
+            }
+            Id::YardNewDepot => {
+                !self.covered() && self.adds_depots() && self.can_in(Id::OpenDepots, "", window, cx)
             }
             Id::BandToggle => self.band_switches(),
             Id::BandEdit => self.band_edits(),
@@ -398,6 +403,7 @@ impl Footplate {
             | Id::OpenGroups
             | Id::OpenRouting
             | Id::OpenAgentsYou
+            | Id::OpenDepots
             | Id::OpenConnection
             | Id::OpenTelemetry
             | Id::OpenStartAtLogin => {
@@ -418,7 +424,14 @@ impl Footplate {
                 }
                 self.new_route(window, cx);
             }
+            Id::YardNewDepot => {
+                if !self.depots_shown() {
+                    self.open_entry(YardEntry::Depots, window, cx);
+                }
+                self.new_depot(window, cx);
+            }
             Id::BandToggle => self.pull_walked(cx),
+            Id::BandEdit if self.depots_shown() => self.depot_enter(window, cx),
             Id::BandEdit => match self.routes_walked() {
                 true => self.route_enter(window, cx),
                 false => self.edit_walked(cx),
@@ -504,6 +517,7 @@ impl Footplate {
             Layer::StopQuestion,
             Layer::Feedback,
             Layer::Adding,
+            Layer::DepotForm,
             Layer::FirstRun,
             Layer::Away,
         ])
@@ -662,6 +676,7 @@ impl Footplate {
             && match self.yard_entry() {
                 YardEntry::Groups => self.acted_band().is_some(),
                 YardEntry::Routing => self.acted_route().is_some(),
+                YardEntry::Depots => self.acted_depot().is_some(),
                 _ => false,
             }
     }
@@ -671,6 +686,7 @@ impl Footplate {
     fn band_removes(&self) -> bool {
         match self.yard_entry() {
             YardEntry::Routing => self.acted_route().is_some(),
+            YardEntry::Depots => self.acted_depot().is_some(),
             YardEntry::Providers => self.acted_band().is_some_and(|key| {
                 (self.provider_band_acts().iter())
                     .any(|band| band.key == key && !band.removes.is_empty())
@@ -750,6 +766,9 @@ impl Footplate {
         if self.people_shown().is_some() {
             return self.answer_back(window, cx);
         }
+        if self.depots_shown() {
+            return self.undo_depot_save(cx);
+        }
         match (self.agents_shown(), self.routes_walked()) {
             (true, true) => self.undo_route_save(cx),
             (true, false) => self.undo_group_save(cx),
@@ -801,6 +820,9 @@ impl Footplate {
         if !self.bands_have_keys() || self.key_context(window, cx) != AGENTS_CONTEXT {
             return None;
         }
+        if self.depots_shown() {
+            return self.depots.undo.as_ref().map(|_| "Depot Change");
+        }
         match self.routes_walked() {
             true => self.agents_route_saved.as_ref().map(|_| "Route Change"),
             false => self.agents_saved.as_ref().map(|_| "Group Change"),
@@ -829,6 +851,7 @@ impl Footplate {
             voice: self.voice.is_some(),
             flow_view: self.flow_in_view(),
             routing: self.routes_walked(),
+            depots: self.depots_shown(),
             card_whole: self.card_in_view().is_some_and(whole),
             undo: self.undo_stands(window, cx),
             feedback: self.means.feedback.is_some(),

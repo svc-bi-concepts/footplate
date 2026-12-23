@@ -33,6 +33,9 @@ use crate::fetch::{Machine, Wanted, started};
 /// `up` waits for three servers; none of them is near this.
 const LONGEST: Duration = Duration::from_secs(5 * 60);
 
+/// How long a clone may take: a large repository over a slow line.
+const CLONE_LONGEST: Duration = Duration::from_secs(60 * 60);
+
 /// The most that is read of what a command prints.
 const MOST: u64 = 4 * 1024 * 1024;
 
@@ -91,6 +94,35 @@ pub struct ListedFlow {
     pub source: String,
 }
 
+/// A depot as the yard keeps it: a repository (`git`) or a plain folder
+/// (`dir`) that beads are worked in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Depot {
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub kind: String,
+    /// The branch beads start from; empty for a plain folder.
+    #[serde(default)]
+    pub base: String,
+    /// The command that tests the project; empty where it has none.
+    #[serde(default)]
+    pub test: String,
+}
+
+impl Depot {
+    /// Whether it is a plain folder, which has no base.
+    pub fn is_dir(&self) -> bool {
+        self.kind == "dir"
+    }
+
+    fn read(json: Value, what: &str) -> Result<Depot, String> {
+        serde_json::from_value(json)
+            .map_err(|_| format!("yardr {what} answered what footplate cannot read."))
+    }
+}
+
 /// The `cmd=` setting that `group add` and `group set` take for `cmd`. A
 /// command that reads as JSON (`true`, `3`) is written as a JSON string,
 /// since a setting keeps a JSON value's type and a command is a string.
@@ -127,21 +159,28 @@ impl Yardr {
     /// Runs one command to its end, with nothing to read, and reads the
     /// JSON it printed.
     pub fn run(&self, words: &[&str], names: &[&str]) -> Result<Ran, String> {
+        self.ran(words, names, false).map(|(ran, _)| ran)
+    }
+
+    /// [`Yardr::run`] with what is written beside the answer, for a command
+    /// that `clones`: git speaks there. Empty for any other, since a daemon
+    /// that a command starts would keep that pipe open.
+    fn ran(&self, words: &[&str], names: &[&str], clones: bool) -> Result<(Ran, String), String> {
         let what = words.first().copied().unwrap_or_default();
-        let (status, text) = self.printed(words, names)?;
+        let (status, text, beside) = self.printed(words, names, clones)?;
         let json = serde_json::from_slice(&text).map_err(|_| {
             format!("yardr {what} answered what footplate cannot read (status {status}).")
         })?;
-        Ok(Ran { status, json })
+        Ok((Ran { status, json }, beside))
     }
 
     /// Runs one command whose success is its status: `depot flow` prints a
     /// sentence and `flow rm` nothing, `--json` or not. A refusal is JSON as
     /// any other's.
     fn told(&self, words: &[&str], names: &[&str], what: &str) -> Result<(), String> {
-        match self.printed(words, names)? {
-            (0, _) => Ok(()),
-            (status, text) => Ran {
+        match self.printed(words, names, false)? {
+            (0, ..) => Ok(()),
+            (status, text, _) => Ran {
                 status,
                 json: serde_json::from_slice(&text).unwrap_or_default(),
             }
@@ -150,43 +189,56 @@ impl Yardr {
         }
     }
 
-    /// Runs one command to its end, with nothing to read: its exit status
-    /// and what it printed.
-    fn printed(&self, words: &[&str], names: &[&str]) -> Result<(i32, Vec<u8>), String> {
+    /// Runs one command to its end, with nothing to read: its exit status,
+    /// what it printed, and for one that `clones` what was written beside it.
+    /// Git asks for no login then: there is nobody at a terminal to give one.
+    fn printed(
+        &self,
+        words: &[&str],
+        names: &[&str],
+        clones: bool,
+    ) -> Result<(i32, Vec<u8>, String), String> {
         let what = words.first().copied().unwrap_or_default();
-        let mut child = started(
-            self.command(words, names)?
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null()),
-        )
+        let mut command = self.command(words, names)?;
+        let longest = match clones {
+            true => CLONE_LONGEST,
+            false => LONGEST,
+        };
+        if clones {
+            command.env("GIT_TERMINAL_PROMPT", "0");
+        }
+        let mut child = started(command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(
+            match clones {
+                true => Stdio::piped(),
+                false => Stdio::null(),
+            },
+        ))
         .map_err(|err| format!("yardr could not be started ({err})."))?;
-        let out = child.stdout.take();
-        let reading = thread::spawn(move || {
-            let mut text = Vec::new();
-            if let Some(out) = out {
-                let _ = out.take(MOST).read_to_end(&mut text);
-            }
-            text
-        });
+        let reading = child.stdout.take().map(read_whole);
+        let beside = child.stderr.take().map(read_whole);
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() > LONGEST => {
+                Ok(None) if started.elapsed() > longest => {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(format!(
                         "yardr {what} did not end in {} minutes, and was stopped.",
-                        LONGEST.as_secs() / 60
+                        longest.as_secs() / 60
                     ));
                 }
                 Ok(None) => thread::sleep(Duration::from_millis(20)),
                 Err(err) => return Err(format!("yardr {what} was lost ({err}).")),
             }
         };
-        let text = reading.join().unwrap_or_default();
-        Ok((status.code().unwrap_or(-1), text))
+        let [text, beside] = [reading, beside].map(|reading| {
+            reading
+                .and_then(|reading| reading.join().ok())
+                .unwrap_or_default()
+        });
+        let beside = String::from_utf8_lossy(&beside).into_owned();
+        Ok((status.code().unwrap_or(-1), text, beside))
     }
 
     pub fn add_group(&self, name: &str, options: &[String]) -> Result<(), String> {
@@ -561,12 +613,80 @@ impl Yardr {
         harness: &str,
         operator: &str,
     ) -> Result<(), String> {
-        let dir = dir.to_str().ok_or("The folder's path is no text.")?;
-        let base = base.map(|base| format!("--base={base}"));
-        let mut words = vec!["depot", "add"];
-        words.extend(base.as_deref());
-        self.run(&words, &[name, dir])?.done("depot add")?;
+        self.put_depot(&Depot {
+            name: name.to_string(),
+            path: dir
+                .to_str()
+                .ok_or("The folder's path is no text.")?
+                .to_string(),
+            base: base.unwrap_or_default().to_string(),
+            ..Depot::default()
+        })?;
+        self.init_depot(name, harness, operator)
+    }
 
+    /// The yard's depots, by name.
+    pub fn depots(&self) -> Result<Vec<Depot>, String> {
+        let listed = self.run(&["depot", "list"], &[])?.done("depot list")?;
+        serde_json::from_value(listed)
+            .map_err(|_| "yardr depot list answered what footplate cannot read.".to_string())
+    }
+
+    /// The depot `name` as the yard has it now.
+    pub fn depot_now(&self, name: &str) -> Result<Depot, String> {
+        let shown = self.run(&["depot", "show"], &[name])?;
+        Depot::read(shown.done("depot show")?, "depot show")
+    }
+
+    /// Makes `depot` one of the yard's, or changes the one of its name to
+    /// exactly this: yardr replaces its record whole, and checks that the base
+    /// is a branch of the folder. With no kind yardr takes a checkout for a
+    /// repository and else a plain folder, and with no base the checkout's own
+    /// default.
+    pub fn put_depot(&self, depot: &Depot) -> Result<Depot, String> {
+        let flags: Vec<String> = [
+            ("kind", &depot.kind),
+            ("base", &depot.base),
+            ("test", &depot.test),
+        ]
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(flag, value)| format!("--{flag}={value}"))
+        .collect();
+        let mut words = vec!["depot", "add"];
+        words.extend(flags.iter().map(String::as_str));
+        let put = self
+            .run(&words, &[&depot.name, &depot.path])?
+            .done("depot add")?;
+        Depot::read(put, "depot add")
+    }
+
+    /// Clones `url` into the yard's own depots folder and makes the clone the
+    /// depot `name`, on the repository's default branch. A clone that fails
+    /// is told in git's words, which yardr writes beside its answer.
+    pub fn clone_depot(&self, name: &str, url: &str, test: &str) -> Result<Depot, String> {
+        let (clone, test) = (format!("--clone={url}"), format!("--test={test}"));
+        let words = ["depot", "add", clone.as_str(), test.as_str()];
+        let (ran, beside) = self.ran(&words, &[name], true)?;
+        match ran.done("depot add") {
+            Ok(added) => Depot::read(added, "depot add"),
+            Err(why) => Err(clone_failed(why, &beside)),
+        }
+    }
+
+    /// Takes the depot `name` out of the yard, with the routes and the flow
+    /// that are its own: yardr refuses it while beads or sessions are in it,
+    /// and leaves every file where it is.
+    pub fn remove_depot(&self, name: &str) -> Result<(), String> {
+        self.run(&["depot", "rm"], &[name])?
+            .done("depot rm")
+            .map(|_| ())
+    }
+
+    /// Sets the depot `name` up from the yard's pack: its flow, its groups on
+    /// `harness` and its routes. What the import still asks for is answered as
+    /// the first run does.
+    pub fn init_depot(&self, name: &str, harness: &str, operator: &str) -> Result<(), String> {
         let mut answers: Vec<String> = Vec::new();
         // The import asks for what it lacks, and for nothing twice: a few
         // rounds answer it, or it is asking for what is not known here.
@@ -619,6 +739,64 @@ impl Yardr {
             .done("subscribe")
             .map(|_| ())
     }
+}
+
+/// Reads `out` to its end on a thread of its own, up to [`MOST`].
+fn read_whole(out: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = out.take(MOST).read_to_end(&mut text);
+        text
+    })
+}
+
+/// Why a clone did not go: git's own words from `beside`, where yardr's
+/// answer says only that git ended with a status, else yardr's.
+fn clone_failed(why: String, beside: &str) -> String {
+    let said: Vec<&str> = beside
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.to_lowercase().starts_with("cloning "))
+        .skip_while(|line| line.is_empty())
+        .take_while(|line| !line.is_empty())
+        .map(|line| line.strip_prefix("fatal: ").unwrap_or(line))
+        .collect();
+    match why.starts_with("git clone") && !said.is_empty() {
+        true => format!("Git: {}", without_login(&said.join(" "))),
+        false => without_login(&why),
+    }
+}
+
+/// `text` with no login in the addresses it names: a name and a token can
+/// stand in one before its `@`.
+fn without_login(text: &str) -> String {
+    let mut parts = text.split("://");
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |said, rest| {
+        let end = rest
+            .find(|c: char| c == '/' || c.is_whitespace() || c == '\'')
+            .unwrap_or(rest.len());
+        let host = rest[..end].rfind('@').map_or(0, |at| at + 1);
+        format!("{said}://{}", &rest[host..])
+    })
+}
+
+/// The name a repository's depot gets to begin with: the last word of its
+/// address, without its `.git`.
+pub fn clone_name(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/');
+    let last = url.rsplit(['/', ':']).next().unwrap_or_default();
+    depot_name(Path::new(last.strip_suffix(".git").unwrap_or(last)))
+}
+
+/// Why no depot can be called `name`, as yardr has it; none where one can.
+pub fn depot_name_held(name: &str) -> Option<&'static str> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let good = name.starts_with(plain)
+        && name
+            .chars()
+            .all(|c| plain(c) || matches!(c, '.' | '_' | '-'));
+    (!good).then_some("Use lowercase letters, digits, dots, dashes or underscores, and begin with a letter or a digit.")
 }
 
 /// The flag that answers one entry of the import's `missing`, which is
@@ -3688,6 +3866,81 @@ mod tests {
             Need::read(r#"{"need":"open_url","url":"file:///etc/passwd"}"#),
             None
         );
+    }
+
+    /// The depot commands are arguments, each value its own: a record is
+    /// written whole with what it has, a clone has its address and no base,
+    /// and a depot goes by its name.
+    #[test]
+    fn the_depot_commands_write_the_whole_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut yardr = yardr(dir.path());
+        yardr.home = None;
+        let program = yardr.program.clone();
+        let record = json!({"name": "web", "path": "/srv/web", "kind": "git",
+            "base": "main", "test": "make $(id)"});
+        for command in ["depot-show", "depot-add"] {
+            standin::answers(&program, command, 0, &record);
+        }
+        standin::answers(&program, "depot-list", 0, &json!([record]));
+        standin::answers(&program, "depot-rm", 0, &json!({"depot": "web"}));
+        let web = yardr.depot_now("web").unwrap();
+        assert_eq!(yardr.depots().unwrap(), [web.clone()]);
+        assert!(!web.is_dir());
+        assert_eq!(yardr.put_depot(&web).unwrap(), web);
+        let folder = Depot {
+            name: "notes".into(),
+            path: "/srv/notes".into(),
+            ..Depot::default()
+        };
+        yardr.put_depot(&folder).unwrap();
+        yardr.clone_depot("web", "git@h:a/web.git", "").unwrap();
+        yardr.remove_depot("web").unwrap();
+        assert_eq!(
+            standin::calls(&program),
+            [
+                "[depot] [show] [--json] [--] [web]",
+                "[depot] [list] [--json]",
+                "[depot] [add] [--kind=git] [--base=main] [--test=make $(id)] [--json] [--] [web] [/srv/web]",
+                "[depot] [add] [--json] [--] [notes] [/srv/notes]",
+                "[depot] [add] [--clone=git@h:a/web.git] [--test=] [--json] [--] [web]",
+                "[depot] [rm] [--json] [--] [web]",
+            ]
+        );
+    }
+
+    /// A clone that fails is told in git's words, and no login that stands
+    /// in an address is said.
+    #[test]
+    fn a_failed_clone_says_git_s_words_and_no_login() {
+        let beside = "Cloning into '/y/depots/web'...\nfatal: unable to access 'https://jo:s3cret@example.org/web.git/': Could not resolve host\n";
+        assert_eq!(
+            clone_failed("git clone: exit status 128".into(), beside),
+            "Git: unable to access 'https://example.org/web.git/': Could not resolve host"
+        );
+        assert_eq!(
+            clone_failed("/y/depots/web already exists".into(), beside),
+            "/y/depots/web already exists"
+        );
+        assert_eq!(without_login("a@b is no address"), "a@b is no address");
+    }
+
+    #[test]
+    fn a_depot_s_name_comes_from_its_address_and_is_held_as_yardr_holds_it() {
+        for (url, name) in [
+            ("https://example.org/acme/Web.git", "web"),
+            ("git@example.org:acme/web-site.git", "web-site"),
+            ("https://example.org/acme/web/", "web"),
+            ("", ""),
+        ] {
+            assert_eq!(clone_name(url), name, "{url}");
+        }
+        for good in ["web", "2nd", "a.b_c-d"] {
+            assert_eq!(depot_name_held(good), None, "{good}");
+        }
+        for bad in ["", "Web", "-web", ".web", "my web", "a/b"] {
+            assert!(depot_name_held(bad).is_some(), "{bad}");
+        }
     }
 
     /// The base branch of a folder is the one it has checked out, and a

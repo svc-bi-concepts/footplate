@@ -4585,6 +4585,7 @@ impl Footplate {
                 model::Undo::Line(restore) => self.undo_new_line(*restore, cx),
                 model::Undo::Group => self.undo_group_save(cx),
                 model::Undo::Route => self.undo_route_save(cx),
+                model::Undo::Depot => self.undo_depot_save(cx),
                 model::Undo::Words { bead, ask, text } => {
                     self.draft_back(bead, ask, text, window, cx)
                 }
@@ -6121,6 +6122,8 @@ pub(crate) struct LeaveState {
     pub feedback: bool,
     /// What is asked for a yard, in its dialog.
     pub adding: bool,
+    /// What is asked for a depot, in its dialog.
+    pub depot_form: bool,
     /// A session's screen, over the window.
     pub screen: bool,
     /// The menu of a picture.
@@ -6156,6 +6159,8 @@ pub(crate) struct LeaveState {
     pub route_edit: bool,
     /// The question before a route is deleted.
     pub route_delete: bool,
+    /// The question before a depot is removed.
+    pub depot_removal: bool,
     /// The question before Shell cards are switched on.
     pub shell_cards: bool,
     /// The Yard view's Agents & you, where that switch is.
@@ -6230,6 +6235,8 @@ pub(crate) enum LeaveStep {
     PluginRemoval,
     YardRemoval,
     Feedback,
+    /// What is asked for a depot.
+    DepotForm,
     Screen,
     PictureMenu,
     Image,
@@ -6250,6 +6257,7 @@ pub(crate) enum LeaveStep {
     GroupEdit,
     RouteEdit,
     RouteDelete,
+    DepotRemoval,
     ShellCards,
     BandPopover,
     Menu,
@@ -6307,6 +6315,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.feedback => LeaveStep::Feedback,
         // What is asked for a yard stands over all that is under it here.
         _ if state.adding => LeaveStep::Adding,
+        _ if state.depot_form => LeaveStep::DepotForm,
         _ if state.screen => LeaveStep::Screen,
         _ if state.picture_menu => LeaveStep::PictureMenu,
         _ if state.image => LeaveStep::Image,
@@ -6338,6 +6347,8 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         // So does a route's, and its Delete popover, sending nothing.
         _ if state.route_edit && state.yard => LeaveStep::RouteEdit,
         _ if state.route_delete && state.yard => LeaveStep::RouteDelete,
+        // And the question before a depot is removed.
+        _ if state.depot_removal && state.yard => LeaveStep::DepotRemoval,
         // The Shell cards confirm shuts first, sending nothing, and the
         // view stays.
         _ if state.shell_cards && state.agents_you => LeaveStep::ShellCards,
@@ -6457,6 +6468,7 @@ impl Footplate {
             yard_removal: self.yard_removing.is_some(),
             feedback: self.feedback.is_some(),
             adding: in_dialog(self.adding.as_ref()),
+            depot_form: self.depots.form.is_some(),
             screen: self.screen_open.is_some(),
             picture_menu: self.picture_menu.is_some(),
             image: self.image_open.is_some(),
@@ -6481,11 +6493,13 @@ impl Footplate {
             group_edit: self.group_panel_shown(),
             route_edit: self.route_panel_shown(),
             route_delete: self.agents_route_confirm.is_some(),
+            depot_removal: self.depots.confirm.is_some(),
             shell_cards: self.shell_cards_confirm,
             agents_you: self.agents_you_shown(),
             band_popover: self.agents_failed.is_some()
                 || self.agents_undo_failed.is_some()
                 || self.agents_route_failed.is_some()
+                || self.depots.failed.is_some()
                 || self.providers_failed.is_some()
                 || self.providers_confirm.is_some(),
             menu: self.providers_menu.is_some(),
@@ -6559,6 +6573,7 @@ impl Footplate {
             LeaveStep::YardRemoval => self.keep_yard(cx),
             LeaveStep::Feedback => self.shut_feedback(window, cx),
             LeaveStep::Adding | LeaveStep::YardRename => self.leave_adding(window, cx),
+            LeaveStep::DepotForm => self.leave_depot_form(cx),
             LeaveStep::Screen => self.shut_screen(window, cx),
             LeaveStep::PictureMenu => self.shut_picture_menu(cx),
             LeaveStep::Image => self.shut_image(window, cx),
@@ -6580,11 +6595,13 @@ impl Footplate {
             LeaveStep::GroupEdit => self.shut_group_edit(Some(window), cx),
             LeaveStep::RouteEdit => self.shut_route_edit(Some(window), cx),
             LeaveStep::RouteDelete => self.cancel_delete_route(cx),
+            LeaveStep::DepotRemoval => self.cancel_remove_depot(cx),
             LeaveStep::ShellCards => self.shell_cards_cancel(cx),
             LeaveStep::BandPopover => {
                 self.agents_failed = None;
                 self.agents_undo_failed = None;
                 self.agents_route_failed = None;
+                self.depots.failed = None;
                 self.providers_failed = None;
                 self.providers_confirm = None;
                 cx.notify();

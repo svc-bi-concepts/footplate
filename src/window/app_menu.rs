@@ -213,7 +213,13 @@ impl Footplate {
         if self.app_menu.is_open() {
             return self.shut_app_menu(window, cx);
         }
-        let waits = self.stands(&[Layer::Keys, Layer::About, Layer::Feedback, Layer::Adding]);
+        let waits = self.stands(&[
+            Layer::Keys,
+            Layer::About,
+            Layer::Feedback,
+            Layer::Adding,
+            Layer::DepotForm,
+        ]);
         if waits || self.means.apple {
             return;
         }

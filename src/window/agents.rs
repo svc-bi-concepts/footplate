@@ -1824,6 +1824,7 @@ impl Footplate {
                 .map(|band| band.key)
                 .collect(),
             YardEntry::Routing => self.route_ids(),
+            YardEntry::Depots => self.depot_names(),
             YardEntry::AgentsYou
             | YardEntry::Teammates
             | YardEntry::Grants
@@ -1863,11 +1864,12 @@ impl Footplate {
         Some(((*route).clone(), stage.to_string()))
     }
 
-    /// ↑ and ↓ on Routing: the route before or after the one walked to,
-    /// the first or the last where none is, and no further past either end.
-    pub(crate) fn step_routes(&mut self, by: isize, cx: &mut Context<Self>) {
+    /// ↑ and ↓ on Routing and on Depots: the row before or after the one
+    /// walked to, the first or the last where none is, and no further past
+    /// either end.
+    pub(crate) fn step_rows(&mut self, by: isize, cx: &mut Context<Self>) {
         self.next_act();
-        let names = self.route_ids();
+        let names = self.walked_names(self.yard_entry());
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         if let Some(band) = walk(&names, self.agents_band.as_deref(), by) {
             self.agents_band = Some(band.to_string());
@@ -2016,6 +2018,7 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
+            | YardEntry::Depots
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => {}
@@ -2034,6 +2037,7 @@ impl Footplate {
             YardEntry::Providers => self.toggle_providers_menu(&name, cx),
             YardEntry::Groups => self.toggle_group_menu(&name, cx),
             YardEntry::Routing => self.toggle_route_menu(&name, cx),
+            YardEntry::Depots => self.toggle_depot_menu(&name, cx),
             YardEntry::AgentsYou
             | YardEntry::Teammates
             | YardEntry::Grants
@@ -2060,6 +2064,9 @@ impl Footplate {
     pub(crate) fn walked_remove(&mut self, cx: &mut Context<Self>) {
         if self.yard_entry() == YardEntry::Routing {
             return self.walked_delete_route(cx);
+        }
+        if self.yard_entry() == YardEntry::Depots {
+            return self.walked_remove_depot(cx);
         }
         if self.yard_entry() != YardEntry::Providers {
             return;
@@ -2743,6 +2750,7 @@ impl Footplate {
                 YardEntry::Teammates | YardEntry::Grants | YardEntry::PairPhone => {
                     self.people_words(entry, model)
                 }
+                YardEntry::Depots => self.depots_words(model),
                 YardEntry::AgentsYou
                 | YardEntry::Connection
                 | YardEntry::Telemetry
@@ -3001,6 +3009,12 @@ impl Footplate {
                 }
             }
         }
+        if entry == YardEntry::Depots {
+            head = head.tip(super::depots::depots_tip());
+            if let Some(button) = self.depots_button(cx) {
+                head = head.trail(button);
+            }
+        }
         let body = self.pane_body(entry);
         let body = match entry {
             YardEntry::Providers => {
@@ -3069,6 +3083,7 @@ impl Footplate {
                 self.groups_page(body, model, layout, palette, cx)
             }
             YardEntry::Routing => self.routing_page(body, model, !narrow, palette, cx),
+            YardEntry::Depots => self.depots_page(body, model, (pane, rem), palette, cx),
             YardEntry::AgentsYou
             | YardEntry::Teammates
             | YardEntry::Grants
@@ -3098,6 +3113,10 @@ impl Footplate {
                 || self.route_panel_shown()
                 || self.agents_route_saved.is_some())
             .then(|| key_bar(&self.route_bar_keys(cx), palette)),
+            YardEntry::Depots => {
+                let keys = self.depot_bar_keys();
+                (!keys.is_empty()).then(|| key_bar(&keys, palette))
+            }
             YardEntry::AgentsYou
             | YardEntry::Teammates
             | YardEntry::Grants
@@ -3126,6 +3145,7 @@ impl Footplate {
                     .then(|| group_undo_line(&saved.is.name, &spell(UNDO_KEY, MAC)))
             }
             YardEntry::Routing => self.route_undo_promise(),
+            YardEntry::Depots => self.depot_undo_promise(),
             YardEntry::Providers
             | YardEntry::AgentsYou
             | YardEntry::Teammates
@@ -3151,6 +3171,7 @@ impl Footplate {
                 YardEntry::Groups => el.track_scroll(&self.agents_groups_scroll),
                 YardEntry::Providers => el.track_scroll(&self.agents_providers_scroll),
                 YardEntry::Routing => el.track_scroll(&self.agents_routes_scroll),
+                YardEntry::Depots => el.track_scroll(&self.depots.scroll),
                 _ => el,
             })
             .px(px(PANE_SIDE))
@@ -3160,7 +3181,10 @@ impl Footplate {
             // The rows of the groups, of the providers and of a stage's routes
             // stand in one container, and each other page's bands apart.
             .map(|el| match entry {
-                YardEntry::Groups | YardEntry::Providers | YardEntry::Routing => el,
+                YardEntry::Groups
+                | YardEntry::Providers
+                | YardEntry::Routing
+                | YardEntry::Depots => el,
                 _ => el.gap(px(CARDS_GAP)),
             })
     }
@@ -3602,7 +3626,7 @@ impl Footplate {
     /// it is first drawn in: it moves its page's `scroll` by as little as
     /// brings the row in view, and is then done. The `first` one comes with
     /// what stands over it, the columns' heads.
-    fn brought_in_view(
+    pub(crate) fn brought_in_view(
         &self,
         scroll: &ScrollHandle,
         first: bool,
@@ -4796,6 +4820,10 @@ impl Footplate {
                     let entries = provider_menu_entries(&acts, out, &model.step_cards());
                     return Some((format!("providers menu {key}"), entries));
                 }
+                YardEntry::Depots => {
+                    let name = key.strip_prefix("depot ")?;
+                    return Some((format!("depot {name} edit"), self.depot_menu(name)?));
+                }
                 YardEntry::AgentsYou
                 | YardEntry::Teammates
                 | YardEntry::Grants
@@ -4941,16 +4969,24 @@ impl Footplate {
         // A dialog is drawn over the cheatsheet, which none is opened under
         // (`toggle_keys`): one that comes over it takes its place, and has
         // the keys.
-        if self.stands(&[Layer::About, Layer::Feedback, Layer::Adding]) {
+        if self.stands(&[
+            Layer::About,
+            Layer::Feedback,
+            Layer::Adding,
+            Layer::DepotForm,
+        ]) {
             self.show_keys = false;
         }
         // Bare test windows without the kit's Root have no dialog layer.
         if window.root::<gpui_kit::base::Root>().flatten().is_none() {
             self.sync_adding(window, cx);
+            self.sync_depot_form(window, cx);
             return;
         }
-        let want =
-            self.about.is_some() || self.feedback.is_some() || in_dialog(self.adding.as_ref());
+        let want = self.about.is_some()
+            || self.feedback.is_some()
+            || in_dialog(self.adding.as_ref())
+            || self.depots.form.is_some();
         let open = window.has_active_dialog(cx);
         if want && !open {
             let weak = cx.entity().downgrade();
@@ -4980,8 +5016,12 @@ impl Footplate {
                     this.about_dialog(dialog, about, weak.clone(), palette, window)
                 } else if let Some(form) = this.feedback.as_ref() {
                     this.feedback_dialog(dialog, form, weak.clone(), palette, window, cx)
-                } else {
+                } else if in_dialog(this.adding.as_ref()) {
                     this.yard_dialog(dialog, weak.clone(), palette, window)
+                } else if let Some(form) = this.depots.form.as_ref() {
+                    this.depot_dialog(dialog, form, weak.clone(), palette, window)
+                } else {
+                    dialog
                 }
             });
             // A yard's fields have the keys back from the dialog, which takes
@@ -4999,6 +5039,7 @@ impl Footplate {
         }
         self.sync_feedback(window, cx);
         self.sync_adding(window, cx);
+        self.sync_depot_form(window, cx);
     }
 }
 

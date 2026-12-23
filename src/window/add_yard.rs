@@ -186,7 +186,7 @@ impl Footplate {
     /// Whether the dialog stands, or the Feedback form: a sheet that takes
     /// the keys, so that none of them is for what stands under it.
     pub(crate) fn form_over(&self) -> bool {
-        self.stands(&[Layer::Feedback, Layer::Adding])
+        self.stands(&[Layer::Feedback, Layer::Adding, Layer::DepotForm])
     }
 
     /// What a pairing, a sign-in or a yard's going came to: said at the

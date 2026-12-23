@@ -77,13 +77,13 @@ const QR_GROUND: Rgba = Rgba {
 
 /// The room inside a group's row in a pane `pane` pixels wide at the text
 /// size `rem`, in rems.
-fn row_room(pane: f32, rem: f32) -> f32 {
+pub(super) fn row_room(pane: f32, rem: f32) -> f32 {
     ((pane - 2. * PANE_SIDE) / rem).min(TABLE_MAX / 16.) - (2. + 2. * ui::GROUP_SIDE) / rem
 }
 
 /// The widths of `columns` in a row with `room` rems for them and `kept` for
 /// what ends it, or none where they have no room side by side.
-fn columns<const N: usize>(
+pub(super) fn columns<const N: usize>(
     room: f32,
     kept: f32,
     columns: [(&'static str, f32, f32); N],
@@ -159,7 +159,12 @@ fn people(rows: &[model::RosterRow]) -> String {
 
 /// A cell of a row: its first line at the label's size and what is under it
 /// quiet, at the width its column has, or as wide as the row.
-fn cell(width: Option<f32>, first: AnyElement, under: Vec<AnyElement>, palette: Palette) -> Div {
+pub(super) fn cell(
+    width: Option<f32>,
+    first: AnyElement,
+    under: Vec<AnyElement>,
+    palette: Palette,
+) -> Div {
     div()
         .min_w_0()
         .map(|el| match width {
@@ -187,7 +192,7 @@ fn cell(width: Option<f32>, first: AnyElement, under: Vec<AnyElement>, palette: 
 /// A row's cells side by side where `widths` has room for its columns, else
 /// one under another: the first as the row's title, and each of the others
 /// beside its column's head, since none stands over it.
-fn laid<const N: usize>(
+pub(super) fn laid<const N: usize>(
     cells: Vec<Div>,
     columns: [(&'static str, f32, f32); N],
     widths: Option<[f32; N]>,
@@ -223,16 +228,17 @@ fn laid<const N: usize>(
 }
 
 /// Words under a selector of their own.
-fn said(selector: String, words: impl Into<SharedString>) -> Div {
+pub(super) fn said(selector: String, words: impl Into<SharedString>) -> Div {
+    let words = super::ui::text_measured(&selector, words);
     div()
         .debug_selector(move || selector)
         .w_full()
         .min_w_0()
-        .child(words.into())
+        .child(words)
 }
 
 /// The heads of a group's columns, over its rows.
-fn heads<const N: usize>(
+pub(super) fn heads<const N: usize>(
     columns: [(&'static str, f32, f32); N],
     widths: [f32; N],
     palette: Palette,

@@ -42,6 +42,7 @@ mod chrome;
 pub(crate) mod commands;
 mod context;
 mod decide;
+mod depots;
 mod feedback;
 mod firstrun;
 mod go_to;
@@ -170,6 +171,7 @@ actions!(
         EditGroup,
         NewRoute,
         InviteTeammate,
+        NewDepot,
         PageOlder,
         PageNewer,
         VersionUp,
@@ -236,11 +238,13 @@ actions!(
         OpenTeammates,
         OpenGrants,
         OpenPairing,
+        OpenDepots,
         OpenConnection,
         OpenTelemetry,
         OpenStartAtLogin,
         YardInvite,
         YardNewRoute,
+        YardNewDepot,
         BandToggle,
         BandEdit,
         BandShowGroups,
@@ -421,9 +425,11 @@ pub fn bind_keys(cx: &mut App) {
         // undo of its last save is the window's own key for taking back.
         KeyBinding::new("enter", EditGroup, Some(AGENTS_CONTEXT)),
         key("secondary-z", TakeBack, Some(AGENTS_CONTEXT), cx),
-        // New Route… on Routing, and Invite… on Teammates.
+        // New Route… on Routing, Invite… on Teammates and Add Depot… on
+        // Depots.
         KeyBinding::new("n", InviteTeammate, Some(AGENTS_CONTEXT)),
         KeyBinding::new("n", NewRoute, Some(AGENTS_CONTEXT)),
+        KeyBinding::new("n", NewDepot, Some(AGENTS_CONTEXT)),
     ]);
     // The Pages sheet's own, where the note box does not take the letters.
     cx.bind_keys([
@@ -1157,6 +1163,9 @@ pub struct Footplate {
     /// answer: the band it is said at (by route id), what did not happen,
     /// and the yard's words, until the next act on the page.
     agents_route_failed: Option<(String, route_edit::RouteFault, String)>,
+    /// The Depots page: the depots as yardr listed them, and what is asked
+    /// of one.
+    depots: depots::Depots,
     /// The agent group's band that tab walked to, whose switch space pulls:
     /// its edge in the accent, by the group's name on Agent groups and by
     /// the band's menu key on Providers. Kept while the view stands.
@@ -1993,6 +2002,7 @@ impl Footplate {
             agents_route_confirm: None,
             agents_route_saved: None,
             agents_route_failed: None,
+            depots: depots::Depots::default(),
             agents_band: None,
             agents_group_scroll_to: None,
             agents_groups_scroll: ScrollHandle::new(),
@@ -2204,6 +2214,8 @@ impl Render for Footplate {
         self.sync_go_to(window, cx);
         // Agents & you asks yardr as it comes to show, however it came to.
         self.sync_operator(cx);
+        // So does Depots, for the yard's depots.
+        self.sync_depots(cx);
         // Telemetry's read-only sentence asks whether the web view answers.
         self.sync_telemetry(cx);
         self.sync_stop_let_go();
@@ -2309,13 +2321,14 @@ impl Render for Footplate {
             }))
             .on_action(cx.listener(|this, _: &EditGroup, window, cx| {
                 match (this.agents_shown(), this.routes_walked()) {
+                    _ if this.depots_shown() => this.depot_enter(window, cx),
                     (true, true) => this.route_enter(window, cx),
                     (true, false) => this.edit_walked(cx),
                     _ => {}
                 }
             }))
             .on_action(
-                // `n` is two pages' of one context: each lets the other's by.
+                // `n` is three pages' of one context: each lets the others' by.
                 cx.listener(|this, _: &InviteTeammate, window, cx| {
                     match this.people_shown() == Some(Selected::Teammates) {
                         true => this.open_invite(window, cx),
@@ -2329,6 +2342,12 @@ impl Render for Footplate {
                     false => cx.propagate(),
                 },
             ))
+            .on_action(cx.listener(|this, _: &NewDepot, window, cx| {
+                match this.depots_shown() && this.adds_depots() {
+                    true => this.new_depot(window, cx),
+                    false => cx.propagate(),
+                }
+            }))
             // A conversation hears these itself, over its own cards.
             .on_action(
                 cx.listener(|this, _: &NextInline, window, cx| this.step_inline(false, window, cx)),
@@ -2416,6 +2435,9 @@ impl Render for Footplate {
                 (self.provider_band_acts().iter()).any(|band| band.key == *name)
             } else if self.agent_groups_shown() {
                 model.and_then(Model::groups).is_none() || self.agent_group_names().contains(name)
+            } else if self.depots_shown() {
+                // One just added is listed once the list is read again.
+                self.depots.reading() || self.depot_names().contains(name)
             } else {
                 self.routes_walked() && self.route_ids().contains(name)
             };
@@ -2504,6 +2526,7 @@ mod tests {
     mod decide_cards;
     mod decide_list;
     mod declines;
+    mod depots;
     mod doors;
     mod editors;
     mod first_run;
@@ -29721,6 +29744,7 @@ yardr.dev
         if cfg!(unix) {
             assert_eq!(step_entry(&view, cx, "tab"), YardEntry::PairPhone);
         }
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Depots);
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Connection);
         // Connection holds the address fields: what is typed there is text,
         // so the window's keys answer as the settings' do.
@@ -29737,6 +29761,7 @@ yardr.dev
             assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::StartAtLogin);
         }
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Connection);
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Depots);
         if cfg!(unix) {
             assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::PairPhone);
         }

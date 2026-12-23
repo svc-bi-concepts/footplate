@@ -113,7 +113,7 @@ const LEDGER: &[(&str, &str, Option<&str>)] = &[
     ("?", "ShowKeys", Some("FootplateAgents")),
     ("enter", "EditGroup", Some("FootplateAgents")),
     ("secondary-z", "TakeBack", Some("FootplateAgents")),
-    ("n", "NewRoute", Some("FootplateAgents")),
+    ("n", "NewDepot", Some("FootplateAgents")),
     // The Pages sheet, and a page painted in it.
     ("tab", "Next", Some("FootplatePages")),
     ("shift-tab", "Previous", Some("FootplatePages")),

@@ -480,6 +480,7 @@ fn the_yard_menu_opens_its_pages_from_anywhere(cx: &mut TestAppContext) {
     click_on(cx, "rail chat");
     for (id, entry) in [
         (Id::OpenRouting, YardEntry::Routing),
+        (Id::OpenDepots, YardEntry::Depots),
         (Id::OpenConnection, YardEntry::Connection),
         (Id::OpenProviders, YardEntry::Providers),
         (Id::OpenGroups, YardEntry::Groups),
