@@ -253,34 +253,42 @@ const TOAST_WIDTH: f32 = 480.;
 const TOAST_GAP: f32 = 12.;
 
 /// Where a toast of `size` stands in `room`: at the end of its foot, lifted
-/// over each of the `buttons` it would cover, and over a command that is to be
-/// read before it is approved, unless it would stand on the window's top line
-/// then: a command as tall as that it stands over, and it counts as not seen
-/// (`seen::Drawn`).
+/// over each of the `buttons` it would cover. It is lifted over the `commands`
+/// that are to be approved as well, and over the `links` of their cards, but
+/// not on to the window's top line: where there is no room over both, it stands
+/// over a link, and where there is none over a command, over that. What it
+/// stands over there counts as not seen ([`super::seen`]).
 fn toast_place(
     room: gpui::Bounds<Pixels>,
     size: gpui::Size<Pixels>,
     buttons: &[gpui::Bounds<Pixels>],
     commands: &[gpui::Bounds<Pixels>],
+    links: &[gpui::Bounds<Pixels>],
 ) -> gpui::Point<Pixels> {
     let gap = px(TOAST_GAP);
-    let mut at = gpui::point(
-        room.right() - size.width - gap,
-        room.bottom() - gap - size.height,
-    );
-    // Each with whether it is cleared at any height.
-    let buttons = buttons.iter().map(|over| (over, true));
-    let commands = commands.iter().map(|over| (over, false));
-    let mut clear: Vec<_> = buttons.chain(commands).collect();
-    clear.sort_by_key(|(over, _)| std::cmp::Reverse(over.bottom()));
-    let under_line = px(crate::titlebar::HEIGHT) + gap;
-    for (over, always) in clear {
-        let lifted = over.top() - size.height - gap;
-        if gpui::Bounds::new(at, size).intersects(over) && (always || lifted >= under_line) {
-            at.y = lifted.max(gap);
+    let over = |more: &[&[gpui::Bounds<Pixels>]]| {
+        let mut at = gpui::point(
+            room.right() - size.width - gap,
+            room.bottom() - gap - size.height,
+        );
+        let mut clear: Vec<_> = (buttons.iter())
+            .chain(more.iter().copied().flatten())
+            .collect();
+        clear.sort_by_key(|over| std::cmp::Reverse(over.bottom()));
+        for over in clear {
+            if gpui::Bounds::new(at, size).intersects(over) {
+                at.y = over.top() - size.height - gap;
+            }
         }
-    }
-    at
+        at
+    };
+    let fits = |at: &gpui::Point<Pixels>| at.y >= px(crate::titlebar::HEIGHT) + gap;
+    (Some(over(&[commands, links])).filter(fits))
+        .or_else(|| Some(over(&[commands])).filter(fits))
+        .unwrap_or_else(|| {
+            let at = over(&[]);
+            gpui::point(at.x, at.y.max(gap))
+        })
 }
 
 /// What stands under the pointer on a toast's act: the command as its menu
@@ -3587,9 +3595,10 @@ impl Footplate {
 
     /// Whether the keys that move a view (the page keys, the ends, the jump)
     /// move the mail: no sheet covers it, and a conversation is the open row,
-    /// or the yardmaster's stands beside Build and its line has the focus.
-    /// With the focus elsewhere they move the flow's pane, as they did before
-    /// the column.
+    /// or the yardmaster's stands beside Build or a group's prompt and has the
+    /// focus. With the focus elsewhere they move the flow's pane, as they did
+    /// before the column, or nothing: a jump gives the mail's line the keys,
+    /// and what is typed for a prompt is not for the yardmaster.
     pub(crate) fn keys_move_mail(&self, window: &Window, cx: &App) -> bool {
         let open = self
             .model
@@ -3597,7 +3606,7 @@ impl Footplate {
             .is_some_and(|m| m.selected_conversation().is_some());
         !self.talk_covered()
             && self.mail_open()
-            && (open
+            && (open && !self.sheet_open()
                 || self.line.focus_handle(cx).is_focused(window)
                 || self.inline_focused(window, cx).is_some())
     }
@@ -4528,6 +4537,26 @@ impl Footplate {
         row.on_children_prepainted(move |bounds, _, _| avoid.borrow_mut().extend(bounds))
     }
 
+    /// `block`, which the toast stands clear of where there is room over it
+    /// ([`toast_place`]): what of it is in view, put in `kept`.
+    pub(crate) fn past_toast(
+        &self,
+        block: impl IntoElement,
+        kept: &std::rc::Rc<std::cell::RefCell<Vec<gpui::Bounds<Pixels>>>>,
+    ) -> Div {
+        let kept = kept.clone();
+        let measure = gpui::canvas(
+            move |bounds, window, _| {
+                let seen = bounds.intersect(&window.content_mask().bounds);
+                if seen.size.height > px(0.) {
+                    kept.borrow_mut().push(seen);
+                }
+            },
+            |_, _, _, _| {},
+        );
+        (div().relative().child(block)).child(measure.absolute().inset_0())
+    }
+
     /// A foot that stays at a pane's end, which the toast stands clear of
     /// whole, its hairline and margins with it.
     pub(crate) fn foot_clear(&self, foot: impl IntoElement) -> Div {
@@ -4675,7 +4704,7 @@ impl Footplate {
         // Prepaint last so even a card opened by the same answer has
         // placed its buttons. Lift only when their rectangles intersect.
         let avoid = self.toast_avoid.clone();
-        let commands = self.toast_commands.clone();
+        let (commands, links) = (self.toast_commands.clone(), self.toast_links.clone());
         let stands = self.toast_at.clone();
         Some(
             gpui::canvas(
@@ -4688,7 +4717,13 @@ impl Footplate {
                         window,
                         cx,
                     );
-                    let at = toast_place(bounds, size, &avoid.borrow(), &commands.borrow());
+                    let at = toast_place(
+                        bounds,
+                        size,
+                        &avoid.borrow(),
+                        &commands.borrow(),
+                        &links.borrow(),
+                    );
                     stands.set(Some(gpui::Bounds::new(at, size)));
                     toast.prepaint_at(at, window, cx);
                     toast
@@ -6184,6 +6219,9 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.build_worker && !sheet => LeaveStep::BuildWorker,
         // The Teammates pane's Invite form shuts first, filing nothing.
         _ if state.invite => LeaveStep::Invite,
+        // A card in the conversation beside a group's prompt is left for that
+        // conversation's line, as beside Build: the prompt stands.
+        _ if state.group_prompt && state.in_inline_card => LeaveStep::InlineCard,
         // The review of an edit goes back to the text, as its Back to Edit
         // does: nothing typed is dropped.
         _ if state.in_review => LeaveStep::Review,
@@ -10032,18 +10070,24 @@ mod tests {
             gpui::Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(wide), px(high)))
         };
         let room = at(0., 0., 1000., 700.);
-        let place = |buttons: &[_], commands: &[_]| {
+        let place = |buttons: &[_], commands: &[_], links: &[_]| {
             let size = gpui::size(px(400.), px(80.));
-            f32::from(toast_place(room, size, buttons, commands).y)
+            f32::from(toast_place(room, size, buttons, commands, links).y)
         };
-        assert_eq!(place(&[], &[]), 608.);
-        assert_eq!(place(&[], &[at(0., 640., 580., 40.)]), 608.);
-        assert_eq!(place(&[at(700., 640., 90., 28.)], &[]), 548.);
-        assert_eq!(place(&[], &[at(300., 500., 600., 150.)]), 408.);
+        assert_eq!(place(&[], &[], &[]), 608.);
+        assert_eq!(place(&[], &[at(0., 640., 580., 40.)], &[]), 608.);
+        assert_eq!(place(&[at(700., 640., 90., 28.)], &[], &[]), 548.);
+        assert_eq!(place(&[], &[at(300., 500., 600., 150.)], &[]), 408.);
         // Over the button it would cover the command, and goes over that.
         let (button, command) = (at(700., 660., 90., 28.), at(300., 500., 600., 150.));
-        assert_eq!(place(&[button], &[command]), 408.);
-        assert_eq!(place(&[button], &[at(300., 60., 600., 590.)]), 568.);
+        assert_eq!(place(&[button], &[command], &[]), 408.);
+        assert_eq!(place(&[button], &[at(300., 60., 600., 590.)], &[]), 568.);
+        // Over the command it would cover the card's link, and goes over that
+        // too where there is room, and else over the command alone.
+        let link = at(800., 460., 120., 24.);
+        assert_eq!(place(&[button], &[command], &[link]), 368.);
+        let (link, command) = (at(800., 130., 120., 24.), at(300., 220., 600., 430.));
+        assert_eq!(place(&[button], &[command], &[link]), 128.);
     }
 
     /// One tile of the rail is lit at most: the sheet's while one stands,

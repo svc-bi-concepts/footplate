@@ -813,8 +813,10 @@ pub struct Footplate {
     toast_timer: Option<chrome::ToastTimer>,
     /// Answer buttons and the composer laid out in this frame.
     toast_avoid: std::rc::Rc<RefCell<Vec<gpui::Bounds<Pixels>>>>,
-    /// What of the run cards' commands is in view in it.
+    /// What of the run cards' commands is in view in it, and of the links and
+    /// menus at the heads of the cards.
     toast_commands: std::rc::Rc<RefCell<Vec<gpui::Bounds<Pixels>>>>,
+    toast_links: std::rc::Rc<RefCell<Vec<gpui::Bounds<Pixels>>>>,
     /// Where the toast stands in it.
     toast_at: std::rc::Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     /// How many frames were drawn.
@@ -1824,6 +1826,7 @@ impl Footplate {
             toast_timer: None,
             toast_avoid: Default::default(),
             toast_commands: Default::default(),
+            toast_links: Default::default(),
             toast_at: Default::default(),
             frame: 0,
             decide_options_top: Default::default(),
@@ -2115,6 +2118,7 @@ impl Render for Footplate {
         self.rows_shown.set(false);
         self.toast_avoid.borrow_mut().clear();
         self.toast_commands.borrow_mut().clear();
+        self.toast_links.borrow_mut().clear();
         self.toast_at.set(None);
         self.decide_foot_top.set(None);
         self.frame += 1;

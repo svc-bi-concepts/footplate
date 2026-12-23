@@ -241,6 +241,8 @@ fn leave_takes_the_first_step_that_applies() {
                 {
                     later.step.clone()
                 }
+                // A card in the conversation beside the prompt has the keys.
+                LeaveStep::GroupPrompt if both.in_inline_card => later.step.clone(),
                 // A field that has the keys is left with the toast.
                 LeaveStep::Toast { .. } if both.in_secret || both.in_line => {
                     toast(later.step.clone())
@@ -346,6 +348,15 @@ fn text_typed_in_a_group_s_prompt_holds_the_press() {
         ..state.clone()
     };
     assert_eq!(leave_step(&untouched), LeaveStep::GroupPrompt);
+    // A card in the conversation beside it is left first, for its line.
+    for typed in [state.clone(), untouched] {
+        let on_a_card = LeaveState {
+            in_inline_card: true,
+            in_editor: false,
+            ..typed
+        };
+        assert_eq!(leave_step(&on_a_card), LeaveStep::InlineCard);
+    }
     // Its review goes back to the text, which drops nothing.
     let review = LeaveState {
         in_review: true,

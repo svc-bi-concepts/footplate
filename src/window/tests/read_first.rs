@@ -587,3 +587,236 @@ fn a_value_typed_anew_has_the_one_prompt(cx: &mut TestAppContext) {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["values"]["BOOKS_TOKEN"], "the-right-one");
 }
+
+/// The editor of a group's prompt with the yardmaster's conversation beside
+/// it, where a card stands.
+fn beside_a_prompt<'a>(
+    yard: &Yard,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    let (view, cx) = an_edit_panel(yard, &routes_answer(), cx);
+    yard.answer("UserAsks", &queue(&[queued(3)]));
+    yard.answer("Bead", &bead_three());
+    mails(yard, &["ask 3 waits for you"]);
+    noted(yard, 21, "bead-a");
+    yard.emit(
+        &json!({"seq": 22, "kind": "mailed", "actor": "yardmaster",
+            "data": {"to": "jo"}, "at": "2026-10-10T12:00:01Z"})
+        .to_string(),
+    );
+    view.update(cx, |v, cx| v.edit_group_prompt("builders", cx));
+    wait(cx, "the card beside the editor", |cx| {
+        drawn(cx, "agents prompt editor") && drawn(cx, "inline card bead-a 3")
+    });
+    frames(cx);
+    (view, cx)
+}
+
+/// The jump to the newest mail gives its line the keys, so with the keys in
+/// the prompt's editor it does nothing: what is typed for the prompt is never
+/// mailed to the yardmaster.
+#[gpui::test]
+fn the_jump_leaves_the_keys_in_the_prompt_s_editor(cx: &mut TestAppContext) {
+    use crate::window::commands::Id;
+    let yard = Yard::start();
+    let (view, cx) = beside_a_prompt(&yard, cx);
+    let editor = view.read_with(cx, |v, _| v.stage_edit.as_ref().unwrap().field.clone());
+    let jumps = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.can(Id::JumpNewest, window, cx))
+    };
+    cx.update(|window, cx| window.focus(&editor.focus_handle(cx), cx));
+    frames(cx);
+    assert!(!jumps(cx));
+    cx.simulate_keystrokes("secondary-end");
+    view.update_in(cx, |v, window, cx| v.perform(Id::JumpNewest, window, cx));
+    frames(cx);
+    cx.simulate_input("Write the test first.");
+    frames(cx);
+    let text = view.read_with(cx, |_, cx| editor.read(cx).value().to_string());
+    assert!(text.contains("Write the test first."), "{text}");
+    assert_eq!(typed(&view, cx), "");
+    // From the conversation's own line it goes to the newest, as ever.
+    focus_the_line(&view, cx);
+    assert!(jumps(cx));
+    assert!(yard.asked("Mail").is_empty());
+}
+
+/// Esc leaves a card beside a group's prompt for the line of its conversation,
+/// with nothing typed in the prompt and with text there, and the prompt stands.
+#[gpui::test]
+fn esc_leaves_a_card_beside_a_prompt_for_its_line(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = beside_a_prompt(&yard, cx);
+    let at = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.inline_focused_at(window, cx))
+    };
+    for text in [None, Some("Build the thing well.\n")] {
+        if let Some(text) = text {
+            stage_type(&view, cx, text);
+        }
+        focus_the_line(&view, cx);
+        cx.simulate_keystrokes("f6 i");
+        cx.simulate_input("half a sentence");
+        frames(cx);
+        // The field, then the card, then the line.
+        for _ in 0..2 {
+            assert_eq!(at(cx), Some(("bead-a".to_string(), 3)), "{text:?}");
+            cx.simulate_keystrokes("escape");
+            frames(cx);
+            assert!(drawn(cx, "agents prompt editor"), "{text:?}");
+        }
+        assert_eq!(at(cx), None, "{text:?}");
+        let line = view.update_in(cx, |v, window, cx| {
+            v.line.focus_handle(cx).is_focused(window)
+        });
+        assert!(line, "{text:?}");
+    }
+}
+
+/// A secret's card with its value typed and its prompt up, whose ask the yard
+/// words anew by `change`, as it stands on the bead and in the queue: the
+/// prompt goes and nothing is sent. Answers what the field holds then and what
+/// the card says.
+fn a_secret_changed_under_its_prompt(
+    change: impl Fn(&mut Value),
+    cx: &mut TestAppContext,
+) -> (String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_weighty_secret_ask(&yard, &file, cx);
+    yard.answer("GiveSecret", r#"{"result": {"given": ["BOOKS_TOKEN"]}}"#);
+    let (prompt, closed) = unlock_stands_until(&view, cx);
+    cx.simulate_keystrokes("escape i");
+    cx.simulate_input("the-value");
+    cx.simulate_keystrokes("enter");
+    frames(cx);
+    let mut bead: Value = serde_json::from_str(&bead_secret(&["BOOKS_TOKEN"], &[7])).unwrap();
+    change(&mut bead["result"]["asks"][0]);
+    yard.answer("Bead", &bead.to_string());
+    let mut row = queued_secret(&["BOOKS_TOKEN"], 7, "", &[]);
+    row["weight"] = weighed("credential", "gives a credential to the yard");
+    change(&mut row);
+    yard.answer("UserAsks", &queue(&[row]));
+    noted(&yard, 22, "bead-s");
+    wait(cx, "the prompt to go", |_| closed.get());
+    passes(&prompt, cx);
+    frames(cx);
+    assert!(yard.asked("GiveSecret").is_empty());
+    (
+        secret_field(&view, cx).0,
+        refused_of(&view, cx, "bead-s", 7),
+    )
+}
+
+/// The value typed for a secret is back in its field where its ask was only
+/// worded anew under the prompt.
+#[gpui::test]
+fn a_value_is_kept_where_its_ask_was_worded_anew(cx: &mut TestAppContext) {
+    let change = |ask: &mut Value| ask["question"] = json!("The token for the books, please");
+    let (field, says) = a_secret_changed_under_its_prompt(change, cx);
+    assert_eq!(field, "the-value");
+    assert_eq!(says, asks::UNLOCK_CHANGED);
+}
+
+/// One typed for a name the ask no longer wants is not put under another, and
+/// the card says to type it anew.
+#[gpui::test]
+fn a_value_for_another_name_is_asked_for_anew(cx: &mut TestAppContext) {
+    let change = |ask: &mut Value| ask["secret"]["env"] = json!(["MAIL_TOKEN"]);
+    let (field, says) = a_secret_changed_under_its_prompt(change, cx);
+    assert_eq!(field, "");
+    assert!(says.ends_with("Then type the value anew."), "{says}");
+}
+
+/// A pick goes as it stands on the card or not at all: another option, or
+/// words typed on, end the prompt it was pressed with, and what was typed
+/// stays. The next press sends all of it.
+#[gpui::test]
+fn a_pick_changed_under_its_prompt_takes_a_press_of_its_own(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_weighty_mapping_ask(&yard, &file, cx);
+    yard.answer("AnswerAsk", "{}");
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    let (prompt, closed) = unlock_stands_until(&view, cx);
+    cx.simulate_keystrokes("1 enter");
+    frames(cx);
+    assert!(!closed.get());
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("she is new here");
+    frames(cx);
+    assert!(closed.get());
+    passes(&prompt, cx);
+    frames(cx);
+    assert!(yard.asked("AnswerAsk").is_empty());
+    assert_eq!(typed(&view, cx), "she is new here");
+    let (prompt, closed) = unlock_stands_until(&view, cx);
+    cx.simulate_keystrokes("enter");
+    frames(cx);
+    assert!(!closed.get());
+    passes(&prompt, cx);
+    wait(cx, "the answer", |_| !yard.asked("AnswerAsk").is_empty());
+    let sent = &yard.asked("AnswerAsk")[0];
+    assert_eq!(
+        (&sent["option"], &sent["words"]),
+        (&json!(1), &json!("she is new here"))
+    );
+}
+
+/// A yard that is opened anew asks for its unlock again: the prompt of before
+/// goes, since passing it would do nothing.
+#[gpui::test]
+fn a_yard_opened_anew_has_one_prompt_for_an_ask(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_command_and_questions(&near, &second);
+    near.answer("ApproveAsk", "{}");
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(1600.)));
+    to_card(&view, "bead-s", cx);
+    frames(cx);
+    let (_first, closed) = unlock_stands_until(&view, cx);
+    click_on(cx, APPROVES);
+    assert!(!closed.get());
+    view.update(cx, |v, cx| v.reopen_anew(Some(settings::HERE), cx));
+    wait(cx, "the bead read again", |cx| {
+        view.read_with(cx, |v, _| v.model.is_some()) && has_bead(&view, cx, "bead-s")
+    });
+    frames(cx);
+    assert!(closed.get());
+    let next = unlock_stands(&view, cx);
+    click_on(cx, APPROVES);
+    frames(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.unlocks.len()), 1);
+    passes(&next, cx);
+    wait(cx, "the approval", |_| !near.asked("ApproveAsk").is_empty());
+}
+
+/// A long fault that is lifted over a card's command goes over the way into
+/// Decide as well, where there is room over that.
+#[gpui::test]
+fn a_toast_over_a_command_covers_no_link_with_room_over_it(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    asks_for(&yard, &command_of(20), &["It asks."; 3]);
+    let said = ["one", "two", "three", "four", "ask 7 waits for you"];
+    mails(&yard, &said);
+    let (view, cx) = opened(&yard, &said, cx);
+    wait(cx, "the card", |cx| has_bead(&view, cx, "bead-s"));
+    cx.simulate_resize(gpui::size(px(960.), px(860.)));
+    view.update(cx, |v, cx| {
+        v.mail.scroll_to_end();
+        v.notice("The flows could not be read. ".repeat(9), cx)
+    });
+    frames(cx);
+    let link = bounds_of(cx, "inline open bead-s 7");
+    let (toast, run) = (bounds_of(cx, "notice"), bounds_of(cx, "run bead-s 7"));
+    // Over the command alone it would stand on the link.
+    assert!(
+        run.top() - toast.size.height < link.bottom(),
+        "{link:?} {run:?}"
+    );
+    assert!(toast.bottom() < link.top(), "{link:?} {toast:?}");
+}

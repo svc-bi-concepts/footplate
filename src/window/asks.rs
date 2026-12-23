@@ -183,15 +183,17 @@ pub(crate) struct Unlocking {
     id: u64,
     session: u64,
     of: Option<(String, u64)>,
-    /// What the ask was about as the prompt was asked for.
+    /// What the ask was about as the prompt was asked for, and what its card
+    /// would have answered.
     about: Option<Weighed>,
+    answer: Option<AnswerAction>,
     prompt: unlock::Prompt,
     /// What puts the card back where nothing is sent.
     cancel: Sent,
 }
 
 /// What a card says whose ask changed under the prompt of its unlock.
-const UNLOCK_CHANGED: &str =
+pub(super) const UNLOCK_CHANGED: &str =
     "Not sent: this changed while the unlock was asked for. Read it again first.";
 
 /// What is done for the following session of a yard once a prompt was answered.
@@ -1183,6 +1185,7 @@ impl Footplate {
             let model = self.model_in(session)?;
             Some(Weighed::of(model, bead, *ask))
         });
+        let answer = (of.as_ref()).and_then(|(bead, ask)| self.answer_on(session, bead, *ask, cx));
         let held = self.test_prompt.take();
         // A test fixed the gate: answered at once, with no prompt.
         if held.is_none()
@@ -1194,7 +1197,7 @@ impl Footplate {
             };
         }
         let prompt = held.unwrap_or_else(|| unlock::evaluate(&reason));
-        let answer = prompt.answer.clone();
+        let passes = prompt.answer.clone();
         let id = self.next_unlock;
         self.next_unlock += 1;
         self.unlocks.push(Unlocking {
@@ -1202,11 +1205,12 @@ impl Footplate {
             session,
             of,
             about,
+            answer,
             prompt,
             cancel: Box::new(cancel),
         });
         cx.spawn(async move |this, cx| {
-            let passed = answer.recv().await.unwrap_or(false);
+            let passed = passes.recv().await.unwrap_or(false);
             this.update(cx, |this, cx| {
                 // What it was asked for says another thing by now.
                 this.drop_changed_unlocks(cx);
@@ -1238,20 +1242,79 @@ impl Footplate {
         gone
     }
 
-    /// Ends each unlock whose ask says another thing than the prompt was asked
-    /// for: the yard would run the command it has now, which nobody has seen,
-    /// or take a pick for another one's sender. Nothing is sent, and the card
-    /// says so.
+    /// What the card of an ask would answer as it stands: the options picked
+    /// on it and the words typed there. None of a command or a secret, which
+    /// go by neither, nor where its card is not in view and nobody types in it.
+    fn answer_on(
+        &self,
+        session: u64,
+        bead: &str,
+        ask: u64,
+        cx: &gpui::App,
+    ) -> Option<AnswerAction> {
+        let model = (self.model.as_ref()).filter(|_| session == self.session)?;
+        if model.run(bead, ask).is_some() || model.secret(bead, ask).is_some() {
+            return None;
+        }
+        let at = (bead.to_string(), ask);
+        let words = match self.card().as_ref() == Some(&at) {
+            true => self.line.read(cx).value(),
+            false => (self.inline_cards.get(&at)?.words.as_ref())?
+                .read(cx)
+                .value(),
+        };
+        model.answer_action(bead, ask, &words)
+    }
+
+    /// Ends each unlock whose card says another thing than its prompt was asked
+    /// for. Where the ask changed the yard would run the command it has now,
+    /// which nobody has seen, or take a pick for another one's sender: nothing
+    /// is sent, and the card says so. Where the person picked another option
+    /// since, or typed on, it is what they answer now that counts, and takes a
+    /// press of its own. A yard that is followed no more, or was opened anew,
+    /// asks again as well.
     pub(crate) fn drop_changed_unlocks(&mut self, cx: &mut Context<Self>) {
+        let followed = |this: &Self, session: u64| {
+            session == this.session || this.held.values().any(|held| held.session == session)
+        };
+        let standing = std::mem::take(&mut self.unlocks);
+        let (gone, stand) = (standing.into_iter())
+            .partition(|stands| stands.of.is_some() && !followed(self, stands.session));
+        self.unlocks = stand;
+        for Unlocking { prompt, .. } in gone {
+            prompt.close();
+        }
         let asked: Vec<_> = (self.unlocks.iter())
-            .filter_map(|stands| Some((stands.session, stands.of.clone()?, stands.about.clone()?)))
+            .filter_map(|stands| {
+                let at = stands.of.clone()?;
+                Some((
+                    stands.session,
+                    at,
+                    stands.about.clone()?,
+                    stands.answer.clone(),
+                ))
+            })
             .collect();
-        for (session, at, about) in asked {
-            let changed = (self.model_in(session))
-                .is_some_and(|m| about.changed(&Weighed::of(m, &at.0, at.1)));
-            if changed {
-                self.let_unlock_go(session, (&at.0, at.1), false, cx);
-                self.refused_in(session, at, UNLOCK_CHANGED.to_string(), cx);
+        for (session, at, about, answer) in asked {
+            let Some(now) = (self.model_in(session)).map(|m| Weighed::of(m, &at.0, at.1)) else {
+                continue;
+            };
+            if about.changed(&now) {
+                // A value that was typed for this very name is back in its
+                // field, and one for another goes nowhere.
+                let kept = !about.for_another(&now);
+                let secret =
+                    (self.model_in(session)).is_some_and(|m| m.secret(&at.0, at.1).is_some());
+                self.let_unlock_go(session, (&at.0, at.1), kept, cx);
+                let again = match secret && !kept {
+                    true => " Then type the value anew.",
+                    false => "",
+                };
+                self.refused_in(session, at, format!("{UNLOCK_CHANGED}{again}"), cx);
+            } else if let Some(answer) = answer
+                && (self.answer_on(session, &at.0, at.1, cx)).is_some_and(|now| now != answer)
+            {
+                self.let_unlock_go(session, (&at.0, at.1), true, cx);
             }
         }
     }
@@ -1263,7 +1326,8 @@ impl Footplate {
     /// what it was for takes a press of its own, which the card offers at once.
     /// `kept` is where the ask only waits: a secret's value is back in its
     /// field then, as after a cancelled prompt, since the yard may not take the
-    /// putting aside. One that is declined goes nowhere, and is not kept.
+    /// putting aside. One that is declined goes nowhere, and is not kept, nor
+    /// is one the ask wants for another name by now.
     fn let_unlock_go(
         &mut self,
         session: u64,
@@ -4615,14 +4679,16 @@ impl Footplate {
                 let open = format!("inline open {bead_id} {ask_seq}");
                 let bead_open = bead_id.clone();
                 let tip = tip_of(OPEN_IN_DECIDE, Some(spell("o", MAC)));
-                tipped(card_plain(open.clone(), OPEN_IN_DECIDE), &open, tip)
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                let link = tipped(card_plain(open.clone(), OPEN_IN_DECIDE), &open, tip).on_click(
+                    cx.listener(move |this, _, window, cx| {
                         this.open_inline(&bead_open, ask_seq, window, cx)
-                    }))
-                    .into_any_element()
+                    }),
+                );
+                link.into_any_element()
             }
             false => self.card_menu(cx).into_any_element(),
         };
+        let trail = self.past_toast(trail, &self.toast_links).flex_none();
         // On its bead's own page the head and the title name both already.
         let depot = if self.on_page(&bead_id) { "" } else { &bead_id };
         let asked = asked_line(&ask.asker, ask.run.is_some(), depot);
@@ -4631,7 +4697,7 @@ impl Footplate {
             card_key,
             asked,
             end,
-            Some(trail),
+            Some(trail.into_any_element()),
             palette,
         ));
         let asker_marked = ask.run.is_some();

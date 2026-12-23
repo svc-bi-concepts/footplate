@@ -450,8 +450,9 @@ Every secret ask is weighty, so giving passes the system unlock first: on a
 Mac, Touch ID, a paired watch or the login password; on Linux, polkit as
 described under run asks. Its cancel sends nothing and keeps what was typed
 for another try, and so does putting the ask aside meanwhile where the yard
-does not take that. Where no system unlock is offered, the card asks for its
-number in a separate field before the value: `i` types the number first, then
+does not take that, or its question being worded anew. A value for a name the
+ask no longer wants is dropped, and the card says to type it anew. Where no
+system unlock is offered, the card asks for its number in a separate field before the value: `i` types the number first, then
 the value, and the value goes only when the number matches.
 
 The value goes to the yard in `GiveSecret`, and any answer empties the field.
@@ -529,7 +530,9 @@ aside: its prompt goes away, and passed at that very moment it runs nothing,
 even once you left the decline. **Approve** then asks anew. An unlock is also
 only for what the card said as you pressed: where the command, what runs after
 it or an option changes while the prompt stands, the prompt goes away, nothing is
-sent and the card says why. Approving calls
+sent and the card says why. So it does where you pick another option or type on
+under the prompt: Enter then asks for the unlock of what stands on the card.
+Approving calls
 `ApproveAsk`, which names the ask and nothing of the command: the yard runs
 what it stored. The notice says `Approved, command ran`, with the command and
 what it printed, or `Approved, being carried out` where the yard will run it
@@ -1865,7 +1868,8 @@ says why; either is said in a notice and nothing opens.
 While the sheet stands the yardmaster's conversation has the list's place,
 where the window has the room for it and the yard has a yardmaster, as it
 stands beside [Build](#build): what is written there is mailed from `Agent
-Groups` and the depot. **Discuss** in the sheet's head puts `About the prompt
+Groups` and the depot. A card in it is answered there, and `esc` leaves the card
+for that line. **Discuss** in the sheet's head puts `About the prompt
 of the group builders (roles/builder.md), as yardr reads it:` in that line,
 with the focus.
 

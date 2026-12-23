@@ -246,7 +246,8 @@ each of them alone in the shot state `pieces` (`gallery`).
   about it: Undo, Change… or Show. One stands at a time, at the pane's
   bottom right, 12 from its edges and 480 wide at the most, clear of a
   card's buttons and a pane's foot (`clear_of_toast`, `foot_clear`), and of a
-  command that is to be approved where there is room over it. It goes
+  command that is to be approved, and of the link at its card's head, where
+  there is room over them. It goes
   after six seconds, not while the pointer is on it. A fault stays until
   Close or Esc.
 - **Nothing to show is a page of its own** (`empty_state`): a glyph, a

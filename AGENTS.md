@@ -233,9 +233,12 @@ The window, its state and the yard:
     (`unlock::Prompt::close`), its late answer is nobody's even once the
     decline was left, and the card approves by a press of its own at once. An
     ask has one prompt at a time, for the last press (`unlock_then`, over
-    `unlocks_of`), and a prompt goes as well once its ask says another thing
-    than it was asked for (`drop_changed_unlocks`, at each frame and as one is
-    passed, over `seen::Weighed`): nothing is sent, and the card says so.
+    `unlocks_of`), and a prompt goes as well (`drop_changed_unlocks`, at each
+    frame and as one is passed) once its ask says another thing than it was
+    asked for (`seen::Weighed`: the card says so, and a secret's value is back
+    in its field unless it was for another name), once another option or other
+    words stand on its card (`answer_on`), and with a yard that is followed no
+    more or was opened anew. Nothing is sent then.
     `Footplate::test_prompt` lets a test hold that prompt
     (`src/window/tests/declines.rs`, `read_first.rs`).
 
@@ -410,7 +413,9 @@ The window, its state and the yard:
     `LeaveStep::Review`), and never drops the text typed in an editor, which is
     Cancel's to drop. A toast (`notice_toast`) keeps clear of what a
     person acts on: a row of buttons is drawn through `clear_of_toast`, and a
-    foot that stays in view is wrapped in `foot_clear`. A fault waits for Esc
+    foot that stays in view is wrapped in `foot_clear`. Where there is room it
+    is lifted over a command to approve and over the link at its card's head as
+    well (`past_toast`, `toast_place`), the command first. A fault waits for Esc
     or Close; a success goes after its `ToastTimer`, and its act (`NoticeAct`)
     is done by `perform_notice_act`. The yard log's own notices are
     `YardNotice`. Whatever opens over the settings calls `drop_removals`, so

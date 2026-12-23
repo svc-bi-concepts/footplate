@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Bounds, Context, Div, Pixels, Window, div, px};
+use gpui::{Bounds, Context, Div, Pixels, Window, px};
 
 use super::Footplate;
 use crate::{model::Model, select};
@@ -187,14 +187,18 @@ impl Weighed {
         }
     }
 
+    /// Whether the command, the sender or the name a value is for is another in
+    /// `now`.
+    pub(super) fn for_another(&self, now: &Weighed) -> bool {
+        (self.row.zip(now.row)).is_some_and(|(then, now)| then != now)
+    }
+
     /// Whether `now` is known to be about something else.
     pub(super) fn changed(&self, now: &Weighed) -> bool {
         let differs = |then: Option<u64>, now: Option<u64>| {
             then.zip(now).is_some_and(|(then, now)| then != now)
         };
-        differs(self.row, now.row)
-            || differs(self.follows, now.follows)
-            || differs(self.asks, now.asks)
+        self.for_another(now) || differs(self.follows, now.follows) || differs(self.asks, now.asks)
     }
 }
 
@@ -227,14 +231,8 @@ impl Footplate {
         let (text, frame) = (self.approval_text(bead, ask), self.frame);
         let hidden = self.hides_panes();
         let (reads, toast) = (self.commands_read.clone(), self.toast_at.clone());
-        let clear = self.toast_commands.clone();
         let measure = gpui::canvas(
-            move |bounds, window, _| {
-                let seen = bounds.intersect(&window.content_mask().bounds);
-                if seen.size.height > px(0.) {
-                    clear.borrow_mut().push(seen);
-                }
-            },
+            |_, _, _| {},
             move |bounds, _, window, _| {
                 // The part over it was painted right before.
                 let over = (at.get()).filter(|at| at.card == card && at.frame == frame);
@@ -264,7 +262,7 @@ impl Footplate {
                 reads.entry(card).or_default().takes(text, frame, sight);
             },
         );
-        (div().relative().child(block)).child(measure.absolute().inset_0())
+        (self.past_toast(block, &self.toast_commands)).child(measure.absolute().inset_0())
     }
 
     /// Where the last frame had the command of the open card in Decide, or of
