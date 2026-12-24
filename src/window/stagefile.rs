@@ -1647,7 +1647,8 @@ impl Footplate {
         );
     }
 
-    /// Where Build's proposed changes go.
+    /// Where Build's proposed changes to a stored flow in front of a
+    /// repository's file go.
     pub(super) fn destination_choices(
         selector: &str,
         selected: Option<Destination>,
@@ -1732,8 +1733,7 @@ impl Footplate {
     }
 
     /// What a stage's file section says and offers, whole: the yard's warning
-    /// of its `## Ask`, where it has one, in warn; where the yard says the
-    /// store flow differs from the repository's, a line saying so; the
+    /// of its `## Ask`, where it has one, in warn; the
     /// controls — Edit, or Add stage file where none stands, on every flow
     /// whose source the window knows but a folder's, which has the file to
     /// edit there named instead, and Restore prior text… where the yard kept
@@ -1802,19 +1802,6 @@ impl Footplate {
             return (warning, Vec::new());
         }
         let mut section: Vec<AnyElement> = Vec::new();
-        // In the accent text and not in warn: a difference is no error, and
-        // the line offers nothing to do about it here.
-        if let Some(words) = model::line_drift_words(flow, stage) {
-            section.push(
-                Self::stage_words(
-                    words,
-                    format!("{selector} drift"),
-                    palette.text_accent,
-                    drawer,
-                )
-                .into_any_element(),
-            );
-        }
         if source == StageSource::Directory {
             let path = model::line_stage_file_path(&flow.name, &stage.stage);
             section.push(
@@ -2337,7 +2324,28 @@ impl Footplate {
                 true,
             ));
         let available = !flow.repository_stages.is_empty();
-        let summary = if !flow.differs_from_repo {
+        let local = model::line_flow_file_text(&flow.stages);
+        let original = model::line_flow_file_text(&flow.repository_stages);
+        let repository_file = |name: &str| {
+            flow.repository_stages
+                .iter()
+                .find(|s| s.stage == name)
+                .and_then(|s| s.stage_file.as_ref())
+        };
+        // Compared here, over the texts the yard sent: a file with nothing in
+        // it is the same as none.
+        let differing: Vec<&LineStage> = flow
+            .stages
+            .iter()
+            .filter(|stage| {
+                let text = |file: Option<&crate::api::LineStageFile>| {
+                    file.map_or(String::new(), |f| f.text.clone())
+                };
+                available && text(stage.stage_file.as_ref()) != text(repository_file(&stage.stage))
+            })
+            .collect();
+        let matches = available && local == original && differing.is_empty();
+        let summary = if matches {
             format!(
                 "The files match. The yard copy stays active until you switch back to the {target}."
             )
@@ -2345,7 +2353,7 @@ impl Footplate {
             format!("Removed lines are in the yard copy. Added lines are in the {target}.")
         } else {
             format!(
-                "The yard reports differences with the {target}. This yard version does not provide the original text."
+                "This yard version does not provide the {target}’s text, so this does not say whether the two differ."
             )
         };
         list = list.child(info).child(Self::stage_words(
@@ -2354,28 +2362,17 @@ impl Footplate {
             palette.faint,
             true,
         ));
-        if available {
-            let local = model::line_flow_file_text(&flow.stages);
-            let original = model::line_flow_file_text(&flow.repository_stages);
-            if local != original {
-                list = list.child("Line").child(self.stage_diff(
-                    &Reviewed::of(&local, &original),
-                    "build structure",
-                    palette,
-                    cx,
-                ));
-            }
+        if available && local != original {
+            list = list.child("Line").child(self.stage_diff(
+                &Reviewed::of(&local, &original),
+                "build structure",
+                palette,
+                cx,
+            ));
         }
-        for stage in &flow.stages {
-            if !stage.differs_from_repo {
-                continue;
-            }
+        for stage in differing {
             let name = &stage.stage;
-            let original = flow
-                .repository_stages
-                .iter()
-                .find(|s| s.stage == *name)
-                .and_then(|s| s.stage_file.as_ref());
+            let original = repository_file(name);
             let mut row = div()
                 .flex()
                 .flex_wrap()
@@ -2384,11 +2381,7 @@ impl Footplate {
                 .child(format!("{name} · Stage instructions"));
             let yard_text = stage.stage_file.as_ref().map_or("", |f| f.text.as_str());
             let incoming = original.map_or("", |f| f.text.as_str());
-            if available
-                && sendable(yard_text, incoming)
-                && flow.source == "store"
-                && original.is_some()
-            {
+            if sendable(yard_text, incoming) && flow.source == "store" && original.is_some() {
                 let at = StageAt::of(depot, flow, name);
                 row = row.child(
                     Self::stage_control(
@@ -2400,22 +2393,19 @@ impl Footplate {
                     .small(),
                 );
             }
-            list = list.child(row);
-            if available {
-                list = list.child(self.stage_diff(
-                    &Reviewed::of(yard_text, incoming),
-                    &format!("build incoming {name}"),
-                    palette,
-                    cx,
-                ))
-            }
+            list = list.child(row).child(self.stage_diff(
+                &Reviewed::of(yard_text, incoming),
+                &format!("build incoming {name}"),
+                palette,
+                cx,
+            ));
         }
         let mut requests = div().flex().flex_wrap().gap_2();
         let can_ask = self
             .model
             .as_ref()
             .is_some_and(|m| m.can_write(model::YARDMASTER));
-        if flow.differs_from_repo && can_ask {
+        if !matches && can_ask {
             let request = format!(
                 "Please compare the yard line {} in {depot} with {file} at {source}. Propose adopting its changes into the yard copy through Decide. Preserve unrelated local edits and keep the yard override active.",
                 flow.name
@@ -2470,7 +2460,7 @@ impl Footplate {
                 );
             }
         }
-        if can_ask && (flow.differs_from_repo || !shadow.back.is_empty()) {
+        if can_ask && (!matches || !shadow.back.is_empty()) {
             list = list
                 .child(
                     div()

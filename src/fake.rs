@@ -2135,25 +2135,6 @@ fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
                     && !source.starts_with("repo")
                 {
                     stage["stage_file"] = file.clone();
-                    if let Some(flows) = line["result"]["flows"].as_array_mut() {
-                        for read in flows
-                            .iter_mut()
-                            .filter(|f| f["name"] == flow && f["repository_stages"].is_array())
-                        {
-                            let original = read["repository_stages"].as_array().unwrap().clone();
-                            let stages = read["stages"].as_array_mut().unwrap();
-                            for item in stages.iter_mut() {
-                                let before = original
-                                    .iter()
-                                    .find(|s| s["stage"] == item["stage"])
-                                    .and_then(|s| s["stage_file"]["text"].as_str());
-                                item["differs_from_repo"] =
-                                    (before != item["stage_file"]["text"].as_str()).into();
-                            }
-                            read["differs_from_repo"] =
-                                stages.iter().any(|s| s["differs_from_repo"] == true).into();
-                        }
-                    }
                     reply.body = line.to_string();
                 }
             }

@@ -552,13 +552,11 @@ pub(crate) fn serve_lines(
                 }
                 for stage in stages {
                     if stage["stage"] == "Building" {
-                        stage["differs_from_repo"] = json!(true);
                         let text = "Build the change and run the smoke tests.\nRecord the results on the bead.\n";
                         stage["stage_file"] = json!({"path":"flows/default/Building.md","text":text,"digest":crate::fake::digest(text)});
                     }
                 }
                 flow["repository_stages"] = json!(baseline);
-                flow["differs_from_repo"] = json!(true);
             }
         }
         yard.answer_for(

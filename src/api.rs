@@ -744,9 +744,6 @@ pub struct LineFlow {
     /// empty on any other flow.
     #[serde(default)]
     pub directory: String,
-    /// The store flow reads other than the repository's, as both stand now.
-    #[serde(default)]
-    pub differs_from_repo: bool,
     /// The file of the depot's repository this store flow stands in front
     /// of, whether or not anything differs: how a copy of the repository's
     /// flows reads after the window that made it is gone. Absent on a
@@ -754,8 +751,8 @@ pub struct LineFlow {
     /// on a yard from before the field (yardr-449y).
     #[serde(default)]
     pub shadows: Option<LineShadow>,
-    /// Optional comparison side, read at shadows.source. Older yards only
-    /// report whether a stage file differs.
+    /// Optional comparison side, read at shadows.source. Empty from a yard
+    /// that does not send the repository's texts.
     #[serde(default, deserialize_with = "or_default")]
     pub repository_stages: Vec<LineStage>,
     /// Beads stranded in this flow at stages it no longer has.
@@ -807,9 +804,6 @@ pub struct LineStage {
     pub warnings: Vec<String>,
     #[serde(default)]
     pub stage_file: Option<LineStageFile>,
-    /// The stage's file, or its lack of one, reads other than the repository's.
-    #[serde(default)]
-    pub differs_from_repo: bool,
 }
 
 /// How work in a stage can end, as the flow offers it.
@@ -11946,10 +11940,9 @@ mod tests {
                  "stage_file": {"path": ".yardr/flows/default/run.md", "text": "Run it.\n"}},
                 {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}
               ]},
-              {"name": "yardr.bug", "type": "bug", "source": "store", "differs_from_repo": true, "stages": [
+              {"name": "yardr.bug", "type": "bug", "source": "store", "stages": [
                 {"stage": "triage", "next": ["fixed"], "terminal": false, "other_routes": [], "open": 0,
-                 "stage_file": {"path": "/home/jo/.yardr/flows/yardr.bug/triage.md", "text": "Find the cause.\n"},
-                 "differs_from_repo": true},
+                 "stage_file": {"path": "/home/jo/.yardr/flows/yardr.bug/triage.md", "text": "Find the cause.\n"}},
                 {"stage": "fixed", "next": [], "terminal": true, "other_routes": [], "open": 0}
               ]}],
             "crew": [{"name": "yardmaster", "prompt": {"path": "/home/jo/.yardr/roles/yardmaster.md", "source": "file", "found": "/home/jo/.yardr/roles/yardmaster.md", "text": "Mind the yard.\n", "carriable": true}},
@@ -12012,29 +12005,19 @@ mod tests {
             "Weekly<80"
         );
         assert!(line.flows[0].stages[2].terminal);
-        // A store flow that reads other than the repository's file says so
-        // on the flow and on the stage whose file differs. Where the key is
-        // absent (a repository flow, a stage that does not differ, a yard
-        // from before the field) it reads false.
-        let drifted = &line.flows[1];
-        assert_eq!(drifted.source, "store");
-        assert!(drifted.differs_from_repo);
-        assert!(drifted.stages[0].differs_from_repo);
-        assert!(!drifted.stages[1].differs_from_repo);
-        assert!(!line.flows[0].differs_from_repo);
-        assert!(line.flows[0].stages.iter().all(|s| !s.differs_from_repo));
+        assert_eq!(line.flows[1].source, "store");
         assert_eq!(
             line.crew[0].prompt.as_ref().unwrap().text,
             "Mind the yard.\n"
         );
         assert!(line.crew[1].prompt.is_none());
         // A yard from before `shadows` (yardr-449y) sends none, even on the
-        // store flow that differs: it reads as none.
+        // store flow: it reads as none.
         assert!(line.flows.iter().all(|flow| flow.shadows.is_none()));
 
         // A yard that has it names the repository file a store flow stands
         // in front of, the source the repository is read at and the command
-        // back, whether or not the flow differs; a repository flow and a
+        // back; a repository flow and a
         // store flow in front of no file carry none.
         yard.answer(
             "Line",
@@ -12043,7 +12026,7 @@ mod tests {
                "shadows": {"file": ".yardr/flows/default.flow", "source": "repo@abcdef0",
                            "back": "yardr depot source yardr flow depot"},
                "stages": []},
-              {"name": "yardr.bug", "type": "bug", "source": "store", "differs_from_repo": true,
+              {"name": "yardr.bug", "type": "bug", "source": "store",
                "shadows": {"file": ".yardr/flows/type/bug.flow", "source": "repo (directory)",
                            "back": "yardr depot source yardr flow --type bug depot"},
                "stages": []},
@@ -12060,7 +12043,6 @@ mod tests {
                 back: "yardr depot source yardr flow depot".into(),
             })
         );
-        assert!(!line.flows[0].differs_from_repo);
         assert_eq!(
             line.flows[1].shadows,
             Some(LineShadow {
@@ -12069,7 +12051,6 @@ mod tests {
                 back: "yardr depot source yardr flow --type bug depot".into(),
             })
         );
-        assert!(line.flows[1].differs_from_repo);
         assert_eq!(line.flows[2].shadows, None);
         assert_eq!(line.flows[3].shadows, None);
     }

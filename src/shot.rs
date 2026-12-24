@@ -301,7 +301,6 @@ pub const STATES: &[&str] = &[
     "flow",
     "line-stage-edit",
     "line-stage-review",
-    "line-stage-drift-drawer",
     "old-lines",
     "grants",
     "pairing",
@@ -2791,12 +2790,6 @@ fn populate(yard: &Yard, state: &str) {
                             {"name": "signalman"}]}});
             yard.answer_for("Line", "depot", "yardr", &line.to_string());
         }
-        // The drift drawer's shot reads yardr's depot as one store flow whose
-        // stage files the repository holds too, after a stage's file was
-        // edited since `yardr flow copy-repo` left it.
-        if state == "line-stage-drift-drawer" {
-            yard.answer_for("Line", "depot", "yardr", &line_drift(true));
-        }
         // The Build shots read yardr's line: its default flow, drawn as
         // the track, and two more of the flows the timetable lists.
         if builds(state) {
@@ -3015,7 +3008,6 @@ fn populate(yard: &Yard, state: &str) {
         | "crew-prime"
         | "line-stage-edit"
         | "line-stage-review"
-        | "line-stage-drift-drawer"
         | "old-lines"
         | "switcher"
         | "switcher-shut"
@@ -6078,45 +6070,6 @@ pub(crate) fn ready_stages() -> serde_json::Value {
                    "prompt": "", "prompt_error": "permission denied", "cmd": "",
                    "card": true}},
     ]})
-}
-
-/// The `Line` answer of the drift shots: yardr's depot as one store flow,
-/// `default`, whose stage files the repository's flow of that name holds
-/// too, in the shape the yard answers with. It carries `shadows`, as the yard
-/// says of any store flow in front of a repository file, so its top line says
-/// it is a copy whether or not it differs and with no copy made in this
-/// window, as after a restart. Right after `yardr flow copy-repo` (`edited`
-/// false) it has no `differs_from_repo` key, the files being the repository's
-/// as copied. After the first stage's file was edited (`edited`) the flow and
-/// that stage carry `differs_from_repo`, and its file has the text it was
-/// saved over beside the new one; `review` stays as the repository has it, so
-/// only the flow's key tells of it.
-fn line_drift(edited: bool) -> String {
-    let copied = "A new bead waits here until someone has read it and shaped it.\n\nOutcomes: `done` → review\n";
-    let saved = "A new bead waits here until someone has read it and shaped it.\n\nCheck that it names a depot and a goal before it moves on.\n\nOutcomes: `done` → review\n";
-    let review = "A reviewer reads the change against the bead's goal.\n\nOutcomes: `done` → merged · `changes` → new\n";
-    let mut flow = json!({"name": "default", "type": "", "source": "store",
-        "shadows": {"file": ".yardr/flows/default.flow", "source": "repo@abcdef0",
-                    "back": "yardr depot source yardr flow depot"},
-        "stages": [
-        {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
-         "terminal": false, "other_routes": [], "open": 0,
-         "stage_file": {"path": "/home/jo/.yardr/flows/default/new.md",
-           "text": copied, "digest": crate::fake::digest(copied)}},
-        {"stage": "review", "next": ["merged"], "outcomes": [{"name": "done", "to": "merged"}],
-         "terminal": false, "other_routes": [], "open": 0,
-         "stage_file": {"path": "/home/jo/.yardr/flows/default/review.md",
-           "text": review, "digest": crate::fake::digest(review)}},
-        {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]});
-    if edited {
-        flow["differs_from_repo"] = json!(true);
-        let new = &mut flow["stages"][0];
-        new["differs_from_repo"] = json!(true);
-        new["stage_file"] = json!({"path": "/home/jo/.yardr/flows/default/new.md",
-            "text": saved, "digest": crate::fake::digest(saved),
-            "prior_text": copied, "prior_digest": crate::fake::digest(copied)});
-    }
-    json!({"result": {"depot": "yardr", "kind": "git", "flows": [flow], "crew": []}}).to_string()
 }
 
 /// The line the Build shots draw: yardr's default flow, and under it the
@@ -9704,45 +9657,6 @@ mod tests {
                     assert_eq!(
                         repo.stages[0].stage_file.as_ref().unwrap().path,
                         ".yardr/flows/default/new.md",
-                        "{state}"
-                    );
-                }
-                "line-stage-drift-drawer" => {
-                    // One store flow, read as the yard answers after its first
-                    // stage's file was edited since `flow copy-repo`: the key
-                    // stands on the flow and on that stage alone, so the
-                    // section says it of the stage there and of the flow on
-                    // `review`. The flow says which file it stands in front of.
-                    let line = yard.client().line("yardr").unwrap();
-                    assert_eq!(line.flows.len(), 1, "{state}");
-                    let flow = &line.flows[0];
-                    assert_eq!(flow.source, "store", "{state}");
-                    let shadows = flow.shadows.as_ref().unwrap();
-                    assert_eq!(shadows.file, ".yardr/flows/default.flow", "{state}");
-                    assert_eq!(
-                        (shadows.source.as_str(), shadows.back.as_str()),
-                        ("repo@abcdef0", "yardr depot source yardr flow depot"),
-                        "{state}"
-                    );
-                    let edited = true;
-                    assert_eq!(flow.differs_from_repo, edited, "{state}");
-                    assert_eq!(flow.stages[0].differs_from_repo, edited, "{state}");
-                    assert!(!flow.stages[1].differs_from_repo, "{state}");
-                    for stage in &flow.stages[..2] {
-                        assert_eq!(
-                            crate::model::line_drift_words(flow, stage).is_some(),
-                            edited,
-                            "{state}"
-                        );
-                    }
-                    // Both files are the yard's own, so a card can edit
-                    // them; the edited one has the text it was saved over.
-                    let new = flow.stages[0].stage_file.as_ref().unwrap();
-                    assert_eq!(new.digest.len(), 64, "{state}");
-                    assert_eq!(!new.prior_text.is_empty(), edited, "{state}");
-                    assert_eq!(
-                        flow.stages[1].stage_file.as_ref().unwrap().digest.len(),
-                        64,
                         "{state}"
                     );
                 }

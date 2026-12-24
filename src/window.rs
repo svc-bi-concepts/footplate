@@ -23265,103 +23265,6 @@ yardr.dev
         assert!(!drawn(cx, "context stage edit"));
     }
 
-    /// Where the yard says a store flow reads other than the repository's
-    /// file it stands in front of, a stage's file section in the context
-    /// drawer says so: on the stage whose file differs, and on a stage whose
-    /// own file does not, for the flow, though this window copied nothing,
-    /// as after a restart. A flow the yard sends no key for has no such
-    /// line: the drawer opens on it before it has drawn any line.
-    #[gpui::test]
-    fn a_stage_file_says_where_its_store_flow_differs_from_the_repository(cx: &mut TestAppContext) {
-        let file = |dir: &str, stage: &str| {
-            stage_file_read(
-                &format!("/home/jo/.yardr/flows/{dir}/{stage}.md"),
-                "Do it.\n",
-                "",
-                "",
-            )
-        };
-        // The yard sends the key where something differs and no key where
-        // nothing does: here the flow and its first stage, whose file was
-        // edited after the copy, and no key on the second stage.
-        let mut drifted = stage_flow(
-            "default",
-            "",
-            "store",
-            &[
-                ("new", Some(file("default", "new"))),
-                ("review", Some(file("default", "review"))),
-            ],
-        );
-        drifted["differs_from_repo"] = true.into();
-        drifted["stages"][0]["differs_from_repo"] = true.into();
-        drifted["shadows"] = json!({"file": ".yardr/flows/default.flow",
-            "source": "repo@abcdef0", "back": "yardr depot source yardr flow depot"});
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer("Flows", &stage_file_flows());
-        yard.answer_for(
-            "Line",
-            "depot",
-            "yardr",
-            &json!({"result": {"depot": "yardr", "kind": "git", "flows": [drifted],
-              "crew": []}})
-            .to_string(),
-        );
-        yard.answer_for(
-            "Line",
-            "depot",
-            "notes",
-            &json!({"result": {"depot": "notes", "kind": "git", "flows": [
-                stage_flow("main", "", "store", &[("inbox", Some(file("main", "inbox")))])],
-              "crew": []}})
-            .to_string(),
-        );
-        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_resize(gpui::size(px(1440.), px(2400.)));
-        to_timetable(&view, cx);
-
-        // The drawer says so under the stage file of either stage.
-        view.update(cx, |v, cx| {
-            v.open_context(
-                "yardr".into(),
-                "default".into(),
-                String::new(),
-                "review".into(),
-                cx,
-            )
-        });
-        wait(cx, "the second stage's line", |cx| {
-            drawn(cx, "context stage drift")
-        });
-
-        // The drawer on a flow with no key says where the text comes from
-        // and no more; on the drifted flow it says so.
-        view.update(cx, |v, cx| {
-            v.open_context(
-                "notes".into(),
-                "main".into(),
-                String::new(),
-                "inbox".into(),
-                cx,
-            )
-        });
-        wait(cx, "the drawer", |cx| drawn(cx, "context stage edit"));
-        assert!(!drawn(cx, "context stage drift"));
-        view.update(cx, |v, cx| {
-            v.open_context(
-                "yardr".into(),
-                "default".into(),
-                String::new(),
-                "new".into(),
-                cx,
-            )
-        });
-        wait(cx, "the drawer's line", |cx| {
-            drawn(cx, "context stage drift")
-        });
-    }
-
     /// A press on a station opens the stage's context drawer; a press
     /// on Context opens a crew member's. Their Line reads and tabs are
     /// checked here. At 960 the drawer stands over the
@@ -33733,7 +33636,7 @@ yardr.dev
                 "a bead in yardr that carries .yardr/flows/repo.flow"
             );
         });
-        click_on(cx, "build cards repository");
+        assert!(!drawn(cx, "build cards repository"));
         click_on(cx, "build cards mail");
         wait(cx, "the bead's mail", |_| yard.asked("Mail").len() == 2);
         let bead = yard.asked("Mail")[1]["text"].as_str().unwrap().to_string();
@@ -33915,7 +33818,7 @@ yardr.dev
                 "a bead in yardr that carries .yardr/flows/type/release.flow"
             );
         });
-        click_on(cx, "build cards repository");
+        assert!(!drawn(cx, "build cards repository"));
         click_on(cx, "build cards mail");
         wait(cx, "the bead's mail", |_| yard.asked("Mail").len() == 2);
         let bead = yard.asked("Mail")[1]["text"].as_str().unwrap().to_string();
@@ -34174,6 +34077,9 @@ yardr.dev
             drawn(cx, "build source back")
         });
         assert!(drawn(cx, "build source file") && drawn(cx, "build source origin"));
+        // This yard sends no text of the repository's: whether the two differ
+        // is not known, so the request to compare them stands.
+        assert!(drawn(cx, "build adopt request"));
     }
 
     #[gpui::test]
@@ -34186,8 +34092,6 @@ yardr.dev
         let mut line = panel_line("Local instructions.\n");
         let flow = &mut line["result"]["flows"][0];
         flow["shadows"] = json!({"file":".yardr/flows/type/fix.flow","source":"repo@abc1234","back":"yardr depot source yardr flow --type fix depot"});
-        flow["differs_from_repo"] = json!(true);
-        flow["stages"][1]["differs_from_repo"] = json!(true);
         flow["repository_stages"] = flow["stages"].clone();
         flow["repository_stages"][1]["stage_file"] = stage_file_read(
             ".yardr/flows/type/fix/review.md",
@@ -34202,6 +34106,8 @@ yardr.dev
         wait(cx, "incoming diff", |cx| {
             drawn(cx, "build incoming review review diff")
         });
+        assert!(drawn(cx, "build adopt request"));
+        assert!(!drawn(cx, "build adopt new"));
         click_on(cx, "build adopt review");
         assert_eq!(
             stage_typed(&view, cx).as_deref(),
@@ -34227,6 +34133,12 @@ yardr.dev
         cx.simulate_input("Existing draft.");
         click_on(cx, "build chat");
         click_on(cx, "build source details");
+        // The adopted text is the repository's, so nothing is left to adopt.
+        wait(cx, "the comparison again", |cx| {
+            drawn(cx, "build restore request")
+        });
+        assert!(!drawn(cx, "build incoming review review diff"));
+        assert!(!drawn(cx, "build adopt request"));
         click_on(cx, "build restore request");
         let draft = typed(&view, cx);
         assert!(

@@ -763,9 +763,7 @@ The window, its state and the yard:
     after it. One editor stands at
     a time, over either. The stage file's section stands on every flow whose source
     `model::StageSource`
-    knows (`editable`): the yard's warning of a broken `## Ask` in warn,
-    where the yard says a store flow differs from the repository's a line
-    saying so in the accent text (`model::line_drift_words`), and the
+    knows (`editable`): the yard's warning of a broken `## Ask` in warn and the
     controls that follow (Edit or Add stage file, Restore prior text…); the
     section is `stage_file_source` whole. Where
     the flow's stage files come from is said once, on the flow's top line
@@ -908,10 +906,8 @@ The window, its state and the yard:
   is judged by a stamp of its own (`Read::Decided`): a whole read takes
   seconds, and an open read made after it answers first. The rules of a
   stage file's section are plain functions here too: where a flow's stage
-  files come from and whether they edit in place (`StageSource`), where
-  the yard says the store flow differs from the repository's
-  (`line_drift_words`), whether a file moved under an editor
-  (`line_stage_file_moved`), the line diff the review shows
+  files come from and whether they edit in place (`StageSource`),
+  whether a file moved under an editor (`line_stage_file_moved`), the line diff the review shows
   (`line_diff`, `line_diff_rows`), where a prompt's file is read, by
   stage and crew member across the depots' lines (`prompt_uses`: one file
   by `source` and `found`, a depot's own file in its depot alone), and

@@ -652,13 +652,9 @@ the prompt, over the prompt, with the line a save left after it, the
 foot going while the editor stands.
 
 The Stage tab has one section for what can be done with the text
-(`stagefile.rs`). Each line is quiet in the meta role except two. The
+(`stagefile.rs`). Each line is quiet in the meta role except one. The
 yard's warning of a broken `## Ask` stands first, right under the file line,
-in `warn`: its words are the yard's. Where the yard says the store flow
-differs from the repository's, one line follows it, in the accent text colour
-and never in `warn`, since a difference is no error (`differs from the
-repository's file: …` on the stage whose file differs, `this flow
-differs from the repository's: …` on any other stage of the flow). Then
+in `warn`: its words are the yard's. Then
 the controls as kit outline buttons: Edit, or Add stage file where none stands, and Restore prior text…
 where the yard kept the text before the last save; a repository's stage has
 the first alone, and a folder's has a quiet line that names the file to edit
@@ -685,8 +681,8 @@ A group's prompt keeps its own review and approval rules.
 
 **Compare sources** shows the yard copy against the repository revision.
 When the yard provides the repository text, **Use this text…** opens
-the normal stage file review over the current yard digest. Older yards
-show which files differ. Whole-line adoption and restore requests go
+the normal stage file review over the current yard digest. Without that
+text it says so, and not whether the two differ. Whole-line adoption and restore requests go
 into the Yardmaster composer as unsent drafts, preserving existing text.
 The restore command comes from the yard and is shown only when available.
 

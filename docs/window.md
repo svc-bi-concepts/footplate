@@ -914,13 +914,12 @@ depot and where the file comes from. The words are the flow's source:
 - `Directory` for a directory depot's, with the file to edit under it;
 - `Yard configuration` for a flow the yard stores, with `Overrides repository`
   or `Overrides directory` where it stands in front of a file of the depot's:
-  the yard's read says so (`shadows`) whether or not the two differ. A yard
-  that sends no `shadows` says it only where they do;
+  the yard's read says so (`shadows`) whether or not the two differ;
 - `Yard configuration · From line starter` for a line's flow.
 
 A press on the source (`alt+s`) opens its details: the file, its revision and,
-for a flow in front of a repository's file, what differs and the command the
-yard names for going back.
+for a flow in front of a repository's file, what differs, where the yard sends
+the repository's text, and the command the yard names for going back.
 
 #### The editor, the review and the gate
 
@@ -997,13 +996,6 @@ What the yard warns of stands after it, in red.
 - A yard from before the call opens the editor on the text the line read. Its
   review has File a bead instead and no Save, and says that the yard is older
   than saving a repository's file in place.
-
-Where the yard says a store flow differs from the repository's file, the
-section says so in the accent colour, for the stage whose file differs and, on
-the others, for the flow as a whole. It does not say which side changed, since
-the yard compares both as they stand now and keeps no record of what a copy was
-made from. Switching back is yours to do in the yard, and this window does not
-offer it.
 
 ### Choosing what serves a stage
 
@@ -1269,7 +1261,10 @@ several words the general card (`code`, shown whole and unchecked, good for an
 hour once it is filed, its words numbered); a store flow's stage is the flow
 card (`yardr flow set <flow>`), and a repository flow's the bead the depot
 files, which no card weighs; a type's flow is filed by its own name, a type's
-repository flow over its own file (`type/<type>.flow`). The cards scroll between the words
+repository flow over its own file (`type/<type>.flow`). A store flow in front
+of a repository's file asks first where its change goes, and nothing is mailed
+until one is picked: Apply to yard files its flow card, Propose to repository
+the bead. The cards scroll between the words
 over them and the buttons under them, Close and Mail the yardmaster, which stand
 at the sheet's foot; Close, Esc and Undo shut the view, and nothing was mailed.
 

@@ -14517,8 +14517,10 @@ pub fn build_cards(depot: &str, changes: &[Change], line: &Line) -> Vec<BuildCar
         .collect()
 }
 
-/// An explicit destination only affects flows with an identified Git file.
-/// Routes, groups, commands and yard-only lines still need their own cards.
+/// The changes a destination is picked for: those to a stored flow that stands
+/// in front of an identified Git file. A repository's own flow is a bead for
+/// it whatever is picked, and routes, groups, commands and yard-only lines
+/// need their own cards.
 pub fn build_targets(changes: &[Change], line: &Line) -> Vec<(ChangeKey, RepositoryLine)> {
     changes
         .iter()
@@ -14567,24 +14569,17 @@ pub fn build_review(
         return review;
     }
     let Some(destination) = destination else {
-        review.scope="Choose where to send the Git-backed line changes. Other changes still need yard approval.".into();
+        review.scope="Choose where to send the changes to lines that override the repository. The choice moves no other change.".into();
         review.cards.retain(|card|!targets.iter().any(|(key,_)|key==&card.key || matches!((&card.key,key),(ChangeKey::StageFile{flow,..},ChangeKey::Flow{flow:name,..}) if flow==name)));
         review.mail.clear();
         return review;
     };
-    let copy = destination == Destination::Yard && targets.iter().any(|(_, repo)| !repo.overridden);
-    let publish =
-        destination == Destination::Repository && targets.iter().any(|(_, repo)| repo.overridden);
-    if destination == Destination::Repository {
-        review.scope="Yardmaster will request a reviewed commit for each Git-backed line. Groups, routes and yard-only changes still need approval in Decide.".into();
-    }
-    if !copy && !publish {
+    if destination == Destination::Yard {
         return review;
     }
     let mut parts = vec![];
     let mut ordered: Vec<_> = changes.iter().collect();
     ordered.sort_by_key(|c| build_part_order(c));
-    let mut copied = false;
     for change in ordered {
         if let Some((_, repo)) = targets.iter().find(|(key, _)| *key == change.key)
             && let Some(flow) = line.flows.iter().find(|f| change.key.is_flow(f))
@@ -14604,79 +14599,38 @@ pub fn build_review(
                     }
                 })
                 .collect();
-            if copy && !repo.overridden {
-                let place = if flow.flow_type.is_empty() {
-                    "default".into()
-                } else {
-                    format!("type/{}", flow.flow_type)
-                };
-                let action = if !copied {
-                    copied = true;
-                    line_typed_command(&["flow", "copy-repo", depot, &place])
-                } else {
-                    format!("flow set on the new yard copy of {place} after the copy is approved")
-                };
-                let mut request = format!(
-                    "File a Decide card for {action} with the proposed flow in --run-flow. Verify {} at {} before copying. Keep the repository unchanged.\n\n{}",
-                    line_flow_file(&repo.name),
-                    repo.commit,
-                    line_flow_json(&stages)
-                );
-                card.command = action;
-                card.weight = Some(weight_line(
-                    "code",
-                    "a yard copy of repository lines and their stage files",
-                ));
-                card.context.clear();
-                card.does = vec![format!(
-                    "Apply the proposed stages to the yard copy of {place}."
-                )];
-                for (stage, text) in files {
-                    request.push_str(&format!("\n\nAfter approval file a separate flow set-stage card for {stage} on the resulting yard copy with this text.\n{}",markdown_block(text)));
-                    card.does.push(format!(
-                        "A separate card will set the instructions for {stage} after approval."
-                    ));
-                }
-                parts.push(request);
-                continue;
-            }
-            if publish && repo.overridden {
-                let path = line_flow_file(&repo.name);
-                let files = files
+            let path = line_flow_file(&repo.name);
+            let files = files
+                .iter()
+                .map(|(stage, text)| (line_stage_file_path(&repo.name, stage), text.to_string()))
+                .collect::<Vec<_>>();
+            let mail = line_flow_bead_mail(
+                depot,
+                &repo.name,
+                &path,
+                &line_flow_file_text(&stages),
+                None,
+                &files,
+            );
+            parts.push(format!("Propose the yard draft against {}. Preserve unrelated repository edits and keep the yard override active.\n{mail}",repo.commit));
+            card.weight = None;
+            card.command = format!("a bead in {depot} for {path}");
+            card.context.clear();
+            card.does = vec![format!(
+                "Propose the complete yard line against {}. Its override stays active.",
+                repo.commit
+            )];
+            card.does.extend(
+                files
                     .iter()
-                    .map(|(stage, text)| {
-                        (line_stage_file_path(&repo.name, stage), text.to_string())
-                    })
-                    .collect::<Vec<_>>();
-                let mail = line_flow_bead_mail(
-                    depot,
-                    &repo.name,
-                    &path,
-                    &line_flow_file_text(&stages),
-                    None,
-                    &files,
-                );
-                parts.push(format!("Propose the yard draft against {}. Preserve unrelated repository edits and keep the yard override active.\n{mail}",repo.commit));
-                card.weight = None;
-                card.command = format!("a bead in {depot} for {path}");
-                card.context.clear();
-                card.does = vec![format!(
-                    "Propose the complete yard line against {}. Its override stays active.",
-                    repo.commit
-                )];
-                card.does.extend(
-                    files
-                        .iter()
-                        .map(|(path, _)| format!("Include {path} in the same bead.")),
-                );
-                continue;
-            }
+                    .map(|(path, _)| format!("Include {path} in the same bead.")),
+            );
+            continue;
         }
-        if publish
-            && let ChangeKey::StageFile { flow, .. } = &change.key
-            && targets.iter().any(|(key, r)| {
-                r.overridden && matches!(key,ChangeKey::Flow{flow:name,..} if name==flow)
-            })
+        if let ChangeKey::StageFile { flow, .. } = &change.key
+            && targets
+                .iter()
+                .any(|(key, _)| matches!(key,ChangeKey::Flow{flow:name,..} if name==flow))
         {
             review.cards.retain(|c| c.key != change.key);
             continue;
@@ -14688,13 +14642,7 @@ pub fn build_review(
             });
         }
     }
-    review.scope = if copy {
-        format!(
-            "Approval copies all active repository lines and stage files for {depot} into the yard. Those copies stop following Git. Existing yard overrides stay in place."
-        )
-    } else {
-        "The proposal includes the full yard line. Existing overrides stay active after merge. Other yard changes require separate approval.".into()
-    };
+    review.scope = "The proposal includes the full yard line. Existing overrides stay active after merge. Other yard changes require separate approval.".into();
     review.mail = format!(
         "depot: {depot}\n{}\n\n{}",
         review.scope,
@@ -14910,30 +14858,27 @@ pub enum Destination {
     Repository,
 }
 
-/// Only a Git source reported for this specific line gives us a file to
-/// propose against. In particular a store name can differ from the file.
+/// The Git file a stored flow stands in front of. Its name is the file's,
+/// which the store's can differ from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryLine {
     pub name: String,
     pub commit: String,
-    pub overridden: bool,
 }
 
+/// The file `flow` can be proposed against, where it is a stored flow in front
+/// of one the yard names at a commit. None for a repository's own flow, whose
+/// change goes to its file and nowhere else.
 pub fn repository_line(flow: &LineFlow) -> Option<RepositoryLine> {
-    let (name, source, overridden) = if flow.source == "store" {
-        let shadow = flow.shadows.as_ref()?;
-        (
-            shadow
-                .file
-                .strip_prefix(".yardr/flows/")?
-                .strip_suffix(".flow")?,
-            shadow.source.as_str(),
-            true,
-        )
-    } else {
-        (flow.name.as_str(), flow.source.as_str(), false)
-    };
-    let commit = source.strip_prefix("repo@")?;
+    if flow.source != "store" {
+        return None;
+    }
+    let shadow = flow.shadows.as_ref()?;
+    let name = shadow
+        .file
+        .strip_prefix(".yardr/flows/")?
+        .strip_suffix(".flow")?;
+    let commit = shadow.source.strip_prefix("repo@")?;
     if commit.is_empty()
         || !commit.bytes().all(|b| b.is_ascii_hexdigit())
         || !name.split('/').all(valid_repo_component)
@@ -14943,7 +14888,6 @@ pub fn repository_line(flow: &LineFlow) -> Option<RepositoryLine> {
     Some(RepositoryLine {
         name: name.into(),
         commit: commit.into(),
-        overridden,
     })
 }
 
@@ -15014,21 +14958,21 @@ impl StageSource {
 }
 
 /// The flow's source in a few words. A stored flow in front of a file of the
-/// depot's says so even where the two match; a yard that omits `shadows` says
-/// it only where they differ.
+/// depot's (`shadows`) says so, whether or not the two match.
 pub fn line_source(flow: &LineFlow) -> Option<String> {
     let source = line_stage_source(flow);
     let words = source.words()?;
-    let shadow = flow.shadows.as_ref();
-    if source != StageSource::Store || shadow.is_none() && !flow.differs_from_repo {
+    let Some(shadow) = flow
+        .shadows
+        .as_ref()
+        .filter(|_| source == StageSource::Store)
+    else {
         return Some(words);
-    }
-    Some(
-        match shadow.is_some_and(|s| s.source == "repo (directory)") {
-            true => format!("{words} · Overrides directory"),
-            false => format!("{words} · Overrides repository"),
-        },
-    )
+    };
+    Some(match shadow.source == "repo (directory)" {
+        true => format!("{words} · Overrides directory"),
+        false => format!("{words} · Overrides repository"),
+    })
 }
 
 /// Which file to edit, and where, for a directory depot's flow: the window
@@ -15037,28 +14981,6 @@ pub fn directory_file_words(flow: &LineFlow, path: &str) -> String {
     match flow.directory.as_str() {
         "" => format!("To change it, edit {path} in the depot's folder"),
         folder => format!("To change it, edit {path} in {folder}"),
-    }
-}
-
-/// What a stage's file section says where the yard says the store flow
-/// reads other than the repository's file it stands in front of: the
-/// stage's own file differs, or the flow does for a reason this stage's file
-/// is not (its stages, its moves, another stage's file). The yard compares
-/// both as they stand now and keeps nothing of what a copy was made from, so
-/// neither line says which side changed. None where nothing differs.
-pub fn line_drift_words(flow: &LineFlow, stage: &LineStage) -> Option<String> {
-    if stage.differs_from_repo {
-        Some(
-            "differs from the repository's file: compared as both stand now, so this does not say which side changed"
-                .to_string(),
-        )
-    } else if flow.differs_from_repo {
-        Some(
-            "this flow differs from the repository's: its stages, its moves or another stage's file"
-                .to_string(),
-        )
-    } else {
-        None
     }
 }
 
@@ -24775,13 +24697,10 @@ mod tests {
         );
 
         // The top line is `words()`, with the yard's own say added where a
-        // store flow stands in front of a file of the depot's (`shadows`),
-        // whether or not the two differ, or, on a yard that sends no
-        // `shadows`, where it says they do. Another source's words are its
-        // own whatever the read carries.
-        let top = |source: &str, differs: bool, shadows: Option<&str>| {
+        // store flow stands in front of a file of the depot's (`shadows`).
+        // Another source's words are its own whatever the read carries.
+        let top = |source: &str, shadows: Option<&str>| {
             let mut flow = flow(source);
-            flow.differs_from_repo = differs;
             flow.shadows = shadows.map(|source| crate::api::LineShadow {
                 file: ".yardr/flows/default.flow".into(),
                 source: source.into(),
@@ -24790,75 +24709,26 @@ mod tests {
             line_source(&flow)
         };
         let (git, folder) = (Some("repo@abcdef0"), Some("repo (directory)"));
-        for (source, differs, shadows, words) in [
-            ("repo@abcdef0", false, None, "Repository · abcdef0"),
-            ("repo (directory)", false, None, "Directory"),
-            ("store", false, None, "Yard configuration"),
-            (
-                "store",
-                true,
-                None,
-                "Yard configuration · Overrides repository",
-            ),
-            (
-                "store",
-                false,
-                git,
-                "Yard configuration · Overrides repository",
-            ),
-            (
-                "store",
-                true,
-                git,
-                "Yard configuration · Overrides repository",
-            ),
-            (
-                "store",
-                false,
-                folder,
-                "Yard configuration · Overrides directory",
-            ),
+        for (source, shadows, words) in [
+            ("repo@abcdef0", None, "Repository · abcdef0"),
+            ("repo (directory)", None, "Directory"),
+            ("store", None, "Yard configuration"),
+            ("store", git, "Yard configuration · Overrides repository"),
+            ("store", folder, "Yard configuration · Overrides directory"),
             (
                 "pack starter",
-                true,
                 git,
                 "Yard configuration · From line starter",
             ),
-            ("repo@abcdef0", true, git, "Repository · abcdef0"),
+            ("repo@abcdef0", git, "Repository · abcdef0"),
         ] {
             assert_eq!(
-                top(source, differs, shadows).as_deref(),
+                top(source, shadows).as_deref(),
                 Some(words),
-                "{source} {differs} {shadows:?}"
+                "{source} {shadows:?}"
             );
         }
-        assert_eq!(top("somewhere else", true, git), None);
-
-        // Where the yard says the store flow differs from the repository's,
-        // the stage's own words are the stage's, even where it has no file
-        // (the repository has one); a stage that does not differ says the
-        // flow does; and where nothing differs there are no words.
-        let drift = |flow_differs: bool, stage_differs: bool| {
-            line_drift_words(
-                &LineFlow {
-                    differs_from_repo: flow_differs,
-                    ..flow("store")
-                },
-                &LineStage {
-                    stage: "new".into(),
-                    differs_from_repo: stage_differs,
-                    ..Default::default()
-                },
-            )
-        };
-        let (stage_words, flow_words) = (
-            "differs from the repository's file: compared as both stand now, so this does not say which side changed",
-            "this flow differs from the repository's: its stages, its moves or another stage's file",
-        );
-        assert_eq!(drift(true, true).as_deref(), Some(stage_words));
-        assert_eq!(drift(false, true).as_deref(), Some(stage_words));
-        assert_eq!(drift(true, false).as_deref(), Some(flow_words));
-        assert_eq!(drift(false, false), None);
+        assert_eq!(top("somewhere else", git), None);
 
         // An editor over a digest: the stage as the line reads it now
         // says whether the file is that one still. `none` is no file.
@@ -27114,7 +26984,7 @@ mod tests {
     /// and its Last change follows the representative rule alone.
     #[test]
     fn build_destination_applies_to_the_line_and_its_files_only() {
-        let mut flow = LineFlow {
+        let repository = LineFlow {
             name: "type/fix".into(),
             flow_type: "fix".into(),
             source: "repo@abcdef0".into(),
@@ -27124,62 +26994,129 @@ mod tests {
             }],
             ..Default::default()
         };
-        let review = |flow: &LineFlow, destination| {
-            let change = Change {
-                depot: "web".into(),
-                key: ChangeKey::of_flow(flow),
-                over: "start".into(),
-                proposed: "start\nlint".into(),
-                now: ChangeNow::Proposed,
-                moves: vec![],
-            };
-            let file = Change {
-                key: ChangeKey::StageFile {
-                    flow: flow.name.clone(),
-                    stage: "lint".into(),
-                },
-                over: String::new(),
-                proposed: "Run lint.".into(),
-                ..change.clone()
-            };
+        let mut stored = LineFlow {
+            name: "web.bug".into(),
+            flow_type: "bug".into(),
+            source: "store".into(),
+            shadows: Some(crate::api::LineShadow {
+                source: "repo@abc1234".into(),
+                file: ".yardr/flows/type/bug.flow".into(),
+                back: String::new(),
+            }),
+            ..repository.clone()
+        };
+        // Each flow with a stage added, and that stage's file.
+        let save = |flows: &[&LineFlow]| {
+            let changes: Vec<Change> = flows
+                .iter()
+                .flat_map(|flow| {
+                    let change = Change {
+                        depot: "web".into(),
+                        key: ChangeKey::of_flow(flow),
+                        over: "start".into(),
+                        proposed: "start\nlint".into(),
+                        now: ChangeNow::Proposed,
+                        moves: vec![],
+                    };
+                    let file = Change {
+                        key: ChangeKey::StageFile {
+                            flow: flow.name.clone(),
+                            stage: "lint".into(),
+                        },
+                        over: String::new(),
+                        proposed: "Run lint.".into(),
+                        ..change.clone()
+                    };
+                    [change, file]
+                })
+                .collect();
             let line = Line {
-                flows: vec![flow.clone()],
+                flows: flows.iter().map(|flow| (*flow).clone()).collect(),
                 ..Default::default()
             };
-            build_review("web", &[change, file], &line, destination)
+            (changes, line)
         };
-        assert!(review(&flow, None).mail.is_empty());
-        let yard = review(&flow, Some(Destination::Yard));
+        let review = |flows: &[&LineFlow], destination| {
+            let (changes, line) = save(flows);
+            build_review("web", &changes, &line, destination)
+        };
+        let targets = |flows: &[&LineFlow]| -> Vec<ChangeKey> {
+            let (changes, line) = save(flows);
+            build_targets(&changes, &line)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect()
+        };
+
+        // A repository's own flow asks for no destination: its one card is
+        // the bead for the repository, with the stage's file in it.
+        assert_eq!(targets(&[&repository]), []);
+        let bead = review(&[&repository], None);
+        assert_eq!(bead.cards.len(), 1);
+        assert_eq!(bead.cards[0].weight, None);
         assert!(
-            yard.mail.contains("flow copy-repo web type/fix")
-                && yard.mail.contains("Run lint.")
-                && !yard.mail.contains("File a bead")
+            bead.mail.contains("File a bead in depot web")
+                && bead.mail.contains(".yardr/flows/type/fix/lint.md")
+                && bead.mail.contains("Run lint.")
+                && !bead.mail.contains("flow set"),
+            "{}",
+            bead.mail
         );
-        assert!(yard.cards[0].weight.is_some());
-        let git = review(&flow, Some(Destination::Repository));
-        assert!(
-            git.mail.contains(".yardr/flows/type/fix/lint.md") && !git.mail.contains("copy-repo")
-        );
-        flow.name = "web.fix".into();
-        flow.source = "store".into();
-        flow.shadows = Some(crate::api::LineShadow {
-            source: "repo@abc1234".into(),
-            file: ".yardr/flows/type/fix.flow".into(),
-            back: String::new(),
-        });
-        let publish = review(&flow, Some(Destination::Repository));
+
+        // A stored flow in front of a file mails nothing before the pick,
+        // then its cards for the yard or the bead for the repository.
+        assert_eq!(targets(&[&stored]), [ChangeKey::of_flow(&stored)]);
+        assert!(review(&[&stored], None).mail.is_empty());
+        let publish = review(&[&stored], Some(Destination::Repository));
         assert_eq!(publish.cards.len(), 1);
         assert!(
-            publish.mail.contains(".yardr/flows/type/fix/lint.md")
+            publish.mail.contains(".yardr/flows/type/bug/lint.md")
                 && !publish.mail.contains("flow set")
                 && publish.mail.contains("abc1234")
         );
-        let local = review(&flow, Some(Destination::Yard));
-        assert!(local.mail.contains("flow set web.fix") && !local.mail.contains("copy-repo"));
-        flow.shadows.as_mut().unwrap().file = ".yardr/flows/../other.flow".into();
-        assert!(repository_line(&flow).is_none());
-        flow.source = "repo (directory)".into();
-        assert!(repository_line(&flow).is_none());
+        let local = review(&[&stored], Some(Destination::Yard));
+        assert!(
+            local.mail.contains("flow set web.bug")
+                && local.mail.contains("flow set-stage web.bug lint")
+                && !local.mail.contains("File a bead")
+        );
+
+        // A save with both asks for the stored flow alone, and shows the
+        // repository's bead before the pick and mails it under either.
+        let both = [&repository, &stored];
+        assert_eq!(targets(&both), [ChangeKey::of_flow(&stored)]);
+        let asked = review(&both, None);
+        assert!(asked.mail.is_empty());
+        assert_eq!(asked.cards.len(), 1);
+        assert_eq!(asked.cards[0].key, ChangeKey::of_flow(&repository));
+        for (destination, set, cards) in [
+            (Destination::Yard, true, 3),
+            (Destination::Repository, false, 2),
+        ] {
+            let sent = review(&both, Some(destination));
+            assert_eq!(sent.cards.len(), cards, "{destination:?}");
+            assert!(
+                sent.mail.contains("flow file: .yardr/flows/type/fix.flow")
+                    && sent.mail.contains(".yardr/flows/type/fix/lint.md"),
+                "{destination:?}: {}",
+                sent.mail
+            );
+            assert_eq!(
+                sent.mail.contains("flow set web.bug"),
+                set,
+                "{destination:?}"
+            );
+            assert_eq!(
+                sent.mail.contains("flow file: .yardr/flows/type/bug.flow"),
+                !set,
+                "{destination:?}"
+            );
+        }
+
+        stored.shadows.as_mut().unwrap().file = ".yardr/flows/../other.flow".into();
+        assert!(repository_line(&stored).is_none());
+        stored.source = "repo (directory)".into();
+        assert!(repository_line(&stored).is_none());
     }
 
     #[test]
