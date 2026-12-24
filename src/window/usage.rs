@@ -359,8 +359,8 @@ pub(crate) fn window_note(window: &WindowRow) -> (String, String, bool) {
 
 /// One window in the panel: its label and what it says of its pace, with
 /// its reset at the right ([`window_note`]), over a bar the panel's width with
-/// the pace's tick and the percent after it. The fill is quiet over a
-/// hairline's colour, and in the warning's once the window is used up, as the
+/// the pace's tick and the percent after it. The fill is quiet over the
+/// strong edge's colour, and in the warning's once the window is used up, as the
 /// ring is.
 fn usage_window(
     window: &WindowRow,
@@ -429,7 +429,7 @@ fn usage_window(
                         .flex_1()
                         .h(px(METER_HIGH))
                         .rounded(px(METER_HIGH / 2.))
-                        .bg(palette.line)
+                        .bg(palette.strong)
                         .child(
                             div()
                                 .debug_selector(move || fill_at.clone())
@@ -474,13 +474,13 @@ fn used_ink(used_up: bool, palette: Palette) -> gpui::Rgba {
 }
 
 /// Ring `at` of the rings at the rail's foot: `filled` of the way round (0 to
-/// 1), clockwise from the top, in `color` over a track in the hairline's, which
-/// is as faint as `color` is.
+/// 1), clockwise from the top, in `color` over a track in the strong edge's,
+/// which shows on the tile's fill too and is as faint as `color` is.
 fn ring(at: usize, filled: f32, color: gpui::Rgba, palette: Palette) -> Div {
     let radius = ring_radius(at);
     let track = gpui::Rgba {
         a: color.a,
-        ..palette.line
+        ..palette.strong
     };
     div()
         .debug_selector(move || format!("rail usage ring {at}"))

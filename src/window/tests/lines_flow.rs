@@ -712,8 +712,9 @@ fn a_bead_s_page_calls_the_reader_you(cx: &mut TestAppContext) {
 }
 
 /// A row under the pointer on an open depot's ground is told from that ground
-/// and from the chosen row in both looks. A Mac marks no row under the
-/// pointer, so its veil is clear.
+/// in both looks, and from the chosen row in the dark one. In the light look
+/// the design system has one colour for a hairline and a chosen row, so there
+/// the two are alike. A Mac marks no row under the pointer.
 #[test]
 fn a_hovered_row_on_the_recess_differs_from_it_and_from_the_open_row() {
     use crate::theme::veiled;
@@ -721,7 +722,7 @@ fn a_hovered_row_on_the_recess_differs_from_it_and_from_the_open_row() {
         let palette = Palette::of(look, WindowAppearance::Light);
         let hover = veiled(palette.under_pointer(false), palette.ground);
         assert_ne!(hover, palette.ground);
-        assert_ne!(hover, palette.open);
+        assert_eq!(hover == palette.open, look == Look::Light);
     }
 }
 

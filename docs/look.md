@@ -22,8 +22,8 @@ what wants to be told apart is told by its place, its shape or its words.
 | ground | `#161718` | `#F7F7F6` | the pane, and a page that fills the window |
 | side | `#101112` | `#EDEDEB` | the rail and the list column, one ground |
 | raised | `#1C1D1F` | `#FFFFFF` | a group of rows, a card inside a pane, the composer, a plain button, what floats |
-| line | `#27282B` | `#E2E2DF` | hairlines: under a head, between rows, round a group and round what floats; the track of a ring or a bar; a row under the pointer, but on a Mac |
-| strong | `#333538` | `#CFCFCB` | a control's edge, a field's border, a plain button while it is pressed |
+| line | `#27282B` | `#E2E2DF` | hairlines: under a head, between rows, round a group and round what floats; a row under the pointer, but on a Mac |
+| strong | `#333538` | `#CFCFCB` | a control's edge, a field's border, a plain button while it is pressed; the track of a ring or a bar |
 | open | `#2A2B2E` | `#E2E2DF` | the chosen row, filled; a row while it is pressed; the person's own message |
 | text | `#E3E5E8` | `#22242A` | the primary text |
 | faint | `#ABADB0` | `#5B5E64` | quiet words: a second line, a caption, a count, a time; the providers' rings and bars |
@@ -60,7 +60,7 @@ in `text` or `faint` beside it. No word of consent, cost or weight is in
 red: red is for what failed and for the word of an act that takes
 something away.
 
-The providers' rings are drawn alike, in `faint` over a track in `line`, and
+The providers' rings are drawn alike, in `faint` over a track in `strong`, and
 so are their bars in the panel: a ring is told by its place, and under the
 pointer the tip has a row for each from the outermost in, which begins with
 that place (`Outer: `, `Middle: `, `Inner: `). A place keeps its provider: the
@@ -73,7 +73,9 @@ ground of nothing at rest. A Mac shows nothing on a row under the pointer, so
 there it is clear (`Palette::on`); what has a ground of its own takes it by
 `veiled`, which leaves that ground on a Mac. A press shows on every system: a
 row stands on `open` while it is pressed. The chosen row keeps its fill under
-the pointer (`Palette::under_pointer`). The lit row of what floats, the one
+the pointer (`Palette::under_pointer`). In the light look `line` and `open`
+are one colour, so a row under the pointer looks as the chosen one does until
+the pointer leaves it. The lit row of what floats, the one
 Return takes, is filled as a chosen row is.
 
 A window that stands behind another one is drawn by `Palette::behind`: the
@@ -410,8 +412,8 @@ the label role, one line, ended in an ellipsis; under it, where the row has
 more to say than its mark, one line in the meta role and quiet; and at the
 end of a line a count or a time, quiet. A row's fill is rounded and stands
 in from the list's sides, 1 pixel clear of the row above and below. The
-chosen row is filled with `open`, whole under the pointer too, so exactly
-one row ever reads open; any other stands on `hover` under the pointer, which
+chosen row is filled with `open`, whole under the pointer too, and exactly one
+row is; any other stands on `hover` under the pointer, which
 a Mac has none of, and on `open` while it is pressed.
 
 - A crew member's row is its mark and its name, semibold, with a linked
