@@ -142,6 +142,23 @@ struct Wanted {
     copy: String,
 }
 
+/// The store flow `name` whole, to be written under another name: its text, and
+/// each stage that has a file with the text of it.
+pub(super) fn store_line(
+    yardr: &Yardr,
+    name: &str,
+) -> Result<(String, Vec<(String, String)>), String> {
+    let (text, paths) = yardr.store_flow(name)?;
+    let files = paths
+        .into_iter()
+        .map(|(stage, path)| match fs::read_to_string(&path) {
+            Ok(text) => Ok((stage, text)),
+            Err(err) => Err(format!("{}: {err}", path.display())),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((text, files))
+}
+
 /// Makes the flow and points the depot at it. The depot is pointed last, so
 /// that no bead meets half a line, and a refusal on the way takes the new flow
 /// back out.
@@ -158,17 +175,7 @@ fn make_line(
     name_held(name, &yardr.flows()?)?;
     let (text, files) = match wanted.copy.as_str() {
         "" => (model::smallest_flow_json(), Vec::new()),
-        copy => {
-            let (text, paths) = yardr.store_flow(copy)?;
-            let files = paths
-                .into_iter()
-                .map(|(stage, path)| match fs::read_to_string(&path) {
-                    Ok(text) => Ok((stage, text)),
-                    Err(err) => Err(format!("{}: {err}", path.display())),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            (text, files)
-        }
+        copy => store_line(yardr, copy)?,
     };
     let previous = yardr.depot_pointer(depot, kind)?;
     yardr.set_flow(name, &text)?;
@@ -472,7 +479,7 @@ impl Footplate {
         self.write_line(
             ("Not made", Some(form.field.clone())),
             move |client, yardr| Ok(make_line(client, yardr, &wanted, over)?.applied()),
-            open,
+            Some(open),
             cx,
         );
     }
@@ -486,7 +493,7 @@ impl Footplate {
                 unmake_line(client, yardr, &made)?;
                 Ok(made.undone())
             },
-            back,
+            Some(back),
             cx,
         );
     }
@@ -495,14 +502,14 @@ impl Footplate {
     /// thread. `form` is what a refusal's words begin with, and the field of
     /// the form it was made from, which stands with its fields off until the
     /// answer: a refusal is said in it where it is in view, and in the toast
-    /// where it is not or there is none. Where the write went `open` is opened
-    /// in Build once the yard's flows are read again, but for a person who has
-    /// gone elsewhere meanwhile.
+    /// where it is not or there is none. Where the write went the yard's flows
+    /// are read again and `open` is opened in Build, but for a person who has
+    /// gone elsewhere meanwhile; with none, what is open stays.
     pub(super) fn write_line(
         &mut self,
         (failure, field): (&'static str, Option<Entity<InputState>>),
         write: impl FnOnce(&Client, &Yardr) -> Result<model::Notice, String> + Send + 'static,
-        open: Selected,
+        open: Option<Selected>,
         cx: &mut Context<Self>,
     ) {
         let Some(yardr) = self.station_cli() else {
@@ -512,10 +519,10 @@ impl Footplate {
         self.overview_opened = false;
         self.line_filing = true;
         self.build_undo = None;
-        if field.is_some() {
-            if let Some(form) = &mut self.build_new_line {
-                form.sending = true;
-                form.said = None;
+        if let Some(field) = &field {
+            if let Some((sending, said)) = self.line_form(field) {
+                *sending = true;
+                *said = None;
             }
             // A field that is off has no keys: the window has them.
             let (focus, handle) = (self.focus.clone(), self.handle);
@@ -536,7 +543,7 @@ impl Footplate {
                     this.line_filing = false;
                     this.build_undo = result.as_ref().ok().and_then(undo_of);
                     if let Some(field) = &field {
-                        told = this.new_line_answered(field, result.as_ref().err(), cx);
+                        told = this.line_answered(field, result.as_ref().err(), cx);
                     }
                 } else if let Some(h) = this.held.values_mut().find(|h| h.session == session) {
                     h.line_filing = false;
@@ -558,41 +565,59 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The answer of a line made from the form with `field`: where it went the
-    /// form has done its work and shuts, and where it was refused it stands
-    /// as it was typed, with `said` in it. One shut meanwhile, or opened since,
-    /// is left. Whether the form says it, in view.
-    fn new_line_answered(
+    /// The form with `field` that a line is written from, a new line's or its
+    /// name's: whether it is with the yard, and what was said in it.
+    fn line_form(
         &mut self,
         field: &Entity<InputState>,
-        said: Option<&String>,
+    ) -> Option<(&mut bool, &mut Option<String>)> {
+        match &mut self.build_new_line {
+            Some(form) if form.field == *field => Some((&mut form.sending, &mut form.said)),
+            _ => (self.build_rename.as_mut())
+                .filter(|open| open.field == *field)
+                .map(|open| (&mut open.sending, &mut open.said)),
+        }
+    }
+
+    /// The answer of a line written from the form with `field`: where it went
+    /// the form has done its work and shuts, and where it was refused it stands
+    /// as it was typed, with `why` in it. One shut meanwhile, or opened since,
+    /// is left. Whether the form says it, in view.
+    fn line_answered(
+        &mut self,
+        field: &Entity<InputState>,
+        why: Option<&String>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let shown = self.new_line_form().is_some() && !self.sheet_open();
-        let Some(form) = (self.build_new_line.as_mut()).filter(|form| form.field == *field) else {
+        let new = self
+            .new_line_form()
+            .is_some_and(|form| form.field == *field);
+        let shown = (new || self.build_rename_shown()) && !self.sheet_open();
+        let Some((sending, said)) = self.line_form(field) else {
             return false;
         };
-        form.sending = false;
-        form.said = said.cloned();
-        if said.is_none() {
-            self.build_new_line = None;
+        *sending = false;
+        *said = why.cloned();
+        if why.is_none() {
+            self.build_new_line.take_if(|form| form.field == *field);
+            self.build_rename.take_if(|open| open.field == *field);
             return false;
         }
         if shown {
-            self.build_foot_to = true;
+            self.build_foot_to = new;
             self.focus_back(field.focus_handle(cx), cx);
         }
         shown
     }
 
     /// Reads the yard's flows, then opens `open`, a flow in Build or a depot's
-    /// page, where the person stands still where they did
+    /// page if any, where the person stands still where they did
     /// ([`Footplate::stands_still`]): what was just made is in no read before
     /// this one.
     pub(crate) fn open_line_in(
         &mut self,
         session: u64,
-        open: Selected,
+        open: Option<Selected>,
         from: Option<Stood>,
         cx: &mut Context<Self>,
     ) {
@@ -609,7 +634,7 @@ impl Footplate {
                         && from.as_ref().is_some_and(|from| this.stands_still(from));
                     this.fresh_in(session, model::Read::Flows, stamp, cx, |m| m.flows(board));
                     // What is open in the flow's panel waits for its flow.
-                    if stays {
+                    if let Some(open) = open.filter(|_| stays) {
                         this.row_to.set(true);
                         this.change_in(session, cx, |m| m.open_line(open));
                     }

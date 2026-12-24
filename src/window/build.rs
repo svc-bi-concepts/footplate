@@ -62,6 +62,31 @@ pub(crate) struct BuildPick {
     pub(crate) stage: String,
 }
 
+impl BuildPick {
+    /// The line itself, which no stage is picked of: what a rename of the line
+    /// is of.
+    pub(crate) fn line(depot: &str, flow: &str, flow_type: &str) -> Self {
+        Self {
+            depot: depot.into(),
+            flow: flow.into(),
+            flow_type: flow_type.into(),
+            stage: String::new(),
+        }
+    }
+
+    pub(crate) fn is_line(&self) -> bool {
+        self.stage.is_empty()
+    }
+
+    /// The name of what is picked: the stage's, or the line's.
+    pub(crate) fn name(&self) -> &str {
+        match self.is_line() {
+            true => &self.flow,
+            false => &self.stage,
+        }
+    }
+}
+
 mod add;
 mod command;
 mod delete;
@@ -144,6 +169,7 @@ impl Footplate {
             model::Undo::Runs(runs) => &runs.depot,
             model::Undo::Prompt(prompt) => &prompt.depot,
             model::Undo::Line(line) => &line.depot,
+            model::Undo::LineNamed(line) => &line.depot,
             // It left the depot's page, or the one it was asked on.
             model::Undo::LineGone(line) => {
                 let on = self.model.as_ref()?.selected()?;
@@ -270,7 +296,8 @@ impl Footplate {
                 .any(|flow| stage.is_none_or(|stage| flow.stages.iter().any(|s| s.stage == stage)))
         };
         let left = |pick: &BuildPick| {
-            pick.depot == depot && gone(&pick.flow, &pick.flow_type, Some(&pick.stage))
+            let stage = (!pick.is_line()).then_some(pick.stage.as_str());
+            pick.depot == depot && gone(&pick.flow, &pick.flow_type, stage)
         };
         let delete = self.build_delete.as_ref().is_some_and(left);
         let rename =
@@ -324,7 +351,8 @@ impl Footplate {
                 | Undo::Runs(_)
                 | Undo::Prompt(_)
                 | Undo::Line(_)
-                | Undo::LineGone(_),
+                | Undo::LineGone(_)
+                | Undo::LineNamed(_),
             ) => self.build_writes(),
             _ => true,
         }
@@ -441,9 +469,10 @@ impl Footplate {
             false => Some(pick),
         };
         // The command editor is of the stage that was picked: what is typed
-        // in it goes with the pick, as Cancel drops it.
+        // in it goes with the pick, as Cancel drops it. The line's name is over
+        // every stage of it.
         self.build_cmd = None;
-        self.build_rename = None;
+        self.build_rename.take_if(|open| !open.pick.is_line());
         self.build_file_said = None;
         cx.notify();
     }
@@ -950,8 +979,18 @@ impl Footplate {
                 .child(self.build_new_line_block(model, form, pane, palette, cx))
                 .into_any_element();
         }
+        // A line that is being renamed has its name in view before it is read.
+        let this = BuildPick::line(depot, name, flow_type);
+        let naming_line = self
+            .build_rename
+            .as_ref()
+            .is_some_and(|open| open.pick == this);
         let Some(line) = model.line_read_for(depot) else {
-            let body = body.overflow_y_scroll().track_scroll(&self.decision);
+            let head = naming_line.then(|| self.build_name(this, None, false, palette, cx));
+            let body = body
+                .overflow_y_scroll()
+                .track_scroll(&self.decision)
+                .children(head);
             return match unread {
                 Some(unread) => body.child(unread),
                 None => body.child(quiet("build reading", "Reading the line…".to_string())),
@@ -1028,7 +1067,7 @@ impl Footplate {
             None
         };
         let covered = editor.is_some();
-        let named = !(single && (floor || !covered));
+        let named = naming_line || !(single && (floor || !covered));
         let sheet = editor.or_else(|| {
             self.build_source_layer(depot, flow, single && picked.is_some(), pane, palette, cx)
         });
@@ -1063,7 +1102,7 @@ impl Footplate {
         body.children(unread)
             .when(named, |el| {
                 let source = self.flow_source_line(depot, flow, palette, cx);
-                el.child(build_name(flow, source, palette))
+                el.child(self.build_name(this, Some(source), covered, palette, cx))
             })
             .child(content.children(sheet))
             .into_any_element()
@@ -2727,6 +2766,11 @@ pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
                 && flow.name == made.flow
                 && model::line_flow_json(&flow.stages) == made.text
         }),
+        model::Undo::LineNamed(named) if line.depot == named.depot => {
+            (line.flows.iter()).any(|flow| {
+                flow.in_store() && flow.name == named.to && flow.flow_type == named.flow_type
+            })
+        }
         // Nothing of the yard's took the place of the line that went.
         model::Undo::LineGone(gone) if line.depot == gone.depot => {
             !(line.flows.iter()).any(|flow| flow.flow_type == gone.flow_type && flow.in_store())
@@ -2848,31 +2892,6 @@ pub(crate) fn sheet_from(
         );
     }
     from
-}
-
-/// The flow's name over its line, and under it where the line is read from
-/// and what it is made of.
-fn build_name(flow: &LineFlow, source: Div, palette: Palette) -> Div {
-    div()
-        .px_6()
-        .py_4()
-        .border_b_1()
-        .border_color(palette.line)
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .debug_selector(|| "build name".to_string())
-                .min_w_0()
-                .truncate()
-                .overflow_hidden()
-                .text_size(rems(TYPE_QUESTION))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(flow.name.clone()),
-        )
-        .child(source)
 }
 
 /// The key a text of the panel stands open under: its depot, its flow, its

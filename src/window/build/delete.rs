@@ -128,13 +128,15 @@ impl Footplate {
             flow.flow_type.clone(),
         );
         let gone = at.clone();
+        let named = BuildPick::line(&depot.name, &flow.name, &flow.flow_type);
         let built = model.building() && model.selected() == Some(&at);
         // The words say what goes: the line, or this depot from it.
         let label = match model::line_shared(model.depots(), &depot.name, flow) {
             true => "Remove from This Depot",
             false => "Delete Line",
         };
-        Some(vec![
+        let waits = self.line_filing || self.reconnecting();
+        let mut menu = vec![
             MenuEntry {
                 selector: format!("{key} menu build"),
                 label: "Open in Build".into(),
@@ -152,13 +154,30 @@ impl Footplate {
                 label: label.into(),
                 separated: true,
                 danger: true,
-                disabled: self.line_filing || self.reconnecting(),
+                disabled: waits,
                 act: Box::new(move |this, _, cx| {
                     this.next_act();
                     this.build_delete_line(&gone, cx);
                 }),
             },
-        ])
+        ];
+        // A line of the repository's has its name there.
+        if flow.source == "store" {
+            menu.insert(
+                1,
+                MenuEntry {
+                    selector: format!("{key} menu rename"),
+                    label: "Rename…".into(),
+                    separated: false,
+                    danger: false,
+                    disabled: waits,
+                    act: Box::new(move |this, window, cx| {
+                        this.build_rename_line_in(named.clone(), window, cx);
+                    }),
+                },
+            );
+        }
+        Some(menu)
     }
 
     /// The ⋯ of a depot's flow with the menu that hangs from it, where this
@@ -262,7 +281,7 @@ impl Footplate {
         self.write_line(
             (NOT_DELETED, None),
             move |client, yardr| Ok(delete_line(client, yardr, asked)?.applied()),
-            open,
+            Some(open),
             cx,
         );
     }
@@ -276,7 +295,7 @@ impl Footplate {
                 bring_line_back(yardr, &gone)?;
                 Ok(gone.undone())
             },
-            back,
+            Some(back),
             cx,
         );
     }

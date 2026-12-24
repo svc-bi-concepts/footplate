@@ -468,6 +468,19 @@ The window, its state and the yard:
       moved was changed or removed). Discuss is here too
       (`build_discuss_stage`): it opens the yardmaster's line with the stage's
       file named and the lines selected in it quoted.
+
+      The line itself is renamed by the same `BuildRename`, whose pick names no
+      stage then (`BuildPick::line`, `is_line`), in Build's head (`build_name`),
+      from a line's menu and the File menu (`line_to_rename`,
+      `build_rename_line_in`). yardr has no such command, so `rename_line`
+      writes the flow under the new name with its stage files, points every
+      depot there and removes the old one last, and puts all back at a refusal;
+      a linked yard's intake on the old name refuses it first, which yardr does
+      not check. Its undo (`model::LineNamed`) is the same rename back. The
+      yard tells of it before the write has answered: `Model::follow_rename`
+      has the open flow go on under its new name, and `build_line_follows` the
+      panel's pick. At an address (`LineRename::Asked`) the button puts
+      `model::line_rename_words` in the yardmaster's line.
     - `src/window/build/runs.rs`: how the group of an agents' stage runs, its
       harness, model and limit (`RunsEdit`, a part of `WorkerEdit`, so that
       they share a Save's answer, Cancel and Esc; `runs_changed`). What is

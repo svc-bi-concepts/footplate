@@ -647,8 +647,9 @@ impl Footplate {
 
 #[cfg(debug_assertions)]
 impl Footplate {
-    /// Poses `build-rename`, `build-worker` and `build-group`: the panel on
-    /// yardr's review with its name being typed over, with the list of who
+    /// Poses `build-rename`, `build-rename-line`, `build-worker` and
+    /// `build-group`: the panel on yardr's review with its name being typed
+    /// over, or its line's name over the track, with the list of who
     /// can work it open, or with its group's settings changed and not saved.
     pub(crate) fn shot_build_panel(
         &mut self,
@@ -672,7 +673,11 @@ impl Footplate {
         };
         self.build_pick = Some(pick.clone());
         if shot.starts_with("build-rename") {
-            self.build_start_rename(pick, window, cx);
+            let named = match shot {
+                "build-rename-line" => BuildPick::line("yardr", "default", ""),
+                _ => pick,
+            };
+            self.build_start_rename(named, window, cx);
             // A name the yard refused, as its answer leaves the field.
             if shot == "build-rename-refused"
                 && let Some(open) = self.build_rename.as_mut()

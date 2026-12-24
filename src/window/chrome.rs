@@ -4730,6 +4730,7 @@ impl Footplate {
                 model::Undo::Prompt(restore) => self.build_undo_prompt(*restore, cx),
                 model::Undo::Line(restore) => self.undo_new_line(*restore, cx),
                 model::Undo::LineGone(gone) => self.undo_delete_line(*gone, cx),
+                model::Undo::LineNamed(named) => self.undo_rename_line(*named, cx),
                 model::Undo::Group => self.undo_group_save(cx),
                 model::Undo::Route => self.undo_route_save(cx),
                 model::Undo::Depot => self.undo_depot_save(cx),
@@ -5471,6 +5472,7 @@ impl Footplate {
                                 });
                                 if session == this.session {
                                     this.drop_stale_build_undo(&depot);
+                                    this.build_line_follows(&depot);
                                     this.build_pick_follows(&depot);
                                     this.build_forms_follow(&depot, cx);
                                     this.stage_editor_follows(&depot);

@@ -268,6 +268,7 @@ pub const STATES: &[&str] = &[
     "build-agent-edit",
     "build-agent-proposal",
     "build-rename",
+    "build-rename-line",
     "build-rename-refused",
     "build-line-failed",
     "build-worker",
@@ -3634,6 +3635,7 @@ fn populate(yard: &Yard, state: &str) {
         | "build-agent-edit"
         | "build-agent-proposal"
         | "build-rename"
+        | "build-rename-line"
         | "build-worker"
         | "build-group"
         | "build-command"
@@ -6827,6 +6829,7 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-agent-edit"
             | "build-agent-proposal"
             | "build-rename"
+            | "build-rename-line"
             | "build-rename-refused"
             | "build-line-failed"
             | "build-worker"
@@ -7096,6 +7099,7 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
             | "build-agent-edit"
             | "build-agent-proposal"
             | "build-rename"
+            | "build-rename-line"
             | "build-worker"
             | "build-group"
             | "build-command"
@@ -9469,6 +9473,7 @@ mod tests {
                 | "build-agent-edit"
                 | "build-agent-proposal"
                 | "build-rename"
+                | "build-rename-line"
                 | "build-rename-refused"
                 | "build-line-failed"
                 | "build-worker"

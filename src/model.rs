@@ -1549,6 +1549,8 @@ pub enum Undo {
     Line(Box<LineRestore>),
     /// A depot's line that was taken away.
     LineGone(Box<LineGone>),
+    /// Build: a line that was given another name.
+    LineNamed(Box<LineNamed>),
     /// The Yard view: the last save of a group's settings.
     Group,
     /// The Yard view: the last change of a route.
@@ -1592,6 +1594,7 @@ impl NoticeAct {
             NoticeAct::Undo(Undo::Prompt(_)) => "toast undo prompt",
             NoticeAct::Undo(Undo::Line(_)) => "toast undo line",
             NoticeAct::Undo(Undo::LineGone(_)) => "toast undo delete line",
+            NoticeAct::Undo(Undo::LineNamed(_)) => "toast undo rename line",
             NoticeAct::Undo(Undo::Group) => "toast undo group",
             NoticeAct::Undo(Undo::Route) => "toast undo route",
             NoticeAct::Undo(Undo::Depot) => "toast undo depot",
@@ -1614,6 +1617,7 @@ impl Undo {
             Undo::Prompt(_) => "Add Prompt",
             Undo::Line(_) => "New Line",
             Undo::LineGone(_) => "Delete Line",
+            Undo::LineNamed(_) => "Rename Line",
             Undo::Group | Undo::Runs(_) => "Group Change",
             Undo::Route => "Route Change",
             Undo::Depot => "Depot Change",
@@ -1695,6 +1699,69 @@ impl LineGone {
         let follows = line_follows(&self.depot, &self.flow_type, true, &self.flow);
         Notice::done(format!("{follows} again"))
     }
+}
+
+/// A line that was given another name, as its Undo needs it, which gives it the
+/// old one back: the depot and the type of bead it was renamed from (empty for
+/// the depot's own), and the two names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineNamed {
+    pub depot: String,
+    pub flow_type: String,
+    pub from: String,
+    pub to: String,
+}
+
+impl LineNamed {
+    /// The same line on its way back.
+    pub fn back(self) -> Self {
+        Self {
+            from: self.to,
+            to: self.from,
+            ..self
+        }
+    }
+
+    /// `depots` is how many follow the line, which all go with it.
+    pub fn applied(self, depots: usize) -> Notice {
+        Notice::done(self.said(depots)).with(NoticeAct::Undo(Undo::LineNamed(Box::new(self))))
+    }
+
+    pub fn undone(&self, depots: usize) -> Notice {
+        Notice::done(self.said(depots))
+    }
+
+    fn said(&self, depots: usize) -> String {
+        let renamed = format!("{} renamed to {}", self.from, self.to);
+        match depots {
+            0 | 1 => renamed,
+            all => format!("{renamed} in {all} depots"),
+        }
+    }
+}
+
+/// Why a line can't be called `name`, by yardr's rule for the name of a flow.
+/// It is wider than a stage's, which names a file.
+pub fn line_name_malformed(name: &str) -> Option<&'static str> {
+    let first = name
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_alphanumeric());
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    match first && name.bytes().all(plain) {
+        true => None,
+        false if first => Some("A name has letters, digits, dots, dashes and underscores only."),
+        false => Some("A name starts with a letter or a digit."),
+    }
+}
+
+/// What the yardmaster is asked for a line of a yard that takes a flow from its
+/// own machine alone: the person reads it in their line and sends it.
+pub fn line_rename_words(from: &str, to: &str) -> String {
+    format!(
+        "Please rename the line {from} to {to}: keep its stages and its stage files, \
+         point every depot that follows it at {to}, then remove {from}."
+    )
 }
 
 /// That a depot, or its beads of the type `kind`, follows `flow` or does not.
@@ -3089,6 +3156,9 @@ pub struct Model {
     /// The yard has no Flows call: as above, for the flows half of the
     /// Lines view.
     flows_too_old: bool,
+    /// The two names of the line this window renamed last, which the open flow
+    /// is followed by ([`Model::follow_rename`]).
+    line_named: Option<(String, String)>,
     /// How often the yard said that a depot was added, changed or removed:
     /// the Depots page reads its list again as this moves on.
     depots_told: u64,
@@ -3656,6 +3726,7 @@ impl Model {
             flows: state.flows,
             arrivals_too_old: state.arrivals_too_old,
             flows_too_old: state.flows_too_old,
+            line_named: None,
             depots_told: 0,
             operator: state.operator,
             grants: state.grants,
@@ -3866,6 +3937,7 @@ impl Model {
         found.heard = self.heard;
         // A depot may have changed while the yard was away.
         found.depots_told = self.depots_told + 1;
+        found.line_named = self.line_named.clone();
         // The counts carry on before a row opens and reads, so that a late
         // answer to the model that is gone is known as older than this one's.
         found.line_generation = self.line_generation;
@@ -6176,9 +6248,49 @@ impl Model {
     pub fn flows(&mut self, board: Flows) -> Vec<Effect> {
         self.flows = board;
         self.flows_too_old = false;
-        let mut effects = self.reselect();
+        let mut effects = self.follow_line_name();
+        effects.extend(self.reselect());
         effects.extend(self.trailing(Read::Flows));
         effects
+    }
+
+    /// The line `from` is being given the name `to` by this window: the yard
+    /// tells of it piece by piece before the write has answered, and the open
+    /// flow goes on under its new name.
+    pub fn follow_rename(&mut self, from: &str, to: &str) {
+        self.line_named = Some((from.to_string(), to.to_string()));
+    }
+
+    /// The other name of the line this window renamed last, for one of its
+    /// two.
+    pub fn line_renamed(&self, name: &str) -> Option<&str> {
+        let (from, to) = self.line_named.as_ref()?;
+        match name {
+            _ if name == from => Some(to),
+            _ if name == to => Some(from),
+            _ => None,
+        }
+    }
+
+    /// The open flow under the name it has now, where the yard's flows no
+    /// longer have the one it was opened by: it is the same line, so what
+    /// shows it stays. It goes back the same way as the rename is undone, or
+    /// was refused half way.
+    fn follow_line_name(&mut self) -> Vec<Effect> {
+        let Some(open @ Selected::Flow(depot, name, kind)) = &self.selected else {
+            return Vec::new();
+        };
+        let Some(other) = self.line_renamed(name) else {
+            return Vec::new();
+        };
+        let now = Selected::Flow(depot.clone(), other.to_string(), kind.clone());
+        if self.flow_stands(open) || !self.flow_stands(&now) {
+            return Vec::new();
+        }
+        let depot = depot.clone();
+        self.selected = Some(now);
+        self.opened();
+        self.reread_line(&depot)
     }
 
     /// Whether the yard has no Flows call: one from before the Lines
@@ -11651,6 +11763,23 @@ impl Model {
             open += stage.open;
         }
         open
+    }
+
+    /// Why the store flow `name` cannot be renamed `typed`, or `None` where it
+    /// can: `Some` of nothing for no name and for the one it has. A flow of
+    /// the yard's holds its name, one of a repository too, which a store flow
+    /// of that name would stand in front of. Beads on the line don't hold it:
+    /// they go with it, each in the stage it is in.
+    pub fn line_name_held(&self, name: &str, typed: &str) -> Option<String> {
+        let to = typed.trim();
+        if to.is_empty() || to == name {
+            return Some(String::new());
+        }
+        if let Some(why) = line_name_malformed(to) {
+            return Some(why.into());
+        }
+        let taken = (self.flows.depots.iter()).any(|at| at.flows.iter().any(|of| of.name == to));
+        taken.then(|| format!("There is already a flow called {to}."))
     }
 
     /// Why the stage `from` of the store flow `flow` cannot be renamed
@@ -22811,6 +22940,7 @@ mod tests {
                 }],
             }),
             trust: [("jo".to_string(), "jo".to_string())].into(),
+            intakes: Vec::new(),
         }
     }
 
@@ -25737,6 +25867,32 @@ mod tests {
         let plain = stages_of(&["a -> b on done", "b -> c | gone on done", "c"]);
         let (exits, ways) = build_routes(&plain);
         assert_eq!((exits, ways), (Vec::new(), Vec::new()));
+    }
+
+    /// A line's name is what yardr takes for a flow, dots and capitals too, and
+    /// the toast counts the depots that go with it only where there are more.
+    #[test]
+    fn a_line_takes_a_name_yardr_takes() {
+        for name in ["starter.default", "Shop_2", "2nd-line"] {
+            assert_eq!(line_name_malformed(name), None, "{name}");
+        }
+        for name in ["", ".shop", "-shop", "my shop", "shop/two", "café"] {
+            assert!(line_name_malformed(name).is_some(), "{name}");
+        }
+        let named = LineNamed {
+            depot: "web".into(),
+            flow_type: String::new(),
+            from: "starter.default".into(),
+            to: "shop".into(),
+        };
+        assert_eq!(
+            named.clone().back().undone(1).text,
+            "shop renamed to starter.default"
+        );
+        assert_eq!(
+            named.applied(4).text,
+            "starter.default renamed to shop in 4 depots"
+        );
     }
 
     /// A line of the store's goes where no bead is left without one: the beads

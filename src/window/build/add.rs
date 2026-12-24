@@ -658,7 +658,7 @@ impl Footplate {
             .map(|edit| (edit.field.clone(), "command"));
         command.or_else(|| {
             (self.build_rename.as_ref())
-                .filter(|open| self.build_rename_shown() && typed(&open.field, &open.pick.stage))
+                .filter(|open| self.build_rename_shown() && typed(&open.field, open.pick.name()))
                 .map(|open| (open.field.clone(), "name"))
         })
     }

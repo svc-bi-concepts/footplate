@@ -204,6 +204,7 @@ actions!(
         Shortcuts,
         NewYard,
         MakeLine,
+        RenameLine,
         DeleteLine,
         AttachFiles,
         ToggleVoice,
@@ -2738,6 +2739,7 @@ mod tests {
     mod rail_usage;
     mod reaching;
     mod read_first;
+    mod rename_line;
     mod route_rows;
     mod seams;
     mod settings_pane;

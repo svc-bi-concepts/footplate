@@ -5,11 +5,22 @@
 //! name, then each depot's own route for the stage restated for it. The
 //! toast's Undo puts the flow and the routes back; the stage file that was
 //! copied stays, unused, as the old one does after the rename.
+//!
+//! A line is renamed in the same way from its name in Build's head, its ⋯ and
+//! the File menu. yardr has no rename for a flow, so the flow is written anew
+//! under the new name, with its stage files, every depot that follows it is
+//! pointed there, and the old one is removed last (`rename_line`): a refusal
+//! on the way puts back what was done, and Undo is the same rename back. A
+//! yard at an address takes no flow from another machine, so there the name
+//! goes to the yardmaster's line, as a request the person sends.
+use super::super::state::SwitchFor;
 use super::*;
 use crate::api::{Client, Route};
 use crate::setup::Yardr;
+use gpui_kit::component::input::Enter;
 
-/// The name field of the picked stage, while it is being renamed.
+/// The name field of the picked stage, or of the line itself, while it is
+/// being renamed.
 pub(crate) struct BuildRename {
     pub(crate) pick: BuildPick,
     pub(crate) field: Entity<InputState>,
@@ -139,7 +150,125 @@ pub(super) fn unrename(yardr: &Yardr, renamed: &model::RenamedStation) -> Result
     Ok(())
 }
 
+/// Gives a line its other name, and answers how many depots follow it. The
+/// flow is written under the new name before a depot is pointed at it, and the
+/// old one goes last, which yardr refuses while anything still follows it.
+fn rename_line(client: &Client, yardr: &Yardr, named: &model::LineNamed) -> Result<usize, String> {
+    let (from, to) = (&named.from, &named.to);
+    // Read again: the name may have been taken since it was typed.
+    let flows = yardr.flows()?;
+    if !(flows.iter()).any(|flow| flow.name == *from && flow.source == "store") {
+        return Err(format!("the yard has no line {from} now"));
+    }
+    if flows.iter().any(|flow| flow.name == *to) {
+        return Err(format!("there is already a flow called {to}"));
+    }
+    let peers = (client.peers()).map_err(|err| format!("The links could not be read: {err}"))?;
+    if let Some(peer) =
+        (peers.iter()).find(|peer| peer.intakes.iter().any(|intake| intake.flow == *from))
+    {
+        return Err(format!(
+            "beads from {} arrive on {from}. Change that link first",
+            peer.name
+        ));
+    }
+    let yard = (client.flows()).map_err(|err| format!("The flows could not be read: {err}"))?;
+    let follows: Vec<(&str, &str)> = (yard.depots.iter())
+        .flat_map(|depot| depot.flows.iter().map(move |flow| (depot, flow)))
+        .filter(|(_, flow)| flow.name == *from && flow.source == "store")
+        .map(|(depot, flow)| (depot.name.as_str(), flow.flow_type.as_str()))
+        .collect();
+    let (text, files) = newline::store_line(yardr, from)?;
+    yardr.set_flow(to, &text)?;
+    let mut moved = 0;
+    let done = (files.iter())
+        .try_for_each(|(stage, text)| yardr.set_stage(to, stage, text))
+        .and_then(|()| {
+            follows.iter().try_for_each(|(depot, kind)| {
+                yardr.point_depot(depot, kind, Some(to))?;
+                moved += 1;
+                Ok(())
+            })
+        })
+        .and_then(|()| yardr.remove_flow(from));
+    if let Err(why) = done {
+        let back = (follows[..moved].iter())
+            .try_for_each(|(depot, kind)| yardr.point_depot(depot, kind, Some(from)))
+            .and_then(|()| yardr.remove_flow(to));
+        return Err(match back {
+            Ok(()) => why,
+            Err(_) => format!("{}. The flow {to} stays", why.trim_end_matches('.')),
+        });
+    }
+    let depots: std::collections::BTreeSet<&str> = follows.iter().map(|at| at.0).collect();
+    Ok(depots.len())
+}
+
+/// How a line gets another name from here.
+#[derive(Clone, Copy, PartialEq)]
+enum LineRename {
+    /// By this machine's yardr, at once.
+    Here,
+    /// By the yardmaster of a yard at an address, who is asked.
+    Asked,
+}
+
 impl Footplate {
+    /// How the line `pick` names is renamed from this window, if it can be: a
+    /// store flow, by the operator.
+    fn line_renames(&self, pick: &BuildPick) -> Option<LineRename> {
+        let model = self.model.as_ref().filter(|model| model.is_operator())?;
+        let flow = model.flow(&pick.depot, &pick.flow, &pick.flow_type)?;
+        if flow.source != "store" {
+            return None;
+        }
+        if self.switch_yardr().is_some() {
+            return Some(LineRename::Here);
+        }
+        let far = matches!(self.switch_for(), SwitchFor::Far);
+        (far && model.can_write(model::YARDMASTER)).then_some(LineRename::Asked)
+    }
+
+    /// The line that the File menu's Rename Line… is of: the open flow's,
+    /// where this window may rename it and nothing stands over it.
+    pub(crate) fn line_to_rename(&self) -> Option<BuildPick> {
+        let model = self.model.as_ref()?;
+        let Some(Selected::Flow(depot, flow, flow_type)) = model.selected() else {
+            return None;
+        };
+        let pick = BuildPick::line(depot, flow, flow_type);
+        self.line_renames(&pick)?;
+        (!self.line_filing
+            && !self.reconnecting()
+            && self.panel.plugin.is_none()
+            && !self.sheet_open()
+            && self.layer_over().is_none())
+        .then_some(pick)
+    }
+
+    /// Rename Line… and Rename… in a line's menu: Build on that line, with the
+    /// field in its name's place.
+    pub(crate) fn build_rename_line_in(
+        &mut self,
+        pick: BuildPick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = Selected::Flow(
+            pick.depot.clone(),
+            pick.flow.clone(),
+            pick.flow_type.clone(),
+        );
+        self.next_act();
+        if self.model.as_ref().and_then(Model::selected) != Some(&at) {
+            self.select(at, window, cx);
+        }
+        if !self.model.as_ref().is_some_and(Model::building) {
+            self.set_flow_view(FlowView::Build, cx);
+        }
+        self.build_start_rename(pick, window, cx);
+    }
+
     /// The store flow `pick` names, as the line read it, where this window
     /// may change it from Build: the local operator's, with the switch's
     /// yardr at hand.
@@ -153,9 +282,9 @@ impl Footplate {
         })
     }
 
-    /// Rename on the picked stage's name: opens the field over the name,
-    /// with the focus in it and the name selected. Enter renames, esc lets
-    /// it go.
+    /// Rename on the picked stage's name, or on the line's: opens the field
+    /// over the name, with the focus in it and the name selected. Enter
+    /// renames, esc lets it go.
     pub(super) fn build_start_rename(
         &mut self,
         pick: BuildPick,
@@ -169,7 +298,8 @@ impl Footplate {
         if self.build_form_waits(window, cx) {
             return;
         }
-        let name = pick.stage.clone();
+        let name = pick.name().to_string();
+        let all = name.len();
         let field = cx.new(|cx| InputState::new(window, cx).default_value(name));
         cx.subscribe_in(
             &field,
@@ -178,7 +308,7 @@ impl Footplate {
                 InputEvent::PressEnter {
                     secondary: false,
                     shift: false,
-                } => this.build_rename_stage(window, cx),
+                } => this.build_take_name(window, cx),
                 InputEvent::Change => {
                     if let Some(open) = this.build_rename.as_mut() {
                         open.said = None;
@@ -189,7 +319,6 @@ impl Footplate {
             },
         )
         .detach();
-        let all = pick.stage.len();
         field.update(cx, |input, cx| input.set_selected_range(0..all, cx));
         window.focus(&field.focus_handle(cx), cx);
         self.build_plus = None;
@@ -205,15 +334,15 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether the field is in view: the panel of its stage is open, in its
-    /// flow, with no form of a new line over it.
+    /// Whether the field is in view: its flow is open in Build, with the panel
+    /// of its stage where it is a stage's, and no form of a new line over it.
     pub(crate) fn build_rename_shown(&self) -> bool {
         if self.new_line_form().is_some() {
             return false;
         }
         let selected = self.model.as_ref().and_then(Model::selected);
         let picked = (self.build_rename.as_ref())
-            .filter(|open| self.build_pick.as_ref() == Some(&open.pick));
+            .filter(|open| open.pick.is_line() || self.build_pick.as_ref() == Some(&open.pick));
         picked.is_some_and(|open| {
             matches!(selected, Some(Selected::Flow(depot, flow, kind))
                 if *depot == open.pick.depot
@@ -234,24 +363,121 @@ impl Footplate {
     /// nothing for a name that is no rename (blank, or the same).
     fn build_rename_held(&self, cx: &App) -> Option<String> {
         let open = self.build_rename.as_ref()?;
-        let flow = self.renamable(&open.pick)?;
         let typed = open.field.read(cx).value().to_string();
+        if open.pick.is_line() {
+            return (self.model.as_ref()?).line_name_held(&open.pick.flow, &typed);
+        }
+        let flow = self.renamable(&open.pick)?;
         self.model
             .as_ref()?
             .build_rename_held(&open.pick.depot, flow, &open.pick.stage, &typed)
     }
 
-    /// Enter: renames the stage to the name typed, where nothing holds it,
-    /// at once; the toast says so and offers Undo. The same name lets the
-    /// field go, as esc does.
-    fn build_rename_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = self.build_rename.as_ref() else {
+    /// Enter, and the field's button: takes the name typed. The same name lets
+    /// the field go, as esc does.
+    pub(crate) fn build_take_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.build_rename.as_ref().filter(|open| !open.sending) else {
             return;
         };
         let typed = open.field.read(cx).value().trim().to_string();
-        if typed == open.pick.stage {
+        if typed == open.pick.name() {
             return self.build_cancel_rename(window, cx);
         }
+        match open.pick.is_line() {
+            true => self.build_rename_line(typed, window, cx),
+            false => self.build_rename_stage(typed, window, cx),
+        }
+    }
+
+    /// Renames the line at once, where nothing holds the name, or puts the
+    /// request in the yardmaster's line, unsent.
+    fn build_rename_line(&mut self, to: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.build_rename.as_ref() else {
+            return;
+        };
+        let (pick, field) = (open.pick.clone(), open.field.clone());
+        if self.build_rename_held(cx).is_some() {
+            return;
+        }
+        match self.line_renames(&pick) {
+            Some(LineRename::Here) if self.station_cli().is_some() => {}
+            Some(LineRename::Asked) => {
+                self.build_rename = None;
+                let words = model::line_rename_words(&pick.flow, &to);
+                return self.open_line_chat(words, window, cx);
+            }
+            _ => return,
+        }
+        let named = model::LineNamed {
+            depot: pick.depot,
+            flow_type: pick.flow_type,
+            from: pick.flow,
+            to,
+        };
+        self.write_line_name(("Not renamed", Some(field)), named, true, cx);
+    }
+
+    /// Undo of a line's rename: the same rename back, with whatever was
+    /// changed on the line since.
+    pub(crate) fn undo_rename_line(&mut self, named: model::LineNamed, cx: &mut Context<Self>) {
+        self.write_line_name(("Couldn’t undo", None), named.back(), false, cx);
+    }
+
+    fn write_line_name(
+        &mut self,
+        said: (&'static str, Option<Entity<InputState>>),
+        named: model::LineNamed,
+        undoes: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.station_cli().is_none() {
+            return;
+        }
+        // The yard tells of it before the write has answered. What shows the
+        // line goes on under its new name, and nothing else is opened.
+        if let Some(model) = self.model.as_mut() {
+            model.follow_rename(&named.from, &named.to);
+        }
+        self.write_line(
+            said,
+            move |client, yardr| {
+                let depots = rename_line(client, yardr, &named)?;
+                Ok(match undoes {
+                    true => named.applied(depots),
+                    false => named.undone(depots),
+                })
+            },
+            None,
+            cx,
+        );
+    }
+
+    /// The pick follows its line to the name it has now, once the line of its
+    /// depot is read with it: the panel stays on its stage.
+    pub(crate) fn build_line_follows(&mut self, depot: &str) {
+        let Some((model, pick)) = self.model.as_ref().zip(self.build_pick.as_mut()) else {
+            return;
+        };
+        let Some(line) = model.line_now(depot).filter(|_| pick.depot == depot) else {
+            return;
+        };
+        let stands = |name: &str| {
+            (line.flows.iter()).any(|flow| flow.name == name && flow.flow_type == pick.flow_type)
+        };
+        if let Some(now) = model.line_renamed(&pick.flow)
+            && !stands(&pick.flow)
+            && stands(now)
+        {
+            pick.flow = now.to_string();
+        }
+    }
+
+    /// Renames the stage to the name typed, where nothing holds it, at once;
+    /// the toast says so and offers Undo.
+    fn build_rename_stage(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.build_rename.as_ref() else {
+            return;
+        };
         if self.build_rename_held(cx).is_some()
             || self.line_held()
             || self.reconnecting()
@@ -410,30 +636,15 @@ impl Footplate {
                 .child(count)
                 .children(rename);
         };
-        let column = div().flex().flex_col().gap(px(6.));
         let held = self.build_rename_held(cx).filter(|_| !open.sending);
-        let blocked = held.is_some() || self.line_held();
-        let why = held.filter(|why| !why.is_empty());
-        let save = (!blocked)
-            .then(|| cx.listener(|this, _, window, cx| this.build_rename_stage(window, cx)));
-        column
+        let waits = held.is_some() || self.line_held();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
             .child(count)
-            .child(
-                div()
-                    .debug_selector(|| "build rename field".to_string())
-                    .text_size(rems(TYPE_BODY))
-                    .child(kit_input(&open.field).disabled(open.sending)),
-            )
-            .children(
-                (open.said.clone()).map(|why| fault_line("build rename refused", why, palette)),
-            )
-            .children(why.map(|why| {
-                div()
-                    .debug_selector(|| "build rename held".to_string())
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.warn)
-                    .child(why)
-            }))
+            .child(rename_field(open))
+            .children(rename_words(open, held, palette))
             .child(
                 self.clear_of_toast(div())
                     .relative()
@@ -443,23 +654,70 @@ impl Footplate {
                     .justify_end()
                     .gap_2()
                     .children(self.build_foot_in_view())
-                    .child(
-                        ui::in_row(ui::button_bezel("build rename cancel", "Cancel")).on_click(
-                            cx.listener(|this, _, window, cx| this.build_cancel_rename(window, cx)),
-                        ),
-                    )
-                    .child(
-                        ui::in_row(ui::button_filled(
-                            "build rename save",
-                            match open.sending {
-                                true => "Renaming…",
-                                false => "Rename",
-                            },
-                        ))
-                        .disabled(save.is_none())
-                        .when_some(save, |el, click| el.on_click(click)),
-                    ),
+                    .children(rename_buttons(open, "Rename", waits, cx)),
             )
+    }
+
+    /// The flow's name over its line, with Rename beside it where this window
+    /// may rename it, and under it `source`: where the line is read from and
+    /// what it is made of. While it is renamed the field and its buttons stand
+    /// in the name's place, and what holds the name under them. Under an
+    /// editor's sheet (`covered`) the name is only read.
+    pub(super) fn build_name(
+        &self,
+        pick: BuildPick,
+        source: Option<Div>,
+        covered: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let head = div()
+            .px_6()
+            .py_4()
+            .border_b_1()
+            .border_color(palette.line)
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_1();
+        let row = div().flex().flex_row().items_center();
+        let renames = self.line_renames(&pick);
+        let Some(open) = (self.build_rename.as_ref()).filter(|open| open.pick == pick) else {
+            let name = div()
+                .debug_selector(|| "build name".to_string())
+                .min_w_0()
+                .truncate()
+                .overflow_hidden()
+                .text_size(rems(TYPE_QUESTION))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(pick.flow.clone());
+            let rename = renames.filter(|_| !covered).map(|_| {
+                ui::in_row(ui::button_plain("build rename line", "Rename"))
+                    .flex_none()
+                    .disabled(self.line_filing || self.reconnecting() || self.runs_changed())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.build_start_rename(pick.clone(), window, cx)
+                    }))
+            });
+            return head
+                .child(row.gap_3().child(name).children(rename))
+                .children(source);
+        };
+        let held = self.build_rename_held(cx).filter(|_| !open.sending);
+        let waits = held.is_some() || self.line_filing || self.reconnecting() || renames.is_none();
+        let takes = match renames {
+            Some(LineRename::Asked) => "Ask Yardmaster",
+            _ => "Rename",
+        };
+        head.child(
+            self.clear_of_toast(row)
+                .flex_wrap()
+                .gap_2()
+                .child(rename_field(open).flex_1().min_w(px(160.)).max_w(px(360.)))
+                .children(rename_buttons(open, takes, waits, cx)),
+        )
+        .children(rename_words(open, held, palette))
+        .children(source)
     }
 
     /// Discuss on a stage's file: puts what the person will talk about in
@@ -514,4 +772,51 @@ impl Footplate {
         self.set_line_in_window(model::build_discuss_line(&typed, &words), Some(window), cx);
         window.focus(&self.line.focus_handle(cx), cx);
     }
+}
+
+/// The field of a name that is being changed.
+fn rename_field(open: &BuildRename) -> Div {
+    div()
+        .debug_selector(|| "build rename field".to_string())
+        .text_size(rems(TYPE_BODY))
+        // The field lets Enter go on once it has told of it, and gpui would
+        // type it over the name, which is selected as the field opens.
+        .on_action(|_: &Enter, _, _| {})
+        .child(kit_input(&open.field).disabled(open.sending))
+}
+
+/// What stands under the field: what the yard said as it refused the name, and
+/// what holds the one that is typed.
+fn rename_words(open: &BuildRename, held: Option<String>, palette: Palette) -> Vec<Div> {
+    let refused = (open.said.clone())
+        .map(|why| div().child(fault_line("build rename refused", why, palette)));
+    let held = held.filter(|why| !why.is_empty()).map(|why| {
+        div()
+            .debug_selector(|| "build rename held".to_string())
+            .text_size(rems(TYPE_BODY))
+            .text_color(palette.warn)
+            .child(why)
+    });
+    refused.into_iter().chain(held).collect()
+}
+
+/// Cancel, and the button that takes the name typed, which `takes` names.
+fn rename_buttons(
+    open: &BuildRename,
+    takes: &'static str,
+    waits: bool,
+    cx: &mut Context<Footplate>,
+) -> [Button; 2] {
+    let cancel = ui::in_row(ui::button_bezel("build rename cancel", "Cancel"))
+        .on_click(cx.listener(|this, _, window, cx| this.build_cancel_rename(window, cx)));
+    let label = match open.sending {
+        true => "Renaming…",
+        false => takes,
+    };
+    let take = ui::in_row(ui::button_filled("build rename save", label))
+        .disabled(waits)
+        .when(!waits, |el| {
+            el.on_click(cx.listener(|this, _, window, cx| this.build_take_name(window, cx)))
+        });
+    [cancel, take]
 }

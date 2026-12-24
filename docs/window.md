@@ -1719,6 +1719,24 @@ not read as it was made has no Undo.
 If you go elsewhere while a line is being made or taken back, you stay there,
 and the toast says what came of it.
 
+### Renaming a line
+
+**Rename** beside the line's name in Build opens a field over it. Enter or the
+field's Rename writes at once, as you: the line keeps its stages and their
+files, every depot that follows it goes with it, and so do the beads on it, each
+in the stage it is in. **Undo**, in the toast or `cmd+z`, gives it the old name
+back. **Rename…** in the line's ⋯, and **Rename Line…** in the **File** menu,
+lead to the same field.
+
+A name has letters, digits, dots, dashes and underscores, starts with a letter
+or a digit, and is no other flow's. Where yardr refuses a step, what was done is
+put back and the field says why: a line that a bead is pinned to keeps its name,
+and so does one that a linked yard's beads arrive on. A line that is kept in the
+depot's repository has its name there.
+
+A yard on another machine takes no line from here. There the button reads **Ask
+Yardmaster**: it puts the request in the yardmaster's line, and you send it.
+
 ### Deleting a line
 
 **Delete Line** takes a line away. It's in the ⋯ of the line's card on its

@@ -1901,6 +1901,17 @@ pub struct Peer {
     /// nobody.
     #[serde(default)]
     pub said: Option<Said>,
+    /// Where the beads it sends go, one for each depot that takes some.
+    #[serde(default, deserialize_with = "or_default")]
+    pub intakes: Vec<PeerIntake>,
+}
+
+/// The flow a peer's beads arrive on in a depot. The link names it, and yardr
+/// removes a flow whose name one still has.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PeerIntake {
+    #[serde(default)]
+    pub flow: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

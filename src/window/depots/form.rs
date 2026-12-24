@@ -720,7 +720,7 @@ impl Footplate {
                 match from {
                     Some(from) => {
                         let open = Selected::Line(depot.name.clone());
-                        self.open_line_in(self.session, open, Some(from), cx);
+                        self.open_line_in(self.session, Some(open), Some(from), cx);
                     }
                     None => {
                         self.agents_band = Some(depot.name.clone());
