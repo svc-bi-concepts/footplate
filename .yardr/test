@@ -119,6 +119,13 @@ if [ "$1" != --worker ]; then
     fi
 fi
 
+# Some build hosts share slots across gates even when compute tickets are
+# off. Ask here, once the docs-only skip and any compute dispatch are past.
+gate_slot=$HOME/ws_yardr/integrations/gate-slot.sh
+if [ -z "$YARD_GATE_SLOT_HELD" ] && [ -f "$gate_slot" ]; then
+    exec sh "$gate_slot" -- sh "$0" "$@"
+fi
+
 # A fresh worktree would compile gpui and its tree from nothing, and every
 # worktree would pay that at once. The last worktree to pass the gate leaves
 # its built dependencies in the cache below, and a fresh worktree starts
@@ -134,7 +141,7 @@ warm="$HOME/.cache/footplate-warm-target"
 # cache on the internal disk, under the mount point.
 warm_off=
 links=0
-while [ -L "$warm" ] && [ "$links" -lt 10 ]; do
+while [ "$GITHUB_ACTIONS" != true ] && [ -L "$warm" ] && [ "$links" -lt 10 ]; do
     links=$((links + 1))
     link=$(readlink "$warm") || break
     while [ "$link" != / ] && [ "$link" != "${link%/}" ]; do
@@ -145,7 +152,9 @@ while [ -L "$warm" ] && [ "$links" -lt 10 ]; do
         *) warm=$(dirname "$warm")/$link ;;
     esac
 done
-if [ -L "$warm" ]; then
+if [ "$GITHUB_ACTIONS" = true ]; then
+    warm_off=1
+elif [ -L "$warm" ]; then
     echo "warm cache: the links from $HOME/.cache/footplate-warm-target do not end, so the gate runs without the cache" >&2
     warm_off=1
 elif [ "$links" -gt 0 ] && [ ! -d "$(dirname "$warm")" ]; then
@@ -184,26 +193,56 @@ warm_unlock() {
 # does not, and keeps the times: cargo reads the freshness of a build from
 # them.
 warm_copy() {
-    cp -cR "$1" "$2" 2>/dev/null || cp -pR "$1" "$2"
+    cp -cR "$1" "$2" 2>/dev/null || cp -pR "$1" "$2" || return 1
+    # Even a link below debug/build could let a clean of this copy
+    # remove a live build, or lead a later seed outside its target.
+    copied_link=$(find "$2" -type l -print -quit) && [ -z "$copied_link" ]
 }
-# Cleans footplate out of the build directory $1 of the target: target/debug
-# or target/release, or either under a directory named for a triple. Cargo
-# finds a directory by the flags that built it, so they are made from the path.
+# Cargo takes CARGO_TARGET_DIR first. Keep the build in the directory it
+# names, even when it is relative or ends in slashes.
+explicit=${CARGO_TARGET_DIR:-$CARGO_BUILD_TARGET_DIR}
+td=${explicit:-target}
+case $td in
+    /*) ;;
+    *) td=$PWD/$td ;;
+esac
+while [ "$td" != / ] && [ "$td" != "${td%/}" ]; do
+    td=${td%/}
+done
+
+# Never swap away a caller's target or copy the cache into itself. Check
+# the resolved paths as the target and cache may use different links.
+if [ -n "$explicit" ] && [ -z "$warm_off" ]; then
+    python3 -I - "$td" "$warm" "$warm.tmp" "$warm.old" "$warm.lock" <<'PYTHON' || warm_off=1
+from pathlib import Path
+import sys
+target, *cache = (Path(p).resolve() for p in sys.argv[1:])
+for path in cache:
+    if target == path or path in target.parents or target in path.parents:
+        sys.exit("warm cache: target and cache overlap, running without the cache")
+PYTHON
+fi
+
+# $1 is the target to clean, which may be a private copy. $2 names the
+# profile under it, with a leading triple for a cross build.
 clean_footplate() {
-    profile=${1##*/}
-    triple=${1%/*}
-    triple=${triple#target}
-    triple=${triple#/}
-    set -- clean --locked -p footplate
+    clean_root=$1
+    profile=${2##*/}
+    triple=
+    case $2 in
+        */*) triple=${2%/*} ;;
+    esac
+    set -- clean --locked -p footplate --target-dir "$1"
     if [ "$profile" = release ]; then
         set -- "$@" --release
     fi
     if [ -n "$triple" ]; then
         set -- "$@" --target "$triple"
     fi
-    cargo "$@"
+    # --target-dir alone still cleans a separate build.build-dir.
+    CARGO_BUILD_BUILD_DIR="$clean_root" cargo "$@"
 }
-# Cleans footplate out of every build directory of the worktree's own target:
+# Cleans footplate out of every build directory of the given target:
 # debug and release, and either under a directory named for a triple. Each is
 # found as a directory and not by a file of cargo's layout in it: the gate once
 # asked only where .fingerprint stood, which cargo 1.100 no longer writes, and
@@ -211,50 +250,42 @@ clean_footplate() {
 # nothing matched it, are no directory, so cargo is not asked. A clean that
 # fails stops here, and the directories after it are not asked.
 clean_footplate_everywhere() {
-    for dir in target/debug target/release target/*/debug target/*/release; do
+    for dir in "$1/debug" "$1/release" "$1"/*/debug "$1"/*/release; do
         [ -d "$dir" ] || continue
-        clean_footplate "$dir" || return 1
+        # A copied link still points outside the copy.
+        [ ! -L "$dir" ] && [ ! -L "${dir%/*}" ] || return 1
+        clean_footplate "$1" "${dir#"$1"/}" || return 1
     done
 }
-seeded=
-if [ -z "$warm_off$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR" ] && [ ! -e target/.rustc_info.json ] && [ -f "$warm/target/.rustc_info.json" ] && [ -f "$warm/from" ]; then
+# An older cache may hold footplate itself. Cargo would trust a build
+# newer than this tree's sources, even for a release or cross build outside
+# the gate. Clean every profile of a private seed before installing it.
+# --locked keeps clean from repairing a stale lockfile before the gate.
+# rename, unlike mv, fails if another build filled the directory meanwhile.
+seed_target() {
+    [ ! -L "$td" ] || return 0
+    if [ -e "$td" ]; then
+        [ -d "$td" ] && contents=$(ls -A "$td") && [ -z "$contents" ] || return 0
+    fi
+    [ -f "$warm/target/.rustc_info.json" ] && [ -f "$warm/from" ] || return 0
+    mkdir -p "$(dirname "$td")" || return 0
+    seed=$(mktemp -d "$td.seed.XXXXXXXX") || return 0
+    copied=
     if warm_lock; then
-        if [ -f "$warm/target/.rustc_info.json" ] && [ -f "$warm/from" ]; then
-            rm -rf target
-            if warm_copy "$warm/target" target; then
-                if [ -e target ]; then
-                    seeded=1
-                fi
-            else
-                rm -rf target
-            fi
+        if [ -f "$warm/target/.rustc_info.json" ] && [ -f "$warm/from" ] &&
+            warm_copy "$warm/target" "$seed/target"; then
+            copied=1
         fi
         warm_unlock
     fi
-fi
-# A cache that an older gate wrote holds footplate as the worktree it came from
-# built it (the end of this script keeps it out of the copies it makes now), and
-# cargo takes a package as fresh when no source file is newer than its build: a
-# worktree whose files are older than the copy (a branch behind main, a bead
-# held for days) would pass the gate as the copy's tree and not as itself.
-# Cleaning the package leaves cargo no build of it to trust, so it compiles
-# footplate from these sources whatever their times; the dependencies stay
-# cached. The steps below build the host's debug and check its release, but such
-# a copy is the whole target of a worktree that passed, with the other builds of
-# footplate that worktree left: a release (before scripts/bundle-mac.sh) and
-# builds for a target (the Windows cross-check, the release's two Macs), each in
-# a directory of its own. A build of those outside the steps below would finish
-# at once on that tree's, so each directory the copy has is cleaned. Cargo is
-# asked to clean each, and no find deletes their fingerprints: a layout cargo
-# does not know is an error that shows, where a pattern that stopped matching
-# would keep the stale builds quietly. This target is the worktree's own, so no
-# lock is held. A target built here is fresh by its own sources, and nothing is
-# cleaned before it is built. --locked as in the steps below: cargo clean would
-# otherwise write a stale Cargo.lock out and hide it from them. A clean that
-# fails drops the seed.
-# scripts/test-gate.sh holds the gate to all of this.
-if [ -n "$seeded" ]; then
-    clean_footplate_everywhere || rm -rf target
+    if [ -n "$copied" ] && clean_footplate_everywhere "$seed/target"; then
+        python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' \
+            "$seed/target" "$td" || true
+    fi
+    rm -rf "${seed:?}" || true
+}
+if [ -z "$warm_off" ]; then
+    seed_target
 fi
 # From the lockfile, so this builds what a clean checkout builds.
 cargo fmt --all -- --check
@@ -276,34 +307,30 @@ if [ -f scripts/test-gate.sh ]; then
     sh scripts/test-view-stage.sh
     sh scripts/test-shots.sh
 fi
-# The gate passed: clean footplate out of this worktree's target, and leave the
-# dependencies for the next fresh worktree. Each compile of footplate leaves
-# object files that nothing removes, so a target that keeps them grows with
-# every run, in this worktree (which may wait days for its review) and in every
-# copy made of it. A clean that fails leaves the old cache as it is. A target
-# named by the environment is not the worktree's own: it is neither cleaned nor
-# copied. The cache is built aside and moved into place under the lock, so a
-# reader never sees a half-written copy, and a failure here must not fail the
-# gate.
-if [ -z "$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR" ]; then
-    if clean_footplate_everywhere && [ -z "$warm_off" ] && warm_lock; then
-        rm -rf "$warm.tmp" || true
-        if mkdir "$warm.tmp" 2>/dev/null && warm_copy target "$warm.tmp/target" 2>/dev/null; then
-            rm -rf "$warm.tmp/target/debug/incremental" || true
-            # This mark only says the copy is complete. It no longer feeds a path rewrite.
-            printf '%s' "$PWD" > "$warm.tmp/from" || true
-            if [ -f "$warm.tmp/from" ]; then
-                rm -rf "$warm.old" || true
-                if [ -e "$warm" ]; then
-                    mv "$warm" "$warm.old" || true
-                fi
-                if [ ! -e "$warm" ]; then
-                    mv "$warm.tmp" "$warm" || true
-                fi
-                rm -rf "$warm.old" || true
+# Clean the worktree's own target after a pass so its objects don't
+# accumulate. An explicit target may serve other builds: clean only our
+# copy. A failed clean or copy leaves the previous cache in place.
+if [ -z "$explicit" ]; then
+    clean_footplate_everywhere "$td" || warm_off=1
+fi
+if [ -z "$warm_off" ] && warm_lock; then
+    rm -rf "$warm.tmp" || true
+    if mkdir "$warm.tmp" 2>/dev/null && warm_copy "$td/." "$warm.tmp/target" 2>/dev/null &&
+        { [ -z "$explicit" ] || clean_footplate_everywhere "$warm.tmp/target"; }; then
+        rm -rf "$warm.tmp/target/debug/incremental" || true
+        # This mark only says the copy is complete. It no longer feeds a path rewrite.
+        printf '%s' "$PWD" > "$warm.tmp/from" || true
+        if [ -f "$warm.tmp/from" ]; then
+            rm -rf "$warm.old" || true
+            if [ -e "$warm" ]; then
+                mv "$warm" "$warm.old" || true
             fi
+            if [ ! -e "$warm" ]; then
+                mv "$warm.tmp" "$warm" || true
+            fi
+            rm -rf "$warm.old" || true
         fi
-        rm -rf "$warm.tmp" || true
-        warm_unlock
     fi
+    rm -rf "$warm.tmp" || true
+    warm_unlock
 fi

@@ -61,8 +61,18 @@ copy, compiling only footplate itself. The cache keeps the dependencies
 only: each compile of footplate leaves object files that nothing removes,
 so a gate that passes cleans footplate out of the worktree's `target` before
 it takes the copy, and you run `cargo build` again before you run a binary
-there. Deleting the cache loses nothing but time: the next gate run builds
-from nothing and leaves a fresh copy behind it. When nothing compiled changed
+there. Deleting the cache costs only the time to rebuild it.
+
+If you set `CARGO_TARGET_DIR` or `CARGO_BUILD_TARGET_DIR`, the gate uses
+that directory instead of the worktree's `target`. The first takes precedence.
+Relative paths start at the worktree. The gate seeds only a missing or empty
+directory, using Python 3 to install the copy in one rename. After a pass
+it cleans footplate out of the cache copy and leaves your explicit target
+built. The gate discards a copy that contains symbolic links because cleaning
+through a link could remove files from a live build. On GitHub Actions the
+gate skips both seeding and refreshing the cache.
+
+When nothing compiled changed
 since `$YARDR_BASE` (else `origin/main`): nothing under `src/`, `assets/`,
 `vendor/gpui-pre-apple/` or `.cargo/`, none of `build.rs`, `Cargo.toml`, `Cargo.lock`,
 `rust-toolchain.toml`, `.yardr/test` or `scripts/test-gate.sh`, no file named
@@ -82,7 +92,9 @@ For a full run, `.yardr/test` asks `yardr compute` for one ticket before
 touching the cache. It shares a ticket the caller already holds. A landing
 asks with `--class landing` and leaves the time in the queue out of its
 deadline. Without a `yardr` on PATH that knows `compute`, the gate says so
-and runs without a ticket.
+and runs without a ticket. Where the build host provides
+`~/ws_yardr/integrations/gate-slot.sh`, a full run also takes a shared slot
+unless the caller holds one (`YARD_GATE_SLOT_HELD`).
 
 The warm cache may be a link to a directory on another volume: the yard keeps
 its build caches off the internal disk. The gate then reads and replaces the

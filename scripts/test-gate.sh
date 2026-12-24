@@ -24,6 +24,7 @@ set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
 gate=$root/.yardr/test
 tmp=$(mktemp -d)
+tmp=$(cd "${tmp:?}" && pwd -P)
 cleanup() {
     rm -rf "${tmp:?}"
 }
@@ -37,7 +38,7 @@ fail() {
 
 # The gate puts $HOME/.cargo/bin first on PATH, and the home below has no cargo:
 # the toolchain is found where it is now, with cargo's and rustup's homes
-# kept. A target dir of the person's own would switch the seeding off, and a
+# kept. A target dir of the person's own would put builds outside $tmp, and a
 # toolchain of their own would win over the one each worktree names.
 PATH="$HOME/.cargo/bin:$PATH"
 command -v cargo >/dev/null 2>&1 || {
@@ -48,7 +49,7 @@ CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
 CARGO_TERM_COLOR=never
 export PATH CARGO_HOME RUSTUP_HOME CARGO_TERM_COLOR
-unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR RUSTUP_TOOLCHAIN YARDR_BASE
+unset GITHUB_ACTIONS CARGO_BUILD_BUILD_DIR CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR RUSTUP_TOOLCHAIN YARDR_BASE
 real_cargo=$(command -v cargo)
 mkdir "$tmp/home"
 HOME=$tmp/home
@@ -58,7 +59,7 @@ cache=$HOME/.cache/footplate-warm-target
 # Keep the throwaway gates out of the machine's queue, even when this script
 # runs on its own. Fail a second request, including when tickets are off and
 # compute runs its child without a ticket.
-unset YARDR_LANDING YARDR_COMPUTE_HELD TEST_WORKER TEST_TICKETS_OFF
+unset YARD_GATE_SLOT_HELD YARDR_LANDING YARDR_COMPUTE_HELD TEST_WORKER TEST_TICKETS_OFF
 mkdir -p "$HOME/.cargo/bin"
 cat > "$HOME/.cargo/bin/yardr" <<'EOF'
 #!/bin/sh
@@ -266,6 +267,16 @@ ok() {
     n=$((n + 1))
 }
 
+# Some shells let cd "" succeed. If mktemp fails, the cleanup trap
+# must never take the calling directory for its temporary home.
+mkdir -p "$tmp/no-temp/home"
+printf '%s\n' '#!/bin/sh' 'exit 73' > "$tmp/no-temp/mktemp"
+chmod +x "$tmp/no-temp/mktemp"
+rc=0
+(cd "$tmp/no-temp" && PATH="$tmp/no-temp:$PATH" sh "$root/scripts/test-gate.sh") || rc=$?
+[ "$rc" = 73 ] && [ -d "$tmp/no-temp/home" ] || fail "unsafe cleanup after mktemp failed"
+ok "a failed mktemp leaves the calling directory alone"
+
 # The first gate has no cache to start from, and leaves one. Neither it nor the
 # worktree's own target keeps a build of footplate.
 make_tree "$tmp/a"
@@ -395,6 +406,13 @@ make_git_tree "$tmp/skip"
 printf 'updated\n' >> "$tmp/skip/docs/notes.md"
 (cd "$tmp/skip" && git -c user.name=test -c user.email=test@example.com commit -q -am "doc change")
 refusing_cargo '*'
+# A docs-only change must also pass a slot helper that would refuse it.
+slot=$HOME/ws_yardr/integrations/gate-slot.sh
+mkdir -p "${slot%/*}"
+cat > "$slot" <<'EOF'
+echo "slot: $*"
+exit 7
+EOF
 : > "$cache/kept"
 (PATH=$tmp/bin:$PATH YARDR_BASE=main gate_in skip skip)
 ! said skip "yardr compute" || fail "a skipped gate asked for a ticket"
@@ -402,6 +420,18 @@ said skip "test: nothing compiled changed since main (1 files): fmt, clippy, tes
     || fail "an unreferenced docs change did not print the skip line"
 [ ! -e "$tmp/skip/target" ] || fail "a skipped gate seeded target/"
 [ -e "$cache/kept" ] || fail "a skipped gate replaced the warm cache"
+# The compute worker hands the gate and its arguments to the helper once.
+rc=0
+(cd "$tmp/a" && sh "$gate" extra) > "$tmp/slot.log" 2>&1 || rc=$?
+[ "$rc" = 7 ] || fail "the gate through the slot exited $rc"
+said slot "slot: -- sh $gate --worker extra" || fail "the slot did not get the worker"
+ok "a full gate takes a host slot and returns its exit status"
+
+(YARD_GATE_SLOT_HELD=1 gate_in a a-held)
+! said a-held "slot:" || fail "a gate inside a slot asked for another"
+rm "$slot"
+ok "a gate inside a slot runs at once"
+
 # Cargo also compiles the local Apple renderer outside src/. A shader
 # change alone must reach the build, even on a branch with no Rust edits.
 mkdir -p "$tmp/skip/vendor/gpui-pre-apple/src"
@@ -464,6 +494,23 @@ esac
 said nobase "Compiling footplate " || fail "a missing YARDR_BASE did not compile footplate"
 ok "a YARDR_BASE naming no commit runs the gate in full and says so"
 
+# Give the seed the old host, release and cross builds again.
+targets="$tmp/ssd/cargo targets"
+old_cache h
+make_tree "$tmp/n"
+add_test "$tmp/n"
+age "$tmp/n"
+(CARGO_BUILD_TARGET_DIR="$targets/n" gate_in n n)
+said n "test more::second ... ok" || fail "the explicit target ran the old tests"
+said n "Compiling footplate " || fail "the explicit target trusted an old build"
+! said n "Compiling dep " || fail "CARGO_BUILD_TARGET_DIR was not seeded"
+[ ! -e "$tmp/n/target" ] || fail "CARGO_BUILD_TARGET_DIR made a worktree target"
+[ ! -e "$targets/n/$host/release/footplate" ] || fail "a cross build survived the seed"
+dependencies_only "$cache/target" "the CARGO_BUILD_TARGET_DIR copy"
+(CARGO_BUILD_TARGET_DIR="$targets/n" gate_in n n-again)
+! said n-again "Compiling footplate " || fail "an explicit target's own build was compiled again"
+ok "CARGO_BUILD_TARGET_DIR builds this tree and keeps its build for the next run"
+
 # The cache may be a link to another volume, as the yard keeps it on the
 # mini's SSD: a gate reads it through the link and replaces what the link
 # points to, beside it, and the link stays. $tmp/ssd stands for the volume.
@@ -484,6 +531,77 @@ gate_in link link
 ! said link "Compiling dep " || fail "a worktree was not seeded through the link"
 linked_to "$tmp/ssd/cache/footplate-warm-target" link
 ok "a cache that is a link is read through it and stays a link"
+
+# A target on the volume stays built. Only the copy gives up footplate.
+make_tree "$tmp/m"
+age "$tmp/m"
+(CARGO_TARGET_DIR="$targets/m" gate_in m m)
+! said m "Compiling dep " || fail "the explicit target was not seeded"
+[ -x "$targets/m/debug/footplate" ] || fail "the explicit build is gone"
+[ ! -e "$tmp/m/target" ] || fail "the gate made a worktree target"
+linked_to "$tmp/ssd/cache/footplate-warm-target" m
+dependencies_only "$cache/target" "the copy of the explicit target"
+ok "an explicit target is seeded and only its copy is cleaned"
+
+# Cargo takes the first variable even with a relative path and trailing
+# slashes. The empty directory already exists.
+make_tree "$tmp/m2"
+age "$tmp/m2"
+mkdir "$targets/m2"
+(CARGO_TARGET_DIR="../ssd/cargo targets/m2///" CARGO_BUILD_TARGET_DIR="$targets/unused" gate_in m2 m2)
+! said m2 "Compiling dep " || fail "the empty relative target was not seeded"
+[ -x "$targets/m2/debug/footplate" ] || fail "the relative target was not built"
+[ ! -e "$targets/unused" ] && [ ! -e "$tmp/m2/target" ] || fail "the gate used a second target"
+linked_to "$tmp/ssd/cache/footplate-warm-target" m2
+ok "an empty relative CARGO_TARGET_DIR takes precedence"
+
+# Cargo can refuse to clean the copy of an unmarked directory. Only the
+# build and the existing file are promised here.
+make_tree "$tmp/q"
+age "$tmp/q"
+mkdir "$targets/q"
+echo mine > "$targets/q/.keep"
+(CARGO_TARGET_DIR="$targets/q" gate_in q q)
+[ "$(cat "$targets/q/.keep")" = mine ] || fail "the gate removed an existing file"
+said q "Compiling dep " || fail "a nonempty target was seeded"
+ok "a target holding even a hidden file is built in as it is"
+
+before=$(cat "$cache/from")
+make_tree "$tmp/r"
+age "$tmp/r"
+(GITHUB_ACTIONS=true CARGO_TARGET_DIR="$targets/r" gate_in r r)
+said r "Compiling dep " || fail "a gate on GitHub Actions was seeded"
+[ "$(cat "$cache/from")" = "$before" ] || fail "GitHub Actions replaced the cache"
+ok "GitHub Actions leaves the cache alone"
+
+# A target inside the cache would be removed by the swap.
+make_tree "$tmp/overlap"
+(CARGO_TARGET_DIR="$cache/build" gate_in overlap overlap)
+[ -x "$cache/build/debug/footplate" ] || fail "the swap removed an explicit target"
+[ "$(cat "$cache/from")" = "$before" ] || fail "a gate copied an overlapping target"
+ok "a target under the cache is safe from the swap"
+
+refusing_cargo 'clean*'
+make_tree "$tmp/o"
+age "$tmp/o"
+(PATH=$tmp/bin:$PATH CARGO_TARGET_DIR="$targets/o" gate_in o o)
+said o "Compiling dep " || fail "a failed clean kept an explicit seed"
+[ -x "$targets/o/debug/footplate" ] || fail "a failed clean lost the explicit build"
+[ "$(cat "$cache/from")" = "$before" ] || fail "a failed clean published the copy"
+ok "a failed clean drops the explicit seed and leaves the old cache"
+
+# A link inside a copied profile must never lead clean back to the build.
+mv "$targets/m/debug/build" "$targets/live"
+ln -s "$targets/live" "$targets/m/debug/build"
+(CARGO_TARGET_DIR="$targets/m" gate_in m m-linked)
+[ -d "$targets/live/footplate" ] || fail "the copy cleaned through a link"
+[ "$(cat "$cache/from")" = "$before" ] || fail "a linked build entered the cache"
+ok "a link inside the explicit build leaves it and the cache alone"
+
+# Cargo may keep intermediate files outside the target altogether.
+(CARGO_TARGET_DIR="$targets/split" CARGO_BUILD_BUILD_DIR="$targets/work" gate_in m m-split)
+[ -d "$targets/work/debug/build/footplate" ] || fail "the copy cleaned a separate build directory"
+ok "a clean of the copy leaves separate intermediates alone"
 
 # A link may name its target from the link's own directory.
 rm "$cache"
