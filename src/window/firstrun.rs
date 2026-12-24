@@ -13,7 +13,9 @@
 //! the yard is created (`yardr init`); the harness
 //! is logged in, led by `yardr harness login --json`; the yard is started
 //! (`yardr up`); a folder becomes its first depot, with a first bead. Then
-//! the window opens the yardmaster's conversation.
+//! the window opens the last step, "Use it from your phone", which acts on
+//! the open yard (edge.rs), or the yardmaster's conversation where the yard
+//! is connected already.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -251,6 +253,10 @@ pub enum Step {
     Bead,
 }
 
+/// How many steps setup counts: the last is the window's own
+/// (`Footplate::talk_phone`), on the yard once it runs.
+pub(crate) const STEPS: usize = 6;
+
 impl Step {
     fn title(self) -> &'static str {
         match self {
@@ -278,8 +284,12 @@ impl Step {
 
 /// How the first run ended.
 pub enum Ended {
-    /// The yard runs: the yardmaster, by its name, is whom to talk with.
-    Talking { yardmaster: String },
+    /// The yard runs: the yardmaster, by its name, is whom to talk with, and
+    /// where the yard stands with its edge says whether a phone comes first.
+    Talking {
+        yardmaster: String,
+        edge: Result<setup::EdgeStatus, String>,
+    },
     /// The person left it. What was made stays as it is.
     Left,
 }
@@ -1474,11 +1484,23 @@ impl FirstRun {
         );
     }
 
-    /// The end: the yardmaster's conversation.
+    /// The end: the yard is the window's from here on. Where it stands with
+    /// its edge is asked first, so that the window opens on what is next.
     fn talk(&mut self, cx: &mut Context<Self>) {
-        cx.emit(Ended::Talking {
-            yardmaster: self.form.yardmaster.clone(),
-        });
+        let Some(yardr) = self.yardr.clone() else {
+            return;
+        };
+        self.work(
+            "opening the yard…",
+            move || yardr.edge_status(),
+            |this, edge, cx| {
+                cx.emit(Ended::Talking {
+                    yardmaster: this.form.yardmaster.clone(),
+                    edge,
+                })
+            },
+            cx,
+        );
     }
 
     /// The person leaves the first run where it stands.
@@ -2594,7 +2616,7 @@ impl Render for FirstRun {
                                                 .debug_selector(|| "setup step".to_string())
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .child(format!(
-                                                    "{} of 5 · {}",
+                                                    "{} of {STEPS} · {}",
                                                     self.step.number(),
                                                     self.step.title()
                                                 )),

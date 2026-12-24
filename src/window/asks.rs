@@ -1856,8 +1856,8 @@ impl Footplate {
         if self.reconnecting() {
             return;
         }
-        if self.edge_open() {
-            return self.edge_enter(cx);
+        if self.phone_open() {
+            return self.phone_enter(window, cx);
         }
         // On a parked bead's card Enter makes the move its button names.
         if let Some(bead) = self.waiting_card() {
@@ -2593,6 +2593,13 @@ impl Footplate {
             }
             return;
         }
+        // "Use it from your phone" has the device's name, once it draws it.
+        if self.phone_open() {
+            if self.model.as_ref().is_some_and(Model::pairing_form) {
+                window.focus(&self.device_name.focus_handle(cx), cx);
+            }
+            return;
+        }
         let Some((bead, ask)) = self.card() else {
             return;
         };
@@ -3045,9 +3052,6 @@ impl Footplate {
                 if model.pair_offered() {
                     body = body.child(self.pairing_row(model, palette, cx));
                 }
-                if model.edge_offered() {
-                    body = body.child(self.edge_row(model, palette, cx));
-                }
             }
         }
         // The list's own width, as Crew's and Lines' are: the card stands
@@ -3291,38 +3295,13 @@ impl Footplate {
         let sub = match (model.pairing_too_old(), model.pairing()) {
             (true, _) => "yard too old".to_string(),
             (false, Some(pairing)) => format!("open for {}", model::plain(&pairing.device)),
+            (false, None) if model.edge_offered() => "this yard is not connected yet".to_string(),
             (false, None) => "no pairing open".to_string(),
         };
-        self.yard_row(
-            "pairing",
-            "Pair a phone",
-            sub,
-            Selected::Pairing,
-            model,
-            palette,
-            cx,
-        )
-    }
-
-    /// A row of the yard's own that reaches it from elsewhere, the
-    /// pairing's or the edge's: its title over a faint line, opening `to`.
-    /// Its selectors stand under `name` (`row <name>`, `<name> sub`).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn yard_row(
-        &self,
-        name: &'static str,
-        title: &'static str,
-        sub: String,
-        to: Selected,
-        model: &Model,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let selected = model.selected() == Some(&to);
-        let row = format!("row {name}");
+        let selected = model.selected() == Some(&Selected::Pairing);
         div()
-            .id(SharedString::from(row.clone()))
-            .debug_selector(move || row.clone())
+            .id("row pairing")
+            .debug_selector(|| "row pairing".to_string())
             .mx_1()
             .px_2()
             .py_1p5()
@@ -3336,20 +3315,20 @@ impl Footplate {
             .when(!selected, |el| {
                 el.hover(|style| style.border_color(palette.line))
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.select(Selected::Pairing, window, cx)))
             .child(
                 div()
                     .truncate()
                     .text_size(rems(TYPE_LABEL))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(title),
+                    .child("Pair a phone"),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(palette.faint)
                     .truncate()
-                    .debug_selector(move || format!("{name} sub"))
+                    .debug_selector(|| "pairing sub".to_string())
                     .child(sub),
             )
     }
@@ -7214,20 +7193,8 @@ impl Footplate {
             .p_4()
             .flex()
             .flex_col()
-            .gap_3();
-        match model.pairing() {
-            Some(pairing) => body = body.child(self.pairing_open(pairing, palette, cx)),
-            None => body = body.child(self.pairing_form(palette, cx)),
-        }
-        if !model.pairing_line().is_empty() {
-            body = body.child(
-                div()
-                    .text_sm()
-                    .text_color(palette.warn)
-                    .debug_selector(|| "pairing line".to_string())
-                    .child(model.pairing_line().to_string()),
-            );
-        }
+            .gap_3()
+            .child(self.pairing_body(model, palette, cx));
         // Where a phone reaches the yard through, or why that is not known.
         if let Some(line) = model.edge_line() {
             let (words, color) = match line {
@@ -7245,6 +7212,34 @@ impl Footplate {
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(body)
+    }
+
+    /// The open pairing, or the form that opens one, with what the yard
+    /// refused under it.
+    pub(crate) fn pairing_body(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let body = match model.pairing() {
+            Some(pairing) => self.pairing_open(pairing, palette, cx).into_any_element(),
+            None => self.pairing_form(palette, cx).into_any_element(),
+        };
+        let line = model.pairing_line();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(body)
+            .children((!line.is_empty()).then(|| {
+                div()
+                    .text_sm()
+                    .text_color(palette.warn)
+                    .debug_selector(|| "pairing line".to_string())
+                    .child(line.to_string())
+            }))
+            .into_any_element()
     }
 
     /// The open pairing: its QR for a phone to scan, its code as text,

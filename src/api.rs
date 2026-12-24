@@ -361,9 +361,28 @@ pub struct Settings {
     /// where `general_cards` is.
     #[serde(default)]
     pub auto_upgrade: Option<String>,
+    /// The address the yard's listener stands at, empty where it has none.
+    /// The socket tells it; a device is not told.
+    #[serde(default)]
+    pub hook_addr: String,
 }
 
 impl Settings {
+    /// Whether a phone can reach the yard with no edge between them: its
+    /// listener is off loopback. A public address for its hooks
+    /// (`hook_public_url`) does not say so: what stands there is to pass
+    /// `/hooks/` alone, and a phone pairs at `/user/pair`.
+    pub fn own_address(&self) -> bool {
+        let host = self.hook_addr.rsplit_once(':').map_or("", |(host, _)| host);
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let localhost = host.strip_suffix('.').unwrap_or(host);
+        let loopback = localhost.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback());
+        !self.hook_addr.is_empty() && !loopback
+    }
+
     /// The value of the switch `key`, as [`Client::set_switch`] names it;
     /// `None` where the yard did not tell it.
     pub fn switch(&self, key: &str) -> Option<&str> {
@@ -7489,6 +7508,34 @@ impl Read for Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A listener off loopback is one a phone can reach; a public address
+    /// for the yard's hooks says nothing of that.
+    #[test]
+    fn a_yard_has_an_address_of_its_own_where_a_phone_could_reach_it() {
+        for (settings, own) in [
+            (json!({}), false),
+            (json!({"hook_addr": "127.0.0.1:8790"}), false),
+            (json!({"hook_addr": "[::1]:8790"}), false),
+            (json!({"hook_addr": "localhost:8790"}), false),
+            (json!({"hook_addr": "LOCALHOST:8790"}), false),
+            (json!({"hook_addr": "localhost.:8790"}), false),
+            (json!({"hook_addr": "100.64.0.7:8790"}), true),
+            (json!({"hook_addr": ":8790"}), true),
+            (
+                json!({"hook_public_url": "https://yard.example.com"}),
+                false,
+            ),
+            (
+                json!({"hook_addr": "127.0.0.1:8790",
+                    "hook_public_url": "https://yard.example.com"}),
+                false,
+            ),
+        ] {
+            let read: Settings = serde_json::from_value(settings.clone()).unwrap();
+            assert_eq!(read.own_address(), own, "{settings}");
+        }
+    }
 
     #[cfg(windows)]
     #[test]

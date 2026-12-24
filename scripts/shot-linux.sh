@@ -126,8 +126,8 @@
 # grants view open on its row, with a read, an update and an `--as`
 # grant, and a source's named read call and update call), `pairing`
 # (the Pair a phone pane open on its row, with a pairing's QR, code
-# and minutes left), `edge-connect` (the pane that connects the yard to
-# its edge, waiting for the approval), `secret` (an
+# and minutes left), `phone` ("Use it from your phone" as setup ends in
+# it), `edge-connect` (that pane, waiting for the approval), `secret` (an
 # open card of a secret
 # ask, with the yard's lines of what its value reaches, posed with a
 # value typed and hidden), `secret-shown` (that

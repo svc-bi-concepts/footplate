@@ -91,9 +91,9 @@ use crate::yard::Env;
 /// station, the Lines pane against a yard too old to serve it, saying so in plain words, the grants view open on its
 /// row with a read, an update and an `--as` grant, and a source's named
 /// read call and update call, the Pair a phone pane open on its row
-/// with a pairing's QR, code and minutes left, the pane that connects the
-/// yard to its edge as it waits for the approval, with the code, its
-/// minutes and both keys, a pairing run ask's card
+/// with a pairing's QR, code and minutes left, "Use it from your phone" as
+/// setup ends in it, that pane as the connect waits for the approval, with
+/// the code, its minutes and both keys, a pairing run ask's card
 /// with the door its approval crosses, that approval's QR screen with
 /// its QR, code, minutes and End, and its ended state, an open card of a
 /// secret ask posed
@@ -311,6 +311,7 @@ pub const STATES: &[&str] = &[
     "old-lines",
     "grants",
     "pairing",
+    "phone",
     "edge-connect",
     "pair-ask",
     "pair-qr",
@@ -3473,10 +3474,10 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
-        "edge-connect" => {
-            // The edge's pane as it waits for the approval, which the
-            // window poses: the yard itself says nothing of it. No asks,
-            // so decisions opens on the pane.
+        "phone" | "edge-connect" => {
+            // "Use it from your phone" at its start, and as it waits for the
+            // approval, which the window poses: the yard itself says nothing
+            // of it. No asks, so decisions opens on the pane.
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
@@ -9671,8 +9672,8 @@ mod tests {
                     assert_eq!(loaded.pairing_notice, None, "{state}");
                     assert!(!loaded.pairing_too_old, "{state}");
                 }
-                "edge-connect" => {
-                    // The row is offered where a phone can be paired.
+                "phone" | "edge-connect" => {
+                    // The pane is offered where a phone can be paired.
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     assert_eq!(loaded.operator, "jo", "{state}");
                     assert!(loaded.near, "{state}");

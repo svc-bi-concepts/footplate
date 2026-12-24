@@ -1441,11 +1441,13 @@ impl Footplate {
             Update::Up(state) => {
                 let mut state = *state;
                 state.edge = self.switch_edge.clone();
-                // The edge-connect shot stands on a yard known not to be
-                // connected before its yardr was asked. A debug build's
-                // alone.
+                // The phone shots stand on a yard known not to be connected
+                // before its yardr was asked. A debug build's alone.
                 #[cfg(debug_assertions)]
-                if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("edge-connect") {
+                if matches!(
+                    std::env::var("FOOTPLATE_SHOT").as_deref(),
+                    Ok("phone" | "edge-connect")
+                ) {
                     state.edge = Some(Ok(crate::setup::EdgeStatus::default()));
                 }
                 let head = state.head;
@@ -2065,12 +2067,13 @@ impl Footplate {
                     if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decide-default-change") {
                         model.open_change("signalbox-cw5t", 9);
                     }
-                    // The edge-connect shot stands on the edge's pane as it
-                    // waits for the approval, posed as yardr's first
-                    // document leaves it: nothing is run and no page opens.
-                    // A debug build's alone.
+                    // The edge-connect shot stands on "Use it from your
+                    // phone" as it waits for the approval, posed as yardr's
+                    // first document leaves it: nothing is run and no page
+                    // opens. A debug build's alone.
                     #[cfg(debug_assertions)]
                     if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("edge-connect") {
+                        self.phone.account = super::state::Account::Had;
                         let ends = chrono::Utc::now() + chrono::TimeDelta::seconds(630);
                         self.edge_connect = Some(super::state::EdgeConnecting {
                             _run: None,
@@ -2457,7 +2460,6 @@ impl Footplate {
                 | Some(Selected::Grants)
                 | Some(Selected::Teammates)
                 | Some(Selected::Pairing)
-                | Some(Selected::Edge)
                 | Some(Selected::Arrivals)
                 | Some(Selected::Bead(_)) => {
                     self.decision.scroll_to_item(0);
@@ -2851,7 +2853,6 @@ impl Footplate {
             | Selected::Grants
             | Selected::Teammates
             | Selected::Pairing
-            | Selected::Edge
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -2905,8 +2906,7 @@ impl Footplate {
             | Selected::NoLine
             | Selected::Grants
             | Selected::Teammates
-            | Selected::Pairing
-            | Selected::Edge => true,
+            | Selected::Pairing => true,
         };
         // Under a sheet nothing of the row is laid out.
         if !here || self.sheet_open() {
@@ -2958,7 +2958,6 @@ impl Footplate {
             | Selected::Grants
             | Selected::Teammates
             | Selected::Pairing
-            | Selected::Edge
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -3081,7 +3080,6 @@ impl Footplate {
                 | Selected::Grants
                 | Selected::Teammates
                 | Selected::Pairing
-                | Selected::Edge
                 | Selected::Arrivals
                 | Selected::Line(_)
                 | Selected::Flow(_, _, _)
@@ -3495,7 +3493,6 @@ impl Footplate {
             | Selected::Grants
             | Selected::Teammates
             | Selected::Pairing
-            | Selected::Edge
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -5333,6 +5330,14 @@ impl Footplate {
             cx.notify();
             return;
         }
+        // Then it is the pane's "Not now", once the keys are out of the
+        // device's name.
+        if self.phone_open() && !self.home_open {
+            if self.device_name.focus_handle(cx).is_focused(window) {
+                return window.focus(&self.focus, cx);
+            }
+            return self.leave_phone(window, cx);
+        }
         if let Some(card) = self.inline_focused(window, cx) {
             if card.focus.is_focused(window) {
                 window.focus(&self.line.focus_handle(cx), cx);
@@ -5876,8 +5881,8 @@ impl Footplate {
             Some(Selected::Bead(_)) if self.waiting_card().is_some() => KeysView::Moves,
             Some(Selected::Grants) => KeysView::Grants,
             Some(Selected::Teammates) => KeysView::Teammates,
+            Some(Selected::Pairing) if self.phone_open() => KeysView::Phone,
             Some(Selected::Pairing) => KeysView::Pairing,
-            Some(Selected::Edge) => KeysView::Edge,
             Some(Selected::Yard) => KeysView::Yard,
             Some(Selected::Flow(_, _, _)) if self.model.as_ref().is_some_and(Model::building) => {
                 KeysView::Build
@@ -5958,8 +5963,15 @@ impl Footplate {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
-            if let Ended::Talking { yardmaster } = ended {
-                this.wanted_row = Some(Selected::Conversation(yardmaster.clone()));
+            if let Ended::Talking { yardmaster, edge } = ended {
+                this.setup_yardmaster = Some(yardmaster.clone());
+                // Setup's last step, once, for a yard that is not connected:
+                // known before the switch reads it, so that nothing else
+                // shows first.
+                let edge = Some(edge.clone());
+                this.switch_edge = edge.clone();
+                this.change(cx, |m| m.edge_read(edge));
+                this.wanted_row = Some(Selected::Pairing);
                 this.seek_wanted(cx);
             }
             cx.notify();
@@ -5978,12 +5990,29 @@ impl Footplate {
         if self.first_run.is_some() || self.down.is_some() {
             return;
         }
-        if !self.model.as_ref().is_some_and(|m| m.has_row(&row)) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        // "Use it from your phone" is wanted where the yard is to be
+        // connected for it, and else the yardmaster is.
+        let row = match row {
+            Selected::Pairing if !model.edge_offered() => self.yardmaster(),
+            row => row,
+        };
+        if !model.has_row(&row) {
+            self.wanted_row = Some(row);
             return;
         }
         self.wanted_row = None;
         self.shut_sheets();
         self.change(cx, |m| m.select(row));
+        // The keys go to it, as to a row the person opens.
+        let (handle, this) = (self.handle, cx.weak_entity());
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| this.focus_row(window, cx)).ok()
+            });
+        });
     }
 
     /// Whether the yard answers under a way's open fields: it answered
@@ -8508,8 +8537,10 @@ impl Footplate {
                 .into_any_element(),
             Some(Selected::Grants) => self.talk_grants(model, palette, cx).into_any_element(),
             Some(Selected::Teammates) => self.talk_teammates(model, palette, cx).into_any_element(),
+            Some(Selected::Pairing) if model.phone_steps() => {
+                self.talk_phone(model, palette, cx).into_any_element()
+            }
             Some(Selected::Pairing) => self.talk_pairing(model, palette, cx).into_any_element(),
-            Some(Selected::Edge) => self.talk_edge(palette, cx).into_any_element(),
             // Decide with no card open: its pane says so, or shows the
             // section of the column that is open.
             None if self.mode() == Mode::Decisions => self
@@ -8828,8 +8859,7 @@ fn shot_selected() -> Option<Selected> {
         }
         Ok("grants") => return Some(Selected::Grants),
         Ok("teammates-list") | Ok("teammates-invite") => return Some(Selected::Teammates),
-        Ok("pairing") => return Some(Selected::Pairing),
-        Ok("edge-connect") => return Some(Selected::Edge),
+        Ok("pairing" | "phone" | "edge-connect") => return Some(Selected::Pairing),
         Ok("delivery") | Ok("hook-message") => return Some(Selected::Yard),
         _ => {}
     }

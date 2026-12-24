@@ -676,9 +676,9 @@ its flow), `line-stage-edit` (the context drawer's Stage tab over yardr's depot 
 serve it, saying so in plain words), `grants` (the grants view open on
 its row, with a read, an update and an `--as` grant, and a source's named
 read call and update call), `pairing` (the Pair a phone pane open on
-its row, with a pairing's QR, code and minutes left), `edge-connect` (the
-pane that connects the yard to its edge as it waits for the approval, with
-the code, its minutes and both keys), `pair-ask` (a
+its row, with a pairing's QR, code and minutes left), `phone` ("Use it from
+your phone" as setup ends in it), `edge-connect` (that pane as the connect
+waits for the approval, with the code, its minutes and both keys), `pair-ask` (a
 pairing run ask's card, with the door its approval crosses), `pair-qr`
 (that approval's QR screen, with its QR, code, minutes and End),
 `pair-ended` (its ended state), `secret` (an open card of a
@@ -1322,6 +1322,7 @@ options have no icon, so the program sees to it when it starts
 | `src/save.rs` | where a picture is saved and under what name, as plain functions: the Downloads folder, the file's name held to the yard's rule for names (and, on Windows, to what Windows keeps a file under: no device's name, colon or `< > " \| ? *`), and the write, which never overwrites a file or follows a link and numbers a name that is taken |
 | `src/window.rs` | the window: draws the model and the draft, and makes the calls they ask for |
 | `src/window/firstrun.rs` | "set up a yard here": the steps of the first run, drawn where the yard will be |
+| `src/window/edge.rs` | "Use it from your phone", setup's last step: connecting the yard to its edge, the phone's app and the pairing |
 | `src/window/feedback.rs` | the Feedback form over the window: its entry at the rail's foot, its fields, and the send, off the window's thread |
 | `src/window/agents.rs` | the Yard tile and the operator's pages in the view (the Agents view of the code): Providers, Agent groups and Routing, their shared bands and menus, the group limit switch and route edits |
 | `src/window/yard.rs` | the Yard view's head, listing rule and entry choice, and the Connection pages moved from Settings: the open yard's web view and run base, kept in this machine's settings |

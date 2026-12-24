@@ -319,6 +319,28 @@ pub(crate) enum SwitchRead {
     NoYardr(String),
 }
 
+/// What was done in "Use it from your phone" while it shows, beyond what
+/// the yard says itself. It goes with the pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PhoneSteps {
+    pub(crate) account: Account,
+    /// The person said their phone has the app.
+    pub(crate) app: bool,
+    /// Starting the yard with the computer was asked for here.
+    pub(crate) login: bool,
+}
+
+/// How far the free account is, as far as the window can know.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Account {
+    #[default]
+    Unasked,
+    /// Its page was opened.
+    Asked,
+    /// The person has one.
+    Had,
+}
+
 /// The open yard being connected to its edge, while its pane shows.
 /// Dropped, it is over: the yardr that waits for the approval ends.
 pub(crate) struct EdgeConnecting {

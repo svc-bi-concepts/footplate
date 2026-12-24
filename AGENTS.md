@@ -227,8 +227,7 @@ The window, its state and the yard:
     name).
   - `src/window/asks.rs`: the decisions' views: the column under
     `decide.rs`'s sections, with its decided history (a page at a time, a
-    row for more), the grants, teammates and pairing rows (`edge.rs`'s
-    under them, on the same `yard_row`),
+    row for more), the grants, teammates and pairing rows,
     each open ask's card with its secret and run blocks, and what the
     cards do (answer, note, approve, give, decline, put aside). Each of
     those is the card's wait too, one at a time: `Model::sending` says it is
@@ -442,22 +441,35 @@ The window, its state and the yard:
     standing pick chosen), or on a bead whose `status` is `closed`
     `model::DEFAULT_STANDS`; a refused pick on an ask with a default reads
     it again (`Model::write_refused`).
-  - `src/window/edge.rs`: connecting this machine's yard to its edge
-    (`Selected::Edge`): the row under Pair a phone (`Model::edge_offered`:
-    where a phone can be paired and the last `yardr edge status`, read with
-    the switch by `yards.rs`'s `refresh_switch`, said it is not connected)
-    and its pane (`talk_edge`). `connect_edge` starts `setup::EdgeConnect`,
-    held in `Footplate::edge_connect` (an `EdgeConnecting`) and dropped,
-    which ends the yardr that waits, by Stop, Esc, `sync_edge` once another
-    row is open, and `switch_reset`; `edge_said` takes what it says, opens
-    the page the yard is approved on, and once connected opens Pair a phone,
-    whose foot is `Model::edge_line`.
+  - `src/window/edge.rs`: "Use it from your phone" (`talk_phone`), setup's
+    last step, on the open yard: what Pair a phone (`Selected::Pairing`)
+    shows in place of `asks.rs`'s `talk_pairing` while `Model::phone_steps`.
+    That is set as the row opens, or as the edge is read under it, where
+    `Model::edge_offered` (a phone can be paired, the last `yardr edge
+    status`, read with the switch by `yards.rs`'s `refresh_switch`, said the
+    yard is not connected, and `api::Settings::own_address` is not so), and
+    stays once the yard is connected until the row is opened again. Its parts
+    (`part`, `finished` once done): the account, the connect, the app with
+    the stores' QRs (`STORES`), the pairing (`asks.rs`'s `pairing_body`) and
+    start at login (`set_login`); what was done there beyond what the yard
+    says is `Footplate::phone` (a `PhoneSteps`), forgotten with the pane by
+    `sync_phone`. Enter is the filled button (`phone_enter`), `h` and `s`
+    are `phone_have` and `phone_login`, and Not now,
+    Done and Esc go to the yardmaster (`leave_phone`). `connect_edge` starts
+    `setup::EdgeConnect`, held in `Footplate::edge_connect` (an
+    `EdgeConnecting`) and dropped, which ends the yardr that waits, by Stop,
+    Esc, `sync_phone` once the pane is gone, and `switch_reset`; `edge_said`
+    takes what it says and opens the page the yard is approved on. Its key
+    bar (`key_bar_wrapped_of`) wraps at the window's floor so every act's
+    hint stays whole.
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (synced
     with `self.feedback` and `self.about` by `sync_dialogs` in `agents.rs`);
     what it sends is `src/feedback.rs`'s.
   - `src/window/firstrun.rs`: the first run, "Set up a yard here", where the
     yard will be; each step is a command of the yardr on this machine, made
-    through `src/setup.rs`.
+    through `src/setup.rs`. It ends (`Ended::Talking`) with where the yard
+    stands with its edge, by which `chrome.rs`'s `set_up_here` wants the
+    phone's step (`edge.rs`) or the yardmaster's conversation.
   - `src/window/invite.rs`: the Teammates pane's Invite form (`n` or the
     head's Invite), floating from its button by `agents.rs`'s `kit_hang`
     (`Footplate::invite`, an `InviteDraft`, over the `invite_name` and

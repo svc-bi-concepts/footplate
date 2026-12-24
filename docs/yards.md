@@ -805,14 +805,19 @@ in, which every command is told (`--home`).
 | A folder to work in | a folder, typed or chosen, its name and its base branch, both offered from the folder. A folder that is no git repository has no branch, and is worked in as it is, git or not. A repository on a machine where git does not run is not set up: the step says so at the folder, with git's "install" on a Mac or "open its page" elsewhere, "check again" and "choose another folder…" | `.git` looked for in the folder and those it is in; where there is one, `git --version`, `git rev-parse --is-inside-work-tree` and `git branch --show-current` in the folder; `yardr depot add`; `yardr depot init --yes`, again with a flag for each thing its `missing` asks for: the yard's harness for a group of agents, you for the decisions, anyone for the other groups of people |
 | A first piece of work | a title, when it is done, and whether you are told when work lands | `yardr bead create`, `yardr bead advance --to new`, `yardr subscribe … --done` |
 
-Then the first run is gone and the yardmaster's conversation is open, with
-the keys in its line. The last two steps have "not now" beside their
-button, which goes to the yardmaster at once: a yard is whole without a
-depot. "leave" and Esc leave the first run where it stands; what was made
+Then the first run is gone and the window has the last step, "Use it from
+your phone": a free account, connecting the yard, the phone's app, the code to
+scan and starting the yard with the computer
+([the window](window.md) has its parts). "Not now" there goes to the
+yardmaster's conversation, with the keys in its line, and Pair a phone opens
+the step again. Where the yard is connected already, or yardr cannot say
+(`yardr edge status`), that conversation opens at once. The last two steps in
+the table have "not now" beside their button, which goes on to the phone: a
+yard is whole without a depot. "leave" and Esc leave the first run where it stands; what was made
 stays, and taking the way again goes through the steps anew, each of which
 is safe to repeat. A home that has a yard already, which does not run, is
 not created over: after "What this needs" comes "Start the yard", and then
-the conversation of the yardmaster that yard has.
+the phone, or the conversation of the yardmaster that yard has.
 
 Once you said your name, every command acts as you (`--actor <your name>`),
 whatever the login is called: the yard's operator is who its settings
@@ -1020,7 +1025,7 @@ one up. Reading the switch starts nothing.
 For a yard on this machine the window reads `yardr edge status
 --json`, which says whether the yard is connected to an edge and asks the
 edge nothing. It runs `yardr edge connect https://my.yardr.dev` from one
-place alone, Connect in [Reach this yard from anywhere](window.md), as the
+place alone, Connect in [Use it from your phone](window.md), as the
 window's own user, and stops it when that pane is left. yardr writes the
 connection itself, once the yard is approved, and nothing before.
 

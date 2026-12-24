@@ -2927,6 +2927,40 @@ pub(crate) fn key_bar_of(
         }))
 }
 
+/// A page's key hint bar that wraps its keys onto another row when the pane
+/// is too narrow for one, keeping each key and its whole label visible.
+pub(crate) fn key_bar_wrapped_of(
+    page: &'static str,
+    keys: &[(&str, &str)],
+    palette: Palette,
+) -> Div {
+    div()
+        .debug_selector(move || format!("{page} keys"))
+        .flex_none()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(FIT_GAP))
+        .px_6()
+        .border_t_1()
+        .border_color(palette.line)
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .children(keys.iter().map(|(key, word)| {
+            let selector = format!("{page} key {key}");
+            div()
+                .debug_selector(move || selector.clone())
+                .flex_none()
+                .h(px(FOOT_HIGH))
+                .flex()
+                .items_center()
+                .gap_1()
+                .whitespace_nowrap()
+                .child(Kbd::label(key.to_string()))
+                .child(word.to_string())
+        }))
+}
+
 /// The gap between a fitted bar's keys: narrower than the Agents view's,
 /// as Decide's frames draw their longer bar.
 const FIT_GAP: f32 = 8.;

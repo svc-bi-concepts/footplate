@@ -131,6 +131,8 @@ pub struct State {
     /// token never opens a pairing. The crew drawer's prime is asked for
     /// nowhere else either: the yard serves that call on its socket alone.
     pub near: bool,
+    /// A phone can reach the yard with no edge ([`api::Settings::own_address`]).
+    pub own_address: bool,
     /// Where the yard stands with its edge, as the yardr on this machine
     /// last said ([`Model::edge_read`]): the window's to fill in, since the
     /// yard's calls do not say it.
@@ -769,10 +771,6 @@ pub enum Selected {
     /// window is the operator's and the yard is near, beside the
     /// teammates'.
     Pairing,
-    /// Connecting the yard to its edge, so that a paired phone reaches it
-    /// from any network. It has a row under the pairing's while the yard is
-    /// known not to be connected.
-    Edge,
     /// A conversation, by crew name, user name or `<name>@<peer>`.
     Conversation(String),
     Yard,
@@ -806,8 +804,7 @@ impl Selected {
             | Selected::Decided(_, _)
             | Selected::Grants
             | Selected::Teammates
-            | Selected::Pairing
-            | Selected::Edge => Mode::Decisions,
+            | Selected::Pairing => Mode::Decisions,
             Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -2578,9 +2575,15 @@ pub struct Model {
     /// phone pane is offered where it is and the window is the
     /// operator's, and the pairing calls are made nowhere else.
     near: bool,
+    /// A phone can reach the yard with no edge.
+    own_address: bool,
     /// Where the yard stands with its edge, or yardr's words for a reading
     /// that failed; none before the first.
     edge: Option<Result<EdgeStatus, String>>,
+    /// The open Pair a phone row shows "Use it from your phone", and the
+    /// device that paired meanwhile.
+    phone_steps: bool,
+    phone_paired: Option<String>,
     /// The yard's open device pairing, as read: none where none is open,
     /// and where the window is not offered the pane, which reads none.
     pairing: Option<DevicePairing>,
@@ -2972,6 +2975,7 @@ impl Model {
             teammates: state.teammates,
             teammates_too_old: state.teammates_too_old,
             near: state.near,
+            own_address: state.own_address,
             edge: state.edge,
             pairing: state.pairing,
             pairing_too_old: state.pairing_too_old,
@@ -3136,6 +3140,9 @@ impl Model {
             ),
         };
         m.seeded = seeded;
+        // The steps to a phone stand where they stood, connected or not.
+        m.phone_steps |= self.phone_steps();
+        m.phone_paired = self.phone_paired.clone();
         m.notice = self.notice.clone();
         m.last_answered = self.last_answered.clone();
         m.carry_finished(&self.decided);
@@ -3664,9 +3671,6 @@ impl Model {
                     out.push(Selected::Teammates);
                     if self.near {
                         out.push(Selected::Pairing);
-                    }
-                    if self.edge_offered() {
-                        out.push(Selected::Edge);
                     }
                 }
             }
@@ -5145,22 +5149,61 @@ impl Model {
         self.is_operator() && self.near
     }
 
-    /// Whether decisions offer the row that connects the yard to its edge:
-    /// where a phone can be paired, once yardr said the yard is not
-    /// connected. Before a reading, and after one that failed, nothing is
-    /// known to offer.
+    /// Whether the yard is to be connected to its edge before a phone is
+    /// paired: where a phone can be paired, once yardr said the yard is not
+    /// connected, and no phone reaches it otherwise. Before a reading, and
+    /// after one that failed, nothing is known to offer.
     pub fn edge_offered(&self) -> bool {
-        self.pair_offered() && matches!(&self.edge, Some(Ok(edge)) if !edge.connected)
+        self.pair_offered()
+            && !self.own_address
+            && matches!(&self.edge, Some(Ok(edge)) if !edge.connected)
     }
 
-    /// Where the yard stands with its edge, as read again: the row goes
-    /// once it is connected, and its pane with it.
+    /// Whether the yard is connected to its edge, as last read.
+    pub fn edge_connected(&self) -> bool {
+        matches!(&self.edge, Some(Ok(edge)) if edge.connected)
+    }
+
+    /// Where the yard stands with its edge, as read again. Under an open
+    /// Pair a phone row "Use it from your phone" comes where the yard is to
+    /// be connected first, stays once it is, for what follows, and goes
+    /// where nothing is known. A yard connected since has an address for
+    /// the pairing that is open, which is read again for it.
     pub fn edge_read(&mut self, edge: Option<Result<EdgeStatus, String>>) -> Vec<Effect> {
+        let was = self.edge_connected();
         self.edge = edge;
-        match self.selected == Some(Selected::Edge) && !self.edge_offered() {
-            true => self.reselect(),
+        if self.selected != Some(Selected::Pairing) {
+            return Vec::new();
+        }
+        self.phone_steps = match &self.edge {
+            Some(Ok(_)) => self.phone_steps || self.edge_offered(),
+            _ => false,
+        };
+        match self.edge_connected() && !was {
+            true => self.open_row(),
             false => Vec::new(),
         }
+    }
+
+    /// Whether the open Pair a phone row shows "Use it from your phone",
+    /// which connects the yard on the way, and not the pairing alone.
+    pub fn phone_steps(&self) -> bool {
+        self.phone_steps && self.selected == Some(Selected::Pairing) && !self.pairing_too_old
+    }
+
+    /// The device of the person's that paired while "Use it from your
+    /// phone" showed.
+    pub fn phone_paired(&self) -> Option<&str> {
+        self.phone_paired.as_deref()
+    }
+
+    /// Whether "Use it from your phone" takes a device's name: the yard is
+    /// connected, and no pairing is open or done.
+    pub fn pairing_form(&self) -> bool {
+        self.phone_steps()
+            && self.edge_connected()
+            && self.pairing.is_none()
+            && self.phone_paired.is_none()
     }
 
     /// What was read of the edge was another yard's reading. The row that
@@ -5171,7 +5214,7 @@ impl Model {
 
     /// What the foot of the Pair a phone pane says of the edge: where the
     /// yard is reached through, or yardr's words for a reading that failed.
-    /// None where the row offers the connecting instead.
+    /// None where the yard is not connected, which that pane says itself.
     pub fn edge_line(&self) -> Option<Result<String, &str>> {
         match self.edge.as_ref()? {
             Ok(edge) if edge.connected => {
@@ -9750,6 +9793,10 @@ impl Model {
         self.note_decide_place();
         // A sign-in code is held for the row that shows it alone.
         self.codes_held();
+        // Pair a phone opens on what the yard is now: once it is connected
+        // the pairing is all there is to do.
+        self.phone_steps = self.selected == Some(Selected::Pairing) && self.edge_offered();
+        self.phone_paired = None;
         if let Some(
             sel @ (Selected::Arrivals
             | Selected::Line(_)
@@ -11091,6 +11138,9 @@ impl Model {
                 if self.pair_offered() {
                     effects.push(Effect::Pairing);
                 }
+                if kind == "device_added" && self.phone_steps() && e.text("user") == self.me {
+                    self.phone_paired = Some(e.text("device").to_string());
+                }
                 effects
             }
             kind if kind.starts_with("peer_") => self.link(e),
@@ -11146,7 +11196,6 @@ impl Model {
                 } else if self.selected == Some(Selected::Grants)
                     || self.selected == Some(Selected::Teammates)
                     || self.selected == Some(Selected::Pairing)
-                    || self.selected == Some(Selected::Edge)
                 {
                     self.selected = self.row_in(Mode::Decisions, None);
                     self.opened();
@@ -29237,9 +29286,8 @@ mod tests {
         assert_eq!(m.select(Selected::Pairing), vec![Effect::Pairing]);
         assert_eq!(m.selected(), Some(&Selected::Pairing));
 
-        // Known not to be connected to an edge, the yard has that row last,
-        // which reads nothing; connected, or not known, it has none, and a
-        // reading that says so while it is open takes its pane away.
+        // Known not to be connected to an edge, the open row shows the steps
+        // to a phone; not known, the pairing alone.
         for (edge, offered) in [
             (None, false),
             (Some(Ok(EdgeStatus::default())), true),
@@ -29247,30 +29295,46 @@ mod tests {
         ] {
             assert_eq!(m.edge_read(edge.clone()), Vec::new());
             assert_eq!(m.edge_offered(), offered, "{edge:?}");
-            assert_eq!(
-                m.order_in(Mode::Decisions).last(),
-                Some(match offered {
-                    true => &Selected::Edge,
-                    false => &Selected::Pairing,
-                })
-            );
+            assert_eq!(m.phone_steps(), offered, "{edge:?}");
         }
         assert_eq!(m.edge_line(), Some(Err("no yard answers")));
         m.edge_read(Some(Ok(EdgeStatus::default())));
         assert_eq!(m.edge_line(), None);
-        assert_eq!(m.select(Selected::Edge), Vec::new());
-        assert_eq!(m.selected(), Some(&Selected::Edge));
-        m.edge_read(Some(Ok(EdgeStatus {
+        // Connected on the way, the steps stay for what follows, with the
+        // pairing read again for its address, and once.
+        let connected = Some(Ok(EdgeStatus {
             connected: true,
             url: "https://my.yardr.dev".into(),
             handle: "jo".into(),
             name: "airy".into(),
-        })));
-        assert_ne!(m.selected(), Some(&Selected::Edge));
+        }));
+        assert_eq!(m.edge_read(connected.clone()), vec![Effect::Pairing]);
+        assert_eq!(m.edge_read(connected.clone()), Vec::new());
+        assert!(m.phone_steps() && !m.edge_offered());
         assert_eq!(
             m.edge_line(),
             Some(Ok("Connected to my.yardr.dev as jo/airy".to_string()))
         );
+        // A yard lost and found keeps them; the row opened again does not.
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        state.near = true;
+        state.edge = connected;
+        let (mut m, _) = m.resumed(state, Mode::Decisions);
+        assert!(m.phone_steps());
+        m.select(Selected::Teammates);
+        m.select(Selected::Pairing);
+        assert!(!m.phone_steps());
+        // A yard a phone reaches by an address of its own is connected to
+        // no edge for it.
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        state.near = true;
+        state.own_address = true;
+        state.edge = Some(Ok(EdgeStatus::default()));
+        let (mut own, _) = Model::new(state, Mode::Decisions, None);
+        own.select(Selected::Pairing);
+        assert!(!own.edge_offered() && !own.phone_steps());
         // `connect_edge` asks `edge_offered` alone, so it must refuse by
         // itself a window that is not the operator's, or a yard that is
         // not this machine's, whatever was read of the edge.
@@ -29282,14 +29346,6 @@ mod tests {
             let (other, _) = Model::new(state, Mode::Decisions, None);
             assert!(!other.edge_offered(), "operator {operator:?} near {near}");
         }
-        // A yard at an address has no such row, whatever was read.
-        let mut state = yard(&[]);
-        state.operator = "jo".into();
-        state.edge = Some(Ok(EdgeStatus::default()));
-        let (mut far, _) = Model::new(state, Mode::Decisions, None);
-        assert!(!far.order_in(Mode::Decisions).contains(&Selected::Edge));
-        far.select(Selected::Edge);
-        assert_ne!(far.selected(), Some(&Selected::Edge));
 
         // A yard without the calls keeps the row, which says the yard is
         // too old, and selecting it reads nothing.

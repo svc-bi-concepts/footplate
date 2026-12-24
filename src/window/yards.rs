@@ -416,6 +416,7 @@ impl Footplate {
         self.switch_note = None;
         self.switch_question = None;
         self.switch_edge = None;
+        self.setup_yardmaster = None;
         self.leave_edge();
         if let Some(model) = self.model.as_mut() {
             model.edge_forgotten();

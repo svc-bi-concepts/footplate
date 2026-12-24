@@ -143,7 +143,8 @@ pub(crate) enum KeysView {
     Grants,
     Teammates,
     Pairing,
-    Edge,
+    /// Pair a phone while it shows "Use it from your phone".
+    Phone,
     Yard,
     Timetable,
     /// Build, which draws no list: no row is stepped, and the yardmaster's
@@ -170,7 +171,7 @@ impl KeysView {
             KeysView::Grants => "Grants",
             KeysView::Teammates => "Teammates",
             KeysView::Pairing => "Pair a phone",
-            KeysView::Edge => super::edge::EDGE_TITLE,
+            KeysView::Phone => super::edge::PHONE_TITLE,
             KeysView::Yard => "the yard row",
             KeysView::Timetable => "Lines",
             KeysView::Build => "Build",
@@ -384,12 +385,19 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("pageup · pagedown".into(), "scroll by a page".into()),
             ("?".into(), "this list".into()),
         ],
-        KeysView::Edge => vec![
+        KeysView::Phone => vec![
             (
                 "enter".into(),
-                "connects, or opens the page to approve on".into(),
+                "the filled button: makes an account, connects, or opens the page to approve on"
+                    .into(),
             ),
-            ("esc".into(), "stops a connect that waits".into()),
+            (
+                "esc".into(),
+                "stops a connect that waits, then not now: the yardmaster".into(),
+            ),
+            ("h".into(), "you have the account, then the app".into()),
+            ("i".into(), "types the phone's name in".into()),
+            ("s".into(), "starts the yard with this computer".into()),
             (
                 "tab · shift+tab".into(),
                 "the next, the previous row".into(),
@@ -470,7 +478,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             | KeysView::Grants
             | KeysView::Teammates
             | KeysView::Pairing
-            | KeysView::Edge
+            | KeysView::Phone
             | KeysView::Yard
             | KeysView::Timetable
             | KeysView::Build => {

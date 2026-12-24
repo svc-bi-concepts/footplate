@@ -84,7 +84,7 @@ use rail::{AskText, Film, ImageOpen, Picture, PictureMenu, ViewUp};
 use screen::ScreenOpen;
 use state::{
     About, Adding, Anchor, ApprovalPairing, Away, EdgeConnecting, Held, MailSeen, OperatorBusy,
-    Piece, Place, SwitchBusy, SwitchFor, Talk,
+    PhoneSteps, Piece, Place, SwitchBusy, SwitchFor, Talk,
 };
 use words::count_words;
 
@@ -157,6 +157,8 @@ actions!(
         EditGroup,
         NewRoute,
         InviteTeammate,
+        PhoneHave,
+        PhoneLogin,
         PageOlder,
         PageNewer,
         VersionUp,
@@ -296,6 +298,10 @@ pub fn bind_keys(cx: &mut App) {
         key("secondary-z", TakeBack, Some(NO_LINE_CONTEXT), cx),
         // The Teammates pane's Invite form.
         KeyBinding::new("n", InviteTeammate, Some(NO_LINE_CONTEXT)),
+        // "Use it from your phone": what the person has already, and the
+        // yard started with the computer.
+        KeyBinding::new("h", PhoneHave, Some(NO_LINE_CONTEXT)),
+        KeyBinding::new("s", PhoneLogin, Some(NO_LINE_CONTEXT)),
     ]);
     // A history list has no waiting card beneath its rows. It can scroll,
     // return to Waits for you, and show its keys; card actions belong to
@@ -1005,9 +1011,14 @@ pub struct Footplate {
     /// How many connects ended connected: a reading of the switch that began
     /// before one says nothing newer of the edge.
     edge_told: u64,
-    /// The connect the edge's pane waits on, and why the last one failed.
+    /// The connect "Use it from your phone" waits on, and why the last one
+    /// failed.
     edge_connect: Option<EdgeConnecting>,
     edge_failed: Option<String>,
+    /// What was done there, and whom "Not now" goes to: the yardmaster by
+    /// the name the first run gave them, none where it made no yard.
+    phone: PhoneSteps,
+    setup_yardmaster: Option<String>,
     /// Agents & you in the Yard view: the near yard's operator settings.
     /// The chosen style, the line about the operator as it is typed, what
     /// of the two is underway, whether the yard's own stand in them, and
@@ -1661,6 +1672,8 @@ impl Footplate {
             edge_told: 0,
             edge_connect: None,
             edge_failed: None,
+            phone: PhoneSteps::default(),
+            setup_yardmaster: None,
             operator_style: 0,
             operator_about,
             operator_busy: None,
@@ -1802,7 +1815,7 @@ impl Render for Footplate {
         self.sync_menus(window, cx);
         self.sync_dialogs(window, cx);
         // A connect to the edge ends with its pane, however that was left.
-        self.sync_edge();
+        self.sync_phone();
         // Agents & you asks yardr as it comes to show, however it came to.
         self.sync_operator(cx);
         // Telemetry's read-only sentence asks whether the web view answers.
@@ -2068,6 +2081,8 @@ impl Render for Footplate {
             .on_action(
                 cx.listener(|this, _: &InviteTeammate, window, cx| this.open_invite(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &PhoneHave, _, cx| this.phone_have(cx)))
+            .on_action(cx.listener(|this, _: &PhoneLogin, _, cx| this.phone_login(cx)))
             .on_action(cx.listener(|this, _: &NewRoute, window, cx| {
                 if this.routes_walked() {
                     this.new_route(window, cx);
@@ -21083,7 +21098,6 @@ yardr.dev
         cx.run_until_parked();
         assert!(drawn(cx, "row teammates"));
         assert!(!drawn(cx, "row pairing"));
-        assert!(!drawn(cx, "row edge"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert!(model.is_operator());
@@ -21182,31 +21196,115 @@ yardr.dev
         wait(cx, "the edge read", |cx| settled(view, cx));
     }
 
-    /// A yard of this machine that is not connected to its edge has the row
-    /// that connects it. Its pane shows the edge's key and a code, opens
-    /// the page the yard is approved on once, and again by its button; the
-    /// approval takes the row away and leaves Pair a phone open, its
-    /// pairing read again, saying where the yard is reached.
+    /// The pairing the yard answers with, for jo's iphone, and its answer
+    /// where none is open.
+    #[cfg(unix)]
+    fn a_pairing() -> (String, &'static str) {
+        let ends = (chrono::Utc::now() + chrono::TimeDelta::minutes(9)).to_rfc3339();
+        let open = json!({"result": {"user": "jo", "device": "iphone", "state": "open",
+            "expires": ends, "code": "K7QM-2XPD",
+            "qr": "https://my.yardr.dev#K7QM-2XPD#jo/airy"}})
+        .to_string();
+        let none =
+            r#"{"error": {"code": "not-found", "message": "an open device pairing: not found"}}"#;
+        (open, none)
+    }
+
+    /// Pair a phone on a yard that is not connected to its edge is "Use it
+    /// from your phone", from the free account to the phone that paired.
+    /// Enter is its filled button: the account's page, and then Connect,
+    /// which starts by itself never. The connect shows the edge's key and a
+    /// code, and opens the page the yard is approved on once, and again by
+    /// its button. Approved, it folds to a line, and the pairing has its QR,
+    /// the one code that stands to scan.
     #[cfg(unix)]
     #[gpui::test]
-    fn a_yard_is_connected_to_its_edge_from_its_row(cx: &mut TestAppContext) {
+    fn a_yard_is_connected_on_the_way_to_the_phone(cx: &mut TestAppContext) {
         use crate::setup::standin;
 
         let dir = tempfile::tempdir().unwrap();
         let yard = Yard::start();
         a_yard_of_jo(&yard);
+        let (open, none) = a_pairing();
+        yard.answer("DevicePairState", none);
+        yard.answer("DevicePairOpen", &open);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         let (program, pages) = with_no_edge(&view, dir.path(), cx);
-        assert!(drawn(cx, "row edge"));
         click_on(cx, "row pairing");
-        assert!(!drawn(cx, "pairing edge"));
-        click_on(cx, "row edge");
-        assert_eq!(open_row(&view, cx), Some(Selected::Edge));
-        assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Edge);
-        assert!(drawn(cx, "edge does") && drawn(cx, "edge connect"));
+        assert_eq!(open_row(&view, cx), Some(Selected::Pairing));
+        assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Phone);
+        for shown in [
+            "phone head",
+            "phone later",
+            "phone account",
+            "edge does",
+            "edge connect",
+            "phone app qr App Store",
+            "phone app qr Google Play",
+            "phone pairing waits",
+        ] {
+            assert!(drawn(cx, shown), "{shown}");
+        }
+        assert!(!drawn(cx, "pairing name") && !drawn(cx, "pairing edge"));
         assert!(pages.borrow().is_empty());
 
-        // Enter connects, as the button does.
+        let connects = || {
+            let calls = standin::calls(&program);
+            let connect = "[edge] [connect] [https://my.yardr.dev] [--json]";
+            calls.into_iter().filter(move |c| c.starts_with(connect))
+        };
+
+        // The account's page is Enter's first, and connects nothing.
+        cx.simulate_keystrokes("enter");
+        let sign_up = "https://my.yardr.dev/signup";
+        assert_eq!(*pages.borrow(), [sign_up]);
+        assert_eq!(connects().count(), 0);
+        assert!(view.read_with(cx, |v, _| v.edge_connect.is_none()));
+        assert!(drawn(cx, "phone account") && drawn(cx, "edge connect"));
+        click_on(cx, "phone account have");
+        assert!(drawn(cx, "phone done account") && !drawn(cx, "phone account"));
+        assert_eq!(connects().count(), 0);
+        // The stores' pages are links too.
+        click_on(cx, "phone app App Store");
+        click_on(cx, "phone app Google Play");
+        assert_eq!(
+            pages.borrow()[1..],
+            [
+                "https://apps.apple.com/app/id6827048068",
+                "https://play.google.com/store/apps/details?id=dev.yardr.footplate"
+            ]
+        );
+        pages.borrow_mut().clear();
+        cx.simulate_keystrokes("h");
+        assert!(drawn(cx, "phone done app"));
+
+        // Not now and Esc both go to the yardmaster. Reopening the row starts
+        // the pane over, even after the account and app parts were marked.
+        for way in ["button", "esc"] {
+            match way {
+                "button" => click_on(cx, "phone later"),
+                _ => cx.simulate_keystrokes("escape"),
+            }
+            assert_eq!(
+                open_row(&view, cx),
+                Some(Selected::Conversation("yardmaster".into())),
+                "{way}"
+            );
+            cx.simulate_input("hi");
+            assert_eq!(typed(&view, cx), "hi", "{way}");
+            cx.simulate_keystrokes("backspace backspace");
+            to_decisions(&view, cx);
+            click_on(cx, "row pairing");
+            assert!(drawn(cx, "phone account") && drawn(cx, "phone app qr App Store"));
+            assert!(!drawn(cx, "phone done account") && !drawn(cx, "phone done app"));
+        }
+        assert_eq!(connects().count(), 0);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(*pages.borrow(), [sign_up]);
+        pages.borrow_mut().clear();
+        click_on(cx, "phone account have");
+
+        // Enter connects now, as the button does.
         standin::edge_connect(
             &program,
             Some(&standin::edge_code()),
@@ -21229,51 +21327,93 @@ yardr.dev
         assert_eq!(*pages.borrow(), [page, page]);
         // The yard takes a connect from its operator alone, whatever the
         // login is called.
-        assert!(standin::calls(&program).iter().any(|call| {
-            call.starts_with("[edge] [connect] [https://my.yardr.dev] [--json]")
-                && call.ends_with("[--actor=jo]")
-        }));
+        assert!(connects().all(|call| call.ends_with("[--actor=jo]")));
+        assert_eq!(connects().count(), 1);
 
         let reads = yard.asked("DevicePairState").len();
         standin::answers(&program, "edge-status", 0, &standin::edge_connected());
         standin::edge_go(&program);
-        wait(cx, "the pairing's pane", |cx| {
-            open_row(&view, cx) == Some(Selected::Pairing)
-        });
+        wait(cx, "the connect folded", |cx| drawn(cx, "phone done edge"));
         wait(cx, "the switch read again", |cx| settled(&view, cx));
-        assert!(!drawn(cx, "row edge"));
-        assert!(drawn(cx, "pairing edge"));
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.model.as_ref().unwrap().edge_line(),
-                Some(Ok("Connected to my.yardr.dev as jo/airy".to_string()))
-            );
-            assert!(v.edge_connect.is_none());
-        });
+        assert_eq!(open_row(&view, cx), Some(Selected::Pairing));
+        assert!(view.read_with(cx, |v, _| v.edge_connect.is_none()));
         wait(cx, "the pairing read again", |_| {
             yard.asked("DevicePairState").len() > reads
         });
         assert_eq!(pages.borrow().len(), 2);
+
+        // Start at login is offered only until the yard is set to start
+        // with the computer.
+        standin::answers(&program, "up", 0, &json!({"up": true, "parts": []}));
+        standin::answers(&program, "status", 0, &standin::status(false, true));
+        cx.simulate_keystrokes("s");
+        wait(cx, "the yard starting with the computer", |cx| {
+            settled(&view, cx) && drawn(cx, "phone done login")
+        });
+        assert!(!drawn(cx, "phone login"));
+
+        // The pairing's own form, and its QR alone while it is open.
+        assert!(drawn(cx, "phone app qr App Store"));
+        yard.answer("DevicePairState", &open);
+        cx.simulate_keystrokes("i");
+        cx.simulate_input("iphone");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the pairing's QR", |cx| drawn(cx, "pairing qr"));
+        assert!(drawn(cx, "pairing code") && drawn(cx, "phone app App Store"));
+        assert!(!drawn(cx, "phone app qr App Store") && !drawn(cx, "phone app qr Google Play"));
+
+        // The phone paired: its part folds, and Done goes to the yardmaster.
+        yard.answer("DevicePairState", none);
+        yard.emit(r#"{"seq": 21, "kind": "device_added", "actor": "jo", "data": {"user": "jo", "device": "iphone"}}"#);
+        wait(cx, "the phone paired", |cx| drawn(cx, "phone done pairing"));
+        assert!(drawn(cx, "phone done app") && !drawn(cx, "phone later"));
+        click_on(cx, "phone done");
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Conversation("yardmaster".into()))
+        );
+        // Opened again, the connected yard has the pairing alone.
+        to_decisions(&view, cx);
+        click_on(cx, "row pairing");
+        assert!(drawn(cx, "pairing head") && !drawn(cx, "phone head"));
+        assert!(drawn(cx, "pairing edge"));
         assert_eq!(notice(&view, cx), "");
     }
 
-    /// The row stands only where yardr said the yard is not connected: a
-    /// reading that failed offers none, with yardr's words at the foot of
-    /// Pair a phone, and a connected yard has none. One that is open goes
-    /// with the reading that says so.
+    /// Pair a phone is "Use it from your phone" only where yardr said the
+    /// yard is not connected, and no phone reaches it otherwise. After a
+    /// reading that failed, on a connected yard and on one with an address
+    /// of its own it is the pairing, with yardr's words at its foot where it
+    /// has some.
     #[cfg(unix)]
     #[gpui::test]
-    fn the_edge_s_row_stands_for_a_yard_known_not_to_be_connected(cx: &mut TestAppContext) {
+    fn pair_a_phone_connects_only_a_yard_known_not_to_be_connected(cx: &mut TestAppContext) {
         use crate::setup::standin;
+
+        let own_dir = tempfile::tempdir().unwrap();
+        let own = Yard::start();
+        a_yard_of_jo(&own);
+        own.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "hook_addr": "100.64.0.7:8790"}}"#,
+        );
+        let (own_view, cx) = opened(&own, &["Shall I land it?"], cx);
+        let _ = with_no_edge(&own_view, own_dir.path(), cx);
+        click_on(cx, "row pairing");
+        assert!(drawn(cx, "pairing head") && !drawn(cx, "phone head"));
+        assert!(drawn(cx, "pairing name"));
 
         let dir = tempfile::tempdir().unwrap();
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_decisions(&view, cx);
-        assert!(drawn(cx, "row pairing") && !drawn(cx, "row edge"));
+        let steps =
+            |cx: &mut VisualTestContext| (drawn(cx, "phone head"), drawn(cx, "pairing head"));
+        click_on(cx, "row pairing");
+        assert_eq!(steps(cx), (false, true));
         let (program, _) = with_no_edge(&view, dir.path(), cx);
-        click_on(cx, "row edge");
+        assert_eq!(steps(cx), (true, false), "known while the row is open");
         edge_is(
             &view,
             &program,
@@ -21281,29 +21421,29 @@ yardr.dev
             json!({"error": "the yard has no server"}),
             cx,
         );
-        assert!(!drawn(cx, "row edge") && !drawn(cx, "edge head"));
-        click_on(cx, "row pairing");
+        assert_eq!(steps(cx), (false, true));
         assert!(drawn(cx, "pairing edge"));
         view.read_with(cx, |v, _| {
             let line = v.model.as_ref().unwrap().edge_line();
             assert_eq!(line, Some(Err("the yard has no server")));
         });
         edge_is(&view, &program, 0, json!({"connected": false}), cx);
-        assert!(drawn(cx, "row edge") && !drawn(cx, "pairing edge"));
-        edge_is(&view, &program, 0, standin::edge_connected(), cx);
-        assert!(!drawn(cx, "row edge") && drawn(cx, "pairing edge"));
+        assert_eq!(steps(cx), (true, false));
 
         // A reading that began before a connect ended says the yard is not
-        // connected still, and does not bring the row back.
-        edge_is(&view, &program, 0, json!({"connected": false}), cx);
-        assert!(drawn(cx, "row edge"));
+        // connected still, and does not take the connect back.
         let connected = serde_json::from_value(standin::edge_connected()).unwrap();
         view.update(cx, |v, cx| {
             v.refresh_switch(cx);
             v.edge_said(crate::setup::EdgeSaid::Done(connected), cx);
         });
         wait(cx, "the older reading in", |cx| settled(&view, cx));
-        assert!(!drawn(cx, "row edge") && drawn(cx, "pairing edge"));
+        assert!(drawn(cx, "phone done edge"));
+        edge_is(&view, &program, 0, standin::edge_connected(), cx);
+        click_on(cx, "row teammates");
+        click_on(cx, "row pairing");
+        assert_eq!(steps(cx), (false, true));
+        assert!(drawn(cx, "pairing edge"));
     }
 
     /// A connect ends as yardr says: at once where the edge knows the yard
@@ -21324,7 +21464,8 @@ yardr.dev
         let failed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| v.edge_failed.clone())
         };
-        click_on(cx, "row edge");
+        click_on(cx, "row pairing");
+        click_on(cx, "phone account have");
 
         // Refused before a code, and Try again refused after one.
         let refused = json!({"error": "the edge does not answer: nothing was written"});
@@ -21360,13 +21501,14 @@ yardr.dev
             match way {
                 "stop" => click_on(cx, "edge stop"),
                 "esc" => cx.simulate_keystrokes("escape"),
-                _ => click_on(cx, "row pairing"),
+                _ => click_on(cx, "row teammates"),
             }
             wait(cx, "the yardr that waited gone", |_| {
                 !standin::edge_waits(&program)
             });
             if way == "row" {
-                click_on(cx, "row edge");
+                click_on(cx, "row pairing");
+                click_on(cx, "phone account have");
             }
             assert!(drawn(cx, "edge connect"), "{way}");
             assert!(!drawn(cx, "edge code"), "{way}");
@@ -21384,10 +21526,8 @@ yardr.dev
         standin::answers(&program, "edge-status", 0, &standin::edge_connected());
         standin::edge_go(&program);
         click_on(cx, "edge connect");
-        wait(cx, "the pairing's pane", |cx| {
-            open_row(&view, cx) == Some(Selected::Pairing)
-        });
-        assert!(!drawn(cx, "row edge") && drawn(cx, "pairing edge"));
+        wait(cx, "the connect folded", |cx| drawn(cx, "phone done edge"));
+        assert!(drawn(cx, "pairing name"));
         assert_eq!(pages.borrow().len(), opened);
     }
 
@@ -21405,7 +21545,7 @@ yardr.dev
         a_second_yard_of_jo(&second);
         let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), true, cx);
         let (program, _) = with_no_edge(&view, dir.path(), cx);
-        click_on(cx, "row edge");
+        click_on(cx, "row pairing");
         let code = standin::edge_code();
         standin::edge_connect(&program, Some(&code), &standin::edge_connected());
         click_on(cx, "edge connect");
@@ -21417,7 +21557,11 @@ yardr.dev
             !standin::edge_waits(&program)
         });
         view.update_in(cx, |v, window, cx| v.switch_to("this machine", window, cx));
-        wait(cx, "the row offered again", |cx| drawn(cx, "row edge"));
+        wait(cx, "the yard back", |cx| drawn(cx, "row pairing"));
+        click_on(cx, "row pairing");
+        wait(cx, "the connect offered again", |cx| {
+            drawn(cx, "edge connect")
+        });
         assert!(!drawn(cx, "edge code"));
     }
 
@@ -43984,8 +44128,9 @@ yardr.dev
     /// is had, what the machine lacks is listed from doctor's JSON with
     /// how each comes, the yard is created without being started, the
     /// harness's login is led by what yardr asks for, the yard is started,
-    /// a folder becomes its depot with a first bead, and the yardmaster's
-    /// conversation is open. Every step is a command of the stand-in for
+    /// a folder becomes its depot with a first bead, and the last step, "Use
+    /// it from your phone", is the window's; Not now is the yardmaster's
+    /// conversation. Every step is a command of the stand-in for
     /// yardr, with a PATH made from doctor's data.
     #[cfg(unix)]
     #[gpui::test]
@@ -44315,11 +44460,15 @@ yardr.dev
             &json!({"id": "my-essays-1a2b"}),
         );
         standin::answers(&program, "subscribe", 0, &json!([]));
+        standin::answers(&program, "status", 0, &standin::status(true, false));
+        standin::answers(&program, "edge-status", 0, &json!({"connected": false}));
         click_on(cx, "setup hand on");
-        wait(cx, "the yardmaster's conversation", |cx| {
-            open_row(&view, cx) == Some(Selected::Conversation("yardmaster".into()))
-        });
+        wait(cx, "the phone's step", |cx| drawn(cx, "phone head"));
         assert!(view.read_with(cx, |v, _| v.first_run.is_none()));
+        assert_eq!(open_row(&view, cx), Some(Selected::Pairing));
+        wait(cx, "the switch read", |cx| settled(&view, cx));
+        assert!(drawn(cx, "phone head") && drawn(cx, "phone account"));
+        assert!(view.read_with(cx, |v, _| v.edge_connect.is_none()));
         let tail = format!("[--json] [--home] [{yard}] [--actor=Jo Deed]");
         let calls = standin::calls(&program);
         let after_init: Vec<&str> = calls
@@ -44357,25 +44506,40 @@ yardr.dev
                 format!(
                     "[subscribe] [--done] [--where=depot=my-essays] {tail} [--] [Jo Deed] [yardr]"
                 ),
+                format!("[edge] [status] {tail}"),
                 // The first run over, the switch reads what it made:
-                // doctor widening its PATH, then status. This run's yard
-                // takes no home flag.
+                // doctor widening its PATH, then status and the edge. This
+                // run's yard takes no home flag.
                 "[doctor] [--json]".to_string(),
                 "[status] [--json]".to_string(),
+                "[edge] [status] [--json]".to_string(),
             ]
         );
         // Every one of the first run's with the PATH doctor's data made;
-        // the switch's two read with its own, unwidened here.
+        // the switch's three read with its own, unwidened here.
         let paths = standin::paths(&program);
         assert!(
-            paths[1..paths.len() - 2].iter().all(|path| *path == wide),
+            paths[1..paths.len() - 3].iter().all(|path| *path == wide),
             "{paths:?}"
         );
-        assert_eq!(
-            &paths[paths.len() - 2..],
-            [machine_path.clone(), machine_path.clone()]
+        assert!(
+            paths[paths.len() - 3..]
+                .iter()
+                .all(|path| *path == machine_path),
+            "{paths:?}"
         );
-        // The line has the keys, in the yardmaster's conversation.
+        // The pane has the keys: Enter is its filled button, and Esc is Not
+        // now, the yardmaster's conversation, where the line has them.
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            opened.borrow().last().map(String::as_str),
+            Some("https://my.yardr.dev/signup")
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Conversation("yardmaster".into()))
+        );
         cx.simulate_input("hello");
         assert_eq!(typed(&view, cx), "hello");
     }
@@ -44786,12 +44950,12 @@ yardr.dev
             .iter()
             .map(|call| call.split(' ').next().unwrap())
             .collect();
-        assert_eq!(&commands[..3], ["[doctor]", "[up]", "[doctor]"]);
+        assert_eq!(&commands[..4], ["[doctor]", "[up]", "[doctor]", "[edge]"]);
         // The first run over, the switch reads what it made: doctor for
         // the PATH, then status. Where the yard answers after that, a
         // second status follows; the follower's retry and the first run's
         // end race, so either tail stands.
-        let tail = &commands[3..];
+        let tail = &commands[4..];
         assert!(
             tail == ["[doctor]", "[status]"] || tail == ["[doctor]", "[status]", "[status]"],
             "{commands:?}"
@@ -44800,6 +44964,19 @@ yardr.dev
         assert!(
             calls.iter().all(|call| !call.contains("--actor")),
             "{calls:?}"
+        );
+        // yardr could not say where the yard stands with its edge, so the
+        // conversation opened at once. Not now goes to the same yardmaster.
+        wait(cx, "the switch read", |cx| settled(&view, cx));
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| m.edge_read(Some(Ok(Default::default()))));
+        });
+        to_decisions(&view, cx);
+        click_on(cx, "row pairing");
+        click_on(cx, "phone later");
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Conversation("assembly".into()))
         );
     }
 

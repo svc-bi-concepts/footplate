@@ -157,19 +157,36 @@ pairing lives its QR, its code as text, and the minutes the code is good
 for, with End. It is the terminal's `yardr user device pair` in the
 window, for the window's own user. On a yard at an address the row is
 absent, and no pairing call is made; a yard too old for the calls says so
-in its pane. Under it, while the yard is not connected to an edge, Reach
-this yard from anywhere: the terminal's `yardr edge connect
-https://my.yardr.dev` in the window. Connect (Enter) asks the edge for a
-code and opens my.yardr.dev, where you sign in or sign up, enter the code
-and approve the yard. While it waits, the pane shows the code with Copy and
-the minutes it is good for, the edge's key, to compare with the one at
-yardr.dev/edge, and the yard's own; Open my.yardr.dev (Enter) opens the page
-again. Stop, Esc, another row and another yard each end the wait, and the
-yard is as it was. A connect that fails says why in yardr's words, with Try
-again. Once the yard is connected the row is gone, and the foot of Pair a
-phone says so (`Connected to my.yardr.dev as jo/airy`): a phone paired there
-reaches the yard from any network. Where the window cannot tell whether the
-yard is connected there is no such row, and that foot says why.
+in its pane. The foot says where a paired phone reaches the yard
+(`Connected to my.yardr.dev as jo/airy`), or why the window cannot tell.
+
+While the yard is not connected to an edge, no phone could scan its code, and
+Pair a phone opens "Use it from your phone" instead, the pane
+[setup](yards.md#setting-up-a-yard-here) ends in. Its parts stand in order,
+and a finished one is one line:
+
+- An account at my.yardr.dev: Make a free account opens its sign-up page, and
+  I have one folds the part.
+- Connect this yard: the terminal's `yardr edge connect https://my.yardr.dev`
+  in the window. Connect asks the edge for a code and opens my.yardr.dev,
+  where you sign in, enter the code and approve the yard; it never starts by
+  itself. While it waits, the pane shows the code with Copy and the minutes it
+  is good for, the edge's key, to compare with the one at yardr.dev/edge, and
+  the yard's own; Open my.yardr.dev opens the page again. Stop, Esc, another
+  row and another yard each end the wait, and the yard is as it was. A connect
+  that fails says why in yardr's words, with Try again.
+- footplate on your phone: the App Store's and Google Play's page, each as a
+  QR and a link. The QRs fold while a pairing is open.
+- Pair your phone: the pairing above, once the yard is connected.
+- Start at login: Start the yard when this computer starts, where it does not
+  yet and the system can.
+
+Enter presses the filled button, `h` what you have already (the account, then
+the app), `i` goes to the phone's name and `s` starts the yard at login. Not now, and Esc once nothing waits, go to
+the yardmaster's conversation; nothing is kept of it, and Pair a phone opens
+the pane again. A yard with an address of its own, which is a `hook_addr`
+off loopback, has the pairing alone, connected or not. A `hook_public_url` is
+none: a proxy in front of the hooks need not let a phone through.
 Disconnecting, another edge and another name for the yard there are the
 terminal's. Then
 the crew with what each one's session does (`working`,

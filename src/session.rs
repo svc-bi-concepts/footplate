@@ -508,6 +508,7 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
         teammates_notice,
         teammates_too_old,
         near,
+        own_address: settings.own_address(),
         edge: None,
         pairing,
         pairing_notice,
