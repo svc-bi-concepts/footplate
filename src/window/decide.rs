@@ -1440,7 +1440,7 @@ impl Footplate {
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .hover(|style| style.bg(palette.hover))
-                    .active(|style| style.bg(palette.pressed))
+                    .active(|style| style.bg(palette.open))
                     .on_click(cx.listener(|this, _, _, cx| this.step_decide(1, cx)))
                     .child(div().flex_none().child("Next"))
                     .child(
@@ -1543,7 +1543,7 @@ impl Footplate {
                 .rounded(px(RADIUS_CONTROL))
                 .when(chosen, |el| el.bg(palette.open))
                 .hover(|style| style.bg(palette.under_pointer(chosen)))
-                .active(|style| style.bg(palette.pressed))
+                .active(|style| style.bg(palette.open))
                 .on_click(
                     cx.listener(move |this, _, _, cx| this.pick_for(bead.clone(), ask, n, cx)),
                 )
@@ -2356,7 +2356,7 @@ impl Footplate {
                     palette,
                 )
                 .hover(|style| style.bg(palette.hover))
-                .active(|style| style.bg(palette.pressed))
+                .active(|style| style.bg(palette.open))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let open = open.clone();
                     this.change(cx, |m| {

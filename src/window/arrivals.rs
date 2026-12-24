@@ -298,7 +298,7 @@ fn column_press(id: String, palette: Palette) -> Stateful<Div> {
         .py_1()
         .rounded(px(RADIUS_CONTROL))
         .hover(|style| style.bg(palette.under_pointer(false)))
-        .active(|style| style.bg(palette.pressed))
+        .active(|style| style.bg(palette.open))
 }
 
 /// A stage's column on a flow's board with its head: its name with its lamp,
@@ -1071,7 +1071,7 @@ impl Footplate {
         let el = group_row(id.clone(), first, palette)
             .text_size(rems(TYPE_BODY))
             .hover(|style| style.bg(palette.under_pointer(false)))
-            .active(|style| style.bg(palette.pressed))
+            .active(|style| style.bg(palette.open))
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
             .map(|el| match tip {
                 Some(tip) => tipped_row(el, &id, tip_words(tip)),
@@ -2284,7 +2284,7 @@ impl Footplate {
                 .text_size(rems(TYPE_META))
                 .text_color(if matches { p.link } else { p.faint })
                 .hover(|style| style.bg(p.under_pointer(true)))
-                .active(|style| style.bg(p.pressed))
+                .active(|style| style.bg(p.open))
                 .on_click(cx.listener(show))
                 .child(count_text.clone());
             let trigger = tipped_row(count, &count_id, tip_words(summary));
@@ -2324,7 +2324,7 @@ impl Footplate {
                     .text_size(rems(TYPE_LABEL))
                     .text_color(palette.faint)
                     .hover(|style| style.bg(palette.under_pointer(false)))
-                    .active(|style| style.bg(palette.pressed))
+                    .active(|style| style.bg(palette.open))
                     .child(fold_chevron(open, palette.faint))
                     .child("Quiet Lines")
                     .child(quiet.len().to_string())
@@ -2570,7 +2570,7 @@ impl Footplate {
             .items_center()
             .gap_1p5()
             .hover(|style| style.bg(palette.under_pointer(false)))
-            .active(|style| style.bg(palette.pressed))
+            .active(|style| style.bg(palette.open))
             .track_focus(&self.waits_focus)
             .on_mouse_down(
                 MouseButton::Left,
@@ -3709,7 +3709,7 @@ impl Footplate {
             .flex_col()
             .gap_1()
             .hover(|style| style.bg(veiled(palette.under_pointer(false), palette.raised)))
-            .active(|style| style.bg(veiled(palette.pressed, palette.raised)))
+            .active(|style| style.bg(palette.open))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // Beside its own board a bead is shown in the sidebar.
                 match on_board {
@@ -3778,7 +3778,7 @@ impl Footplate {
         };
         group_row(format!("no line bead {bead}"), first, palette)
             .hover(|style| style.bg(palette.under_pointer(false)))
-            .active(|style| style.bg(palette.pressed))
+            .active(|style| style.bg(palette.open))
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
             .child(
                 div()

@@ -71,7 +71,7 @@ use crate::model::{
 use crate::select::{self};
 use crate::theme::{
     LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_READ,
-    TYPE_TITLE, veiled,
+    TYPE_TITLE,
 };
 use crate::unlock;
 
@@ -4720,7 +4720,7 @@ impl Footplate {
                 let hash = file.hash.clone();
                 move || format!("thread image {hash}")
             })
-            .active(|style| style.bg(veiled(palette.pressed, palette.side)))
+            .active(|style| style.bg(palette.open))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
         let line = |text: String| {
             div()
@@ -4921,7 +4921,7 @@ impl Footplate {
             .flex()
             .items_center()
             .justify_center()
-            .active(|style| style.bg(veiled(palette.pressed, palette.side)))
+            .active(|style| style.bg(palette.open))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
@@ -5518,10 +5518,9 @@ impl Footplate {
     /// takes none.
     pub(crate) fn note_field(&self, selector: String, palette: Palette, cx: &Context<Self>) -> Div {
         let ring = palette.accent;
-        let tint = palette.tint;
         self.note_frame(selector, palette, cx)
             .group_drag_over::<ExternalPaths>(CARD_DROP, move |style| {
-                style.bg(tint).shadow(vec![
+                style.shadow(vec![
                     BoxShadow::new(px(0.), px(0.), ring.into()).spread_radius(px(2.)),
                 ])
             })
@@ -5578,7 +5577,7 @@ impl Footplate {
             .when(!alone && last, |el| el.rounded_b(px(RADIUS_CARD - 1.)))
             .when(chosen, |el| el.bg(palette.open))
             .hover(|style| style.bg(palette.under_pointer(chosen)))
-            .active(|style| style.bg(palette.pressed))
+            .active(|style| style.bg(palette.open))
             // The box takes no click of its own: a press on it is the
             // row's, which ticks it.
             .when(boxed, |el| {

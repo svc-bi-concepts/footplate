@@ -2142,7 +2142,7 @@ impl Footplate {
                     .items_center()
                     .gap_2()
                     .hover(|el| el.bg(palette.under_pointer(false)))
-                    .active(|el| el.bg(palette.pressed))
+                    .active(|el| el.bg(palette.open))
                     .child(
                         div()
                             .flex_none()
@@ -2269,16 +2269,6 @@ impl Footplate {
     ) -> impl IntoElement {
         let name = yard.name.clone();
         let named = |selector: String| move || selector.clone();
-        // The list floats, so its chosen row is lit as a menu's is, and the
-        // words on it in a colour read on that shade.
-        let lit = Palette {
-            open: palette.lit(),
-            ..palette
-        };
-        let ink = |colour| match chosen {
-            true => palette.on_lit(colour),
-            false => colour,
-        };
         let open = name == self.yard;
         let why = self.unreached.get(&yard.name).copied();
         let counts = match open {
@@ -2294,7 +2284,7 @@ impl Footplate {
             .debug_selector(named(format!("switch count {name}")))
             .flex_none()
             .text_right()
-            .text_color(ink(palette.text_accent));
+            .text_color(palette.text_accent);
         let count = match (why, counts) {
             (None, Some(counts)) if counts.waiting() > 0 => {
                 let (number, words) = counts.switcher();
@@ -2332,7 +2322,7 @@ impl Footplate {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(ink(palette.warn))
+                        .text_color(palette.warn)
                         .child(format!("Not reached: {why}")),
                 )
                 .children(self.switcher_fix(yard, why, cx)),
@@ -2372,9 +2362,9 @@ impl Footplate {
             .flex()
             .items_start()
             .gap_2()
-            .when(chosen, |el| el.bg(lit.open))
-            .hover(|style| style.bg(lit.under_pointer(chosen)))
-            .active(|style| style.bg(palette.pressed))
+            .when(chosen, |el| el.bg(palette.open))
+            .hover(|style| style.bg(palette.under_pointer(chosen)))
+            .active(|style| style.bg(palette.open))
             .on_click(cx.listener({
                 let name = name.clone();
                 let at = found.map(|(at, _)| at);

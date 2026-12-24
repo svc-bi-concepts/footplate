@@ -30,7 +30,7 @@ use super::metrics::{
     RADIUS_FLOAT, RAIL_GLYPH, ROW_LAMP, ROW_TWO, SETTING_ROW,
 };
 use crate::model::Outcome;
-use crate::select::{self, Selection, Tooltip, line_of};
+use crate::select::{self, Selection, Tooltip};
 use crate::theme::{
     LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE,
     yard_color,
@@ -479,7 +479,7 @@ pub(crate) struct Tip {
     title: SharedString,
     key: Option<String>,
     help: Option<SharedString>,
-    rows: Vec<(Rgba, SharedString)>,
+    rows: Vec<SharedString>,
 }
 
 /// The tip of a command: its `title` as its menu says it, and its `key` as
@@ -515,7 +515,7 @@ fn tip_said(tip: &Tip) -> String {
         Some(key) => format!("{title} ({key})"),
         None => title,
     };
-    let rows = tip.rows.iter().map(|(_, words)| words.to_string());
+    let rows = tip.rows.iter().map(|words| words.to_string());
     let said: Vec<String> = [title].into_iter().chain(rows).chain(help).collect();
     said.join(" \u{b7} ")
 }
@@ -528,9 +528,8 @@ impl Tip {
     }
 
     /// A row for each part of a chart the tip is of, over its sentence: a
-    /// short bar in the part's colour and what it stands for. A dot would say
-    /// that something waits, and a square whose yard it is.
-    pub(crate) fn rows(mut self, rows: Vec<(Rgba, SharedString)>) -> Self {
+    /// line that says which part it is and what it stands for.
+    pub(crate) fn rows(mut self, rows: Vec<SharedString>) -> Self {
         self.rows = rows;
         self
     }
@@ -562,27 +561,7 @@ impl Tip {
                                     .map(|key| div().flex_none().text_color(quiet).child(key)),
                             ),
                     )
-                    .children(tip.rows.iter().map(|(color, words)| {
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .h(line_of(TYPE_META))
-                                    .flex()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .w(px(TIP_KEY_W))
-                                            .h(px(TIP_KEY_H))
-                                            .rounded_full()
-                                            .bg(*color),
-                                    ),
-                            )
-                            .child(div().min_w_0().child(words.clone()))
-                    }))
+                    .children(tip.rows.iter().cloned())
                     .children(
                         tip.help
                             .clone()
@@ -597,9 +576,6 @@ impl Tip {
 
 /// The most a tip is wide, in rems: some 45 characters of its text.
 const TIP_WIDTH: f32 = 17.5;
-/// The bar at the start of a tip's row ([`Tip::rows`]), in pixels.
-const TIP_KEY_W: f32 = 10.;
-const TIP_KEY_H: f32 = 4.;
 
 /// `button` with `tip` under the pointer. `id` is the button's selector: a
 /// test reads what the button was given by it (`key_tip_given`), since a
@@ -735,11 +711,11 @@ pub(crate) enum Level {
     /// What hangs from a control and leaves the rest in use: a popover, a
     /// menu, a toast.
     Pop,
-    /// What the window waits behind, on the scrim: a sheet, a dialog.
+    /// What the window waits behind: a sheet, a dialog.
     Sheet,
 }
 
-/// `el` as what floats at `level`: the floating ground, a radius, and the
+/// `el` as what floats at `level`: the raised ground, a radius, and the
 /// lift, whose edge is a shadow of one pixel's spread, so that no bounds
 /// move by it. An element that had an edge of its own gives it up.
 pub(crate) fn floating<E: Styled>(el: E, level: Level, palette: Palette) -> E {
@@ -747,9 +723,9 @@ pub(crate) fn floating<E: Styled>(el: E, level: Level, palette: Palette) -> E {
         Level::Pop => (RADIUS_CARD, 8., 24.),
         Level::Sheet => (RADIUS_FLOAT, 16., 40.),
     };
-    el.bg(palette.float).rounded(px(radius)).shadow(vec![
+    el.bg(palette.raised).rounded(px(radius)).shadow(vec![
         BoxShadow::new(px(0.), px(drop), palette.shadow.into()).blur_radius(px(blur)),
-        BoxShadow::new(px(0.), px(0.), palette.ring.into()).spread_radius(px(1.)),
+        BoxShadow::new(px(0.), px(0.), palette.line.into()).spread_radius(px(1.)),
     ])
 }
 

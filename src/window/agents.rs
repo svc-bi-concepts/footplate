@@ -73,7 +73,7 @@ use crate::model::{self, Mode, Model, Need, Notice, NoticeAct, StepCard, Undo};
 use crate::select::{self, Tooltip};
 use crate::settings::Section;
 use crate::theme::{
-    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE, veiled,
+    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE,
 };
 
 /// What a group's prompt says where it names none.
@@ -1302,12 +1302,7 @@ pub(crate) fn page_row(
         .when(chosen, |el| el.bg(palette.open))
         .when(takes, |el| {
             el.hover(move |style| style.bg(palette.under_pointer(chosen)))
-                .active(move |style| {
-                    style.bg(match chosen {
-                        true => veiled(palette.pressed, palette.open),
-                        false => palette.pressed,
-                    })
-                })
+                .active(move |style| style.bg(palette.open))
         })
         .when(state == RowState::Walked, |el| {
             el.child(
@@ -4571,8 +4566,7 @@ pub(crate) struct OpenMenu {
 /// cannot carry a debug selector, so every item uses `PopupMenuItem::element`
 /// with `.accessibility_label(label)`; `PopupMenuItem::danger()` is a no-op
 /// on `ElementItem`, so destructive items set the error red on the text when
-/// enabled, as it reads on the lit row too ([`Palette::on_lit`]), which the
-/// item is not told of.
+/// enabled.
 fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
     let MenuEntry {
         selector,
@@ -4593,9 +4587,7 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .when(danger && !disabled, |el| {
-                el.text_color(palette.on_lit(palette.warn))
-            })
+            .when(danger && !disabled, |el| el.text_color(palette.warn))
             .child(shown.clone())
     })
     .accessibility_label(label)
@@ -5098,8 +5090,8 @@ impl Footplate {
                 // A dialog is a sheet: the kit has no slot for its ground,
                 // its edge or its corners.
                 let dialog = dialog
-                    .bg(palette.float)
-                    .border_color(palette.ring)
+                    .bg(palette.raised)
+                    .border_color(palette.line)
                     .rounded(px(RADIUS_FLOAT));
                 let this = view.read(cx);
                 if let Some(about) = this.about.as_ref() {

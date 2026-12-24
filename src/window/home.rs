@@ -1295,7 +1295,7 @@ impl Footplate {
             })
             .when(!board.snapshot, |el| {
                 el.hover(move |style| style.bg(p.under_pointer(false)))
-                    .active(move |style| style.bg(p.pressed))
+                    .active(move |style| style.bg(p.open))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.toggle_bead_sidebar(&key, window, cx)
                     }))

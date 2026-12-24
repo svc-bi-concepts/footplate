@@ -5,7 +5,7 @@
 //! providers, filled by its window used furthest (`usage_meters`); under the
 //! pointer it names each of them, and a press floats a panel at the rail's
 //! right (`agents::kit_hang_beside`) with each provider's plan, when the yard
-//! last told of it and its windows, each with its bar in the ring's colour,
+//! last told of it and its windows, each with its bar as the ring is drawn,
 //! the pace's tick, the percent and what the provider says of its pace and
 //! reset (`window_note`), and a link to that page. The rows, the rings' shares
 //! and their arcs are plain functions, tested with no screen.
@@ -28,7 +28,7 @@ use super::ui::{button_bezel, in_row, tip_of, tip_words, tipped_row};
 use super::yard::YardEntry;
 use crate::api::{ProviderStatus, Providers};
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_META, veiled};
+use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 
 /// The panel's width at the usual text size, in pixels: it grows with the
 /// words in it.
@@ -239,10 +239,10 @@ pub(crate) struct Meter {
 }
 
 /// The rings from the outermost in, and how many providers have none: the
-/// [`METERS`] used furthest at the most (one used up before any other). A
-/// ring's colour goes with its place, so the first three of the yard's order
-/// keep their own, and one that comes in from after them takes the place of
-/// the one it left out: no provider that stays has another colour for it.
+/// [`METERS`] used furthest at the most (one used up before any other). The
+/// rings are told apart by their place alone, so the first three of the yard's
+/// order keep theirs, and one that comes in from after them takes the place of
+/// the one it left out: no provider that stays has another ring for it.
 pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
     fn peak(row: &UsageOf) -> Option<(&WindowRow, &String)> {
         row.windows
@@ -305,6 +305,16 @@ pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
     (meters, more)
 }
 
+/// What the tip calls each of `count` rings, from the outermost in: they are
+/// drawn alike, so the words say which is whose. One alone needs no name.
+fn ring_places(count: usize) -> &'static [&'static str] {
+    match count {
+        0 | 1 => &[],
+        2 => &["Outer", "Inner"],
+        _ => &["Outer", "Middle", "Inner"],
+    }
+}
+
 /// Where the middle of ring `at`'s stroke runs, from the rings' centre, in
 /// pixels: the outermost is 0.
 fn ring_radius(at: usize) -> f32 {
@@ -349,22 +359,22 @@ pub(crate) fn window_note(window: &WindowRow) -> (String, String, bool) {
 
 /// One window in the panel: its label and what it says of its pace, with
 /// its reset at the right ([`window_note`]), over a bar the panel's width with
-/// the pace's tick and the percent after it. The fill is in its provider's
-/// `color` over that colour's track, and in the warning's once the window is
-/// used up, as the ring is.
+/// the pace's tick and the percent after it. The fill is quiet over a
+/// hairline's colour, and in the warning's once the window is used up, as the
+/// ring is.
 fn usage_window(
     window: &WindowRow,
     selector: String,
     mono: Option<&gpui::SharedString>,
-    color: gpui::Rgba,
     palette: Palette,
 ) -> Div {
     let (pace, reset, warn) = window_note(window);
-    let (fill, said) = match (window.used_up, window.over()) {
-        (true, _) => (palette.warn, palette.warn),
-        (false, true) => (color, palette.text),
-        (false, false) => (color, palette.faint),
+    let said = match (window.used_up, window.over()) {
+        (true, _) => palette.warn,
+        (false, true) => palette.text,
+        (false, false) => palette.faint,
     };
+    let fill = used_ink(window.used_up, palette);
     let (bar_at, reset_at) = (format!("{selector} bar"), format!("{selector} reset"));
     let fill_at = format!("{selector} filled");
     let has_bar = window.used_up || window.percent.is_some();
@@ -419,7 +429,7 @@ fn usage_window(
                         .flex_1()
                         .h(px(METER_HIGH))
                         .rounded(px(METER_HIGH / 2.))
-                        .bg(palette.track(color))
+                        .bg(palette.line)
                         .child(
                             div()
                                 .debug_selector(move || fill_at.clone())
@@ -454,11 +464,24 @@ fn usage_window(
         }))
 }
 
-/// Ring `at` of the rings at the rail's foot, over its track, both in
-/// `color`: `filled` of the way round (0 to 1), clockwise from the top.
+/// What says how far a window is used, a ring and a bar alike: quiet, and in
+/// the warning's colour once it is used up. Whose it is its place says.
+fn used_ink(used_up: bool, palette: Palette) -> gpui::Rgba {
+    match used_up {
+        true => palette.warn,
+        false => palette.faint,
+    }
+}
+
+/// Ring `at` of the rings at the rail's foot: `filled` of the way round (0 to
+/// 1), clockwise from the top, in `color` over a track in the hairline's, which
+/// is as faint as `color` is.
 fn ring(at: usize, filled: f32, color: gpui::Rgba, palette: Palette) -> Div {
     let radius = ring_radius(at);
-    let track = palette.track(color);
+    let track = gpui::Rgba {
+        a: color.a,
+        ..palette.line
+    };
     div()
         .debug_selector(move || format!("rail usage ring {at}"))
         .absolute()
@@ -541,7 +564,6 @@ impl Footplate {
         let rows = self.rail_told()?;
         let (meters, more) = usage_meters(&rows);
         let open = self.usage_open;
-        let mut colors: Vec<Option<gpui::Rgba>> = vec![None; rows.len()];
         let mut said = Vec::new();
         let mut rings = div()
             .debug_selector(|| "rail usage rings".to_string())
@@ -561,20 +583,21 @@ impl Footplate {
                     .child(alone.number.clone()),
             );
         }
+        let places = ring_places(meters.len());
         for (at, meter) in meters.into_iter().enumerate() {
-            let own = palette.rings[at];
-            colors[meter.row] = Some(own);
-            let color = if meter.used_up { palette.warn } else { own };
             let drawn = gpui::Rgba {
                 a: if live { 1. } else { RINGS_AWAY },
-                ..color
+                ..used_ink(meter.used_up, palette)
             };
             rings = rings.child(ring(at, meter.filled, drawn, palette));
             let words = match live || meter.as_of.is_empty() {
                 true => meter.tip,
                 false => format!("{}, {}", meter.tip, meter.as_of),
             };
-            said.push((color, words.into()));
+            said.push(match places.get(at) {
+                Some(place) => format!("{place}: {words}").into(),
+                None => words.into(),
+            });
         }
         let fill = div()
             .id("fill")
@@ -587,13 +610,7 @@ impl Footplate {
             .justify_center()
             .when(open, |el| el.bg(palette.open))
             .group_hover(RAIL_SPOT, |el| el.bg(palette.under_pointer(open)))
-            .group_active(RAIL_SPOT, |el| {
-                // The open control keeps its fill under the press too.
-                el.bg(match open {
-                    true => veiled(palette.pressed, palette.open),
-                    false => palette.pressed,
-                })
-            })
+            .group_active(RAIL_SPOT, |el| el.bg(palette.open))
             .child(rings);
         let tip = tip_of("Provider Usage", None).rows(said);
         let tip = match more {
@@ -613,7 +630,7 @@ impl Footplate {
             }))
             .child(fill);
         let group = tipped_row(group, RAIL_SPOT, tip);
-        let panel = open.then(|| self.usage_panel(&rows, &colors, palette, cx));
+        let panel = open.then(|| self.usage_panel(&rows, palette, cx));
         Some(kit_hang_beside(
             div().flex_none().child(group),
             RAIL_SPOT.to_string(),
@@ -623,16 +640,8 @@ impl Footplate {
     }
 
     /// The panel: a block for each provider, its name, plan and when the yard
-    /// last told of it over its windows, then the way to the page. `colors`
-    /// has each provider's ring, whose colour its bars take; the bars of one
-    /// with no ring are grey.
-    fn usage_panel(
-        &self,
-        rows: &[UsageOf],
-        colors: &[Option<gpui::Rgba>],
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    /// last told of it over its windows, then the way to the page.
+    fn usage_panel(&self, rows: &[UsageOf], palette: Palette, cx: &mut Context<Self>) -> Div {
         let mono = select::mono(cx);
         let faint = |words: String| {
             div()
@@ -671,8 +680,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_3();
-        for (at, (row, color)) in rows.iter().zip(colors).enumerate() {
-            let color = color.unwrap_or(palette.faint);
+        for (at, row) in rows.iter().enumerate() {
             let mut windows = div().flex().flex_col().gap_2().min_w_0();
             // The windows every model draws from, then each model's own
             // under its name.
@@ -702,7 +710,6 @@ impl Footplate {
                         window,
                         format!("usage window {at} {n}"),
                         mono.as_ref(),
-                        color,
                         palette,
                     ));
                 }
@@ -931,7 +938,7 @@ mod tests {
             !warn && pace == "over pace" && reset.starts_with("resets "),
             "{reset}"
         );
-        // The rings say it under the pointer, where a colour says no pace.
+        // The rings say it under the pointer, where a fill says no pace.
         let mut fast = status.clone();
         fast.limits[0].windows[0] = paced.clone();
         let (meters, _) = usage_meters(&usage_rows(&fast, None, &now));
@@ -1005,7 +1012,7 @@ mod tests {
         assert!(rows[0].label.starts_with("claude "));
 
         // Past three, the ones used furthest have a ring. The first of the
-        // yard's keep their place and with it their colour, and the fourth
+        // yard's keep their place, which is all that tells them, and the fourth
         // takes the place of the one it left out.
         let (meters, more) = usage_meters(&rows);
         assert_eq!(more, 1);

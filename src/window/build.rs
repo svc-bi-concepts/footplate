@@ -1197,7 +1197,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .p_4()
-            .bg(palette.float)
+            .bg(palette.raised)
             .on_mouse_down_out(cx.listener(|this, press: &gpui::MouseDownEvent, _, cx| {
                 // The words it was opened from shut it by their own press.
                 let own = this.panel_spots.spot(super::stagefile::SOURCE_SPOT);
@@ -1237,7 +1237,7 @@ impl Footplate {
                 motion::Side::Below,
                 cx,
             ));
-        Some(motion::darken(layer, format!("{name} scrim"), palette.scrim, cx).into_any_element())
+        Some(layer.into_any_element())
     }
 
     /// The track, down the pane: a row for each stage on one thin line, and
@@ -2466,7 +2466,7 @@ impl Footplate {
             // sheet's head and buttons and what stands between them.
             .when(floor, |el| el.gap_2().p_3())
             .when(!floor, |el| el.gap_3().p_4())
-            .bg(palette.float)
+            .bg(palette.raised)
             .children(parts);
         let overlay = div()
             .id(SharedString::from(format!("{name} overlay")))
@@ -2482,7 +2482,7 @@ impl Footplate {
             .flex()
             .flex_col();
         // At the floor it is the pane's own page and no float: nothing is
-        // seen behind it to darken, and it has no edge to lift.
+        // seen behind it, and it has no edge to lift.
         match floor {
             true => overlay.child(card.w_full()).into_any_element(),
             false => {
@@ -2501,7 +2501,7 @@ impl Footplate {
                         motion::Side::Below,
                         cx,
                     ));
-                motion::darken(layer, format!("{name} scrim"), palette.scrim, cx).into_any_element()
+                layer.into_any_element()
             }
         }
     }

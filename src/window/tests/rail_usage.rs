@@ -132,7 +132,9 @@ fn a_low_window_keeps_every_ring(cx: &mut TestAppContext) {
     let said = ui::key_tip_given(RINGS).unwrap();
     // From the outermost in; the one used least has no ring and is counted.
     let at = |words: &str| said.find(words).unwrap_or_else(|| panic!("{said}"));
-    assert!(at("5h 45%") < at("5h 25%") && at("5h 25%") < at("5h 78%"));
+    assert!(at("Outer: ") < at("5h 45%") && at("5h 45%") < at("Middle: "));
+    assert!(at("Middle: ") < at("5h 25%") && at("5h 25%") < at("Inner: "));
+    assert!(at("Inner: ") < at("5h 78%"));
     assert!(
         !said.contains("5h 3%") && said.ends_with("And 1 more"),
         "{said}"
@@ -147,10 +149,10 @@ fn a_low_window_keeps_every_ring(cx: &mut TestAppContext) {
     assert!(bounds_of(cx, "pages tile").bottom() <= bounds_of(cx, "agents tile").top());
 }
 
-/// A provider's bars in the panel have its ring's colour, one's with no ring
-/// are grey, and a window that is used up is in the warning's in both.
+/// The bars in the panel are quiet, whether their provider has a ring or not,
+/// and a window that is used up is in the warning's colour.
 #[gpui::test]
-fn a_provider_s_bars_have_its_ring_s_colour(cx: &mut TestAppContext) {
+fn the_bars_are_quiet_until_one_is_used_up(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_that_tells(
         &yard,
@@ -161,11 +163,10 @@ fn a_provider_s_bars_have_its_ring_s_colour(cx: &mut TestAppContext) {
     click_on(cx, RINGS);
     wait(cx, "the panel", |cx| drawn(cx, "usage window 3 0 bar"));
     let palette = palette(cx);
-    let [first, _, third] = palette.rings;
     for (row, color) in [
-        (0, first),
+        (0, palette.faint),
         (1, palette.warn),
-        (2, third),
+        (2, palette.faint),
         (3, palette.faint),
     ] {
         let at = bounds_of(cx, &format!("usage window {row} 0 filled"));

@@ -4030,8 +4030,14 @@ pub(crate) fn change_box(
             line = line.font_family(mono.clone());
         }
         box_ = box_.child(
-            line.child(div().flex_none().w(px(10.)).child(mark))
-                .child(div().flex_1().min_w_0().child(body)),
+            line.child(div().flex_none().w(px(10.)).child(mark)).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    // The green is a mark's, and too light for words.
+                    .when(kind == "added", |el| el.text_color(palette.text))
+                    .child(body),
+            ),
         );
     }
     box_

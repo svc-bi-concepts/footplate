@@ -689,7 +689,7 @@ impl Footplate {
                             .text_color(palette.faint),
                     )
                     .hover(|el| el.bg(palette.hover))
-                    .active(|el| el.bg(palette.pressed))
+                    .active(|el| el.bg(palette.open))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_switcher(window, cx)))
             });
         tipped_row(button, "yard chip", tip)

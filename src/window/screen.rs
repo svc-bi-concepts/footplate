@@ -142,7 +142,7 @@ fn dark_button(button: Button, dark: Palette, cx: &App) -> Button {
         ButtonCustomVariant::new(cx)
             .foreground(dark.text.into())
             .hover(dark.hover.into())
-            .active(dark.pressed.into()),
+            .active(dark.open.into()),
     )
 }
 

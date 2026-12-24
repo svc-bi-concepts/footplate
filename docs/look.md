@@ -10,42 +10,39 @@ never the source of a number. Part of footplate's manual; the
 
 ## Palette
 
-A dark and a light look. The grounds, the secondary text, the links and
-the rust are the design system's tokens (`tokens/colors.css` in
-yardr-design); the dark hairlines, the fills and veils that say a state,
-the signals and the primary text are the window's own, each held to its
-contrast by the tests of `src/theme.rs` on every ground it stands on.
-The window's look is `Look::Auto` (the desktop's, as it changes),
-`Look::Light` or `Look::Dark`; the palette for it is `Palette::of`. No
-screen names a colour of its own.
+Fifteen tokens, the design system's whole (`tokens/colors.css` in
+yardr-design), in a dark and a light look, and beside them only the steps
+named under the table. The window's look is `Look::Auto` (the desktop's, as
+it changes), `Look::Light` or `Look::Dark`; the palette for it is
+`Palette::of`. No screen names a colour of its own, and none is added here:
+what wants to be told apart is told by its place, its shape or its words.
 
 | Token | Dark | Light | Stands for |
 | --- | --- | --- | --- |
 | ground | `#161718` | `#F7F7F6` | the pane, and a page that fills the window |
 | side | `#101112` | `#EDEDEB` | the rail and the list column, one ground |
-| raised | `#1C1D1F` | `#FFFFFF` | a group of rows, a card inside a pane, the composer |
-| float | `#232427` | `#FFFFFF` | what floats: a popover, a menu, a toast, a sheet |
-| line | `#2E2F33` | `#E2E2DF` | hairlines: under a head, between rows, round a group |
-| strong | `#3D3F44` | `#CFCFCB` | a control's edge, a field's border, the track |
-| ring | text at 16% | text at 16% | the edge of what floats |
-| open | `#2A2B2E` | `#DCDCD8` | the chosen row of a list or a column, filled |
-| hover | white at 5% | black at 5% | the veil over a row under the pointer, none on a Mac |
-| pressed | white at 13% | black at 9% | the veil over a row or a plain button while it is pressed |
+| raised | `#1C1D1F` | `#FFFFFF` | a group of rows, a card inside a pane, the composer, a plain button, what floats |
+| line | `#27282B` | `#E2E2DF` | hairlines: under a head, between rows, round a group and round what floats; the track of a ring or a bar; a row under the pointer, but on a Mac |
+| strong | `#333538` | `#CFCFCB` | a control's edge, a field's border, a plain button while it is pressed |
+| open | `#2A2B2E` | `#E2E2DF` | the chosen row, filled; a row while it is pressed; the person's own message |
 | text | `#E3E5E8` | `#22242A` | the primary text |
-| faint | `#ABADB0` | `#5B5E64` | quiet words: a second line, a caption, a count, a time |
-| disabled | `#808286` | `#7E8187` | the words of what answers no press, a ring's mark |
+| faint | `#ABADB0` | `#5B5E64` | quiet words: a second line, a caption, a count, a time; the providers' rings and bars |
 | accent | `#D3602F` | `#D3602F` | what waits on the person reading, a dot; where the keys are |
+| on accent | `#161718` | `#161718` | text on the accent |
 | button | `#B54E22` | `#B54E22` | the one filled button's fill, white on it |
 | text accent | `#E2794A` | `#8F3C19` | yard-rust text at contrast: how many wait for you |
-| ok | `#4CC38A` | `#157A49` | what runs, a line put in, an approval's mark |
-| warn | `#FF6B6B` | `#B4232A` | what failed, a refusal, a line taken out, a word that removes something |
+| ok | `#4CC38A` | `#1F9A60` | a mark and no word: what runs, a line put in, an approval |
 | link | `#7AA2F7` | `#1A56C8` | what leaves the window or opens an address or a file, and bead ids |
 | peer | `#B693F5` | `#6440B8` | a linked name's peer suffix (`@airy`) |
-| rings | `#2BB3D6` `#5A6FF2` `#C750A6` | `#0086A8` `#4F46E5` `#93197F` | the providers' rings from the outermost in, and their bars |
-| code | white at 8% | black at 6% | the ground under code |
-| selection | accent at 33% | accent at 25% | selected text |
-| tint | accent at 14% | accent at 12% | the place a dragged file would land in, and nothing else |
-| scrim | black at 45% | black at 15% | what lies over the window behind a sheet or a dialog |
+
+Red (`warn`, `#E5675A` dark, `#B3382C` light) is what failed, a refusal, a
+line taken out and a word that removes something. The palette carries four
+more that upstream's has and the table does not name: the grey of what answers
+no press (`disabled`, `#808286` dark, `#8E9196` light), the accent under
+selected text (`selection`, at 33% and 25%), the ground under code (`code`,
+white at 8%, black at 6%) and the shadow of what floats (`shadow`). Build has
+two mixes of the tokens (`Palette::curve`, `Palette::picked`), and a session's
+screen and a picture full size stand on black at 80%.
 
 The accent has four jobs and no other: the one filled button of a view,
 at its deeper step (`button`, under the pointer `#C0552A`, pressed
@@ -63,35 +60,30 @@ in `text` or `faint` beside it. No word of consent, cost or weight is in
 red: red is for what failed and for the word of an act that takes
 something away.
 
-The three colours of the providers' rings are the only ones that say which
-thing a mark is of, and they say nothing of its state. They were chosen by
-measure: clear of the accent, `warn` and `ok`, apart from each other also to
-an eye that sees no red or no green, and at 3 to 1 on every ground and on
-their own track, which is the ring's colour at 20% in the dark and 15% in the
-light (`Palette::track`). A colour keeps its provider: the first three of the
-yard's order have their own, and one that comes in from after them takes that
-of the one it leaves out (`usage_meters`). They never stand alone: under the
-pointer each has its provider's name beside a short bar of it (`Tip::rows`),
-and in the panel the provider's bars have it. A window that is used up is in
-`warn` in place of its colour, and its ring is closed.
+The providers' rings are drawn alike, in `faint` over a track in `line`, and
+so are their bars in the panel: a ring is told by its place, and under the
+pointer the tip has a row for each from the outermost in, which begins with
+that place (`Outer: `, `Middle: `, `Inner: `). A place keeps its provider: the
+first three of the yard's order have their own, and one that comes in from
+after them takes that of the one it leaves out (`usage_meters`). A window that
+is used up is in `warn`, and its ring is closed.
 
-A veil is translucent, so that one value does for every ground, and it is
-the ground of nothing at rest. What has a ground of its own takes the
-veil laid over it (`veiled`). A Mac shows nothing on a row under the
-pointer, so there the hover veil is clear (`Palette::on`); the pressed
-one stands on every system. The chosen row keeps its fill whole under
-the pointer (`Palette::under_pointer`).
+`hover` is a row's ground under the pointer, in the colour of `line`, and the
+ground of nothing at rest. A Mac shows nothing on a row under the pointer, so
+there it is clear (`Palette::on`); what has a ground of its own takes it by
+`veiled`, which leaves that ground on a Mac. A press shows on every system: a
+row stands on `open` while it is pressed. The chosen row keeps its fill under
+the pointer (`Palette::under_pointer`). The lit row of what floats, the one
+Return takes, is filled as a chosen row is.
 
-The lit row of what floats, the one Return takes, stands on `Palette::lit`: in
-the light on `open`, and in the dark, where `open` is nearly the floating
-ground, on the text at 10% over `float` (`#36373A`). Red and rust words on
-such a row are mixed 15% towards the text in the dark, so that they read there
-as beside it (`Palette::on_lit`).
+A window that stands behind another one is drawn by `Palette::behind`: the
+filled button takes `strong` with `text` on it, and the selection `faint` at
+its own strength. All else keeps its colour, since what the dots, the counts
+and the marks tell is told there too.
 
-A window that stands behind another one is drawn by `Palette::behind`:
-the filled button and the selection go grey and the chosen row stands at
-half its step. The dots, the counts and the marks keep their colour,
-since what they tell is told there too.
+The tokens' green, rust and disabled grey fall short of 3 to 1 on the deeper
+grounds of the light look. None of them says anything by itself: a word or a
+number beside it does. The tests of `src/theme.rs` name each such ground.
 
 ## Type scale
 
@@ -273,10 +265,10 @@ each of them alone in the shot state `pieces` (`gallery`).
   title, one sentence and one button at the most, in the middle. Decide with
   no card open asks for nothing, so it is quieter: a check mark over one
   line, both in `faint`.
-- **What floats** (`floating`) stands on `float` with the `ring` round it
-  and a shadow: a popover, a menu and a toast at a radius of 10 and near
-  the window (`Level::Pop`), a sheet and a dialog at 12, further off, with
-  the scrim over what is behind (`Level::Sheet`). Neither is ever larger
+- **What floats** (`floating`) stands on `raised` with a pixel of `line`
+  round it and a shadow: a popover, a menu and a toast at a radius of 10 and near
+  the window (`Level::Pop`), a sheet and a dialog at 12, further off
+  (`Level::Sheet`). Neither is ever larger
   than the window leaves, and what does not fit scrolls in it.
 - **What opens moves in, and nothing moves out** (`src/window/motion.rs`).
   A popover comes 4 pixels toward its control in 120 ms, a sheet, a toast
@@ -310,10 +302,10 @@ each of them alone in the shot state `pieces` (`gallery`).
   back (`promise_row`).
 - **Go to… is one field over the places of the window**
   (`src/window/go_to.rs`): a sheet 560 wide and 400 high at the most, a third
-  down the window, with no scrim behind it. The rows stand under their labels
+  down the window. The rows stand under their labels
   while nothing is typed. Once a letter is, the best match stands first, the
   labels go and each row says at its end where it leads. The chosen row is
-  filled with the text at a tenth over `float`. A row opens what a press
+  filled as one is anywhere. A row opens what a press
   elsewhere opens, and does nothing else: the Return that went there does
   nothing more while it is held down (`hold_key`), so that no card it opened
   is answered by it.
@@ -325,8 +317,8 @@ each of them alone in the shot state `pieces` (`gallery`).
   there: the bead it was found by, or what it is ordered by.
 - **A tooltip** (`Tip`) is the act's title with its key at the line's end,
   and one sentence more where the act needs it. The one of a chart, which the
-  providers' rings are, also has a row for each part, after a short bar in the
-  part's colour. What a person agrees to, a cost, what an approval runs and a
+  providers' rings are, also has a row for each part, which begins with
+  where in the chart it stands. What a person agrees to, a cost, what an approval runs and a
   failure never stand in a tooltip alone.
   A press or a key takes it away, and it does not come back over what they
   opened: it shows again once the pointer has left (`select::tips_rest`).
@@ -347,7 +339,7 @@ each of them alone in the shot state `pieces` (`gallery`).
   segment is lighter than its track in both looks (`segment_fill`). A choice
   of more is the kit's `Select` (`Picker`, `select`), which shows what is
   chosen; its list floats over the page and inside the window, its lit row on
-  `Palette::lit`, and can be searched past ten items (`SEARCH_AT`). A choice
+  `open`, and can be searched past ten items (`SEARCH_AT`). A choice
   of several is the kit's `Checkbox`.
 - **A one-line field is the kit's `Input`** (`ui::input` over `InputState`),
   a secret one masked, with its Show and Hide at the card and no Copy or
@@ -419,8 +411,8 @@ more to say than its mark, one line in the meta role and quiet; and at the
 end of a line a count or a time, quiet. A row's fill is rounded and stands
 in from the list's sides, 1 pixel clear of the row above and below. The
 chosen row is filled with `open`, whole under the pointer too, so exactly
-one row ever reads open; any other takes the hover veil, which a Mac has
-none of, and the pressed veil while it is pressed.
+one row ever reads open; any other stands on `hover` under the pointer, which
+a Mac has none of, and on `open` while it is pressed.
 
 - A crew member's row is its mark and its name, semibold, with a linked
   yard's suffix in the peer colour. Its second line is there where it says
@@ -541,7 +533,7 @@ from them) has its flows under its row, one line each. It and its flows stand
 on one ground of their own (the pane's, a step off the column's, with a row's
 corners and inset), which ends 4 px under the last flow, and a guide from
 under the depot's lamp runs beside the flows and ends with them. The chosen
-row's fill and the pointer's veil lie over it as over the column. An open
+row's fill and the pointer's ground stand on it as in the column. An open
 depot with no flow has no ground of its own. The open depot's flows with no
 bead, none in the backlog either, fold under Quiet Lines, the last row on the
 ground, with their count; the open flow keeps its row while that is shut. No
@@ -758,10 +750,10 @@ the words with the file and the revision; for a store flow in front of a
 repository's file it is Compare Sources, and opens a sheet with the two texts
 of each stage that differs, line by line, and the ways to take one over.
 
-The sheet (`build_layer`) floats: the `float` ground, the ring, the sheet's
+The sheet (`build_layer`) floats: the `raised` ground, its hairline, the sheet's
 shadow and a radius of 12, 756 wide at the most and 584 high, and taller where
 what a save reaches or a refusal needs the room, with 16 of padding and its
-parts 12 apart, over the Build pane, which the scrim darkens, and below the
+parts 12 apart, over the Build pane, and below the
 flow's head. Its own head (`sheet_head`) is what it edits as a small chip in
 the code role with a 1px `line` edge (`Stage File`, `Prompt`), the stage or
 the group in the title role, semibold, and its flow quiet after it, with Ask
@@ -907,7 +899,7 @@ The second is `Review Change` in the section role, semibold, with a quiet count
 after it (`1 line taken out, 2 lines put in`), and the change in a box on the
 `raised` ground with a hairline and a 6px radius. The change is set in the
 code role, one row a line with a 10-wide marker before it: `-` and the
-line in `warn` for what is taken out, `+` and the line in `ok` for what is
+line in `warn` for what is taken out, `+` in `ok` and the line in the text for what is
 put in, and what stands round them in quiet text, three lines either
 side of a change and a longer run as one quiet row (`12 unchanged
 lines`). A prompt's reach stands under it again. The foot has the weight in the
@@ -945,7 +937,7 @@ press opens the bead.
 A conversation and its composer stand in one centred column of at most 720.
 What another writes is text on the ground, in the read role, with no frame
 and no head where only the two of you write; what the person writes stands at
-the right in a bubble (`Palette::bubble`, a radius of 12, 16 and 8 of padding)
+the right in a bubble (on `open`, a radius of 12, 16 and 8 of padding)
 no wider than three quarters of the column. A letter's acts (Copy, the thumbs)
 and its time stand in the gutter at its right (`LETTER_TRAIL`) under the
 pointer, so that they cover no word and move none; the person's own have

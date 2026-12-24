@@ -2324,7 +2324,7 @@ impl Footplate {
         group_row(format!("page pick {n}"), newest, palette)
             .when_some(open, |row, open| {
                 row.hover(move |style| style.bg(palette.under_pointer(false)))
-                    .active(move |style| style.bg(palette.pressed))
+                    .active(move |style| style.bg(palette.open))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_version(n, cx)))
                     .child(
                         Icon::new(match open {

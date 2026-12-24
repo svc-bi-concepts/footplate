@@ -41,7 +41,7 @@ use crate::select;
 use crate::session::{self, Update};
 use crate::settings::{self, Notify, Section, Settings};
 use crate::setup;
-use crate::theme::{Look, Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE, crew_dot, veiled};
+use crate::theme::{Look, Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE, crew_dot};
 use crate::titlebar::Gesture;
 use crate::voice::{DEFAULT_VOICE, VOICES};
 use crate::yard::{self, Env};
@@ -192,13 +192,7 @@ pub(crate) fn rail_tile(
         .when(lit, |el| el.bg(palette.open))
         .when(live, |el| {
             el.group_hover(group.clone(), |el| el.bg(palette.under_pointer(lit)))
-                .group_active(group.clone(), |el| {
-                    // A lit tile keeps its fill under the press too.
-                    el.bg(match lit {
-                        true => veiled(palette.pressed, palette.open),
-                        false => palette.pressed,
-                    })
-                })
+                .group_active(group.clone(), |el| el.bg(palette.open))
         })
         .child(
             div()
@@ -608,12 +602,7 @@ pub(crate) fn row_shell(id: String, chosen: bool, palette: Palette) -> Stateful<
         .gap_2()
         .when(chosen, |el| el.bg(palette.open))
         .hover(move |style| style.bg(palette.under_pointer(chosen)))
-        .active(move |style| {
-            style.bg(match chosen {
-                true => veiled(palette.pressed, palette.open),
-                false => palette.pressed,
-            })
-        })
+        .active(move |style| style.bg(palette.open))
 }
 
 /// What the list of a conversation is told when its rows went from `old` to

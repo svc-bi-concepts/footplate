@@ -1154,11 +1154,12 @@ The window, its state and the yard:
     reads, so the operator's window alone has it: one group of rings, one
     inside another, as high as a tile (`RAIL_RINGS`), a ring for each of the
     three providers used furthest (`usage_meters`, which also keeps a
-    provider's colour, `Palette::rings`, its own) drawn by `ring` over
-    `ring_radius` and `ring_arc`. Their tooltip is the key to them
-    (`Tip::rows`). A press floats `usage_panel` (`Footplate::usage_open`) with
-    each provider's logo (`provider_logo`, `assets/providers/`), plan, age and
-    windows, their bars in the ring's colour, and a link to the Providers
+    provider's place, all that tells one ring from another) drawn by `ring`
+    over `ring_radius` and `ring_arc`. Their tooltip names each by its place
+    (`Tip::rows`, `ring_places`). A press floats `usage_panel`
+    (`Footplate::usage_open`) with each provider's logo (`provider_logo`,
+    `assets/providers/`), plan, age and windows, their bars drawn as the rings
+    are, and a link to the Providers
     page. The rows, rings and notes are plain functions.
   - `src/window/views.rs`: the rail's views (`View`, `plugin_rail`: the
     enabled Lines views among them), and the round the brackets step
@@ -1471,14 +1472,13 @@ Text and drawing helpers:
   the rest stays as written.
 - `src/theme.rs`: the light and dark palettes, the type scale (`TYPE_QUESTION`
   to `TYPE_READ`), and the tests that hold every colour to its contrast on
-  each ground it stands on. Its mixes are functions of it: `Palette::curve`
-  and `Palette::picked` for Build, `Palette::lit` for the row Return takes in
-  a menu, a Select and the switcher, and `Palette::on_lit` for red and rust
-  words on that row in the dark. `Palette::now` is what a view is drawn with:
+  each ground it stands on. It holds the design system's colours and no other:
+  one that is wanted beside them is not added. Its two mixes, `Palette::curve`
+  and `Palette::picked`, are Build's. `Palette::now` is what a view is drawn with:
   the look chosen, as this system shows a pointer, and greyed while the window
   stands behind another (`Front`). A style for the pointer takes the place of
   what is under it, so what a row stands on there is `Palette::under_pointer`
-  or a `veiled` ground, never the veil alone. It has gpui-kit's theme too,
+  or a `veiled` ground, never `Palette::hover` alone. It has gpui-kit's theme too,
   built from a palette in code (`kit_theme`, at the rem of the text size),
   which `kit_follow` switches the kit to as the window is drawn, where the
   look, the desktop's under Auto, or the text size changed. That is for the

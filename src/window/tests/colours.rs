@@ -231,7 +231,7 @@ fn the_person_s_own_message_stands_on_its_bubble(cx: &mut TestAppContext) {
     a_yard_with_two_mails(&yard);
     let (_, cx) = opened(&yard, &["one", "three"], cx);
     let mine = fills(cx, "bubble 14");
-    assert_eq!(mine, [palette(cx).bubble().into()]);
+    assert_eq!(mine, [palette(cx).open.into()]);
 }
 
 /// An open ask's card stands on the pane's ground, and so does the answer row
@@ -276,7 +276,7 @@ fn a_route_with_its_menu_open_stands_as_the_chosen_row(cx: &mut TestAppContext) 
 
 /// The tile of the place that shows keeps the chosen fill while the pointer
 /// is on it, on a Mac too, where nothing else shows under the pointer; a
-/// tile that is not chosen takes the palette's veil, which is clear on a Mac.
+/// tile that is not chosen takes the pointer's ground, which is clear on a Mac.
 #[gpui::test]
 fn a_chosen_tile_keeps_its_fill_under_the_pointer(cx: &mut TestAppContext) {
     let yard = Yard::start();
@@ -297,12 +297,11 @@ fn a_chosen_tile_keeps_its_fill_under_the_pointer(cx: &mut TestAppContext) {
         assert!(view.update(cx, |v, _| v.sheet_open()), "{tile}");
         let lit = [palette.open.into()];
         assert_eq!(fills(cx, fill), lit, "{tile}, chosen and pointed at");
-        // And under a press, which darkens it and never lets go of it. The
+        // And under a press, which never lets go of it. The
         // pointer leaves the tile before the button is up: no click.
         let (at, none) = (bounds_of(cx, tile).center(), gpui::Modifiers::default());
         cx.simulate_mouse_down(at, MouseButton::Left, none);
-        let pressed = [crate::theme::veiled(palette.pressed, palette.open).into()];
-        assert_eq!(fills(cx, fill), pressed, "{tile}, chosen and pressed");
+        assert_eq!(fills(cx, fill), lit, "{tile}, chosen and pressed");
         let off = gpui::point(px(400.), px(400.));
         cx.simulate_mouse_move(off, MouseButton::Left, none);
         cx.simulate_mouse_up(off, MouseButton::Left, none);
@@ -315,8 +314,8 @@ fn a_chosen_tile_keeps_its_fill_under_the_pointer(cx: &mut TestAppContext) {
     }
 }
 
-/// The row of the switcher that Return takes is lit in either look by the
-/// shade of what floats, on which it is seen, and keeps it while the pointer
+/// The row of the switcher that Return takes is filled in either look
+/// as a chosen row is, and keeps it while the pointer
 /// is on it. The row beside it has none.
 #[gpui::test]
 fn the_switcher_s_chosen_row_is_lit_as_what_floats_is(cx: &mut TestAppContext) {
@@ -333,7 +332,7 @@ fn the_switcher_s_chosen_row_is_lit_as_what_floats_is(cx: &mut TestAppContext) {
     for look in [Look::Light, Look::Dark] {
         view.update(cx, |v, cx| v.look(look, cx));
         cx.simulate_keystrokes("secondary-y");
-        let lit = [palette(cx).lit().into()];
+        let lit = [palette(cx).open.into()];
         assert_eq!(fills(cx, "switch this machine"), lit, "{look:?}");
         assert_eq!(fills(cx, "switch second home"), [], "{look:?}");
         hover_on(cx, "switch this machine");
@@ -344,11 +343,11 @@ fn the_switcher_s_chosen_row_is_lit_as_what_floats_is(cx: &mut TestAppContext) {
     }
 }
 
-/// Which of `rows` stand on the lit row's shade ([`Palette::lit`]) in a frame
+/// Which of `rows` stand on the lit row's fill ([`Palette::open`]) in a frame
 /// drawn now. The kit's row is wider than the words in it that a selector
 /// names, and its colours are whole bytes.
 fn lit_of<'a>(cx: &mut VisualTestContext, rows: &[&'a str]) -> Vec<&'a str> {
-    let lit = palette(cx).lit();
+    let lit = palette(cx).open;
     let near = |a: f32, b: f32| (a - b).abs() <= 1.5 / 255.;
     let on = |cx: &mut VisualTestContext, row: &str| {
         let words = bounds_of(cx, row);
@@ -370,8 +369,7 @@ fn lit_of<'a>(cx: &mut VisualTestContext, rows: &[&'a str]) -> Vec<&'a str> {
     (rows.iter().copied()).filter(|row| on(cx, row)).collect()
 }
 
-/// The one row of a menu that Return takes is lit by the shade of what
-/// floats, in either look and whether a key or the pointer went to it, the
+/// The one row of a menu that Return takes is filled as a chosen row is, in either look and whether a key or the pointer went to it, the
 /// act that takes something away as any other. So is a Select's.
 #[gpui::test]
 fn the_row_return_takes_is_lit_in_a_menu_and_in_a_select(cx: &mut TestAppContext) {
@@ -423,13 +421,12 @@ fn the_row_return_takes_is_lit_in_a_menu_and_in_a_select(cx: &mut TestAppContext
     }
 }
 
-/// The veils of the pointer and of a press are drawn over what a thing
-/// stands on while it is pointed at or pressed, and are never the ground it
-/// rests on: on a Mac the first is clear, and what rested on it would stand
+/// The pointer's ground is a thing's while it is pointed at, and never the
+/// one it rests on: on a Mac it is clear, and what rested on it would stand
 /// on nothing. Each source that names one names it inside the call that says
 /// for which state.
 #[test]
-fn a_veil_is_never_what_a_thing_rests_on() {
+fn the_pointer_s_ground_is_never_what_a_thing_rests_on() {
     /// The names of the calls `text` ends inside of, the innermost first:
     /// `row.hover(|style| style.bg(` is inside `bg` and `hover`.
     fn calls(text: &str) -> Vec<&str> {
@@ -479,16 +476,17 @@ fn a_veil_is_never_what_a_thing_rests_on() {
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
         let text = std::fs::read_to_string(&path).expect("a source reads");
         let text = text.split("\n#[cfg(test)]\nmod tests").next().unwrap();
-        for veil in ["palette.hover", "palette.pressed"] {
-            for (at, _) in text.match_indices(veil) {
-                read += 1;
-                if !state(&text[..at]) && !outline(&text[..at]) {
-                    let line = text[..at].matches('\n').count() + 1;
-                    rests.push((file.clone(), line));
-                }
+        for (at, _) in text.match_indices("palette.hover") {
+            read += 1;
+            if !state(&text[..at]) && !outline(&text[..at]) {
+                let line = text[..at].matches('\n').count() + 1;
+                rests.push((file.clone(), line));
             }
         }
     }
-    assert!(read > 10, "the walk read {read} veils");
-    assert!(rests.is_empty(), "a veil is the ground at {rests:?}");
+    assert!(read > 3, "the walk read {read} of them");
+    assert!(
+        rests.is_empty(),
+        "the pointer's ground is at rest at {rests:?}"
+    );
 }

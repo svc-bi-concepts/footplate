@@ -1858,13 +1858,13 @@ impl Footplate {
             .left(px(0.))
             .right(px(0.))
             .bottom(px(0.))
-            .bg(palette.scrim)
+            .bg(gpui::rgba(0x000000cc))
             .flex()
             .items_center()
             .justify_center()
             .on_click(cx.listener(|this, _, window, cx| this.shut_image(window, cx)))
             .child(shown)
-            // Its two acts stand over the picture or the scrim on a ground of
+            // Its two acts stand over the picture or the shade on a ground of
             // their own, so that they read on either.
             .child(
                 floating(div(), Level::Pop, palette)
@@ -2762,7 +2762,7 @@ impl Footplate {
                     .items_center()
                     .justify_center()
                     .text_size(rems(TYPE_META))
-                    .active(|style| style.bg(palette.pressed))
+                    .active(|style| style.bg(palette.open))
                     .child("×")
                     .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx))),
             )
@@ -2972,7 +2972,7 @@ impl Footplate {
                             // A column's own ground is the bubble's, near
                             // enough: there it is raised.
                             true => palette.raised,
-                            false => palette.bubble(),
+                            false => palette.open,
                         })
                         .child(words),
                 ),
@@ -3676,7 +3676,7 @@ impl Footplate {
                             .bg(palette.raised)
                             // Where a dragged file lands.
                             .group_drag_over::<ExternalPaths>(DROP, move |style| {
-                                style.bg(palette.tint).shadow(vec![
+                                style.shadow(vec![
                                     BoxShadow::new(px(0.), px(0.), palette.accent.into())
                                         .spread_radius(px(2.)),
                                 ])

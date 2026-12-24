@@ -257,7 +257,7 @@ impl Footplate {
                 motion::Side::Below,
                 cx,
             ));
-        motion::darken(layer, "keys scrim", palette.scrim, cx).into_any_element()
+        layer.into_any_element()
     }
 }
 

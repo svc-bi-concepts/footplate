@@ -29,7 +29,7 @@ use super::views::View;
 use super::yard::YardEntry;
 use crate::model::{Mode, Selected};
 use crate::settings::Section;
-use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE};
 
 /// The name of the root's key context while the sheet stands: the arrows,
 /// Tab and Esc are its own, and every letter is the field's.
@@ -694,13 +694,7 @@ impl Footplate {
                 .join(" · "),
         };
         let selector = format!("go row {}", row.title);
-        // The chosen row is a shade of the text over the sheet's own ground:
-        // a list's fill is nearly that ground in the dark.
-        let rows = Palette {
-            open: mix(palette.text, 0.1, palette.float),
-            ..palette
-        };
-        let shell = super::chrome::row_shell(selector, at == going.at, rows)
+        let shell = super::chrome::row_shell(selector, at == going.at, palette)
             .flex_none()
             .py_0()
             .when(at == going.at, |el| {
