@@ -12635,13 +12635,23 @@ impl Model {
                 arrived
             }
             "mail_read" => {
-                let (reader, through) = (e.text("reader"), e.number("through"));
+                let reader = e.text("reader");
+                let (through, seq) = (e.number("through"), e.number("seq"));
                 if reader == self.me {
-                    self.acked(through);
+                    if through != 0 {
+                        self.acked(through);
+                    } else if seq != 0 {
+                        // AckUserMail reads just this letter. Older mail
+                        // may still be unread, so the cursor stays put.
+                        self.unread.remove(&seq);
+                    }
                 }
                 // The user's own row has what they sent themselves.
                 if let Some(c) = self.convo.get_mut(reader) {
-                    for l in c.iter_mut().filter(|l| l.to == reader && l.seq <= through) {
+                    for l in c
+                        .iter_mut()
+                        .filter(|l| l.to == reader && (l.seq <= through || l.seq == seq))
+                    {
                         l.read = true;
                     }
                 }
@@ -19772,6 +19782,18 @@ mod tests {
 
     #[test]
     fn mail_read_by_the_user_elsewhere_clears_the_count() {
+        // A held yard catches up on single-letter receipts too. Reading
+        // the later letter twice leaves the earlier one waiting.
+        let mut held = Model::new_aside(yard(&[(6, "assembly"), (9, "assembly")]));
+        let one = event(21, "mail_read", "", json!({"reader": "jo", "seq": 9}));
+        held.event(&one);
+        held.event(&one);
+        assert_eq!(held.unread("assembly"), 1);
+        assert!(held.unread.contains_key(&6));
+        assert_eq!(held.cursor, 5);
+        let (found, _) = held.resumed(yard(&[(6, "assembly")]), Mode::Chat);
+        assert_eq!(found.unread("assembly"), held.unread("assembly"));
+
         let (mut m, _) = Model::new(yard(&[(6, "assembly"), (9, "assembly")]), Mode::Chat, None);
         assert_eq!(
             m.event(&event(
@@ -19820,6 +19842,19 @@ mod tests {
         assert_eq!(
             stands(&entries[2]).as_deref(),
             Some("Sent: yardmaster is working and reads mail when idle.")
+        );
+        m.event(&event(
+            22,
+            "mail_read",
+            "",
+            json!({"reader": "yardmaster", "seq": 14}),
+        ));
+        assert!(
+            m.letters(&sel)
+                .into_iter()
+                .find(|l| l.seq == 14)
+                .unwrap()
+                .read
         );
     }
 

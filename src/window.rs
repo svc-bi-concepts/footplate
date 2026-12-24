@@ -41532,13 +41532,14 @@ yardr.dev
         );
         let file = three_yards(dir.path(), &second, &far);
         let env = env_on(&near, &file);
-        let (view, cx) = opened_at(env, &file, cx);
+        let (view, cx) = watching_at(env, &file, cx);
         wait(cx, "this machine's yard", |cx| {
             texts(&view, cx) == ["Shall I land it?"]
         });
         wait(cx, "what waits in the other yards", |cx| {
             state_of(&view, cx, "second home") == "2 mail"
                 && state_of(&view, cx, "far") == "12 mail"
+                && !far.streams_asked().is_empty()
         });
 
         // Each row its dot, its kind, its count and its key. The counts'
@@ -41571,6 +41572,16 @@ yardr.dev
             (one.right() - two.right()).abs() < px(1.),
             "the keys stand in one column: {one:?} {two:?}"
         );
+
+        // While the link is down another client reads just the newest
+        // letter. The stream that comes back carries its receipt alone.
+        far.mute();
+        far.emit(r#"{"seq": 52, "kind": "mail_read", "data": {"reader": "jo", "seq": 51}}"#);
+        far.end_streams();
+        wait(cx, "the held yard's count after reconnecting", |cx| {
+            state_of(&view, cx, "far") == "11 mail"
+        });
+        assert_eq!(open_yard(&view, cx), "this machine");
 
         // The footer's button adds a yard: the list shuts, and what is asked
         // for one stands over the window, with the open yard as it was.
