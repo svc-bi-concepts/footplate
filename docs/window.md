@@ -1184,7 +1184,8 @@ text whole until another view is chosen (the context drawer folds at 30):
   (below) and a line that the yard holds the command and not the file it
   names, so a script file is changed where it lives;
 - a person's stage reads its members, one to a line, with what the list is
-  (who may move a bead out of the stage, which no card carries), and its stage
+  (who may move a bead out of the stage; to change it you ask the yardmaster,
+  who puts the change on a card for the operator to approve), and its stage
   file, which holds its `## Ask`.
 
 A stage file has an Edit, and an Add stage file where the stage has none, on

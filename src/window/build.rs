@@ -1439,7 +1439,7 @@ fn group_held_words(held: StageNameHeld, typed: &str) -> String {
 
 /// What the panel says of a person's stage's members, and of one that names
 /// none.
-const MEMBERS_NOTE: &str = "Who may move a bead out of this stage. A card carries no member list, so it is changed in a terminal.";
+const MEMBERS_NOTE: &str = "Who may move a bead out of this stage. To change it, ask the yardmaster, who puts the change on a card for the operator to approve.";
 const MEMBERS_NONE: &str = "Anyone may move a bead on.";
 
 impl Footplate {
@@ -2085,7 +2085,7 @@ impl Footplate {
     }
 
     /// A person's stage's members, one to a line, with what the list is:
-    /// who may move a bead out of the stage, which no card carries.
+    /// who may move a bead out of the stage, which Build does not change.
     fn build_members(&self, group: &LineGroup, palette: Palette) -> Div {
         let mut members = div()
             .debug_selector(|| "build members".to_string())
@@ -3291,7 +3291,7 @@ fn kind_words(kind: StageType) -> &'static str {
 fn no_group_words(kind: Option<StageType>) -> &'static str {
     match kind {
         Some(StageType::Person | StageType::Linked) => {
-            "No group of this line works stages of this type. Add one in a terminal first: a card carries no members and no linked yard."
+            "No group of this line works stages of this type. Ask the yardmaster to add one first."
         }
         _ => {
             "No group of this line works stages of this type, and the line's own cannot be carried on a card."
