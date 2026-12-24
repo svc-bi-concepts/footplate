@@ -57,7 +57,7 @@ jobs:
       options: --init
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The packages of linux_provision in scripts/linux-container.sh. The
       # two lists must match: a package the release build needs is one this
@@ -104,7 +104,7 @@ jobs:
     steps:
       # The image is the dispatcher's to name: the token stays out of the
       # checkout it is handed.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 

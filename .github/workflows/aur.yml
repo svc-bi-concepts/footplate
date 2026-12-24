@@ -42,7 +42,7 @@ jobs:
       - name: Install tools
         run: pacman -Syu --noconfirm git openssh python curl minisign
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # makepkg refuses root: a builder user owns the packaging tree.
       - name: Make an unprivileged user
