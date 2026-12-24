@@ -74,6 +74,12 @@ asks with `--class landing` and leaves the time in the queue out of its
 deadline. Without a `yardr` on PATH that knows `compute`, the gate says so
 and runs without a ticket.
 
+The warm cache may be a link to a directory on another volume: the yard keeps
+its build caches off the internal disk. The gate then reads and replaces the
+directory the link names, beside it, and the link stays. A link to a
+directory whose parent is missing (the volume not mounted), or links that do
+not end, leave the cache alone, and the gate runs without it.
+
 A build of your own has no installer. The binary is the application, so copy
 it where you like and run it. A release is installed as
 [Installing](../README.md#installing) says.
