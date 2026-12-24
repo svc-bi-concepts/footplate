@@ -49,7 +49,8 @@ CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
 CARGO_TERM_COLOR=never
 export PATH CARGO_HOME RUSTUP_HOME CARGO_TERM_COLOR
-unset GITHUB_ACTIONS CARGO_BUILD_BUILD_DIR CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR RUSTUP_TOOLCHAIN YARDR_BASE
+unset GITHUB_ACTIONS RUNNER_ENVIRONMENT RUNNER_OS
+unset CARGO_BUILD_BUILD_DIR CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR RUSTUP_TOOLCHAIN YARDR_BASE
 real_cargo=$(command -v cargo)
 mkdir "$tmp/home"
 HOME=$tmp/home
@@ -566,13 +567,29 @@ echo mine > "$targets/q/.keep"
 said q "Compiling dep " || fail "a nonempty target was seeded"
 ok "a target holding even a hidden file is built in as it is"
 
+# The mini keeps its cache on the SSD between jobs. The Linux job's
+# explicit target would be copied into a home that goes away with the job.
+make_tree "$tmp/mini"
+age "$tmp/mini"
+(GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted RUNNER_OS=macOS gate_in mini mini)
+! said mini "Compiling dep " || fail "the self-hosted Mac was not seeded"
+linked_to "$tmp/ssd/cache/footplate-warm-target" mini
+ok "self-hosted macOS seeds and refreshes the cache on GitHub Actions"
+
 before=$(cat "$cache/from")
 make_tree "$tmp/r"
 age "$tmp/r"
-(GITHUB_ACTIONS=true CARGO_TARGET_DIR="$targets/r" gate_in r r)
-said r "Compiling dep " || fail "a gate on GitHub Actions was seeded"
-[ "$(cat "$cache/from")" = "$before" ] || fail "GitHub Actions replaced the cache"
-ok "GitHub Actions leaves the cache alone"
+actions_without_cache() {
+    (GITHUB_ACTIONS=true CARGO_TARGET_DIR="$targets/$1" gate_in r "$1")
+    said "$1" "Compiling dep " || fail "$1 was seeded"
+    [ "$(cat "$cache/from")" = "$before" ] || fail "$1 replaced the cache"
+    ok "$1 leaves the cache alone on GitHub Actions"
+}
+RUNNER_ENVIRONMENT=github-hosted RUNNER_OS=macOS actions_without_cache hosted
+RUNNER_OS=macOS actions_without_cache unset-environment
+RUNNER_ENVIRONMENT=self-hosted RUNNER_OS=Linux actions_without_cache linux
+RUNNER_ENVIRONMENT=self-hosted RUNNER_OS=Windows actions_without_cache windows
+RUNNER_ENVIRONMENT=self-hosted actions_without_cache unset-os
 
 # A target inside the cache would be removed by the swap.
 make_tree "$tmp/overlap"

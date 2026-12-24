@@ -133,15 +133,20 @@ fi
 # footplate itself. Every step of that may fail, and then the build runs as
 # it would without the cache.
 warm="$HOME/.cache/footplate-warm-target"
+# Only the self-hosted Mac keeps its home between Actions jobs.
+warm_off=
+if [ "$GITHUB_ACTIONS" = true ] &&
+    { [ "$RUNNER_ENVIRONMENT" != self-hosted ] || [ "$RUNNER_OS" != macOS ]; }; then
+    warm_off=1
+fi
 # The cache may be a link to another volume (the yard keeps build caches on
 # the mini's SSD, off the internal disk): work beside what it points to, so
 # the lock, the copy and the swap below all happen on that volume and the
 # link stays a link. A link whose target's directory is missing (the volume
 # not mounted) switches the cache off: making that directory would put the
 # cache on the internal disk, under the mount point.
-warm_off=
 links=0
-while [ "$GITHUB_ACTIONS" != true ] && [ -L "$warm" ] && [ "$links" -lt 10 ]; do
+while [ -z "$warm_off" ] && [ -L "$warm" ] && [ "$links" -lt 10 ]; do
     links=$((links + 1))
     link=$(readlink "$warm") || break
     while [ "$link" != / ] && [ "$link" != "${link%/}" ]; do
@@ -152,9 +157,7 @@ while [ "$GITHUB_ACTIONS" != true ] && [ -L "$warm" ] && [ "$links" -lt 10 ]; do
         *) warm=$(dirname "$warm")/$link ;;
     esac
 done
-if [ "$GITHUB_ACTIONS" = true ]; then
-    warm_off=1
-elif [ -L "$warm" ]; then
+if [ -z "$warm_off" ] && [ -L "$warm" ]; then
     echo "warm cache: the links from $HOME/.cache/footplate-warm-target do not end, so the gate runs without the cache" >&2
     warm_off=1
 elif [ "$links" -gt 0 ] && [ ! -d "$(dirname "$warm")" ]; then

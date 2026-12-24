@@ -69,8 +69,13 @@ Relative paths start at the worktree. The gate seeds only a missing or empty
 directory, using Python 3 to install the copy in one rename. After a pass
 it cleans footplate out of the cache copy and leaves your explicit target
 built. The gate discards a copy that contains symbolic links because cleaning
-through a link could remove files from a live build. On GitHub Actions the
-gate skips both seeding and refreshing the cache.
+through a link could remove files from a live build.
+
+On GitHub Actions only self-hosted Macs seed from and refresh the cache
+(`RUNNER_ENVIRONMENT=self-hosted` and `RUNNER_OS=macOS`). The mini keeps
+its cache between jobs. The Linux job runs in a container whose home goes
+away after each run. The gate leaves the cache alone on all other runners
+and when either variable is missing.
 
 When nothing compiled changed
 since `$YARDR_BASE` (else `origin/main`): nothing under `src/`, `assets/`,
