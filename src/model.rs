@@ -23,6 +23,7 @@ use crate::api::{
 };
 use crate::markdown;
 use crate::select;
+use crate::setup::EdgeStatus;
 
 /// The kind of message a link must carry out for mail to be written.
 const PEER_MAIL: &str = "mail";
@@ -130,6 +131,10 @@ pub struct State {
     /// token never opens a pairing. The crew drawer's prime is asked for
     /// nowhere else either: the yard serves that call on its socket alone.
     pub near: bool,
+    /// Where the yard stands with its edge, as the yardr on this machine
+    /// last said ([`Model::edge_read`]): the window's to fill in, since the
+    /// yard's calls do not say it.
+    pub edge: Option<Result<EdgeStatus, String>>,
     /// The yard's open device pairing, as read: empty where the window
     /// is not offered the pane, which reads none.
     pub pairing: Option<DevicePairing>,
@@ -162,10 +167,10 @@ pub struct State {
     /// before them, or one reached down the link from its edge. Its
     /// Telemetry entry is not listed, and the calls are not made.
     pub telemetry_unserved: bool,
-    /// Whether the yardmaster may file a shell card, as the settings read:
-    /// `true` alone is on. The yard tells it to a device of the operator
-    /// alone; `None` is an older yard or a non-operator's window.
-    pub shell_cards: Option<bool>,
+    /// Whether each of [`YARD_SWITCHES`] is on, by its key, as the settings
+    /// read on the operator's window; empty on any other. One missing is a
+    /// key the yard did not tell ([`Model::switch_offered`]).
+    pub switches: BTreeMap<&'static str, bool>,
     /// Of a yard at an address: who it says this device is. The window
     /// names the yard by it; the model reads nothing of it.
     pub yard: Option<Me>,
@@ -819,8 +824,8 @@ pub enum Target {
 
 /// What the left list has open: a bead with open asks, a bead parked for
 /// the person's move, one dealt with, the grants, the teammates, the
-/// pairing, a conversation, what the yard reports, the arrivals board, a
-/// line's flows, the beads with no line, or one travelling bead whole.
+/// pairing, the edge's, a conversation, what the yard reports, the arrivals
+/// board, a line's flows, the beads with no line, or one travelling bead whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selected {
     /// A bead with open asks, by its id. A bead with several is one row.
@@ -843,6 +848,10 @@ pub enum Selected {
     /// window is the operator's and the yard is near, beside the
     /// teammates'.
     Pairing,
+    /// Connecting the yard to its edge, so that a paired phone reaches it
+    /// from any network: a pane of the Yard view's under the pairing's, while
+    /// the yard is known not to be connected.
+    Edge,
     /// A conversation, by crew name, user name or `<name>@<peer>`.
     Conversation(String),
     Yard,
@@ -878,7 +887,8 @@ impl Selected {
             | Selected::Decided(_, _)
             | Selected::Grants
             | Selected::Teammates
-            | Selected::Pairing => Mode::Decisions,
+            | Selected::Pairing
+            | Selected::Edge => Mode::Decisions,
             Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -3175,6 +3185,9 @@ pub struct Model {
     /// phone pane is offered where it is and the window is the
     /// operator's, and the pairing calls are made nowhere else.
     near: bool,
+    /// Where the yard stands with its edge, or yardr's words for a reading
+    /// that failed; none before the first.
+    edge: Option<Result<EdgeStatus, String>>,
     /// The yard's open device pairing, as read: none where none is open,
     /// and where the window is not offered the pane, which reads none.
     pairing: Option<DevicePairing>,
@@ -3219,13 +3232,13 @@ pub struct Model {
     /// yard's web view instead. Set again clears nothing: the section
     /// stays read-only until the yard is read whole.
     telemetry_read_only: bool,
-    /// Whether the yardmaster may file a shell card: as the settings read,
-    /// then as a `setting_changed` or the switch's own answer says. `None`
-    /// keeps a far yard from before the key read-only.
-    shell_cards: Option<bool>,
-    /// What the Shell cards switch's last change came to where the yard
-    /// did not take it, in words; `None` where it took it or none was made.
-    shell_cards_said: Option<String>,
+    /// Whether each of [`YARD_SWITCHES`] is on, by its key: as the settings
+    /// read, then as a `setting_changed` or the switch's own answer says.
+    /// None for a key the yard has not told.
+    switches: BTreeMap<&'static str, bool>,
+    /// What each switch's last change came to where the yard did not take
+    /// it, in words, by its key; none where it took it or none was made.
+    switches_said: BTreeMap<&'static str, String>,
     /// The yard has no React call: one from before reactions. The row
     /// the reactions are tapped on is hidden, and no notice is raised.
     /// A reaction answered clears it.
@@ -3245,16 +3258,15 @@ pub struct Model {
     parties: Vec<Party>,
     /// The names the links trust as a user of this yard, with the user.
     trust: BTreeMap<String, String>,
-    /// The list and pane the open row belongs to. A mode switch must not
-    /// leave a row from another list selected when a queue update removes it.
+    /// The list and pane the open row belongs to: the row's own mode, or,
+    /// with none open, the one that was stepped to. It moves with the row
+    /// ([`Model::select`]), since what the yard says next looks for the open
+    /// row in this mode's list ([`Model::reselect`]), and one looked for in
+    /// another's would be taken for gone, and the person elsewhere.
     mode: Mode,
     /// The pane of People & Access that shows ([`Model::people_pane`]).
     people: Option<Selected>,
     selected: Option<Selected>,
-    /// The conversation that was open last: the one opened again when the
-    /// open row is gone, so that a decision dealt with leads back to where
-    /// it was opened from.
-    back: Option<String>,
     /// The conversations by whom they are with, each in order of seq, and
     /// those the yard was asked for whole.
     convo: HashMap<String, Vec<Letter>>,
@@ -3619,6 +3631,7 @@ impl Model {
             teammates: state.teammates,
             teammates_too_old: state.teammates_too_old,
             near: state.near,
+            edge: state.edge,
             pairing: state.pairing,
             pairing_too_old: state.pairing_too_old,
             grants_on_the_yard: state.grants_on_the_yard,
@@ -3626,7 +3639,7 @@ impl Model {
             telemetry: state.telemetry,
             telemetry_notice: state.telemetry_notice,
             telemetry_unserved: state.telemetry_unserved,
-            shell_cards: state.shell_cards,
+            switches: state.switches,
             cursor: state.cursor,
             asked: state.cursor,
             notifications: state.notifications,
@@ -3786,8 +3799,8 @@ impl Model {
     }
 
     /// The model of a state read again after the yard was lost: what was
-    /// open stays open as in [`Model::new_returning`], and the conversation to come
-    /// back to from a decision stays that one.
+    /// open stays open as in [`Model::new_returning`], with the ask of its
+    /// card, Build and what stands beside it, and the context drawer.
     pub fn resumed(&self, mut state: State, mode: Mode) -> (Model, Vec<Effect>) {
         let head = state.head;
         let unread = state.unread.clone();
@@ -3805,13 +3818,11 @@ impl Model {
         }
         // The view stands as it stood: a flow in Build stays in Build, with
         // the yardmaster's conversation beside it, and in Board in Board.
-        // But the folded "Decided" is shut again: until its history is read,
-        // it stands for the open card alone.
         let mut found = match self.aside {
             true => Model::new_aside(state),
             false => Self::of(
                 state,
-                false,
+                self.decided_expanded,
                 self.quiet_expanded,
                 self.departures,
                 self.flow_view,
@@ -3849,9 +3860,6 @@ impl Model {
         m.notice = self.notice.clone();
         m.last_answered = self.last_answered.clone();
         m.carry_finished(&self.decided);
-        if m.back.is_none() {
-            m.back = self.back.clone();
-        }
         if m.bead_from.is_none() {
             m.bead_from = self.bead_from.clone();
         }
@@ -4542,8 +4550,7 @@ impl Model {
         out
     }
 
-    /// Every row of every list: what a dealt-with decision leads back
-    /// through, the open decisions first.
+    /// Every row of every list, the open decisions first.
     fn order(&self) -> Vec<Selected> {
         [Mode::Decisions, Mode::Chat, Mode::Timetable]
             .into_iter()
@@ -6284,6 +6291,48 @@ impl Model {
         self.is_operator() && self.near
     }
 
+    /// Whether the Yard view offers the page that connects the yard to its edge:
+    /// where a phone can be paired, once yardr said the yard is not
+    /// connected. Before a reading, and after one that failed, nothing is
+    /// known to offer.
+    pub fn edge_offered(&self) -> bool {
+        self.pair_offered() && matches!(&self.edge, Some(Ok(edge)) if !edge.connected)
+    }
+
+    /// Where the yard stands with its edge, as read again: its pane goes
+    /// once it is connected.
+    pub fn edge_read(&mut self, edge: Option<Result<EdgeStatus, String>>) {
+        self.edge = edge;
+        if self.people == Some(Selected::Edge) && !self.edge_offered() {
+            self.people = None;
+        }
+    }
+
+    /// What was read of the edge was another yard's reading: nothing is known
+    /// to offer until this yard's own.
+    pub fn edge_forgotten(&mut self) {
+        self.edge = None;
+    }
+
+    /// What the foot of the Pair a phone pane says of the edge: where the
+    /// yard is reached through, or yardr's words for a reading that failed.
+    /// None where the row offers the connecting instead.
+    pub fn edge_line(&self) -> Option<Result<String, &str>> {
+        match self.edge.as_ref()? {
+            Ok(edge) if edge.connected => {
+                let host = edge.url.strip_prefix("https://").unwrap_or(&edge.url);
+                Some(Ok(format!(
+                    "Connected to {} as {}/{}",
+                    plain(host),
+                    plain(&edge.handle),
+                    plain(&edge.name)
+                )))
+            }
+            Ok(_) => None,
+            Err(why) => Some(Err(why)),
+        }
+    }
+
     /// The yard's open device pairing, as read: none where none is open.
     pub fn pairing(&self) -> Option<&DevicePairing> {
         self.pairing.as_ref()
@@ -6462,36 +6511,45 @@ impl Model {
         false
     }
 
-    /// Whether this window is the operator's, who alone is shown the Shell
-    /// cards row. On a far yard, `shell_cards` being `None` leaves that row
-    /// read-only because the yard did not tell this setting.
-    pub fn shell_cards_offered(&self) -> bool {
-        self.is_operator()
+    /// Whether the switch `key` is on, as last told; `None` where the yard
+    /// has not told it.
+    pub fn switch_told(&self, key: &str) -> Option<bool> {
+        self.switches.get(key).copied()
     }
 
-    /// Whether the yardmaster may file a shell card, as last told.
-    pub fn shell_cards(&self) -> Option<bool> {
-        self.shell_cards
+    /// Whether `switch` is on, where the window has a row for it: the
+    /// operator's alone. A key that a yard of this machine (`near`) does
+    /// not tell is one nobody has set, and the switch stands at the yard's
+    /// default. One at an address tells an operator's device every key it
+    /// has, so there it is from before the switch and has no row, but for
+    /// Shell cards, whose row then reads as off.
+    pub fn switch_offered(&self, switch: &YardSwitch, near: bool) -> Option<bool> {
+        let untold = (near || switch.key == SHELL_CARDS).then_some(switch.unset);
+        self.is_operator()
+            .then(|| self.switch_told(switch.key).or(untold))
+            .flatten()
     }
 
     /// What the switch's last change came to where the yard did not take
     /// it; `None` where it did.
-    pub fn shell_cards_said(&self) -> Option<&str> {
-        self.shell_cards_said.as_deref()
+    pub fn switch_said(&self, key: &str) -> Option<&str> {
+        self.switches_said.get(key).map(String::as_str)
     }
 
-    /// The switch as the yard answered its change: it stands as it is now.
-    pub fn shell_cards_set(&mut self, change: &api::SwitchChange) {
-        self.shell_cards = Some(change.is);
-        self.shell_cards_said = None;
+    /// The switch stands as the yard says: in its answer to a change, or as
+    /// a `setting_changed`. What a refusal said of it goes.
+    pub fn switch_set(&mut self, switch: &'static YardSwitch, on: bool) {
+        self.switches.insert(switch.key, on);
+        self.switches_said.remove(switch.key);
     }
 
-    /// The switch's change refused, or not answered: said under the row,
-    /// in the yard's words, or for a yard from before the call in the
-    /// window's, with the command that turns it on on the yard's machine.
-    /// The switch stays as it was told.
-    pub fn shell_cards_refused(&mut self, err: &api::Error) {
-        self.shell_cards_said = Some(shell_cards_refusal(err));
+    /// The switch's turn `on` or off refused, or not answered: said under
+    /// the row, in the yard's words, or for a yard from before the call in
+    /// the window's ([`yard_switch_refusal`]). The switch stays as it was
+    /// told.
+    pub fn switch_refused(&mut self, switch: &'static YardSwitch, on: bool, err: &api::Error) {
+        self.switches_said
+            .insert(switch.key, yard_switch_refusal(switch, on, err));
     }
 
     /// Whether the line is read: the window runs as the yard's
@@ -11089,11 +11147,8 @@ impl Model {
         if let Some(bead) = &afresh {
             self.beads.remove(bead);
         }
-        // The mode follows the row, as the window's does. But a card opened
-        // from a conversation leads back there once it is dealt with.
-        if (self.mode, sel.mode()) != (Mode::Chat, Mode::Decisions) {
-            self.mode = sel.mode();
-        }
+        // The row leads and the mode follows, here as on the rail.
+        self.mode = sel.mode();
         // A bead opened from another bead's page leads back to where that
         // one was opened from.
         if matches!(sel, Selected::Bead(_)) && !matches!(self.selected, Some(Selected::Bead(_))) {
@@ -11202,9 +11257,9 @@ impl Model {
         }
     }
 
-    /// What opening a row does here: the unread mail it shows is seen, a
-    /// conversation is the one to come back to, and a timetable row is
-    /// the one a travelling bead opened next comes back to.
+    /// What opening a row does here: the unread mail it shows is seen, and
+    /// a timetable row is the one a travelling bead opened next comes back
+    /// to.
     fn opened(&mut self) {
         if matches!(self.selected, Some(Selected::Decision(_))) {
             self.open_ask = None;
@@ -11213,9 +11268,6 @@ impl Model {
         self.note_decide_place();
         // A sign-in code is held for the row that shows it alone.
         self.codes_held();
-        if let Some(Selected::Conversation(sel)) = &self.selected {
-            self.back = Some(sel.clone());
-        }
         if let Some(
             sel @ (Selected::Arrivals
             | Selected::Line(_)
@@ -11342,7 +11394,7 @@ impl Model {
     }
 
     /// The pane of the Yard view's People & Access that shows: the grants,
-    /// the teammates or the pairing, none where none does. It stands over
+    /// the teammates, the pairing or the edge's, none where none does. It stands over
     /// the open row and is none of its own.
     pub fn people_pane(&self) -> Option<&Selected> {
         self.people.as_ref()
@@ -11354,6 +11406,7 @@ impl Model {
         let pane = pane.filter(|pane| match pane {
             Selected::Grants | Selected::Teammates => self.is_operator(),
             Selected::Pairing => self.pair_offered(),
+            Selected::Edge => self.edge_offered(),
             _ => false,
         });
         let effects = match &pane {
@@ -12340,19 +12393,24 @@ impl Model {
                     Vec::new()
                 }
             }
-            // The telemetry switch moved: the preview carries less than
-            // what changed, so it is read again, where the window is the
-            // operator's and the yard serves the calls to it.
-            // The shell cards switch moved, here or on the yard's machine:
-            // the yard tells its value to the operator's device alone, and
-            // the switch stands as it says.
-            "setting_changed" if e.text("key") == SHELL_CARDS => {
-                if self.is_operator() && !e.text("value").is_empty() {
-                    self.shell_cards = Some(e.text("value") == "true");
-                    self.shell_cards_said = None;
+            // One of the yard's switches moved, here or on its machine: the
+            // yard tells the setting's own value to the operator's device
+            // alone, and the switch stands as it says. An empty value is
+            // the setting cleared, and none at all is one kept back.
+            "setting_changed" if let Some(switch) = yard_switch(e.text("key")) => {
+                let value = e.data.get("value").and_then(serde_json::Value::as_str);
+                if let (true, Some(value)) = (self.is_operator(), value) {
+                    let on = match value {
+                        "" => switch.unset,
+                        value => value == switch.on,
+                    };
+                    self.switch_set(switch, on);
                 }
                 Vec::new()
             }
+            // The telemetry switch moved: the preview carries less than
+            // what changed, so it is read again, where the window is the
+            // operator's and the yard serves the calls to it.
             "setting_changed" if e.text("key") == "telemetry" => match self.is_operator() {
                 true => self.read_telemetry(),
                 false => Vec::new(),
@@ -12664,8 +12722,8 @@ impl Model {
     }
 
     /// The crew as read at `head`. A status the stream told of since is
-    /// newer than the read and stays. When the open row is gone the
-    /// conversation open last is opened, else the first from the top.
+    /// newer than the read and stays. When the open row is gone the first
+    /// from the top is opened.
     pub fn listed(&mut self, head: u64, mut crew: Vec<CrewMember>) -> Vec<Effect> {
         for r in crew.iter_mut().filter(|r| r.state == "running") {
             if let Some(old) = self.member(&r.name)
@@ -12804,9 +12862,9 @@ impl Model {
 
     /// The queue as read again whole: the open rows and the history replace
     /// what the model holds, and the history is seeded. When the open bead
-    /// or the open dealt with is gone the conversation open last is opened,
-    /// else the first row from the top. A bead no longer in the queue leaves
-    /// what the cards kept of it; the open bead is read when it is not yet.
+    /// or the open dealt with is gone the next card is opened
+    /// ([`Model::reselect`]). A bead no longer in the queue leaves what the
+    /// cards kept of it; the open bead is read when it is not yet.
     pub fn asks(&mut self, asks: Asks) -> Vec<Effect> {
         self.queue(Some(asks.open), Some(asks.decided))
     }
@@ -13075,12 +13133,12 @@ impl Model {
         })
     }
 
-    /// When the open row is gone, falls back within its mode. In chat, a
-    /// decision opened from a conversation leads back there; decisions
-    /// stay among their own rows, and the timetable keeps its board,
-    /// line, No line or bead. A travelling bead is never gone, whatever
-    /// mode it was opened from: it shows what the Bead call returns, whether
-    /// the yard serves the row still or not.
+    /// When the open row is gone, falls back within its mode, whatever the
+    /// row was opened from: what the yard says takes nobody to another view.
+    /// In chat the first row opens; decisions stay among their own rows,
+    /// and the timetable keeps its board, line, No line or bead. A
+    /// travelling bead is never gone: it shows what the Bead call returns,
+    /// whether the yard serves the row still or not.
     fn reselect(&mut self) -> Vec<Effect> {
         // The open asks changed, or may have: a code is held no longer for
         // a card that is answered, put aside or taken back.
@@ -13115,12 +13173,7 @@ impl Model {
         }
         let order = self.order_in(self.mode);
         self.selected = match self.mode {
-            Mode::Chat => self
-                .back
-                .clone()
-                .map(Selected::Conversation)
-                .filter(|s| order.contains(s))
-                .or_else(|| order.into_iter().next()),
+            Mode::Chat => order.into_iter().next(),
             // A parked bead that a question of the person's stands on now is
             // where its question is, not the first of the others.
             Mode::Decisions => match &self.selected {
@@ -15948,35 +16001,92 @@ pub fn insert_stage(
     Some(out)
 }
 
+/// A switch of the yard that the Yard view's Agents & you turns, for the
+/// operator alone (`Client::set_switch`).
+pub struct YardSwitch {
+    /// The setting it turns.
+    pub key: &'static str,
+    /// Its band's name.
+    pub name: &'static str,
+    /// What it says to its person, on its band and again in the confirm.
+    pub sentence: &'static str,
+    /// The setting's value that means on; any other is off.
+    pub on: &'static str,
+    /// The value that turns it off, for the command a refusal names.
+    pub off: &'static str,
+    /// Whether it is on where nobody has set it: the yard's own default,
+    /// held here as well (yardr's docs/api.md, `Settings`), since the
+    /// socket leaves out a key nobody has set.
+    pub unset: bool,
+    /// Turning it on asks first, and is sent `weighed`: the yard counts it
+    /// as weighty. Off never asks.
+    pub asks: bool,
+}
+
+/// The key of the switch from before the others: a yard at an address that
+/// does not tell it still has its row, where one that does not tell another
+/// has none.
+pub const SHELL_CARDS: &str = "shell_cards";
+
+/// The yard's switches, in the order their bands stand.
+pub static YARD_SWITCHES: [YardSwitch; 3] = [
+    YardSwitch {
+        key: SHELL_CARDS,
+        name: "Shell cards",
+        sentence: "The yardmaster may ask you to run a shell command on this yard's machine. You see the whole command before you approve it. The yard cannot check what it does.",
+        on: "true",
+        off: "false",
+        unset: false,
+        asks: true,
+    },
+    YardSwitch {
+        key: "general_cards",
+        name: "General cards",
+        sentence: "The yardmaster may ask you to run a yardr command that has no card of its own. You see the whole command before you approve it. The yard cannot check what it does.",
+        on: "true",
+        off: "false",
+        unset: true,
+        asks: true,
+    },
+    YardSwitch {
+        key: "auto_upgrade",
+        name: "Upgrade notices",
+        sentence: "The yard mails you when a new release of yardr is out. It installs nothing.",
+        on: "notify",
+        off: "off",
+        unset: false,
+        asks: false,
+    },
+];
+
+/// The switch of the setting `key`, where it is one.
+pub fn yard_switch(key: &str) -> Option<&'static YardSwitch> {
+    YARD_SWITCHES.iter().find(|switch| switch.key == key)
+}
+
+/// The words of a refused turn of a switch `on` or off: a yard from before
+/// `SetSwitch`, which has the setting but no call to turn it from a
+/// window, in the window's, with the command that does it on the yard's
+/// machine; anything else in the yard's own.
+pub fn yard_switch_refusal(switch: &YardSwitch, on: bool, err: &api::Error) -> String {
+    let (way, value) = match on {
+        true => ("on", switch.on),
+        false => ("off", switch.off),
+    };
+    match err {
+        api::Error::Refused { message, .. } if message == "no such method SetSwitch" => format!(
+            "This yard is from before the switch: turn it {way} on the yard's machine with yardr settings set {} {value}",
+            switch.key
+        ),
+        _ => err.to_string(),
+    }
+}
+
 /// Whether the yard has no telemetry calls: one from before them, or one
 /// whose listener serves them to no such device, which it says in the
 /// same words. That is no error: the Yard view does not list Telemetry,
 /// and no notice is raised. Its words are read here, as above, and when
 /// they change this is shown as any refusal.
-/// The yard's one switch the settings turn: whether the yardmaster may
-/// file a shell card.
-pub const SHELL_CARDS: &str = "shell_cards";
-
-/// What the Shell cards switch says to its person, under its label and
-/// again in the confirm before it turns on.
-pub const SHELL_CARDS_SENTENCE: &str = "The yardmaster may ask you to run a shell command on this yard's machine. You see the whole command before you approve it. The yard cannot check what it does.";
-
-/// What the row says of a yard from before `SetSwitch`, which has the
-/// switch but no call to turn it from a window.
-pub const SHELL_CARDS_TOO_OLD: &str = "This yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true";
-
-/// The words of a refused change of the Shell cards switch: a yard from
-/// before the call in the window's, with the command; anything else in the
-/// yard's own.
-pub fn shell_cards_refusal(err: &api::Error) -> String {
-    match err {
-        api::Error::Refused { message, .. } if message == "no such method SetSwitch" => {
-            SHELL_CARDS_TOO_OLD.to_string()
-        }
-        _ => err.to_string(),
-    }
-}
-
 pub fn telemetry_too_old(err: &api::Error) -> bool {
     matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
 }
@@ -27381,6 +27491,87 @@ mod tests {
         assert_eq!(stage_drafts(marked)[0].text, "abcd[8m\n");
     }
 
+    /// Each of the yard's switches is on at its own setting's value alone,
+    /// stands as the yard's event says, and is offered to the operator
+    /// alone. One the yard did not tell stands at the yard's default on a
+    /// yard of this machine; at an address only Shell cards is offered
+    /// then. A refusal stays with its own switch.
+    #[test]
+    fn each_yard_switch_is_on_at_its_own_value() {
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        let offered = |m: &Model, near| {
+            (YARD_SWITCHES.each_ref()).map(|switch| m.switch_offered(switch, near))
+        };
+        assert_eq!(offered(&m, true), [Some(false), Some(true), Some(false)]);
+        assert_eq!(offered(&m, false), [Some(false), None, None]);
+        assert_eq!(m.switch_told(SHELL_CARDS), None);
+
+        let old = api::Error::Refused {
+            code: "error".into(),
+            message: "no such method SetSwitch".into(),
+        };
+        for switch in &YARD_SWITCHES {
+            m.switch_refused(switch, true, &old);
+        }
+        for (key, value, on) in [
+            ("shell_cards", "true", true),
+            ("shell_cards", "false", false),
+            ("shell_cards", "", false),
+            ("general_cards", "false", false),
+            ("general_cards", "", true),
+            ("general_cards", "false", false),
+            ("general_cards", "true", true),
+            ("auto_upgrade", "true", false),
+            ("auto_upgrade", "notify", true),
+            ("auto_upgrade", "off", false),
+        ] {
+            let moved = event(
+                21,
+                "setting_changed",
+                "",
+                json!({"key": key, "value": value}),
+            );
+            assert_eq!(m.event(&moved), []);
+            assert_eq!(m.switch_told(key), Some(on), "{key} {value}");
+            assert_eq!(m.switch_said(key), None, "{key} {value}");
+            // The switches after it still say what theirs came to.
+            assert_eq!(
+                m.switch_said("auto_upgrade").is_some(),
+                key != "auto_upgrade"
+            );
+        }
+        assert_eq!(offered(&m, false), [Some(false), Some(true), Some(false)]);
+
+        // An event that keeps the value back moves nothing, and a window
+        // that is not the operator's is offered none.
+        let kept = event(22, "setting_changed", "", json!({"key": "general_cards"}));
+        assert_eq!(m.event(&kept), []);
+        assert_eq!(m.switch_told("general_cards"), Some(true));
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        let told = event(
+            23,
+            "setting_changed",
+            "",
+            json!({"key": "general_cards", "value": "true"}),
+        );
+        assert_eq!(m.event(&told), []);
+        assert_eq!(offered(&m, true), [None; 3]);
+
+        // A yard from before the call: the command that does what was asked.
+        let said = |at: usize, on| yard_switch_refusal(&YARD_SWITCHES[at], on, &old);
+        assert_eq!(
+            said(0, true),
+            "This yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true"
+        );
+        assert!(said(1, false).ends_with(
+            "turn it off on the yard's machine with yardr settings set general_cards false"
+        ));
+        assert!(said(2, true).ends_with("yardr settings set auto_upgrade notify"));
+        assert!(said(2, false).ends_with("yardr settings set auto_upgrade off"));
+    }
+
     /// Telemetry is listed only for the operator on a yard that serves
     /// the calls: a preview read, a refusal that says the yard
     /// has no such calls or serves them down no link, and anything else the
@@ -28883,6 +29074,49 @@ mod tests {
             vec![Effect::Pairing]
         );
         assert_eq!(m.people_pane(), Some(&Selected::Pairing));
+
+        // Known not to be connected to an edge, the yard has that pane too,
+        // which reads nothing; connected, or not known, it has none, and a
+        // reading that says so while it is open takes it away.
+        for (edge, offered) in [
+            (None, false),
+            (Some(Ok(EdgeStatus::default())), true),
+            (Some(Err("no yard answers".to_string())), false),
+        ] {
+            m.edge_read(edge.clone());
+            assert_eq!(m.edge_offered(), offered, "{edge:?}");
+            assert_eq!(m.show_people(Some(Selected::Edge)), Vec::new());
+            assert_eq!(m.people_pane().is_some(), offered);
+        }
+        assert_eq!(m.edge_line(), Some(Err("no yard answers")));
+        m.edge_read(Some(Ok(EdgeStatus::default())));
+        assert_eq!(m.edge_line(), None);
+        m.show_people(Some(Selected::Edge));
+        assert_eq!(m.people_pane(), Some(&Selected::Edge));
+        m.edge_read(Some(Ok(EdgeStatus {
+            connected: true,
+            url: "https://my.yardr.dev".into(),
+            handle: "jo".into(),
+            name: "airy".into(),
+        })));
+        assert_eq!(m.people_pane(), None);
+        assert_eq!(
+            m.edge_line(),
+            Some(Ok("Connected to my.yardr.dev as jo/airy".to_string()))
+        );
+        // `connect_edge` asks `edge_offered` alone, so it must refuse by
+        // itself a window that is not the operator's, or a yard that is
+        // not this machine's, whatever was read of the edge.
+        for (operator, near) in [("", true), ("jo", false), ("", false)] {
+            let mut state = yard(&[]);
+            state.operator = operator.into();
+            state.near = near;
+            state.edge = Some(Ok(EdgeStatus::default()));
+            let (mut other, _) = Model::new(state, Mode::Decisions, None);
+            assert!(!other.edge_offered(), "operator {operator:?} near {near}");
+            other.show_people(Some(Selected::Edge));
+            assert_eq!(other.people_pane(), None);
+        }
 
         // A yard without the calls keeps the pane, which says the yard is
         // too old, and opening it reads nothing.
@@ -30963,7 +31197,7 @@ mod tests {
         let mut whole = yard(&[]);
         whole.asks.decided = Some(history());
         let card = Selected::Decided("yd-done".into(), 5);
-        let (m, _) = Model::new_returning(
+        let (mut m, _) = Model::new_returning(
             whole.clone(),
             Mode::Decisions,
             Some(card.clone()),
@@ -30974,9 +31208,17 @@ mod tests {
         );
         assert_eq!(m.selected(), Some(&card));
         assert!(m.seed().is_empty());
+        m.toggle_expand("yd-done", 5);
+        m.toggle_texts("yd-done", 5);
+        m.set_decided_chip(Some(Outcome::Words));
+        m.toggle_decided_fold("yd-done", 5);
         let (back, _) = m.resumed(yard(&[]), Mode::Decisions);
         assert_eq!(back.selected(), Some(&card));
-        assert!(!back.decided_expanded());
+        assert!(back.decided_expanded());
+        assert!(back.expanded().contains(&("yd-done".into(), 5)));
+        assert!(back.texts_shown("yd-done", 5));
+        assert_eq!(back.decided_chip(), Some(Outcome::Words));
+        assert!(back.decided_folds().contains(&("yd-done".into(), 5)));
 
         // A state read whole has the history, and is the newer.
         let mut newer = yard(&[]);
@@ -33183,70 +33425,49 @@ mod tests {
         m
     }
 
+    /// A row opened from a conversation, by an id its mail names, is the
+    /// person's place from there on, as one opened from the rail is: what
+    /// the yard says next, and an answer, lead to no other view.
     #[test]
-    fn a_decision_dealt_with_leads_back_to_the_conversation_open_before_it() {
-        // Picked: `yardmaster` is not the first row, nor the first
-        // conversation; the next decision is.
-        let mut m = evening_from("yardmaster");
-        m.select(Selected::Decision("yardr-n8ta".into()));
-        let effects = m.picked("yardr-n8ta", 3, &[1], "");
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
-        // The conversation is read as any that is opened, then the queue
-        // and the bead as after every pick.
-        assert_eq!(
-            effects,
-            [
-                page("yardmaster", 0),
-                Effect::Asks(Width::Whole),
-                Effect::Bead {
-                    bead: "yardr-n8ta".into()
-                }
-            ]
-        );
+    fn a_row_opened_from_a_conversation_leads_nowhere_by_itself() {
+        // The yard's lists read again, with nothing in them of the row's.
+        let bead = Selected::Bead("yd-shed".into());
+        for row in [Selected::Decision("yardr-n8ta".into()), bead.clone()] {
+            let mut m = evening_from("yardmaster");
+            m.select(row.clone());
+            assert_eq!(m.mode, row.mode());
+            let crew = m.crew.clone();
+            assert_eq!(m.listed(30, crew), []);
+            m.linked(&[]);
+            m.flows(Flows::default());
+            m.asks(Asks {
+                open: evening(),
+                decided: vec![],
+            });
+            assert_eq!(m.selected(), Some(&row));
+        }
 
-        // Put aside, and declined.
-        m.select(Selected::Decision("yardr-3msx".into()));
-        m.deferred("yardr-3msx", 4);
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
+        // Answered, put aside and declined, each opens the next card.
+        let next = |m: &Model| match m.selected() {
+            Some(Selected::Decision(bead)) => bead.clone(),
+            other => panic!("no card: {other:?}"),
+        };
+        let mut m = evening_from("yardmaster");
         m.select(Selected::Decision("yardr-9f2c".into()));
-        m.declined("yardr-9f2c", 5, "not mine to take");
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
+        m.picked("yardr-9f2c", 5, &[1], "");
+        assert_eq!(next(&m), "yardr-3msx");
+        m.deferred("yardr-3msx", 4);
+        assert_eq!(next(&m), "yardr-n8ta");
+        m.declined("yardr-n8ta", 3, "not mine to take");
+        assert_eq!(next(&m), "yardr-7h11");
 
         // Answered in another yard or by someone else: the queue read
-        // again no longer has the open bead.
-        m.select(Selected::Decision("yardr-7h11".into()));
+        // again no longer has the open bead, and Decide stands with none.
         m.asks(Asks {
             open: vec![],
             decided: vec![],
         });
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
-    }
-
-    #[test]
-    fn from_one_decision_after_another_it_is_the_conversation_before_the_first() {
-        let mut m = evening_from("yardmaster");
-        m.select(Selected::Decision("yardr-n8ta".into()));
-        // By click, then by key to the next: neither is a conversation.
-        m.select(Selected::Decision("yardr-9f2c".into()));
-        m.step_in(Mode::Decisions, 1);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
-        m.picked("yardr-3msx", 4, &[1], "");
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
-
-        // The yard row and one dealt with in between are no conversation
-        // either.
-        m.select(Selected::Yard);
-        m.toggle_decided();
-        m.select(Selected::Decided("yardr-3msx".into(), 4));
-        m.select(Selected::Decision("yardr-n8ta".into()));
-        m.deferred("yardr-n8ta", 3);
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
-
-        // A conversation opened later is the one to come back to.
-        m.select(Selected::Conversation("clerk@north".into()));
-        m.select(Selected::Decision("yardr-9f2c".into()));
-        m.declined("yardr-9f2c", 5, "no");
-        assert_eq!(m.selected_conversation(), Some("clerk@north"));
+        assert_eq!((m.mode, m.selected()), (Mode::Decisions, None));
     }
 
     #[test]

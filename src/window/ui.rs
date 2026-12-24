@@ -30,11 +30,31 @@ use super::metrics::{
     RADIUS_FLOAT, RAIL_GLYPH, ROW_LAMP, ROW_TWO, SETTING_ROW,
 };
 use crate::model::Outcome;
-use crate::select::{Tooltip, line_of};
+use crate::select::{self, Selection, Tooltip, line_of};
 use crate::theme::{
     LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE,
     yard_color,
 };
+
+/// Words to compare or to type elsewhere, a code or a key: in the mono face
+/// at `size`, as they are, selectable.
+pub(crate) fn mono_words(
+    selector: String,
+    key: u64,
+    words: String,
+    size: f32,
+    selection: &Entity<Selection>,
+    cx: &App,
+) -> Div {
+    let said = div()
+        .debug_selector(move || selector.clone())
+        .text_size(rems(size))
+        .child(select::verbatim(key, words, selection));
+    match select::mono(cx) {
+        Some(mono) => said.font_family(mono),
+        None => said,
+    }
+}
 
 /// A rail glyph's canvas: [`RAIL_GLYPH`] pixels, drawn from the mock's geometry
 /// (docs/design/2026-10-16-footplate-zj5f-rail-mock.html), a 24-grid with

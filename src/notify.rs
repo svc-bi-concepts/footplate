@@ -230,6 +230,7 @@ pub fn name(yard: &str, target: &Selected) -> String {
         Selected::Grants => "grants".to_string(),
         Selected::Teammates => "teammates".to_string(),
         Selected::Pairing => "pairing".to_string(),
+        Selected::Edge => "edge".to_string(),
         Selected::Yard => "yard".to_string(),
         Selected::Arrivals => "arrivals".to_string(),
         Selected::Line(line) => format!("line:{line}"),
@@ -266,6 +267,9 @@ fn row_in_yard(name: &str) -> Option<Selected> {
     }
     if name == "pairing" {
         return Some(Selected::Pairing);
+    }
+    if name == "edge" {
+        return Some(Selected::Edge);
     }
     if name == "arrivals" {
         return Some(Selected::Arrivals);
@@ -871,6 +875,7 @@ mod tests {
             Selected::Grants,
             Selected::Teammates,
             Selected::Pairing,
+            Selected::Edge,
             Selected::Yard,
             Selected::Arrivals,
             Selected::Bead("yardr-n8ta".into()),

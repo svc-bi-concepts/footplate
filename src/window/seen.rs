@@ -176,7 +176,7 @@ impl Weighed {
         });
         let maps = (model.identity(bead, ask)).map(|id| select::key((&id.source, &id.sender)));
         let wants = (model.secret(bead, ask))
-            .map(|of| select::key((&of.source, &of.harness, &of.login, &of.env)));
+            .map(|of| select::key((&of.source, &of.harness, &of.login, &of.group, &of.env)));
         let full = model.bead_ask(bead, ask);
         let known = model.asks_still(bead, ask) || full.is_some();
         let follows = known.then(|| {

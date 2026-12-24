@@ -1,6 +1,6 @@
 //! People & Access, the group of the Yard view that says who may reach the
 //! yard and what its agents may call: the panes of the Teammates, the Grants
-//! and Pair a Phone. They stand over the open row and are none of their own
+//! and Pair a Phone (Reach From Anywhere, under them, is `edge.rs`'s). They stand over the open row and are none of their own
 //! ([`Footplate::show_people`] is the door to them). This file draws them; what their
 //! buttons do is `asks.rs`'s (`remove_teammate`, `open_phone_pairing`,
 //! `close_phone_pairing`) and the Invite form is `invite.rs`'s.
@@ -21,6 +21,7 @@ use super::Footplate;
 use super::agents::{self, page_group, page_row, share_out};
 use super::ask::teammate_role;
 use super::asks::{consequence_line, qr_png};
+use super::chrome::fault_line;
 use super::expanded_text_key;
 use super::metrics::{FORM_WIDTH, PANE_SIDE, RADIUS_CARD, TABLE_MAX};
 use super::providers::counted;
@@ -261,7 +262,7 @@ fn in_its_place(selector: &'static str, words: &str, palette: Palette) -> Div {
 
 impl Footplate {
     /// A pane: its head, and what stands under it in a scroll.
-    fn access_pane(&self, head: ui::PaneHead, body: Stateful<Div>) -> Div {
+    pub(super) fn access_pane(&self, head: ui::PaneHead, body: Stateful<Div>) -> Div {
         div()
             .debug_selector(|| "agents content".to_string())
             .flex_1()
@@ -364,6 +365,7 @@ impl Footplate {
             YardEntry::PairPhone => self
                 .phone_pairing()
                 .map(|device| format!("open for {device}")),
+            YardEntry::Edge => Some(self.edge_summary().to_string()),
             _ => None,
         }
     }
@@ -380,11 +382,12 @@ impl Footplate {
         match shown {
             Selected::Grants => self.talk_grants(model, room, palette, cx),
             Selected::Teammates => self.talk_teammates(model, room, palette, cx),
+            Selected::Edge => self.talk_edge(palette, cx),
             _ => self.talk_pairing(model, room, palette, cx),
         }
     }
 
-    fn access_body(&self, id: &'static str) -> Stateful<Div> {
+    pub(super) fn access_body(&self, id: &'static str) -> Stateful<Div> {
         div()
             .id(id)
             .flex_1()
@@ -789,7 +792,18 @@ impl Footplate {
                         .child(capital(model.pairing_line())),
                 )
         });
-        let page = div().flex().flex_col().gap_4().child(page).children(line);
+        // Where a phone reaches the yard through, or why that is not known.
+        let edge = model.edge_line().map(|line| match line {
+            Ok(words) => ui::setting_note("pairing edge", words, palette),
+            Err(why) => fault_line("pairing edge", capital(why), palette),
+        });
+        let page = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(page)
+            .children(line)
+            .children(edge);
         self.access_pane(head, body.child(ui::measure(FORM_WIDTH, false, page)))
     }
 

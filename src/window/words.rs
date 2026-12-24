@@ -829,7 +829,15 @@ const SMALL_WORDS: [&str; 13] = [
 
 /// The names that keep their own spelling wherever they stand.
 #[cfg(test)]
-const OWN_NAMES: [&str; 5] = ["yardr", "footplate", "herdr", "exec", "manual"];
+const OWN_NAMES: [&str; 7] = [
+    "yardr",
+    "footplate",
+    "herdr",
+    "exec",
+    "manual",
+    "my.yardr.dev",
+    "yardr.dev/edge",
+];
 
 /// Whether `label` is written as what is pressed is: each word begins with a
 /// capital but the small ones between the first and the last, a verb's own

@@ -241,10 +241,15 @@ fn a_value_for_an_ask_of_the_history_is_said_to_be_dropped(cx: &mut TestAppConte
     assert_eq!(refused_of(&view, cx, "bead-s", 7), "");
 }
 
-/// A secret's card that was opened from a conversation is left for it as the ask
-/// goes. Dealt with elsewhere, the message's line has no keys then: the value that
-/// is typed next would stand in it, and go by mail. Given from here, it has them.
-fn back_from_a_secret(elsewhere: bool, begun: &str, pause: u64, cx: &mut TestAppContext) {
+/// A secret's card that was opened from a conversation leads to no other view as
+/// its ask goes, dealt with elsewhere or given from here: Decide stands with no
+/// card, and what is typed next goes nowhere, and into no mail.
+fn a_secret_goes_from_under_the_keys(
+    elsewhere: bool,
+    begun: &str,
+    pause: u64,
+    cx: &mut TestAppContext,
+) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("footplate/settings.json");
     let yard = Yard::start();
@@ -278,34 +283,31 @@ fn back_from_a_secret(elsewhere: bool, begun: &str, pause: u64, cx: &mut TestApp
     }
     let given = queued_secret(&BOOKS, 7, "answered", &BOOKS);
     reads_anew(&yard, (&[], &[given]), &view, cx);
-    let row = view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned());
-    assert_eq!(row, Some(Selected::Conversation("yardmaster".into())));
+    let stands = view.read_with(cx, |v, _| {
+        (v.mode(), v.model.as_ref().unwrap().selected().cloned())
+    });
+    assert_eq!(stands, (Mode::Decisions, None));
     later(&clock, pause);
     types_on(&clock, &["h", "u", "n", "t"], 100, cx);
-    let line = if elsewhere { "" } else { "hunt" };
-    assert_eq!(typed(&view, cx), line);
+    assert_eq!(typed(&view, cx), "");
     cx.simulate_keystrokes("enter");
     frames(cx);
-    if elsewhere {
-        assert!(yard.asked("Mail").is_empty());
-    } else {
-        wait(cx, "the mail", |_| !yard.asked("Mail").is_empty());
-    }
+    assert!(yard.asked("Mail").is_empty());
 }
 
 #[gpui::test]
 fn a_value_not_begun_yet_goes_into_no_mail(cx: &mut TestAppContext) {
-    back_from_a_secret(true, "", 100, cx);
+    a_secret_goes_from_under_the_keys(true, "", 100, cx);
 }
 
 #[gpui::test]
 fn the_rest_of_a_value_goes_into_no_mail(cx: &mut TestAppContext) {
-    back_from_a_secret(true, "the-", 700, cx);
+    a_secret_goes_from_under_the_keys(true, "the-", 700, cx);
 }
 
 #[gpui::test]
-fn the_line_has_the_keys_once_a_value_was_given_from_here(cx: &mut TestAppContext) {
-    back_from_a_secret(false, "the-value", 700, cx);
+fn what_is_typed_after_a_value_was_given_goes_into_no_mail(cx: &mut TestAppContext) {
+    a_secret_goes_from_under_the_keys(false, "the-value", 700, cx);
 }
 
 /// A question that is opened from a mail, or by its card, is in view though

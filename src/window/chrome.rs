@@ -694,14 +694,17 @@ impl Footplate {
         }
         // The notifications shot shows the kind checkboxes as well as
         // the master control, in a state where they apply.
-        // The Shell cards confirm shot opens the popover at the switch, as
-        // a press on the switch while it is off does.
+        // The switches' confirm shots open the popover at the switch, as a
+        // press on it while it is off does.
         #[cfg(debug_assertions)]
-        if matches!(
-            std::env::var("FOOTPLATE_SHOT").as_deref(),
-            Ok("yard-shell-cards-confirm" | "yard-shell-cards-far-confirm")
-        ) {
-            this.shell_cards_confirm = true;
+        match std::env::var("FOOTPLATE_SHOT").as_deref() {
+            Ok("yard-shell-cards-confirm" | "yard-shell-cards-far-confirm") => {
+                this.yard_switch_confirm = Some(crate::model::SHELL_CARDS);
+            }
+            Ok("yard-general-cards-confirm") => {
+                this.yard_switch_confirm = Some("general_cards");
+            }
+            _ => {}
         }
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-notifications") {
@@ -865,6 +868,7 @@ impl Footplate {
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
+                    &this.selection,
                     this.handle,
                     window,
                     cx,
@@ -891,6 +895,25 @@ impl Footplate {
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
+                    &this.selection,
+                    this.handle,
+                    window,
+                    cx,
+                )
+            });
+            this.first_run = Some(first_run);
+        }
+        // The setup-login shot is the login's step at a device sign-in: the
+        // page to open, the note before it, and the code to type there. A
+        // debug build's alone, and with a socket, as above.
+        #[cfg(all(debug_assertions, unix))]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-login") {
+            let first_run = cx.new(|cx| {
+                FirstRun::shot_login(
+                    this.means.clone(),
+                    &this.env.socket,
+                    &this.name,
+                    &this.selection,
                     this.handle,
                     window,
                     cx,
@@ -919,6 +942,7 @@ impl Footplate {
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
+                    &this.selection,
                     this.handle,
                     doctor,
                     said,
@@ -1963,6 +1987,14 @@ impl Footplate {
                 let (before_card, before_ask) = (self.answering(), self.open_ask());
                 let before_sel = self.model.as_ref().and_then(|m| m.selected().cloned());
                 let mut state = *state;
+                state.edge = self.switch_edge.clone();
+                // The edge-connect shot stands on a yard known not to be
+                // connected before its yardr was asked. A debug build's
+                // alone.
+                #[cfg(debug_assertions)]
+                if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("edge-connect") {
+                    state.edge = Some(Ok(crate::setup::EdgeStatus::default()));
+                }
                 let head = state.head;
                 self.said = state.yard.take();
                 let parked_notice = state.parked_notice.take();
@@ -2153,10 +2185,14 @@ impl Footplate {
                 #[cfg(debug_assertions)]
                 if fresh && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("yard-shell-cards-old")
                 {
-                    model.shell_cards_refused(&crate::api::Error::Refused {
-                        code: "error".to_string(),
-                        message: "no such method SetSwitch".to_string(),
-                    });
+                    model.switch_refused(
+                        &crate::model::YARD_SWITCHES[0],
+                        true,
+                        &crate::api::Error::Refused {
+                            code: "error".to_string(),
+                            message: "no such method SetSwitch".to_string(),
+                        },
+                    );
                 }
                 let notices: Vec<String> = [
                     parked_notice,
@@ -2502,6 +2538,10 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::PairPhone;
                         }
+                        Ok("edge-connect") => {
+                            self.agents_open = true;
+                            self.agents_entry = YardEntry::Edge;
+                        }
                         // The depot's settings over its page, once that is
                         // the open row, as a press on their button opens them.
                         Ok("lines-depot") => {
@@ -2612,7 +2652,8 @@ impl Footplate {
                         // The Yard view's Agents & you, of the operator and
                         // a member, with its Shell cards row off, its confirm
                         // open, on, and refused by a yard from before the
-                        // switch, and off, confirm and on at an address.
+                        // switch, and off, confirm and on at an address; and
+                        // with the three switches, and General cards' confirm.
                         Ok(
                             "yard-agents-you"
                             | "yard-agents-you-member"
@@ -2622,7 +2663,9 @@ impl Footplate {
                             | "yard-shell-cards-old"
                             | "yard-shell-cards-far"
                             | "yard-shell-cards-far-confirm"
-                            | "yard-shell-cards-far-on",
+                            | "yard-shell-cards-far-on"
+                            | "yard-switches"
+                            | "yard-general-cards-confirm",
                         ) => {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::AgentsYou;
@@ -2728,6 +2771,26 @@ impl Footplate {
                     #[cfg(debug_assertions)]
                     if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decide-default-change") {
                         model.open_change("signalbox-cw5t", 9);
+                    }
+                    // The edge-connect shot stands on the edge's page as it
+                    // waits for the approval, posed as yardr's first
+                    // document leaves it: nothing is run and no page opens.
+                    // A debug build's alone.
+                    #[cfg(debug_assertions)]
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("edge-connect") {
+                        let ends = chrono::Utc::now() + chrono::TimeDelta::seconds(630);
+                        self.edge_connect = Some(super::state::EdgeConnecting {
+                            _run: None,
+                            code: Some(crate::setup::EdgeCode {
+                                edge_key: "Hh7vUqkq0Yw1oT3mZb5cD8eF2gJ4kL6nP9rS1tV3xYQ=".into(),
+                                yard_key: "q2Wm8Rk4Tn6Yb1Xc3Vf5Zg7Hj9Lp0Ds2Qa4Se6Ru8Iw=".into(),
+                                name: "demo".into(),
+                                code: "WQ4F-7K2M".into(),
+                                connect_url: "https://my.yardr.dev/connect".into(),
+                                expires: ends.to_rfc3339(),
+                            }),
+                            _following: None,
+                        });
                     }
                     // The pair-qr shot stands on the decided pairing card
                     // with the transient posed as the approval answered
@@ -3040,7 +3103,7 @@ impl Footplate {
         f: impl FnOnce(&mut Model) -> Vec<Effect>,
     ) {
         let (before_card, before_ask) = (self.answering(), self.open_ask());
-        let (read_only, takes_secret) = (self.reads_only(), self.secret_open.is_some());
+        let read_only = self.reads_only();
         let line_preview = self.drawer.is_some() && self.line_list_open();
         let Some(model) = self.model.as_mut() else {
             return;
@@ -3138,6 +3201,7 @@ impl Footplate {
                 | Some(Selected::Grants)
                 | Some(Selected::Teammates)
                 | Some(Selected::Pairing)
+                | Some(Selected::Edge)
                 | Some(Selected::Arrivals)
                 | Some(Selected::Bead(_)) => {
                     self.pane_to_top();
@@ -3204,35 +3268,6 @@ impl Footplate {
                 _ => {}
             }
         }
-        // A decision dealt with by key leaves the focus on the window, and
-        // the yard's answer comes with no window to move it by: what is
-        // typed next is for the conversation it led back to. Not under the
-        // settings, where the window holds the keys.
-        if matches!(
-            (&before_sel, &after_sel),
-            (
-                Some(Selected::Decision(_) | Selected::Decided(_, _)),
-                Some(Selected::Conversation(_)),
-            )
-        ) && !self.sheet_open()
-        {
-            let (handle, focus) = (self.handle, self.line.focus_handle(cx));
-            // But not from a secret's field whose ask was dealt with elsewhere:
-            // the value, or the rest of it, would stand in a mail.
-            let (secret, rest) = (self.secret.focus_handle(cx), self.focus.clone());
-            // Afterwards: the window is not to be had while a key or click
-            // that came through it is still on its way.
-            cx.defer(move |cx| {
-                // A window that is closed has no focus to move.
-                let _ = handle.update(cx, |_, window, cx| {
-                    let to = match takes_secret && secret.is_focused(window) {
-                        true => rest,
-                        false => focus,
-                    };
-                    window.focus(&to, cx)
-                });
-            });
-        }
         self.card_turns(before_card, cx);
         // It is answered again, with keys that did nothing a moment ago: what is
         // typed on was meant for the field that was gone.
@@ -3245,12 +3280,16 @@ impl Footplate {
         }
         // The selection leads and the mode follows: a row of another mode
         // opens its mode, and the yard remembers it. The row left is the
-        // old mode's again when the person steps back.
-        if let (Some(before), Some(after)) = (&before_sel, &after_sel) {
-            let (from, to) = (before.mode(), after.mode());
+        // old mode's again when the person steps back. Decide with no card
+        // open is left as such.
+        if let Some(after) = &after_sel {
+            let from = before_sel
+                .as_ref()
+                .map_or_else(|| self.mode(), Selected::mode);
+            let to = after.mode();
             if from != to {
                 let mut kept = self.places.get(&self.yard).cloned().unwrap_or_default();
-                kept.rows[from.index()] = Some(before.clone());
+                kept.rows[from.index()] = before_sel.clone();
                 kept.lists[from.index()] = (px(0.) - self.rows.offset().y).max(px(0.));
                 self.places.insert(self.yard.clone(), kept);
                 if to != self.mode() {
@@ -3572,6 +3611,7 @@ impl Footplate {
             | Selected::Grants
             | Selected::Teammates
             | Selected::Pairing
+            | Selected::Edge
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -3625,7 +3665,8 @@ impl Footplate {
             | Selected::NoLine
             | Selected::Grants
             | Selected::Teammates
-            | Selected::Pairing => true,
+            | Selected::Pairing
+            | Selected::Edge => true,
         };
         // Under a sheet nothing of the row is laid out.
         if !here || self.sheet_open() {
@@ -3677,6 +3718,7 @@ impl Footplate {
             | Selected::Grants
             | Selected::Teammates
             | Selected::Pairing
+            | Selected::Edge
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -3800,6 +3842,7 @@ impl Footplate {
                 | Selected::Grants
                 | Selected::Teammates
                 | Selected::Pairing
+                | Selected::Edge
                 | Selected::Arrivals
                 | Selected::Line(_)
                 | Selected::Flow(_, _, _)
@@ -4258,6 +4301,7 @@ impl Footplate {
             | Selected::Grants
             | Selected::Teammates
             | Selected::Pairing
+            | Selected::Edge
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -6289,8 +6333,8 @@ pub(crate) struct LeaveState {
     pub route_delete: bool,
     /// The question before a depot is removed.
     pub depot_removal: bool,
-    /// The question before Shell cards are switched on.
-    pub shell_cards: bool,
+    /// The question before one of the yard's switches is turned on.
+    pub yard_switch: bool,
     /// The Yard view's Agents & you, where that switch is.
     pub agents_you: bool,
     /// A popover at a band of the Yard view: why a pull, a step or an undo
@@ -6306,6 +6350,8 @@ pub(crate) struct LeaveState {
     pub yard_rename: bool,
     /// The settings.
     pub settings: bool,
+    /// A connect to the edge that waits for its approval, in the Yard view.
+    pub edge_connect: bool,
     /// The Yard view.
     pub yard: bool,
     /// The Pages sheet.
@@ -6395,7 +6441,9 @@ pub(crate) enum LeaveStep {
     RouteEdit,
     RouteDelete,
     DepotRemoval,
-    ShellCards,
+    YardSwitch,
+    /// A connect to the edge that waits for its approval.
+    EdgeConnect,
     BandPopover,
     Menu,
     /// A fault's toast, and with it what `then` leaves.
@@ -6494,9 +6542,9 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.route_delete && state.yard => LeaveStep::RouteDelete,
         // And the question before a depot is removed.
         _ if state.depot_removal && state.yard => LeaveStep::DepotRemoval,
-        // The Shell cards confirm shuts first, sending nothing, and the
+        // A switch's confirm shuts first, sending nothing, and the
         // view stays.
-        _ if state.shell_cards && state.agents_you => LeaveStep::ShellCards,
+        _ if state.yard_switch && state.agents_you => LeaveStep::YardSwitch,
         // A refused pull's popover shuts first, and the view stays; so
         // does a confirm's.
         _ if state.band_popover && state.yard => LeaveStep::BandPopover,
@@ -6519,6 +6567,9 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         // Another name typed in a yard's row is given up, as its Cancel does.
         _ if state.yard_rename && state.settings => LeaveStep::YardRename,
         _ if state.settings => LeaveStep::Settings,
+        // Esc stops a connect to the edge that waits for its approval, and the
+        // page stays.
+        _ if state.edge_connect && state.yard => LeaveStep::EdgeConnect,
         _ if state.yard => LeaveStep::Yard,
         _ if state.pages => LeaveStep::Pages,
         _ if state.first_run => LeaveStep::FirstRun,
@@ -6650,7 +6701,7 @@ impl Footplate {
             route_edit: self.route_panel_shown(),
             route_delete: self.agents_route_confirm.is_some(),
             depot_removal: self.depots.confirm.is_some(),
-            shell_cards: self.shell_cards_confirm,
+            yard_switch: self.yard_switch_confirm.is_some(),
             agents_you: self.agents_you_shown(),
             band_popover: self.agents_failed.is_some()
                 || self.agents_undo_failed.is_some()
@@ -6665,6 +6716,7 @@ impl Footplate {
             yard_rename: matches!(self.adding, Some(Adding::Rename(_)))
                 && self.settings.section == Section::Yards,
             settings: self.settings_open,
+            edge_connect: self.edge_connect.is_some(),
             yard: self.agents_shown(),
             pages: self.pages_shown(),
             first_run: self.first_run.is_some(),
@@ -6762,7 +6814,8 @@ impl Footplate {
             LeaveStep::RouteEdit => self.shut_route_edit(Some(window), cx),
             LeaveStep::RouteDelete => self.cancel_delete_route(cx),
             LeaveStep::DepotRemoval => self.cancel_remove_depot(cx),
-            LeaveStep::ShellCards => self.shell_cards_cancel(cx),
+            LeaveStep::YardSwitch => self.yard_switch_cancel(cx),
+            LeaveStep::EdgeConnect => self.stop_edge(cx),
             LeaveStep::BandPopover => {
                 self.agents_failed = None;
                 self.agents_undo_failed = None;
@@ -7355,6 +7408,7 @@ impl Footplate {
                 YardEntry::Grants => KeysView::Grants,
                 YardEntry::Teammates => KeysView::Teammates,
                 YardEntry::PairPhone => KeysView::Pairing,
+                YardEntry::Edge => KeysView::Edge,
                 _ => KeysView::Agents,
             };
         }
@@ -7482,8 +7536,9 @@ impl Footplate {
             self.env.socket.clone(),
             self.name.clone(),
         );
-        let handle = self.handle;
-        let first_run = cx.new(|cx| FirstRun::new(means, &socket, &name, handle, window, cx));
+        let (handle, selection) = (self.handle, self.selection.clone());
+        let first_run =
+            cx.new(|cx| FirstRun::new(means, &socket, &name, &selection, handle, window, cx));
         cx.subscribe(&first_run, |this, _, ended: &Ended, cx| {
             this.first_run_left = (this.first_run.take()).filter(|_| matches!(ended, Ended::Left));
             // The switch stood aside while the first run owned fetching:
@@ -9955,7 +10010,12 @@ impl Footplate {
                     .into_any_element()
             }
             // The Yard view's: no row of a mode opens them.
-            Some(people @ (Selected::Grants | Selected::Teammates | Selected::Pairing)) => self
+            Some(
+                people @ (Selected::Grants
+                | Selected::Teammates
+                | Selected::Pairing
+                | Selected::Edge),
+            ) => self
                 .talk_people(model, people, room, palette, cx)
                 .into_any_element(),
             // Decide with no card open: its pane says so, or shows the

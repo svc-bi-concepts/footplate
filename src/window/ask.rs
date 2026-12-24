@@ -370,7 +370,9 @@ pub(crate) const SECRET_GOES: &str =
 
 /// A harness's API key is read by every session of its kind that burns the
 /// operator's login, which the yard's line above it names, so its card must
-/// not say that no agent is shown it.
+/// not say that no agent is shown it. A group's values have these words too:
+/// each session of the group, which the yard's line names, has them in its
+/// environment, where an agent or a script of the group can read them.
 pub(crate) const HARNESS_GOES: &str = "the value is kept out of notes, events and logs; each such session receives it in its environment";
 
 /// A waiting login's input is handed to the login in the yard's memory, and
@@ -379,10 +381,10 @@ pub(crate) const LOGIN_GOES: &str =
     "it goes to the waiting login only; it is kept nowhere, and no agent is shown it";
 
 /// Which words a secret ask's card says where its value goes in, by its
-/// kind, in the order the yard tests it: a harness key's, then a waiting
-/// login's, then a file's.
+/// kind, in the order the yard tests it: a harness key's or a group's, then a
+/// waiting login's, then a file's.
 pub(crate) fn secret_goes(secret: &api::Secret) -> &'static str {
-    if !secret.harness.is_empty() {
+    if !secret.harness.is_empty() || !secret.group.is_empty() {
         HARNESS_GOES
     } else if !secret.login.is_empty() {
         LOGIN_GOES
@@ -1272,8 +1274,9 @@ mod tests {
     /// A secret ask's card says where the value goes in the yard's words
     /// for its kind (the three `cardLines` of yardr's secretreach.go, which
     /// are written out here, so that a slip in a constant shows): a harness
-    /// key's, then a waiting login's, else a file's. An ask whose kind the
-    /// yard did not say is a file's, as one from before the two fields is.
+    /// key's or a group's, then a waiting login's, else a file's. An ask
+    /// whose kind the yard did not say is a file's, as one from before the
+    /// three fields is.
     #[test]
     fn a_secret_card_says_where_the_value_goes_in_the_words_of_its_kind() {
         let file_goes = "it goes to a file only the yard's server reads; no agent is shown it";
@@ -1281,18 +1284,25 @@ mod tests {
         let login_goes =
             "it goes to the waiting login only; it is kept nowhere, and no agent is shown it";
         let cases = [
-            ("claude", "", key_goes),
-            ("", "claude-example1", login_goes),
-            ("claude", "claude-example1", key_goes),
-            ("", "", file_goes),
+            ("claude", "", "", key_goes),
+            ("", "claude-example1", "", login_goes),
+            ("claude", "claude-example1", "", key_goes),
+            ("", "", "signers", key_goes),
+            ("", "claude-example1", "signers", key_goes),
+            ("", "", "", file_goes),
         ];
-        for (harness, login, goes) in cases {
+        for (harness, login, group, goes) in cases {
             let secret = api::Secret {
                 harness: harness.to_string(),
                 login: login.to_string(),
+                group: group.to_string(),
                 ..api::Secret::default()
             };
-            assert_eq!(secret_goes(&secret), goes, "{harness:?} {login:?}");
+            assert_eq!(
+                secret_goes(&secret),
+                goes,
+                "{harness:?} {login:?} {group:?}"
+            );
         }
     }
 

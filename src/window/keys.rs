@@ -371,6 +371,7 @@ pub(crate) enum KeysView {
     Grants,
     Teammates,
     Pairing,
+    Edge,
     Yard,
     Timetable,
     /// Build, which draws no list: no row is stepped, and the yardmaster's
@@ -561,6 +562,16 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ("escape", "back to what was open"),
             ("?", "show these shortcuts"),
         ],
+        KeysView::Edge => vec![
+            ("enter", "connect, or open the page to approve on"),
+            (
+                "escape",
+                "stop a connect that waits, then back to what was open",
+            ),
+            ("tab · shift-tab", "next, previous page"),
+            ("pageup · pagedown", "scroll by a page"),
+            ("?", "show these shortcuts"),
+        ],
         KeysView::Yard => vec![
             ("x", "mark one notice read"),
             ("shift-x", "mark every notice read"),
@@ -650,6 +661,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             | KeysView::Grants
             | KeysView::Teammates
             | KeysView::Pairing
+            | KeysView::Edge
             | KeysView::Pages
             | KeysView::PagesHosted
             | KeysView::PagesFallback
@@ -705,7 +717,7 @@ mod tests {
     }
 
     /// Every view the cheatsheet has keys of.
-    const VIEWS: [KeysView; 20] = [
+    const VIEWS: [KeysView; 21] = [
         KeysView::Switcher,
         KeysView::Finder,
         KeysView::Settings,
@@ -722,6 +734,7 @@ mod tests {
         KeysView::Grants,
         KeysView::Teammates,
         KeysView::Pairing,
+        KeysView::Edge,
         KeysView::Yard,
         KeysView::Timetable,
         KeysView::Build,

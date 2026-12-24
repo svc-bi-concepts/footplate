@@ -236,8 +236,8 @@ fn a_first_value_goes_under_no_other_name(cx: &mut TestAppContext) {
     );
 }
 
-/// A value that stands in the field goes with the name, and with the source, it
-/// was typed for, and Return gives nothing then. Asked for in other words alone
+/// A value that stands in the field goes with the name, and with the source or
+/// the group, it was typed for, and Return gives nothing then. Asked for in other words alone
 /// it stays.
 #[gpui::test]
 fn a_value_in_the_field_goes_with_the_name_it_was_typed_for(cx: &mut TestAppContext) {
@@ -247,10 +247,13 @@ fn a_value_in_the_field_goes_with_the_name_it_was_typed_for(cx: &mut TestAppCont
     let (view, cx) = opened_on_a_secret_ask(&yard, &["BOOKS_TOKEN"], &file, cx);
     cx.simulate_keystrokes("escape i");
     let wants = |source: &str, name: &str, line: &str| json!({"source": source, "env": [name], "line": line});
+    let group = |name: &str| json!({"source": "", "env": ["MAIL_TOKEN"], "group": name, "line": "Set for a group"});
     for (seq, other, stays) in [
         (21, wants("books", "BOOKS_TOKEN", "Set in books.env"), true),
         (22, wants("books", "MAIL_TOKEN", "Set in books.env"), false),
         (23, wants("mail", "MAIL_TOKEN", "Set in books.env"), false),
+        (24, group("signers"), false),
+        (25, group("post"), false),
     ] {
         cx.simulate_input("the-value");
         asks_for_another(&yard, seq, &other, &view, cx);

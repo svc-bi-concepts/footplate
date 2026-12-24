@@ -1905,6 +1905,7 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
+            | YardEntry::Edge
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => Vec::new(),
@@ -2094,6 +2095,7 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
+            | YardEntry::Edge
             | YardEntry::Depots
             | YardEntry::Connection
             | YardEntry::Telemetry
@@ -2118,6 +2120,7 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
+            | YardEntry::Edge
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => {}
@@ -2824,9 +2827,10 @@ impl Footplate {
                     let listed = stages.iter().map(|(_, routes)| routes.len()).sum();
                     routes_count(listed, line_routes(routes))
                 }),
-                YardEntry::Teammates | YardEntry::Grants | YardEntry::PairPhone => {
-                    self.people_words(entry, model)
-                }
+                YardEntry::Teammates
+                | YardEntry::Grants
+                | YardEntry::PairPhone
+                | YardEntry::Edge => self.people_words(entry, model),
                 YardEntry::Depots => self.depots_words(model),
                 YardEntry::AgentsYou
                 | YardEntry::Connection
@@ -3165,6 +3169,7 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
+            | YardEntry::Edge
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => body,
@@ -3198,6 +3203,7 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
+            | YardEntry::Edge
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => None,
@@ -3228,6 +3234,7 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
+            | YardEntry::Edge
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => None,
@@ -4905,6 +4912,7 @@ impl Footplate {
                 | YardEntry::Teammates
                 | YardEntry::Grants
                 | YardEntry::PairPhone
+                | YardEntry::Edge
                 | YardEntry::Connection
                 | YardEntry::Telemetry
                 | YardEntry::StartAtLogin => {}

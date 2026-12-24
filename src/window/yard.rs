@@ -4,7 +4,7 @@
 //! The view itself, its tile and two of the operator's pages (Agent Groups
 //! and Routing) are [`super::agents`]'s, Providers is
 //! [`super::providers`]'s, and Teammates, Grants and Pair a Phone are
-//! [`super::access`]'s.
+//! [`super::access`]'s; Reach From Anywhere is [`super::edge`]'s.
 //!
 //! An entry is listed where at least one of its rows is drawn for the
 //! window, by each row's own condition ([`listed`]): Agents & You and
@@ -59,7 +59,7 @@ pub(crate) enum YardEntry {
     Routing,
     /// How the yard's agents work with its operator and the line they know
     /// about them, read and set through the yardr of the yard's home, with
-    /// the Shell cards switch under them.
+    /// the yard's switches under them.
     AgentsYou,
     /// The people of the yard, with who stands where and their Invite.
     Teammates,
@@ -67,6 +67,9 @@ pub(crate) enum YardEntry {
     Grants,
     /// A pairing of one more device of the operator's.
     PairPhone,
+    /// Connecting the yard to its edge, where it is known not to be
+    /// connected: a phone paired there reaches it from any network.
+    Edge,
     /// The yard's depots: the folders and repositories its work is done in,
     /// added, changed and removed through the yardr of the yard's home.
     Depots,
@@ -84,7 +87,7 @@ pub(crate) enum YardEntry {
 
 impl YardEntry {
     /// The entries in the order the list has them.
-    pub const ALL: [YardEntry; 11] = [
+    pub const ALL: [YardEntry; 12] = [
         YardEntry::Providers,
         YardEntry::Groups,
         YardEntry::Routing,
@@ -92,6 +95,7 @@ impl YardEntry {
         YardEntry::Teammates,
         YardEntry::Grants,
         YardEntry::PairPhone,
+        YardEntry::Edge,
         YardEntry::Depots,
         YardEntry::Connection,
         YardEntry::Telemetry,
@@ -108,6 +112,8 @@ impl YardEntry {
             YardEntry::Teammates => "Teammates",
             YardEntry::Grants => "Grants",
             YardEntry::PairPhone => "Pair a Phone",
+            // Short of the page's own title, which the column has no room for.
+            YardEntry::Edge => "Reach From Anywhere",
             YardEntry::Depots => "Depots",
             YardEntry::Connection => "Connection",
             YardEntry::Telemetry => "Telemetry",
@@ -125,6 +131,7 @@ impl YardEntry {
             YardEntry::Teammates => "teammates",
             YardEntry::Grants => "grants",
             YardEntry::PairPhone => "pairing",
+            YardEntry::Edge => "edge",
             YardEntry::Depots => "depots",
             YardEntry::Connection => "connection",
             YardEntry::Telemetry => "telemetry",
@@ -138,6 +145,7 @@ impl YardEntry {
             YardEntry::Teammates => Some(Selected::Teammates),
             YardEntry::Grants => Some(Selected::Grants),
             YardEntry::PairPhone => Some(Selected::Pairing),
+            YardEntry::Edge => Some(Selected::Edge),
             _ => None,
         }
     }
@@ -209,7 +217,9 @@ impl Group {
             | YardEntry::Groups
             | YardEntry::Routing
             | YardEntry::AgentsYou => Group::Agents,
-            YardEntry::Teammates | YardEntry::Grants | YardEntry::PairPhone => Group::People,
+            YardEntry::Teammates | YardEntry::Grants | YardEntry::PairPhone | YardEntry::Edge => {
+                Group::People
+            }
             YardEntry::Depots
             | YardEntry::Connection
             | YardEntry::Telemetry
@@ -241,8 +251,9 @@ pub(crate) fn grouped(listed: &[YardEntry]) -> Vec<(Group, Vec<YardEntry>)> {
 /// hosted yard does to no request down the link), and whether the yard is
 /// one of this machine whose system the yardr of its home has not said
 /// has no service manager (`Footplate::login_offered`), whether the window
-/// is the operator's, and whether it is offered the pairing
-/// (`Model::pair_offered`).
+/// is the operator's, whether it is offered the pairing
+/// (`Model::pair_offered`), and whether the connecting to the edge
+/// (`Model::edge_offered`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Facts {
     /// The yard answers, or it did in this run and is asked again: what was
@@ -253,6 +264,7 @@ pub(crate) struct Facts {
     pub login: bool,
     pub operator: bool,
     pub pairing: bool,
+    pub edge: bool,
 }
 
 /// The entries the window lists, in the list's order: each where at least
@@ -280,6 +292,7 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
             // the yard tells of them, and changed where it runs.
             YardEntry::Depots => facts.held && facts.operator,
             YardEntry::PairPhone => facts.held && facts.pairing,
+            YardEntry::Edge => facts.held && facts.edge,
             // The switch is drawn from the yard's answer to the operator.
             YardEntry::Telemetry => facts.held && facts.telemetry,
             // The switch is drawn from the yardr of the yard's home, which
@@ -529,6 +542,7 @@ impl Footplate {
             login: self.login_offered(),
             operator: self.model.as_ref().is_some_and(Model::is_operator),
             pairing: self.model.as_ref().is_some_and(Model::pair_offered),
+            edge: self.model.as_ref().is_some_and(Model::edge_offered),
         })
     }
 
@@ -549,7 +563,7 @@ impl Footplate {
     pub(crate) fn agents_you_words(&self) -> Option<String> {
         let style = (self.operator_read && self.model.as_ref().is_some_and(Model::is_operator))
             .then_some(self.operator_style);
-        agents_you_count(style, self.shell_cards_shown())
+        agents_you_count(style, self.yard_switch_shown(&model::YARD_SWITCHES[0]))
     }
 
     /// Asks yardr for Agents & you as the entry comes to show, whatever
@@ -715,11 +729,11 @@ impl Footplate {
     }
 
     /// Agents & you's page: how the yard's agents work with its operator,
-    /// and the line they know about you, with the Shell cards switch in a
-    /// group of its own. A yard of this machine is read and set through the
+    /// and the line they know about you, with the yard's switches in a
+    /// group of their own. A yard of this machine is read and set through the
     /// yardr of its home; one at an address keeps its style and about line
-    /// where it runs, and the page says whose they are, read-only. The Shell
-    /// cards switch turns there only where Settings told the key. The styles
+    /// where it runs, and the page says whose they are, read-only. A
+    /// switch turns there only where Settings told its key. The styles
     /// are `listed` one under the other where the pane has no room for them
     /// side by side.
     pub(crate) fn agents_you_page(
@@ -730,13 +744,10 @@ impl Footplate {
     ) -> Vec<Div> {
         let switch_for = self.switch_for();
         let operator = self.model.as_ref().is_some_and(Model::is_operator);
-        // It turns by the yard's call, so on a yard at an address too, where
+        // They turn by the yard's call, so on a yard at an address too, where
         // the page's own rows are read-only. An entry that names no yard
         // home changes nothing.
-        let shell_cards = match &switch_for {
-            SwitchFor::Near(_) | SwitchFor::Far => self.shell_cards_row(palette, cx),
-            SwitchFor::NoHome => None,
-        };
+        let switches = self.yard_switches_group(palette, cx);
         let page = match switch_for {
             SwitchFor::NoHome => setting_note(
                 "agents no home",
@@ -748,7 +759,7 @@ impl Footplate {
                 setting_note("agents read only", self.read_only_words(), palette)
             }
         };
-        page_of(std::iter::once(page).chain(shell_cards))
+        page_of(std::iter::once(page).chain(switches))
     }
 
     /// The group of the operator's own settings: the style, which is saved
@@ -1042,7 +1053,7 @@ impl Footplate {
 
     /// Telemetry's page, for the operator's window alone on a yard that
     /// serves the calls. The switch with its state, and under it the consent
-    /// words it is turned on under, which stay in view as the Shell cards
+    /// words it is turned on under, which stay in view as a switch's
     /// sentence does. While it is on, the install id with a copy of it, and
     /// the next request with how its data is deleted, the last of the
     /// consent words, over the payload as the yard returns it. Nothing turns
@@ -1353,6 +1364,7 @@ mod tests {
                         YardEntry::Teammates,
                         YardEntry::Grants,
                         YardEntry::PairPhone,
+                        YardEntry::Edge,
                     ],
                 ),
                 (
@@ -1382,7 +1394,7 @@ mod tests {
     }
 
     #[test]
-    fn the_view_has_eleven_entries_and_a_step_goes_round_the_ones_listed() {
+    fn the_view_has_twelve_entries_and_a_step_goes_round_the_ones_listed() {
         assert_eq!(
             YardEntry::ALL.map(YardEntry::title),
             [
@@ -1393,6 +1405,7 @@ mod tests {
                 "Teammates",
                 "Grants",
                 "Pair a Phone",
+                "Reach From Anywhere",
                 "Depots",
                 "Connection",
                 "Telemetry",
@@ -1403,7 +1416,7 @@ mod tests {
         let all = YardEntry::ALL;
         let mut entry = YardEntry::Providers;
         let mut seen = Vec::new();
-        for _ in 0..12 {
+        for _ in 0..13 {
             entry = step(&all, entry, 1);
             seen.push(entry);
         }
@@ -1416,6 +1429,7 @@ mod tests {
                 YardEntry::Teammates,
                 YardEntry::Grants,
                 YardEntry::PairPhone,
+                YardEntry::Edge,
                 YardEntry::Depots,
                 YardEntry::Connection,
                 YardEntry::Telemetry,
@@ -1447,7 +1461,7 @@ mod tests {
     #[test]
     fn an_entry_is_listed_where_one_of_its_rows_is_drawn_for_the_window() {
         use YardEntry::{
-            AgentsYou, Connection, Depots, Grants, Groups, PairPhone, Providers, Routing,
+            AgentsYou, Connection, Depots, Edge, Grants, Groups, PairPhone, Providers, Routing,
             StartAtLogin, Teammates, Telemetry,
         };
         let facts = |held, providers, telemetry| Facts {
@@ -1457,6 +1471,7 @@ mod tests {
             login: false,
             operator: false,
             pairing: false,
+            edge: false,
         };
         let near = |held, providers, telemetry| Facts {
             login: true,
@@ -1526,6 +1541,22 @@ mod tests {
             [AgentsYou, Teammates, Grants, Depots, Connection]
         );
         assert_eq!(operator(false, true), [AgentsYou, Connection]);
+        // The edge's stands under the pairing's, where that is offered too.
+        let edge = |held| {
+            listed(Facts {
+                operator: true,
+                pairing: true,
+                edge: true,
+                ..facts(held, false, false)
+            })
+        };
+        assert_eq!(
+            edge(true),
+            [
+                AgentsYou, Teammates, Grants, PairPhone, Edge, Depots, Connection
+            ]
+        );
+        assert_eq!(edge(false), [AgentsYou, Connection]);
     }
 
     /// The entry shown is the one chosen while it is listed, and else the

@@ -158,6 +158,8 @@ pub const STATES: &[&str] = &[
     "yard-shell-cards-far",
     "yard-shell-cards-far-confirm",
     "yard-shell-cards-far-on",
+    "yard-switches",
+    "yard-general-cards-confirm",
     "voice",
     "voice-ready",
     "voice-draft",
@@ -176,6 +178,7 @@ pub const STATES: &[&str] = &[
     "answered",
     "setup",
     "setup-terminal",
+    "setup-login",
     "setup-other",
     "setup-linux",
     "setup-copy",
@@ -193,6 +196,7 @@ pub const STATES: &[&str] = &[
     "grants",
     "pairing",
     "pairing-new",
+    "edge-connect",
     "pair-ask",
     "pair-qr",
     "pair-ended",
@@ -1627,6 +1631,7 @@ impl ShotYard {
                 | "refusal"
                 | "setup"
                 | "setup-terminal"
+                | "setup-login"
                 | "setup-other"
                 | "setup-linux"
                 | "setup-copy"
@@ -1968,12 +1973,13 @@ fn stand_voice() -> Talking {
 
 /// The run for `state`: the fake yard serves it, and the run's socket
 /// points there. For `stopped`, `refusal`, `setup`, `setup-terminal`,
-/// `setup-other`, `setup-linux`, `setup-copy` and `hosted` no yard listens:
+/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy` and `hosted` no yard listens:
 /// the socket names a directory that holds none, so the window opens on a
 /// yard that is down, and the switch says the stopped one is stopped. The
 /// refusal shot is the first screen, with the pairing's fields open on it;
 /// the setup shot is the first run posed at step 2, the setup-terminal shot
-/// at the step that asks about the PATH line, and the setup-other shot at
+/// at the step that asks about the PATH line, the setup-login shot at a
+/// device sign-in with its code, and the setup-other shot at
 /// the step that lists what the machine has, with a claude that is not
 /// Claude Code; the setup-linux and setup-copy shots are that step on a
 /// Linux box, with herdr to install in one click and with herdr's command
@@ -2832,6 +2838,18 @@ pub(crate) fn setup_doctor() -> crate::setup::Doctor {
     .expect("the setup shot's doctor")
 }
 
+/// The page of the `setup-login` shot: a device sign-in with its code, and
+/// the sentence to read before it.
+pub(crate) fn setup_page() -> crate::setup::Page {
+    crate::setup::Page {
+        url: "https://auth.openai.com/codex/device".to_string(),
+        code: Some("ABCD-1234".to_string()),
+        note: Some(
+            "First turn on the device code sign-in in ChatGPT's security settings.".to_string(),
+        ),
+    }
+}
+
 /// Doctor's answer for the `setup-other` shot: git and herdr installed, a
 /// claude on PATH that answers its version flag as another program, in the
 /// shape yardr gives it (the item itself, with what it printed and the way to
@@ -3584,6 +3602,8 @@ fn populate(yard: &Yard, state: &str) {
         | "yard-shell-cards-far"
         | "yard-shell-cards-far-confirm"
         | "yard-shell-cards-far-on"
+        | "yard-switches"
+        | "yard-general-cards-confirm"
         | "voice"
         | "voice-ready"
         | "voice-draft"
@@ -3917,19 +3937,30 @@ fn populate(yard: &Yard, state: &str) {
                 );
             }
             // The Shell cards shots: the switch off (and its confirm), on,
-            // and on a yard from before the switch, which tells none; and
-            // the same off, confirm and on of a yard at an address.
+            // and on a yard from before the switch, which tells none (so
+            // the two under it stand at their defaults); and
+            // the same off, confirm and on of a yard at an address. The
+            // two switches under it stand at their defaults there as well,
+            // and as the operator left them in their own shots.
             match state {
                 "yard-shell-cards"
                 | "yard-shell-cards-confirm"
                 | "yard-shell-cards-far"
                 | "yard-shell-cards-far-confirm" => yard.answer(
                     "Settings",
-                    r#"{"result": {"operator": "jo", "shell_cards": "false"}}"#,
+                    r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "true", "auto_upgrade": "off"}}"#,
                 ),
                 "yard-shell-cards-on" | "yard-shell-cards-far-on" => yard.answer(
                     "Settings",
-                    r#"{"result": {"operator": "jo", "shell_cards": "true"}}"#,
+                    r#"{"result": {"operator": "jo", "shell_cards": "true", "general_cards": "true", "auto_upgrade": "off"}}"#,
+                ),
+                "yard-switches" => yard.answer(
+                    "Settings",
+                    r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "true", "auto_upgrade": "notify"}}"#,
+                ),
+                "yard-general-cards-confirm" => yard.answer(
+                    "Settings",
+                    r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "false", "auto_upgrade": "notify"}}"#,
                 ),
                 _ => {}
             }
@@ -4055,6 +4086,17 @@ fn populate(yard: &Yard, state: &str) {
                     "qr": "https://edge.example.com#K7QM-2XPD#jo/demo"}})
                 .to_string(),
             );
+        }
+        "edge-connect" => {
+            // The edge's pane as it waits for the approval, which the
+            // window poses: the yard itself says nothing of it. No asks,
+            // so decisions opens on the pane.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
         }
         "pair-ask" => {
             // A pairing run ask's card: the yard's weight and sentences,
@@ -8553,7 +8595,7 @@ mod tests {
     /// of the yard, so the window is for its operator, jo, and the state
     /// opens where the shot says. A state added to [`STATES`] lands in the
     /// unreachable arm until it is covered here. `stopped`, `refusal`,
-    /// `setup`, `setup-terminal`, `setup-other`, `setup-linux`, `setup-copy`
+    /// `setup`, `setup-terminal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`
     /// and `hosted` listen nowhere:
     /// their run's socket names a yard that is down.
     #[test]
@@ -8577,6 +8619,7 @@ mod tests {
                     | "refusal"
                     | "setup"
                     | "setup-terminal"
+                    | "setup-login"
                     | "setup-other"
                     | "setup-linux"
                     | "setup-copy"
@@ -8790,6 +8833,8 @@ mod tests {
                 | "yard-shell-cards-far"
                 | "yard-shell-cards-far-confirm"
                 | "yard-shell-cards-far-on"
+                | "yard-switches"
+                | "yard-general-cards-confirm"
                 | "voice"
                 | "voice-ready"
                 | "voice-draft"
@@ -8848,13 +8893,25 @@ mod tests {
                         assert!(preview.request.is_some(), "{state}");
                         assert!(!loaded.telemetry_unserved, "{state}");
                     }
-                    // The switch the Shell cards shots stand on.
-                    if state.starts_with("yard-shell-cards") {
-                        assert_eq!(
-                            loaded.shell_cards.unwrap_or(false),
-                            state.ends_with("-on"),
-                            "{state}"
-                        );
+                    // The switches the Shell cards shots and the ones of
+                    // the three stand on, in the table's order.
+                    let stand = match *state {
+                        "yard-shell-cards-old" => Some([None; 3]),
+                        "yard-switches" => Some([Some(false), Some(true), Some(true)]),
+                        "yard-general-cards-confirm" => {
+                            Some([Some(false), Some(false), Some(true)])
+                        }
+                        state if state.starts_with("yard-shell-cards") => {
+                            Some([Some(state.ends_with("-on")), Some(true), Some(false)])
+                        }
+                        _ => None,
+                    };
+                    if let Some(stand) = stand {
+                        let told = [0, 1, 2].map(|at| {
+                            let key = crate::model::YARD_SWITCHES[at].key;
+                            loaded.switches.get(key).copied()
+                        });
+                        assert_eq!(told, stand, "{state}");
                     }
                     // The depots of the demo change by the words footplate's
                     // own commands say to yardr.
@@ -10769,6 +10826,12 @@ mod tests {
                     assert_eq!(loaded.operator, "jo", "{state}");
                     assert!(loaded.pairing.is_none(), "{state}");
                     assert!(!loaded.pairing_too_old, "{state}");
+                }
+                "edge-connect" => {
+                    // The row is offered where a phone can be paired.
+                    assert!(loaded.asks.open.is_empty(), "{state}");
+                    assert_eq!(loaded.operator, "jo", "{state}");
+                    assert!(loaded.near, "{state}");
                 }
                 "screen" => {
                     // The captured pane the overlay opens with: the call

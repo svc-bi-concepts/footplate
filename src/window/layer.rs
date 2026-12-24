@@ -71,8 +71,8 @@ pub(crate) enum Layer {
     RouteDelete,
     /// The question before a depot is removed.
     DepotRemoval,
-    /// The question before Shell cards are switched on.
-    ShellCards,
+    /// The question before one of the yard's switches is turned on.
+    YardSwitch,
     /// The question before a sign-in is removed.
     SignInRemoval,
     Settings,
@@ -168,8 +168,8 @@ impl Footplate {
                 on(YardEntry::Depots) && self.depots.confirm.is_some(),
             ),
             (
-                Layer::ShellCards,
-                on(YardEntry::AgentsYou) && self.shell_cards_confirm,
+                Layer::YardSwitch,
+                on(YardEntry::AgentsYou) && self.yard_switch_confirm.is_some(),
             ),
             (
                 Layer::SignInRemoval,
@@ -264,7 +264,7 @@ impl Footplate {
             | Layer::Usage
             | Layer::Invite
             | Layer::GroupPrompt
-            | Layer::ShellCards
+            | Layer::YardSwitch
             | Layer::SignInRemoval
             | Layer::Settings
             | Layer::FirstRun

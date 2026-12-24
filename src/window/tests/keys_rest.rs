@@ -67,7 +67,7 @@ fn under(layer: Layer) -> Under {
         | Layer::RouteEdit
         | Layer::RouteDelete
         | Layer::DepotRemoval
-        | Layer::ShellCards
+        | Layer::YardSwitch
         | Layer::SignInRemoval
         | Layer::Settings
         | Layer::Yard
@@ -127,7 +127,7 @@ fn own(layer: Layer) -> &'static [&'static str] {
         | Layer::Usage
         | Layer::Invite
         | Layer::GroupPrompt
-        | Layer::ShellCards
+        | Layer::YardSwitch
         | Layer::SignInRemoval
         | Layer::BuildEditor
         | Layer::FirstRun
@@ -288,7 +288,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         route_edit,
         route_delete,
         depot_removal,
-        shell_cards,
+        yard_switch,
         band_popover,
         menu,
         card_menu,
@@ -301,6 +301,9 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         // Where the panel or the editor above is, and what is typed in it.
         agents_you: _,
         prompt_typed: _,
+        // A connect of the yard to its edge that waits for the approval: its
+        // page is one of the Yard view's, and Esc stops it first.
+        edge_connect: _,
         // Another name typed in a yard's row of the settings: it stands in
         // their pane, over nothing. Esc gives it up first.
         yard_rename: _,
@@ -359,7 +362,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         (Layer::RouteEdit, route_edit),
         (Layer::RouteDelete, route_delete),
         (Layer::DepotRemoval, depot_removal),
-        (Layer::ShellCards, shell_cards),
+        (Layer::YardSwitch, yard_switch),
         (Layer::SignInRemoval, band_popover),
         (Layer::Settings, settings),
         (Layer::Yard, yard),
@@ -651,7 +654,7 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
                 cx.notify();
             });
         }
-        Layer::ShellCards => {
+        Layer::YardSwitch => {
             entry(cx, "agents-you", "shell cards switch");
             click_on(cx, "shell cards switch");
         }
@@ -666,8 +669,10 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
         Layer::FirstRun => view.update_in(cx, |v, window, cx| {
             let (means, socket) = (with.means.clone(), v.env.socket.clone());
             let (name, handle) = (v.name.clone(), v.handle);
-            let first_run =
-                cx.new(|cx| firstrun::FirstRun::new(means, &socket, &name, handle, window, cx));
+            let selection = v.selection.clone();
+            let first_run = cx.new(|cx| {
+                firstrun::FirstRun::new(means, &socket, &name, &selection, handle, window, cx)
+            });
             window.focus(&first_run.focus_handle(cx), cx);
             v.first_run = Some(first_run);
             cx.notify();

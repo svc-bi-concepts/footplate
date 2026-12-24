@@ -44,6 +44,7 @@ mod context;
 mod decide;
 mod depot;
 mod depots;
+mod edge;
 mod feedback;
 mod find_yard;
 mod firstrun;
@@ -99,8 +100,8 @@ pub(crate) use metrics::{RADIUS_CARD, RADIUS_CONTROL, WINDOW_MIN, WINDOW_MIN_H};
 use rail::{AskText, Film, ImageOpen, Picture, PictureMenu, ViewUp};
 use screen::ScreenOpen;
 use state::{
-    About, Adding, Anchor, ApprovalPairing, Away, Held, MailSeen, OperatorBusy, Piece, Place,
-    SwitchBusy, Talk,
+    About, Adding, Anchor, ApprovalPairing, Away, EdgeConnecting, Held, MailSeen, OperatorBusy,
+    Piece, Place, SwitchBusy, Talk,
 };
 use words::count_words;
 
@@ -252,6 +253,7 @@ actions!(
         OpenTeammates,
         OpenGrants,
         OpenPairing,
+        OpenEdge,
         OpenDepots,
         OpenConnection,
         OpenTelemetry,
@@ -1356,6 +1358,15 @@ pub struct Footplate {
     /// The question before a yard is taken off the list, at its ⋯ in the
     /// settings.
     yard_removing: Option<state::Removal>,
+    /// Where the open yard stands with its edge, as the last reading of the
+    /// switch said, for a model made after it. None before one.
+    switch_edge: Option<Result<setup::EdgeStatus, String>>,
+    /// How many connects ended connected: a reading of the switch that began
+    /// before one says nothing newer of the edge.
+    edge_told: u64,
+    /// The connect the edge's pane waits on, and why the last one failed.
+    edge_connect: Option<EdgeConnecting>,
+    edge_failed: Option<String>,
     /// Agents & you in the Yard view: the near yard's operator settings.
     /// The chosen style, the line about the operator as it is typed, what
     /// of the two is underway, whether the yard's own stand in them, and
@@ -1383,11 +1394,13 @@ pub struct Footplate {
     /// read with the yard.
     telemetry_busy: Option<bool>,
     telemetry_said: Option<String>,
-    /// The Shell cards switch in the Yard view's Agents & you: its confirm standing at it
-    /// before it turns on, and its change underway, if one is. Where the
-    /// switch stands, and what its last change came to, are the model's.
-    shell_cards_confirm: bool,
-    shell_cards_busy: Option<bool>,
+    /// The yard's switches in the Yard view's Agents & you
+    /// (`model::YARD_SWITCHES`), by key: the one whose confirm stands at it
+    /// before it turns on, and each change underway, with where it turns
+    /// to. Where a switch stands, and what its last change came to, are the
+    /// model's.
+    yard_switch_confirm: Option<&'static str>,
+    yard_switch_busy: HashMap<&'static str, bool>,
     telemetry_copied: Option<String>,
     /// The row to open once the yard has it: the yardmaster's, after the
     /// first run, whose yard may not have answered yet.
@@ -2147,6 +2160,10 @@ impl Footplate {
             stop_from: None,
             stop_let_go: None,
             yard_removing: None,
+            switch_edge: None,
+            edge_told: 0,
+            edge_connect: None,
+            edge_failed: None,
             operator_style: 0,
             operator_about,
             operator_busy: None,
@@ -2159,8 +2176,8 @@ impl Footplate {
             yard_field_escaped: false,
             telemetry_busy: None,
             telemetry_said: None,
-            shell_cards_confirm: false,
-            shell_cards_busy: None,
+            yard_switch_confirm: None,
+            yard_switch_busy: HashMap::new(),
             telemetry_copied: None,
             wanted_row: None,
             system,
@@ -2329,6 +2346,8 @@ impl Render for Footplate {
         self.sync_lines_picker(window, cx);
         self.sync_menus(window, cx);
         self.sync_dialogs(window, cx);
+        // A connect to the edge ends with its pane, however that was left.
+        self.sync_edge();
         // So do People & Access's pages the yard.
         self.sync_people(window, cx);
         self.sync_go_to(window, cx);
@@ -2459,6 +2478,7 @@ impl Render for Footplate {
             }))
             .on_action(cx.listener(|this, _: &EditGroup, window, cx| {
                 match (this.agents_shown(), this.routes_walked()) {
+                    _ if this.edge_open() => this.edge_enter(cx),
                     _ if this.depots_shown() => this.depot_enter(window, cx),
                     (true, true) => this.route_enter(window, cx),
                     (true, false) => this.edit_walked(cx),
@@ -2676,6 +2696,9 @@ mod tests {
     mod delete_line;
     mod depots;
     mod doors;
+    // The page is offered for the socket's yard, by a stand-in script.
+    #[cfg(unix)]
+    mod edge;
     mod editors;
     mod finding_yards;
     mod first_run;
@@ -3267,9 +3290,8 @@ mod tests {
         })
     }
 
-    /// The hash of the image open over the window, if one is. The
-    /// window's debug bounds only ever gain selectors, so what shuts is
-    /// said here, not by a selector going missing.
+    /// The hash of the image open over the window, if one is. What shuts
+    /// is said here.
     fn overlay_image(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
         view.read_with(cx, |v, _| {
             v.image_open.as_ref().map(|open| open.hash.clone())
@@ -3277,9 +3299,8 @@ mod tests {
     }
 
     /// What the full-size view of the image open over the window says of a
-    /// save, if one is open: empty before any. gpui keeps the bounds of a
-    /// selector drawn once, so that what has left the window is read here,
-    /// from the state, and not from `drawn`.
+    /// save, if one is open: empty before any. What has left the window is
+    /// read here, from the state.
     fn overlay_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
         view.read_with(cx, |v, _| {
             v.image_open.as_ref().map(|open| open.said.clone())
@@ -4601,8 +4622,7 @@ mod tests {
 
     /// An overlay standing over the mail hides a letter's actions, and
     /// they are back when the overlay shuts, the pointer unmoved. (Read at
-    /// `reacting`: the window's debug bounds keep every selector once it
-    /// was drawn.)
+    /// `reacting`.)
     #[gpui::test]
     fn a_letter_s_actions_hide_while_an_overlay_stands_over_the_mail(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -4654,9 +4674,8 @@ mod tests {
     /// is told of no leave. The bar of reactions does not wait over that
     /// letter when its conversation is open again, as it waits over none
     /// the pointer is not on, whether the other row was opened by a click
-    /// on it or by the keys. (The window's debug bounds keep every selector
-    /// once it was drawn, so what is drawn is read where the window decides
-    /// it, `reacting`.)
+    /// on it or by the keys. (What is drawn is read where the window
+    /// decides it, `reacting`.)
     #[gpui::test]
     fn the_bar_does_not_wait_over_a_letter_the_pointer_left_while_another_row_was_open(
         cx: &mut TestAppContext,
@@ -4881,8 +4900,7 @@ mod tests {
         assert!(!drawn(cx, &format!("clock 30 {time}")));
     }
 
-    /// Where the text of the mail `seq` is drawn. A text that has gone can
-    /// still answer with its last bounds (see `drawn`).
+    /// Where the text of the mail `seq` is drawn.
     fn text_bounds(cx: &mut VisualTestContext, seq: u64) -> gpui::Bounds<gpui::Pixels> {
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
@@ -5284,6 +5302,94 @@ mod tests {
         assert_eq!(current_ask_of(&view, cx), 4);
         assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Decisions);
         wait(cx, "bead-a read whole", |cx| has_bead(&view, cx, "bead-a"));
+
+        // What the yard says next leaves the person on the card: mail from
+        // the conversation the chip was in, which stays unread, another
+        // card, and the crew read again.
+        let stood = stood_of(&view, cx);
+        assert_eq!(stood.keys, "window");
+        the_yard_goes_on(&yard, &view, cx);
+        assert_eq!(stood_of(&view, cx), stood);
+        assert_eq!(current_ask_of(&view, cx), 4);
+        assert_eq!(unread_of(&view, cx, "yardmaster"), 1);
+
+        // The card answered elsewhere, the next one opens, in Decide.
+        let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+        for ask in queue["result"]["open"].as_array_mut().unwrap() {
+            ask["bead"] = json!("bead-b");
+        }
+        yard.answer("UserAsks", &queue.to_string());
+        yard.emit(r#"{"seq": 31, "kind": "noted", "bead": "bead-a", "actor": "assembly", "at": "2026-10-08T09:33:00Z"}"#);
+        wait_reread(cx, "the next card", |cx| {
+            open_row(&view, cx) == Some(Selected::Decision("bead-b".into()))
+        });
+        assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Decisions);
+        assert_eq!(stood_of(&view, cx).keys, "window");
+        assert_eq!(unread_of(&view, cx, "yardmaster"), 1);
+    }
+
+    /// Where the person stands in the window.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Stood {
+        mode: Mode,
+        row: Option<Selected>,
+        list_offset: gpui::Point<gpui::Pixels>,
+        /// What holds the keys.
+        keys: &'static str,
+        /// The bead of the bead drawer.
+        drawer: Option<String>,
+        /// What the context drawer stands on.
+        context: Option<model::ContextSubject>,
+        /// The view of a plugin whose panel shows.
+        panel: Option<String>,
+        view: model::FlowView,
+        /// Whether the yardmaster's conversation stands beside Build.
+        beside: bool,
+        decided_expanded: bool,
+        expanded: std::collections::HashSet<(String, u64)>,
+    }
+
+    fn stood_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Stood {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let v = view.read(cx);
+            let model = v.model.as_ref().unwrap();
+            let keys = match () {
+                _ if v.focus.is_focused(window) => "window",
+                _ if v.line.focus_handle(cx).is_focused(window) => "line",
+                _ => "elsewhere",
+            };
+            Stood {
+                mode: v.mode(),
+                row: model.selected().cloned(),
+                list_offset: v.rows.offset(),
+                keys,
+                drawer: v.drawer.clone(),
+                context: v.context.as_ref().map(|open| open.subject.clone()),
+                panel: v.panel.plugin.as_ref().map(|plugin| plugin.id.clone()),
+                view: model.flow_view(),
+                beside: model.beside(),
+                decided_expanded: model.decided_expanded(),
+                expanded: model.expanded().clone(),
+            }
+        })
+    }
+
+    /// The yard goes on: the yardmaster writes, a card is asked on another
+    /// bead, and a crew member starts, each read again as its event asks.
+    fn the_yard_goes_on(yard: &Yard, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        let asked = |yard: &Yard| (yard.asked("UserAsks").len(), yard.asked("Crew").len());
+        let (queue, crew) = asked(yard);
+        yard.emit(r#"{"seq": 21, "kind": "mail", "actor": "yardmaster", "data": {"to": "jo", "to_user": true, "text": "Still there?"}, "at": "2026-10-08T09:31:00Z"}"#);
+        yard.emit(r#"{"seq": 22, "kind": "noted", "bead": "yd-shed", "actor": "assembly", "at": "2026-10-08T09:31:01Z"}"#);
+        yard.emit(r#"{"seq": 23, "kind": "crew_started", "actor": "yard", "at": "2026-10-08T09:31:02Z", "data": {"crew": "assembly"}}"#);
+        wait_reread(cx, "the queue and the crew read again", |cx| {
+            let now = asked(yard);
+            now.0 > queue
+                && now.1 > crew
+                && view.read_with(cx, |v, _| v.model.as_ref().unwrap().events_seen()) == 23
+        });
+        cx.run_until_parked();
     }
 
     #[cfg(unix)]
@@ -5856,6 +5962,162 @@ mod tests {
         assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Timetable);
         wait(cx, "bead-a read whole", |cx| has_bead(&view, cx, "bead-a"));
         assert!(drawn(cx, "bead back"));
+
+        // The bead stays open through what the yard says next.
+        let stood = stood_of(&view, cx);
+        the_yard_goes_on(&yard, &view, cx);
+        assert_eq!(stood_of(&view, cx), stood);
+        assert_eq!(unread_of(&view, cx, "yardmaster"), 1);
+    }
+
+    /// A yard that goes away and is read again whole leaves the window where
+    /// the person stood: in Decide on the second ask of a bead, on a flow's
+    /// list with its stage's drawer open, in Build with the yardmaster's
+    /// column beside it, and on a view's panel.
+    #[gpui::test]
+    fn a_yard_lost_and_found_leaves_the_window_where_the_person_stood(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_two_beads(&yard);
+        yard.answer("UserAsks", &asks_three());
+        yard.answer(
+            "Line",
+            &json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    {"stage": "new", "next": ["review"], "other_routes": [], "open": 1},
+                    {"stage": "review", "next": [], "terminal": true,
+                     "other_routes": [], "open": 1}]}], "crew": []}})
+            .to_string(),
+        );
+        let mut flows: Value = serde_json::from_str(&flows_board()).unwrap();
+        let depots = flows["result"]["depots"].as_array_mut().unwrap();
+        for at in 0..30 {
+            depots.push(json!({
+                "name": format!("line-{at}"),
+                "kind": "dir",
+                "travelling": 1,
+                "flows": [{"name": "default", "type": "", "source": "store", "stages": []}],
+                "elsewhere": []
+            }));
+        }
+        flows["result"]["travelling"] = json!(33);
+        yard.answer("Flows", &flows.to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1500.), px(900.)));
+        let dir = tempfile::tempdir().unwrap();
+        let installed = crate::plugins::tests::installed_fixture(dir.path());
+        view.update(cx, |v, cx| {
+            v.installed = installed;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let lost_and_found = |cx: &mut VisualTestContext, place: &str| {
+            let stood = stood_of(&view, cx);
+            view.update(cx, |v, cx| {
+                v.told(Update::Down("the yard went away".into(), "away"), cx)
+            });
+            assert_eq!(stood_of(&view, cx), stood, "{place}, away");
+            let state = session::load(&yard.client(), "jo").unwrap();
+            view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+            assert_eq!(stood_of(&view, cx), stood, "{place}, found again");
+            // What is read as it comes back moves nothing either.
+            the_yard_reads_again(&yard, &view, cx);
+            assert_eq!(stood_of(&view, cx), stood, "{place}, read again");
+        };
+
+        // Decide, on the second of the bead's asks.
+        click_on(cx, "rail decisions");
+        view.update(cx, |v, cx| v.select_ask("bead-a".into(), 4, cx));
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                let effects = m.toggle_decided();
+                m.toggle_expand("bead-a", 4);
+                m.toggle_texts("bead-a", 4);
+                effects
+            })
+        });
+        let decision_stand = stood_of(&view, cx);
+        assert!(decision_stand.decided_expanded);
+        assert!(decision_stand.expanded.contains(&("bead-a".into(), 4)));
+        lost_and_found(cx, "Decide");
+        assert_eq!(current_ask_of(&view, cx), 4);
+        assert!(view.read_with(cx, |v, _| {
+            v.model.as_ref().is_some_and(model::Model::decided_expanded)
+        }));
+
+        // Lines, on a flow's list, with the drawer of a stage.
+        to_timetable(&view, cx);
+        open_flow_list(&view, cx, "yardr", "default");
+        assert!(view.read_with(cx, |v, _| v.rows.max_offset().y > px(0.)));
+        scroll_on(cx, "rows", gpui::point(px(0.), px(-300.)));
+        let tree_offset = view.read_with(cx, |v, _| v.rows.offset().y);
+        assert!(
+            tree_offset < px(0.),
+            "the Lines tree did not scroll: {tree_offset:?}"
+        );
+        lost_and_found(cx, "Lines");
+        view.update(cx, |v, cx| {
+            v.open_context(
+                "yardr".into(),
+                "default".into(),
+                String::new(),
+                "new".into(),
+                cx,
+            )
+        });
+        let line_read = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().line_read_for("yardr").is_some()
+            })
+        };
+        wait(cx, "the drawer's line", line_read);
+        lost_and_found(cx, "a stage's drawer");
+        wait(cx, "the drawer's line again", line_read);
+
+        // Build, with the conversation beside it and words typed in it.
+        view.update(cx, |v, cx| {
+            v.shut_context(cx);
+            v.set_flow_view(model::FlowView::Build, cx);
+            v.change(cx, |m| m.set_build_chat(true));
+        });
+        wait(cx, "Build's line", line_read);
+        assert!(stood_of(&view, cx).beside, "the column stands beside Build");
+        view.update_in(cx, |v, window, cx| {
+            v.set_line_in_window("move the".into(), Some(window), cx)
+        });
+        lost_and_found(cx, "Build");
+        wait(cx, "Build's line again", line_read);
+        assert_eq!(typed(&view, cx), "move the");
+
+        // A view's panel.
+        click_on(cx, "rail stops");
+        assert_eq!(stood_of(&view, cx).panel.as_deref(), Some("stops"));
+        lost_and_found(cx, "a view's panel");
+    }
+
+    /// The reads that an event asks for, asked for by hand: the queue, the
+    /// crew, the lines and the linked yards, each of which looks for the
+    /// open row again.
+    fn the_yard_reads_again(yard: &Yard, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        let reads = ["Crew", "Flows", "Peers"];
+        let asked = reads.map(|read| yard.asked(read).len());
+        view.update(cx, |v, cx| {
+            v.run(
+                vec![
+                    model::Effect::Asks(model::Width::Whole),
+                    model::Effect::Crew,
+                    model::Effect::Flows,
+                    model::Effect::Peers,
+                ],
+                cx,
+            )
+        });
+        wait(cx, "the yard read again", |_| {
+            reads
+                .iter()
+                .zip(asked)
+                .all(|(read, before)| yard.asked(read).len() > before)
+        });
+        cx.run_until_parked();
     }
 
     /// The drawer holds the window's right at its grown width, and the
@@ -6087,10 +6349,8 @@ mod tests {
 
         // Back in the conversation: clicking ask 2's chip still opens it in
         // Decide.
-        view.update(cx, |v, cx| {
-            v.change(cx, |m| {
-                m.select(Selected::Conversation("yardmaster".into()))
-            })
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Conversation("yardmaster".into()), window, cx)
         });
         cx.run_until_parked();
         click(cx, 12, mail, 6, 1.);
@@ -6103,10 +6363,8 @@ mod tests {
         // 2 inline and click Answer. Decide's AnswerAsk call goes once, the
         // composer draft stays untouched, Decide lists ask 4 answered, and the
         // inline card switches to its answered state with no live pick.
-        view.update(cx, |v, cx| {
-            v.change(cx, |m| {
-                m.select(Selected::Conversation("yardmaster".into()))
-            })
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Conversation("yardmaster".into()), window, cx)
         });
         cx.run_until_parked();
         cx.simulate_input("keep this draft");
@@ -11526,8 +11784,7 @@ yardr.dev
         assert!(drawn(cx, &format!("page row {page}")));
         assert!(drawn(cx, &format!("page open {page}")));
         assert!(drawn(cx, &format!("page save {page}")));
-        // No absence of "start it" is asserted: gpui's test keeps the
-        // bounds of what an earlier frame drew.
+        // No absence of "start it" is asserted.
         assert!(drawn(cx, &format!("page run {page}")));
         // A "yes" is never asked again.
         let asked = hits.load(Ordering::SeqCst);
@@ -15291,9 +15548,8 @@ yardr.dev
     /// on it draws the next page. The filter searches the whole history, so
     /// it finds an ask past the page. Closing and opening starts at the
     /// first page again, and a mail's chip for an ask past the page draws
-    /// down to it. The test's frame keeps the bounds of what it drew once,
-    /// so each row is looked for before it has been drawn, and what is gone
-    /// is read from the model.
+    /// down to it. Each row is looked for before it has been drawn, and
+    /// what is gone is read from the model.
     #[gpui::test]
     fn the_opened_history_draws_a_page_and_its_more_row_draws_the_next(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -15468,8 +15724,7 @@ yardr.dev
         });
         to_decisions(&view, cx);
         open_decided(&view, cx, "bead-d", 23);
-        // The pair stands folded; its rows were never drawn. (What was
-        // drawn once stays in the test's bounds map, so only the model
+        // The pair stands folded; its rows were never drawn. (The model
         // says what hiding hides.)
         assert!(drawn(cx, "decided fold bead-d 22"));
         assert!(!drawn(cx, "decided head bead-d 22"));
@@ -17303,8 +17558,7 @@ yardr.dev
             base
         );
         assert!(drawn(cx, "view reset") && !drawn(cx, "view save"));
-        // Said no longer: the test frame's bounds only ever grow, so
-        // what is gone is read, not drawn.
+        // Said no longer: what is gone is read, not drawn.
         assert_eq!(view.read_with(cx, |v, _| v.view_said.clone()), None);
         wait(cx, "the web view", |cx| {
             view_answered(&view, cx) == Some(Reach::Up)
@@ -17395,8 +17649,7 @@ yardr.dev
             base
         );
         assert!(drawn(cx, "run reset") && !drawn(cx, "run save"));
-        // Said no longer: the test frame's bounds only ever grow, so
-        // what is gone is read, not drawn.
+        // Said no longer: what is gone is read, not drawn.
         assert_eq!(view.read_with(cx, |v, _| v.run_said.clone()), None);
         wait(cx, "the run base", |cx| {
             run_answered(&view, cx) == Some(Reach::Up)
@@ -18153,8 +18406,7 @@ yardr.dev
         assert_eq!(settings_of(&view, cx).voice_microphone, HEADSET);
         assert_eq!(shown(cx), format!("{HEADSET} (not found)"));
         assert!(drawn(cx, &format!("voice microphone {BUILT_IN}")));
-        // Said no longer: the frame's bounds only ever grow, so what is gone
-        // is read, not drawn.
+        // Said no longer: what is gone is read, not drawn.
         assert_eq!(
             view.read_with(cx, |v, _| v.voice_inputs.clone()),
             Some(vec![microphone("MacBook Pro Microphone", BUILT_IN)])
@@ -18223,8 +18475,7 @@ yardr.dev
         });
         let kept_here = (Some(true), "Kept on this machine".to_string());
         assert_eq!(key_says(&view, cx), kept_here);
-        // Said no longer: the test frame's bounds only ever grow, so
-        // what is gone is read, not drawn.
+        // Said no longer: what is gone is read, not drawn.
         assert_eq!(view.read_with(cx, |v, _| v.voice_said.clone()), None);
         assert!(
             !std::fs::read_to_string(&file)
@@ -18573,10 +18824,8 @@ yardr.dev
         })
     }
 
-    /// Taps the composer's button, which must be `face`. The faces stand in
-    /// one place, and a selector once drawn keeps its bounds in a test frame:
-    /// a tap on the name of a face that is gone would land on the one that
-    /// stands, so the face is read first.
+    /// Taps the composer's button, which must be `face`: the face is read
+    /// first.
     fn tap(view: &Entity<Footplate>, cx: &mut VisualTestContext, face: Button) {
         assert_eq!(button_of(view, cx), face);
         click_on(
@@ -19558,8 +19807,7 @@ yardr.dev
             |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.voice_refusal.clone());
 
         // Nothing is refused yet, so the Voice section has nothing of it to
-        // say. (Read before any refusal is drawn: a drawn element's bounds
-        // never clear.)
+        // say. (Read before any refusal is drawn.)
         cx.simulate_keystrokes("secondary-,");
         click_on(cx, "settings section voice");
         assert!(drawn(cx, "voice key"));
@@ -19888,10 +20136,8 @@ yardr.dev
     /// with their counts at the right: "Decisions" over the open
     /// questions, "Timetable" over the arrivals row. Each head stands
     /// whatever the yard holds, in its own mode alone; chat's groups
-    /// stand under their own heads instead. What was drawn stays drawn
-    /// to the tests, so a head's absence is said only where it was never
-    /// drawn: the window opens in decisions, and the timetable's head is
-    /// said away there.
+    /// stand under their own heads instead. The window opens in decisions,
+    /// and the timetable's head is said away there.
     #[gpui::test]
     fn the_sections_stand_under_their_titles_with_their_counts(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -19996,9 +20242,8 @@ yardr.dev
         assert!(drawn(cx, "row name yardmaster"));
         assert!(drawn(cx, "row yard"));
         assert!(!drawn(cx, "row arrivals"));
-        // The Decisions head stands in decisions, over no rows. (What
-        // was drawn stays drawn to the tests, so the groups gone from
-        // the list are not said here.)
+        // The Decisions head stands in decisions, over no rows. (The
+        // groups gone from the list are not said here.)
         to_decisions(&view, cx);
         cx.run_until_parked();
         // Decide's column says in one line that nothing waits, with no head
@@ -20215,8 +20460,7 @@ yardr.dev
         assert_eq!(yard.asked("SourceGrants").len(), 1);
         assert_eq!(notice(&view, cx), "");
         // Back in chat: no notice, and the words stand in the grants pane
-        // alone. (What was drawn stays drawn to the tests, so the words
-        // gone from the pane are not said here.)
+        // alone. (The words gone from the pane are not said here.)
         to_chat(&view, cx);
         cx.run_until_parked();
         assert_eq!(notice(&view, cx), "");
@@ -20348,8 +20592,7 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(screen_of(&view, cx), model::SCREEN_ON_THE_YARD);
         assert_eq!(far.asked("SessionScreen").len(), 2);
-        // The Screen goes from the window. (What was drawn stays drawn to
-        // the tests, so the model says it, not the frame.)
+        // The Screen goes from the window. (The model says it.)
         click_on(cx, "screen close");
         cx.run_until_parked();
         assert_eq!(overlay_screen(&view, cx), None);
@@ -20635,8 +20878,7 @@ yardr.dev
         assert_eq!(yard.asked("Teammates").len(), 1);
         assert_eq!(notice(&view, cx), "");
         // Back in chat: no notice, and the words stand in the teammates
-        // pane alone. (What was drawn stays drawn to the tests, so the
-        // words gone from the pane are not said here.)
+        // pane alone. (The words gone from the pane are not said here.)
         to_chat(&view, cx);
         cx.run_until_parked();
         assert_eq!(notice(&view, cx), "");
@@ -21335,6 +21577,7 @@ yardr.dev
         cx.run_until_parked();
         assert!(drawn(cx, "row teammates"));
         assert!(!drawn(cx, "row pairing"));
+        assert!(!drawn(cx, "row edge"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert!(model.is_operator());
@@ -21695,7 +21938,7 @@ yardr.dev
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(
-                model.shell_cards_said(),
+                model.switch_said(model::SHELL_CARDS),
                 Some("turning shell_cards on is weighty")
             );
         });
@@ -21717,8 +21960,11 @@ yardr.dev
             let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
             cx.simulate_keystrokes("secondary-shift-y");
             click_on(cx, "agents entry agents-you");
-            // It tells no switch, and an operator reads that as off.
+            // It tells no switch: on this machine nobody has set one, and
+            // each stands at the yard's default.
             assert!(drawn(cx, "shell cards switch off"));
+            assert!(drawn(cx, "general cards switch on"));
+            assert!(drawn(cx, "upgrade notices switch off"));
             click_on(cx, "shell cards switch");
             wait(cx, "the old yard's confirm", |cx| {
                 drawn(cx, "shell cards confirm turn on")
@@ -21727,8 +21973,10 @@ yardr.dev
             wait(cx, "the old yard said", |cx| drawn(cx, "shell cards said"));
             view.read_with(cx, |v, _| {
                 assert_eq!(
-                    v.model.as_ref().unwrap().shell_cards_said(),
-                    Some(model::SHELL_CARDS_TOO_OLD)
+                    v.model.as_ref().unwrap().switch_said(model::SHELL_CARDS),
+                    Some(
+                        "This yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true"
+                    )
                 );
             });
         }
@@ -21819,7 +22067,7 @@ yardr.dev
                 .model
                 .as_ref()
                 .unwrap()
-                .shell_cards_said()
+                .switch_said(model::SHELL_CARDS)
                 .map(str::to_string)),
             Some("shell_cards is the operator's to change".to_string())
         );
@@ -21846,18 +22094,25 @@ yardr.dev
         cx.simulate_keystrokes("secondary-shift-y");
         click_on(cx, "agents entry agents-you");
         assert!(drawn(cx, "shell cards state"));
+        // Nor has it a row for a switch it is from before.
+        assert!(!drawn(cx, "general cards") && !drawn(cx, "upgrade notices"));
         assert!(!drawn(cx, "shell cards switch off"));
         assert!(old_far.asked("SetSwitch").is_empty());
-        // A member's window: no row, and nothing sent.
+        // A member's window: no row, whatever the socket tells, and nothing
+        // sent.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
+        yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "mckean", "shell_cards": "true", "general_cards": "true", "auto_upgrade": "notify"}}"#,
+        );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(agents_open(&view, cx));
         click_on(cx, "agents entry agents-you");
         assert!(drawn(cx, "agents entry agents-you"));
         assert!(!drawn(cx, "shell cards"));
+        assert!(!drawn(cx, "general cards") && !drawn(cx, "upgrade notices"));
         assert!(yard.asked("SetSwitch").is_empty());
         // The yard away: the entry stays, and the row is not drawn.
         let yard = Yard::start();
@@ -21879,6 +22134,102 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         assert!(!drawn(cx, "shell cards"));
+
+        check_general_cards_and_upgrade_notices(cx);
+    }
+
+    /// The switches after Shell cards on the same page, each from its own
+    /// setting and by its own key: General cards asks before on and sends
+    /// `weighed` from the popover's Turn on alone; Upgrade notices goes at
+    /// once both ways with none, and a `setting_changed` in its own value
+    /// moves it. What one was refused stays on its own row.
+    fn check_general_cards_and_upgrade_notices(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "shell_cards": "true", "general_cards": "false", "auto_upgrade": "off"}}"#,
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_keystrokes("secondary-shift-y");
+        click_on(cx, "agents entry agents-you");
+        bands_stand_as_rows(cx, &["shell cards", "general cards", "upgrade notices"]);
+        assert!(drawn(cx, "shell cards switch on"));
+        assert!(drawn(cx, "general cards switch off"));
+        assert!(drawn(cx, "upgrade notices switch off"));
+
+        // General cards: the press asks at its own switch, and esc sends
+        // nothing.
+        click_on(cx, "general cards switch");
+        wait(cx, "the confirm", |cx| drawn(cx, "general cards confirm"));
+        assert!(!drawn(cx, "shell cards confirm"));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "general cards confirm"));
+        assert!(agents_open(&view, cx));
+        assert!(yard.asked("SetSwitch").is_empty());
+        yard.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "general_cards", "was": false, "is": true}}"#,
+        );
+        click_on(cx, "general cards switch");
+        wait(cx, "the confirm to turn on", |cx| {
+            drawn(cx, "general cards confirm turn on")
+        });
+        assert!(yard.asked("SetSwitch").is_empty());
+        click_on(cx, "general cards confirm turn on");
+        wait(cx, "general cards on", |cx| {
+            drawn(cx, "general cards switch on")
+        });
+        yard.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "general_cards", "was": true, "is": false}}"#,
+        );
+        click_on(cx, "general cards switch");
+        assert!(!drawn(cx, "general cards confirm"));
+        wait(cx, "general cards off", |cx| {
+            drawn(cx, "general cards switch off")
+        });
+
+        // Upgrade notices: no question either way.
+        yard.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "auto_upgrade", "was": false, "is": true}}"#,
+        );
+        click_on(cx, "upgrade notices switch");
+        assert!(!drawn(cx, "upgrade notices confirm"));
+        wait(cx, "upgrade notices on", |cx| {
+            drawn(cx, "upgrade notices switch on")
+        });
+        yard.answer(
+            "SetSwitch",
+            r#"{"error": {"code": "error", "message": "auto_upgrade is the operator's to change"}}"#,
+        );
+        click_on(cx, "upgrade notices switch");
+        wait(cx, "the refusal", |cx| drawn(cx, "upgrade notices said"));
+        assert!(drawn(cx, "upgrade notices switch on"));
+        assert!(!drawn(cx, "shell cards said") && !drawn(cx, "general cards said"));
+        assert_eq!(
+            yard.asked("SetSwitch"),
+            vec![
+                json!({"key": "general_cards", "on": true, "actor": "jo", "weighed": true}),
+                json!({"key": "general_cards", "on": false, "actor": "jo"}),
+                json!({"key": "auto_upgrade", "on": true, "actor": "jo"}),
+                json!({"key": "auto_upgrade", "on": false, "actor": "jo"}),
+            ]
+        );
+
+        // Moved on the yard's machine, in the setting's own values.
+        yard.emit(r#"{"seq": 21, "kind": "setting_changed", "actor": "jo", "data": {"key": "auto_upgrade", "value": "off"}}"#);
+        wait(cx, "upgrade notices moved off", |cx| {
+            drawn(cx, "upgrade notices switch off")
+        });
+        assert!(!drawn(cx, "upgrade notices said"));
+        yard.emit(r#"{"seq": 22, "kind": "setting_changed", "actor": "jo", "data": {"key": "auto_upgrade", "value": "notify"}}"#);
+        wait(cx, "upgrade notices moved on", |cx| {
+            drawn(cx, "upgrade notices switch on")
+        });
+        assert!(drawn(cx, "shell cards switch on"));
+        assert!(drawn(cx, "general cards switch off"));
     }
 
     /// A yard from before the telemetry calls, and one that refuses the
@@ -22297,8 +22648,8 @@ yardr.dev
         assert!(drawn(cx, "lines too old"));
         assert_eq!(notice(&view, cx), "");
         // Back in chat and in decisions: no notice, and the words stand
-        // in the Lines pane alone. (What was drawn stays drawn to the
-        // tests, so the words gone from the pane are not said here.)
+        // in the Lines pane alone. (The words gone from the pane are not
+        // said here.)
         to_chat(&view, cx);
         cx.run_until_parked();
         assert_eq!(notice(&view, cx), "");
@@ -26409,9 +26760,8 @@ yardr.dev
         );
         // The thanks stand where the fields did, which are no longer
         // drawn: the card is the height of its head, its line and Close.
-        // (A frame keeps the bounds of what it drew once, so what is gone
-        // is told by the card's height and not by what is drawn.) What was
-        // typed is gone from the fields.
+        // (What is gone is told by the card's height.) What was typed is
+        // gone from the fields.
         assert!(view.read_with(cx, |v, _| v.feedback.as_ref().is_some_and(|form| form.sent)));
         assert!(drawn(cx, "feedback close"));
         let thanks_card = bounds_of(cx, "feedback card");
@@ -27685,7 +28035,7 @@ yardr.dev
         assert!(!drawn(cx, "keys hint providers"));
         // Nothing of the settings stands with it, and no notice of a read
         // that failed: the line of asking was there while the read was out,
-        // and `drawn` cannot say it went, so the model does.
+        // and the model says it went.
         assert!(!settings_open(&view, cx));
         assert!(!drawn(cx, "providers notice"));
 
@@ -28582,9 +28932,7 @@ yardr.dev
             yard.asked("PutGroupSettings").last(),
             Some(&json!({"group": "workers", "limit": 2, "expect": {"limit": 0}, "actor": "jo"}))
         );
-        // As read: the pull is no longer out, and the group still paused (its
-        // "on" knob was drawn while the pull was out, so its absence says
-        // nothing).
+        // As read: the pull is no longer out, and the group still paused.
         assert!(drawn(cx, "agents group workers switch off"));
         assert_eq!(view.read_with(cx, |v, _| v.agents_pulled.clone()), None);
         let workers = groups_of(&view, cx)
@@ -29349,8 +29697,7 @@ yardr.dev
         click_on(cx, "agents group gpt-reviewers menu edit");
         click_on(cx, "agents edit limit more");
         assert!(drawn_untick(cx, "agents edit change # Agents"));
-        // No weight line: the weight drawn before says nothing of this frame,
-        // so the rule it is drawn by is asked.
+        // No weight line: the rule it is drawn by is asked.
         assert_eq!(
             view.read_with(cx, |v, _| {
                 let draft = v.agents_editing.as_ref().unwrap();
@@ -31135,9 +31482,9 @@ yardr.dev
         let old = Yard::start();
         a_yard_of_jo(&old);
         let (view, cx) = opened(&old, &["Shall I land it?"], cx);
-        // The item stands from the state read until the yard's refusal,
-        // which `drawn` cannot say went: the rail draws it where the model
-        // offers it, and the model does not.
+        // The item stands from the state read until the yard's refusal:
+        // the rail draws it where the model offers it, and the model does
+        // not.
         wait(cx, "the yard's refusal", |cx| {
             view.read_with(cx, |v, _| {
                 v.model.as_ref().is_some_and(|m| !m.providers_offered())
@@ -34747,8 +35094,7 @@ yardr.dev
         };
         // Nothing of a "+" was drawn for the folder's flow, whose discs stand
         // all the same, nor for the directory flow of a type, nor for a
-        // source this version does not know, typed or not. This comes first:
-        // a "+" once drawn stays in the frame buffers (see `drawn`).
+        // source this version does not know, typed or not.
         assert!(drawn(cx, "build stage done"));
         assert!(!drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"));
         for (name, flow_type) in [("type/memo", "memo"), ("unknown", ""), ("type/odd", "odd")] {
@@ -37177,9 +37523,8 @@ yardr.dev
     /// At the narrowest window a track's head still names its flow:
     /// where the name with the type chip would fall below its floor, the
     /// chip yields and the name is budgeted without it; where the pane
-    /// holds both, the chip stands with the name whole. A window keeps
-    /// the selector of what it has drawn, so each width has a window of
-    /// its own to say what is not drawn.
+    /// holds both, the chip stands with the name whole. Each width has a
+    /// window of its own.
     #[gpui::test]
     fn the_panel_s_head_yields_its_chip_to_keep_the_name_readable(cx: &mut TestAppContext) {
         for (wide, chip) in [(WINDOW_MIN, false), (960., true)] {
@@ -38336,8 +38681,7 @@ yardr.dev
         }
         // With beads to move alone there is no badge and the dock has no
         // number, whether Decide is open or not. Keep this as another step
-        // of the rail test: a view's debug bounds retain what it once drew,
-        // so this case gets a fresh window of its own.
+        // of the rail test, with a fresh window of its own.
         let parked_yard = Yard::start();
         a_yard_with_long_moves(&parked_yard);
         let (parked_view, cx) = cx.add_window_view(|window, cx| {
@@ -38452,10 +38796,8 @@ yardr.dev
                 && badge.bottom() < tile.center().y,
             "the dot stands off its glyph's corner: {badge:?} {tile:?}"
         );
-        // Opening Timetable clears it, and keeps what was seen. A
-        // painted element's selector stays in the test frame, so the
-        // clearing is read from the model, as the reconnecting counts
-        // are.
+        // Opening Timetable clears it, and keeps what was seen. The
+        // clearing is read from the model, as the reconnecting counts are.
         to_timetable(&view, cx);
         wait(cx, "timetable open", |cx| {
             rail_mode(&view, cx) == Mode::Timetable
@@ -40111,8 +40453,8 @@ yardr.dev
     }
 
     /// Opens a card in Decide by a press on its row in the column, once it
-    /// is drawn; a card already open stays open. Whether it is open is the model's: a
-    /// test's frame keeps the bounds of what it drew once.
+    /// is drawn; a card already open stays open. Whether it is open is read
+    /// from the model.
     fn open_band(view: &Entity<Footplate>, cx: &mut VisualTestContext, key: &str) {
         let is_open = |cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| {
@@ -40635,8 +40977,7 @@ yardr.dev
         assert_eq!(which_yard(&view, cx), here);
         assert_eq!(open_yard(&view, cx), "far");
         assert!(yard_said(&view, cx).starts_with("Paired: this is the device laptop of jo"));
-        // Its fields are asked for no longer. (By the window's own word:
-        // gpui's test keeps the bounds of what an earlier frame drew.)
+        // Its fields are asked for no longer.
         assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
         // The yard is kept with the settings after this machine's, as the
         // open one, its token in a file of its own that only its user
@@ -42399,8 +42740,6 @@ yardr.dev
         );
         assert_eq!(state_of(&view, cx, "shop"), "not reached: nothing answers");
         assert_eq!(state_of(&view, cx, "far"), "not reached: pair again");
-        // (By the window's own word: gpui's test keeps the bounds of what
-        // an earlier frame drew.)
         assert_eq!(view.read_with(cx, |v, _| v.down.clone()), None);
 
         // The stopped yard is started: it is asked again by itself, with
@@ -42510,8 +42849,7 @@ yardr.dev
         assert!(drawn(cx, "away why"));
         // Pairing again is not offered: that is what the away screen reads
         // to offer it. And it was not drawn, where no frame before drew it:
-        // a yard at an address draws it while it is looked for first, and
-        // the bounds of a frame stay.
+        // a yard at an address draws it while it is looked for first.
         assert_eq!(view.read_with(cx, |v, _| v.away), Away::SignedOut);
         assert!(near.at_listener() || !drawn(cx, "pair again"));
     }
@@ -43660,8 +43998,7 @@ yardr.dev
 
         // The session is revoked at the edge: signing in again is
         // offered where the yard says so. (That pairing again is not is
-        // the session-out test's: this yard passes through trying first,
-        // whose frame the test still sees.)
+        // the session-out test's: this yard passes through trying first.)
         edge.revoke(SESSION);
         wait(cx, "that the session is not signed in", |cx| {
             view.read_with(cx, |v, _| v.away == Away::SignedOut)
@@ -43741,8 +44078,7 @@ yardr.dev
             cx.notify();
         });
         // As last seen: the rows, the conversation, and the quiet line.
-        // (The away screen painted before the first answer, so its
-        // absence is the state, not the selectors.)
+        // (The away screen's absence is read from the state.)
         assert!(view.read_with(cx, |v, _| v.reconnecting()));
         assert_eq!(texts(&view, cx), ["Shall I land it?"]);
         assert!(drawn(cx, "rows") && drawn(cx, "conversation top"));
@@ -44494,7 +44830,7 @@ yardr.dev
     /// "Check again" is for a machine that lacks something: where git,
     /// herdr and a harness are all found there is nothing to look at again,
     /// and the foot is "go on" alone, with no countdown to a look. A window
-    /// has one case each, since it keeps the selectors of what it has drawn.
+    /// has one case each.
     #[cfg(unix)]
     #[gpui::test]
     fn check_again_is_offered_only_while_something_is_missing(cx: &mut TestAppContext) {
@@ -44646,8 +44982,7 @@ yardr.dev
         at_step(&view, cx, Step::Needs);
         // What arrived is what stands, and with all found nothing is
         // scheduled: the ten seconds a first look waits pass and doctor is
-        // not asked. (`!drawn` cannot say the buttons are gone: this window
-        // drew them, and gpui keeps the bounds.)
+        // not asked.
         assert_eq!(setup_said(&view, cx), "claude and codex are installed.");
         assert!(drawn(cx, "setup go on"));
         let asked = standin::calls(&program).len();
@@ -44746,9 +45081,8 @@ yardr.dev
     /// one is fetched to its place, where it stands behind the other, which
     /// herdr starts first: the row offers nothing, since fetching would
     /// change nothing, and says so. It is read again with every check, so
-    /// the offer is back once the file is gone. The pane remembers every
-    /// selector it ever drew, so what must not be drawn is asked of a window
-    /// that never drew it: the file stands from the start.
+    /// the offer is back once the file is gone. What must not be drawn is
+    /// asked of a window that never drew it: the file stands from the start.
     #[cfg(unix)]
     #[gpui::test]
     fn a_program_that_answers_as_another_harness_is_named_and_its_fetch_is_not_offered_again(
@@ -45166,6 +45500,48 @@ yardr.dev
             )
         );
 
+        // A device sign-in: the note over the page's button, and under it
+        // the code to type there, larger than the note, which is copied by
+        // its button and selected with the mouse. Leaving it lets go of
+        // both, and of what was selected; and a page that comes with
+        // neither shows neither.
+        let url = "https://auth.openai.com/codex/device";
+        standin::login_page(
+            &program,
+            Some(&json!({"need": "open_url", "url": url, "code": "ABCD-1234",
+                "note": "Turn on the device code sign-in first."})),
+        );
+        click_on(cx, "setup log in");
+        wait(cx, "the code to type", |cx| drawn(cx, "setup page code"));
+        assert!(!drawn(cx, "setup code"));
+        let [note, page, code] =
+            ["setup page note", "setup page", "setup page code"].map(|part| bounds_of(cx, part));
+        assert!(
+            note.bottom() <= page.top() && page.bottom() <= code.top(),
+            "{note:?} {page:?} {code:?}"
+        );
+        assert!(code.size.height > note.size.height, "{note:?} {code:?}");
+        click_on(cx, "setup copy code");
+        assert_eq!(clipboard(cx).as_deref(), Some("ABCD-1234"));
+        assert_eq!(setup_said(&view, cx), "Copied.");
+        drag(
+            cx,
+            gpui::point(code.left() + px(1.), code.center().y),
+            gpui::point(code.right() - px(1.), code.center().y),
+        );
+        assert_eq!(selected(&view, cx).as_deref(), Some("ABCD-1234"));
+        click_on(cx, "setup stop login");
+        assert!(drawn(cx, "setup log in"));
+        assert!(!drawn(cx, "setup page code") && !drawn(cx, "setup page note"));
+        assert_eq!(selected(&view, cx), None);
+        assert_eq!(setup_said(&view, cx), "");
+        standin::login_page(&program, Some(&json!({"need": "open_url", "url": url})));
+        click_on(cx, "setup log in");
+        wait(cx, "a page with no code", |cx| drawn(cx, "setup page"));
+        assert!(!drawn(cx, "setup page code") && !drawn(cx, "setup page note"));
+        click_on(cx, "setup stop login");
+        standin::login_page(&program, None);
+
         // The login: the ways yardr names as buttons, the page as a
         // button, the code in a field that keeps nothing, and the
         // question before the one real call.
@@ -45188,6 +45564,7 @@ yardr.dev
         wait(cx, "the question before the real call", |cx| {
             drawn(cx, "setup prove")
         });
+        assert!(!drawn(cx, "setup page"));
         click_on(cx, "setup prove");
         at_step(&view, cx, Step::Start);
         assert_eq!(setup_said(&view, cx), "Logged in, and the harness answers.");
@@ -45282,6 +45659,9 @@ yardr.dev
         assert_eq!(
             after_init,
             [
+                // The two device sign-ins that were left, and the login.
+                format!("[harness] [login] {tail} [--] [claude]"),
+                format!("[harness] [login] {tail} [--] [claude]"),
                 format!("[harness] [login] {tail} [--] [claude]"),
                 format!("[up] {tail}"),
                 format!("[up] {tail}"),
@@ -45650,10 +46030,7 @@ yardr.dev
             standin::calls(&program)
         );
 
-        // The yard answers: Running with Stop. (What was drawn stays
-        // drawn to the tests: gpui keeps every selector until the same
-        // one paints again. So tests say what is there, and never what
-        // went away.)
+        // The yard answers: Running with Stop.
         let yard = Yard::start_at(&socket);
         a_yard_of_jo(&yard);
         wait(cx, "the yard running", |cx| {
@@ -45892,6 +46269,7 @@ yardr.dev
         let (means, program, _) = stand_in_means(dir.path(), true);
         standin::answers(&program, "doctor", 0, &standin::doctor_ready());
         standin::answers(&program, "status", 0, &standin::status(false, false));
+        standin::answers(&program, "edge-status", 0, &json!({"connected": false}));
         view.update(cx, |v, _| v.means = means);
         view.update(cx, |v, cx| v.refresh_switch(cx));
         wait(cx, "the stopped yard read", |cx| {
@@ -46223,6 +46601,7 @@ yardr.dev
         let (means, program, _) = stand_in_means(dir.path(), true);
         standin::answers(&program, "doctor", 0, &standin::doctor_ready());
         standin::answers(&program, "status", 0, &standin::status(false, false));
+        standin::answers(&program, "edge-status", 0, &json!({"connected": false}));
         view.update(cx, |v, _| v.means = means);
         view.update(cx, |v, cx| v.refresh_switch(cx));
         wait(cx, "this run's yard read", |cx| {
@@ -46232,8 +46611,13 @@ yardr.dev
             standin::calls(&program),
             [
                 "[doctor] [--json]".to_string(),
-                "[status] [--json]".to_string()
+                "[status] [--json]".to_string(),
+                "[edge] [status] [--json]".to_string()
             ]
+        );
+        assert_eq!(
+            view.read_with(cx, |v, _| v.switch_edge.clone()),
+            Some(Ok(crate::setup::EdgeStatus::default()))
         );
     }
 
@@ -47151,6 +47535,18 @@ yardr.dev
     const KEY_LINE: &str = "a secret: ANTHROPIC_API_KEY, the API key Claude Code runs with, asked for crew member yardmaster; it is read by every Claude Code session that burns the operator's login (the crew, groups without login_for, the operator's conversations), from its next start";
     const LOGIN_LINE: &str = "a secret: INPUT, for the waiting login claude-example1";
 
+    /// What the yard says a group's ask asks for, and the reach it sends
+    /// with it: where the values land, who reads them, what they replace and
+    /// who else has the file.
+    const GROUP_LINE: &str = "a secret: SIGN_TOKEN and SIGN_USER, for the group signers; each of its sessions gets them from its next start";
+    const GROUP_REACH: [&str; 5] = [
+        "lands in: the group's env_file",
+        "read by: each session of the group signers as it starts; an agent or a script of the group can read the values",
+        "not reached: a session already running",
+        "replaces: SIGN_USER, which the file has already",
+        "also given to: the group post, whose env file is the same file",
+    ];
+
     /// The secret of a harness key's ask, as the yard sends it.
     fn key_of() -> Value {
         json!({"source": "", "env": ["ANTHROPIC_API_KEY"], "crew": "yardmaster",
@@ -47162,13 +47558,17 @@ yardr.dev
         json!({"source": "", "env": ["INPUT"], "login": "claude-example1", "line": LOGIN_LINE})
     }
 
+    /// The secret of a group's environment, as the yard sends it.
+    fn group_of() -> Value {
+        json!({"source": "", "env": ["SIGN_TOKEN", "SIGN_USER"], "group": "signers",
+               "reach": GROUP_REACH, "line": GROUP_LINE})
+    }
+
     /// The lines of a secret ask's card stand top down as the yard's `line`,
     /// the `reach` lines in the order the yard sent them, and the go-line
     /// `goes`, each clear of the one before. With none, nothing stands
     /// between the line and the go-line: the card as it was. It is told by
-    /// where the lines stand, not by whether `reach` lines are drawn: a
-    /// window keeps the bounds of every selector it ever drew (gpui never
-    /// clears them), so a line of another card would still read as drawn.
+    /// where the lines stand, not by whether `reach` lines are drawn.
     fn secret_lines_stand_in_order(
         cx: &mut VisualTestContext,
         line: &str,
@@ -47588,18 +47988,19 @@ yardr.dev
         }
     }
 
-    /// A harness key's card and a waiting login's say where the value goes
-    /// in the yard's words for their kind, not a file's: every session of
-    /// the harness receives the key, and the login's input is kept nowhere.
-    /// The yard sends neither a reach, so the go-line stands under the line.
-    /// This window draws no file's card, so that go-line is drawn on
-    /// neither: a window keeps the bounds of every selector it ever drew, so
-    /// no test that opens a file's card first can say as much. Each field
+    /// A harness key's card, a waiting login's and a group's say where the
+    /// value goes in the yard's words for their kind, not a file's: every
+    /// session of the harness receives the key, every session of the group its
+    /// values, and the login's input is kept nowhere. The yard sends a reach
+    /// for the group's alone, which stands between its line and its go-line;
+    /// on the others the go-line stands under the line. No card of this
+    /// window is a file's, so the file's go-line is drawn on none. Each field
     /// says what it takes in the words of its kind as well, the harness the
-    /// key is of and the login the input is for, since the yard sends no
-    /// source on either for the field to name.
+    /// key is of, the login the input is for and the group the values are
+    /// for, since the yard sends no source on any of them for the field to
+    /// name.
     #[gpui::test]
-    fn a_harness_key_and_a_waiting_login_say_where_the_value_goes_in_the_words_of_their_kind(
+    fn a_harness_key_a_waiting_login_and_a_group_say_where_the_value_goes_in_the_words_of_their_kind(
         cx: &mut TestAppContext,
     ) {
         let dir = tempfile::tempdir().unwrap();
@@ -47611,16 +48012,18 @@ yardr.dev
         key["secret"] = key_of();
         let mut login = queued_secret(&["INPUT"], 8, "", &[]);
         login["secret"] = login_of();
+        let mut group = queued_secret(&["SIGN_TOKEN", "SIGN_USER"], 9, "", &[]);
+        group["secret"] = group_of();
         yard.answer(
             "UserAsks",
-            &json!({"result": {"open": [key, login], "decided": []}}).to_string(),
+            &json!({"result": {"open": [key, login, group], "decided": []}}).to_string(),
         );
-        yard.answer("Bead", &bead_secret(&["ANTHROPIC_API_KEY"], &[7, 8]));
+        yard.answer("Bead", &bead_secret(&["ANTHROPIC_API_KEY"], &[7, 8, 9]));
         let at = env_on(&yard, &file);
         let (view, cx) = opened_on_the_ask(at, &file, cx);
 
         // One band stands open at a time: the key's first, then the
-        // login's.
+        // login's, then the group's.
         assert!(drawn(cx, KEY_LINE));
         secret_lines_stand_in_order(cx, KEY_LINE, &[], HARNESS_GOES);
         assert!(!drawn(cx, SECRET_GOES));
@@ -47639,6 +48042,15 @@ yardr.dev
         );
         assert!(drawn(cx, LOGIN_LINE));
         secret_lines_stand_in_order(cx, LOGIN_LINE, &[], LOGIN_GOES);
+
+        view.update(cx, |v, cx| v.select_ask("bead-s".into(), 9, cx));
+        assert_eq!(
+            secret_field(&view, cx).2,
+            "SIGN_TOKEN for the group signers (1 of 2)"
+        );
+        assert!(drawn(cx, GROUP_LINE));
+        secret_lines_stand_in_order(cx, GROUP_LINE, &GROUP_REACH, HARNESS_GOES);
+        assert!(!drawn(cx, SECRET_GOES));
     }
 
     /// A refused answer says why on its card, in place: the yard's
@@ -49246,9 +49658,8 @@ yardr.dev
             assert_eq!(clipboard(cx).as_deref(), Some(bytes), "file {ix}");
         }
         // Back to the top, and the tap shuts again: the card stands as
-        // it stood before the tap, which showed no text. (What was drawn
-        // stays drawn to the test's eyes, so the shut half reads the
-        // model.)
+        // it stood before the tap, which showed no text. (The shut half
+        // reads the model.)
         view.update(cx, |v, _| {
             let mut at = v.decision.offset();
             at.y = px(0.);
@@ -49657,9 +50068,8 @@ yardr.dev
             cx.run_until_parked();
             yards.map(|(_, yard)| yard.asked("ApproveAsk").len())
         };
-        // Over the command, the sentence that names the yard. That it is the open yard's is asked of the window,
-        // since what was drawn once is found by its selector in every frame
-        // after.
+        // Over the command, the sentence that names the yard. That it is
+        // the open yard's is asked of the window.
         fn names(view: &Entity<Footplate>, cx: &mut VisualTestContext, name: &str) -> bool {
             let read = view.read_with(cx, |v, _| {
                 v.yard == name && v.model.as_ref().is_some_and(|m| m.has_bead("bead-s"))
@@ -52294,8 +52704,7 @@ yardr.dev
     /// Scrolled up, a control over the conversation jumps to its newest
     /// message on a click or its key; at the newest it is gone; new mail
     /// while scrolled up does not move the view and marks the control.
-    /// That the control is gone is the window's own word: gpui's test
-    /// keeps the bounds of what an earlier frame drew.
+    /// That the control is gone is the window's own word.
     #[gpui::test]
     fn scrolled_up_a_control_jumps_to_the_newest_and_marks_new_mail_below(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -53253,9 +53662,7 @@ yardr.dev
         wait(cx, "every notice read", |_| {
             yard.asked("AckUserNotifications") == [json!({"name": "jo", "through": 12})]
         });
-        // Whether it is still drawn the test cannot ask: what was drawn
-        // once keeps its place in the test window's record. The head draws
-        // it by this count.
+        // The head draws it by this count.
         wait(cx, "none unread", |cx| {
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().yard_unread() == 0)
         });
@@ -54406,8 +54813,7 @@ yardr.dev
         wait(cx, "the next row", |cx| {
             open_row(&view, cx) == Some(Selected::Waiting("bead-q".into()))
         });
-        // (A selector once drawn stays in the test platform's map of
-        // bounds, so the row's going is read from the model.)
+        // (The row's going is read from the model.)
         view.read_with(cx, |v, _| {
             let m = v.model.as_ref().unwrap();
             assert_eq!(
@@ -54812,8 +55218,7 @@ yardr.dev
     /// the call was a stable one refuses the window's call that names its
     /// arguments, with a sentence of its own, and that is the refusal a new
     /// yard's first read of the queue meets. The asks stand above the words,
-    /// as they did. A window keeps the selector of what it has drawn, so
-    /// each refusal has a window of its own to say what is not drawn.
+    /// as they did. Each refusal has a window of its own.
     #[gpui::test]
     fn a_yard_from_before_the_call_has_no_waiting_section(cx: &mut TestAppContext) {
         for refusal in [

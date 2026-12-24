@@ -163,7 +163,7 @@ fn approve_fires_only_where_it_is_bound(cx: &mut TestAppContext) {
 /// sheet, the keys of every view, or the menus; and what is on none says why.
 #[gpui::test]
 fn every_bound_action_is_listed_or_unlisted(cx: &mut TestAppContext) {
-    const VIEWS: [KeysView; 18] = [
+    const VIEWS: [KeysView; 19] = [
         KeysView::Switcher,
         KeysView::Settings,
         KeysView::Agents,
@@ -178,6 +178,7 @@ fn every_bound_action_is_listed_or_unlisted(cx: &mut TestAppContext) {
         KeysView::Grants,
         KeysView::Teammates,
         KeysView::Pairing,
+        KeysView::Edge,
         KeysView::Yard,
         KeysView::Timetable,
         KeysView::Build,

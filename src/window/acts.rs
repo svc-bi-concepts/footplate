@@ -78,6 +78,7 @@ fn entry(id: Id) -> Option<YardEntry> {
         Id::OpenTeammates => YardEntry::Teammates,
         Id::OpenGrants => YardEntry::Grants,
         Id::OpenPairing => YardEntry::PairPhone,
+        Id::OpenEdge => YardEntry::Edge,
         Id::OpenDepots => YardEntry::Depots,
         Id::OpenConnection => YardEntry::Connection,
         Id::OpenTelemetry => YardEntry::Telemetry,
@@ -276,6 +277,7 @@ impl Footplate {
             | Id::OpenTeammates
             | Id::OpenGrants
             | Id::OpenPairing
+            | Id::OpenEdge
             | Id::OpenDepots
             | Id::OpenConnection
             | Id::OpenTelemetry
@@ -433,6 +435,7 @@ impl Footplate {
             Id::OpenTeammates => self.show_people(&Selected::Teammates, window, cx),
             Id::OpenGrants => self.show_people(&Selected::Grants, window, cx),
             Id::OpenPairing => self.show_people(&Selected::Pairing, window, cx),
+            Id::OpenEdge => self.show_people(&Selected::Edge, window, cx),
             Id::YardInvite => {
                 self.show_people(&Selected::Teammates, window, cx);
                 self.open_invite(window, cx);

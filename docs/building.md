@@ -625,7 +625,10 @@ for a member on this machine), `yard-shell-cards`, `yard-shell-cards-confirm`,
 cards switch off, its confirm open, on, and saying its yard is from before the
 switch), `yard-shell-cards-far`, `yard-shell-cards-far-confirm` and
 `yard-shell-cards-far-on` (that switch off, its confirm and on, on a yard at
-an address, the style above it read-only), `yard-depots` (the Yard view on
+an address, the style above it read-only), `yard-switches` (that entry with its
+three switches: Shell cards off, General cards and Upgrade notices on),
+`yard-general-cards-confirm` (General cards off, its confirm open),
+`yard-depots` (the Yard view on
 Depots, of this machine's yard), `yard-depots-add`, `yard-depots-edit` and
 `yard-depots-remove` (that page with Add Depot…, a depot's Edit… and the
 question before one is removed), `yard-depots-far` (that page for a yard at an
@@ -701,7 +704,8 @@ here, posed: a canned doctor of two providers, the working styles, and the
 yardmaster's model behind Advanced), `setup-terminal` (the step that asks
 whether the line that puts `~/.local/bin` on the PATH goes in the shell's
 startup file, posed on zsh with yardr, herdr and claude in that directory),
-`setup-other` (the step that lists what the machine has, posed with a claude
+`setup-login` (the login's step at a device sign-in: a note, the page's button
+and the code to type there, with Copy), `setup-other` (the step that lists what the machine has, posed with a claude
 on PATH that is not Claude Code, what it printed, and the claude fetched to
 `~/.local/bin` standing behind it), `setup-linux` (that step on a Linux box:
 herdr with its one-click install, git and a harness by hand), `setup-copy`
@@ -729,7 +733,9 @@ saying so in plain words), `grants` (the Yard view on Grants, with a read, an
 update and an `--as` grant, and a source's named read call and update call),
 `pairing` (the Yard view on Pair a Phone, with a pairing's QR, code and
 minutes left), `pairing-new` (that page with no pairing open: whom the phone
-is for and what it is called), `pair-ask` (a pairing run ask's card, with the
+is for and what it is called), `edge-connect` (the Yard view on Reach This Yard
+From Anywhere as it waits for the approval, with the code, its minutes and both
+keys), `pair-ask` (a pairing run ask's card, with the
 door its approval crosses), `pair-qr` (that approval's QR screen, with its QR,
 code, minutes and End), `pair-ended` (its ended state), `secret` (an open card
 of a secret ask, with the yard's lines of what its value reaches, posed with a
@@ -1392,6 +1398,7 @@ The files a change starts from. `AGENTS.md` says what every file holds.
 | `src/window/feedback.rs` | the Feedback form over the window: its fields, and the send, off the window's thread |
 | `src/window/agents.rs` | the operator's pages in the Yard view (the Agents view of the code): Agent Groups and Routing, the rows, menus and popovers the view's pages share, and a group's switch and Edit panel |
 | `src/window/access.rs`, `src/window/invite.rs` | People & Access in the Yard view: Teammates with its Invite form, Grants and Pair a Phone |
+| `src/window/edge.rs` | Reach This Yard From Anywhere in the Yard view: the `yardr edge connect` it runs, the code and the keys |
 | `src/window/yard.rs` | the Yard view's list, which entries it has and which one shows, and its pages of settings: Agents & You, Connection, Telemetry and Start at Login |
 | `src/window/providers.rs` | the Providers page of the Yard view, read, with a row's steps asked of the yard: drawn from what the yard's `Providers` call says of its harness kinds, who runs each with the provider it burns, and the models its agent lists, and from what its `ProviderStatus` call says of each provider's plan and usage windows, its paused groups and its lost sign-ins, as plain functions and the rows that draw them |
 | `src/select.rs` | a message's text, drawn as its blocks, and the selection the mouse makes in it |

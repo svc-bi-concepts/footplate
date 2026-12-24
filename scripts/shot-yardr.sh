@@ -1,5 +1,5 @@
 #!/bin/sh
-# yardr for a shot alone: doctor, status and settings answer canned JSON,
+# yardr for a shot alone: doctor, status, edge and settings answer canned JSON,
 # and --version the version of a release, which the About card shows. (Its
 # version file says 99 so that the fetch keeps it; what it says to --version
 # is a real release's.)
@@ -105,6 +105,7 @@ flow)
     ;;
 doctor) cat "$D/doctor.json" ;;
 status) cat "$D/status.json" ;;
+edge) echo '{"connected": false}' ;;
 --version) echo "v0.14.0 (cbceebd22919)" ;;
 settings) case "$2" in get) cat "$D/settings-get.json" ;; set) echo {} ;; *) echo "{\"error\":\"a shot takes no settings $2\"}"; exit 1 ;; esac ;;
 *) echo "{\"error\":\"a shot takes no $1\"}"; exit 1 ;;

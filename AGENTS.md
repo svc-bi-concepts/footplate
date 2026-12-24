@@ -64,7 +64,8 @@ The window, its state and the yard:
     reach the yard and what its agents may call: Teammates (`talk_teammates`,
     every user of `Users` joined to `Teammates` by name, `model::roster`),
     Grants (`talk_grants`) and Pair a Phone (`talk_pairing`: `pairing_form`,
-    then `pairing_open`). `Footplate::show_people` is the one door to them,
+    then `pairing_open`; `edge.rs`'s page is under it). `Footplate::show_people`
+    is the one door to them,
     for a menu, a notification and a card's link: a page stands over the open
     row and leaves it as it was (`Model::show_people`, `people_pane`), and
     `sync_people` has it read again as it comes to show. What a grant allows,
@@ -216,9 +217,9 @@ The window, its state and the yard:
     `typing_on`). So does one whose field is gone between two letters, on the
     card of an ask that was put aside and is open again (`reads_only` until
     the queue is read; `VALUE_BROKEN`), since those letters would act on the
-    card, and the value be given without them; and where such a card is left
-    for its conversation the line has no keys, so that no value stands in a
-    mail (`src/window/tests/open_again.rs`). Under a sheet none comes back to
+    card, and the value be given without them; and
+    where such a card goes nothing else has the keys, so that no value stands
+    in a mail (`src/window/tests/open_again.rs`). Under a sheet none comes back to
     the field (`takes_value_back`, `VALUE_UNSEEN`). While its unlock is asked
     for, the field is for the last value, the one that is typed anew then, and
     the others are kept (`secret_at`).
@@ -629,6 +630,16 @@ The window, its state and the yard:
       whose failure leaves the depot standing and is said), `save` (nothing
       over a depot that is no longer as it was read; the record, then the
       pointer) and `put_back`. Shutting it recalls nothing that is on its way.
+  - `src/window/edge.rs`: connecting this machine's yard to its edge, a page
+    of People & Access under Pair a Phone (`Selected::Edge`,
+    `YardEntry::Edge`; `talk_edge`), listed where a phone can be paired and
+    the last `yardr edge status`, which `yards.rs` reads with the switch, said
+    it is not connected (`Model::edge_offered`). `connect_edge` starts
+    `setup::EdgeConnect`, held in `Footplate::edge_connect` (an
+    `EdgeConnecting`) and dropped, which ends the yardr that waits, by Stop,
+    Esc, `sync_edge` once the page shows no longer, and `switch_reset`.
+    `edge_said` takes what it says, opens the page the yard is approved on,
+    and once connected shows Pair a Phone, whose foot is `Model::edge_line`.
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (stood
     by `sync_dialogs` in `agents.rs`, the keys kept in it by `sync_feedback`),
     opened from the menus and the settings; what it sends is
@@ -941,15 +952,20 @@ The window, its state and the yard:
     since a row that wrapped as the one turned to the other would put the
     pinned foot over the end that was in view a frame ago. `Weighed` is what a
     prompt of the system's unlock was asked for.
-  - `src/window/shellcards.rs`: the Shell cards switch under the Yard view's
-    Agents & You (`shell_cards_row`), for the operator's window alone and not
-    while the yard is away (`shell_cards_shown`), standing as
-    `Model::shell_cards` says; that is absent where `Settings` omitted the
-    key, which keeps an older far yard read-only. Off goes at once by
-    `Client::set_switch` with no `weighed`; on opens `confirm_popover`, and
-    only its Turn On sends `SetSwitch` with `weighed`. A refusal is
-    `Model::shell_cards_said` under the row, a yard from before the call
-    `model::SHELL_CARDS_TOO_OLD`.
+  - `src/window/shellcards.rs`: the yard's switches under the Yard view's
+    Agents & You (`yard_switches_group`): Shell cards, General cards and
+    Upgrade notices, a row for each of `model::YARD_SWITCHES` (`YardSwitch`:
+    its key, name and sentence, the values that mean on and off, the yard's
+    default, and whether on asks first), for the operator's window alone and
+    not while the yard is away (`yard_switches_shown`), standing as
+    `Model::switch_offered` says. A key the yard did not tell
+    (`Model::switch_told`) stands at its default on a yard of this machine; on
+    a far yard it has no row, but for Shell cards, whose row is read-only then.
+    Off goes at once by `Client::set_switch` with no `weighed`, and so does
+    Upgrade notices' on; on of the other two opens `confirm_popover`
+    (`Footplate::yard_switch_confirm`, the key), and only its Turn On sends
+    `SetSwitch` with `weighed`. A refusal is `Model::switch_said` under the
+    row, a yard from before the call `model::yard_switch_refusal`'s words.
   - `src/window/shortcuts.rs`: the Keyboard Shortcuts sheet (`keys_layer`):
     the keys of the view that shows, from `keys.rs`, beside the ones that
     answer everywhere, from `commands.rs`, with the key hints' switch at its
@@ -1054,7 +1070,8 @@ The window, its state and the yard:
     row or a button is one thing: `pane_head`, `group` with `group_row`,
     `setting_row` with `setting_note` (what a control costs or consents to:
     always in view, whole), `empty_state`, `segmented`, `switch`,
-    `code_block`, `status_mark` (a state is a shape as well as a colour),
+    `code_block`, `mono_words` (a code or key to type elsewhere, selectable),
+    `status_mark` (a state is a shape as well as a colour),
     `yard_mark` (the one place that draws a yard's colour, and never round),
     and the buttons (`button_filled`, `button_bezel`, `button_plain`,
     `button_danger`, `button_symbol`): a view has one filled button at most,
@@ -1115,7 +1132,8 @@ The window, its state and the yard:
     in three groups (`grouped`), and the window lists one where a row of it is
     drawn (`listed` over `Facts`): for the operator, while the yard answers or
     reconnects, Providers, Agent Groups, Routing, Teammates, Grants and
-    Depots, and Pair a Phone and Telemetry where it offers them; for every window, the
+    Depots, and Pair a Phone, Reach From Anywhere and Telemetry where it offers
+    them; for every window, the
     yard away or not, Agents & You and Connection; and Start at Login for a
     yard of this machine whose system has a service manager. The entry shown
     is the picked one, else the first listed (`shown`). `yard_head` is the
@@ -1686,7 +1704,10 @@ Setup, release and tests:
   `Means::updates`, whose `by_itself` a debug build has off, so that no test
   and no shot asks the site). It downloads nothing.
 - `src/setup.rs`: the first run as yardr's commands, with no window (args in,
-  JSON out, PATH from doctor's data, never through a shell); and the one line
+  JSON out, PATH from doctor's data, never through a shell); the two that
+  wait on the person, a harness's login (`Login`) and the yard's connect to
+  its edge (`EdgeConnect`), each a child whose words come out of a channel
+  and which ends when it is dropped; and the one line
   that puts `~/.local/bin` on a terminal's PATH, which it appends to the
   shell's startup file on the person's yes alone (`Reach`, `startup_file`:
   plain functions, tested with no screen). `Up::not_started` is the one place

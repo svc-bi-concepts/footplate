@@ -125,8 +125,9 @@ machine has (Menlo first, Courier New last), picked by `select::mono`; no
 other face is set anywhere. It is for what is typed or copied as it
 stands: a command, a file, a model, an id. The name of a group, a provider
 or a route is in the window's own face. It is set at the question's size
-in one place, the sign-in code of a code card, the text the person reads
-off the card and types on another page: the mono face at the code role
+for a code alone, the sign-in code of a code card or of the first run's
+login, or the one that connects the yard to its edge, the text the person
+reads off the window and types on another page: the mono face at the code role
 would be small for that, and the question's size is the scale's large one.
 
 The rail's labels are 11 pixels at the usual text size and grow with it
@@ -241,7 +242,7 @@ each of them alone in the shot state `pieces` (`gallery`).
 - **A switch for two states.** Anything with two states the person owns (on
   and off, running and paused) is the kit's small `Switch`, 28 by 16, at
   the row's end. Pulling it acts at once. Nothing asks first and no card
-  opens, but where what it turns on weighs: Shell cards' asks at the switch.
+  opens, but where what it turns on weighs: Shell cards' and General cards' ask at the switch.
 - **The failure at the row.** A failed act shows at the thing it was about:
   the row's mark is the red triangle, short words under its name say where it
   stands (`Still paused`), and a popover at the control that failed

@@ -3,6 +3,7 @@
 //! there, or goes away, it says so and tries again, waiting longer between
 //! tries.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 #[cfg(test)]
@@ -414,10 +415,12 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
     let settings = client.settings().unwrap_or_default();
     let operator = settings.operator.clone();
     let is_operator = !operator.is_empty() && operator == user.name;
-    let shell_cards = if is_operator {
-        settings.shell_cards.as_deref().map(|value| value == "true")
-    } else {
-        None
+    let switches = match is_operator {
+        true => model::YARD_SWITCHES
+            .iter()
+            .filter_map(|switch| Some((switch.key, settings.switch(switch.key)? == switch.on)))
+            .collect(),
+        false => BTreeMap::new(),
     };
     // Who sees the Yard view's Telemetry entry: the yard's operator, and
     // no one else, on a yard that serves the calls to such a window. The
@@ -518,6 +521,7 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
         teammates_notice,
         teammates_too_old,
         near,
+        edge: None,
         pairing,
         pairing_notice,
         pairing_too_old,
@@ -530,7 +534,7 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
         telemetry,
         telemetry_notice,
         telemetry_unserved,
-        shell_cards,
+        switches,
         yard,
     })
 }

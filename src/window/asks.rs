@@ -813,12 +813,14 @@ impl Footplate {
             };
             // What the value is for, in the order `secret_goes` tests
             // the kinds. The yard sends no source on a harness key's
-            // ask or a waiting login's input, so each names its own:
-            // the harness as the yard writes it, since the card's line
-            // above has its label and a table of labels here would
-            // fall behind every kind the yard adds.
+            // ask, a group's or a waiting login's input, so each names
+            // its own: the harness as the yard writes it, since the
+            // card's line above has its label and a table of labels
+            // here would fall behind every kind the yard adds.
             if !secret.harness.is_empty() {
                 format!("{name} for the {} key{of}", secret.harness)
+            } else if !secret.group.is_empty() {
+                format!("{name} for the group {}{of}", secret.group)
             } else if !secret.login.is_empty() {
                 format!("{name} for the waiting login {}{of}", secret.login)
             } else {
@@ -6732,17 +6734,13 @@ impl Footplate {
         };
         let place = match self.model.as_ref().and_then(|m| m.login_code(bead, ask)) {
             Some(model::Code::Read(code)) => {
-                let mut said = div()
-                    .debug_selector(|| format!("code {bead} {ask} code"))
-                    .text_size(rems(TYPE_QUESTION))
-                    .child(select::verbatim(
-                        select::key((bead, ask, "sign-in code", code.as_str())),
-                        code.clone(),
-                        &self.selection,
-                    ));
-                if let Some(mono) = select::mono(cx) {
-                    said = said.font_family(mono);
-                }
+                let said = self.mono_words(
+                    format!("code {bead} {ask} code"),
+                    select::key((bead, ask, "sign-in code", code.as_str())),
+                    code.clone(),
+                    TYPE_QUESTION,
+                    cx,
+                );
                 let at = bead.to_string();
                 // Centred on the code's line: the text element has no
                 // baseline of its own for the row to align the control to.
@@ -6779,6 +6777,18 @@ impl Footplate {
                     .child(CODE_HEAD),
             )
             .child(place)
+    }
+
+    /// `ui::mono_words` over the window's selection.
+    pub(crate) fn mono_words(
+        &self,
+        selector: String,
+        key: u64,
+        words: String,
+        size: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        super::ui::mono_words(selector, key, words, size, &self.selection, cx)
     }
 
     /// A press on a code card's `Copy`: the code the model holds now goes

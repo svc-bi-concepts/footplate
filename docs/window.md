@@ -429,20 +429,23 @@ the yard is asked, a quiet line says so. Every window asks, since the yard
 says who may read the code and why not. A yard from before the card sends no
 `shows_code`, and its asks are drawn as before.
 
-**A secret ask** (`yardr bead ask --secret`) asks for a credential of a
-source, and its card has no options and no line for words. The yard's lines
-for what giving does stand first, in bold. In the options' place the card
-shows the yard's own line of what is asked for, made from the source's
-declaration and never from the asker's words, and under it what the value
-reaches once it is given: where it lands, which reads use it and which do not.
-An ask for a harness key or a waiting login's input has none of those to show,
-and nor has a yard from before it sent them. Then the card says where the
-value goes, by the kind of ask: for a source's credential, and where the yard
-does not say the kind, "it goes to a file only the yard's server reads; no
-agent is shown it"; for a harness's API key, which every session of that kind
-receives, "the value is kept out of notes, events and logs; each such session
-receives it in its environment"; for a waiting login's input, "it goes to the
-waiting login only; it is kept nowhere, and no agent is shown it".
+**A secret ask** asks for a credential of a source (`yardr bead ask --secret`)
+or for values of a group's environment (`--secret-group`), and its card has no
+options and no line for words. The yard's lines for what giving does stand
+first, in bold. In the options' place the card shows the yard's own line of
+what is asked for, never made from the asker's words, and under it what the
+value reaches once it is given: where it lands, which reads use it and which
+do not; for a group, also that an agent or a script of the group can read the
+values, which names they replace and who else reads the same file. An ask for a
+harness key or a waiting login's input has none of those to show, and nor has
+a yard from before it sent them. Then the card says where the value goes, by
+the kind of ask: for a source's credential, and where the yard does not say
+the kind, "it goes to a file only the yard's server reads; no agent is shown
+it"; for a harness's API key, which every session of that kind receives, and
+for a group's values, which every session of that group receives, "the value
+is kept out of notes, events and logs; each such session receives it in its
+environment"; for a waiting login's input, "it goes to the waiting login only;
+it is kept nowhere, and no agent is shown it".
 
 The value is typed in a field that draws a mark for each character, with
 **Show** beside it to look at what is typed. `i` or a click types in it; what
@@ -1972,6 +1975,7 @@ has something to show in it:
 | | Agents & You | always |
 | **People & Access** | Teammates, Grants | for the operator, while the yard answers or reconnects |
 | | Pair a Phone | for the operator on the yard's own machine, while the yard answers or reconnects |
+| | Reach From Anywhere | where Pair a Phone does, while the yard is not connected to an edge |
 | **This Yard** | Depots | for the operator, while the yard answers or reconnects |
 | | Connection | always |
 | | Telemetry | for the operator, while the yard answers or reconnects, where it serves the switch to this window |
@@ -2169,13 +2173,26 @@ of each agent. They are read and saved by the yardr on the yard's machine, so
 on a yard at an address, and for a window that is not the operator's, the page
 says who sets them and changes nothing.
 
-**Shell cards**, for the operator while the yard answers, is whether the
-yardmaster may ask you to run a shell command on the yard's machine: you see
-the whole command before you approve it, and the yard cannot check what it
-does. Turning it on asks first, in the same words; turning it off does not. On
-a yard at an address the switch works where the yard tells how it stands, and
-else says where it is changed. A yard from before the switch says the command
-that turns it on.
+Under them, for the operator while the yard answers, are the yard's three
+switches, each with what it does under its name:
+
+- **Shell cards** is whether the yardmaster may ask you to run a shell command
+  on the yard's machine.
+- **General cards** is whether it may ask you to run a `yardr` command that has
+  no card of its own. For both you see the whole command before you approve it,
+  and the yard cannot check what it does.
+- **Upgrade notices** is whether the yard mails you when a new release of yardr
+  is out. It installs nothing.
+
+Turning Shell cards or General cards on asks first, in the same words; turning
+either off, and Upgrade notices either way, does not. What the yard refused
+stands under the switch in its words. A switch nobody has set on a yard of this
+machine stands at the yard's default: Shell cards off, General cards on,
+Upgrade notices off. On a yard at an address a switch works where the yard
+tells how it stands. One that does not tell General cards or Upgrade notices is
+from before them and has no row for them; Shell cards keeps its row there and
+says where it is changed. A yard from before the switches says the command to
+run on its machine.
 
 ### Teammates
 
@@ -2214,6 +2231,24 @@ terminal. Name the phone and press **Show Code** (Enter): a QR code to scan
 and a code to type, good for 10 minutes, with how long is left. **End
 Pairing** takes the code back. While it stands open the entry says `Open for
 iphone`, and you can go elsewhere in the window meanwhile.
+
+Its foot says how the phone reaches the yard once that is connected to an edge
+(`Connected to my.yardr.dev as jo/airy`): from any network. Where the window
+cannot tell whether the yard is connected, the foot says why.
+
+### Reach This Yard From Anywhere
+
+The terminal's `yardr edge connect https://my.yardr.dev`, for a yard that is
+not connected to an edge. **Connect** (Enter) asks the edge for a code and
+opens my.yardr.dev, where you sign in or sign up, enter the code and approve
+the yard. While it waits, the page shows the code with a button to copy it and
+the minutes it is good for, the edge's key, to compare with the one at
+yardr.dev/edge, and the yard's own. **Open my.yardr.dev** (Enter) opens the
+page again. **Stop**, `esc`, another page and another yard each end the wait,
+and the yard is as it was. A connect that fails says why in yardr's words, with
+**Try Again**. Once the yard is connected the entry is gone and Pair a Phone
+shows. Disconnecting, another edge and another name for the yard there are the
+terminal's.
 
 ### Depots
 

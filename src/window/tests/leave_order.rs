@@ -88,10 +88,10 @@ fn arms() -> Vec<Arm> {
             s.yard = true;
             s.depot_removal = true;
         }),
-        arm(LeaveStep::ShellCards, |s| {
+        arm(LeaveStep::YardSwitch, |s| {
             s.yard = true;
             s.agents_you = true;
-            s.shell_cards = true;
+            s.yard_switch = true;
         }),
         arm(LeaveStep::BandPopover, |s| {
             s.yard = true;
@@ -113,6 +113,10 @@ fn arms() -> Vec<Arm> {
             s.yard_rename = true;
         }),
         arm(LeaveStep::Settings, |s| s.settings = true),
+        arm(LeaveStep::EdgeConnect, |s| {
+            s.yard = true;
+            s.edge_connect = true;
+        }),
         arm(LeaveStep::Yard, |s| s.yard = true),
         arm(LeaveStep::Pages, |s| s.pages = true),
         arm(LeaveStep::FirstRun, |s| s.first_run = true),
@@ -205,33 +209,34 @@ fn place(step: &LeaveStep) -> usize {
         LeaveStep::RouteEdit => 24,
         LeaveStep::RouteDelete => 25,
         LeaveStep::DepotRemoval => 26,
-        LeaveStep::ShellCards => 27,
+        LeaveStep::YardSwitch => 27,
         LeaveStep::BandPopover => 28,
         LeaveStep::Menu => 29,
         LeaveStep::Toast { .. } => 30,
         LeaveStep::YardRename => 31,
         LeaveStep::Settings => 32,
-        LeaveStep::Yard => 33,
-        LeaveStep::Pages => 34,
-        LeaveStep::FirstRun => 35,
-        LeaveStep::Declining => 36,
-        LeaveStep::Filter => 37,
-        LeaveStep::Field => 38,
-        LeaveStep::ToLine => 39,
-        LeaveStep::BeadFull => 40,
-        LeaveStep::DepotPanel => 41,
-        LeaveStep::Drawer => 42,
-        LeaveStep::Context => 43,
-        LeaveStep::InlineCard => 44,
-        LeaveStep::LineEdit => 45,
-        LeaveStep::History => 46,
-        LeaveStep::Parked { .. } => 47,
-        LeaveStep::Secret => 48,
-        LeaveStep::Number => 49,
-        LeaveStep::Line => 50,
-        LeaveStep::Pick { .. } => 51,
-        LeaveStep::Words { .. } => 52,
-        LeaveStep::Nothing => 53,
+        LeaveStep::EdgeConnect => 33,
+        LeaveStep::Yard => 34,
+        LeaveStep::Pages => 35,
+        LeaveStep::FirstRun => 36,
+        LeaveStep::Declining => 37,
+        LeaveStep::Filter => 38,
+        LeaveStep::Field => 39,
+        LeaveStep::ToLine => 40,
+        LeaveStep::BeadFull => 41,
+        LeaveStep::DepotPanel => 42,
+        LeaveStep::Drawer => 43,
+        LeaveStep::Context => 44,
+        LeaveStep::InlineCard => 45,
+        LeaveStep::LineEdit => 46,
+        LeaveStep::History => 47,
+        LeaveStep::Parked { .. } => 48,
+        LeaveStep::Secret => 49,
+        LeaveStep::Number => 50,
+        LeaveStep::Line => 51,
+        LeaveStep::Pick { .. } => 52,
+        LeaveStep::Words { .. } => 53,
+        LeaveStep::Nothing => 54,
     };
     after + 1
 }
@@ -299,7 +304,7 @@ fn esc_passes_over_what_is_open_out_of_view() {
         ("a route's panel", |s| s.route_edit = true),
         ("a route's Delete", |s| s.route_delete = true),
         ("a depot's Remove", |s| s.depot_removal = true),
-        ("Shell cards' question", |s| s.shell_cards = true),
+        ("a switch's question", |s| s.yard_switch = true),
         ("a band's popover", |s| s.band_popover = true),
         ("a sheet's menu", |s| s.menu = true),
         ("a yard's new name", |s| s.yard_rename = true),
@@ -317,27 +322,32 @@ fn esc_passes_over_what_is_open_out_of_view() {
     // Under a sheet that is not theirs, the sheet's step is taken.
     let sheets = [
         arm(LeaveStep::Settings, |s| s.settings = true),
+        arm(LeaveStep::EdgeConnect, |s| {
+            s.yard = true;
+            s.edge_connect = true;
+        }),
         arm(LeaveStep::Yard, |s| s.yard = true),
         arm(LeaveStep::Pages, |s| s.pages = true),
     ];
     for Arm { step, stand } in sheets {
+        let on_yard = matches!(step, LeaveStep::Yard | LeaveStep::EdgeConnect);
         let mut state = LeaveState {
             new_line: true,
             build_plus: true,
             build_rename: true,
             build_worker: true,
-            shell_cards: true,
+            yard_switch: true,
             // The removals and a yard's new name are the settings', and the
             // rest are the Yard view's: each stands only where it is not in
             // view.
             plugin_removal: step != LeaveStep::Settings,
             yard_removal: step != LeaveStep::Settings,
             yard_rename: step != LeaveStep::Settings,
-            group_edit: step != LeaveStep::Yard,
-            route_edit: step != LeaveStep::Yard,
-            route_delete: step != LeaveStep::Yard,
-            depot_removal: step != LeaveStep::Yard,
-            band_popover: step != LeaveStep::Yard,
+            group_edit: !on_yard,
+            route_edit: !on_yard,
+            route_delete: !on_yard,
+            depot_removal: !on_yard,
+            band_popover: !on_yard,
             menu: step == LeaveStep::Pages,
             ..LeaveState::default()
         };

@@ -216,7 +216,7 @@ const LEDGER: &[(&str, &str, Option<&str>)] = &[
 ];
 
 /// Each view's cheatsheet, with the contexts its view's keys answer in.
-const SHEETS: [(KeysView, &[&str]); 19] = [
+const SHEETS: [(KeysView, &[&str]); 20] = [
     (KeysView::Switcher, &["FootplateSwitch"]),
     (KeysView::Finder, &["FootplateSwitchFind", "Input"]),
     (KeysView::Settings, &["Footplate"]),
@@ -232,6 +232,7 @@ const SHEETS: [(KeysView, &[&str]); 19] = [
     (KeysView::Grants, &["FootplateAgents"]),
     (KeysView::Teammates, &["FootplateAgents", "Footplate"]),
     (KeysView::Pairing, &["FootplateAgents", "Footplate"]),
+    (KeysView::Edge, &["FootplateAgents"]),
     (KeysView::Yard, &["FootplateNoLine"]),
     (KeysView::Timetable, &["FootplateNoLine"]),
     (KeysView::Build, &["FootplateNoLine", "Footplate"]),
