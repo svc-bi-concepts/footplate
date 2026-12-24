@@ -3871,7 +3871,9 @@ impl Footplate {
         // session's screen over the window.
         let worked = model
             .flow_bead(&detail.bead)
+            .filter(|(found, _)| !found.is_away())
             .and_then(|(found, _)| worker_words(found).map(|(_, line)| line));
+        let away = self.away_block(model, &detail.bead, palette, cx);
         let screen = model.screen_for_bead(&detail.bead);
         let dot = |before: bool, words: String| match before {
             true => format!("· {words}"),
@@ -3923,6 +3925,7 @@ impl Footplate {
                     .as_ref()
                     .map(|route| self.route_strip(route, &detail.bead, palette, "bead")),
             )
+            .children(away)
             .when(remarked || expected.is_some(), |el| {
                 let tone = remark_color(
                     &detail.remark,

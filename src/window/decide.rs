@@ -19,15 +19,16 @@ use super::ask::{Approval, PINNED_OPTIONS, answer_move_button, card_plain, pins_
 use super::bead::{crew_note_leads, crew_note_line};
 use super::chrome::{fault_line, row_shell};
 use super::commands::{self, Id};
+use super::elsewhere;
 use super::keys::{APPROVE_KEY, MAC, Row, row};
 use super::metrics::{
     GROUP_GAP, HEAD_INSET, LIST_INSET, PANE_SIDE, RADIUS_CONTROL, READING_WIDTH, ROW_LAMP, ROW_ONE,
     ROW_TWO, SUB_ROW_INDENT,
 };
 use super::ui::{
-    PaneHead, button_plain, empty_state, fold_chevron, group, group_row, in_row, keys_hint,
-    measure, pane_head, scrolls, section_label, semaphore_glyph_at, send_held, tip_of, tip_words,
-    tipped, tipped_row,
+    PaneHead, button_filled, button_plain, empty_state, fold_chevron, group, group_row, in_row,
+    keys_hint, measure, pane_head, scrolls, section_label, semaphore_glyph_at, send_held, tip_of,
+    tip_words, tipped, tipped_row,
 };
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, note_words};
 use super::words::{begun, lamp_dot};
@@ -201,6 +202,8 @@ const QUIET_HEAD_MIN: f32 = 5.;
 /// What the column says at its top while no card stands in it, and the pane
 /// while none is open.
 const NOTHING: &str = "Nothing waits for you.";
+/// The same where another yard of the list has something that waits.
+const NOTHING_HERE: &str = "Nothing Waits for You Here";
 
 /// A head of Decide's column, in the shape every list's group head has
 /// ([`super::ask::group_head`]): its title and count quiet at the meta size,
@@ -498,6 +501,32 @@ fn nothing_waits(palette: Palette) -> Div {
 }
 
 impl Footplate {
+    /// What stands in the pane with no card open: that nothing waits, and
+    /// where something does in another yard, which, with the way there.
+    fn nothing_open(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let yards = self.waits_elsewhere();
+        let Some(words) = elsewhere::waits_words(&yards) else {
+            return nothing_waits(palette);
+        };
+        let go = button_filled("decide next yard", format!("Go to {}", yards[0].0))
+            .on_click(cx.listener(|this, _, window, cx| this.next_waiting(window, cx)));
+        empty_state(
+            "decide elsewhere",
+            Icon::new(IconName::CircleCheck)
+                .size(px(32.))
+                .text_color(palette.faint)
+                .into_any_element(),
+            NOTHING_HERE,
+            &words,
+            Some(tipped(
+                go,
+                "decide next yard",
+                commands::tip(Id::NextWaiting),
+            )),
+            palette,
+        )
+    }
+
     /// Whether the pane is a read-only history list rather than the picked
     /// waiting card or a decided card opened from that list.
     pub(crate) fn decide_history_list(&self) -> bool {
@@ -831,7 +860,8 @@ impl Footplate {
                 .child(self.open_band(model, &cards[at], noting, palette, cx))
                 .children(self.band_activity(model, &cards[at], palette, cx));
         }
-        // With nothing open the pane says that nothing waits.
+        // With nothing open the pane says that nothing waits here, and where
+        // something does.
         let empty = open.is_none().then(|| {
             div()
                 .debug_selector(|| "decide empty".to_string())
@@ -841,7 +871,7 @@ impl Footplate {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .child(nothing_waits(palette))
+                .child(self.nothing_open(palette, cx))
         });
         // The pinned foot, while the open band's foot is below the fold: the
         // next card's line over the answer row, at the band's width.
@@ -873,7 +903,13 @@ impl Footplate {
                 }
                 keys
             }
-            None => vec![row("\u{2191}\u{2193}", "card", MAC)],
+            None => {
+                let mut keys = vec![row("\u{2191}\u{2193}", "card", MAC)];
+                if !self.waits_elsewhere().is_empty() {
+                    keys.push(row("secondary-j", "next yard", MAC));
+                }
+                keys
+            }
         };
         div()
             .group(super::asks::CARD_DROP)

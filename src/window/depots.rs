@@ -275,7 +275,7 @@ impl Footplate {
 
     /// Runs `work`, a command of yardr, off the window's thread, and `then`
     /// with its answer unless another yard was opened since.
-    fn on_yardr<T: Send + 'static>(
+    pub(super) fn on_yardr<T: Send + 'static>(
         &mut self,
         cx: &mut Context<Self>,
         work: impl FnOnce() -> T + Send + 'static,

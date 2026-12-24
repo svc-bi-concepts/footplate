@@ -391,7 +391,15 @@ each of them alone in the shot state `pieces` (`gallery`).
   where the person is: the settings' Yards, the away screen or a toast.
 - **A control acts on the thing it sits on, or shows that thing.** None
   only jumps to another view, but Open in Decide, where an ask is met
-  outside it.
+  outside it, and the two that lead to another yard: Go to <yard> in Decide
+  once nothing waits here, and Open There on a bead that yard has.
+- **A bead another yard has says so where it stands**
+  (`src/window/elsewhere.rs`): that yard's name in place of who works it, and
+  under its head the way it goes (Sent, Taken, the stage it is in there, Back
+  Here) as a line of round stops of a row's lamp size. The stop it is at has
+  the green of work, or the amber where it is held there; the ones behind it
+  are filled grey and the one ahead is a ring. When that yard was last heard
+  from stands beside its name, since the rest is its word.
 - **What opens has the keys, and shuts innermost first.** No key reaches what
   is under a sheet, a panel, a menu or a question. A menu, a list and a
   popover each shut on Esc and on a press outside; where one stands in

@@ -52,6 +52,8 @@ pub(crate) fn extra(mac: bool) -> Vec<Extra> {
         at("secondary-k", gpui::NoAction, PAGE_WEB_CONTEXT),
         all("secondary-n", super::NewYard),
         at("secondary-n", gpui::NoAction, PAGE_WEB_CONTEXT),
+        all("secondary-j", super::NextWaiting),
+        at("secondary-j", gpui::NoAction, PAGE_WEB_CONTEXT),
         at("secondary-f", super::Find, NO_LINE_CONTEXT),
         at("secondary-f", super::Find, DECIDE_HISTORY_CONTEXT),
         at("tab", super::FocusNext, FORM_CONTEXT),
@@ -677,7 +679,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
 
 /// The bead sidebar's own keys, which no binding has: the window hears them
 /// before a field does (`Footplate::inspector_keys`).
-pub(crate) const BEAD_KEYS: [(&str, &str); 5] = [
+pub(crate) const BEAD_KEYS: [(&str, &str); 6] = [
     (
         "alt-1 · alt-2 · alt-3",
         "the bead's description, activity or details",
@@ -685,6 +687,7 @@ pub(crate) const BEAD_KEYS: [(&str, &str); 5] = [
     ("alt-c", "copy the bead's id"),
     ("alt-y", "ask the yardmaster about the bead"),
     ("alt-w", "watch the screen of who works the bead"),
+    ("alt-t", "open the bead in the yard that has it"),
     ("alt-enter", "expand the bead, or go back to the sidebar"),
 ];
 

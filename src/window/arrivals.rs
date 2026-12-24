@@ -36,7 +36,7 @@ use super::words::{
     ALL_DEPOTS, backlog_words, bead_waits, bead_words, chip_you, decide_move_words, depot_lamp,
     flow_origin_words, flow_path, flow_status, headcode_color, lamp_dot, landed_age, line_counts,
     moving_tip, next_stage, node_words, on_you_words, panel_beads, plural, remark_color,
-    stage_group_words, stage_lamp, station_node, waiting_words, waits_for_seat, worker_words,
+    stage_group_words, stage_lamp, station_node, waiting_words, waits_for_seat, who_words,
     your_turn_tip,
 };
 use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowLanding, FlowStage};
@@ -1000,7 +1000,7 @@ impl Footplate {
         let color = remark_color(&row.remark, &row.tone, &row.held_by, model.me(), palette);
         let tip = model
             .flow_bead(&row.bead)
-            .and_then(|(found, _)| worker_words(found).map(|(tip, _)| tip));
+            .and_then(|(found, _)| who_words(model, found).map(|(tip, _)| tip));
         // One cell, named for the tests by the part of the row it is.
         let cell = |part: &str, words: String| {
             let selector = format!("arrival {part} {bead}");
@@ -2045,7 +2045,7 @@ impl Footplate {
                 if bead.worker.is_empty() {
                     "Working".into()
                 } else {
-                    model::worker_session(&bead.worker).to_string()
+                    model.worked_by(bead)
                 }
             } else if you {
                 "Your turn".into()
@@ -3296,7 +3296,7 @@ impl Footplate {
             false => {
                 let mut parts = Vec::new();
                 if !bead.worker.is_empty() {
-                    parts.push(model::worker_session(&bead.worker).to_string());
+                    parts.push(model.worked_by(bead));
                 }
                 if !bead.entered_stage_at.is_empty() {
                     let span = model::waits(&bead.entered_stage_at, now);
@@ -3662,7 +3662,8 @@ impl Footplate {
         };
         let bead = row.bead.clone();
         let (to, on_board) = (row.bead.clone(), stage.is_some());
-        let tip = worker_words(row).map(|(tip, _)| tip);
+        let model = self.model.as_ref();
+        let tip = model.and_then(|model| Some(who_words(model, row)?.0));
         let me = self.model.as_ref().map(Model::me).unwrap_or_default();
         let color = remark_color(&row.remark, &row.tone, &row.held_by, me, palette);
         let you = self
@@ -3671,7 +3672,8 @@ impl Footplate {
             .is_some_and(|model| chip_you(row, me, &model.on_you_beads(), model.waiting_too_old()));
         let mut meta = Vec::new();
         if !row.worker.is_empty() {
-            meta.push(format!("worked by {}", row.worker));
+            let away = model.and_then(|model| model.away_words(row));
+            meta.push(away.unwrap_or_else(|| format!("worked by {}", row.worker)));
         }
         if let Some(stage) = stage
             && !row.entered_stage_at.is_empty()

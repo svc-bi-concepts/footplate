@@ -3092,6 +3092,8 @@ pub struct Model {
     /// How often the yard said that a depot was added, changed or removed:
     /// the Depots page reads its list again as this moves on.
     depots_told: u64,
+    /// How often the yard told of another: of a link, or of what crossed it.
+    yards_told: u64,
     /// The read of one depot's line, as `Line` answered it, for the
     /// context drawer and Build: none where neither asked for it, where
     /// the yard serves no such call to this window, and where the read
@@ -3657,6 +3659,7 @@ impl Model {
             arrivals_too_old: state.arrivals_too_old,
             flows_too_old: state.flows_too_old,
             depots_told: 0,
+            yards_told: 0,
             operator: state.operator,
             grants: state.grants,
             grants_too_old: state.grants_too_old,
@@ -3866,6 +3869,7 @@ impl Model {
         found.heard = self.heard;
         // A depot may have changed while the yard was away.
         found.depots_told = self.depots_told + 1;
+        found.yards_told = self.yards_told + 1;
         // The counts carry on before a row opens and reads, so that a late
         // answer to the model that is gone is known as older than this one's.
         found.line_generation = self.line_generation;
@@ -7489,6 +7493,34 @@ impl Model {
         self.depots_told
     }
 
+    /// How often the yard told of another yard, or of what crossed to or from
+    /// one.
+    pub fn yards_told(&self) -> u64 {
+        self.yards_told
+    }
+
+    /// Where a bead is that another yard has: "At it-hetzner", by the name its
+    /// link has here, which the groups say to the operator alone. None for a
+    /// bead that is here.
+    pub fn away_words(&self, bead: &api::FlowBead) -> Option<String> {
+        if !bead.is_away() {
+            return None;
+        }
+        let mut groups = self.groups().into_iter().flatten();
+        let sends = groups.find(|group| group.name == bead.group);
+        let yard = sends.map(|group| group.config.peer.as_str());
+        Some(match yard.filter(|yard| !yard.is_empty()) {
+            Some(yard) => format!("At {yard}"),
+            None => "At another yard".to_string(),
+        })
+    }
+
+    /// Who works the bead, as its row says it: the session by its name, or the
+    /// yard that has it.
+    pub fn worked_by(&self, bead: &api::FlowBead) -> String {
+        (self.away_words(bead)).unwrap_or_else(|| worker_session(&bead.worker).to_string())
+    }
+
     /// The lines of the Flows view in the served order, travelling or
     /// not, as the panel draws their tracks.
     pub fn depots(&self) -> &[FlowDepot] {
@@ -7874,14 +7906,14 @@ impl Model {
     /// The session whose screen opens for the bead: the one working it.
     /// The operator's alone to open: none where the window is not the
     /// operator's, where the yard has refused a screen as a request come
-    /// down the link, where no session works the bead, or where the yard
-    /// names none.
+    /// down the link, where no session works the bead, where another yard has
+    /// it, or where the yard names none.
     pub fn screen_for_bead(&self, bead: &str) -> Option<String> {
         if !self.is_operator() || self.screen_on_the_yard {
             return None;
         }
         let (found, _) = self.flow_bead(bead)?;
-        match found.worker.is_empty() {
+        match found.worker.is_empty() || found.is_away() {
             true => None,
             false => Some(worker_session(&found.worker).to_string()),
         }
@@ -12503,6 +12535,9 @@ impl Model {
         }
         if e.kind.starts_with("depot_") {
             self.depots_told += 1;
+        }
+        if e.kind.starts_with("peer_") {
+            self.yards_told += 1;
         }
         if arrivals || e.kind.as_str() == "depot_removed" {
             effects.extend(self.gated(Read::Flows));

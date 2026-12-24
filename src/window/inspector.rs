@@ -587,7 +587,9 @@ impl Footplate {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.inspected_bead().is_none()
+        // The way to the yard that has it stands on a bead's own page as well.
+        let there = e.keystroke.key == "t" && self.away_to().is_some();
+        if (self.inspected_bead().is_none() && !there)
             || !matches!(self.layer_over(), None | Some(super::layer::Layer::Work))
             || !e.keystroke.modifiers.alt
             // On a Mac these type a letter of their own in a field.
@@ -602,6 +604,7 @@ impl Footplate {
             "y" => self.ask_yardmaster(w, cx),
             "enter" => self.toggle_bead_size(w, cx),
             "c" => self.copy_bead_id(cx),
+            "t" => self.open_there(w, cx),
             "w" => {
                 let Some(session) = self
                     .inspected_bead()
@@ -730,8 +733,10 @@ impl Footplate {
                                 track = Some((&flow.stages, index, window, width));
                             }
                             at = &b.entered_stage_at;
-                            who = model::worker_session(&b.worker).to_string();
-                            group = b.group.clone();
+                            if !b.is_away() {
+                                who = model::worker_session(&b.worker).to_string();
+                                group = b.group.clone();
+                            }
                         } else if queued {
                             group = step.group.clone();
                         }
@@ -770,6 +775,7 @@ impl Footplate {
             }
         }
         let screen = m.screen_for_bead(id);
+        let away = self.away_block(m, id, p, cx);
         let status = if queued { "Queued".to_owned() } else { stage };
         let mut time = elapsed(at, &self.dashboard.now());
         let track = track.map(|(stages, index, window, width)| {
@@ -853,6 +859,7 @@ impl Footplate {
                 )
                 .child(meta.children(clock))
                 .when_some(track, |el, track| el.child(div().mt_2().child(track)))
+                .children(away.map(|away| div().mt_2().child(away)))
         } else {
             div()
                 .px_4()
@@ -942,6 +949,7 @@ impl Footplate {
                         )
                     },
                 )
+                .children(away.map(|away| div().mt_2().child(away)))
         };
         if !d.remark.is_empty() {
             head = head.child(quiet(p, &d.remark).text_color(super::words::remark_color(
@@ -1176,11 +1184,12 @@ impl Footplate {
                     .to_owned()
             };
             let mut session = Vec::new();
-            let who = worker
-                .map(|b| model::worker_session(&b.worker))
-                .unwrap_or_default();
-            let group = take(|b| &b.group, &live.group);
-            let agent = [who, group.as_str()]
+            let who = worker.map(|b| m.worked_by(b)).unwrap_or_default();
+            let group = match worker.is_some_and(api::FlowBead::is_away) {
+                true => String::new(),
+                false => take(|b| &b.group, &live.group),
+            };
+            let agent = [who.as_str(), group.as_str()]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()

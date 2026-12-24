@@ -711,6 +711,14 @@ pub struct FlowBead {
     pub entered_stage_at: String,
 }
 
+impl FlowBead {
+    /// Whether another yard has the bead: the yard's peer runner sent it
+    /// there, and no session works it here.
+    pub fn is_away(&self) -> bool {
+        self.working && self.worker.split(' ').next() == Some("peer")
+    }
+}
+
 /// What `Line` answers: one depot's line whole — every flow that
 /// governs the depot, its stages in the flow's order with who serves
 /// each, its stage file, and the prompts of its groups and of the crew.
@@ -1571,6 +1579,9 @@ pub struct GroupConfig {
     /// names none, which is the operator's.
     #[serde(default, deserialize_with = "or_default")]
     pub login_for: String,
+    /// The linked yard a peer group sends its beads to.
+    #[serde(default, deserialize_with = "or_default")]
+    pub peer: String,
 }
 
 impl GroupConfig {

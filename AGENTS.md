@@ -590,7 +590,9 @@ The window, its state and the yard:
     The pane (`talk_decide`) draws only the picked card, from its top
     (`open_band`; `asks.rs` draws the card itself), or with none open an empty
     state: only a question that waits opens by itself (`Model::first_wait`),
-    and ↓ opens the column's first card (`Model::stepped_card`). A card taller than the
+    and ↓ opens the column's first card (`Model::stepped_card`). Where asks wait
+    in other yards that state names them and leads on (`nothing_open`, over
+    `elsewhere.rs`). A card taller than the
     pane keeps its answer row pinned at the foot, with why the yard refused it
     (`decide_foot`, `pinned_foot`, `pinned_refusal`, `recheck_foot`), but
     where that would leave the card less than four lines to be read in
@@ -658,6 +660,24 @@ The window, its state and the yard:
     Esc, `sync_edge` once the page shows no longer, and `switch_reset`.
     `edge_said` takes what it says, opens the page the yard is approved on,
     and once connected shows Pair a Phone, whose foot is `Model::edge_line`.
+  - `src/window/elsewhere.rs`: what stands in another yard. The asks that wait
+    for the person there: `waits_elsewhere` counts them from the models the
+    window holds, asking no yard, in the order of the list from the open yard
+    on and round, without one that is not reached; `waits_words` says them in
+    Decide's empty pane, and `next_waiting` (`NextWaiting`, ⌘J) goes there. And
+    the bead that this yard sent to another: `FlowBead::is_away` tells it by its
+    worker, `Model::away_words` names the yard from the `peer` of its group
+    ("At another yard" where the groups are not read), and every row and head
+    that names who works a bead goes through `Model::worked_by` or `who_words`
+    in `words.rs`. `away_block` stands at the head of `inspector.rs`'s bead and
+    of `bead.rs`'s page: when that yard was heard from, the way (`way`,
+    `trail`) and Open There (`open_there`, alt-t), where that yard is in the
+    list and has said what it calls the bead (`away_to`). What it draws is a
+    `Stay`, read by `sync_away` with `setup::Yardr::bead_out` (`yardr bead
+    show`), so for the operator of a yard of this machine alone: as the bead
+    comes to show, as `Model::yards_told` moves on (the yard's `peer_*` events)
+    and each minute. `open_in_yard` is the one way to a bead of another yard,
+    the switcher's search's too.
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (stood
     by `sync_dialogs` in `agents.rs`, the keys kept in it by `sync_feedback`),
     opened from the menus and the settings; what it sends is
@@ -1837,7 +1857,8 @@ Setup, release and tests:
   install `scripts/shot-yardr.sh` as the local yardr. Its writes call only the
   shot window's fake socket (`src/fake.rs`: `shot_flow_set`, which updates
   Line and emits flow_set for Delete and Undo, and `shot_depot` for `yardr
-  depot`). Linux shots are taken by `scripts/shot-linux.sh` (capped at 4 CPUs
+  depot`), and its `bead show` answers for the one bead of `lines-away`. Linux
+  shots are taken by `scripts/shot-linux.sh` (capped at 4 CPUs
   and `CARGO_BUILD_JOBS=4`, overridden with `SHOT_CPUS`, so other builds can
   run beside it; `SHOT_IMAGE` names another Debian image than `debian:13`,
   such as `debian:sid`, whose WPE WebKit has WPEPlatform, started with

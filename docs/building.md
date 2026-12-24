@@ -575,7 +575,9 @@ on: the bar of keys at the pane's foot), `other-menu` (that card in the window
 of a system with no menu bar, its own menu open on Card), `decide-unfolded`
 (that queue with its parked beads unfolded), `decide-none` (no asks or parked
 beads), `decide-clear` (the parked issues of `decide-triage`, no asks and two
-answered today, no card open: "Nothing waits for you."), `decide-run` (the security review's run open, its real one-line
+answered today, no card open: "Nothing waits for you."), `decide-next` (no
+card open here, two questions in the next yard of the list and one in another:
+the button that leads there), `decide-run` (the security review's run open, its real one-line
 command, and a line the clerk signed onto it under the clerk's name),
 `decide-run-refused` (that card with the yard's refusal of its approval),
 `behind` (that card in a window behind another one: Approve and the selection
@@ -830,7 +832,9 @@ a bead waiting for you at its first stage, and two terminals), `lines-context`
 at new), `lines-overview` (All Depots over six sample depots at work),
 `lines-depot` (footplate's page among them with its settings open), `work`
 (Work over the same sample, with a bead in the sidebar), `lines-bead` (yardr's
-default flow with a bead open in the sidebar beside its list), `lines-served` (All Depots with the drawer's Group tab open on
+default flow with a bead open in the sidebar beside its list), `lines-away`
+(that list with a bead another yard has in the sidebar: the yard, when it was
+heard from, its way there and Open There), `lines-served` (All Depots with the drawer's Group tab open on
 yardr's default flow at new, its serving picker open with a group marked),
 `build-rest` (yardr's default flow open from that tree in Build: its line of
 five stages as a track of discs and the way back from review to new, with the

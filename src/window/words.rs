@@ -527,6 +527,13 @@ pub(crate) fn worker_words(bead: &FlowBead) -> Option<(String, String)> {
     ))
 }
 
+/// [`worker_words`], or the yard that has the bead where another does: no
+/// session works it here.
+pub(crate) fn who_words(model: &model::Model, bead: &FlowBead) -> Option<(String, String)> {
+    let away = model.away_words(bead).map(|away| (away.clone(), away));
+    away.or_else(|| worker_words(bead))
+}
+
 /// What the panel's head says is being worked: the number with
 /// "working", split by served kind where two or more kinds work, most
 /// first. One kind alone drops the split, as nothing is split: "5
