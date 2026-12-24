@@ -674,7 +674,7 @@ impl Footplate {
         if let Some(line) = model.line_now(&edit.depot) {
             let expected = if undo { &edit.after } else { &edit.text };
             if !line.flows.iter().any(|flow| {
-                flow.source == "store"
+                flow.in_store()
                     && flow.name == name
                     && model::line_flow_json(&flow.stages) == *expected
             }) {
@@ -976,7 +976,7 @@ impl Footplate {
         };
 
         let floor = build_floor(pane, rem);
-        let adds = flow.source == "store" && model.is_operator() && self.switch_yardr().is_some();
+        let adds = flow.in_store() && model.is_operator() && self.switch_yardr().is_some();
         let rail = build_rail(pane, rem);
         let detail = pane - rail.unwrap_or(0.);
         let naming = self.build_naming(depot, flow, palette, cx);
@@ -1263,7 +1263,7 @@ impl Footplate {
             .flows
             .iter()
             .find(|flow| flow.name == pick.flow && flow.flow_type == pick.flow_type)?;
-        if read.source != "store" || !model.is_operator() || self.switch_yardr().is_none() {
+        if !read.in_store() || !model.is_operator() || self.switch_yardr().is_none() {
             return None;
         }
         let reason = model.build_delete_held(&pick.depot, read, &pick.stage);
@@ -2699,7 +2699,7 @@ pub(super) fn ready_accessibility_label(row: &ReadyStage, first: Option<&str>) -
 pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
     match undo {
         model::Undo::Flow(edit) if line.depot == edit.depot => line.flows.iter().any(|flow| {
-            flow.source == "store"
+            flow.in_store()
                 && flow.name == edit.flow
                 && model::line_flow_json(&flow.stages) == edit.after
         }),
@@ -2728,8 +2728,9 @@ pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
                 && model::line_flow_json(&flow.stages) == made.text
         }),
         // Nothing of the yard's took the place of the line that went.
-        model::Undo::LineGone(gone) if line.depot == gone.depot => !(line.flows.iter())
-            .any(|flow| flow.flow_type == gone.flow_type && flow.source == "store"),
+        model::Undo::LineGone(gone) if line.depot == gone.depot => {
+            !(line.flows.iter()).any(|flow| flow.flow_type == gone.flow_type && flow.in_store())
+        }
         _ => true,
     }
 }
@@ -2745,9 +2746,7 @@ fn flow_now(client: &Client, edit: &model::FlowRestore) -> Result<LineFlow, Stri
     (line.flows.into_iter())
         .find(|flow| {
             let text = model::line_flow_json(&flow.stages);
-            flow.source == "store"
-                && flow.name == edit.flow
-                && (text == edit.text || text == edit.after)
+            flow.in_store() && flow.name == edit.flow && (text == edit.text || text == edit.after)
         })
         .ok_or_else(|| format!("{} changed since.", edit.flow))
 }

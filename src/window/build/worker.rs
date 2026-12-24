@@ -368,9 +368,11 @@ impl Footplate {
         {
             return None;
         }
-        let flow = m.line_read_for(&pick.depot)?.flows.iter().find(|f| {
-            f.source == "store" && f.name == pick.flow && f.flow_type == pick.flow_type
-        })?;
+        let flow = m
+            .line_read_for(&pick.depot)?
+            .flows
+            .iter()
+            .find(|f| f.in_store() && f.name == pick.flow && f.flow_type == pick.flow_type)?;
         let stage = flow
             .stages
             .iter()

@@ -3148,8 +3148,8 @@ impl Footplate {
         if self.stage_edit.is_some() || self.line_stale() {
             return;
         }
-        let Some(flow) = (self.stage_flow_read(&at))
-            .filter(|flow| flow.source == "store" && flow.shadows.is_some())
+        let Some(flow) =
+            (self.stage_flow_read(&at)).filter(|flow| flow.in_store() && flow.shadows.is_some())
         else {
             return;
         };
@@ -3302,10 +3302,8 @@ impl Footplate {
                 .and_then(|of| of.stage_file.as_ref());
             let yard_text = stage.stage_file.as_ref().map_or("", |file| &file.text);
             let incoming = original.map_or("", |file| &file.text);
-            let adopts = available
-                && sendable(yard_text, incoming)
-                && flow.source == "store"
-                && original.is_some();
+            let adopts =
+                available && sendable(yard_text, incoming) && flow.in_store() && original.is_some();
             let adopt = adopts.then(|| {
                 let at = StageAt::of(depot, flow, name);
                 ui::in_row(Self::stage_control(

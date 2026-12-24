@@ -765,7 +765,7 @@ impl Footplate {
             .and_then(|l| {
                 l.flows
                     .iter()
-                    .find(|f| f.name == flow && f.flow_type == ty && f.source == "store")
+                    .find(|f| f.name == flow && f.flow_type == ty && f.in_store())
             })
             .and_then(|f| {
                 f.stages
@@ -850,7 +850,7 @@ impl Footplate {
         let Some(flow) = m.line_read_for(&p.depot).and_then(|l| {
             l.flows
                 .iter()
-                .find(|f| f.name == p.flow && f.flow_type == p.flow_type && f.source == "store")
+                .find(|f| f.name == p.flow && f.flow_type == p.flow_type && f.in_store())
         }) else {
             return;
         };

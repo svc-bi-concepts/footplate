@@ -37,8 +37,10 @@ fn flows(chores: Option<(&str, usize)>) -> String {
                     "beads": if *name == stage { beads.clone() } else { Vec::new() }})
             })
             .collect();
-        own.push(json!({"name": "chores", "type": "chore", "source": "store",
-            "stages": stages}));
+        own.push(
+            json!({"name": "chores", "type": "chore", "source": "store, type chore",
+            "stages": stages}),
+        );
     }
     flows.to_string()
 }

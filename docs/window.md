@@ -1413,7 +1413,9 @@ stage is `done → approved`, and one that goes elsewhere says where, `changes:
 back to new` or `failed: on to decide`.
 
 If you're the operator on the yard's machine, a **+** (Add Stage) appears
-between connected stages of a store flow. Press it to open **New stage between
+between connected stages of a store flow, which is one the yard itself keeps:
+your own, or one that an installed line (a pack) brought. Installing that line
+again leaves a flow you changed as it is. Press it to open **New stage between
 review and merged**, for example. Enter a name using letters, digits and
 dashes, starting with a letter or digit. **Who works it** lists the yard's
 groups, each with what it is: `(agents)`, `(command)`, or its members and

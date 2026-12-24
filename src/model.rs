@@ -11634,12 +11634,12 @@ impl Model {
         let mut open = 0;
         let mut counted = false;
         for owner in self.depots() {
-            if owner.name != depot && flow.source != "store" {
+            if owner.name != depot && !flow.in_store() {
                 continue;
             }
             for other in &owner.flows {
                 if other.name == flow.name
-                    && other.source == flow.source
+                    && flow.comes_from(&other.source)
                     && let Some(at) = other.stages.iter().find(|s| s.stage == name)
                 {
                     open += at.beads.len();
@@ -11669,7 +11669,7 @@ impl Model {
         from: &str,
         typed: &str,
     ) -> Option<String> {
-        if flow.source != "store" {
+        if !flow.in_store() {
             return Some("This flow can't be changed from footplate.".into());
         }
         let Some(stage) = flow.stages.iter().find(|s| s.stage == from) else {
@@ -11738,7 +11738,7 @@ impl Model {
     /// Why the station `name` of `flow` can't be deleted, by the flow that
     /// would remain and the yard's last occupancy; `None` where it can.
     pub fn build_delete_held(&self, depot: &str, flow: &LineFlow, name: &str) -> Option<String> {
-        if flow.source != "store" {
+        if !flow.in_store() {
             return Some("This flow can't be changed from footplate.".into());
         }
         let stages = &flow.stages;

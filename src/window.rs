@@ -35049,9 +35049,9 @@ yardr.dev
                 flow("type/odd", "odd", "future source"),
                 flow("yardr.design", "design", "store"),
                 flow("type/release", "release", "repo@abc1234"),
-                flow("contributors.issue", "issue", "pack contributors"),
+                flow("contributors.issue", "issue", "store, type issue"),
                 flow("default", "", "store"),
-                flow("default", "task", "store"),
+                flow("default", "task", "store, type task"),
             ], "elsewhere": []}], "unassigned": []}})
         .to_string();
         let read = |name: &str, flow_type: &str, source: &str| {
@@ -35114,10 +35114,11 @@ yardr.dev
             v.switch_program = Some("unused-yardr".into());
             cx.notify();
         });
-        for (name, ty) in [("type/release", "release"), ("contributors.issue", "issue")] {
-            open(&view, cx, name, ty);
-            assert!(!drawn(cx, "build plus 0"));
-        }
+        open(&view, cx, "type/release", "release");
+        assert!(!drawn(cx, "build plus 0"));
+        // An installed line's flow is the yard's own copy.
+        open(&view, cx, "contributors.issue", "issue");
+        assert!(drawn(cx, "build plus 0"));
         view.update(cx, |v, _| {
             v.env.yard = Some("https://remote.example".into())
         });

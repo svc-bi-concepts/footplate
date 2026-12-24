@@ -319,6 +319,19 @@ where
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
+/// A flow's source without the bead type the yard says in it: `store, type
+/// train` is `store`, as `Line` names it. What follows the type stays.
+fn untyped_source<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    let said = or_default::<_, String>(d)?;
+    Ok(match said.split_once(", type ") {
+        Some((source, rest)) => match rest.find(", from ") {
+            Some(at) => format!("{source}{}", &rest[at..]),
+            None => source.to_string(),
+        },
+        None => said,
+    })
+}
+
 /// An ask the yard says nothing of is concealed: a yard from before the
 /// ask said draws every secret hidden.
 fn concealed() -> bool {
@@ -596,8 +609,9 @@ pub struct Flow {
     #[serde(default, rename = "type")]
     pub flow_type: String,
     /// Where the flow comes from, as `yardr flow show` says it: `store`,
-    /// `repo@<sha>`, `repo (directory)`.
-    #[serde(default)]
+    /// `repo@<sha>`, `repo (directory)`. The yard puts the bead type after it
+    /// (`store, type train`), which `flow_type` says already.
+    #[serde(default, deserialize_with = "untyped_source")]
     pub source: String,
     #[serde(default, deserialize_with = "or_default")]
     pub stages: Vec<FlowStage>,
@@ -763,6 +777,21 @@ pub struct LineFlow {
     pub warnings: Vec<String>,
     #[serde(default, deserialize_with = "or_default")]
     pub stages: Vec<LineStage>,
+}
+
+impl LineFlow {
+    /// Whether the yard keeps the flow in its store, where it can be changed:
+    /// one made in the yard, or one that an installed line brought, which the
+    /// line leaves as it is when it is applied again.
+    pub fn in_store(&self) -> bool {
+        self.source == "store" || self.source.starts_with("pack ")
+    }
+
+    /// Whether `source`, as `Flows` names it, is where this flow comes from:
+    /// `Flows` says `store` of an installed line's flow too.
+    pub fn comes_from(&self, source: &str) -> bool {
+        self.source == source || source == "store" && self.in_store()
+    }
 }
 
 /// The repository file a store flow stands in front of, as the yard reads
@@ -11931,6 +11960,40 @@ mod tests {
         assert!(preview.source_days.is_empty());
         assert!(preview.request.is_none());
         assert_eq!(preview.no_batch, "off");
+    }
+
+    /// `Flows` puts a flow's bead type in its source, which `Line` does not,
+    /// and `Line` alone tells an installed line's flow from the yard's others.
+    #[test]
+    fn a_flow_s_source_reads_the_same_from_flows_and_from_line() {
+        for (said, source) in [
+            ("store", "store"),
+            ("store, type train", "store"),
+            ("repo@480bc53, type release", "repo@480bc53"),
+            ("store, from repo@480bc53", "store, from repo@480bc53"),
+            (
+                "store, type a, from repo@480bc53",
+                "store, from repo@480bc53",
+            ),
+        ] {
+            let flow: Flow = serde_json::from_value(json!({"name": "x", "source": said})).unwrap();
+            assert_eq!(flow.source, source, "{said}");
+        }
+        let line = |source: &str| LineFlow {
+            source: source.into(),
+            ..LineFlow::default()
+        };
+        for (source, kept) in [
+            ("store", true),
+            ("pack starter", true),
+            ("repo@480bc53", false),
+            ("repo (directory)", false),
+            ("", false),
+        ] {
+            assert_eq!(line(source).in_store(), kept, "{source}");
+            assert_eq!(line(source).comes_from("store"), kept, "{source}");
+            assert!(line(source).comes_from(source));
+        }
     }
 
     #[test]

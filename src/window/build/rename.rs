@@ -149,7 +149,7 @@ impl Footplate {
             return None;
         }
         model.line_read_for(&pick.depot)?.flows.iter().find(|flow| {
-            flow.name == pick.flow && flow.flow_type == pick.flow_type && flow.source == "store"
+            flow.name == pick.flow && flow.flow_type == pick.flow_type && flow.in_store()
         })
     }
 

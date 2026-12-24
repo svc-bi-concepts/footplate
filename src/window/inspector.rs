@@ -124,7 +124,7 @@ impl StageKey {
         let flow = line.flows.into_iter().find(|f| {
             f.name == self.flow
                 && f.flow_type == self.flow_type
-                && (self.source.is_empty() || f.source == self.source)
+                && (self.source.is_empty() || f.comes_from(&self.source))
         })?;
         let stage = flow.stages.into_iter().find(|s| s.stage == self.stage)?;
         Some(Instructions {
