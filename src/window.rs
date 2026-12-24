@@ -2888,9 +2888,8 @@ mod tests {
         })
     }
 
-    /// The hash of the image open over the window, if one is. The
-    /// window's debug bounds only ever gain selectors, so what shuts is
-    /// said here, not by a selector going missing.
+    /// The hash of the image open over the window, if one is. What shuts
+    /// is said here.
     fn overlay_image(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
         view.read_with(cx, |v, _| {
             v.image_open.as_ref().map(|open| open.hash.clone())
@@ -2898,9 +2897,8 @@ mod tests {
     }
 
     /// What the full-size view of the image open over the window says of a
-    /// save, if one is open: empty before any. gpui keeps the bounds of a
-    /// selector drawn once, so that what has left the window is read here,
-    /// from the state, and not from `drawn`.
+    /// save, if one is open: empty before any. What has left the window is
+    /// read here, from the state.
     fn overlay_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
         view.read_with(cx, |v, _| {
             v.image_open.as_ref().map(|open| open.said.clone())
@@ -4214,8 +4212,7 @@ mod tests {
 
     /// An overlay standing over the mail hides a letter's actions, and
     /// they are back when the overlay shuts, the pointer unmoved. (Read at
-    /// `reacting`: the window's debug bounds keep every selector once it
-    /// was drawn.)
+    /// `reacting`.)
     #[gpui::test]
     fn a_letter_s_actions_hide_while_an_overlay_stands_over_the_mail(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -4267,9 +4264,8 @@ mod tests {
     /// is told of no leave. The bar of reactions does not wait over that
     /// letter when its conversation is open again, as it waits over none
     /// the pointer is not on, whether the other row was opened by a click
-    /// on it or by the keys. (The window's debug bounds keep every selector
-    /// once it was drawn, so what is drawn is read where the window decides
-    /// it, `reacting`.)
+    /// on it or by the keys. (What is drawn is read where the window
+    /// decides it, `reacting`.)
     #[gpui::test]
     fn the_bar_does_not_wait_over_a_letter_the_pointer_left_while_another_row_was_open(
         cx: &mut TestAppContext,
@@ -4494,8 +4490,7 @@ mod tests {
         assert!(!drawn(cx, &format!("clock 30 {time}")));
     }
 
-    /// Where the text of the mail `seq` is drawn. A text that has gone can
-    /// still answer with its last bounds (see `drawn`).
+    /// Where the text of the mail `seq` is drawn.
     fn text_bounds(cx: &mut VisualTestContext, seq: u64) -> gpui::Bounds<gpui::Pixels> {
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
@@ -11308,8 +11303,7 @@ yardr.dev
         assert!(drawn(cx, &format!("page row {page}")));
         assert!(drawn(cx, &format!("page open {page}")));
         assert!(drawn(cx, &format!("page save {page}")));
-        // No absence of "start it" is asserted: gpui's test keeps the
-        // bounds of what an earlier frame drew.
+        // No absence of "start it" is asserted.
         assert!(drawn(cx, &format!("page run {page}")));
         // A "yes" is never asked again.
         let asked = hits.load(Ordering::SeqCst);
@@ -15032,9 +15026,8 @@ yardr.dev
     /// on it draws the next page. The filter searches the whole history, so
     /// it finds an ask past the page. Closing and opening starts at the
     /// first page again, and a mail's chip for an ask past the page draws
-    /// down to it. The test's frame keeps the bounds of what it drew once,
-    /// so each row is looked for before it has been drawn, and what is gone
-    /// is read from the model.
+    /// down to it. Each row is looked for before it has been drawn, and
+    /// what is gone is read from the model.
     #[gpui::test]
     fn the_opened_history_draws_a_page_and_its_more_row_draws_the_next(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -15209,8 +15202,7 @@ yardr.dev
         });
         to_decisions(&view, cx);
         open_decided(&view, cx, "bead-d", 23);
-        // The pair stands folded; its rows were never drawn. (What was
-        // drawn once stays in the test's bounds map, so only the model
+        // The pair stands folded; its rows were never drawn. (The model
         // says what hiding hides.)
         assert!(drawn(cx, "decided fold bead-d 22"));
         assert!(!drawn(cx, "decided head bead-d 22"));
@@ -17060,8 +17052,7 @@ yardr.dev
             base
         );
         assert!(drawn(cx, "view reset"));
-        // Said no longer: the test frame's bounds only ever grow, so
-        // what is gone is read, not drawn.
+        // Said no longer: what is gone is read, not drawn.
         assert_eq!(view.read_with(cx, |v, _| v.view_said.clone()), None);
         wait(cx, "the web view", |cx| {
             view_answered(&view, cx) == Some(Reach::Up)
@@ -17145,8 +17136,7 @@ yardr.dev
             base
         );
         assert!(drawn(cx, "run reset"));
-        // Said no longer: the test frame's bounds only ever grow, so
-        // what is gone is read, not drawn.
+        // Said no longer: what is gone is read, not drawn.
         assert_eq!(view.read_with(cx, |v, _| v.run_said.clone()), None);
         wait(cx, "the run base", |cx| {
             run_answered(&view, cx) == Some(Reach::Up)
@@ -17878,8 +17868,7 @@ yardr.dev
         assert_eq!(settings_of(&view, cx).voice_microphone, HEADSET);
         assert_eq!(shown(cx), format!("{HEADSET} (not found)"));
         assert!(drawn(cx, &format!("voice microphone {BUILT_IN}")));
-        // Said no longer: the frame's bounds only ever grow, so what is gone
-        // is read, not drawn.
+        // Said no longer: what is gone is read, not drawn.
         assert_eq!(
             view.read_with(cx, |v, _| v.voice_inputs.clone()),
             Some(vec![microphone("MacBook Pro Microphone", BUILT_IN)])
@@ -17933,8 +17922,7 @@ yardr.dev
         view.read_with(cx, |v, cx| {
             assert_eq!(v.voice_key.read(cx).value(), "");
         });
-        // Said no longer: the test frame's bounds only ever grow, so
-        // what is gone is read, not drawn.
+        // Said no longer: what is gone is read, not drawn.
         assert_eq!(view.read_with(cx, |v, _| v.voice_said.clone()), None);
         assert!(
             !std::fs::read_to_string(&file)
@@ -18024,9 +18012,7 @@ yardr.dev
             voice_gone(cx);
         }
         // On the Voice section itself the controls stand, which is what
-        // proves the pin above live. Shutting is read, not drawn: the
-        // test frame's bounds only ever grow, so nothing drawn can be
-        // undrawn here.
+        // proves the pin above live. Shutting is read, not drawn.
         click_on(cx, "settings section voice");
         assert!(drawn(cx, "voice on") && drawn(cx, "voice key"));
         assert!(drawn(cx, "voice idle 5") && drawn(cx, "voice idle line"));
@@ -18268,10 +18254,8 @@ yardr.dev
         })
     }
 
-    /// Taps the composer's button, which must be `face`. The faces stand in
-    /// one place, and a selector once drawn keeps its bounds in a test frame:
-    /// a tap on the name of a face that is gone would land on the one that
-    /// stands, so the face is read first.
+    /// Taps the composer's button, which must be `face`: the face is read
+    /// first.
     fn tap(view: &Entity<Footplate>, cx: &mut VisualTestContext, face: Button) {
         assert_eq!(button_of(view, cx), face);
         click_on(
@@ -19253,8 +19237,7 @@ yardr.dev
             |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.voice_refusal.clone());
 
         // Nothing is refused yet, so the Voice section has nothing of it to
-        // say. (Read before any refusal is drawn: a drawn element's bounds
-        // never clear.)
+        // say. (Read before any refusal is drawn.)
         cx.simulate_keystrokes("secondary-,");
         click_on(cx, "settings section voice");
         assert!(drawn(cx, "voice key"));
@@ -19587,10 +19570,8 @@ yardr.dev
     /// with their counts at the right: "Decisions" over the open
     /// questions, "Timetable" over the arrivals row. Each head stands
     /// whatever the yard holds, in its own mode alone; chat's groups
-    /// stand under their own heads instead. What was drawn stays drawn
-    /// to the tests, so a head's absence is said only where it was never
-    /// drawn: the window opens in decisions, and the timetable's head is
-    /// said away there.
+    /// stand under their own heads instead. The window opens in decisions,
+    /// and the timetable's head is said away there.
     #[gpui::test]
     fn the_sections_stand_under_their_titles_with_their_counts(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -19683,9 +19664,8 @@ yardr.dev
         assert!(drawn(cx, "row name yardmaster"));
         assert!(drawn(cx, "row yard"));
         assert!(!drawn(cx, "row arrivals"));
-        // The Decisions head stands in decisions, over no rows. (What
-        // was drawn stays drawn to the tests, so the groups gone from
-        // the list are not said here.)
+        // The Decisions head stands in decisions, over no rows. (The
+        // groups gone from the list are not said here.)
         to_decisions(&view, cx);
         cx.run_until_parked();
         // Decide's column says what waits in its first section's line.
@@ -19893,8 +19873,7 @@ yardr.dev
         assert_eq!(yard.asked("SourceGrants").len(), 1);
         assert_eq!(notice(&view, cx), "");
         // Back in chat: no notice, and the words stand in the grants pane
-        // alone. (What was drawn stays drawn to the tests, so the words
-        // gone from the pane are not said here.)
+        // alone. (The words gone from the pane are not said here.)
         to_chat(&view, cx);
         cx.run_until_parked();
         assert_eq!(notice(&view, cx), "");
@@ -20026,8 +20005,7 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(screen_of(&view, cx), model::SCREEN_ON_THE_YARD);
         assert_eq!(far.asked("SessionScreen").len(), 2);
-        // The Screen goes from the window. (What was drawn stays drawn to
-        // the tests, so the model says it, not the frame.)
+        // The Screen goes from the window. (The model says it.)
         click_on(cx, "screen close");
         cx.run_until_parked();
         assert_eq!(overlay_screen(&view, cx), None);
@@ -20309,8 +20287,7 @@ yardr.dev
         assert_eq!(yard.asked("Teammates").len(), 1);
         assert_eq!(notice(&view, cx), "");
         // Back in chat: no notice, and the words stand in the teammates
-        // pane alone. (What was drawn stays drawn to the tests, so the
-        // words gone from the pane are not said here.)
+        // pane alone. (The words gone from the pane are not said here.)
         to_chat(&view, cx);
         cx.run_until_parked();
         assert_eq!(notice(&view, cx), "");
@@ -22341,8 +22318,8 @@ yardr.dev
         assert!(drawn(cx, "lines too old"));
         assert_eq!(notice(&view, cx), "");
         // Back in chat and in decisions: no notice, and the words stand
-        // in the Lines pane alone. (What was drawn stays drawn to the
-        // tests, so the words gone from the pane are not said here.)
+        // in the Lines pane alone. (The words gone from the pane are not
+        // said here.)
         to_chat(&view, cx);
         cx.run_until_parked();
         assert_eq!(notice(&view, cx), "");
@@ -26367,9 +26344,8 @@ yardr.dev
         );
         // The thanks stand where the fields did, which are no longer
         // drawn: the card is the height of its head, its line and Close.
-        // (A frame keeps the bounds of what it drew once, so what is gone
-        // is told by the card's height and not by what is drawn.) What was
-        // typed is gone from the fields.
+        // (What is gone is told by the card's height.) What was typed is
+        // gone from the fields.
         assert!(view.read_with(cx, |v, _| v.feedback.as_ref().is_some_and(|form| form.sent)));
         assert!(drawn(cx, "feedback close"));
         let thanks_card = bounds_of(cx, "feedback card");
@@ -27692,7 +27668,7 @@ yardr.dev
         assert!(!drawn(cx, "keys hint providers"));
         // Nothing of the settings stands with it, and no notice of a read
         // that failed: the line of asking was there while the read was out,
-        // and `drawn` cannot say it went, so the model does.
+        // and the model says it went.
         assert!(!settings_open(&view, cx));
         assert!(!drawn(cx, "providers notice"));
 
@@ -28593,9 +28569,7 @@ yardr.dev
             yard.asked("PutGroupSettings").last(),
             Some(&json!({"group": "workers", "limit": 2, "expect": {"limit": 0}, "actor": "jo"}))
         );
-        // As read: the pull is no longer out, and the group still paused (its
-        // "on" knob was drawn while the pull was out, so its absence says
-        // nothing).
+        // As read: the pull is no longer out, and the group still paused.
         assert!(drawn(cx, "agents group workers switch off"));
         assert_eq!(view.read_with(cx, |v, _| v.agents_pulled.clone()), None);
         let workers = groups_of(&view, cx)
@@ -29152,8 +29126,7 @@ yardr.dev
         click_on(cx, "agents group gpt-reviewers menu edit");
         click_on(cx, "agents edit limit more");
         assert!(drawn_untick(cx, "agents edit change At once"));
-        // No weight line: the weight drawn before says nothing of this frame,
-        // so the rule it is drawn by is asked.
+        // No weight line: the rule it is drawn by is asked.
         assert_eq!(
             view.read_with(cx, |v, _| {
                 let draft = v.agents_editing.as_ref().unwrap();
@@ -30865,9 +30838,9 @@ yardr.dev
         let old = Yard::start();
         a_yard_of_jo(&old);
         let (view, cx) = opened(&old, &["Shall I land it?"], cx);
-        // The item stands from the state read until the yard's refusal,
-        // which `drawn` cannot say went: the rail draws it where the model
-        // offers it, and the model does not.
+        // The item stands from the state read until the yard's refusal:
+        // the rail draws it where the model offers it, and the model does
+        // not.
         wait(cx, "the yard's refusal", |cx| {
             view.read_with(cx, |v, _| {
                 v.model.as_ref().is_some_and(|m| !m.providers_offered())
@@ -33600,8 +33573,8 @@ yardr.dev
         wait(cx, "the question", |cx| drawn(cx, "build naming field"));
         assert!(drawn(cx, "build write new"));
         assert!(drawn(cx, "build naming says") && drawn(cx, "build naming cancel"));
-        // "Reading the yard's lines…" stood under it until the refusal, so
-        // the list's selector stays in the frame buffer: the model says it.
+        // "Reading the yard's lines…" stood under it until the refusal: the
+        // model says it.
         wait(cx, "the call refused", |cx| {
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().ready_unserved())
         });
@@ -33853,8 +33826,7 @@ yardr.dev
         };
         // Nothing of a "+" was drawn for the folder's flow, whose discs stand
         // all the same, nor for the directory flow of a type, nor for a
-        // source this version does not know, typed or not. This comes first:
-        // a "+" once drawn stays in the frame buffers (see `drawn`).
+        // source this version does not know, typed or not.
         assert!(drawn(cx, "build stage done"));
         assert!(!drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"));
         for (name, flow_type) in [("type/memo", "memo"), ("unknown", ""), ("type/odd", "odd")] {
@@ -36202,9 +36174,8 @@ yardr.dev
     /// At the narrowest window a track's head still names its flow:
     /// where the name with the type chip would fall below its floor, the
     /// chip yields and the name is budgeted without it; where the pane
-    /// holds both, the chip stands with the name whole. A window keeps
-    /// the selector of what it has drawn, so each width has a window of
-    /// its own to say what is not drawn.
+    /// holds both, the chip stands with the name whole. Each width has a
+    /// window of its own.
     #[gpui::test]
     fn the_panel_s_head_yields_its_chip_to_keep_the_name_readable(cx: &mut TestAppContext) {
         for (wide, chip) in [(WINDOW_MIN, false), (960., true)] {
@@ -37292,8 +37263,7 @@ yardr.dev
         }
         // With beads to move alone there is no badge and the dock has no
         // number, whether Decide is open or not. Keep this as another step
-        // of the rail test: a view's debug bounds retain what it once drew,
-        // so this case gets a fresh window of its own.
+        // of the rail test, with a fresh window of its own.
         let parked_yard = Yard::start();
         a_yard_with_long_moves(&parked_yard);
         let (parked_view, cx) = cx.add_window_view(|window, cx| {
@@ -37409,10 +37379,8 @@ yardr.dev
                 && (tile.right() - badge.right()).abs() < px(1.),
             "the badge stands off its tile's corner: {badge:?} {tile:?}"
         );
-        // Opening Timetable clears it, and keeps what was seen. A
-        // painted element's selector stays in the test frame, so the
-        // clearing is read from the model, as the reconnecting counts
-        // are.
+        // Opening Timetable clears it, and keeps what was seen. The
+        // clearing is read from the model, as the reconnecting counts are.
         to_timetable(&view, cx);
         wait(cx, "timetable open", |cx| {
             rail_mode(&view, cx) == Mode::Timetable
@@ -39049,8 +39017,8 @@ yardr.dev
     }
 
     /// Opens a card in Decide by a press on its row in the column, once it
-    /// is drawn; a card already open stays open. Whether it is open is the model's: a
-    /// test's frame keeps the bounds of what it drew once.
+    /// is drawn; a card already open stays open. Whether it is open is read
+    /// from the model.
     fn open_band(view: &Entity<Footplate>, cx: &mut VisualTestContext, key: &str) {
         let is_open = |cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| {
@@ -39533,8 +39501,7 @@ yardr.dev
         assert_eq!(which_yard(&view, cx), here);
         assert_eq!(open_yard(&view, cx), "far");
         assert!(yard_said(&view, cx).starts_with("Paired: this is the device laptop of jo"));
-        // Its fields are asked for no longer. (By the window's own word:
-        // gpui's test keeps the bounds of what an earlier frame drew.)
+        // Its fields are asked for no longer.
         assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
         // The yard is kept with the settings after this machine's, as the
         // open one, its token in a file of its own that only its user
@@ -41288,8 +41255,6 @@ yardr.dev
         );
         assert_eq!(state_of(&view, cx, "shop"), "not reached: nothing answers");
         assert_eq!(state_of(&view, cx, "far"), "not reached: pair again");
-        // (By the window's own word: gpui's test keeps the bounds of what
-        // an earlier frame drew.)
         assert_eq!(view.read_with(cx, |v, _| v.down.clone()), None);
 
         // The stopped yard is started: it is asked again by itself, with
@@ -41399,8 +41364,7 @@ yardr.dev
         assert!(drawn(cx, "away why"));
         // Pairing again is not offered: that is what the away screen reads
         // to offer it. And it was not drawn, where no frame before drew it:
-        // a yard at an address draws it while it is looked for first, and
-        // the bounds of a frame stay.
+        // a yard at an address draws it while it is looked for first.
         assert_eq!(view.read_with(cx, |v, _| v.away), Away::SignedOut);
         assert!(near.at_listener() || !drawn(cx, "pair again"));
     }
@@ -42576,8 +42540,7 @@ yardr.dev
 
         // The session is revoked at the edge: signing in again is
         // offered where the yard says so. (That pairing again is not is
-        // the session-out test's: this yard passes through trying first,
-        // whose frame the test still sees.)
+        // the session-out test's: this yard passes through trying first.)
         edge.revoke(SESSION);
         wait(cx, "that the session is not signed in", |cx| {
             view.read_with(cx, |v, _| v.away == Away::SignedOut)
@@ -42653,8 +42616,7 @@ yardr.dev
             cx.notify();
         });
         // As last seen: the rows, the conversation, and the quiet line.
-        // (The away screen painted before the first answer, so its
-        // absence is the state, not the selectors.)
+        // (The away screen's absence is read from the state.)
         assert!(view.read_with(cx, |v, _| v.reconnecting()));
         assert_eq!(texts(&view, cx), ["Shall I land it?"]);
         assert!(drawn(cx, "rows") && drawn(cx, "conversation top"));
@@ -43398,7 +43360,7 @@ yardr.dev
     /// "Check again" is for a machine that lacks something: where git,
     /// herdr and a harness are all found there is nothing to look at again,
     /// and the foot is "go on" alone, with no countdown to a look. A window
-    /// has one case each, since it keeps the selectors of what it has drawn.
+    /// has one case each.
     #[cfg(unix)]
     #[gpui::test]
     fn check_again_is_offered_only_while_something_is_missing(cx: &mut TestAppContext) {
@@ -43550,8 +43512,7 @@ yardr.dev
         at_step(&view, cx, Step::Needs);
         // What arrived is what stands, and with all found nothing is
         // scheduled: the ten seconds a first look waits pass and doctor is
-        // not asked. (`!drawn` cannot say the buttons are gone: this window
-        // drew them, and gpui keeps the bounds.)
+        // not asked.
         assert_eq!(setup_said(&view, cx), "claude and codex are installed.");
         assert!(drawn(cx, "setup go on"));
         let asked = standin::calls(&program).len();
@@ -43650,9 +43611,8 @@ yardr.dev
     /// one is fetched to its place, where it stands behind the other, which
     /// herdr starts first: the row offers nothing, since fetching would
     /// change nothing, and says so. It is read again with every check, so
-    /// the offer is back once the file is gone. The pane remembers every
-    /// selector it ever drew, so what must not be drawn is asked of a window
-    /// that never drew it: the file stands from the start.
+    /// the offer is back once the file is gone. What must not be drawn is
+    /// asked of a window that never drew it: the file stands from the start.
     #[cfg(unix)]
     #[gpui::test]
     fn a_program_that_answers_as_another_harness_is_named_and_its_fetch_is_not_offered_again(
@@ -44599,10 +44559,7 @@ yardr.dev
             standin::calls(&program)
         );
 
-        // The yard answers: Running with Stop. (What was drawn stays
-        // drawn to the tests: gpui keeps every selector until the same
-        // one paints again. So tests say what is there, and never what
-        // went away.)
+        // The yard answers: Running with Stop.
         let yard = Yard::start_at(&socket);
         a_yard_of_jo(&yard);
         wait(cx, "the yard running", |cx| {
@@ -46129,9 +46086,7 @@ yardr.dev
     /// the `reach` lines in the order the yard sent them, and the go-line
     /// `goes`, each clear of the one before. With none, nothing stands
     /// between the line and the go-line: the card as it was. It is told by
-    /// where the lines stand, not by whether `reach` lines are drawn: a
-    /// window keeps the bounds of every selector it ever drew (gpui never
-    /// clears them), so a line of another card would still read as drawn.
+    /// where the lines stand, not by whether `reach` lines are drawn.
     fn secret_lines_stand_in_order(
         cx: &mut VisualTestContext,
         line: &str,
@@ -48218,9 +48173,8 @@ yardr.dev
             assert_eq!(clipboard(cx).as_deref(), Some(bytes), "file {ix}");
         }
         // Back to the top, and the tap shuts again: the card stands as
-        // it stood before the tap, which showed no text. (What was drawn
-        // stays drawn to the test's eyes, so the shut half reads the
-        // model.)
+        // it stood before the tap, which showed no text. (The shut half
+        // reads the model.)
         view.update(cx, |v, _| {
             let mut at = v.decision.offset();
             at.y = px(0.);
@@ -48633,9 +48587,8 @@ yardr.dev
             cx.run_until_parked();
             yards.map(|(_, yard)| yard.asked("ApproveAsk").len())
         };
-        // Over the command, the sentence that names the yard. That it is the open yard's is asked of the window,
-        // since what was drawn once is found by its selector in every frame
-        // after.
+        // Over the command, the sentence that names the yard. That it is
+        // the open yard's is asked of the window.
         fn names(view: &Entity<Footplate>, cx: &mut VisualTestContext, name: &str) -> bool {
             let read = view.read_with(cx, |v, _| {
                 v.yard == name && v.model.as_ref().is_some_and(|m| m.has_bead("bead-s"))
@@ -51261,8 +51214,7 @@ yardr.dev
     /// Scrolled up, a control over the conversation jumps to its newest
     /// message on a click or its key; at the newest it is gone; new mail
     /// while scrolled up does not move the view and marks the control.
-    /// That the control is gone is the window's own word: gpui's test
-    /// keeps the bounds of what an earlier frame drew.
+    /// That the control is gone is the window's own word.
     #[gpui::test]
     fn scrolled_up_a_control_jumps_to_the_newest_and_marks_new_mail_below(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -52220,9 +52172,7 @@ yardr.dev
         wait(cx, "every notice read", |_| {
             yard.asked("AckUserNotifications") == [json!({"name": "jo", "through": 12})]
         });
-        // Whether it is still drawn the test cannot ask: what was drawn
-        // once keeps its place in the test window's record. The head draws
-        // it by this count.
+        // The head draws it by this count.
         wait(cx, "none unread", |cx| {
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().yard_unread() == 0)
         });
@@ -53343,8 +53293,7 @@ yardr.dev
         wait(cx, "the next row", |cx| {
             open_row(&view, cx) == Some(Selected::Waiting("bead-q".into()))
         });
-        // (A selector once drawn stays in the test platform's map of
-        // bounds, so the row's going is read from the model.)
+        // (The row's going is read from the model.)
         view.read_with(cx, |v, _| {
             let m = v.model.as_ref().unwrap();
             assert_eq!(
@@ -53733,8 +53682,7 @@ yardr.dev
     /// the call was a stable one refuses the window's call that names its
     /// arguments, with a sentence of its own, and that is the refusal a new
     /// yard's first read of the queue meets. The asks stand above the words,
-    /// as they did. A window keeps the selector of what it has drawn, so
-    /// each refusal has a window of its own to say what is not drawn.
+    /// as they did. Each refusal has a window of its own.
     #[gpui::test]
     fn a_yard_from_before_the_call_has_no_waiting_section(cx: &mut TestAppContext) {
         for refusal in [
