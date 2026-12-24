@@ -369,8 +369,9 @@ fn lit_of<'a>(cx: &mut VisualTestContext, rows: &[&'a str]) -> Vec<&'a str> {
     (rows.iter().copied()).filter(|row| on(cx, row)).collect()
 }
 
-/// The one row of a menu that Return takes is filled as a chosen row is, in either look and whether a key or the pointer went to it, the
-/// act that takes something away as any other. So is a Select's.
+/// The one row of a menu that Return takes is filled as a chosen row is, in
+/// either look and whether a key or the pointer went to it, the act that takes
+/// something away as any other. So is a Select's.
 #[gpui::test]
 fn the_row_return_takes_is_lit_in_a_menu_and_in_a_select(cx: &mut TestAppContext) {
     let yard = super::menus_at::a_yard_of_bands();

@@ -259,7 +259,8 @@ fn an_undo_holds_while_the_line_reads_as_the_write_left_it() {
 
 /// The panel folds a long text behind Show All, says how much is hidden and
 /// what the notes on a title are under the pointer, and names no key for the
-/// way back at the floor, since Esc has no step for it.
+/// way back at the floor, since Esc has no step for it. The picked stage
+/// keeps its fill under the pointer.
 #[gpui::test]
 fn the_panel_says_its_quiet_words_and_its_page_leads_back(cx: &mut TestAppContext) {
     use crate::window::ui::{key_tip_given, key_tips_forget};
@@ -272,6 +273,9 @@ fn the_panel_says_its_quiet_words_and_its_page_leads_back(cx: &mut TestAppContex
     let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
     click_on(cx, "build stage review");
     wait(cx, "the fold", |cx| drawn(cx, "build read stagefile whole"));
+    hover_on(cx, "build stage review");
+    let picked = [palette(cx).picked().into()];
+    assert_eq!(super::colours::fills(cx, "build stage review"), picked);
     click_on(cx, "build read stagefile whole");
     assert!(!drawn(cx, "build read stagefile whole"));
 

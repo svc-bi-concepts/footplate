@@ -625,7 +625,7 @@ impl Footplate {
     /// on one ground a step off the column's, which ends where the flows do.
     /// It is inset as a row is and starts at the row's top, so that the row
     /// stands where it stood shut. A row on it is transparent at rest, so the
-    /// pointer's veil lies over this ground as it does over the column's.
+    /// pointer's fill stands on this ground as it does on the column's.
     pub(super) fn depot_group(
         &self,
         model: &Model,

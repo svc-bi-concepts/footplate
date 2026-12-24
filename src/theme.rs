@@ -1,9 +1,9 @@
 //! The window's colours, for a light and a dark desktop. They say nothing
-//! the words do not. The grounds, the secondary text, the links and the rust
-//! are the design tokens' (`tokens/colors.css` in yardr-design). The dark
-//! hairlines, the fills and veils that say a state, the signals and the
-//! primary text are the window's own, each held to its contrast by the tests
-//! below on every ground it stands on.
+//! the words do not. They are the design tokens' (`tokens/colors.css` in
+//! yardr-design) and the few steps `docs/look.md` names beside them, and no
+//! other; the primary text stands a shade off the token's ink. The tests
+//! below hold each to its contrast on every ground it stands on, and name
+//! where a token falls short.
 
 use std::rc::Rc;
 

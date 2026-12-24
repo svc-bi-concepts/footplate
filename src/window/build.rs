@@ -1532,7 +1532,8 @@ impl Footplate {
             .when(picked, |el| el.border_2().border_color(palette.accent))
             // An empty seat, until someone is picked for it.
             .when(seat_free(stage), |el| el.border_dashed())
-            .when(!inserting, |el| {
+            // The picked one keeps its fill under the pointer.
+            .when(!inserting && !picked, |el| {
                 el.group_hover(hover.clone(), |style| {
                     style.bg(veiled(palette.hover, ground))
                 })
