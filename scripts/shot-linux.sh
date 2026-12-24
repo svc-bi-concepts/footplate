@@ -111,6 +111,8 @@
 # Copilot that cannot be used, herdr with its one-click install, git by hand),
 # `setup-copy` (that step where yardr pins no file for herdr: its line of how
 # to install it by hand, with "copy" beside it, pressed),
+# `setup-no-git` (the step that asks for a folder, at a git repository on a
+# Linux box without git),
 # `hosted` (the first screen with the hosted way's fields open and
 # filled), `signedout` (the away screen of a hosted yard that is
 # signed out), `away` (the away screen of a yard at an address that

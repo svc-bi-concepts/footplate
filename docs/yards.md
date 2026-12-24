@@ -797,12 +797,12 @@ in, which every command is told (`--home`).
 | Step | What is shown | What is run |
 |---|---|---|
 | yardr itself | that it is found; where it is not, "install yardr", what the installer prints, and "try again" where it failed | the lookup and the installer [above](#yardr-a-dependency) |
-| What this needs | "Which of these do you have?", with Claude, ChatGPT, Gemini and Copilot side by side, and under it a row for git and for herdr: installed or not, what it is for, and how it comes. [Below](#which-agent-you-have). "check again" asks once more, while something is missing; once git, herdr and the agent you picked are all found it is gone, and "go on" stands alone. A herdr whose server is down is said to wait, and keeps nothing back. "go on" needs git, herdr and the agent you picked | `yardr doctor --json` |
+| What this needs | "Which of these do you have?", with Claude, ChatGPT, Gemini and Copilot side by side, and under it a row for git and for herdr: installed or not, what it is for, and how it comes. [Below](#which-agent-you-have). "check again" asks once more, while herdr or the agent is missing; once both are found it is gone, and "go on" stands alone. A herdr whose server is down is said to wait, and keeps nothing back. "go on" needs herdr and the agent you picked. A missing git keeps nothing back here: only a folder that is a git repository needs it | `yardr doctor --json` |
 | Your terminal | shown on a Mac and on Linux, and only when a program is in `~/.local/bin` and a terminal does not look there: which programs, the line that makes it look, and the shell's file it goes to. "add it to ~/.zshrc" adds that one line, and "not now" writes nothing. [Below](#your-terminal) | on a Mac, `$SHELL -l -c 'printenv PATH'`; on the yes, one line appended to the shell's startup file |
 | Your yard | your name (the login name to begin with), the yardmaster's name, a model (the one yardr recommends for the agent you picked to begin with, or the harness's own choice where it recommends none), how agents work with you (the four styles, "Guide me" to begin with), a line about you | `yardr init --harness … --operator … --yardmaster … --style … [--model …] [--about …]`: it creates the yard and starts nothing |
 | Logging in | "log in", or "it is logged in already". Then what yardr asks for: the ways to log in as buttons, the page as a button, under the sentence to read first where yardr has one, the code the page gives in a field or, for a device sign-in, the code to type on the page, large and with "copy" beside it, and the question before the one call that proves the login, which costs a model call | `yardr harness login <kind> --json`, answered on its input |
 | Start the yard | "start the yard"; what could not be started, each with the one thing to do, in yardr's words | `yardr up` |
-| A folder to work in | a folder, typed or chosen, its name and its base branch, both offered from the folder. A folder that is no git repository has no branch, and is worked in as it is | `git rev-parse --is-inside-work-tree` and `git branch --show-current` in the folder; `yardr depot add`; `yardr depot init --yes`, again with a flag for each thing its `missing` asks for: the yard's harness for a group of agents, you for the decisions, anyone for the other groups of people |
+| A folder to work in | a folder, typed or chosen, its name and its base branch, both offered from the folder. A folder that is no git repository has no branch, and is worked in as it is, git or not. A repository on a machine where git does not run is not set up: the step says so at the folder, with git's "install" on a Mac or "open its page" elsewhere, "check again" and "choose another folder…" | `.git` looked for in the folder and those it is in; where there is one, `git --version`, `git rev-parse --is-inside-work-tree` and `git branch --show-current` in the folder; `yardr depot add`; `yardr depot init --yes`, again with a flag for each thing its `missing` asks for: the yard's harness for a group of agents, you for the decisions, anyone for the other groups of people |
 | A first piece of work | a title, when it is done, and whether you are told when work lands | `yardr bead create`, `yardr bead advance --to new`, `yardr subscribe … --done` |
 
 Then the first run is gone and the yardmaster's conversation is open, with
@@ -840,7 +840,7 @@ and says how it is done by hand, and the page looks again until it is there.
   of the one you picked says either.
 - A yardr that sends no `known_as`, and a home that has a yard already, are
   asked nothing here: the step has a row for each harness beside git and
-  herdr, and needs any one of them. With such a yardr "Your yard" has a
+  herdr, and needs any one harness. With such a yardr "Your yard" has a
   "provider" row, of the harnesses that are installed.
 
 ### How a missing program comes
@@ -869,7 +869,8 @@ yardr says, per program, in doctor's JSON:
   maker's page where the words name one.
   Where yardr names the command to paste (`command`: herdr's, on a machine
   it pins no file for), "copy" stands beside the words and puts that command
-  alone on the clipboard, and the step says "Copied."
+  alone on the clipboard, and the step says "Copied." The words wrap in the
+  column, and "copy" goes under them where it has no room beside them.
 - A program on PATH under a harness's name that answers its version flag as
   another program (`docs/doctor.md`, "A program that answers as another"):
   doctor reports the harness not found, with `path` the program that

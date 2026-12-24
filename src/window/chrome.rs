@@ -473,6 +473,25 @@ impl Footplate {
             });
             this.first_run = Some(first_run);
         }
+        // The setup-no-git shot is the step that asks for a folder, posed at
+        // a git repository on a Linux box without git. A debug build's alone,
+        // and with a socket, as above.
+        #[cfg(all(debug_assertions, unix))]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-no-git") {
+            let first_run = cx.new(|cx| {
+                FirstRun::shot_no_git(
+                    this.means.clone(),
+                    &this.env.socket,
+                    &this.name,
+                    &this.selection,
+                    this.handle,
+                    crate::shot::linux_doctor(true),
+                    window,
+                    cx,
+                )
+            });
+            this.first_run = Some(first_run);
+        }
         // The switcher shots open with the switcher's list standing, on
         // the open yard's row: four yards are paired, one of them away,
         // and the shot is the list; the second shuts it a second after it

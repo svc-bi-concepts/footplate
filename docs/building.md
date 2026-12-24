@@ -659,7 +659,9 @@ installed), `setup-blocked` (the first run at its folder step, beside the yard
 it started, whose yardmaster waits at a prompt in its pane), `setup-linux` (that step on a Linux box with no password store:
 Copilot that cannot be used, herdr with its one-click install, git by
 hand), `setup-copy` (that step where yardr pins no file for herdr: its line
-of how to install it by hand, with "copy" beside it, pressed), `hosted` (the first screen with
+of how to install it by hand, with "copy" beside it, pressed), `setup-no-git`
+(the step that asks for a folder, at a git repository on a Linux box without
+git), `hosted` (the first screen with
 the hosted way's fields open and filled), `signedout` (the away
 screen of a hosted yard that is signed out), `away` (the away
 screen of a yard at an address that no longer lets the device in,

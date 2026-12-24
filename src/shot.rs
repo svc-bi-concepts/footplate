@@ -295,6 +295,7 @@ pub const STATES: &[&str] = &[
     "setup-other",
     "setup-linux",
     "setup-copy",
+    "setup-no-git",
     "setup-agents",
     "setup-agents-installed",
     "setup-blocked",
@@ -1821,8 +1822,8 @@ fn stand_voice() -> Talking {
 
 /// The run for `state`: the fake yard serves it, and the run's socket
 /// points there. For `stopped`, `refusal`, `setup`, `setup-terminal`,
-/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy`, `setup-agents`,
-/// `setup-agents-installed` and `hosted` no yard listens:
+/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy`, `setup-no-git`,
+/// `setup-agents`, `setup-agents-installed` and `hosted` no yard listens:
 /// the socket names a directory that holds none, so the window opens on a
 /// yard that is down, and the switch says the stopped one is stopped. The
 /// refusal shot is the first screen, with the pairing's fields open on it;
@@ -1832,7 +1833,9 @@ fn stand_voice() -> Talking {
 /// the step that lists what the machine has, with a claude that is not
 /// Claude Code; the setup-linux and setup-copy shots are that step on a
 /// Linux box, with herdr to install in one click and with herdr's command
-/// to copy; the setup-agents shots are that step's question alone, with no
+/// to copy; the setup-no-git shot is the step that asks for a folder, at a
+/// git repository there; the setup-agents shots are the question alone of the
+/// step that asks which agent the person has, with no
 /// agent installed and with one; the hosted shot is
 /// the first screen with the hosted way's fields open on it. The signedout
 /// shot opens the hosted yard south through an edge that no longer knows its
@@ -1870,6 +1873,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             | "setup-other"
             | "setup-linux"
             | "setup-copy"
+            | "setup-no-git"
             | "setup-agents"
             | "setup-agents-installed"
             | "hosted"
@@ -2590,8 +2594,8 @@ pub(crate) fn other_doctor() -> crate::setup::Doctor {
     .expect("the setup-other shot's doctor")
 }
 
-/// Doctor's answer for the `setup-linux` and `setup-copy` shots, as yardr
-/// gives it on a Linux box that has nothing but the system's own programs:
+/// Doctor's answer for the `setup-linux`, `setup-copy` and `setup-no-git`
+/// shots, as yardr gives it on a Linux box that has nothing but the system's own programs:
 /// herdr missing, with the command to paste and, where yardr pins a file for
 /// the machine (`pinned`), the file too; git missing, which has a page and
 /// no file; and none of the four agents, of which Copilot cannot be used,
@@ -7774,8 +7778,8 @@ mod tests {
     /// opens where the shot says. A state added to [`STATES`] lands in the
     /// unreachable arm until it is covered here. `stopped`, `refusal`,
     /// `setup`, `setup-terminal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
-    /// `setup-agents`, `setup-agents-installed` and `hosted` listen nowhere:
-    /// their run's socket names a yard that is down.
+    /// `setup-no-git`, `setup-agents`, `setup-agents-installed` and `hosted`
+    /// listen nowhere: their run's socket names a yard that is down.
     #[test]
     fn every_state_loads_as_the_window_reads_it() {
         for state in STATES {
@@ -7789,6 +7793,7 @@ mod tests {
                     | "setup-other"
                     | "setup-linux"
                     | "setup-copy"
+                    | "setup-no-git"
                     | "setup-agents"
                     | "setup-agents-installed"
                     | "hosted"

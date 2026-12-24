@@ -43405,7 +43405,8 @@ yardr.dev
     /// A row that says how to install it by hand and names the command to
     /// paste has a "copy" button beside the line: it puts that command
     /// alone on the clipboard, and says so. A row that names none (a page,
-    /// or a yardr from before it said) has no button.
+    /// or a yardr from before it said) has no button. No line of a row runs
+    /// out of the column, in the narrowest window either.
     #[cfg(unix)]
     #[gpui::test]
     fn a_row_with_a_command_to_paste_has_a_copy_button_that_copies_it_alone(
@@ -43428,6 +43429,12 @@ yardr.dev
             .as_object_mut()
             .unwrap()
             .remove("fetch");
+        doctor["machine"][1]["found"] = json!(false);
+        // An address no line of the column holds whole.
+        doctor["machine"][2]["get"] = json!(format!(
+            "npm install -g @anthropic-ai/claude-code (https://claude.com/{})",
+            "claude-code/".repeat(12)
+        ));
         standin::answers(&program, "doctor", 1, &doctor);
         let (view, cx) = no_yard(dir.path(), cx);
         view.update(cx, |v, _| v.means = means);
@@ -43437,26 +43444,47 @@ yardr.dev
         assert!(drawn(cx, "setup get herdr") && drawn(cx, "setup copy herdr"));
         assert!(drawn(cx, "setup get claude") && !drawn(cx, "setup copy claude"));
         assert!(!drawn(cx, "setup install herdr"));
-        // The button stands beside the line where there is room for it and
-        // under the line where there is none, in the column either way, and
-        // the row below starts under both.
-        let (line, copy) = (
-            bounds_of(cx, "setup get herdr"),
-            bounds_of(cx, "setup copy herdr"),
-        );
-        let (column, next) = (
-            bounds_of(cx, "setup column"),
-            bounds_of(cx, "setup row claude"),
-        );
-        assert!(
-            copy.left() + px(1.) >= line.right() || copy.top() + px(1.) >= line.bottom(),
-            "{copy:?} over {line:?}"
-        );
-        assert!(
-            copy.right() <= column.right() + px(1.),
-            "{copy:?} {column:?}"
-        );
-        assert!(next.top() + px(1.) >= line.bottom().max(copy.bottom()));
+        for size in [
+            gpui::size(px(WINDOW_MIN), px(600.)),
+            gpui::size(px(1200.), px(800.)),
+        ] {
+            cx.simulate_resize(size);
+            frames(cx);
+            // The button stands beside the line where there is room for it
+            // and under the line where there is none, in the column either
+            // way, and the row below starts under both.
+            let (line, copy) = (
+                bounds_of(cx, "setup get herdr"),
+                bounds_of(cx, "setup copy herdr"),
+            );
+            let (column, next) = (
+                bounds_of(cx, "setup column"),
+                bounds_of(cx, "setup row claude"),
+            );
+            assert!(
+                copy.left() + px(1.) >= line.right() || copy.top() + px(1.) >= line.bottom(),
+                "{copy:?} over {line:?}"
+            );
+            assert!(
+                copy.right() <= column.right() + px(1.),
+                "{copy:?} {column:?}"
+            );
+            assert!(next.top() + px(1.) >= line.bottom().max(copy.bottom()));
+            for words in ["setup state git", "setup get herdr", "setup get claude"] {
+                let reach = ui::measured_reach(words);
+                assert!(
+                    reach <= column.right() + px(1.),
+                    "{words} reaches {reach:?} in {column:?}, {size:?}"
+                );
+            }
+            // The wrapped line pushes down what is under it.
+            let (long, below) = (
+                bounds_of(cx, "setup get claude"),
+                bounds_of(cx, "setup row opencode"),
+            );
+            assert!(long.size.height > line.size.height, "{long:?} {line:?}");
+            assert!(below.top() + px(1.) >= long.bottom(), "{below:?} {long:?}");
+        }
 
         cx.write_to_clipboard(ClipboardItem::new_string("before".to_string()));
         click_on(cx, "setup copy herdr");
@@ -43966,9 +43994,20 @@ yardr.dev
     ) {
         use crate::setup::standin;
         use firstrun::Step;
+        use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().unwrap();
-        let (means, program, opened) = stand_in_means(dir.path(), true);
+        let (mut means, program, opened) = stand_in_means(dir.path(), true);
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let git = |script: &str| {
+            let git = bin.join("git");
+            std::fs::write(&git, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        git("exit 1");
+        let machine_path = format!("{}:/usr/bin:/bin", bin.display());
+        means.machine.path = machine_path.clone().into();
         let home = dir.path().join("home");
         standin::answers(&program, "doctor", 1, &standin::doctor_bare(&home));
         let (view, cx) = no_yard(dir.path(), cx);
@@ -44003,7 +44042,7 @@ yardr.dev
         // What is started finds what doctor found: the login shell's
         // directory and the one a program is fetched to.
         let wide = format!(
-            "/usr/bin:/bin:{}:/opt/stand-in/bin",
+            "{machine_path}:{}:/opt/stand-in/bin",
             home.join(".local/bin").display()
         );
         let path = view.read_with(cx, |v, cx| v.first_run.as_ref().unwrap().read(cx).path());
@@ -44011,11 +44050,20 @@ yardr.dev
 
         // They are installed: checked again, a herdr whose server is down
         // waits and keeps nothing back.
-        standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+        let mut doctor = standin::doctor_ready();
+        doctor["machine"][1]["found"] = json!(false);
+        doctor["machine"][1]["get"] =
+            json!("https://git-scm.com/downloads (on macOS: xcode-select --install)");
+        standin::answers(&program, "doctor", 0, &doctor);
         click_on(cx, "setup check");
         wait(cx, "herdr's server waiting", |cx| {
             drawn(cx, "setup server waits")
         });
+        assert_eq!(
+            ui::measured_text("setup state git").0,
+            "not installed (needed only for a folder that is a git repository)"
+        );
+        assert!(drawn(cx, "setup page git"));
         click_on(cx, "setup go on");
         assert_eq!(step_of(&view, cx), Some(Step::Yard));
 
@@ -44174,15 +44222,26 @@ yardr.dev
         assert_eq!(step_of(&view, cx), Some(Step::Depot));
         assert!(drawn(cx, "setup set up"));
 
-        // The folder: its name is offered, and a folder that is no git
-        // checkout has no branch. The import's questions are answered.
+        // The folder. A repository with no runnable git is named before
+        // setup is offered; when git runs, its branch becomes the base.
+        let repo = dir.path().join("repo");
+        let drafts = repo.join("drafts");
         let folder = dir.path().join("My Essays");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir(&drafts).unwrap();
         std::fs::create_dir(&folder).unwrap();
-        view.update(cx, |v, cx| {
-            let first_run = v.first_run.clone().unwrap();
-            first_run.update(cx, |f, cx| f.chose(&folder, cx));
-        });
-        assert_eq!(setup_typed(&view, cx, "name"), "my-essays");
+        let choose = |cx: &mut VisualTestContext, folder: &std::path::Path| {
+            view.update(cx, |v, cx| {
+                let first_run = v.first_run.clone().unwrap();
+                first_run.update(cx, |f, cx| {
+                    f.step = Step::Depot;
+                    f.chose(folder, cx);
+                });
+            });
+            frames(cx);
+        };
+        choose(cx, &repo);
+        assert!(drawn(cx, "setup no git") && drawn(cx, "setup install git"));
         assert_eq!(setup_typed(&view, cx, "base branch"), "");
         standin::answers(
             &program,
@@ -44203,6 +44262,45 @@ yardr.dev
             0,
             &json!({"result": {"created": 9}}),
         );
+        click_on(cx, "setup set up");
+        assert!(
+            !drawn_untick(cx, "setup busy"),
+            "setting up is unavailable until git runs"
+        );
+        assert!(
+            standin::calls(&program)
+                .iter()
+                .all(|call| !call.starts_with("[depot] [add]"))
+        );
+
+        // Typing a folder inside the repository reaches the same refusal in
+        // set_up, even though folder_is did not see it first.
+        type_setup(&view, cx, "folder", &drafts.to_string_lossy());
+        click_on(cx, "setup set up");
+        wait(cx, "the typed repository is refused", |cx| {
+            drawn(cx, "setup no git")
+        });
+        assert!(
+            standin::calls(&program)
+                .iter()
+                .all(|call| !call.starts_with("[depot] [add]"))
+        );
+
+        git(
+            "case \"$*\" in --version) echo 'git version 2.50.0' ;; *rev-parse*) echo true ;; *branch*) echo trunk ;; esac",
+        );
+        click_on(cx, "setup check");
+        wait(cx, "git is installed", |cx| !drawn(cx, "setup no git"));
+        assert_eq!(setup_said(&view, cx), "git is installed.");
+        assert_eq!(setup_typed(&view, cx, "base branch"), "trunk");
+        click_on(cx, "setup set up");
+        at_step(&view, cx, Step::Bead);
+
+        // A plain folder has no base branch, with git on PATH too.
+        choose(cx, &folder);
+        assert_eq!(setup_typed(&view, cx, "name"), "my-essays");
+        assert_eq!(setup_typed(&view, cx, "base branch"), "");
+        assert!(!drawn(cx, "setup no git"));
         click_on(cx, "setup set up");
         at_step(&view, cx, Step::Bead);
 
@@ -44238,14 +44336,20 @@ yardr.dev
                 format!("[harness] [login] {tail} [--] [claude]"),
                 format!("[up] {tail}"),
                 format!("[up] {tail}"),
+                format!("[doctor] {tail}"),
+                format!(
+                    "[depot] [add] [--base=trunk] {tail} [--] [repo] [{}]",
+                    drafts.display()
+                ),
+                format!("[depot] [init] [--yes] {tail} [--] [repo]"),
+                format!(
+                    "[depot] [init] [--yes] [--bind] [builders=claude] [--members] [decisions=Jo Deed] {tail} [--] [repo]"
+                ),
                 format!(
                     "[depot] [add] {tail} [--] [my-essays] [{}]",
                     folder.display()
                 ),
                 format!("[depot] [init] [--yes] {tail} [--] [my-essays]"),
-                format!(
-                    "[depot] [init] [--yes] [--bind] [builders=claude] [--members] [decisions=Jo Deed] {tail} [--] [my-essays]"
-                ),
                 format!(
                     "[bead] [create] [--depot=my-essays] [-b] [It reads well aloud.] {tail} [--] [A first draft]"
                 ),
@@ -44269,7 +44373,7 @@ yardr.dev
         );
         assert_eq!(
             &paths[paths.len() - 2..],
-            ["/usr/bin:/bin", "/usr/bin:/bin"]
+            [machine_path.clone(), machine_path.clone()]
         );
         // The line has the keys, in the yardmaster's conversation.
         cx.simulate_input("hello");
@@ -44319,7 +44423,15 @@ yardr.dev
         doctor["machine"][3]["fetch"]["url"] = json!(format!("{}/codex", site_serving(file)));
         doctor["machine"][3]["fetch"]["sha256"] = json!(fetch::sha256(file));
         doctor["machine"][3]["fetch"]["size"] = json!(file.len());
+        doctor["machine"][1]["found"] = json!(false);
+        doctor["machine"][1]["get"] =
+            json!("https://git-scm.com/downloads (on macOS: xcode-select --install)");
         let (view, cx, program) = at_which(&dir, &doctor, cx);
+        assert_eq!(
+            ui::measured_text("setup state git").0,
+            "not installed (needed only for a folder that is a git repository)"
+        );
+        assert!(drawn(cx, "setup page git"));
 
         for size in [
             gpui::size(px(WINDOW_MIN), px(600.)),
@@ -44339,8 +44451,8 @@ yardr.dev
             }
             assert!(four[3].right() <= column.right() + px(1.), "{four:?}");
         }
-        // None is chosen or said to be installed; git and herdr are there,
-        // so there is nothing to look for again, and nothing goes on.
+        // None is chosen or said to be installed; git alone is not a reason
+        // to keep looking, and nothing goes on until a harness is chosen.
         assert_eq!(setup_chosen(&view, cx), None);
         for kind in ["claude", "codex", "agy", "copilot"] {
             assert!(!drawn(cx, &format!("setup installed {kind}")), "{kind}");
@@ -44371,12 +44483,11 @@ yardr.dev
         // ChatGPT is fetched on the press, and keeps its place once doctor
         // names it before the others.
         let before = bounds_of(cx, "setup agent codex").left();
-        standin::answers(
-            &program,
-            "doctor",
-            0,
-            &standin::doctor_asks(&home, &["codex"]),
-        );
+        let mut found = standin::doctor_asks(&home, &["codex"]);
+        found["machine"][1]["found"] = json!(false);
+        found["machine"][1]["get"] =
+            json!("https://git-scm.com/downloads (on macOS: xcode-select --install)");
+        standin::answers(&program, "doctor", 0, &found);
         click_on(cx, "setup agent codex");
         assert_eq!(setup_chosen(&view, cx).as_deref(), Some("codex"));
         wait(cx, "codex installed and the machine read again", |cx| {
@@ -44387,6 +44498,10 @@ yardr.dev
         assert_eq!(bounds_of(cx, "setup agent codex").left(), before);
         assert!(!drawn(cx, "setup row codex") && !drawn(cx, "setup row agy"));
         assert!(!drawn(cx, "setup check") && !drawn(cx, "setup again"));
+        assert_eq!(
+            ui::measured_text("setup state git").0,
+            "not installed (needed only for a folder that is a git repository)"
+        );
         click_on(cx, "setup go on");
         assert_eq!(step_of(&view, cx), Some(Step::Yard));
 

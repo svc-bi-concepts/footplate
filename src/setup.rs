@@ -675,9 +675,11 @@ impl Doctor {
         others
     }
 
-    /// Whether a program is missing that a yard needs: git, herdr, or the
+    /// Whether a program is missing that a yard needs: herdr, or the
     /// harness. That is `chosen`, a kind, where setup asks which one the
     /// person has, and none is missed before they said; else any one does.
+    /// git is not one: only a folder that is a git repository needs it, and
+    /// is asked about when it is chosen ([`wants_git`]).
     pub fn lacks(&self, chosen: Option<&str>) -> bool {
         let found = |program| self.item(program).is_some_and(|item| item.found);
         let installed = self.installed();
@@ -688,7 +690,7 @@ impl Doctor {
                 .any(|item| item.harness.as_deref() == chosen),
             (false, _) => !installed.is_empty(),
         };
-        !(found("git") && found("herdr") && harness)
+        !(found("herdr") && harness)
     }
 
     /// Whether a yard can be created: nothing is missing, and the harness is
@@ -709,7 +711,7 @@ impl Doctor {
         })
     }
 
-    /// The rows of what a yard needs: git, herdr, then the harnesses.
+    /// The rows of what the machine has: git, herdr, then the harnesses.
     /// Where none is installed and doctor names none to choose from, its
     /// one line for the harness stands for them.
     pub fn rows(&self) -> Vec<&Item> {
@@ -1519,8 +1521,12 @@ pub struct Uninstalled {
 /// The base branch to offer for the folder `dir`: the branch it has
 /// checked out, where it is a git checkout. None is a folder that is none,
 /// which becomes a depot of the plain kind. git is asked two things, both
-/// of which only read.
+/// of which only read, and nothing where no repository is on the disk: a Mac
+/// without Apple's tools answers any question to git with their installer.
 pub fn branch_of(dir: &Path, path: &OsStr) -> Option<String> {
+    if !in_repository(dir) {
+        return None;
+    }
     let git = |args: &[&str]| {
         let out = Command::new("git")
             // Nothing of the folder's own configuration is to start a
@@ -1542,6 +1548,31 @@ pub fn branch_of(dir: &Path, path: &OsStr) -> Option<String> {
         return None;
     }
     git(&["branch", "--show-current"])
+}
+
+/// Whether `dir` or a folder it is in has a `.git`: a directory, or the file
+/// a worktree has. Read from the disk, for where git is not there to ask.
+fn in_repository(dir: &Path) -> bool {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    dir.ancestors().any(|dir| dir.join(".git").exists())
+}
+
+/// Whether `dir` is in a git repository and git does not run here, which
+/// [`branch_of`] cannot tell from a plain folder. git is run, and not only
+/// looked for: a Mac without Apple's tools has a `/usr/bin/git` that only
+/// asks for them.
+pub fn wants_git(dir: &Path, path: &OsStr) -> bool {
+    let runs = || {
+        Command::new("git")
+            .arg("--version")
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    in_repository(dir) && !runs()
 }
 
 /// The name a folder's depot gets to begin with: the folder's, in small
@@ -2469,6 +2500,19 @@ mod tests {
         let doctor: Doctor = serde_json::from_value(standin::doctor_ready()).unwrap();
         assert!(doctor.ready(None) && doctor.server_waits());
         assert_eq!(doctor.yardmaster(), None);
+        // Nor does a missing git, which only a repository needs; a missing
+        // herdr does.
+        for (program, keeps) in [("git", false), ("herdr", true)] {
+            let mut without = standin::doctor_ready();
+            for item in without["machine"].as_array_mut().unwrap() {
+                if item["program"] == program {
+                    item["found"] = json!(false);
+                }
+            }
+            let without: Doctor = serde_json::from_value(without).unwrap();
+            assert_eq!(without.lacks(None), keeps, "{program}");
+            assert_eq!(without.ready(None), !keeps, "{program}");
+        }
         let running: Doctor = serde_json::from_value(
             json!({"yard": true, "state": {"server": "running", "yardmaster": {"name": "ym"}}}),
         )
@@ -4009,18 +4053,35 @@ mod tests {
     }
 
     /// The base branch of a folder is the one it has checked out, and a
-    /// folder that is no checkout has none.
+    /// folder that is no checkout has none. Where git is not on the PATH, a
+    /// repository, and a folder in one, is told from a plain folder.
     #[test]
     fn a_folder_s_branch_is_read_from_git_and_a_plain_folder_has_none() {
         let dir = tempfile::tempdir().unwrap();
         let path = std::env::var_os("PATH").unwrap_or_default();
         assert_eq!(branch_of(dir.path(), &path), None);
+        let bare = tempfile::tempdir().unwrap();
+        let (repository, plain) = (bare.path().join("essays"), bare.path().join("notes"));
+        let within = repository.join("drafts");
+        fs::create_dir_all(&within).unwrap();
+        fs::create_dir(&plain).unwrap();
+        // A worktree's `.git` is a file.
+        fs::write(repository.join(".git"), "gitdir: elsewhere").unwrap();
+        for (folder, wants) in [(&repository, true), (&within, true), (&plain, false)] {
+            assert_eq!(
+                wants_git(folder, bare.path().as_os_str()),
+                wants,
+                "{folder:?}"
+            );
+            assert_eq!(branch_of(folder, bare.path().as_os_str()), None);
+        }
         let init = Command::new("git")
             .args(["init", "-q", "-b", "trunk"])
             .arg(dir.path())
             .status();
         if init.is_ok_and(|status| status.success()) {
             assert_eq!(branch_of(dir.path(), &path).as_deref(), Some("trunk"));
+            assert!(!wants_git(dir.path(), &path));
         }
         assert_eq!(depot_name(Path::new("/Users/jo/My Essays!")), "my-essays");
         assert_eq!(depot_name(Path::new("/")), "");

@@ -385,9 +385,13 @@ says how to install by hand ("To install it: …", in yardr's words) and
 yardr names the command to paste, "copy" is one more of them: it puts that
 command alone on the clipboard, and the step says "Copied." under its rows.
 It stands beside the words where there is room and under them where there
-is none, so that an address in the words is not broken to make room for it.
-"check again" is there while something is missing; once git, herdr and the
-harness are all found it goes, and "go on" stands alone.
+is none, so that an address in the words is not broken to make room for it;
+words longer than the column wrap in it. "check again" is there while herdr
+or the harness is missing; once both are found it goes, and "go on" stands
+alone. At the step that asks for a folder, a git repository on a machine
+without git is said in the failed colour under the field, with git's
+"install" or "open its page" and "check again" beside "choose another
+folder…".
 
 The question over those rows, "Which of these do you have?" in the title role,
 has a kit outline button for each agent, four to a row and all of one size:

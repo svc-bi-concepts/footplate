@@ -33,7 +33,7 @@ use gpui_kit::component::{
     input::{InputEvent, InputState},
 };
 
-use super::ui::{input as kit_input, mono_words, set_input_value};
+use super::ui::{input as kit_input, mono_words, set_input_value, text_measured};
 use crate::audio::Input;
 use crate::feedback::Project;
 use crate::fetch::{self, Machine};
@@ -341,6 +341,9 @@ pub struct FirstRun {
     again_in: Option<u64>,
     again_after: u64,
     folder: Entity<InputState>,
+    /// The folder that was not set up, since it is a git repository and git
+    /// does not run here. It is said while that folder stands in the field.
+    without_git: Option<PathBuf>,
     depot: Entity<InputState>,
     base: Entity<InputState>,
     /// The depot that was set up, which the first bead is of.
@@ -494,6 +497,33 @@ impl FirstRun {
         this
     }
 
+    /// The step that asks for a folder posed for a screenshot, at a git
+    /// repository on a Linux box without git (`doctor`, the shot's own). A
+    /// debug build's alone, and a unix one's: the folder is not looked at.
+    #[cfg(all(debug_assertions, unix))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn shot_no_git(
+        means: Means,
+        socket: &Path,
+        name: &str,
+        selection: &Entity<Selection>,
+        handle: AnyWindowHandle,
+        doctor: Doctor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::build(means, socket, name, selection, handle, window, cx);
+        let dir = "/home/jo/essays";
+        this.folder
+            .update(cx, |input, cx| input.set_value(dir, window, cx));
+        this.depot
+            .update(cx, |input, cx| input.set_value("essays", window, cx));
+        this.without_git = Some(PathBuf::from(dir));
+        this.doctor = Some(doctor);
+        this.step = Step::Depot;
+        this
+    }
+
     /// The first run before it starts: its fields, with the login name
     /// standing in the operator's.
     fn build(
@@ -572,6 +602,7 @@ impl FirstRun {
             again_in: None,
             again_after: AGAIN_FIRST,
             folder: field("/Users/jo/essays", "", window, cx),
+            without_git: None,
             depot: field("essays", "", window, cx),
             base: field("main", "", window, cx),
             made: String::new(),
@@ -812,8 +843,15 @@ impl FirstRun {
             return;
         };
         if program == "git" && self.means.apple {
+            let then = match (self.step, self.again_in) {
+                (Step::Depot, _) => "When it is done, check again.",
+                (_, Some(_)) => "When it is done, the page looks again by itself.",
+                (_, None) => "Going on does not wait for it.",
+            };
             self.said = Some(match setup::apple_tools() {
-                Ok(()) => "Apple's installer is asked for git: it shows its own window. When it is done, the page looks again by itself.".to_string(),
+                Ok(()) => {
+                    format!("Apple's installer is asked for git: it shows its own window. {then}")
+                }
                 Err(why) => why,
             });
             cx.notify();
@@ -888,7 +926,7 @@ impl FirstRun {
         }
     }
 
-    /// Step 2 is shown once git, herdr and the harness are there, after the
+    /// Step 2 is shown once herdr and the harness are there, after the
     /// terminal's step where that has anything to do.
     fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.harness.as_deref();
@@ -1287,21 +1325,72 @@ impl FirstRun {
     }
 
     /// The folder is `dir`: the name and the base branch are offered for
-    /// it, each to be changed.
+    /// it, each to be changed. A repository whose branch cannot be read, for
+    /// want of git, is said to be one.
     fn folder_is(&mut self, dir: &Path, cx: &mut Context<Self>) {
         let text = dir.to_string_lossy().into_owned();
         set_input_value(self.handle, &self.folder, text, cx);
         let name = setup::depot_name(dir);
         set_input_value(self.handle, &self.depot, name, cx);
         let path = self.yardr.as_ref().map(|yardr| yardr.path.clone());
-        let branch = setup::branch_of(dir, &path.unwrap_or_default()).unwrap_or_default();
+        let path = path.unwrap_or_default();
+        self.without_git = setup::wants_git(dir, &path).then(|| dir.to_path_buf());
+        let branch = match self.without_git {
+            Some(_) => String::new(),
+            None => setup::branch_of(dir, &path).unwrap_or_default(),
+        };
         set_input_value(self.handle, &self.base, branch, cx);
         cx.notify();
     }
 
+    /// The folder in the field is a repository that git is missing for.
+    fn lacks_git(&self, cx: &App) -> bool {
+        self.without_git
+            .as_deref()
+            .is_some_and(|dir| dir == Path::new(self.folder.read(cx).value().trim()))
+    }
+
+    /// "Check again" at a repository that git is missing for: once git runs,
+    /// its branch is offered as a chosen folder's is. Doctor is asked first,
+    /// which names the directory where only the login shell finds git.
+    fn look_for_git(&mut self, cx: &mut Context<Self>) {
+        let (Some(mut yardr), Some(dir)) = (self.yardr.clone(), self.without_git.clone()) else {
+            return;
+        };
+        self.work(
+            "looking for git…",
+            move || {
+                // What doctor refuses is not what is asked here: git is
+                // looked for on the PATH there is.
+                let _ = yardr.needs();
+                let branch = (!setup::wants_git(&dir, &yardr.path))
+                    .then(|| setup::branch_of(&dir, &yardr.path).unwrap_or_default());
+                (yardr, branch)
+            },
+            |this, (yardr, branch), cx| {
+                this.yardr = Some(yardr);
+                let Some(branch) = branch else {
+                    return;
+                };
+                // A branch that was typed meanwhile stays.
+                if this.lacks_git(cx) && this.base.read(cx).value().trim().is_empty() {
+                    set_input_value(this.handle, &this.base, branch, cx);
+                }
+                this.without_git = None;
+                this.said = Some("git is installed.".to_string());
+            },
+            cx,
+        );
+    }
+
     /// Step 5: the folder becomes a depot, set up from the yard's pack.
-    /// A folder that is no git checkout is a depot of the plain kind.
+    /// A folder that is no git checkout is a depot of the plain kind. A
+    /// repository is not set up as one where git does not run: that is said
+    /// at the folder.
     fn set_up(&mut self, cx: &mut Context<Self>) {
+        if self.lacks_git(cx) {
+            return;
+        }
         let Some(yardr) = self.yardr.clone() else {
             return;
         };
@@ -1320,6 +1409,11 @@ impl FirstRun {
         self.work(
             "setting the folder up…",
             move || {
+                // Nothing is asked of yardr for a repository without git: the
+                // folder comes back in place of a depot's name.
+                if setup::wants_git(&dir, &yardr.path) {
+                    return Ok(Err(dir));
+                }
                 let name = match name.is_empty() {
                     true => setup::depot_name(&dir),
                     false => name,
@@ -1334,13 +1428,14 @@ impl FirstRun {
                 };
                 yardr
                     .depot(&name, &dir, base.as_deref(), &harness, &operator)
-                    .map(|()| name)
+                    .map(|()| Ok(name))
             },
             |this, made, _| match made {
-                Ok(name) => {
+                Ok(Ok(name)) => {
                     this.made = name;
                     this.step = Step::Bead;
                 }
+                Ok(Err(dir)) => this.without_git = Some(dir),
                 Err(why) => this.said = Some(why),
             },
             cx,
@@ -1542,6 +1637,9 @@ impl FirstRun {
             match (item.found, item.harness.is_some() && !asked) {
                 (true, _) => "installed",
                 (false, true) => "not installed (one harness is enough)",
+                (false, false) if program == "git" => {
+                    "not installed (needed only for a folder that is a git repository)"
+                }
                 (false, false) => "not installed",
             }
             .to_string()
@@ -1565,23 +1663,19 @@ impl FirstRun {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(program.clone()),
                     )
-                    .child(div().text_color(palette.faint).child(state))
-                    .when(installs, |el| {
-                        let program = program.clone();
-                        let busy_blocks = !(program == "git" && self.means.apple);
-                        el.child(
-                            self.button(format!("setup install {program}"), "install", palette)
-                                .disabled(self.busy.is_some() && busy_blocks)
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.install(&program, cx)),
-                                ),
-                        )
-                    })
-                    .children(item.page().filter(|_| to_get).map(|page| {
-                        let page = page.to_string();
-                        self.button(format!("setup page {program}"), "open its page", palette)
-                            .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx)))
-                    })),
+                    .child(
+                        // It may shrink to the column, and wrap there.
+                        div()
+                            .min_w_0()
+                            .text_color(palette.faint)
+                            .child(text_measured(&format!("setup state {program}"), state)),
+                    )
+                    .children(installs.then(|| self.install_button(&program, palette, cx)))
+                    .children(
+                        item.page()
+                            .filter(|_| to_get)
+                            .map(|page| self.page_button(&program, page, palette, cx)),
+                    ),
             )
             .children((!asked).then(|| {
                 div()
@@ -1611,7 +1705,8 @@ impl FirstRun {
         // command to paste, a button that copies that command alone. The
         // line is not squeezed for the button, which would break herdr's
         // address in two: it stands beside the line where there is room,
-        // and under it where there is none.
+        // and under it where there is none. A line longer than the column
+        // wraps in it.
         if let Some(get) = item.get.as_ref().filter(|_| to_get && !installs) {
             let copy = item
                 .command
@@ -1630,14 +1725,56 @@ impl FirstRun {
                     .gap_2()
                     .child(
                         div()
-                            .debug_selector(move || selector.clone())
+                            .min_w_0()
                             .text_sm()
-                            .child(format!("To install it: {get}")),
+                            .child(text_measured(&selector, format!("To install it: {get}")))
+                            .debug_selector(move || selector),
                     )
                     .children(copy),
             );
         }
         row.into_any_element()
+    }
+
+    /// "install", of the program of doctor's row `program`.
+    fn install_button(&self, program: &str, palette: Palette, cx: &mut Context<Self>) -> Button {
+        let busy_blocks = !(program == "git" && self.means.apple);
+        let id = format!("setup install {program}");
+        let program = program.to_string();
+        self.button(id, "install", palette)
+            .disabled(self.busy.is_some() && busy_blocks)
+            .on_click(cx.listener(move |this, _, _, cx| this.install(&program, cx)))
+    }
+
+    /// "open its page", the maker's of `program`.
+    fn page_button(
+        &self,
+        program: &str,
+        page: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let page = page.to_string();
+        self.button(format!("setup page {program}"), "open its page", palette)
+            .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx)))
+    }
+
+    /// The ways on from a repository that git is missing for: what git's row
+    /// offers, and another look.
+    fn ways_to_git(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Button> {
+        let page = self.doctor.as_ref().and_then(|doctor| {
+            let git = doctor.rows().into_iter().find(|item| item.program == "git");
+            git.and_then(Item::page)
+        });
+        let get = match self.means.apple {
+            true => Some(self.install_button("git", palette, cx)),
+            false => page.map(|page| self.page_button("git", page, palette, cx)),
+        };
+        let check = self
+            .button("setup check".to_string(), "check again", palette)
+            .disabled(self.busy.is_some())
+            .on_click(cx.listener(|this, _, _, cx| this.look_for_git(cx)));
+        get.into_iter().chain([check]).collect()
     }
 
     /// "copy": puts the command alone, or the sign-in code, on the clipboard,
@@ -1758,7 +1895,7 @@ impl FirstRun {
                 body.push(match asks {
                     true => self.which(doctor, palette, cx),
                     false => faint(
-                        "A yard needs git, herdr, which runs each agent, and one harness, the agent program itself.",
+                        "A yard needs herdr, which runs each agent, and one harness, the agent program itself.",
                     ),
                 });
                 let rows = doctor.rows().into_iter();
@@ -1805,10 +1942,10 @@ impl FirstRun {
                 if !ready {
                     body.push(faint(match (asks, lacks) {
                         (false, _) => {
-                            "Going on needs git, herdr and one harness installed. The page looks again by itself."
+                            "Going on needs herdr and one harness installed. The page looks again by itself."
                         }
                         (true, true) => {
-                            "Going on needs git, herdr and the one you pick installed. The page looks again by itself."
+                            "Going on needs herdr and the one you pick installed. The page looks again by itself."
                         }
                         (true, false) => "To go on, pick the one you have.",
                     }));
@@ -2117,11 +2254,26 @@ impl FirstRun {
                     "The yard runs. Which folder is the work in? A git repository is worked on branches; any other folder is worked in as it is.",
                 ));
                 body.push(self.typed("folder", &self.folder, palette, cx));
+                let lacks_git = self.lacks_git(cx);
+                body.extend(lacks_git.then(|| {
+                    div()
+                        .debug_selector(|| "setup no git".to_string())
+                        .text_color(palette.warn)
+                        .child("This folder is a git repository, and git is not installed here.")
+                        .into_any_element()
+                }));
+                let (ways, choose) = match lacks_git {
+                    true => (self.ways_to_git(palette, cx), "choose another folder…"),
+                    false => (Vec::new(), "choose a folder…"),
+                };
                 body.push(
                     div()
                         .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .children(ways)
                         .child(
-                            self.button("setup choose".to_string(), "choose a folder…", palette)
+                            self.button("setup choose".to_string(), choose, palette)
                                 .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
                         )
                         .into_any_element(),
@@ -2131,7 +2283,14 @@ impl FirstRun {
                 body.push(faint(
                     "With no name the folder's is taken, and with no branch the one the folder has checked out. A folder that is no git repository has none.",
                 ));
-                body.push(self.foot("setup set up", "set up (enter)", Self::set_up, palette, cx));
+                body.push(self.foot(
+                    "setup set up",
+                    "set up (enter)",
+                    Self::set_up,
+                    !lacks_git,
+                    palette,
+                    cx,
+                ));
             }
             Step::Bead => {
                 body.push(plain(&format!(
@@ -2163,6 +2322,7 @@ impl FirstRun {
                     "setup hand on",
                     "hand it on (enter)",
                     Self::first_bead,
+                    true,
                     palette,
                     cx,
                 ));
@@ -2179,19 +2339,16 @@ impl FirstRun {
         id: &str,
         text: &str,
         does: fn(&mut Self, &mut Context<Self>),
+        available: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let click = available.then(|| cx.listener(move |this, _, _, cx| does(this, cx)));
         div()
             .flex()
             .flex_wrap()
             .gap_2()
-            .child(self.onward(
-                id.to_string(),
-                text,
-                palette,
-                Some(cx.listener(move |this, _, _, cx| does(this, cx))),
-            ))
+            .child(self.onward(id.to_string(), text, palette, click))
             .child(
                 self.button("setup later".to_string(), "not now", palette)
                     .disabled(self.busy.is_some())
