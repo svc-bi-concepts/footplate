@@ -48,6 +48,7 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
+use super::build::BuildPick;
 use super::layer::Layer;
 use super::line::sendable;
 use super::metrics::RADIUS_CONTROL;
@@ -395,6 +396,15 @@ impl RepoFile {
 pub(crate) struct RepoOpening {
     pub(crate) at: StageAt,
     pub(crate) said: Option<String>,
+}
+
+/// A stage file the yardmaster proposed, on its way to its review: the flow
+/// may have to be opened first, its line read, and a repository's file too.
+pub(crate) struct StageProposal {
+    at: StageAt,
+    text: String,
+    /// The editor was asked to open for it: it is asked once.
+    asked: bool,
 }
 
 /// Which half of the editor stands: the text typed, or the review of what
@@ -1732,6 +1742,202 @@ impl Footplate {
         self.show_stage_review(&at);
         self.focus_stage_step(window, cx);
         cx.notify();
+    }
+
+    /// Ask Yardmaster, in the sheet's head: the yardmaster's line has the
+    /// stage, the text as the field has it and how to answer, for the person to
+    /// say what they want and send ([`model::stage_draft_words`]).
+    pub(crate) fn ask_stage_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.stage_edit.as_ref() else {
+            return;
+        };
+        let Some((at, stage)) = (edit.at.stage())
+            .and_then(|at| Some((at, self.stage_read(at)?)))
+            .filter(|_| !edit.sending)
+        else {
+            return;
+        };
+        let path = match &edit.repo {
+            Some(repo) => repo.found.then_some(repo.path.as_str()),
+            None => stage.stage_file.as_ref().map(|file| file.path.as_str()),
+        };
+        let words = model::stage_draft_words(
+            &model::Discussed {
+                depot: &at.depot,
+                flow: &at.flow,
+                stage: &at.stage,
+                path,
+                works: &model::build_works(stage).1,
+                quote: None,
+            },
+            &edit.field.read(cx).value(),
+        );
+        if !self.show_line_chat(window, cx) {
+            return;
+        }
+        let typed = self.line.read(cx).value().to_string();
+        self.set_line_in_window(model::build_discuss_line(&typed, &words), Some(window), cx);
+        window.focus(&self.line.focus_handle(cx), cx);
+    }
+
+    /// Review Change…, under a mail of the yardmaster's that holds a stage's
+    /// file: Build on that flow, where the sheet opens at the review of the
+    /// change it makes. Nothing is written before that review's Save.
+    pub(crate) fn open_stage_draft(
+        &mut self,
+        draft: model::StageDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let Some(to) = model.draft_flow(&draft) else {
+            return;
+        };
+        let model::Selected::Flow(depot, flow, flow_type) = to.clone() else {
+            return;
+        };
+        let at = StageAt {
+            depot,
+            flow,
+            flow_type,
+            stage: draft.stage,
+        };
+        if !model.building() || model.selected() != Some(&to) || self.sheet_open() {
+            self.next_act();
+            self.set_mode(model::Mode::Timetable, window, cx);
+            self.select(to, window, cx);
+            self.set_flow_view(model::FlowView::Build, cx);
+            // The conversation the press was in stands beside it, to go on
+            // with, where the window has the room.
+            self.change_in_window(Some(window), cx, |m| m.set_build_chat(true));
+        }
+        // The panel under the sheet is the stage's, where none of this flow's
+        // is picked: what the save leaves is said there.
+        let picked = (self.build_pick.as_ref()).is_some_and(|pick| {
+            (&pick.depot, &pick.flow, &pick.flow_type) == (&at.depot, &at.flow, &at.flow_type)
+        });
+        if !picked {
+            self.build_pick = Some(BuildPick {
+                depot: at.depot.clone(),
+                flow: at.flow.clone(),
+                flow_type: at.flow_type.clone(),
+                stage: at.stage.clone(),
+            });
+        }
+        self.source_details = None;
+        self.stage_proposal = Some(StageProposal {
+            at,
+            text: draft.text,
+            asked: false,
+        });
+        cx.notify();
+    }
+
+    /// Brings a proposed stage file to its review once its editor can open: at
+    /// each frame, since the line, and a repository's file, may have to be read
+    /// first. It is let go as the person goes elsewhere or opens something over
+    /// Build, so that no editor takes the keys of what they went to, where a form
+    /// of Build's has them, which the window says, and where a read failed, which
+    /// its own place says.
+    pub(crate) fn sync_stage_proposal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(StageProposal { at, text, asked }) = self.stage_proposal.take() else {
+            return;
+        };
+        let Some(model) = self.model.as_ref().filter(|model| {
+            let flow =
+                model::Selected::Flow(at.depot.clone(), at.flow.clone(), at.flow_type.clone());
+            model.building() && model.selected() == Some(&flow)
+        }) else {
+            return;
+        };
+        if !self.opens_in_view(&at) {
+            if self.layer_over().is_some_and(Layer::beside_talk) {
+                let words = format!("finish or cancel the open form of {} first", at.flow);
+                self.notice(words, cx);
+            }
+            return;
+        }
+        let waits = StageProposal {
+            at: at.clone(),
+            text: text.clone(),
+            asked,
+        };
+        if model.line_now(&at.depot).is_none() {
+            if model.line_notice().is_none() && !model.line_unserved() {
+                self.stage_proposal = Some(waits);
+            }
+            return;
+        }
+        if self.repo_reading(&at) {
+            self.stage_proposal = Some(waits);
+            return;
+        }
+        if let Some(edit) = self.stage_edit_at(&at) {
+            let typed = model::StageDraft {
+                depot: at.depot.clone(),
+                flow: at.flow.clone(),
+                stage: at.stage.clone(),
+                text: edit.field.read(cx).value().to_string(),
+            };
+            let kept = !edit.changed(cx) || model.holds_draft(&typed);
+            if edit.sending || !kept {
+                self.editor_holds(cx);
+                return;
+            }
+            if !self.stage_edit_moved(edit) {
+                return self.review_proposal(text, window, cx);
+            }
+            // The file is another by now: the change is to that one.
+            self.stage_edit = None;
+        }
+        if asked {
+            return;
+        }
+        let Some((editable, file)) = self.stage_flow_read(&at).map(|flow| {
+            let stage = flow.stages.iter().find(|stage| stage.stage == at.stage);
+            let source = model::line_stage_source(flow);
+            let editable = source.editable() && stage.is_some();
+            (editable, stage.and_then(|stage| stage.stage_file.clone()))
+        }) else {
+            return;
+        };
+        if !editable {
+            let words = format!("the stage file of {} cannot be changed here", at.stage);
+            return self.notice(words, cx);
+        }
+        self.edit_stage_file(at.clone(), file.as_ref(), false, window, cx);
+        if self.stage_edit_at(&at).is_some() {
+            return self.review_proposal(text, window, cx);
+        }
+        self.stage_proposal = Some(StageProposal {
+            asked: true,
+            ..waits
+        });
+        cx.notify();
+    }
+
+    /// Puts a proposed text in the open editor, at the review of what it
+    /// changes. One that changes nothing leaves the editor as it is.
+    fn review_proposal(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.stage_edit.as_mut() else {
+            return;
+        };
+        if !sendable(&edit.over_text, &text) {
+            let words = "the proposed text is the one that stands".to_string();
+            return self.notice(words, cx);
+        }
+        // The name typed for an earlier review does not confirm this text.
+        edit.typeback
+            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        edit.step = StageStep::Edit;
+        edit.field.update(cx, |field, cx| {
+            field.set_value(text, window, cx);
+            field.set_cursor_position(Position::new(0, 0), window, cx);
+        });
+        self.review_stage_edit(window, cx);
+        self.sheet_from_top();
     }
 
     /// Back to Edit: the review left for the field, with what was typed.

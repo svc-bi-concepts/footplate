@@ -7420,6 +7420,38 @@ impl Model {
         })
     }
 
+    /// The flow a stage's file in a mail is of, where the yard has that stage
+    /// and this window may change it. A name that several bead types have is
+    /// the open flow's, where that is one of them.
+    pub fn draft_flow(&self, draft: &StageDraft) -> Option<Selected> {
+        if !self.line_offered() {
+            return None;
+        }
+        let of = |flow: &Flow| {
+            let (depot, name) = (draft.depot.clone(), flow.name.clone());
+            Selected::Flow(depot, name, flow.flow_type.clone())
+        };
+        let mut flows = (self.depot(&draft.depot)?.flows.iter())
+            .filter(|flow| flow.name == draft.flow)
+            .filter(|flow| flow.stages.iter().any(|stage| stage.stage == draft.stage))
+            .map(of)
+            .collect::<Vec<_>>();
+        let open = (flows.iter()).position(|flow| self.selected.as_ref() == Some(flow));
+        (!flows.is_empty()).then(|| flows.swap_remove(open.unwrap_or(0)))
+    }
+
+    /// Whether the yardmaster's conversation holds `draft`, sent or received:
+    /// the text is not lost where another takes its place.
+    pub fn holds_draft(&self, draft: &StageDraft) -> bool {
+        let same = |other: &StageDraft| {
+            (&other.depot, &other.flow, &other.stage) == (&draft.depot, &draft.flow, &draft.stage)
+                && other.text.trim_end() == draft.text.trim_end()
+        };
+        self.letters(&Selected::Conversation(YARDMASTER.to_string()))
+            .iter()
+            .any(|letter| stage_drafts(&letter.text).iter().any(same))
+    }
+
     /// How many of the flow's beads stand outside its backlog: what its
     /// track and its list draw.
     pub fn flow_travelling(flow: &Flow) -> usize {
@@ -14723,18 +14755,7 @@ pub struct Discussed<'a> {
 /// discussed, then the selected lines quoted where there are any. The
 /// mail's `on` line names the depot, flow and stage too.
 pub fn build_discuss_words(about: &Discussed) -> String {
-    let file = match about.path {
-        Some(path) => format!("stage file {}", build_path_words(path, 3)),
-        None => "no stage file yet".to_string(),
-    };
-    let works = match about.works.is_empty() {
-        true => String::new(),
-        false => format!(", worked by {}", about.works),
-    };
-    let mut words = format!(
-        "About {} in {} (flow {}, {file}{works}):",
-        about.stage, about.depot, about.flow
-    );
+    let mut words = format!("About {}:", stage_named(about));
     let quote = about.quote.map(str::trim).filter(|quote| !quote.is_empty());
     match quote {
         Some(quote) => {
@@ -14746,6 +14767,78 @@ pub fn build_discuss_words(about: &Discussed) -> String {
         None => words.push(' '),
     }
     words
+}
+
+/// The stage a mail to the yardmaster is about, in one phrase: its depot and
+/// flow, its file and who works it.
+fn stage_named(about: &Discussed) -> String {
+    let file = match about.path {
+        Some(path) => format!("stage file {}", build_path_words(path, 3)),
+        None => "no stage file yet".to_string(),
+    };
+    let works = match about.works.is_empty() {
+        true => String::new(),
+        false => format!(", worked by {}", about.works),
+    };
+    format!(
+        "{} in {} (flow {}, {file}{works})",
+        about.stage, about.depot, about.flow
+    )
+}
+
+/// The word that opens a fenced block which holds a stage's file, before the
+/// stage's depot, flow and name, with a colon between them, since a name may
+/// have a slash: what the window asks the yardmaster with, and how it knows the
+/// answer.
+const STAGE_FILE_FENCE: &str = "stage-file:";
+
+/// The mail that asks the yardmaster for a stage's file, which the sheet's Ask
+/// Yardmaster puts in its line for the person to finish: the stage, what to
+/// draw on, how to answer so that the window can show the answer as a change
+/// ([`stage_drafts`]), and the text as the editor has it.
+pub fn stage_draft_words(about: &Discussed, text: &str) -> String {
+    let word = format!(
+        "{STAGE_FILE_FENCE}{}:{}:{}",
+        about.depot, about.flow, about.stage
+    );
+    let stands = match text.trim().is_empty() {
+        true => "It has no text yet:",
+        false => "The text now:",
+    };
+    format!(
+        "Please draft the stage file of {}. Follow this yard's own standards and templates (its yard-standards repository, where it has one), the starter pack's roles and best practice. Answer with the whole new text in one block that opens with the same word as this one, its fence longer than any in the text: I review the change here before I save it.\n\n{stands}\n\n{}\n\nWhat I want: ",
+        stage_named(about),
+        markdown::fence_of(&word, text)
+    )
+}
+
+/// A stage's file as a mail holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageDraft {
+    pub depot: String,
+    pub flow: String,
+    pub stage: String,
+    pub text: String,
+}
+
+/// The stage files `mail` holds, each whole: one that was cut short is none
+/// ([`markdown::fenced`]).
+/// Their text is [`letters`] alone, so that the review shows every character
+/// that a save would write, in the order it stands in.
+pub fn stage_drafts(mail: &str) -> Vec<StageDraft> {
+    markdown::fenced(mail)
+        .into_iter()
+        .filter_map(|(word, text)| {
+            let mut names = word.strip_prefix(STAGE_FILE_FENCE)?.split(':');
+            let draft = StageDraft {
+                depot: names.next()?.to_string(),
+                flow: names.next()?.to_string(),
+                stage: names.next()?.to_string(),
+                text: letters(text),
+            };
+            names.next().is_none().then_some(draft)
+        })
+        .collect()
 }
 
 /// What Ask Yardmaster… puts in its line for a new depot, for the person to
@@ -27232,6 +27325,60 @@ mod tests {
         assert_eq!(build_discuss_line("Hi. ", &words), format!("Hi.\n{words}"));
         let once = build_discuss_line("Hi.", &words);
         assert_eq!(build_discuss_line(&once, &words), once.trim_end());
+    }
+
+    /// The mail that asks for a stage's file names the stage and holds the
+    /// text as it stands, in the block that an answer is known by: that one
+    /// reads back whole, and a block that is cut short, or names no stage, is
+    /// no answer.
+    #[test]
+    fn a_stage_s_file_is_asked_for_and_answered_in_one_block() {
+        let about = Discussed {
+            depot: "yardr",
+            flow: "type/release",
+            stage: "review",
+            path: Some("/home/jo/.yardr/flows/type/release/review.md"),
+            works: "reviewers",
+            quote: None,
+        };
+        let text = "Review it.\n\n```sh\nmake\n```\n";
+        let words = stage_draft_words(&about, text);
+        for part in [
+            "the stage file of review in yardr (flow type/release, stage file type/release/review.md, worked by reviewers)",
+            "standards and templates",
+            "The text now:\n\n````stage-file:yardr:type/release:review\nReview it.\n",
+        ] {
+            assert!(words.contains(part), "{part} in {words}");
+        }
+        assert!(words.ends_with("\n````\n\nWhat I want: "), "{words}");
+        let draft = StageDraft {
+            depot: "yardr".into(),
+            flow: "type/release".into(),
+            stage: "review".into(),
+            text: text.into(),
+        };
+        assert_eq!(stage_drafts(&words), [draft]);
+        let blank = Discussed {
+            path: None,
+            ..about
+        };
+        let words = stage_draft_words(&blank, "");
+        assert!(words.contains("no stage file yet") && words.contains("It has no text yet:"));
+
+        for none in [
+            "```stage-file:yardr:default:review\nReview",
+            "```stage-file:yardr:default:review\nRun:\n```sh\nls\n```\nThen.\n```",
+            "```stage-file:yardr:default:review\nRun:\n```\nls\n```\nThen.\n```",
+            "```stage-file:yardr:default:review\nRun:\n```sh example\nls\n```\nThen.\n```",
+            "```stage-file:yardr:default\nReview\n```",
+            "```sh\nls\n```",
+            "stage-file:yardr:default:review",
+        ] {
+            assert_eq!(stage_drafts(none), [], "{none}");
+        }
+        // What would hide or turn letters in the review is in no text it shows.
+        let marked = "```stage-file:a:b:c\nab\u{202e}cd\u{1b}[8m\n```";
+        assert_eq!(stage_drafts(marked)[0].text, "abcd[8m\n");
     }
 
     /// Telemetry is listed only for the operator on a yard that serves

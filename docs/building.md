@@ -839,7 +839,9 @@ the track, its stage file folded at eight of its twelve lines and the
 reviewers' prompt under it), `build-agent-edit` (that panel's stage file open
 in the editor, in its sheet under the line's name, with a bullet put in and
 Review… to press; `SHOT_SIZE=624x418` shoots either of the two at the floor,
-where the panel is a page of its own), `build-rename` (that panel with the
+where the panel is a page of its own), `build-agent-proposal` (that change
+proposed by the yardmaster in the conversation beside Build, and open in the
+sheet at its review), `build-rename` (that panel with the
 stage's name in its field), `build-rename-refused` (approved's new name with
 the yard's refusal of it under the field), `build-line-failed` (that panel
 once the line was read again and refused: what stood stays, under the yard's

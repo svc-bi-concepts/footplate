@@ -974,6 +974,16 @@ The window, its state and the yard:
     (`model::line_diff`, drawn by `change_box`), what the save weighs, and the
     button that saves.
 
+    A stage file is drafted with the yardmaster from Build's sheet: Ask
+    Yardmaster (`ask_stage_draft`) puts `model::stage_draft_words` in its line,
+    unsent, with the text in a fenced block whose word names the stage. A mail
+    of the yardmaster's with such a block (`model::stage_drafts`) has Review
+    Change… under it (`stage_drafts_of` in `bead.rs`), and `open_stage_draft`
+    opens its flow in Build. `sync_stage_proposal`, at each frame, waits for the
+    line and a repository's file, then puts the text in the editor at its
+    review; one typed there that the conversation does not hold
+    (`Model::holds_draft`) is not replaced.
+
     A save (`confirm_stage_edit`) passes the weighty gate: the system's unlock
     (`Footplate::unlock_then`) or, where there is none, the stage's, the
     flow's, the group's or the crew member's name typed back. Then it writes

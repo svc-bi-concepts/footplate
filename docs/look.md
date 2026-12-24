@@ -754,7 +754,8 @@ what a save reaches or a refusal needs the room, with 16 of padding and its
 parts 12 apart, over the Build pane, which the scrim darkens, and below the
 flow's head. Its own head (`sheet_head`) is what it edits as a small chip in
 the code role with a 1px `line` edge (`Stage File`, `Prompt`), the stage or
-the group in the title role, semibold, and its flow quiet after it; under it stand the path in the code role on `code`, with where the
+the group in the title role, semibold, and its flow quiet after it, with Ask
+Yardmaster, a bezel, at the right of a stage file's; under it stand the path in the code role on `code`, with where the
 text comes from or when it is read in the meta role, and the editor, whose
 field takes the rest of the height down to four rems (`FIELD_LEAST`), over its
 words and its buttons. At the floor it covers the page and fills the pane,
@@ -859,6 +860,10 @@ the saved file's `## Ask`. While the editor stands the controls give way to it
 too. Build's panel has the first and the last of these: the button at the
 text's head, and under the text what the save left, with Restore Prior Text…
 under that.
+
+A mail of the yardmaster's that proposes a stage file has Review Change…, a
+bezel, under its words, with the stage and its flow quiet after it
+(`stage_drafts_of`).
 
 Where the flow's stage files come from is said once, on the flow's top line,
 and under no stage: one quiet line in the meta role, under the

@@ -1692,6 +1692,7 @@ impl Footplate {
         self.source_details = None;
         self.agents_prompt = None;
         self.repo_opening = None;
+        self.stage_proposal = None;
         self.stage_saved = None;
         self.line_filing = false;
         self.line_served_marks.clear();

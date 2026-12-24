@@ -2865,7 +2865,8 @@ impl Footplate {
                 div()
                     .pt_1()
                     .child(self.picture(file, false, false, palette, cx))
-            }));
+            }))
+            .children(self.stage_drafts_of(&entry, palette, cx));
         let (beside, under) = {
             let row = self.letter_actions(&entry, acts, hovered, at, palette, cx);
             match acts {
@@ -2975,6 +2976,43 @@ impl Footplate {
                     .into_any_element(),
                 (false, false) => el.into_any_element(),
             })
+    }
+
+    /// Under a letter of the yardmaster's, for each stage file it proposes:
+    /// Review Change…, and which stage's it is. None for a stage the yard does
+    /// not have, for a blank text, which no save writes, and for a window that
+    /// may not change it.
+    fn stage_drafts_of(&self, entry: &Entry, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(model) =
+            (self.model.as_ref()).filter(|_| !entry.mine && entry.from == model::YARDMASTER)
+        else {
+            return Vec::new();
+        };
+        let seq = entry.seq;
+        model::stage_drafts(&entry.text)
+            .into_iter()
+            .filter(|draft| !draft.text.trim().is_empty() && model.draft_flow(draft).is_some())
+            .enumerate()
+            .map(|(n, draft)| {
+                let of = format!("{} in {}", draft.stage, draft.flow);
+                let review = button_bezel(format!("review draft {seq} {n}"), "Review Change…");
+                div()
+                    .pt_1()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(own_press(in_row(review)).on_click(cx.listener(
+                        move |this, _, window, cx| this.open_stage_draft(draft.clone(), window, cx),
+                    )))
+                    .child(
+                        div()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(of),
+                    )
+            })
+            .collect()
     }
 
     /// What was put on a letter, under it where anything was: each emoji with

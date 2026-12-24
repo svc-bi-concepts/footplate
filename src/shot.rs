@@ -262,6 +262,7 @@ pub const STATES: &[&str] = &[
     "build-twelve",
     "build-agent",
     "build-agent-edit",
+    "build-agent-proposal",
     "build-rename",
     "build-rename-refused",
     "build-line-failed",
@@ -3609,6 +3610,7 @@ fn populate(yard: &Yard, state: &str) {
         | "build-twelve"
         | "build-agent"
         | "build-agent-edit"
+        | "build-agent-proposal"
         | "build-rename"
         | "build-worker"
         | "build-group"
@@ -3695,7 +3697,7 @@ fn populate(yard: &Yard, state: &str) {
                  "text": "The second lands behind it.", "read": false},
             ], "unread": 3, "last": 15, "from": ["yardmaster"]}});
             yard.answer("UserInbox", &inbox.to_string());
-            let conversation = json!({"result": [
+            let mut conversation = json!({"result": [
                 {"seq": 12, "at": "2026-10-13T09:30:00Z", "from": "yardmaster", "to": "jo",
                  "text": "The evening's work is shaped: three beads, one question each.",
                  "read": false},
@@ -3710,6 +3712,11 @@ fn populate(yard: &Yard, state: &str) {
                 {"seq": 17, "at": "2026-10-14T08:09:00Z", "from": "jo", "to": "yardmaster",
                  "text": "What is next?", "read": false},
             ]});
+            if state == "build-agent-proposal"
+                && let Some(mail) = conversation["result"].as_array_mut()
+            {
+                mail.extend(build_draft_mail());
+            }
             yard.answer("Conversation", &conversation.to_string());
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
             // One arrival's bead, which the arrival state opens: the
@@ -6772,6 +6779,7 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-twelve"
             | "build-agent"
             | "build-agent-edit"
+            | "build-agent-proposal"
             | "build-rename"
             | "build-rename-refused"
             | "build-line-failed"
@@ -7038,6 +7046,7 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
         state,
         "build-agent"
             | "build-agent-edit"
+            | "build-agent-proposal"
             | "build-rename"
             | "build-worker"
             | "build-group"
@@ -7092,6 +7101,39 @@ pub(crate) fn build_review_edited() -> String {
             "what must change in the note.",
             "what must change in the note, one line each.",
         )
+}
+
+/// That text as the yardmaster proposes it in `build-agent-proposal`.
+pub(crate) fn build_review_proposed() -> crate::model::StageDraft {
+    crate::model::StageDraft {
+        depot: "yardr".into(),
+        flow: "default".into(),
+        stage: "review".into(),
+        text: build_review_edited(),
+    }
+}
+
+/// What the person asked for that text with, and the yardmaster's answer.
+fn build_draft_mail() -> [serde_json::Value; 2] {
+    let about = crate::model::Discussed {
+        depot: "yardr",
+        flow: "default",
+        stage: "review",
+        path: Some("/home/jo/.yardr/flows/default/review.md"),
+        works: "reviewers",
+        quote: None,
+    };
+    let asked = crate::model::stage_draft_words(&about, BUILD_REVIEW_FILE);
+    let answer =
+        crate::markdown::fence_of("stage-file:yardr:default:review", &build_review_edited());
+    [
+        json!({"seq": 18, "at": "2026-10-14T08:20:00Z", "from": "jo", "to": "yardmaster",
+               "text": format!("{asked}the words a person reads are checked too."),
+               "read": true}),
+        json!({"seq": 19, "at": "2026-10-14T08:22:00Z", "from": "yardmaster", "to": "jo",
+               "text": format!("One bullet more, from our reviewer standard, and notes of one line each.\n\n{answer}"),
+               "read": true}),
+    ]
 }
 
 /// Gives the stages of the default flow the texts the panel shots read: the
@@ -9356,6 +9398,7 @@ mod tests {
                 | "build-twelve"
                 | "build-agent"
                 | "build-agent-edit"
+                | "build-agent-proposal"
                 | "build-rename"
                 | "build-rename-refused"
                 | "build-line-failed"

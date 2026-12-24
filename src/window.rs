@@ -789,6 +789,8 @@ pub struct Footplate {
     /// An Edit of a repository's file that waits for the file to be read, or
     /// why it was not.
     repo_opening: Option<stagefile::RepoOpening>,
+    /// A stage file the yardmaster proposed, until its review is open.
+    stage_proposal: Option<stagefile::StageProposal>,
     /// What the last stage file or prompt save left under it, until another
     /// is made or the yard is left.
     stage_saved: Option<stagefile::StageSaved>,
@@ -1942,6 +1944,7 @@ impl Footplate {
             build_hot: None,
             stage_edit: None,
             repo_opening: None,
+            stage_proposal: None,
             stage_saved: None,
             line_filing: false,
             line_filed: None,
@@ -2315,6 +2318,7 @@ impl Render for Footplate {
         // The kit's controls are told what their pages hold before they draw.
         self.sync_group_fields(window, cx);
         self.sync_group_prompt(window, cx);
+        self.sync_stage_proposal(window, cx);
         self.sync_route_fields(window, cx);
         self.sync_voice_fields(window, cx);
         self.sync_build_fields(window, cx);
@@ -2709,6 +2713,7 @@ mod tests {
     mod route_rows;
     mod seams;
     mod settings_pane;
+    mod stage_drafts;
     mod unlock_ends;
     mod window_behind;
     mod yard_tables;

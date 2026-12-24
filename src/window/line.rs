@@ -444,6 +444,7 @@ impl Footplate {
                 | "build-rest"
                 | "build-agent"
                 | "build-agent-edit"
+                | "build-agent-proposal"
                 | "build-rename"
                 | "build-rename-refused"
                 | "build-line-failed"
@@ -473,6 +474,7 @@ impl Footplate {
                 | "build-repo-flow"
         ) || self.stage_edit.is_some()
             || self.repo_opening.is_some()
+            || self.stage_proposal.is_some()
             || self.stage_saved.is_some()
             || self.build_cmd.is_some()
             || self.build_hot.is_some()
@@ -513,6 +515,7 @@ impl Footplate {
             }
             "build-agent"
             | "build-agent-edit"
+            | "build-agent-proposal"
             | "build-command"
             | "build-command-edit"
             | "build-command-saved"
@@ -559,6 +562,13 @@ impl Footplate {
                             });
                         }
                     }
+                }
+                // The yardmaster's proposal, beside its mail where the window
+                // has the room, at its review.
+                if shot == "build-agent-proposal" {
+                    self.change_in_window(Some(window), cx, |m| m.set_build_chat(true));
+                    let draft = crate::shot::build_review_proposed();
+                    self.open_stage_draft(draft, window, cx);
                 }
                 if shot == "build-command-edit" {
                     self.build_edit_cmd("yardr", "assembly", "scripts/assemble", window, cx);

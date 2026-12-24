@@ -2228,6 +2228,23 @@ impl Footplate {
             }
             _ => {
                 let head = sheet_head("Stage File", &at.stage, of, mono.clone(), palette);
+                let asks = own
+                    && stage.is_some()
+                    && (self.model.as_ref()).is_some_and(|m| m.can_write(model::YARDMASTER));
+                let ask = asks.then(|| {
+                    ui::button_bezel("build sheet ask", "Ask Yardmaster")
+                        .disabled(edit.sending || self.line_stale())
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.ask_stage_draft(window, cx)),
+                        )
+                });
+                let head = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(head.flex_1().min_w_0())
+                    .children(ask);
                 (head, format!("build stagefile {}", at.stage))
             }
         };

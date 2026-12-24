@@ -560,6 +560,59 @@ fn closes(line: &str, n: usize) -> bool {
     line.len() >= n && line.chars().all(|c| c == '`')
 }
 
+/// The fenced blocks of `text`, each as the word after the fence that opens it
+/// and what stands between its fences, byte for byte with its last line's
+/// break. One that may have been cut short is not among them: one that is
+/// never closed, and one with a fence of its own inside that is as long, whose
+/// end would close the block before its text is over. A bare fence after a
+/// named block may be the real end of an inner block with no language.
+pub fn fenced(text: &str) -> Vec<(&str, &str)> {
+    let mut found = Vec::new();
+    let mut open: Option<(usize, &str, usize)> = None;
+    let mut cut = false;
+    let mut named = None;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let words = line.trim_end_matches('\n');
+        match open {
+            None => {
+                cut = false;
+                open = fence(words).map(|n| {
+                    let word = words.trim_start_matches(' ')[n..].trim_end();
+                    if word.is_empty() && named.is_some_and(|outer| n >= outer) {
+                        found.pop();
+                    }
+                    named = None;
+                    (n, word, at + line.len())
+                });
+            }
+            Some((n, word, from)) if closes(words, n) => {
+                if !cut {
+                    found.push((word, &text[from..at]));
+                    named = (!word.is_empty()).then_some(n);
+                }
+                open = None;
+            }
+            Some((n, ..)) => cut |= run_of(words.trim_start_matches(' '), '`') >= n,
+        }
+        at += line.len();
+    }
+    found
+}
+
+/// `code` as a fenced block with `word` after the fence that opens it, whose
+/// fence is longer than any run of backticks in it, so that a fence of its own
+/// does not close it.
+pub fn fence_of(word: &str, code: &str) -> String {
+    let runs = code.split(|c| c != '`').map(str::len);
+    let fence = "`".repeat(runs.max().unwrap_or(0).max(2) + 1);
+    let end = match code.is_empty() || code.ends_with('\n') {
+        true => "",
+        false => "\n",
+    };
+    format!("{fence}{word}\n{code}{end}{fence}")
+}
+
 /// The level of the heading `line` is and where its words begin, if it is
 /// one: one to three `#` at its start and a space.
 fn heading(line: &str) -> Option<(u8, usize)> {
@@ -1267,6 +1320,26 @@ mod tests {
         assert_eq!(all[0].copy_text(), None);
         assert_eq!(all[2].copy_text(), None);
         assert!(!all[1].copy_text().unwrap().contains("```"));
+    }
+
+    /// A text put in a fence comes out of it whole, one with fences of its
+    /// own too, and a block that was never closed is none.
+    #[test]
+    fn a_fenced_text_is_read_back_whole() {
+        for code in ["", "one\n", "Run:\n```sh\nls\n```\n\n````\n```\n````\n"] {
+            let body = format!("Here:\n\n{}\n\nThen.", fence_of("a:b", code));
+            assert_eq!(fenced(&body), [("a:b", code)], "{body}");
+            // The window draws it as the one block of code it is.
+            let code_blocks = blocks(&body).into_iter().filter(|b| b.kind == Kind::Code);
+            assert_eq!(code_blocks.count(), 1, "{body}");
+        }
+        assert_eq!(fence_of("a", "no break"), "```a\nno break\n```");
+        assert_eq!(
+            fenced("```\na\n```\n```b\nc\n```"),
+            [("", "a\n"), ("b", "c\n")]
+        );
+        assert!(fenced("```a\ncut sho").is_empty());
+        assert!(fenced("```a\nRun:\n```sh\nls\n```\nmore\n```").is_empty());
     }
 
     #[test]

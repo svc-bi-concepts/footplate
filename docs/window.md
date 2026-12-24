@@ -1198,6 +1198,38 @@ text the file stood as before its last save, passes the same gate and writes
 it over the digest that stands. It keeps one step back and no more: the text
 the restore replaces becomes the new prior text.
 
+#### Drafting with the yardmaster
+
+**Ask Yardmaster**, at the right of the head of Build's stage file sheet, opens
+the yardmaster's conversation beside Build (in Crew where the window has no
+room for both) and puts a message in its line: the stage with its depot, flow,
+file and group, what to draw on, and the text as the field has it, with what
+you typed. Say what you want at its end and send it. Nothing is sent before
+you do.
+
+The yardmaster answers with the whole new text in a block that names the stage
+(` ```stage-file:<depot>:<flow>:<stage> `), as the message asks. Under such a
+mail stands **Review Change…**, with the stage and its flow. A press opens the
+sheet at the review of the change, line by line. From Crew it opens Build first,
+with the conversation beside it where the window has the room. **Save** in the
+review passes the gate and writes it as any other change. **Cancel** drops it,
+and **Back to Edit** lets you change it first. You can ask again and open the
+next proposal over the last one. If you typed the stage name to confirm the
+last proposal, type it again for the new one. A text you typed that is in no mail of that
+conversation is not replaced: the window says to finish or cancel that edit
+first, and so it does while the form of a new stage, a new line or a stage's
+name is open there. A mail whose block is blank or was cut short, or whose stage
+the yard does not have, has no button. A block is cut short as well where the
+text has a fence as long as the block's own. A second block without a language
+label can look like the rest of a cut-off file. Ask for the file in one block
+with a longer fence.
+
+The message asks for the yard's own standards and templates, which it looks for
+in the yard's `yard-standards` repository, and for the starter pack's roles.
+The window reads neither. Keep such a repository as a clone the yardmaster can
+read (best practice in its README, a template for each stage and role), and
+name its place in the yardmaster's prompt or the yard's rules.
+
 #### A repository's file
 
 Edit on a stage file of a git depot's own flow reads the file itself first, at
@@ -1475,7 +1507,9 @@ context drawer's Instructions tab alone.
 The stage file's Edit opens the drawer's editor in a sheet over the Build
 pane, below the line's name, in from the pane's sides: 756 pixels wide at the
 most and 584 high, and taller where what a save reaches, a depot that was not
-read or a refusal needs the room. Its head names the stage and its flow, under
+read or a refusal needs the room. Its head names the stage and its flow, with
+**Ask Yardmaster** at its right ([Drafting with the
+yardmaster](#drafting-with-the-yardmaster)), under
 it stand the file's path and where its text comes from, and the editor's field takes the room the sheet leaves.
 It works as [in the drawer](#the-editor-the-review-and-the-gate): **Review…**
 shows the change, which scrolls in a box of its own while the weight and the
