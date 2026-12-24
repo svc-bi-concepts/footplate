@@ -386,8 +386,18 @@ yardr names the command to paste, "copy" is one more of them: it puts that
 command alone on the clipboard, and the step says "Copied." under its rows.
 It stands beside the words where there is room and under them where there
 is none, so that an address in the words is not broken to make room for it.
-"check again" is there while something is missing; once git, herdr and a
+"check again" is there while something is missing; once git, herdr and the
 harness are all found it goes, and "go on" stands alone.
+
+The question over those rows, "Which of these do you have?" in the title role,
+has a kit outline button for each agent, four to a row and all of one size:
+the name people know in the body role at medium weight, its program under it
+in the meta role and `faint`, and `installed` under that where it is. The
+chosen one is filled with `open`, as the other choices of the first run are,
+with its edge in `faint`, and none is chosen before a press. One that cannot be used is disabled, its
+name `faint`, with the sentence why under the four in the meta role. The
+harnesses under "Or one that is installed already" are small buttons, their
+words in the meta role.
 
 ## Lines
 

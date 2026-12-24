@@ -797,9 +797,9 @@ in, which every command is told (`--home`).
 | Step | What is shown | What is run |
 |---|---|---|
 | yardr itself | that it is found; where it is not, "install yardr", what the installer prints, and "try again" where it failed | the lookup and the installer [above](#yardr-a-dependency) |
-| What this needs | a row for git, herdr and each harness: installed or not, what it is for, and how it comes. "check again" asks once more, while something is missing; once git, herdr and a harness are all found it is gone, and "go on" stands alone. A herdr whose server is down is said to wait, and keeps nothing back. A program that answers a harness's version flag as another (a `claude` that is not Claude Code) is said not to be it, with what it printed, and does not count; a harness whose version flag failed or did not answer is installed, with a warning, and keeps nothing back. "go on" needs git, herdr and one harness | `yardr doctor --json` |
+| What this needs | "Which of these do you have?", with Claude, ChatGPT, Gemini and Copilot side by side, and under it a row for git and for herdr: installed or not, what it is for, and how it comes. [Below](#which-agent-you-have). "check again" asks once more, while something is missing; once git, herdr and the agent you picked are all found it is gone, and "go on" stands alone. A herdr whose server is down is said to wait, and keeps nothing back. "go on" needs git, herdr and the agent you picked | `yardr doctor --json` |
 | Your terminal | shown on a Mac and on Linux, and only when a program is in `~/.local/bin` and a terminal does not look there: which programs, the line that makes it look, and the shell's file it goes to. "add it to ~/.zshrc" adds that one line, and "not now" writes nothing. [Below](#your-terminal) | on a Mac, `$SHELL -l -c 'printenv PATH'`; on the yes, one line appended to the shell's startup file |
-| Your yard | your name (the login name to begin with), the harness (the installed ones; one yardr cannot log in for you is marked "needs a terminal once to log in"), the yardmaster's name, a model, how agents work with you (the four styles, "Guide me" to begin with), a line about you | `yardr init --harness … --operator … --yardmaster … --style … [--model …] [--about …]`: it creates the yard and starts nothing |
+| Your yard | your name (the login name to begin with), the yardmaster's name, a model (the one yardr recommends for the agent you picked to begin with, or the harness's own choice where it recommends none), how agents work with you (the four styles, "Guide me" to begin with), a line about you | `yardr init --harness … --operator … --yardmaster … --style … [--model …] [--about …]`: it creates the yard and starts nothing |
 | Logging in | "log in", or "it is logged in already". Then what yardr asks for: the ways to log in as buttons, the page as a button, under the sentence to read first where yardr has one, the code the page gives in a field or, for a device sign-in, the code to type on the page, large and with "copy" beside it, and the question before the one call that proves the login, which costs a model call | `yardr harness login <kind> --json`, answered on its input |
 | Start the yard | "start the yard"; what could not be started, each with the one thing to do, in yardr's words | `yardr up` |
 | A folder to work in | a folder, typed or chosen, its name and its base branch, both offered from the folder. A folder that is no git repository has no branch, and is worked in as it is | `git rev-parse --is-inside-work-tree` and `git branch --show-current` in the folder; `yardr depot add`; `yardr depot init --yes`, again with a flag for each thing its `missing` asks for: the yard's harness for a group of agents, you for the decisions, anyone for the other groups of people |
@@ -818,13 +818,40 @@ Once you said your name, every command acts as you (`--actor <your name>`),
 whatever the login is called: the yard's operator is who its settings
 belong to.
 
-**How a missing program comes.** yardr says, per program, in doctor's JSON:
+### Which agent you have
+
+The names are the ones people know, from doctor's `known_as`, with the
+program under each: Claude Code, Codex, Antigravity, Copilot CLI. The four
+have the same size, one that is installed says so, and none is picked for
+you, also when it is the only one there. Pressing one picks it and, where its
+program is missing, installs it as "install" does [below](#how-a-missing-program-comes).
+Where yardr names no way to install it here, its row stands under the four
+and says how it is done by hand, and the page looks again until it is there.
+
+- One that cannot be used on this machine stands in its place, takes no
+  press and has yardr's sentence why under the four (doctor's `unavailable`:
+  Copilot, on a computer with no password store).
+- A harness that is installed and has no such name (opencode) is offered in a
+  smaller row, "Or one that is installed already". One yardr cannot log in
+  for you is marked "needs a terminal once to log in".
+- A program that answers a harness's version flag as another (a `claude` that
+  is not Claude Code) does not count as installed. A harness whose version
+  flag failed or did not answer is installed, and keeps nothing back. The row
+  of the one you picked says either.
+- A yardr that sends no `known_as`, and a home that has a yard already, are
+  asked nothing here: the step has a row for each harness beside git and
+  herdr, and needs any one of them. With such a yardr "Your yard" has a
+  "provider" row, of the harnesses that are installed.
+
+### How a missing program comes
+
+yardr says, per program, in doctor's JSON:
 
 - `fetch`, where yardr pins a file for this machine: one file at its
   maker's own address, of one version, with the size and the SHA-256 it had
   when yardr's makers verified the way (`docs/doctor.md` of the yardr
-  repository, "A program fetched"). On a Mac that is herdr and the
-  harnesses yardr has a Mac file for; on Linux it is herdr, and no harness.
+  repository, "A program fetched"). That is herdr, and the harnesses yardr
+  has a file for on this system.
   The row has "install", which follows that page's six steps: a program
   that is at its place already is not fetched; the file is read over https,
   to its named size at the most; it is kept or run only when its size and
@@ -839,8 +866,7 @@ belong to.
   window, which footplate does not wait for.
 - Everywhere else, and for a program yardr names no way for: the row says
   how it is installed by hand, in yardr's words, with a button for its
-  maker's page where the words name one. On Linux that is every program
-  but herdr: there is no one way to install without a terminal there.
+  maker's page where the words name one.
   Where yardr names the command to paste (`command`: herdr's, on a machine
   it pins no file for), "copy" stands beside the words and puts that command
   alone on the clipboard, and the step says "Copied."

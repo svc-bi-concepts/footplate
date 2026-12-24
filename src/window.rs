@@ -43416,7 +43416,7 @@ yardr.dev
         assert!(
             serde_json::from_value::<setup::Doctor>(ready.clone())
                 .unwrap()
-                .ready(),
+                .ready(None),
             "the stand-in's ready answer must be ready for this part to mean anything"
         );
         standin::answers(&program, "doctor", 0, &ready);
@@ -43877,10 +43877,12 @@ yardr.dev
         );
         assert!(!drawn(cx, "setup step"));
 
-        // What this needs: doctor's rows, each with how it comes.
+        // What this needs: doctor's rows, each with how it comes. This one
+        // is from before yardr named the agents as people know them, so
+        // nothing is asked.
         click_on(cx, "way here");
         at_step(&view, cx, Step::Needs);
-        assert!(drawn(cx, "setup step"));
+        assert!(drawn(cx, "setup step") && !drawn(cx, "setup which"));
         for row in ["git", "herdr", "claude", "opencode"] {
             assert!(drawn(cx, &format!("setup row {row}")), "{row}");
         }
@@ -44145,6 +44147,171 @@ yardr.dev
         // The line has the keys, in the yardmaster's conversation.
         cx.simulate_input("hello");
         assert_eq!(typed(&view, cx), "hello");
+    }
+
+    /// The kind of the harness the first run has chosen.
+    fn setup_chosen(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
+        view.read_with(cx, |v, cx| v.first_run.as_ref().unwrap().read(cx).chosen())
+    }
+
+    /// The first run at the step that asks which agent the person has, with
+    /// the stand-in answering `doctor`. The stand-in's path, for its answers
+    /// and its calls.
+    #[cfg(unix)]
+    fn at_which<'a>(
+        dir: &tempfile::TempDir,
+        doctor: &serde_json::Value,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext, PathBuf) {
+        let (means, program, _) = stand_in_means(dir.path(), false);
+        crate::setup::standin::answers(&program, "doctor", 0, doctor);
+        let (view, cx) = no_yard(dir.path(), cx);
+        view.update(cx, |v, _| v.means = means);
+        click_on(cx, "way here");
+        at_step(&view, cx, firstrun::Step::Needs);
+        assert!(drawn(cx, "setup which"));
+        (view, cx, program)
+    }
+
+    /// The first thing setup asks is which agent the person has: four
+    /// buttons of one size, none chosen, and nothing said to be missing. One
+    /// that cannot be used here takes no press and has the sentence why.
+    /// Pressing one that is missing chooses and installs it, and "go on"
+    /// lights; the yard's form asks for no provider and has that one's
+    /// recommended model picked.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn setup_asks_which_agent_a_person_has_and_installs_the_one_pressed(cx: &mut TestAppContext) {
+        use crate::setup::standin;
+        use firstrun::Step;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let file = b"#!/bin/sh\necho codex-cli\n";
+        let mut doctor = standin::doctor_asks(&home, &[]);
+        doctor["machine"][3]["fetch"]["url"] = json!(format!("{}/codex", site_serving(file)));
+        doctor["machine"][3]["fetch"]["sha256"] = json!(fetch::sha256(file));
+        doctor["machine"][3]["fetch"]["size"] = json!(file.len());
+        let (view, cx, program) = at_which(&dir, &doctor, cx);
+
+        for size in [
+            gpui::size(px(WINDOW_MIN), px(600.)),
+            gpui::size(px(1200.), px(800.)),
+        ] {
+            cx.simulate_resize(size);
+            frames(cx);
+            let column = bounds_of(cx, "setup column");
+            let four = ["claude", "codex", "agy", "copilot"]
+                .map(|kind| bounds_of(cx, &format!("setup agent {kind}")));
+            for pair in four.windows(2) {
+                assert!(pair[0].right() < pair[1].left(), "{four:?}");
+                assert_eq!(pair[0].top(), pair[1].top(), "{four:?}");
+                assert_eq!(pair[0].size.height, pair[1].size.height, "{four:?}");
+                let wider = (pair[0].size.width - pair[1].size.width).abs();
+                assert!(wider <= px(1.), "{four:?}");
+            }
+            assert!(four[3].right() <= column.right() + px(1.), "{four:?}");
+        }
+        // None is chosen or said to be installed; git and herdr are there,
+        // so there is nothing to look for again, and nothing goes on.
+        assert_eq!(setup_chosen(&view, cx), None);
+        for kind in ["claude", "codex", "agy", "copilot"] {
+            assert!(!drawn(cx, &format!("setup installed {kind}")), "{kind}");
+            assert!(!drawn(cx, &format!("setup row {kind}")), "{kind}");
+        }
+        assert!(drawn(cx, "setup row git") && drawn(cx, "setup row herdr"));
+        assert!(!drawn(cx, "setup check") && !drawn(cx, "setup again"));
+        assert!(!drawn(cx, "setup others"));
+        click_on(cx, "setup go on");
+        assert_eq!(step_of(&view, cx), Some(Step::Needs));
+
+        // Copilot has nowhere to keep its sign-in: the sentence, no press.
+        assert!(drawn(cx, "setup unavailable copilot"));
+        assert!(!drawn(cx, "setup unavailable claude"));
+        click_on(cx, "setup agent copilot");
+        assert_eq!(setup_chosen(&view, cx), None);
+
+        // Gemini comes by hand here: it is chosen, its row says how, and the
+        // machine is looked at again until it is there.
+        click_on(cx, "setup agent agy");
+        assert_eq!(setup_chosen(&view, cx).as_deref(), Some("agy"));
+        assert!(drawn(cx, "setup row agy") && drawn(cx, "setup page agy"));
+        assert!(drawn(cx, "setup get agy") && !drawn(cx, "setup install agy"));
+        assert!(drawn(cx, "setup check") && drawn(cx, "setup again"));
+        click_on(cx, "setup go on");
+        assert_eq!(step_of(&view, cx), Some(Step::Needs));
+
+        // ChatGPT is fetched on the press, and keeps its place once doctor
+        // names it before the others.
+        let before = bounds_of(cx, "setup agent codex").left();
+        standin::answers(
+            &program,
+            "doctor",
+            0,
+            &standin::doctor_asks(&home, &["codex"]),
+        );
+        click_on(cx, "setup agent codex");
+        assert_eq!(setup_chosen(&view, cx).as_deref(), Some("codex"));
+        wait(cx, "codex installed and the machine read again", |cx| {
+            drawn(cx, "setup installed codex")
+        });
+        at_step(&view, cx, Step::Needs);
+        assert_eq!(std::fs::read(home.join(".local/bin/codex")).unwrap(), file);
+        assert_eq!(bounds_of(cx, "setup agent codex").left(), before);
+        assert!(!drawn(cx, "setup row codex") && !drawn(cx, "setup row agy"));
+        assert!(!drawn(cx, "setup check") && !drawn(cx, "setup again"));
+        click_on(cx, "setup go on");
+        assert_eq!(step_of(&view, cx), Some(Step::Yard));
+
+        assert!(!drawn(cx, "setup providers") && !drawn(cx, "setup provider codex"));
+        assert_eq!(setup_picked(&view, cx), Some("gpt-6-luna".to_string()));
+        assert!(drawn(cx, "setup model gpt-6-luna") && drawn(cx, "setup model own"));
+        standin::answers(&program, "init", 0, &json!({"harness": "codex"}));
+        click_on(cx, "setup create");
+        at_step(&view, cx, Step::Login);
+        let made = standin::calls(&program).pop().unwrap();
+        assert!(
+            made.starts_with("[init] [--harness=codex] ") && made.contains("[--model=gpt-6-luna]"),
+            "{made}"
+        );
+    }
+
+    /// One that is installed is marked and still not chosen; a harness with
+    /// no name people know it by is offered under the four where it is
+    /// installed. Either is chosen by a press, with nothing fetched, and the
+    /// one chosen last is the yard's: with no model recommended, the
+    /// harness's own choice is picked.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn an_installed_agent_is_marked_and_chosen_only_by_a_press(cx: &mut TestAppContext) {
+        use crate::setup::standin;
+        use firstrun::Step;
+
+        let dir = tempfile::tempdir().unwrap();
+        let doctor = standin::doctor_asks(&dir.path().join("home"), &["claude", "opencode"]);
+        let (view, cx, program) = at_which(&dir, &doctor, cx);
+        assert!(drawn(cx, "setup installed claude") && !drawn(cx, "setup installed codex"));
+        assert!(drawn(cx, "setup others") && drawn(cx, "setup agent opencode"));
+        assert!(!drawn(cx, "setup row opencode"));
+        assert_eq!(setup_chosen(&view, cx), None);
+        click_on(cx, "setup go on");
+        assert_eq!(step_of(&view, cx), Some(Step::Needs));
+
+        // One that is by hand is looked for; one that is there ends that.
+        let asked = standin::calls(&program);
+        click_on(cx, "setup agent agy");
+        assert!(drawn(cx, "setup again"));
+        click_on(cx, "setup agent claude");
+        assert_eq!(setup_chosen(&view, cx).as_deref(), Some("claude"));
+        assert!(!drawn(cx, "setup again") && !drawn(cx, "setup row claude"));
+        click_on(cx, "setup agent opencode");
+        assert_eq!(setup_chosen(&view, cx).as_deref(), Some("opencode"));
+        assert_eq!(standin::calls(&program), asked);
+        click_on(cx, "setup go on");
+        assert_eq!(step_of(&view, cx), Some(Step::Yard));
+        assert_eq!(setup_chosen(&view, cx).as_deref(), Some("opencode"));
+        assert_eq!(setup_picked(&view, cx), None);
+        assert!(!drawn(cx, "setup providers"));
     }
 
     /// The second step names the providers and picks the yardmaster's

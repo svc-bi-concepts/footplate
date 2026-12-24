@@ -518,6 +518,15 @@ pub struct Item {
     /// carries it ("Claude Code").
     #[serde(default)]
     pub label: Option<String>,
+    /// The name the people who use the harness know it by ("ChatGPT" of
+    /// Codex): it is one of the agents setup asks a person about. Absent
+    /// for every other kind, and from an older doctor.
+    #[serde(default)]
+    pub known_as: Option<String>,
+    /// Why the harness cannot be used on this machine, in a sentence for a
+    /// person. Absent where it can be.
+    #[serde(default)]
+    pub unavailable: Option<String>,
     /// The harness's maker, where doctor carries it ("Anthropic").
     #[serde(default)]
     pub provider: Option<String>,
@@ -571,6 +580,12 @@ pub struct Offer {
     pub recommended: Option<String>,
 }
 
+/// The kinds setup asks about in the order they stand side by side; one it
+/// does not know stands after them, in doctor's order. Doctor names the
+/// installed ones first, so in its order alone a button would move once its
+/// program is installed.
+const SIDE_BY_SIDE: [&str; 4] = ["claude", "codex", "agy", "copilot"];
+
 impl Doctor {
     fn item(&self, program: &str) -> Option<&Item> {
         self.machine.iter().find(|item| item.program == program)
@@ -609,7 +624,7 @@ impl Doctor {
     /// there.
     pub fn installed(&self) -> Vec<&Item> {
         let mut found = self.harnesses();
-        found.retain(|item| item.found && !item.answers_as_another());
+        found.retain(|item| item.installed());
         found
     }
 
@@ -630,12 +645,57 @@ impl Doctor {
             .collect()
     }
 
-    /// Whether a yard can be created: git, herdr and one harness are
-    /// installed. herdr's server may still be down, which starting the
-    /// yard sees to.
-    pub fn ready(&self) -> bool {
+    /// Whether setup asks the person which agent they have: doctor knows
+    /// some by the names people do, and no yard is there, whose harness is
+    /// chosen already.
+    pub fn asks(&self) -> bool {
+        !self.yard && self.harnesses().iter().any(|item| item.known().is_some())
+    }
+
+    /// The agents the person is asked about, installed or not, each at a
+    /// place that installing it does not change.
+    pub fn known(&self) -> Vec<&Item> {
+        let mut known = self.harnesses();
+        known.retain(|item| item.known().is_some());
+        known.sort_by_key(|item| {
+            let kind = item.harness.as_deref();
+            SIDE_BY_SIDE
+                .iter()
+                .position(|has| Some(*has) == kind)
+                .unwrap_or(SIDE_BY_SIDE.len())
+        });
+        known
+    }
+
+    /// The harnesses that are installed and that the person is not asked
+    /// about by a name they know.
+    pub fn others(&self) -> Vec<&Item> {
+        let mut others = self.installed();
+        others.retain(|item| item.known().is_none());
+        others
+    }
+
+    /// Whether a program is missing that a yard needs: git, herdr, or the
+    /// harness. That is `chosen`, a kind, where setup asks which one the
+    /// person has, and none is missed before they said; else any one does.
+    pub fn lacks(&self, chosen: Option<&str>) -> bool {
         let found = |program| self.item(program).is_some_and(|item| item.found);
-        found("git") && found("herdr") && !self.installed().is_empty()
+        let installed = self.installed();
+        let harness = match (self.asks(), chosen) {
+            (true, None) => true,
+            (true, chosen) => installed
+                .iter()
+                .any(|item| item.harness.as_deref() == chosen),
+            (false, _) => !installed.is_empty(),
+        };
+        !(found("git") && found("herdr") && harness)
+    }
+
+    /// Whether a yard can be created: nothing is missing, and the harness is
+    /// `chosen` where setup asks which. herdr's server may still be down,
+    /// which starting the yard sees to.
+    pub fn ready(&self, chosen: Option<&str>) -> bool {
+        (chosen.is_some() || !self.asks()) && !self.lacks(chosen)
     }
 
     /// Whether herdr is installed and its server does not answer.
@@ -707,8 +767,19 @@ impl Item {
             .is_some_and(|version| version.state == "not_harness")
     }
 
+    /// Whether the harness is there, and is no other program that answers
+    /// under its name.
+    pub fn installed(&self) -> bool {
+        self.found && !self.answers_as_another()
+    }
+
+    /// The name people know the harness by, where doctor carries one.
+    pub fn known(&self) -> Option<&str> {
+        self.known_as.as_deref().filter(|name| !name.is_empty())
+    }
+
     /// The harness as people write it: doctor's label, else its kind.
-    fn called(&self) -> &str {
+    pub fn called(&self) -> &str {
         let named = |name: &&str| !name.is_empty();
         self.label
             .as_deref()
@@ -2181,6 +2252,66 @@ exit 0
         })
     }
 
+    /// Doctor's answer on a Linux box with git and herdr and no password
+    /// store, from a yardr that knows the first agents by the names people
+    /// do (docs/doctor.md of the yardr repository, "The first agents"):
+    /// opencode, which has no such name, and the first agents of `installed`
+    /// come before the ones that are missing. Codex can be fetched to `home`,
+    /// Claude Code and Antigravity are by hand, and Copilot cannot be used.
+    pub fn doctor_asks(home: &Path, installed: &[&str]) -> serde_json::Value {
+        let for_yard = "a harness a yard can be created on";
+        let mut agents = vec![
+            serde_json::json!({"program": "claude", "for": for_yard, "harness": "claude",
+                "harness_login": true, "label": "Claude Code", "provider": "Anthropic",
+                "known_as": "Claude", "get": "https://claude.com/claude-code",
+                "offers": [
+                    {"model": "opus", "label": "Opus 5.5", "recommended": "yardmaster"},
+                    {"model": "sonnet", "label": "Sonnet 5"}]}),
+            serde_json::json!({"program": "codex", "for": for_yard, "harness": "codex",
+                "harness_login": true, "label": "Codex", "provider": "OpenAI",
+                "known_as": "ChatGPT", "get": "npm install -g @openai/codex",
+                "fetch": {"version": "0.162.1", "url": "https://github.com/openai/codex/releases/codex",
+                          "sha256": "00", "size": 1, "path": home.join(".local/bin/codex")},
+                "offers": [
+                    {"model": "gpt-6-astra", "label": "GPT-6 Astra"},
+                    {"model": "gpt-6-luna", "label": "GPT-6 Luna", "recommended": "yardmaster"}]}),
+            serde_json::json!({"program": "agy", "for": for_yard, "harness": "agy",
+                "harness_login": true, "label": "Antigravity", "provider": "Google",
+                "known_as": "Gemini", "get": "https://antigravity.google/download"}),
+            serde_json::json!({"program": "copilot", "for": for_yard, "harness": "copilot",
+                "harness_login": true, "label": "Copilot CLI", "provider": "GitHub",
+                "known_as": "Copilot", "get": "npm install -g @github/copilot",
+                "unavailable": "Copilot keeps its sign-in in the computer's password store, and this computer has none."}),
+        ];
+        for agent in &mut agents {
+            let found = installed.contains(&agent["harness"].as_str().unwrap());
+            agent["found"] = serde_json::json!(found);
+            agent["optional"] = serde_json::json!(!found);
+            if found {
+                let program = agent["program"].as_str().unwrap();
+                agent["path"] = serde_json::json!(format!("/opt/stand-in/bin/{program}"));
+                agent["get"].take();
+                agent["fetch"].take();
+            }
+        }
+        agents.sort_by_key(|agent| agent["found"] != true);
+        let mut machine = vec![
+            serde_json::json!({"program": "herdr", "for": "it starts every agent in a pane of its own",
+                "found": true, "path": "/opt/stand-in/bin/herdr",
+                "server": {"state": "not_running", "output": "no server"}}),
+            serde_json::json!({"program": "git", "for": "a depot is a git repository", "found": true,
+                "path": "/usr/bin/git"}),
+        ];
+        if installed.contains(&"opencode") {
+            machine.push(
+                serde_json::json!({"program": "opencode", "for": for_yard, "found": true,
+                "path": "/opt/stand-in/bin/opencode", "harness": "opencode", "label": "opencode"}),
+            );
+        }
+        machine.extend(agents);
+        serde_json::json!({"yard": false, "machine": machine, "faults": []})
+    }
+
     /// Doctor's answer where the harnesses name their maker and
     /// program and the models they offer, one recommended for a
     /// yardmaster each.
@@ -2283,7 +2414,7 @@ mod tests {
         );
         assert_eq!(standin::calls(&yardr.program), [call.clone(), call]);
 
-        assert!(!doctor.ready());
+        assert!(!doctor.ready(None));
         let rows: Vec<&str> = doctor.rows().iter().map(|r| r.program.as_str()).collect();
         assert_eq!(rows, ["git", "herdr", "claude", "opencode"]);
         let herdr = doctor.item("herdr").unwrap();
@@ -2336,7 +2467,7 @@ mod tests {
     #[test]
     fn a_stopped_herdr_server_does_not_keep_a_yard_from_being_created() {
         let doctor: Doctor = serde_json::from_value(standin::doctor_ready()).unwrap();
-        assert!(doctor.ready() && doctor.server_waits());
+        assert!(doctor.ready(None) && doctor.server_waits());
         assert_eq!(doctor.yardmaster(), None);
         let running: Doctor = serde_json::from_value(
             json!({"yard": true, "state": {"server": "running", "yardmaster": {"name": "ym"}}}),
@@ -2356,7 +2487,7 @@ mod tests {
             {"program": "a harness", "found": false, "get": "https://claude.com/claude-code"}
         ]}))
         .unwrap();
-        assert!(!none.ready() && !none.server_waits());
+        assert!(!none.ready(None) && !none.server_waits());
         assert_eq!(none.rows().len(), 3);
         // And on a Mac it names the ones that can be fetched.
         let some: Doctor = serde_json::from_value(json!({"machine": [
@@ -2373,13 +2504,53 @@ mod tests {
         );
     }
 
+    /// Setup asks which agent a person has where doctor knows some by the
+    /// names people do. Each keeps its place whatever is installed, only the
+    /// chosen one counts, and nothing is missing before one is chosen. A
+    /// home with a yard is asked nothing, and neither is one whose doctor
+    /// knows no such names: there any harness counts.
+    #[test]
+    fn the_agents_a_person_knows_keep_their_places_and_only_the_chosen_one_counts() {
+        let home = Path::new("/home/jo");
+        let read = |installed: &[&str]| -> Doctor {
+            serde_json::from_value(standin::doctor_asks(home, installed)).unwrap()
+        };
+        let known = |doctor: &Doctor| -> Vec<String> {
+            let known = doctor.known().into_iter();
+            known
+                .map(|item| item.known().unwrap().to_string())
+                .collect()
+        };
+        let four = ["Claude", "ChatGPT", "Gemini", "Copilot"];
+        let none = read(&[]);
+        assert!(none.asks() && none.others().is_empty());
+        assert_eq!(known(&none), four);
+        assert!(none.known()[3].unavailable.is_some() && none.known()[0].unavailable.is_none());
+        assert!(!none.lacks(None) && !none.ready(None));
+        assert!(none.lacks(Some("codex")) && !none.ready(Some("codex")));
+
+        let some = read(&["agy", "opencode"]);
+        assert_eq!(some.harnesses()[1].program, "agy");
+        assert_eq!(known(&some), four);
+        assert_eq!(some.others()[0].program, "opencode");
+        assert!(!some.ready(None) && !some.ready(Some("claude")));
+        assert!(some.ready(Some("agy")) && some.ready(Some("opencode")));
+
+        let mut there = standin::doctor_asks(home, &["agy"]);
+        there["yard"] = json!(true);
+        let there: Doctor = serde_json::from_value(there).unwrap();
+        assert!(!there.asks() && there.ready(None));
+        let older: Doctor = serde_json::from_value(standin::doctor_ready()).unwrap();
+        assert!(!older.asks() && older.known().is_empty());
+    }
+
     /// A harness names its maker and program and the models it
     /// offers, one recommended for a yardmaster; one that names none
     /// of them has none, and only the yardmaster's mark counts.
     #[test]
     fn a_harness_names_its_label_and_the_models_it_offers() {
         let doctor: Doctor = serde_json::from_value(standin::doctor_ready_with_offers()).unwrap();
-        assert!(doctor.ready());
+        assert!(doctor.ready(None));
         let claude = doctor.item("claude").unwrap();
         assert_eq!(claude.provider.as_deref(), Some("Anthropic"));
         assert_eq!(claude.label.as_deref(), Some("Claude Code"));
@@ -2485,7 +2656,7 @@ mod tests {
                 usize::from(installed),
                 "{found} {version}"
             );
-            assert_eq!(doctor.ready(), installed, "{found} {version}");
+            assert_eq!(doctor.ready(None), installed, "{found} {version}");
             assert_eq!(claude.version_warning(), warning, "{found} {version}");
         }
 
@@ -2577,7 +2748,7 @@ mod tests {
         let claude = rows[2];
         assert!(claude.answers_as_another());
         assert_eq!(claude.fetch.as_ref().unwrap().path, fetched);
-        assert!(doctor.installed().is_empty() && !doctor.ready());
+        assert!(doctor.installed().is_empty() && !doctor.ready(None));
 
         // Nothing stands: nothing is shadowed. The file stands: claude is,
         // and codex, which no other program answers for, is not.

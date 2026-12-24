@@ -4,9 +4,10 @@
 //! its steps is a command of the yardr on this machine (setup.rs):
 //! what yardr answers is what is shown, in yardr's words where it refuses.
 //!
-//! The steps, in order: yardr itself is found or installed (fetch.rs); what
-//! the machine lacks is listed from `yardr doctor --json`, and installed
-//! where yardr names a way; where the programs are in `~/.local/bin` and a
+//! The steps, in order: yardr itself is found or installed (fetch.rs); the
+//! person says which agent they have, by the names `yardr doctor --json` says
+//! people know them by, and what the machine lacks is listed from the same
+//! answer, and installed where yardr names a way; where the programs are in `~/.local/bin` and a
 //! terminal does not look there, the person is asked whether the line that
 //! makes it look is added to their shell's startup file (setup.rs, `Reach`);
 //! the yard is created (`yardr init`); the harness
@@ -27,7 +28,7 @@ use gpui::{
     div, prelude::*, rems,
 };
 use gpui_kit::component::{
-    Disableable as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState},
 };
@@ -38,7 +39,7 @@ use crate::feedback::Project;
 use crate::fetch::{self, Machine};
 use crate::select::{self, Selection};
 use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Offer, Page, Reach, Yardr};
-use crate::theme::{Palette, TYPE_QUESTION};
+use crate::theme::{Palette, TYPE_BODY, TYPE_META, TYPE_QUESTION, TYPE_TITLE};
 use crate::titlebar::{self, Gesture};
 use crate::update::Checks;
 use crate::voice::{Mic, Queue, Start, Update};
@@ -314,7 +315,9 @@ pub struct FirstRun {
     yardmaster: Entity<InputState>,
     model: Entity<InputState>,
     about: Entity<InputState>,
-    /// The harness and the style chosen in the form.
+    /// The harness: the one the person says they have, or with a doctor
+    /// that asks nothing the one chosen in the form. Beside it the style
+    /// chosen there.
     harness: Option<String>,
     /// The model picked from the chosen harness's offers: None is the
     /// harness's own choice. Choosing a harness resets it to that
@@ -443,7 +446,8 @@ impl FirstRun {
     /// the answer `doctor` (the shot's own: a claude on PATH that is not
     /// Claude Code with the one fetched to `~/.local/bin` standing behind
     /// it, or a Linux box's herdr), after a check that left `said`, with the
-    /// next look counting down. A debug build's alone, and a unix one's:
+    /// next look counting down where something is missing, and the harness
+    /// `chosen` where one is. A debug build's alone, and a unix one's:
     /// nothing is fetched or read, and no command runs, and no timer ticks.
     #[cfg(all(debug_assertions, unix))]
     #[allow(clippy::too_many_arguments)]
@@ -454,16 +458,18 @@ impl FirstRun {
         selection: &Entity<Selection>,
         handle: AnyWindowHandle,
         doctor: Doctor,
+        chosen: Option<&str>,
         said: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::build(means, socket, name, selection, handle, window, cx);
         this.shadowed = doctor.shadowed(|_| true);
+        this.again_in = doctor.lacks(chosen).then_some(7);
+        this.harness = chosen.map(str::to_string);
         this.doctor = Some(doctor);
         this.step = Step::Needs;
         this.said = said.map(str::to_string);
-        this.again_in = Some(7);
         this
     }
 
@@ -691,21 +697,23 @@ impl FirstRun {
                 this.yardr = Some(yardr);
                 this.reach = reach;
                 this.shadowed = shadowed;
-                let ready = match doctor {
+                let lacks = match doctor {
                     Ok(doctor) => {
-                        let ready = doctor.ready();
+                        let lacks = doctor.lacks(this.harness.as_deref());
                         if let Some(words) = arrival_words(this.doctor.as_ref(), &doctor) {
                             this.said = Some(words);
                         }
                         this.doctor = Some(doctor);
-                        ready
+                        lacks
                     }
                     Err(why) => {
                         this.said = Some(why);
-                        false
+                        true
                     }
                 };
-                this.look_again(cx, ready);
+                if lacks {
+                    this.look_again(cx);
+                }
             },
             cx,
         );
@@ -719,12 +727,9 @@ impl FirstRun {
 
     /// Looks again by itself after a check that leaves something missing:
     /// the countdown stands at the foot, and the check runs with no click.
-    /// Where all is installed, nothing is scheduled. A check that failed
+    /// Where nothing is missing, nothing is scheduled. A check that failed
     /// counts as missing: doctor is asked anew.
-    fn look_again(&mut self, cx: &mut Context<Self>, ready: bool) {
-        if ready {
-            return;
-        }
+    fn look_again(&mut self, cx: &mut Context<Self>) {
         let wait = self.again_after;
         self.again_after = (wait * 2).min(AGAIN_CAP);
         self.again_in = Some(wait);
@@ -760,6 +765,43 @@ impl FirstRun {
     fn stop_looking(&mut self) {
         self._again = None;
         self.again_in = None;
+    }
+
+    /// The person has the agent of `kind`, a harness: it is the one the
+    /// yard is created on. Where it is not installed, it is installed the
+    /// way yardr names for it; where that is by hand, its row says how, and
+    /// the machine is looked at again until it is there.
+    fn choose(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let Some(doctor) = self.doctor.as_ref().filter(|_| self.busy.is_none()) else {
+            return;
+        };
+        let lacks = doctor.lacks(Some(kind));
+        let missing = match self.installed_item(kind) {
+            Some(_) => None,
+            None => doctor
+                .known()
+                .into_iter()
+                .find(|item| item.harness.as_deref() == Some(kind))
+                // A fetch would change nothing for one that another program
+                // answers for while the fetched one stands.
+                .filter(|item| !self.shadowed.contains(&item.program))
+                .map(|item| item.program.clone()),
+        };
+        self.harness = Some(kind.to_string());
+        self.said = None;
+        cx.notify();
+        if let Some(program) = missing {
+            self.install(&program, cx);
+        }
+        // An install looks again itself once it is over.
+        match lacks {
+            false => self.stop_looking(),
+            true if self.busy.is_none() && self.again_in.is_none() => {
+                self.again_after = AGAIN_FIRST;
+                self.look_again(cx);
+            }
+            true => {}
+        }
     }
 
     /// Installs the program of doctor's row `program` the way yardr names
@@ -798,7 +840,13 @@ impl FirstRun {
             move || fetch::program_with_progress(&wanted, &home, &own, &yardr.path, Some(send)),
             |this, fetched, cx| match fetched {
                 Ok(()) => this.check(cx),
-                Err(why) => this.said = Some(why),
+                Err(why) => {
+                    this.said = Some(why);
+                    // It is missing still, and may come by hand.
+                    if this.again_in.is_none() {
+                        this.look_again(cx);
+                    }
+                }
             },
             cx,
         );
@@ -840,10 +888,15 @@ impl FirstRun {
         }
     }
 
-    /// Step 2 is shown once git, herdr and a harness are there, after the
+    /// Step 2 is shown once git, herdr and the harness are there, after the
     /// terminal's step where that has anything to do.
     fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.doctor.as_ref().is_some_and(Doctor::ready) {
+        let chosen = self.harness.as_deref();
+        if !self
+            .doctor
+            .as_ref()
+            .is_some_and(|doctor| doctor.ready(chosen))
+        {
             return;
         }
         self.stop_looking();
@@ -910,10 +963,15 @@ impl FirstRun {
             cx.notify();
             return;
         }
-        let harness = doctor
-            .installed()
-            .first()
-            .and_then(|item| item.harness.clone());
+        // Where the person was asked which agent they have, that is the one;
+        // else the form asks, with the first of the installed ones chosen.
+        let harness = match doctor.asks() {
+            true => self.harness.clone(),
+            false => doctor
+                .installed()
+                .first()
+                .and_then(|item| item.harness.clone()),
+        };
         self.model_pick = harness.as_deref().and_then(|kind| self.recommended(kind));
         self.harness = harness;
         self.step = Step::Yard;
@@ -1334,6 +1392,128 @@ impl FirstRun {
         cx.emit(Ended::Left);
     }
 
+    /// "Which of these do you have?": a button for each agent people know by
+    /// name, all of one size and none chosen for them, with the sentence why
+    /// under them for one that cannot be used on this machine. Then, smaller,
+    /// the other harnesses that are installed. What a button has no room for,
+    /// of the chosen one, is its row: how it comes where installing it takes
+    /// more than the press, and what doctor's version check came to.
+    fn which(&self, doctor: &Doctor, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let known = doctor.known();
+        let marks = known.iter().any(|item| item.installed());
+        let agents = known
+            .iter()
+            .map(|item| self.agent(item, marks, palette, cx));
+        let held = known.iter().filter_map(|item| {
+            let program = item.program.clone();
+            item.unavailable.clone().map(|why| {
+                div()
+                    .debug_selector(move || format!("setup unavailable {program}"))
+                    .text_size(rems(TYPE_META))
+                    .child(why)
+            })
+        });
+        let others = doctor.others();
+        let others = (!others.is_empty()).then(|| {
+            let others = others.into_iter().map(|item| {
+                let kind = item.harness.clone().unwrap_or_default();
+                let chosen = self.harness.as_deref() == Some(kind.as_str());
+                self.blank(format!("setup agent {kind}"))
+                    .small()
+                    .disabled(self.busy.is_some())
+                    .when(chosen, |el| el.bg(palette.open).border_color(palette.faint))
+                    .child(
+                        div()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.text)
+                            .child(Self::provider_text(item)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose(&kind, cx)))
+            });
+            div()
+                .debug_selector(|| "setup others".to_string())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .text_size(rems(TYPE_META))
+                .child("Or one that is installed already")
+                .children(others)
+        });
+        let chosen = doctor.harnesses().into_iter().find(|item| {
+            item.harness == self.harness && (!item.installed() || item.version_warning().is_some())
+        });
+        div()
+            .debug_selector(|| "setup which".to_string())
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(rems(TYPE_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Which of these do you have?"),
+            )
+            .child(div().grid().grid_cols(4).gap_2().children(agents))
+            .children(held)
+            .child(
+                div()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child("footplate installs its program and signs you in on the maker's page. You can add the others later."),
+            )
+            .children(others)
+            .children(chosen.map(|item| self.row(item, palette, cx)))
+            .into_any_element()
+    }
+
+    /// The button of an agent people know by name: that name, its program
+    /// under it, and whether that is installed. `marks` is whether any of them
+    /// is, so that the names stand on one line across them.
+    fn agent(&self, item: &Item, marks: bool, palette: Palette, cx: &Context<Self>) -> Button {
+        let kind = item.harness.clone().unwrap_or_default();
+        let chosen = self.harness.as_deref() == Some(kind.as_str());
+        let held = item.unavailable.is_some();
+        let small = |text: &str| {
+            div()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(text.to_string())
+        };
+        let mark = marks.then(|| match item.installed() {
+            true => {
+                let kind = kind.clone();
+                small("installed").debug_selector(move || format!("setup installed {kind}"))
+            }
+            false => small("\u{a0}"),
+        });
+        self.blank(format!("setup agent {kind}"))
+            .h_auto()
+            .w_full()
+            .py_2()
+            .disabled(held || self.busy.is_some())
+            .when(chosen, |el| el.bg(palette.open).border_color(palette.faint))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(rems(TYPE_BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(match held {
+                                true => palette.faint,
+                                false => palette.text,
+                            })
+                            .child(item.known().unwrap_or_default().to_string()),
+                    )
+                    .child(small(item.called()))
+                    .children(mark),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(&kind, cx)))
+    }
+
     /// A row of what the yard needs: the program, whether it is there,
     /// and where it is missing how it comes: installed from here where
     /// yardr names a way, and else from its maker's page, with the words
@@ -1356,8 +1536,10 @@ impl FirstRun {
         // not standing behind another program.
         let to_get = !item.found && !shadowed;
         let installs = to_get && (can_fetch || (program == "git" && self.means.apple));
+        // The one the person said they have, under the question that asked.
+        let asked = item.harness.is_some() && self.doctor.as_ref().is_some_and(Doctor::asks);
         let state = item.another_state().unwrap_or_else(|| {
-            match (item.found, item.harness.is_some()) {
+            match (item.found, item.harness.is_some() && !asked) {
                 (true, _) => "installed",
                 (false, true) => "not installed (one harness is enough)",
                 (false, false) => "not installed",
@@ -1401,12 +1583,12 @@ impl FirstRun {
                             .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx)))
                     })),
             )
-            .child(
+            .children((!asked).then(|| {
                 div()
                     .text_sm()
                     .text_color(palette.faint)
-                    .child(item.what_for.clone()),
-            );
+                    .child(item.what_for.clone())
+            }));
         // What doctor's version check came to, in the window's warn tone:
         // the program that answers as another, and what it printed; what
         // keeps the fetched one from running; a version flag that failed.
@@ -1469,9 +1651,13 @@ impl FirstRun {
     /// A button of the first run. Callers whose click does nothing while
     /// `self.busy.is_some()` add `.disabled(self.busy.is_some())`.
     fn button(&self, id: String, text: &str, _palette: Palette) -> Button {
+        self.blank(id).label(text.to_string())
+    }
+
+    /// `button` before it says anything.
+    fn blank(&self, id: String) -> Button {
         Button::new(SharedString::from(id.clone()))
             .outline()
-            .label(text.to_string())
             .debug_selector(move || id)
             // A click on a button leaves the keys where they are: in the
             // field the person was typing in, or is about to.
@@ -1568,10 +1754,15 @@ impl FirstRun {
                     }
                     return body;
                 };
-                body.push(faint(
-                    "A yard needs git, herdr, which runs each agent, and one harness, the agent program itself.",
-                ));
-                for item in doctor.rows() {
+                let asks = doctor.asks();
+                body.push(match asks {
+                    true => self.which(doctor, palette, cx),
+                    false => faint(
+                        "A yard needs git, herdr, which runs each agent, and one harness, the agent program itself.",
+                    ),
+                });
+                let rows = doctor.rows().into_iter();
+                for item in rows.filter(|item| !asks || item.harness.is_none()) {
                     body.push(self.row(item, palette, cx));
                 }
                 if doctor.server_waits() {
@@ -1584,7 +1775,8 @@ impl FirstRun {
                             .into_any_element(),
                     );
                 }
-                let ready = doctor.ready();
+                let chosen = self.harness.as_deref();
+                let (ready, lacks) = (doctor.ready(chosen), doctor.lacks(chosen));
                 // Once all is found there is nothing to look at again: the
                 // foot is "go on" alone. (The button of a check that got no
                 // answer, above, stays.)
@@ -1593,7 +1785,7 @@ impl FirstRun {
                         .flex()
                         .flex_wrap()
                         .gap_2()
-                        .children((!ready).then(|| {
+                        .children(lacks.then(|| {
                             self.button("setup check".to_string(), "check again", palette)
                                 .disabled(self.busy.is_some())
                                 .on_click(cx.listener(|this, _, _, cx| this.check_again(cx)))
@@ -1611,9 +1803,15 @@ impl FirstRun {
                         .into_any_element(),
                 );
                 if !ready {
-                    body.push(faint(
-                        "Going on needs git, herdr and one harness installed. The page looks again by itself.",
-                    ));
+                    body.push(faint(match (asks, lacks) {
+                        (false, _) => {
+                            "Going on needs git, herdr and one harness installed. The page looks again by itself."
+                        }
+                        (true, true) => {
+                            "Going on needs git, herdr and the one you pick installed. The page looks again by itself."
+                        }
+                        (true, false) => "To go on, pick the one you have.",
+                    }));
                 }
             }
             Step::Terminal => {
@@ -1716,31 +1914,35 @@ impl FirstRun {
             }
             Step::Yard => {
                 body.push(self.typed("your name", &self.operator, palette, cx));
-                let installed = self.doctor.iter().flat_map(|doctor| doctor.installed());
-                let kinds = installed.map(|item| {
-                    let kind = item.harness.clone().unwrap_or_default();
-                    let text = Self::provider_text(item);
-                    let chosen = self.harness.as_deref() == Some(kind.as_str());
-                    self.button(format!("setup provider {kind}"), &text, palette)
-                        .when(chosen, |el| el.bg(palette.open).text_color(palette.text))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            // Choosing a provider resets the pick to its
-                            // recommended entry.
-                            this.model_pick = this.recommended(&kind);
-                            this.harness = Some(kind.clone());
-                            cx.notify();
-                        }))
+                // The person said which they have where setup asked.
+                let doctor = self.doctor.as_ref().filter(|doctor| !doctor.asks());
+                let kinds = doctor.map(|doctor| {
+                    doctor.installed().into_iter().map(|item| {
+                        let kind = item.harness.clone().unwrap_or_default();
+                        let text = Self::provider_text(item);
+                        let chosen = self.harness.as_deref() == Some(kind.as_str());
+                        self.button(format!("setup provider {kind}"), &text, palette)
+                            .when(chosen, |el| el.bg(palette.open).text_color(palette.text))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                // Choosing a provider resets the pick to its
+                                // recommended entry.
+                                this.model_pick = this.recommended(&kind);
+                                this.harness = Some(kind.clone());
+                                cx.notify();
+                            }))
+                    })
                 });
-                body.push(
+                body.extend(kinds.map(|kinds| {
                     div()
+                        .debug_selector(|| "setup providers".to_string())
                         .flex()
                         .flex_wrap()
                         .items_center()
                         .gap_2()
                         .child(div().w(rems(6.)).flex_none().child("provider"))
                         .children(kinds)
-                        .into_any_element(),
-                );
+                        .into_any_element()
+                }));
                 body.push(self.typed("yardmaster", &self.yardmaster, palette, cx));
                 let offers = self
                     .harness
@@ -2309,6 +2511,11 @@ impl FirstRun {
     /// typed model id still wins over.
     pub fn picked_model(&self) -> Option<String> {
         self.model_pick.clone()
+    }
+
+    /// The kind of the harness that is chosen.
+    pub fn chosen(&self) -> Option<String> {
+        self.harness.clone()
     }
 
     /// What a test types in the field `name`.

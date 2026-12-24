@@ -91,17 +91,21 @@
 # with one of a linked yard whose mail was refused over the hour),
 # `answered` (the first screen with a way's fields open after the yard
 # answered, with the line that esc opens it), `setup` (step 2 of
-# setting up a yard here, posed: a canned doctor of two providers and
-# their model offers, and the working styles as a numbered scale),
+# setting up a yard here, posed: a canned doctor of two installed agents,
+# the first chosen, and its model offers, and the working styles as a
+# numbered scale),
 # `setup-terminal` (the step that asks whether the line that puts
 # `~/.local/bin` on the PATH goes in the shell's startup file, posed on zsh
 # with yardr, herdr and claude in that directory),
 # `setup-login` (the login's step at a device sign-in: a note, the page's
 # button and the code to type there, with "copy"),
-# `setup-other` (the step that lists what the machine has, posed with a
-# claude on PATH that is not Claude Code, what it printed, and the claude
-# fetched to `~/.local/bin` standing behind it), `setup-linux` (that step on
-# a Linux box: herdr with its one-click install, git and a harness by hand),
+# `setup-other` (the step that asks which agent the person has, posed with
+# Claude chosen and a claude on PATH that is not Claude Code, what it
+# printed, and the claude fetched to `~/.local/bin` standing behind it),
+# `setup-agents` (that step with none of the four agents installed and none
+# chosen), `setup-agents-installed` (the same with Claude and opencode
+# installed), `setup-linux` (that step on a Linux box with no password store:
+# Copilot that cannot be used, herdr with its one-click install, git by hand),
 # `setup-copy` (that step where yardr pins no file for herdr: its line of how
 # to install it by hand, with "copy" beside it, pressed),
 # `hosted` (the first screen with the hosted way's fields open and

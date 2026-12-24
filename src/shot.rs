@@ -292,6 +292,8 @@ pub const STATES: &[&str] = &[
     "setup-other",
     "setup-linux",
     "setup-copy",
+    "setup-agents",
+    "setup-agents-installed",
     "hosted",
     "signedout",
     "away",
@@ -1815,7 +1817,8 @@ fn stand_voice() -> Talking {
 
 /// The run for `state`: the fake yard serves it, and the run's socket
 /// points there. For `stopped`, `refusal`, `setup`, `setup-terminal`,
-/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy` and `hosted` no yard listens:
+/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy`, `setup-agents`,
+/// `setup-agents-installed` and `hosted` no yard listens:
 /// the socket names a directory that holds none, so the window opens on a
 /// yard that is down, and the switch says the stopped one is stopped. The
 /// refusal shot is the first screen, with the pairing's fields open on it;
@@ -1825,7 +1828,8 @@ fn stand_voice() -> Talking {
 /// the step that lists what the machine has, with a claude that is not
 /// Claude Code; the setup-linux and setup-copy shots are that step on a
 /// Linux box, with herdr to install in one click and with herdr's command
-/// to copy; the hosted shot is
+/// to copy; the setup-agents shots are that step's question alone, with no
+/// agent installed and with one; the hosted shot is
 /// the first screen with the hosted way's fields open on it. The signedout
 /// shot opens the hosted yard south through an edge that no longer knows its
 /// session, so the window opens on the away screen of a yard that is signed
@@ -1862,6 +1866,8 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             | "setup-other"
             | "setup-linux"
             | "setup-copy"
+            | "setup-agents"
+            | "setup-agents-installed"
             | "hosted"
     ) {
         let mut env = env;
@@ -2430,10 +2436,75 @@ fn switcher_plantime(yard: &Yard) {
     yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
 }
 
+/// The agent of `kind`, one of the four a setup asks about, as doctor has it
+/// where it is not installed: the name people know it by, its program, and
+/// the file yardr pins for it, which goes under the home `home`.
+fn missing_agent(kind: &str, home: &str) -> Value {
+    let (label, provider, known_as, get) = match kind {
+        "claude" => (
+            "Claude Code",
+            "Anthropic",
+            "Claude",
+            "npm install -g @anthropic-ai/claude-code (https://claude.com/claude-code)",
+        ),
+        "codex" => ("Codex", "OpenAI", "ChatGPT", "npm install -g @openai/codex"),
+        "agy" => (
+            "Antigravity",
+            "Google",
+            "Gemini",
+            "https://antigravity.google/download",
+        ),
+        _ => (
+            "Copilot CLI",
+            "GitHub",
+            "Copilot",
+            "npm install -g @github/copilot",
+        ),
+    };
+    json!({
+        "program": kind, "for": "a harness a yard can be created on", "found": false,
+        "optional": true, "get": get, "harness": kind, "harness_login": true,
+        "label": label, "provider": provider, "known_as": known_as,
+        "fetch": {"version": "1.0.0", "url": format!("https://example.com/{kind}"),
+                  "sha256": "00", "size": 1, "path": format!("{home}/.local/bin/{kind}")}
+    })
+}
+
+/// Doctor's answer for the `setup-agents` shots: a Mac with git and herdr,
+/// and of the agents those of `installed`, which come first, as yardr has
+/// them; opencode, where it is one, has no name people know it by.
+pub(crate) fn agents_doctor(installed: &[&str]) -> crate::setup::Doctor {
+    let mut machine = vec![
+        json!({"program": "herdr", "for": "it starts every agent in a pane of its own", "found": true,
+               "path": "/usr/bin/herdr", "server": {"state": "not_running", "output": "no server"}}),
+        json!({"program": "git", "for": "a depot is a git repository", "found": true, "path": "/usr/bin/git"}),
+    ];
+    for kind in installed {
+        machine.push(json!({
+            "program": kind, "for": "a harness a yard can be created on", "found": true,
+            "path": format!("/usr/local/bin/{kind}"), "harness": kind, "label": kind}));
+        if *kind != "opencode" {
+            let agent = machine.last_mut().expect("the agent just listed");
+            let missing = missing_agent(kind, "/Users/jo");
+            for key in ["label", "provider", "known_as", "harness_login"] {
+                agent[key] = missing[key].clone();
+            }
+        }
+    }
+    for kind in ["claude", "codex", "agy", "copilot"] {
+        if !installed.contains(&kind) {
+            machine.push(missing_agent(kind, "/Users/jo"));
+        }
+    }
+    serde_json::from_value(json!({"yard": false, "machine": machine, "faults": []}))
+        .expect("the setup-agents shots' doctor")
+}
+
 /// Doctor's answer for the `setup` shot: git and herdr installed, and
-/// two installed providers with the labels and the model offers the
-/// second step shows. The first run stands at that step with it, having
-/// fetched and run nothing.
+/// two installed agents with the labels and the model offers the
+/// second step shows, of the four a person is asked about. The first run
+/// stands at that step with it, the first of them chosen, having fetched and
+/// run nothing.
 pub(crate) fn setup_doctor() -> crate::setup::Doctor {
     serde_json::from_value(json!({
         "yard": false,
@@ -2443,17 +2514,19 @@ pub(crate) fn setup_doctor() -> crate::setup::Doctor {
             {"program": "git", "for": "a depot is a git repository", "found": true, "path": "/usr/bin/git"},
             {"program": "claude", "for": "a harness a yard can be created on", "found": true,
              "path": "/usr/bin/claude", "harness": "claude", "harness_login": true,
-             "provider": "Anthropic", "label": "Claude Code",
+             "provider": "Anthropic", "label": "Claude Code", "known_as": "Claude",
              "offers": [
                  {"model": "opus", "label": "Opus 5.5", "recommended": "yardmaster"},
                  {"model": "fable", "label": "Fable 5.1"},
                  {"model": "sonnet", "label": "Sonnet 5"}]},
             {"program": "codex", "for": "a harness a yard can be created on", "found": true,
-             "path": "/usr/bin/codex", "harness": "codex",
-             "provider": "OpenAI", "label": "Codex",
+             "path": "/usr/bin/codex", "harness": "codex", "harness_login": true,
+             "provider": "OpenAI", "label": "Codex", "known_as": "ChatGPT",
              "offers": [
                  {"model": "gpt-6-luna", "label": "GPT-6 Luna", "recommended": "yardmaster"},
-                 {"model": "gpt-6-astra", "label": "GPT-6 Astra"}]}
+                 {"model": "gpt-6-astra", "label": "GPT-6 Astra"}]},
+            missing_agent("agy", "/Users/jo"),
+            missing_agent("copilot", "/Users/jo")
         ],
         "faults": []
     }))
@@ -2476,14 +2549,16 @@ pub(crate) fn setup_page() -> crate::setup::Page {
 /// claude on PATH that answers its version flag as another program, in the
 /// shape yardr gives it (the item itself, with what it printed and the way to
 /// fetch the real one, and again among the harnesses that can be fetched), and
-/// a codex that can be fetched. The first run stands at the step that lists
-/// them, having fetched and run nothing, and reads the claude it fetched
-/// before as standing (`FirstRun::shot_needs`).
+/// the other three agents, which can be fetched. The first run stands at the
+/// step that asks which one the person has, with Claude chosen, having
+/// fetched and run nothing, and reads the claude it fetched before as
+/// standing (`FirstRun::shot_needs`).
 pub(crate) fn other_doctor() -> crate::setup::Doctor {
     let claude = json!({
         "program": "claude", "for": "a harness a yard can be created on", "found": false,
         "get": "npm install -g @anthropic-ai/claude-code (https://claude.com/claude-code)",
         "harness": "claude", "harness_login": true, "label": "Claude Code", "provider": "Anthropic",
+        "known_as": "Claude",
         "fetch": {"version": "2.1.296", "url": "https://downloads.claude.ai/claude/2.1.296",
                   "sha256": "00", "size": 1, "path": "/Users/jo/.local/bin/claude",
                   "run": ["install", "2.1.296"]}
@@ -2501,14 +2576,10 @@ pub(crate) fn other_doctor() -> crate::setup::Doctor {
             other,
             {"program": "a harness", "for": "the agent yardr starts: a yard is created on one",
              "found": false, "get": "install one of the agents herdr starts (claude, codex, ...)",
-             "any_of": [
-                 claude,
-                 {"program": "codex", "for": "a harness a yard can be created on", "found": false,
-                  "get": "npm install -g @openai/codex", "harness": "codex",
-                  "harness_login": true, "label": "Codex", "provider": "OpenAI",
-                  "fetch": {"version": "0.160.1", "url": "https://github.com/openai/codex/releases/codex.tar.gz",
-                            "sha256": "00", "size": 1, "path": "/Users/jo/.local/bin/codex",
-                            "member": "codex-aarch64-apple-darwin"}}]}
+             "any_of": [claude, missing_agent("codex", "/Users/jo")]},
+            missing_agent("codex", "/Users/jo"),
+            missing_agent("agy", "/Users/jo"),
+            missing_agent("copilot", "/Users/jo")
         ],
         "faults": ["a harness: not on PATH"]
     }))
@@ -2519,9 +2590,9 @@ pub(crate) fn other_doctor() -> crate::setup::Doctor {
 /// gives it on a Linux box that has nothing but the system's own programs:
 /// herdr missing, with the command to paste and, where yardr pins a file for
 /// the machine (`pinned`), the file too; git missing, which has a page and
-/// no file; and no harness, which on Linux has no file either. The first
-/// run stands at the step that lists them, having fetched and run nothing
-/// (`FirstRun::shot_needs`).
+/// no file; and none of the four agents, of which Copilot cannot be used,
+/// since the box has no password store. The first run stands at the step
+/// that lists them, having fetched and run nothing (`FirstRun::shot_needs`).
 pub(crate) fn linux_doctor(pinned: bool) -> crate::setup::Doctor {
     let mut herdr = json!({
         "program": "herdr",
@@ -2537,6 +2608,11 @@ pub(crate) fn linux_doctor(pinned: bool) -> crate::setup::Doctor {
             "sha256": "00", "size": 1, "path": "/home/jo/.local/bin/herdr",
             "verified": {"from": "https://herdr.dev/docs/install/", "on": "2026-11-05"}});
     }
+    let mut copilot = missing_agent("copilot", "/home/jo");
+    copilot["fetch"].take();
+    copilot["unavailable"] = json!(
+        "Copilot keeps its sign-in in the computer's password store, and this computer has none."
+    );
     serde_json::from_value(json!({
         "yard": false,
         "machine": [
@@ -2546,7 +2622,11 @@ pub(crate) fn linux_doctor(pinned: bool) -> crate::setup::Doctor {
              "found": false,
              "get": "https://git-scm.com/downloads (on macOS: xcode-select --install)"},
             {"program": "a harness", "for": "the agent yardr starts: a yard is created on one",
-             "found": false, "get": "install one of the agents herdr starts (claude, codex, ...)"}
+             "found": false, "get": "install one of the agents herdr starts (claude, codex, ...)"},
+            missing_agent("claude", "/home/jo"),
+            missing_agent("codex", "/home/jo"),
+            missing_agent("agy", "/home/jo"),
+            copilot
         ],
         "faults": ["herdr: not on PATH"]
     }))
@@ -7660,8 +7740,8 @@ mod tests {
     /// of the yard, so the window is for its operator, jo, and the state
     /// opens where the shot says. A state added to [`STATES`] lands in the
     /// unreachable arm until it is covered here. `stopped`, `refusal`,
-    /// `setup`, `setup-terminal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`
-    /// and `hosted` listen nowhere:
+    /// `setup`, `setup-terminal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
+    /// `setup-agents`, `setup-agents-installed` and `hosted` listen nowhere:
     /// their run's socket names a yard that is down.
     #[test]
     fn every_state_loads_as_the_window_reads_it() {
@@ -7676,6 +7756,8 @@ mod tests {
                     | "setup-other"
                     | "setup-linux"
                     | "setup-copy"
+                    | "setup-agents"
+                    | "setup-agents-installed"
                     | "hosted"
             ) {
                 let env = Env {
@@ -7687,10 +7769,11 @@ mod tests {
                 assert!(!env.socket.exists(), "{state}");
                 if matches!(*state, "setup" | "setup-terminal") {
                     // The canned doctor the second step stands with: two
-                    // installed providers with labels and offers, one
-                    // recommended each.
+                    // installed agents with labels and offers, one
+                    // recommended each, of the four that are asked about.
                     let doctor = setup_doctor();
-                    assert!(doctor.ready(), "{state}");
+                    assert!(doctor.ready(Some("claude")), "{state}");
+                    assert_eq!(doctor.known().len(), 4, "{state}");
                     let kinds: Vec<_> = doctor
                         .installed()
                         .iter()
@@ -7707,12 +7790,16 @@ mod tests {
                     // that is not Claude Code, once as itself and once among
                     // the ones that can be fetched, which is one row; the
                     // fetched claude standing behind it, so that the row
-                    // offers no second fetch; and a codex still to fetch.
+                    // offers no second fetch; and the others still to fetch.
                     let doctor = other_doctor();
-                    assert!(!doctor.ready(), "{state}");
+                    assert!(doctor.asks() && doctor.lacks(Some("claude")), "{state}");
                     let rows = doctor.rows();
                     let programs: Vec<_> = rows.iter().map(|item| item.program.as_str()).collect();
-                    assert_eq!(programs, ["git", "herdr", "claude", "codex"], "{state}");
+                    assert_eq!(
+                        programs,
+                        ["git", "herdr", "claude", "codex", "agy", "copilot"],
+                        "{state}"
+                    );
                     assert!(rows[2].answers_as_another(), "{state}");
                     assert!(rows[2].another_said().is_some(), "{state}");
                     assert_eq!(doctor.shadowed(|_| true), ["claude"], "{state}");
@@ -7722,12 +7809,19 @@ mod tests {
                     // one click where yardr pins its file (setup-linux), and
                     // where it does not, the line to install it by hand with
                     // the command alone to copy (setup-copy); git has a
-                    // page and nothing to copy, and no harness is there.
+                    // page and nothing to copy, no agent is there, and
+                    // Copilot alone cannot be.
                     let doctor = linux_doctor(*state == "setup-linux");
-                    assert!(!doctor.ready(), "{state}");
+                    assert!(doctor.lacks(None), "{state}");
                     let rows = doctor.rows();
                     let programs: Vec<_> = rows.iter().map(|item| item.program.as_str()).collect();
-                    assert_eq!(programs, ["git", "herdr", "a harness"], "{state}");
+                    assert_eq!(
+                        programs,
+                        ["git", "herdr", "claude", "codex", "agy", "copilot"],
+                        "{state}"
+                    );
+                    let held: Vec<_> = rows.iter().map(|item| item.unavailable.is_some()).collect();
+                    assert_eq!(held, [false, false, false, false, false, true], "{state}");
                     assert_eq!(rows[1].fetch.is_some(), *state == "setup-linux", "{state}");
                     assert_eq!(
                         rows[1].command.as_deref(),
@@ -7738,6 +7832,24 @@ mod tests {
                         rows[0].command.is_none() && rows[0].page().is_some(),
                         "{state}"
                     );
+                }
+                if let Some(rest) = state.strip_prefix("setup-agents") {
+                    // The canned doctors of the question: nothing missing
+                    // and nobody's agent chosen for them, with none
+                    // installed, or Claude and opencode.
+                    let installed: &[&str] = match rest.is_empty() {
+                        true => &[],
+                        false => &["claude", "opencode"],
+                    };
+                    let doctor = agents_doctor(installed);
+                    assert!(!doctor.lacks(None) && !doctor.ready(None), "{state}");
+                    let found: Vec<_> = doctor
+                        .installed()
+                        .iter()
+                        .map(|item| item.program.clone())
+                        .collect();
+                    assert_eq!(found, installed, "{state}");
+                    assert_eq!(doctor.known().len(), 4, "{state}");
                 }
                 continue;
             }

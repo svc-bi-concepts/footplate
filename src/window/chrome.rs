@@ -425,15 +425,26 @@ impl Footplate {
         // setup-linux and setup-copy shots are the same step on a Linux box:
         // herdr with its one-click install, and herdr where yardr pins no
         // file for the machine, with its command to copy, after a click on
-        // "copy". A debug build's alone, and with a socket, as above.
+        // "copy". The setup-agents shots are the step as a Mac with git and
+        // herdr has it, before the person says which agent they have: with
+        // none installed, and with one of the four and opencode. A debug
+        // build's alone, and with a socket, as above.
         #[cfg(all(debug_assertions, unix))]
-        if let Ok(state @ ("setup-other" | "setup-linux" | "setup-copy")) =
-            std::env::var("FOOTPLATE_SHOT").as_deref()
+        if let Ok(
+            state @ ("setup-other"
+            | "setup-linux"
+            | "setup-copy"
+            | "setup-agents"
+            | "setup-agents-installed"),
+        ) = std::env::var("FOOTPLATE_SHOT").as_deref()
         {
-            let (doctor, said) = match state {
-                "setup-linux" => (crate::shot::linux_doctor(true), None),
-                "setup-copy" => (crate::shot::linux_doctor(false), Some("Copied.")),
-                _ => (crate::shot::other_doctor(), Some("herdr is installed.")),
+            use crate::shot::{agents_doctor, linux_doctor, other_doctor};
+            let (doctor, chosen, said) = match state {
+                "setup-linux" => (linux_doctor(true), None, None),
+                "setup-copy" => (linux_doctor(false), None, Some("Copied.")),
+                "setup-agents" => (agents_doctor(&[]), None, None),
+                "setup-agents-installed" => (agents_doctor(&["claude", "opencode"]), None, None),
+                _ => (other_doctor(), Some("claude"), Some("herdr is installed.")),
             };
             let first_run = cx.new(|cx| {
                 FirstRun::shot_needs(
@@ -443,6 +454,7 @@ impl Footplate {
                     &this.selection,
                     this.handle,
                     doctor,
+                    chosen,
                     said,
                     window,
                     cx,
