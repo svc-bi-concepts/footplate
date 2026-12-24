@@ -544,19 +544,14 @@ pub(crate) fn serve_lines(
                 }
             }
             if shadowed && name == "signalbox" && std::env::var_os("WORK_PREVIEW_FILE").is_none() {
-                let mut baseline = stages.clone();
-                for stage in &mut baseline {
-                    if stage["stage"] == "Building" {
-                        stage["stage_file"] = json!({"path":".yardr/flows/default/Building.md","text":"Build the change and run the test suite.\nRecord the results on the bead.\n"});
-                    }
-                }
                 for stage in stages {
                     if stage["stage"] == "Building" {
                         let text = "Build the change and run the smoke tests.\nRecord the results on the bead.\n";
                         stage["stage_file"] = json!({"path":"flows/default/Building.md","text":text,"digest":crate::fake::digest(text)});
+                        stage["differs_from_repo"] = json!(true);
                     }
                 }
-                flow["repository_stages"] = json!(baseline);
+                flow["differs_from_repo"] = json!(true);
             }
         }
         yard.answer_for(

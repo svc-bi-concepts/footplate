@@ -203,7 +203,10 @@
 # `build-prompt-review` (that sheet with Save… pressed: its review),
 # `build-repo-review` (a repository's stage file edited, at its review),
 # `build-repo-saved` (that change saved in the yard),
-# `build-repo-flow` (the flow's own file open in the sheet),
+# `build-gap` (a flow that differs from the repository's, as the head says),
+# `build-gap-alone` (one that only the yard has), `build-gap-apply` (the files
+# that differ), `build-gap-file` (the first of them open at its review),
+# `build-gap-take` (what going back to the repository changes),
 # `build-command-card` (the script's command proposed and Save pressed) and
 # `build-role` (a stage's role, `max` and `pace`), `build-flow-review` (a stage
 # added with its text, at the review of a flow other depots follow),

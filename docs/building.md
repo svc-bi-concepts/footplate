@@ -804,8 +804,13 @@ kit's line typed in it), `build-prompt-review` (that sheet with Save… pressed:
 the change line by line, the prompt's weight and Confirm save),
 `build-repo-review` (the default flow as the depot's repository holds it,
 review picked, its stage file edited, at the review), `build-repo-saved` (that
-change saved in the yard, with what is in force under the file), `build-repo-flow` (that flow's own file open
-in the sheet, under the head's Edit flow file),
+change saved in the yard, with what is in force under the file), `build-gap`
+(the default flow in the yard, with another in the repository: the head says
+that they differ, with its two buttons), `build-gap-alone` (the design flow,
+which only the yard has), `build-gap-apply` (the files that differ, under
+Apply mine to the repository), `build-gap-file` (the first of them open, the
+flow file with the yard's stages under the repository's comments),
+`build-gap-take` (what Take the repository's changes, before it is pressed),
 `build-command-card` (the script's command proposed as `scripts/land` and Save
 pressed), `build-role` (review picked: its role, its `max`, which is the
 depot's own, its `pace` and its rule for some beads), `build-flow-review` (a

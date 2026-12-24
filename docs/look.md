@@ -703,25 +703,26 @@ line reads `Yard configuration`, and adds `Overrides repository` where it
 stands in front of a file of the depot's,
 even when the files still match. Directory sources and installed lines
 have their own labels. A chevron on the source opens a floating panel
-(Alt+S) with the file and revision, or a comparison for an override. Opening it keeps the stages
-in place. The narrow stage page keeps the same control beside the back
+(Alt+S) with the file and revision, where the flow is read from a file.
+Opening it keeps the stages in place. The narrow stage page keeps the same control beside the back
 button, and the stage file sheet repeats the source label.
 
-A Git-backed line has Edit flow file, a small outline button, after its
-source (Alt+F). It opens in the same sheet as a stage file, and
-**Review changes** ends in the same one **Save**. After a save the yard
-refused, **File a bead instead** stands before it as an outline button; on a
-yard that cannot save the file, it stands alone. A change to the line made on
-the track is saved in the yard from its review; a group's command, a new group
-and a route go to Yardmaster for the cards shown there.
-A group's prompt keeps its own review and approval rules.
+A flow the yard holds that is not as the repository has it says so in one
+line under its source (`repo_gap_line`): `Differs from the repository` or
+`Only in the yard`, faint in the meta role, then its one or two small outline
+buttons with their keys in their tooltips (Alt+A, Alt+T, Alt+F). It is a normal
+state that can stay for good: grey, with no mark and no count.
 
-**Compare sources** shows the yard copy against the repository revision.
-When the yard provides the repository text, **Use this text…** opens
-the normal stage file review over the current yard digest. Without that
-text it says so, and not whether the two differ. Whole-line adoption and restore requests go
-into the Yardmaster composer as unsent drafts, preserving existing text.
-The restore command comes from the yard and is shown only when available.
+A button opens a sheet in the place of a stage file's (`repo.rs`). Under Apply
+each file is a row in a hairline of at least 48px: its name, its path in the
+code face, the change counted, and **Review change**, which waits, dim, while
+the flow file has to go first. Under Take and Follow the changes stand as the
+review of a line has them (`review_part`), over the primary button that goes
+back. After a save the yard refused, **File a bead instead** stands before Save
+as an outline button. A change to the line made on the track is saved in the
+yard from its review; a group's command, a new group and a route go to
+Yardmaster for the cards shown there.
+A group's prompt keeps its own review and approval rules.
 
 The editor uses the window's field on the `side` ground with a hairline,
 at least 8 rems high. The review opens in its

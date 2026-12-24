@@ -781,10 +781,12 @@ pub struct LineFlow {
     /// on a yard from before the field (yardr-449y).
     #[serde(default)]
     pub shadows: Option<LineShadow>,
-    /// Optional comparison side, read at shadows.source. Empty from a yard
-    /// that does not send the repository's texts.
-    #[serde(default, deserialize_with = "or_default")]
-    pub repository_stages: Vec<LineStage>,
+    /// The yard's flow reads other than the files it stands in front of, as
+    /// both stand now: its stages, moves and roles, the text of one of its
+    /// stages, or, for the depot's own, a bead type's file there that the
+    /// yard does not follow. Absent, and false, where they are the same.
+    #[serde(default)]
+    pub differs_from_repo: bool,
     /// Beads stranded in this flow at stages it no longer has.
     #[serde(default, deserialize_with = "or_default")]
     pub warnings: Vec<String>,
@@ -861,8 +863,9 @@ pub struct RoleEntry {
 
 /// What one save of a line sends in `PutDepotFlow`: the place it is of, the
 /// flow whole where its moves, stages or roles change, and the stage texts
-/// that change with it. Neither of the two is the call that has the depot go
-/// back to its repository, which no save here makes.
+/// that change with it. Neither of the two is the call that goes back: with no
+/// type every flow of the depot that has a file in its repository follows that
+/// file again, and with one its beads follow the depot's own flow.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FlowSave {
     pub depot: String,
@@ -927,6 +930,10 @@ pub struct LineStage {
     pub warnings: Vec<String>,
     #[serde(default)]
     pub stage_file: Option<LineStageFile>,
+    /// The stage's file, or its lack of one, reads other than the
+    /// repository's.
+    #[serde(default)]
+    pub differs_from_repo: bool,
     /// What the flow says of who works the stage; absent where it says
     /// nothing.
     #[serde(default)]
@@ -12198,9 +12205,10 @@ mod tests {
             "Line",
             r#"{"result": {"depot": "yardr", "kind": "git", "flows": [
               {"name": "yardr.default", "type": "", "source": "store",
+               "differs_from_repo": true,
                "shadows": {"file": ".yardr/flows/default.flow", "source": "repo@abcdef0",
                            "back": "yardr depot source yardr flow depot"},
-               "stages": []},
+               "stages": [{"stage": "new", "differs_from_repo": true}, {"stage": "done"}]},
               {"name": "yardr.bug", "type": "bug", "source": "store",
                "shadows": {"file": ".yardr/flows/type/bug.flow", "source": "repo (directory)",
                            "back": "yardr depot source yardr flow --type bug depot"},
@@ -12228,6 +12236,15 @@ mod tests {
         );
         assert_eq!(line.flows[2].shadows, None);
         assert_eq!(line.flows[3].shadows, None);
+        // The flow and the stage that read other than the repository's say
+        // so; where the key is absent they are the same.
+        let differ: Vec<bool> = line.flows.iter().map(|f| f.differs_from_repo).collect();
+        assert_eq!(differ, [true, false, false, false]);
+        let stages = &line.flows[0].stages;
+        assert_eq!(
+            (stages[0].differs_from_repo, stages[1].differs_from_repo),
+            (true, false)
+        );
     }
 
     #[test]

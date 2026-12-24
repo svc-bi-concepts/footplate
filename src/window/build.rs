@@ -24,6 +24,7 @@ use super::metrics::{
     BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE, READING_WIDTH, build_floor, build_margin,
     build_rail, build_review_low, build_sheet_wide,
 };
+use super::repo::RepoAct;
 use super::stagefile::{NOT_LANDED, SaveFrom, StageAt, change_box};
 use super::ui::{
     Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, kit_link, person_glyph, plus_glyph,
@@ -81,7 +82,7 @@ impl BuildSheet {
 
 /// How high a layer over Build's pane is.
 #[derive(Clone, Copy, PartialEq)]
-enum LayerHigh {
+pub(super) enum LayerHigh {
     /// An editor's: 584 at the most, its field taking what its words and
     /// buttons leave.
     Field,
@@ -93,7 +94,7 @@ enum LayerHigh {
 }
 
 /// Whether `window` is too low for a review whose changes scroll inside it.
-fn build_low(window: &Window) -> bool {
+pub(super) fn build_low(window: &Window) -> bool {
     build_review_low(
         f32::from(window.viewport_size().height),
         f32::from(window.rem_size()),
@@ -213,6 +214,7 @@ impl Footplate {
             self.build_whole.clear();
         }
         self.source_details = None;
+        self.repo_sheet = None;
         self.decision.set_offset(offset);
         self.build_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.change(cx, |m| m.set_flow_view(view));
@@ -421,6 +423,7 @@ impl Footplate {
         }
         let focused = |field: &Entity<InputState>| field.focus_handle(cx).is_focused(window);
         (self.build_cards.as_ref()).is_some_and(|sheet| focused(&sheet.typeback))
+            || (self.repo_sheet.as_ref()).is_some_and(|sheet| focused(&sheet.typeback))
             || (self.build_role.as_ref()).is_some_and(|fields| focused(&fields.max))
             || (self.build_kind.as_ref()).is_some_and(|kind| focused(&kind.field))
             || self
@@ -553,6 +556,7 @@ impl Footplate {
     pub(crate) fn build_save(&mut self, depot: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.build_left(depot) {
             self.source_details = None;
+            self.repo_sheet = None;
             self.build_kind = None;
             let typeback = cx.new(|cx| InputState::new(window, cx));
             // Enter saves, as it does in a stage file's review.
@@ -771,13 +775,16 @@ impl Footplate {
             || !self.model.as_ref().is_some_and(Model::building)
             || self.stage_edit.is_some()
             || self.build_cards.is_some()
+            || self.build_field_focused(window, cx)
         {
             return;
         }
         match e.keystroke.key.as_str() {
             "y" => self.toggle_build_chat(window, cx),
             "s" => self.toggle_line_source(cx),
-            "f" => self.edit_flow_file(cx),
+            "a" => self.repo_key(RepoAct::Apply, window, cx),
+            "t" => self.repo_key(RepoAct::Back(model::GoBack::Take), window, cx),
+            "f" => self.repo_key(RepoAct::Back(model::GoBack::Follow), window, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -1482,6 +1489,7 @@ impl Footplate {
         self.build_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.decision.set_offset(gpui::point(px(0.), px(0.)));
         self.source_details = None;
+        self.repo_sheet = None;
         self.select(to, window, cx);
     }
 
@@ -1638,13 +1646,12 @@ impl Footplate {
                 }
                 None => self.build_cards_sheet(model, depot, line, floor, pane, palette, cx),
             }
+        } else if let Some(sheet) = (self.repo_sheet.as_ref()).filter(|sheet| {
+            (&sheet.at.depot, &sheet.at.flow_type) == (&line.depot, &flow.flow_type)
+        }) {
+            Some(self.repo_sheet_view(sheet, read, line, floor, pane, palette, cx))
         } else {
             self.source_panel(depot, flow, palette, cx).map(|panel| {
-                let name = if flow.shadows.is_some() {
-                    "build comparison"
-                } else {
-                    "build source panel"
-                };
                 let panel = panel.id("source content").on_mouse_down_out(cx.listener(
                     |this, _: &gpui::MouseDownEvent, _, cx| {
                         this.source_details = None;
@@ -1662,7 +1669,7 @@ impl Footplate {
                         ..palette.ground
                     })
                     .child(self.build_layer(
-                        name,
+                        "build source panel",
                         vec![panel.into_any_element()],
                         LayerHigh::Pane,
                         floor,
@@ -2887,7 +2894,7 @@ impl Footplate {
     /// selectors a test finds it by: a card of `parts`, 756 wide at the most,
     /// in from the pane's sides, with the pane under it taking no press; at
     /// the floor it covers the pane. How high it is is `high`'s to say.
-    fn build_layer(
+    pub(super) fn build_layer(
         &self,
         name: &'static str,
         parts: Vec<AnyElement>,
@@ -2927,10 +2934,9 @@ impl Footplate {
             .bottom_0()
             .block_mouse_except_scroll()
             .overflow_y_scroll()
-            .when(
-                !matches!(name, "build source panel" | "build comparison"),
-                |el| el.track_scroll(&self.decision),
-            )
+            .when(name != "build source panel", |el| {
+                el.track_scroll(&self.decision)
+            })
             .flex()
             .flex_col();
         match floor {
@@ -3062,38 +3068,8 @@ impl Footplate {
             .flex_col()
             .gap_3();
         for (n, part) in review.parts.iter().enumerate() {
-            list = list.child(
-                div()
-                    .debug_selector(move || format!("build review {n}"))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_baseline()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(part.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(rems(TYPE_META))
-                                    .text_color(palette.faint)
-                                    .child(part.words.clone()),
-                            ),
-                    )
-                    .child(change_box(
-                        &part.rows,
-                        &format!("build review {n}"),
-                        mono.clone(),
-                        palette,
-                    )),
-            );
+            let at = format!("build review {n}");
+            list = list.child(review_part(part, &at, mono.clone(), palette));
         }
         let mut parts = vec![head.into_any_element(), list.into_any_element()];
         let rest = model.build_saves(&sheet.depot).len().saturating_sub(1)
@@ -3944,10 +3920,48 @@ fn build_moved(change: &Change) -> Option<()> {
     matches!(change.now, ChangeNow::Moved(_)).then_some(())
 }
 
+/// One text of a review: what it is, the change counted, and its lines, where
+/// it has them. A test finds it by `at`.
+pub(super) fn review_part(
+    part: &model::ReviewPart,
+    at: &str,
+    mono: Option<SharedString>,
+    palette: Palette,
+) -> Div {
+    let name = at.to_string();
+    div()
+        .debug_selector(move || name.clone())
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_baseline()
+                .gap_2()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(part.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(part.words.clone()),
+                ),
+        )
+        .when(!part.rows.is_empty(), |el| {
+            el.child(change_box(&part.rows, at, mono, palette))
+        })
+}
+
 /// The head of a sheet over Build's pane: the kicker chip of the context
 /// drawer (what is edited), its name in the title role and what it is of in
 /// the meta.
-fn sheet_head(
+pub(super) fn sheet_head(
     kicker: &str,
     title: &str,
     meta: String,

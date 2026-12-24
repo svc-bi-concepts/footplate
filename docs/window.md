@@ -906,8 +906,9 @@ that follows the same flow named too.
 
 A depot that follows its repository is saved the same way. Its first save
 takes its flows into the yard, and from then on the yard's are the ones its
-beads follow; the window asks nothing about it. The one edit that is still a
-commit is Edit flow file ([A repository's file](#a-repositorys-file)).
+beads follow; the window asks nothing about it. The one save that is a commit
+is of a file under Apply mine to the repository
+([The yard's flow and the repository's](#the-yards-flow-and-the-repositorys)).
 
 What a save sends:
 
@@ -956,16 +957,60 @@ flow's name. The context drawer has no such line, since its head names the
 depot and where the file comes from. The words are the flow's source:
 
 - `Repository · abcdef0` for a git depot's own flow, with the commit the line
-  read it at, and Edit flow file beside it (`alt+f`);
+  read it at;
 - `Directory` for a directory depot's;
 - `Yard configuration` for a flow the yard stores, with `Overrides repository`
   or `Overrides directory` where it stands in front of a file of the depot's:
   the yard's read says so (`shadows`) whether or not the two differ;
 - `Yard configuration · From line starter` for a line's flow.
 
-A press on the source (`alt+s`) opens its details: the file, its revision and,
-for a flow in front of a repository's file, what differs, where the yard sends
-the repository's text, and the command the yard names for going back.
+A press on the source of a flow that is read from a file (`alt+s`) opens its
+details: the file and its revision.
+
+#### The yard's flow and the repository's
+
+A flow the yard holds and a git depot's repository need not be the same, and
+that can stay so for good. Where they are not, one quiet line under the flow's
+source says it, with no mark and no count:
+
+- `Differs from the repository`, where the repository has a file for the flow
+  that reads otherwise;
+- `Only in the yard`, where it has none.
+
+A flow that follows its file, or reads as it does, has no line. Its buttons
+open a sheet over the track, which Esc shuts:
+
+- **Apply mine to the repository** (`alt+a`) lists the files that differ, the
+  flow's own first. A plain folder's line does not have it, since nothing is
+  committed there;
+- **Take the repository's** (`alt+t`) has every flow of the depot that has a
+  file in the repository follow that file again. It is there where the depot's
+  own flow can go back too;
+- **Follow web's own flow** (`alt+f`) stands in its place on a bead type's flow
+  that only the yard has.
+
+Under Apply, Review change opens a file in the editor below, with the yard's
+text already put in place of the repository's, so that the review shows the
+difference. Each Save is one commit, and the yard's flow goes on governing. The
+flow file goes first, since the yard refuses a text for a stage the
+repository's flow does not have. It keeps the comments above its first stage;
+a comment between stages is lost, and the difference shows it. Files that only
+the yard's flow would have are named by the bead type and not by the yard's
+name for it: `.yardr/flows/type/bug.flow` and `.yardr/flows/type/bug/new.md`,
+or `.yardr/flows/default.flow` and `.yardr/flows/default/new.md`.
+
+A `.flow` file has no words for who works a stage. Where the flow has a role, a
+`max`, a `pace` or a rule for some beads, or the repository has a
+`.yardr/line.yaml`, the sheet offers File a bead in place of the files: a
+builder writes the flow into `.yardr/line.yaml`, and nothing is committed
+before that is reviewed.
+
+Take and Follow show what changes, line by line, before they are pressed. Take
+also names the bead types that keep a flow only the yard has. The yard's edits
+stay in the yard, unused, until the next edit writes over them. Both pass the
+gate of a save and are the same call (`PutDepotFlow`), with neither a flow nor
+a text in it. One that the yard refuses is said in its words, with the beads
+that are in the way where a stage they stand on would go.
 
 #### The editor, the review and the gate
 
@@ -1011,16 +1056,15 @@ more: the text the restore replaces becomes the new prior text.
 
 #### A repository's file
 
-Edit flow file, beside the flow's source in Build, is for a git depot's own
-flow while the depot follows its repository. It reads the file itself first, at
-the tip of the depot's base (`DepotFile`), and opens on that: the flow's own
-(`.yardr/flows/<flow>.flow`), or `.yardr/line.yaml` where it has none. A
-file that could not be read opens nothing, and why stands beside the Edit.
+A file under Apply mine to the repository is read first, at the tip of the
+depot's base (`DepotFile`), and opens at its review, with the yard's text over
+the file as it stands there. Back to edit changes the text before it is saved.
+A file that could not be read opens nothing, and the sheet says why.
 
 The review is the one above, and its weight names the commit: `WEIGHTY ·
-code: commits .yardr/flows/default.flow to the repository of web, and changes
-the stages and moves of every bead in this flow`. The name to type back is the
-flow's. Save commits the text on the depot's base and
+code: commits .yardr/flows/default.flow to the repository of web. The yard's
+flow goes on governing`. The name to type back is the stage's, and the flow's
+for the flow file. Save commits the text on the depot's base and
 pushes it as the depot's landings push. The line under the flow's name then
 says so: `Saved: commit 4f2c1ab on main of web, pushed to origin.` Where the
 depot pushes nowhere it ends `, on this yard only.`, and where the yard's own
@@ -1035,9 +1079,8 @@ fetch. What the yard warns of stands after it, in red.
 - Where the line is read again at another commit, so is the file. One that
   reads as it did changes nothing for you: the save goes over the new commit.
   One that changed holds Save, says so and keeps the text.
-- A yard from before the call opens the editor with File a bead instead and no
-  Save, and says that the yard is older than saving a repository's file in
-  place.
+- On a yard from before the call the sheet lists nothing, and says that the
+  yard is older than saving a repository's file.
 
 ### Choosing what serves a stage
 
@@ -1090,10 +1133,12 @@ and `esc`, a press outside it or a second press on the field shut it.
 
 The flow's name stands over the track, with what it holds under it (where it
 is read from, the bead type it governs, how many stages and groups) and,
-under that, where its stage files come from, ([Where the flow's stage files come
+under that, where its stage files come from ([Where the flow's stage files come
 from](#where-the-flows-stage-files-come-from)): a repository's flow is
-`Repository · abcdef0` with Edit flow file beside it, which opens the flow's
-file in the sheet below, and what its last save left under it.
+`Repository · abcdef0`. Under it stand how the yard's flow differs from the
+repository's ([The yard's flow and the
+repository's](#the-yards-flow-and-the-repositorys)) and what the last save
+left.
 
 Each stage is a disc 44 pixels across with its runner's glyph in it: a bot
 where a herdr group serves the stage, a person where a manual group does,

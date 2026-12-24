@@ -318,8 +318,8 @@ The window, its state and the yard:
     and where its text comes from). Esc, Cancel, the review and Save
     are that editor's, a repository's file included. The head
     (`build_name`) ends with the flow's top line, `stagefile.rs`'s
-    `flow_source_line`, with the Edit of a repository flow's own file
-    (`edit_flow_file`, Alt+F), which `build_sheet` draws too.
+    `flow_source_line`, under which `repo.rs`'s `repo_gap_line` says how the
+    flow differs from the repository's.
     At the floor the panel is a page
     with a way back (`build_page`) and the sheet covers the pane. A script's
     command has an Edit too (`build_command`), whose editor stands in the
@@ -687,6 +687,23 @@ The window, its state and the yard:
     `on` line of the composer it was written in (`Footplate::rail_on`, in
     `bead.rs`: `Crew`, or Build's `build_on` where the conversation is the
     column beside Build), and the voice's spoken request carries none.
+  - `src/window/repo.rs`: a flow the yard holds that is not as the depot's
+    repository has it. `repo_gap_line` is the quiet line under the flow's
+    source in Build, with its buttons (`model::repo_gap`: `Differs from the
+    repository` by `LineFlow::differs_from_repo`, or `Only in the yard` where
+    the flow has no `shadows`; no Apply in a plain folder, no Take where the
+    depot's own flow has no file). Each opens the one sheet
+    (`Footplate::repo_sheet`, a `RepoSheet`; `RepoAct`, its key by `repo_key`),
+    which `flow_build` draws in `build_layer` (`repo_sheet_view`). Apply
+    (`read_apply`) lists the files that differ (`RepoFileGap`, at
+    `model::RepoPlace`), read by `Client::depot_file` when the sheet opens and
+    each time the line is read again (`repo_sheet_read`), the flow file first,
+    whose text is `model::flow_file_over`; where the flow says who works a
+    stage (`says_who_works`) or the repository has a `line.yaml`, it is a bead
+    (`model::repo_line_bead`, `file_repo_line`). Take and Follow
+    (`model::GoBack`) show `model::go_back_parts`, Take from the files
+    (`read_take`) and Follow from the line, and `go_back` makes the call
+    through the gate and `stagefile.rs`'s `put_line_in` (`SaveFrom::Back`).
   - `src/window/route_edit.rs`: Routing's edits, each written at once by
     `PutRoute` with `weighed` (no card, no unlock): Edit links… on a band
     (`edit_route`, ⏎ by `route_enter`) and New route… in the head
@@ -815,18 +832,15 @@ The window, its state and the yard:
     lost. The text of a stage not in the yard yet is kept with Build's change
     (`keep_stage_text`), and a yard from before the call gets a bead
     (`file_text_bead`).
-    A repository's flow file (`EditAt::FlowFile`; `RepoFile` in
-    `StageEdit::repo`) is read first by `edit_repo_file`, through
-    `Client::depot_file` (`RepoOpening` while it is on its way, or why it did
-    not open; `read_flow_file` falls back to `.yardr/line.yaml`), and
+    A file of a repository (`RepoFile` in `StageEdit::repo`, over a stage's
+    text or, as `EditAt::FlowFile`, a flow file) is opened by `repo.rs`'s
+    `edit_repo_file` at its review, with the yard's text proposed, and
     `save_repo_file_in` saves it as one commit over the commit it was read
     at (`Client::save_depot_file`), whose answer `repo_saved_words` says. A
     refusal sets `RepoFile::refused`, which offers `file_repo_bead` beside
     another try; a call with no answer, and a line read at another commit
     (`repo_line_read`), have `read_repo_again` read the file, which finds it
-    saved, moves `read_at` on or holds the save (`RepoFile::moved`); a yard
-    with no `DepotFile` (`RepoFile::saves` false) opens on the line's text
-    and offers the bead alone. Restore prior text… opens that
+    saved, moves `read_at` on or holds the save (`RepoFile::moved`). Restore prior text… opens that
     review over the text the file stood as before its last save. `StageSaved` is the line a save leaves. No mail and no card: a
     crew member's proposal is still a card, in Decide.
   - `src/window/state.rs`: what the window keeps beside the model: where a
@@ -1211,7 +1225,7 @@ Platform surface:
 - `src/unlock.rs`: the system's unlock in front of a weighty approval
   (the Mac's LocalAuthentication, Linux's polkit with the action in
   `assets/linux/`), with the reasons as plain functions (an ask's
-  approval or giving, a stage file's change, a line's, a flow file's, a prompt's);
+  approval or giving, a stage file's change, a line's, a file's in a repository, a prompt's);
   where no unlock is offered, the card takes the ask's number typed
   back instead (`Approval::TypeBack`), and a stage file's, a flow's or a
   prompt's review the stage's, the flow's, or the group's or crew member's
@@ -1528,7 +1542,9 @@ Setup, release and tests:
   next read shows what was written; a test of a yard from before
   `PutPrompt` scripts its refusal as `no such method`.
   `Yard::repository` gives a depot the commits and files `DepotFile` reads
-  and saves in; a depot given none has no such call.
+  and saves in; a depot given none has no such call. A save there compares
+  the scripted flows with the files anew (`compare`), and a `PutDepotFlow` with
+  neither a flow nor a text goes back (`go_back`).
   `Yard::code` scripts a code card's sign-in code, and `Yard::lose_code` the
   yard's refusal where it holds none;
   `Yard::hold` scripts a mapping card's held

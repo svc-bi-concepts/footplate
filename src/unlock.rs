@@ -58,13 +58,10 @@ pub fn line_reason(place: &str, yard: &str) -> String {
     format!("change the line of {place} in {yard}")
 }
 
-/// What the system shows with its prompt for a change to the flow file of a
-/// depot's repository: whose flow, of which depot, and in which yard.
-pub fn flow_file_reason(flow: &str, depot: &str, yard: &str) -> String {
-    match flow.is_empty() || depot.is_empty() {
-        true => format!("change a flow file in {yard}"),
-        false => format!("change the flow file of {flow} of {depot} in {yard}"),
-    }
+/// What the system shows with its prompt for a file saved in a depot's
+/// repository: which file, of which depot, and in which yard.
+pub fn repo_file_reason(path: &str, depot: &str, yard: &str) -> String {
+    format!("commit {path} to the repository of {depot} in {yard}")
 }
 
 /// Whether the system offers the gate: macOS with a policy the person
@@ -411,15 +408,9 @@ mod tests {
             "change a prompt in plantime"
         );
         assert_eq!(
-            flow_file_reason("default", "web", "plantime"),
-            "change the flow file of default of web in plantime"
+            repo_file_reason(".yardr/flows/default.flow", "web", "plantime"),
+            "commit .yardr/flows/default.flow to the repository of web in plantime"
         );
-        for (flow, depot) in [("", "web"), ("default", ""), ("", "")] {
-            assert_eq!(
-                flow_file_reason(flow, depot, "plantime"),
-                "change a flow file in plantime"
-            );
-        }
     }
 
     #[test]

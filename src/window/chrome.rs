@@ -1189,7 +1189,7 @@ impl Footplate {
         self.build_kind = None;
         self.stage_edit = None;
         self.source_details = None;
-        self.repo_opening = None;
+        self.repo_sheet = None;
         self.stage_saved = None;
         self.line_filing = false;
         self.line_served_marks.clear();
@@ -3065,6 +3065,7 @@ impl Footplate {
             Some(Selected::Flow(depot, ..))
                 if model.building()
                     && self.build_cards.is_none()
+                    && self.repo_sheet.is_none()
                     && self.stage_edit.is_none()
                     && !self.build_pick.as_ref().is_some_and(|pick| {
                         pick.depot == *depot && Some(pick.flow_type.as_str()) == kind
@@ -4976,6 +4977,7 @@ impl Footplate {
             self.toggle_quiet(cx);
         }
         self.shut_sheets();
+        self.repo_sheet = None;
         self.change_in_window(Some(window), cx, |m| m.select(sel));
         self.focus_row(window, cx);
     }
@@ -5297,6 +5299,12 @@ impl Footplate {
         // they did.
         if self.build_cards.is_some() {
             self.build_close_cards(cx);
+            return;
+        }
+        // And the sheet of Apply, Take or Follow, where no editor of one of
+        // its files stands over it.
+        if self.repo_sheet.is_some() && self.stage_edit.is_none() {
+            self.shut_repo_sheet(cx);
             return;
         }
         if self.build_kind.take().is_some() {
@@ -8849,7 +8857,7 @@ fn shot_selected() -> Option<Selected> {
         }
         // The typed Build shots stand on the design flow, a flow of a bead
         // type, as the others stand on yardr's default.
-        Ok("build-typed") | Ok("build-typed-added") => {
+        Ok("build-typed") | Ok("build-typed-added") | Ok("build-gap-alone") => {
             return Some(Selected::Flow(
                 "yardr".into(),
                 "design.design".into(),

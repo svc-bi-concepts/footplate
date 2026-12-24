@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use crate::api::{Address, Client};
 use crate::e2e;
+use crate::model::{flow_file_reads_as, flow_file_stages};
 use crate::pake;
 
 /// The token of the device a yard at an address starts with, and who
@@ -1997,8 +1998,22 @@ fn depot_file(state: &mut State, args: &Value) -> Option<Reply> {
     }
     let mut files = files.clone();
     files.insert(path.into(), text.into());
+    // A stage text is read by the flow file beside its folder, which has to
+    // be there first and have the stage.
+    let read_by = path.strip_suffix(".md").and_then(|path| {
+        let (folder, stage) = path.rsplit_once('/')?;
+        Some((format!("{folder}.flow"), stage))
+    });
+    if let Some((flow, stage)) = read_by {
+        let stages = files.get(&flow).and_then(|text| flow_file_stages(text));
+        if !stages.is_some_and(|stages| stages.iter().any(|of| of.stage == stage)) {
+            return refusal(format!(
+                "{path} is the text of no stage: no flow of the repository would read it"
+            ));
+        }
+    }
     let commit = digest(&format!("{tip}{path}{text}"))[..40].to_string();
-    repository.commits.push((commit.clone(), files));
+    repository.commits.push((commit.clone(), files.clone()));
     let replies = state
         .answers_for
         .iter_mut()
@@ -2017,6 +2032,7 @@ fn depot_file(state: &mut State, args: &Value) -> Option<Reply> {
                 .as_str()
                 .is_some_and(|s| s.starts_with("repo@"))
             {
+                compare(flow, &format!("repo@{}", &commit[..7]), &files);
                 continue;
             }
             flow["source"] = format!("repo@{}", &commit[..7]).into();
@@ -2034,6 +2050,33 @@ fn depot_file(state: &mut State, args: &Value) -> Option<Reply> {
     Some(reply(serde_json::json!({"result": {
         "path": path, "commit": commit, "base": "main", "pushed_to": "origin", "behind": false,
     }})))
+}
+
+/// Compares a scripted flow of the yard's with `files`, the repository's at
+/// `source`, as the yard's next read of the line does: which file it stands in
+/// front of, and whether the two read alike, stage by stage and whole.
+fn compare(flow: &mut Value, source: &str, files: &HashMap<String, String>) {
+    let file = match (flow["shadows"]["file"].as_str(), flow["type"].as_str()) {
+        (Some(file), _) => file.to_string(),
+        (None, None | Some("")) => ".yardr/flows/default.flow".to_string(),
+        (None, Some(kind)) => format!(".yardr/flows/type/{kind}.flow"),
+    };
+    let Some(text) = files.get(&file) else {
+        return;
+    };
+    flow["shadows"] = serde_json::json!({"file": file, "source": source, "back": ""});
+    let read: crate::api::LineFlow = serde_json::from_value(flow.clone()).unwrap_or_default();
+    let mut differs = !flow_file_reads_as(text, &read.stages);
+    let folder = file.trim_end_matches(".flow");
+    for stage in flow["stages"].as_array_mut().into_iter().flatten() {
+        let name = stage["stage"].as_str().unwrap_or_default();
+        let there = files.get(&format!("{folder}/{name}.md"));
+        let here = stage["stage_file"]["text"].as_str().unwrap_or_default();
+        let other = there.map_or("", String::as_str) != here;
+        stage["differs_from_repo"] = other.into();
+        differs |= other;
+    }
+    flow["differs_from_repo"] = differs.into();
 }
 
 /// The refusal the yard says to a call that is weighty and was not made
@@ -2215,6 +2258,9 @@ fn flow_write(line: &mut Value, args: &Value) -> Result<Value, String> {
         ));
     }
     let given = &args["flow"];
+    if given.is_null() && args["files"].is_null() {
+        return go_back(flows, &depot, &kind);
+    }
     if given.is_null() && own.is_none() {
         return Err(format!(
             "{place} has no flow of its own for these stage texts: save them with one"
@@ -2335,6 +2381,34 @@ fn flow_write(line: &mut Value, args: &Value) -> Result<Value, String> {
     let now = digest(&flows[at].to_string());
     flows[at]["digest"] = now.into();
     Ok(flows[at].clone())
+}
+
+/// Goes back in `flows`, a depot's scripted ones: with no `kind` every flow
+/// that stands in front of a file follows that file again, under its name in
+/// the repository, and with one the flow of that type goes, whose beads follow
+/// the depot's own, which is the answer. A test scripts what the yard refuses.
+fn go_back(flows: &mut Vec<Value>, depot: &str, kind: &str) -> Result<Value, String> {
+    if kind.is_empty() {
+        let mut went = false;
+        for flow in flows.iter_mut().filter(|flow| flow["shadows"].is_object()) {
+            let shadow = flow["shadows"].take();
+            let file = shadow["file"].as_str().unwrap_or_default();
+            let name = file.trim_start_matches(".yardr/flows/");
+            flow["name"] = name.trim_end_matches(".flow").into();
+            flow["source"] = shadow["source"].clone();
+            flow["differs_from_repo"] = false.into();
+            went = true;
+        }
+        if !went {
+            return Err(format!(
+                "no flow of the yard stands in front of a file of depot {depot}'s repository, so there is nothing to go back to"
+            ));
+        }
+    } else {
+        flows.retain(|flow| flow["type"] != kind);
+    }
+    let own = flows.iter().find(|flow| flow["type"] == "");
+    Ok(own.cloned().unwrap_or_default())
 }
 
 /// Every prompt in a scripted answer to `Line` that is `name`'s: a group's,

@@ -8,6 +8,9 @@
 //! (`shot_line_window`, `shot_line_edit`, `shot_build_changes`).
 
 #[cfg(debug_assertions)]
+use std::time::Duration;
+
+#[cfg(debug_assertions)]
 use gpui::Window;
 #[cfg(debug_assertions)]
 use gpui::px;
@@ -20,6 +23,8 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
+#[cfg(debug_assertions)]
+use super::repo::RepoAct;
 #[cfg(debug_assertions)]
 use super::stagefile::StageAt;
 use crate::api::Event;
@@ -483,9 +488,11 @@ impl Footplate {
                 | "build-typed-added"
                 | "build-repo-review"
                 | "build-repo-saved"
-                | "build-repo-flow"
+                | "build-gap-apply"
+                | "build-gap-file"
+                | "build-gap-take"
         ) || self.stage_edit.is_some()
-            || self.repo_opening.is_some()
+            || self.repo_sheet.is_some()
             || self.stage_saved.is_some()
             || self.build_cmd.is_some()
             || self.build_hot.is_some()
@@ -602,21 +609,33 @@ impl Footplate {
                 }
                 cx.notify();
             }
-            "build-repo-flow" => {
-                // Edit flow file, whose file is read first.
-                self.build_pick = Some(super::build::BuildPick {
-                    depot: "yardr".into(),
-                    flow: "default".into(),
-                    flow_type: String::new(),
-                    stage: "review".into(),
-                });
-                let at = StageAt {
-                    depot: "yardr".into(),
-                    flow: "default".into(),
-                    flow_type: String::new(),
-                    stage: String::new(),
-                };
-                self.edit_repo_file(at, cx);
+            // The sheet of one of the two buttons; in `build-gap-file` the
+            // first of its files is opened too, once they are read.
+            "build-gap-apply" | "build-gap-file" => {
+                self.open_repo_sheet(RepoAct::Apply, window, cx);
+                if shot == "build-gap-file" {
+                    let handle = self.handle;
+                    cx.spawn(async move |view, cx| {
+                        for _ in 0..100 {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(50))
+                                .await;
+                            let opened = handle.update(cx, |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.repo_key(RepoAct::Apply, window, cx);
+                                    this.stage_edit.is_some()
+                                })
+                            });
+                            if !matches!(opened, Ok(Ok(false))) {
+                                return;
+                            }
+                        }
+                    })
+                    .detach();
+                }
+            }
+            "build-gap-take" => {
+                self.open_repo_sheet(RepoAct::Back(model::GoBack::Take), window, cx);
             }
             "line-stage-review" => {
                 // The drawer stands on the pack's flow at new: the editor

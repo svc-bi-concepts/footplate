@@ -392,7 +392,11 @@ pub const STATES: &[&str] = &[
     "build-typed-added",
     "build-repo-review",
     "build-repo-saved",
-    "build-repo-flow",
+    "build-gap",
+    "build-gap-alone",
+    "build-gap-apply",
+    "build-gap-file",
+    "build-gap-take",
     "crew-context",
     "crew-prime",
     "keys",
@@ -2891,7 +2895,7 @@ fn populate(yard: &Yard, state: &str) {
         if state == "build-flow-refused" {
             yard.answer("PutDepotFlow", r#"{"error": {"code": "error", "message": "the flow of yardr is not as it was read: review was changed since, so nothing is saved: read the Line again"}}"#);
         }
-        // A repository's flow file, read in place.
+        // The repository a yard follows until its first save.
         if state.starts_with("build-repo-") {
             yard.repository(
                 "yardr",
@@ -2900,6 +2904,19 @@ fn populate(yard: &Yard, state: &str) {
                     (".yardr/flows/default/review.md", BUILD_REVIEW_FILE),
                     (".yardr/flows/default/approved.md", BUILD_APPROVED_FILE),
                     (".yardr/flows/default.flow", BUILD_REPO_FLOW),
+                ],
+            );
+        }
+        // Another flow in the repository than the yard's, with a text of its
+        // own for review.
+        if state.starts_with("build-gap") {
+            yard.repository(
+                "yardr",
+                BUILD_REPO_COMMIT,
+                &[
+                    (".yardr/flows/default/review.md", BUILD_GAP_REVIEW),
+                    (".yardr/flows/default/approved.md", BUILD_APPROVED_FILE),
+                    (".yardr/flows/default.flow", BUILD_GAP_FLOW),
                 ],
             );
         }
@@ -3089,7 +3106,11 @@ fn populate(yard: &Yard, state: &str) {
         | "build-typed-added"
         | "build-repo-review"
         | "build-repo-saved"
-        | "build-repo-flow"
+        | "build-gap"
+        | "build-gap-alone"
+        | "build-gap-apply"
+        | "build-gap-file"
+        | "build-gap-take"
         | "crew-context"
         | "crew-prime"
         | "line-stage-edit"
@@ -6160,7 +6181,11 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-typed-added"
             | "build-repo-review"
             | "build-repo-saved"
-            | "build-repo-flow"
+            | "build-gap"
+            | "build-gap-alone"
+            | "build-gap-apply"
+            | "build-gap-file"
+            | "build-gap-take"
     )
 }
 
@@ -6352,6 +6377,7 @@ fn build_line(state: &str) -> serde_json::Value {
             | "build-command-card"
             | "build-role"
     ) || state.starts_with("build-repo-")
+        || state.starts_with("build-gap")
         || state.starts_with("build-flow-")
     {
         build_texts(&mut default);
@@ -6371,6 +6397,13 @@ fn build_line(state: &str) -> serde_json::Value {
             }
         }
     }
+    if state.starts_with("build-gap") {
+        default["shadows"] = json!({"file": ".yardr/flows/default.flow",
+            "source": format!("repo@{}", &BUILD_REPO_COMMIT[..7]),
+            "back": "yardr depot source yardr flow depot"});
+        default["differs_from_repo"] = json!(true);
+        default["stages"][2]["differs_from_repo"] = json!(true);
+    }
     json!({"result": {"depot": "yardr", "kind": "git", "flows": [default, design, release],
         "crew": []}})
 }
@@ -6387,6 +6420,11 @@ const BUILD_APPROVED_FILE: &str = "A person says whether this change lands.\n\n#
 /// the file of its default flow.
 const BUILD_REPO_COMMIT: &str = "abcdef0123456789abcdef0123456789abcdef01";
 const BUILD_REPO_FLOW: &str = "# The way of every bead that names no other flow.\nbacklog -> new\nnew -> review\nreview -> approved on done\nreview -> new on changes\napproved -> merged\n";
+
+/// The same two files where the yard's flow differs from them: the review sent
+/// nothing back yet, and its text said less.
+const BUILD_GAP_FLOW: &str = "# The way of every bead that names no other flow.\n# Ask in the yard before you change it.\n\nbacklog -> new\nnew -> review\nreview -> approved on done\napproved -> merged\n";
+const BUILD_GAP_REVIEW: &str = "Review the bead against its goal, on its branch.\n\nBefore the bead leaves as `done`:\n\n- the goal is met, and nothing outside it changed;\n- the tests the bead names ran, and you read their output.\n\nOutcomes:\n\n- `done`: the bead goes on to approved.\n";
 
 /// What the review stage's file is edited into in `build-agent-edit`: one
 /// bullet put in and one line made longer, as the kit's editor shows.
@@ -8527,7 +8565,11 @@ mod tests {
                 | "build-typed-added"
                 | "build-repo-review"
                 | "build-repo-saved"
-                | "build-repo-flow" => {
+                | "build-gap"
+                | "build-gap-alone"
+                | "build-gap-apply"
+                | "build-gap-file"
+                | "build-gap-take" => {
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
                     // five stages that fit the pane, or twelve whose runs
