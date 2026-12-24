@@ -58,7 +58,7 @@ closing, or holding).
    or the test, with evidence, and fix it there, not on the bead it
    blocked.
 5. Test anything that starts agents or servers in an isolated environment,
-   never mckean's own session:
+   never the operator's own session:
    - Run it under `env -i` with only what it needs: its own home, config and
      state directories in a short temp dir, and a PATH of that dir and the
      system's. Your session's variables (every `YARDR_*`, the socket of the
@@ -66,11 +66,11 @@ closing, or holding).
    - The agent is a stand-in on that PATH, and panes start non-login shells:
      a login shell rebuilds PATH and finds the real agent first.
    - Before the run, prove it: in a pane, `command -v <agent>` prints the
-     stand-in, and the isolated agent list has none of mckean's agents.
+     stand-in, and the isolated agent list has none of the operator's agents.
    - A server you start takes a free loopback port (127.0.0.1:0), never a
      fixed one: `env -i` isolates environment and sockets, not TCP ports,
      and 8791 is `yardr web`'s, 8790 the hook listener's. A listener on
-     127.0.0.1 stands in front of mckean's own on all addresses.
+     127.0.0.1 stands in front of the operator's own on all addresses.
    - Afterwards stop what you started by pid, never by pattern, and remove
      the temp dir.
 6. Commit on your branch. Do not merge. Do not push unless your brief says
@@ -110,7 +110,7 @@ holds the bead at assembly.
 
 While you work, a line may arrive naming a note added to your bead: read it
 with `yardr bead show <id>` and ack it with `yardr bead note <id> --ack <seq>`;
-a note by yardmaster or mckean changes the bead.
+a note by yardmaster or the operator changes the bead.
 
 Each command you run starts a new shell, so a variable set in an earlier
 command is empty in a later one, and `rm -rf "$S"/x` there deletes `/x`. Set
