@@ -3466,10 +3466,13 @@ fn populate(yard: &Yard, state: &str) {
                 yard.answer_for("Line", "depot", "drafts", &line.to_string());
             }
             yard.answer("ReadyStages", &ready_stages().to_string());
+            let agents = |name: &str| {
+                let (kind, model) = build_agent(name);
+                json!({"name": name, "runner": "herdr", "limit": 1,
+                    "config": {"kind": kind, "model": model}})
+            };
             let mut groups = json!({"result":[
-                {"name":"builders","runner":"herdr","limit":1,"config":{"kind":"claude","model":"opus"}},
-                {"name":"checkers","runner":"herdr","limit":1,"config":{"kind":"claude","model":"opus"}},
-                {"name":"reviewers","runner":"herdr","limit":1,"config":{"kind":"codex","model":"gpt"}},
+                agents("builders"), agents("checkers"), agents("reviewers"),
                 {"name":"assembly","runner":"exec","config":{"cmd":"scripts/assemble"}},
                 {"name":"decisions","runner":"manual","members":["jo"]}
             ]});
@@ -7002,6 +7005,14 @@ fn line_drift(edited: bool) -> String {
     json!({"result": {"depot": "yardr", "kind": "git", "flows": [flow], "crew": []}}).to_string()
 }
 
+/// Groups nests the harness and model in config. Line puts them on each link.
+fn build_agent(name: &str) -> (&'static str, &'static str) {
+    match name {
+        "reviewers" => ("codex", "gpt"),
+        _ => ("claude", "opus"),
+    }
+}
+
 /// The line the Build shots draw: yardr's default flow, and under it the
 /// other flows the timetable lists, as `Line` answers them. `build-rest` is
 /// five stages that fit the pane, with the way back from review to new and
@@ -7011,8 +7022,8 @@ fn line_drift(edited: bool) -> String {
 /// and what they reach stand whole, with a failed landing going on to
 /// decide.
 pub(crate) fn build_line(state: &str) -> serde_json::Value {
-    // A stage: its name, who works it as (group, runner, what it is: the
-    // agent's kind, a script's command or a person), and where a bead may
+    // A stage: its name, who works it as (group, runner, command or
+    // person where there is one), and where a bead may
     // go from it, `to` or `to on outcome`, joined by ` | `. A stage with
     // no moves ends the bead where it says so.
     type Stage<'a> = (&'a str, Option<(&'a str, &'a str, &'a str)>, &'a str, bool);
@@ -7033,7 +7044,10 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
                 let chain = group.map(|(name, runner, what)| match runner {
                     "exec" => json!({"name": name, "runner": "exec", "cmd": what}),
                     "manual" => json!({"name": name, "runner": "manual", "members": [what]}),
-                    _ => json!({"name": name, "runner": "herdr", "kind": what, "model": "opus"}),
+                    _ => {
+                        let (kind, model) = build_agent(name);
+                        json!({"name": name, "runner": "herdr", "kind": kind, "model": model})
+                    }
                 });
                 let mut stage = json!({"stage": stage, "terminal": terminal,
                     "next": moves.iter().map(|(to, _)| *to).collect::<Vec<_>>(),
@@ -7048,7 +7062,7 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
             .collect();
         json!({"name": name, "type": flow_type, "source": "store", "stages": stages})
     };
-    let agents = |group| Some((group, "herdr", "claude"));
+    let agents = |group| Some((group, "herdr", ""));
     let default = match state {
         "build-twelve" => flow(
             "default",
@@ -9610,6 +9624,17 @@ mod tests {
                     );
                     let line = yard.client().line("yardr").unwrap();
                     assert_eq!(line.depot, "yardr", "{state}");
+                    if matches!(*state, "build-prompt-add" | "build-file-review") {
+                        // The panel reads Groups, the prompt sheet's Assigned reads Line.
+                        let groups = yard.client().groups().unwrap();
+                        let panel = groups.iter().find(|g| g.name == "reviewers").unwrap();
+                        let assigned = crate::model::line_group(&line, "reviewers").unwrap();
+                        assert_eq!(
+                            (&assigned.kind, &assigned.model),
+                            (&panel.config.kind, &panel.config.model),
+                            "{state}"
+                        );
+                    }
                     assert_eq!(
                         line.flows
                             .iter()
