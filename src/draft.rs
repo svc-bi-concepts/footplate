@@ -934,10 +934,10 @@ impl Drafts {
     /// person removed it meanwhile.
     #[cfg(any(target_os = "macos", test))]
     pub fn replace(&mut self, id: u64, found: Found, max: Option<u64>) -> bool {
-        let Some(draft) = self
-            .all_mut()
-            .find(|d| d.attachments.iter().any(|a| a.id == id))
-        else {
+        let Some((draft, at)) = self.all_mut().find_map(|draft| {
+            let at = draft.attachments.iter().position(|a| a.id == id)?;
+            Some((draft, at))
+        }) else {
             return false;
         };
         let count = draft.attachments.len();
@@ -945,15 +945,13 @@ impl Drafts {
             let max = max.filter(|max| count as u64 > *max)?;
             Some(one_too_many(&found.name, count.saturating_sub(1), max))
         });
-        for attachment in draft.attachments.iter_mut().filter(|a| a.id == id) {
-            *attachment = Attachment {
-                id,
-                name: found.name.clone(),
-                bytes: found.bytes.clone(),
-                size: found.size,
-                refused: refused.clone(),
-            };
-        }
+        draft.attachments[at] = Attachment {
+            id,
+            name: found.name,
+            bytes: found.bytes,
+            size: found.size,
+            refused,
+        };
         true
     }
 
