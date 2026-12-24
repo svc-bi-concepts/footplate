@@ -2255,9 +2255,9 @@ impl Footplate {
 
     /// The Agent groups page's key hint bar, each key with its word: while
     /// an Edit panel stands its keys alone (esc cancels, and Enter saves
-    /// once something changed); else the walk, the pull and the Edit, with
-    /// the undo of the last save, naming its group, while it can be taken
-    /// back.
+    /// once something changed); else the walk, the pull, the Edit and a new
+    /// group, with the undo of the last save, naming its group, while it can
+    /// be taken back.
     pub(crate) fn group_bar_keys(&self, cx: &App) -> Vec<Row> {
         if let Some(draft) = self.agents_editing.as_ref() {
             let changed =
@@ -2273,6 +2273,9 @@ impl Footplate {
             row("space", "pull", MAC),
             row(EDIT_KEY, "edit", MAC),
         ];
+        if self.makes_groups() {
+            keys.push(row("n", "new group", MAC));
+        }
         if let Some(saved) = self.agents_saved.as_ref() {
             keys.push(row(UNDO_KEY, &format!("undo {}", saved.is.name), MAC));
         }
@@ -3085,6 +3088,11 @@ impl Footplate {
                 }
             }
         }
+        if entry == YardEntry::Groups
+            && let Some(button) = self.new_group_button("agents new group", cx)
+        {
+            head = head.trail(button);
+        }
         if entry == YardEntry::Depots {
             head = head.tip(super::depots::depots_tip());
             if let Some(button) = self.depots_button(cx) {
@@ -3574,7 +3582,7 @@ impl Footplate {
                     ui::bot_glyph(32., palette.faint).into_any_element(),
                     "No Agent Groups",
                     NO_GROUPS,
-                    None,
+                    self.new_group_button("agents groups new", cx),
                     palette,
                 ),
                 false => quiet("agents groups none", NO_GROUPS.to_string(), palette),
@@ -5056,6 +5064,7 @@ impl Footplate {
             Layer::Feedback,
             Layer::Adding,
             Layer::DepotForm,
+            Layer::NewGroup,
         ]) {
             self.show_keys = false;
         }
@@ -5063,12 +5072,14 @@ impl Footplate {
         if window.root::<gpui_kit::base::Root>().flatten().is_none() {
             self.sync_adding(window, cx);
             self.sync_depot_form(window, cx);
+            self.sync_new_group(window, cx);
             return;
         }
         let want = self.about.is_some()
             || self.feedback.is_some()
             || in_dialog(self.adding.as_ref())
-            || self.depots.form.is_some();
+            || self.depots.form.is_some()
+            || self.new_group.is_some();
         let open = window.has_active_dialog(cx);
         if want && !open {
             let weak = cx.entity().downgrade();
@@ -5102,6 +5113,10 @@ impl Footplate {
                     this.yard_dialog(dialog, weak.clone(), palette, window)
                 } else if let Some(form) = this.depots.form.as_ref() {
                     this.depot_dialog(dialog, form, weak.clone(), palette, window)
+                } else if this.new_group.is_some() {
+                    view.update(cx, |this, cx| {
+                        this.new_group_dialog(dialog, weak.clone(), palette, window, cx)
+                    })
                 } else {
                     dialog
                 }
@@ -5122,6 +5137,7 @@ impl Footplate {
         self.sync_feedback(window, cx);
         self.sync_adding(window, cx);
         self.sync_depot_form(window, cx);
+        self.sync_new_group(window, cx);
     }
 }
 

@@ -293,6 +293,11 @@ impl Footplate {
                     && model.is_some_and(|m| !m.teammates_too_old())
                     && self.can_in(Id::OpenTeammates, "", window, cx)
             }
+            Id::YardNewGroup => {
+                !self.covered()
+                    && self.makes_groups()
+                    && self.can_in(Id::OpenGroups, "", window, cx)
+            }
             // One that is being written keeps its words.
             Id::YardNewRoute => {
                 !self.covered()
@@ -448,6 +453,10 @@ impl Footplate {
                 self.show_people(&Selected::Teammates, window, cx);
                 self.open_invite(window, cx);
             }
+            Id::YardNewGroup => {
+                self.open_entry(YardEntry::Groups, window, cx);
+                self.open_new_group(window, cx);
+            }
             Id::YardNewRoute => {
                 if !self.routes_walked() {
                     self.open_entry(YardEntry::Routing, window, cx);
@@ -552,6 +561,7 @@ impl Footplate {
             Layer::Feedback,
             Layer::Adding,
             Layer::DepotForm,
+            Layer::NewGroup,
             Layer::FirstRun,
             Layer::Away,
         ])

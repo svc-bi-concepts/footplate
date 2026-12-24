@@ -153,18 +153,13 @@ fn a_change_of_a_line_is_asked_of_the_yardmaster(cx: &mut TestAppContext) {
     click_on(cx, "build plus 1");
     wait(cx, "the form", |cx| drawn(cx, "build naming field"));
     cx.simulate_input("approve");
-    let name = bounds_of(cx, "build naming field");
-    let who = gpui::point(name.right() + px(60.), name.bottom() - px(10.));
-    cx.simulate_click(who, gpui::Modifiers::default());
-    wait(cx, "who can work it", |cx| drawn(cx, "worker new"));
-    click_on(cx, "worker new");
+    click_on(cx, "build worker new");
+    wait(cx, "the new group", |cx| drawn(cx, "build group name"));
+    // What its harness lets agents do is read on the yard's own machine.
+    assert!(drawn(cx, "new agents harness") && !drawn(cx, "new agents permission"));
     click_on(cx, "build type People off");
-    click_on(cx, "build member jo off");
-    view.update_in(cx, |v, window, cx| {
-        let group = v.build_plus.as_ref().unwrap().fields.group.clone();
-        window.focus(&group.focus_handle(cx), cx);
-    });
     cx.simulate_input("signers");
+    click_on(cx, "build member jo off");
     cx.run_until_parked();
     click_on(cx, "build naming add");
     let added = LineAsked::StageAdded {

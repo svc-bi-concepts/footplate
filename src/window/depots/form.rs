@@ -88,9 +88,9 @@ struct Saved {
     half: Option<String>,
 }
 
-/// The harnesses an Add offers to work a depot with, those in use first: each
-/// by its kind, with its name.
-fn harnesses(providers: Option<&Providers>) -> Vec<(String, String)> {
+/// The harnesses an Add offers to work a depot with, and a new group of agents
+/// to run on, those in use first: each by its kind, with its name.
+pub(in crate::window) fn harnesses(providers: Option<&Providers>) -> Vec<(String, String)> {
     let kinds = providers.map(|read| read.kinds.as_slice());
     let ready = |in_use: bool| {
         (kinds.unwrap_or_default().iter())

@@ -111,6 +111,7 @@ mod newline;
 mod prompt;
 mod runs;
 mod worker;
+pub(super) use add::check_name;
 pub(crate) use add::{BuildPlus, StationForm};
 pub(crate) use command::BuildCmd;
 pub(crate) use fromfile::FileFor;
@@ -1880,8 +1881,9 @@ impl Footplate {
         };
         facts
             .child(fact("Type", div().flex().child(types), palette))
-            .child(fact("Group", edit.picker(held), palette))
+            .child(fact("Group", edit.picker(held, cx), palette))
             .children(waits)
+            .children((self.model.as_ref()).and_then(|m| edit.fields.new_group(m, palette, cx)))
             .children(runs_as)
     }
 

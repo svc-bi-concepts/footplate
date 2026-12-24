@@ -425,7 +425,10 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
                 "secondary-z",
                 "put back what the last edit, add or delete did",
             ),
-            ("n", "a new route, on Routing, or depot, on Depots"),
+            (
+                "n",
+                "a new group, on Agent Groups, route, on Routing, or depot, on Depots",
+            ),
             (".", "open the row's menu"),
             ("g", "a provider's groups, a route's group"),
             ("secondary-r", "ask the providers' limits again"),

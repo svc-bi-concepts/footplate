@@ -1734,6 +1734,13 @@ impl SelectItem for Choice {
         &self.value
     }
 
+    /// A row is found by its note too, as it is read.
+    fn matches(&self, query: &str) -> bool {
+        let query = query.to_lowercase();
+        (std::iter::once(&self.words).chain(&self.note))
+            .any(|words| words.to_lowercase().contains(&query))
+    }
+
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let selector = self.selector.clone();
         div()

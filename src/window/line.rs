@@ -450,6 +450,7 @@ impl Footplate {
                 | "build-rename-refused"
                 | "build-line-failed"
                 | "build-worker"
+                | "build-worker-new"
                 | "build-group"
                 | "build-far"
                 | "build-command"
@@ -618,6 +619,7 @@ impl Footplate {
             | "build-rename-line"
             | "build-rename-refused"
             | "build-worker"
+            | "build-worker-new"
             | "build-group"
             | "build-far"
                 if !std::mem::replace(&mut self.build_delete_posed, true) =>

@@ -934,6 +934,7 @@ fn in_group(at: &'static str, text: &str, cx: &mut VisualTestContext) {
         gpui::point(field.center().x, field.bottom() - px(8.)),
         gpui::Modifiers::default(),
     );
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input(text);
 }
 

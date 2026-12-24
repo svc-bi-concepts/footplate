@@ -61,6 +61,8 @@ mod line;
 mod line_view;
 pub(crate) mod metrics;
 mod motion;
+mod new_agents;
+mod new_group;
 mod pages;
 mod painted;
 mod panel;
@@ -188,6 +190,7 @@ actions!(
         NewRoute,
         InviteTeammate,
         NewDepot,
+        NewGroup,
         PageOlder,
         PageNewer,
         VersionUp,
@@ -263,6 +266,7 @@ actions!(
         OpenTelemetry,
         OpenStartAtLogin,
         YardInvite,
+        YardNewGroup,
         YardNewRoute,
         YardNewDepot,
         BandToggle,
@@ -451,8 +455,9 @@ pub fn bind_keys(cx: &mut App) {
         // undo of its last save is the window's own key for taking back.
         KeyBinding::new("enter", EditGroup, Some(AGENTS_CONTEXT)),
         key("secondary-z", TakeBack, Some(AGENTS_CONTEXT), cx),
-        // New Route… on Routing, Invite… on Teammates and Add Depot… on
-        // Depots.
+        // New Group… on Agent Groups, New Route… on Routing, Invite… on
+        // Teammates and Add Depot… on Depots.
+        KeyBinding::new("n", NewGroup, Some(AGENTS_CONTEXT)),
         KeyBinding::new("n", InviteTeammate, Some(AGENTS_CONTEXT)),
         KeyBinding::new("n", NewRoute, Some(AGENTS_CONTEXT)),
         KeyBinding::new("n", NewDepot, Some(AGENTS_CONTEXT)),
@@ -1233,6 +1238,9 @@ pub struct Footplate {
     /// The Depots page: the depots as yardr listed them, and what is asked
     /// of one.
     depots: depots::Depots,
+    /// New Group… of the Agent Groups page, and what had the keys before it.
+    new_group: Option<new_group::GroupForm>,
+    new_group_back: Option<FocusHandle>,
     /// The agent group's band that tab walked to, whose switch space pulls:
     /// its edge in the accent, by the group's name on Agent groups and by
     /// the band's menu key on Providers. Kept while the view stands.
@@ -2114,6 +2122,8 @@ impl Footplate {
             agents_route_saved: None,
             agents_route_failed: None,
             depots: depots::Depots::default(),
+            new_group: None,
+            new_group_back: None,
             agents_band: None,
             agents_group_scroll_to: None,
             agents_groups_scroll: ScrollHandle::new(),
@@ -2369,7 +2379,10 @@ impl Render for Footplate {
         // So does Depots, for the yard's depots.
         self.sync_depots(cx);
         #[cfg(debug_assertions)]
-        self.shot_depots(window, cx);
+        {
+            self.shot_depots(window, cx);
+            self.shot_new_group(window, cx);
+        }
         // Telemetry's read-only sentence asks whether the web view answers.
         self.sync_telemetry(cx);
         // The first frame starts the look for a newer footplate.
@@ -2511,6 +2524,12 @@ impl Render for Footplate {
             .on_action(cx.listener(
                 |this, _: &NewRoute, window, cx| match this.routes_walked() {
                     true => this.new_route(window, cx),
+                    false => cx.propagate(),
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &NewGroup, window, cx| match this.groups_have_new() {
+                    true => this.open_new_group(window, cx),
                     false => cx.propagate(),
                 },
             ))
@@ -2739,6 +2758,7 @@ mod tests {
     mod menu_bar;
     mod menus_at;
     mod motions;
+    mod new_group;
     mod new_line;
     mod notices;
     mod open_again;
@@ -33586,6 +33606,12 @@ yardr.dev
         use crate::setup::standin;
         let dir = tempfile::tempdir().unwrap();
         let program = standin::make(dir.path());
+        // What yardr was told, beside being asked what agents may do unasked.
+        let told = |program: &std::path::Path| {
+            let mut calls = standin::calls(program);
+            calls.retain(|call| !call.starts_with("[harness] [show]"));
+            calls
+        };
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
@@ -33621,13 +33647,13 @@ yardr.dev
         yard.answer(
             "Groups",
             &json!({"result": [
-                {"name":"checkers","runner":"herdr",
+                {"name":"checkers","runner":"herdr","limit":1,
                  "config":{"kind":"codex","model":"gpt","args":[],"prompt":"role.md"}},
-                {"name":"people","runner":"manual","members":["jo"]},
-                {"name":"checks","runner":"exec"},
-                {"name":"with-flags","runner":"herdr",
+                {"name":"people","runner":"manual","limit":1,"members":["jo"]},
+                {"name":"checks","runner":"exec","limit":1},
+                {"name":"with-flags","runner":"herdr","limit":1,
                  "config":{"args":["--token","synthetic-secret"]}},
-                {"name":"with-string","runner":"herdr",
+                {"name":"with-string","runner":"herdr","limit":1,
                  "config":{"args":"--token=synthetic-secret"}},
             ]})
             .to_string(),
@@ -33699,7 +33725,7 @@ yardr.dev
             )
         });
         assert!(yard.asked("PutRoute").is_empty());
-        assert!(standin::calls(&program).is_empty());
+        assert!(told(&program).is_empty());
         let mut line = panel_line(&numbered("the check", 12));
         let stages = &mut line["result"]["flows"][0]["stages"];
         stages[1]["next"] = json!(["check"]);
@@ -33721,7 +33747,7 @@ yardr.dev
         });
         view.read_with(cx, |v, _| assert!(v.build_plus.is_none()));
         assert!(yard.asked("PutRoute").is_empty());
-        let calls = standin::calls(&program);
+        let calls = told(&program);
         assert_eq!(calls.len(), 2);
         assert_eq!(
             calls[0],
@@ -33759,7 +33785,7 @@ yardr.dev
                 v.model.as_ref().unwrap().notice.text == "Undo failed: check holds yd-a."
             })
         });
-        assert_eq!(standin::calls(&program).len(), 3);
+        assert_eq!(told(&program).len(), 3);
         standin::answers(&program, "flow-set", 0, &json!({}));
         yard.answer_for(
             "Line",
@@ -33774,7 +33800,7 @@ yardr.dev
             })
         });
         assert!(yard.asked("PutRoute").is_empty());
-        let calls = standin::calls(&program);
+        let calls = told(&program);
         assert_eq!(calls.len(), 5);
         assert!(calls[3].starts_with("[flow] [set]"));
         assert_eq!(
@@ -33802,7 +33828,7 @@ yardr.dev
             assert!(said.starts_with("Couldn’t change worker: "), "{said}");
         });
         assert!(!notice(&view, cx).contains("Couldn’t change worker"));
-        let calls = standin::calls(&program);
+        let calls = told(&program);
         assert_eq!(
             calls[5],
             "[route] [set] [--group] [people] [--json] [--actor=jo] [--] [r-1]"
@@ -33837,7 +33863,7 @@ yardr.dev
         );
         click_on(cx, "toast undo worker");
         wait(cx, "worker restored", |cx| drawn(cx, "build type herdr on"));
-        let calls = standin::calls(&program);
+        let calls = told(&program);
         assert_eq!(
             calls[10],
             "[route] [rm] [--json] [--actor=jo] [--] [tools-review]"
@@ -34904,10 +34930,6 @@ yardr.dev
             drawn(cx, "build group name") && drawn(cx, "build group command")
         });
         assert!(!drawn(cx, "build type AI on") && !drawn(cx, "build type AI off"));
-        view.update_in(cx, |v, window, cx| {
-            let name = v.build_worker.as_ref().unwrap().fields.group.clone();
-            window.focus(&name.focus_handle(cx), cx);
-        });
         cx.simulate_keystrokes("e d");
         view.read_with(cx, |v, cx| {
             let fields = &v.build_worker.as_ref().unwrap().fields;
