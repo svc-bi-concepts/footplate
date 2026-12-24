@@ -485,8 +485,12 @@ where you typed it. Nothing typed of a secret is kept across a switch.
 
 **Where they are kept.** The yards are in the settings file (`yards`, each
 with its `name` and its `socket`, or its `address` and `token_file`; `open`
-is the one to open, and `rail` the place). A token never is: each paired yard has a file of its
-own, by default `yard-<name>.token` beside the settings, written with mode
+is the one to open, and `rail` the place). If an older file keeps a mode for
+each yard in `modes`, footplate takes the open yard's mode for the window.
+The next save drops `modes`. With neither key, the window opens Crew.
+
+Each paired yard keeps its token in a separate file, by default
+`yard-<name>.token` beside the settings, written with mode
 0600 and replaced by the next pairing of that yard. `token_file` is a bare
 name, for a file beside the settings, or a whole path; no two yards may
 have the same one, and two of a file edited by hand that do are refused,
