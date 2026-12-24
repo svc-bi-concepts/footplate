@@ -868,6 +868,10 @@ over the field whose it is and where it is used), `build-prompt-review` (that
 sheet with Review… pressed:
 the change line by line, where the prompt is used with the one depot that was
 not read, its weight, the group's name to type back, and Save),
+`build-prompt-add` (review picked, whose group has no prompt: From File… and
+Add Prompt… beside the words that say so, with From File… and Edit… over the
+stage file), `build-file-review` (a first prompt for that group as a Markdown
+file gave it, in the sheet at its review),
 `build-delete-confirm` (the question under approved, with beads going
 from review to merged), `build-delete-confirm-shared` (the same question
 naming the footplate depot too), `build-delete-held` (three beads in review,

@@ -996,7 +996,9 @@ answers that a card can carry the prompt, and on a depot's own role file
 ([below](#a-depots-own-role-file)). That answer decides, not where the
 prompt's file stands. Where the read says a card cannot carry it, the read's
 reason stands in Edit's place: a text longer than a card shows, or one a card
-does not show as written. A prompt file the yard wrote is named by its digest,
+does not show as written. In Build a prompt can also come [from a
+file](#a-text-from-a-file), and a group that has none can be given [its first
+one](#a-groups-first-prompt). A prompt file the yard wrote is named by its digest,
 and a row says the digest by its first twelve digits.
 
 A prompt is edited as a stage file is ([the editor, the review and the
@@ -1078,6 +1080,28 @@ landing. What the yard refuses is said in its words (`Not filed: …`). A
 directory depot's role file has no commit, and nothing lands from a directory
 depot, so it has no Edit: the read's reason stands there.
 
+#### A group's first prompt
+
+If you're the operator on the yard's machine, a group with no prompt has
+**Add Prompt…** and **From File…** in Build's panel, on each stage it is the
+first group of. Both lead to the same sheet, review and gate as any prompt,
+with the group's name typed back where no unlock is offered. A prompt has 8192
+bytes at the most and no control characters. The editor says so in its own
+words, since `PutPrompt` replaces a prompt and refuses a group that has none.
+
+**Save** reads the line again, and writes nothing where the group has been
+given a prompt since. Then it writes the text to a file in the yard's home,
+`roles/<group>.<sha256>.md`, named and kept as the yard keeps the prompts it
+writes, and runs `yardr group set <group> prompt=<file>` as you. From then on
+it is a prompt like any other, with **Edit…** wherever it is shown. Where yardr
+refuses, the editor keeps the text with its words. The file then stays in
+`roles/`, and nothing reads it.
+
+**Undo** in the notice, or `cmd+z`, unsets the group's prompt again. The file
+stays on disk. Where the group names another prompt by then, nothing is
+changed and the notice says so. For a yard at an address, set the first prompt
+on its machine.
+
 ### Editing a stage file
 
 A stage file is the text a session in the stage reads when it starts. Every
@@ -1111,6 +1135,31 @@ stage. The drawer's Instructions tab draws the section under the file's head:
   the file stood as before its last save is known: the yard keeps that of its
   own files, and the window that of the last file it saved in a repository;
 - the line that says what the last save left.
+
+#### A text from a file
+
+In Build's panel **From File…** stands beside the stage file's **Edit…** or
+**Add Instructions…**, and beside the prompt's. It opens the system's file
+picker. The Markdown file you choose is read on this machine, and its text
+opens in the sheet at **Review Change**, line by line against what stands.
+**Back to Edit** has it in the field, and **Save** passes the same gate as an
+edit that was typed. A file dropped on the panel does the same: on the prompt
+it is for the prompt, and anywhere else for the stage file. The text lights up
+while a file is held over it.
+
+A file for a repository's flow is reviewed against the file at the tip of the
+depot's base, and saved as a commit. A directory depot's flow takes no file,
+nor does a prompt that no card can carry.
+
+One file is taken at a time: `.md` or `.markdown`, in UTF-8, with something in
+it and no control characters. It has 64 KB at the most, and one for a prompt 8
+KB, which is the yard's bound; a depot's own role file has 64 KB. What is
+refused is said under the text it was for (`notes.txt is no Markdown file
+(.md).`), and stands until another file is given or another stage is picked. A
+text that reads as the one that stands opens nothing, and a notice says so.
+Where another editor holds typed text, that one is to be finished or cancelled
+first. A Linux desktop with no file picker says why it could not choose one; a
+drop needs none.
 
 #### Where the flow's stage files come from
 
@@ -1489,8 +1538,9 @@ that text whole until you leave Build (the context drawer folds at 30):
 - an agents' stage reads its instructions, which is its stage file, and its
   group's prompt under them.
   A prompt has an Edit (below) where the read says a card can carry it; where
-  it says a card cannot, its reason stands where an Edit would, and a group
-  with no prompt says why;
+  it says a card cannot, its reason stands where an Edit would. A group with
+  no prompt says so, with **Add Prompt…** for the operator on the yard's
+  machine ([A group's first prompt](#a-groups-first-prompt));
 - a script's stage reads its command, whole and in the code face, with an Edit
   (below, for the operator on the yard's machine); a line under it says that
   the yard holds the command and not the file it names, so a script file is
@@ -1502,7 +1552,9 @@ that text whole until you leave Build (the context drawer folds at 30):
 A stage file has an **Edit…**, and an **Add Instructions…** where the stage has
 none, on every flow the yard stores and every git depot's own (see [Editing a
 stage file](#editing-a-stage-file)); a directory depot's names the file to edit
-in its folder. A line under the file says what the last save
+in its folder. **From File…** beside either, and beside the prompt's Edit,
+takes the text from a Markdown file, as a drop on the panel does ([A text from
+a file](#a-text-from-a-file)). A line under the file says what the last save
 left, with **Restore Prior Text…** under it, which stays when you look at its
 review and cancel. A broken `## Ask` in a file saved earlier is said in the
 context drawer's Instructions tab alone.

@@ -1543,6 +1543,8 @@ pub enum Undo {
     Command(Box<CommandRestore>),
     /// Build: how the group of an agents' stage runs.
     Runs(Box<GroupRestore>),
+    /// Build: the first prompt a group was given.
+    Prompt(Box<PromptRestore>),
     /// Build: the new line a depot was given.
     Line(Box<LineRestore>),
     /// A depot's line that was taken away.
@@ -1587,6 +1589,7 @@ impl NoticeAct {
             NoticeAct::Undo(Undo::Worker(_)) => "toast undo worker",
             NoticeAct::Undo(Undo::Command(_)) => "toast undo command",
             NoticeAct::Undo(Undo::Runs(_)) => "toast undo runs",
+            NoticeAct::Undo(Undo::Prompt(_)) => "toast undo prompt",
             NoticeAct::Undo(Undo::Line(_)) => "toast undo line",
             NoticeAct::Undo(Undo::LineGone(_)) => "toast undo delete line",
             NoticeAct::Undo(Undo::Group) => "toast undo group",
@@ -1608,6 +1611,7 @@ impl Undo {
             Undo::Flow(_) => "Delete Stage",
             Undo::Worker(_) => "Worker Change",
             Undo::Command(_) => "Command Change",
+            Undo::Prompt(_) => "Add Prompt",
             Undo::Line(_) => "New Line",
             Undo::LineGone(_) => "Delete Line",
             Undo::Group | Undo::Runs(_) => "Group Change",
@@ -1849,6 +1853,35 @@ impl GroupRestore {
                 (self.is.kind.is_empty() || served.kind == self.is.kind)
                     && served.model == self.is.model
             })
+    }
+}
+
+/// The first prompt a group was given in Build, as its Undo needs it: the
+/// depot whose line it was read in, the file the group names since and that
+/// file's digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptRestore {
+    pub depot: String,
+    pub group: String,
+    pub path: String,
+    pub digest: String,
+}
+
+impl PromptRestore {
+    /// Whether `line` reads the group as that write left it.
+    pub fn stands(&self, line: &Line) -> bool {
+        (line_group(line, &self.group))
+            .and_then(|group| group.prompt.as_ref())
+            .is_some_and(|prompt| prompt.path == self.path)
+    }
+
+    pub fn applied(self) -> Notice {
+        let text = format!("{} has a prompt now", self.group);
+        Notice::done(text).with(NoticeAct::Undo(Undo::Prompt(Box::new(self))))
+    }
+
+    pub fn undone(&self) -> Notice {
+        Notice::done(format!("{} has no prompt again", self.group))
     }
 }
 
@@ -14678,6 +14711,17 @@ pub fn build_cmd_held(typed: &str, stands: &str) -> Option<TextHeld> {
     (stands.trim() == typed).then_some(TextHeld::Stands)
 }
 
+/// The group of that name as the line reads it: the first of any stage's
+/// chain, since a group reads the same wherever it serves.
+pub fn line_group<'a>(line: &'a Line, name: &str) -> Option<&'a crate::api::LineGroup> {
+    line.flows
+        .iter()
+        .flat_map(|flow| &flow.stages)
+        .filter_map(|stage| stage.route.as_ref())
+        .flat_map(|route| &route.chain)
+        .find(|group| group.name == name)
+}
+
 /// The command the line reads for `group`, whole: where its first chain
 /// names it as an exec group. `None` where no stage the line reads is
 /// served by it.
@@ -15196,6 +15240,29 @@ impl PromptOwner {
 /// yard did not send reads as no change.
 pub fn line_prompt_moved(over: &str, now: Option<&LinePrompt>) -> bool {
     now.is_none_or(|now| now.digest != over)
+}
+
+/// The bytes a prompt may have, at the most: the yard's own bound for one it
+/// writes, past which no card shows it and `PutPrompt` refuses it.
+pub const PROMPT_MOST: usize = 8192;
+
+/// Whether `text` has characters no text the yard takes has: control
+/// characters, but for a line break and a tab.
+pub fn holds_controls(text: &str) -> bool {
+    text.chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+}
+
+/// Why a group's first prompt is not written as `text`, which the yard is not
+/// there to refuse: footplate writes that file itself.
+pub fn first_prompt_held(text: &str) -> Option<String> {
+    if text.len() > PROMPT_MOST {
+        return Some(format!(
+            "a prompt has {PROMPT_MOST} bytes at the most, and this one has {}",
+            text.len()
+        ));
+    }
+    holds_controls(text).then(|| "the text holds control characters".to_string())
 }
 
 /// Whether a prompt the line read is the depot's own role file: found in the

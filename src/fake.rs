@@ -1816,16 +1816,30 @@ fn shot_worker(state: &mut State, method: &str, body: &[u8]) -> Option<Value> {
         .split_terminator('\0')
         .collect::<Vec<_>>();
     if method == "ShotGroupSet" {
-        // Up to --, the window's own flags; then the group and `cmd=<it>`,
-        // the one setting the window sets.
-        let [.., name, setting] = args.as_slice() else {
+        // Up to --, the window's own flags; then the group and the one
+        // setting: `cmd=<it>`, or `prompt=<file>`, which is `--unset prompt`
+        // among the flags where it is taken back.
+        let [.., before, setting] = args.as_slice() else {
             return None;
         };
-        let given = setting.strip_prefix("cmd=")?;
-        let cmd = serde_json::from_str(given).unwrap_or_else(|_| given.to_string());
+        let unset = args.starts_with(&["--unset", "prompt"]);
+        // An unset has no setting after the group.
+        let name = if unset { setting } else { before };
+        let (key, value, read) = if unset {
+            ("prompt", Value::Null, Value::Null)
+        } else if let Some(path) = setting.strip_prefix("prompt=") {
+            let text = std::fs::read_to_string(path).ok()?;
+            let read = serde_json::json!({"path": path, "source": "file", "found": path,
+                "digest": digest(&text), "text": text, "carriable": true, "why": ""});
+            ("prompt", path.into(), read)
+        } else {
+            let given = setting.strip_prefix("cmd=")?;
+            let cmd = serde_json::from_str(given).unwrap_or_else(|_| given.to_string());
+            ("cmd", Value::from(cmd.clone()), cmd.into())
+        };
         let mut groups: Value = serde_json::from_str(&state.answers.get("Groups")?.body).ok()?;
         let rows = groups["result"].as_array_mut()?;
-        rows.iter_mut().find(|g| g["name"] == *name)?["config"]["cmd"] = cmd.clone().into();
+        rows.iter_mut().find(|g| g["name"] == *name)?["config"][key] = value;
         state.answers.get_mut("Groups")?.body = groups.to_string();
         let reply = state
             .answers_for
@@ -1835,9 +1849,11 @@ fn shot_worker(state: &mut State, method: &str, body: &[u8]) -> Option<Value> {
         for stage in
             (flows.iter_mut()).flat_map(|f| f["stages"].as_array_mut().into_iter().flatten())
         {
-            for group in stage["route"]["chain"].as_array_mut().into_iter().flatten() {
+            // Asked, not indexed: that would give a stage without a route one.
+            let chain = stage.pointer_mut("/route/chain");
+            for group in chain.and_then(Value::as_array_mut).into_iter().flatten() {
                 if group["name"] == *name {
-                    group["cmd"] = cmd.clone().into();
+                    group[key] = read.clone();
                 }
             }
         }

@@ -457,6 +457,8 @@ impl Footplate {
                 | "build-hover"
                 | "build-prompt-edit"
                 | "build-prompt-review"
+                | "build-prompt-add"
+                | "build-file-review"
                 | "build-delete-held"
                 | "build-delete-confirm"
                 | "build-delete-confirm-shared"
@@ -499,6 +501,7 @@ impl Footplate {
             | "build-hover"
             | "build-prompt-edit"
             | "build-prompt-review"
+            | "build-file-review"
             | "build-delete-held"
             | "build-delete-confirm"
             | "build-delete-confirm-shared"
@@ -514,6 +517,7 @@ impl Footplate {
                 cx.notify();
             }
             "build-agent"
+            | "build-prompt-add"
             | "build-agent-edit"
             | "build-agent-proposal"
             | "build-command"
@@ -701,7 +705,8 @@ impl Footplate {
     /// its line is read: `build-hover` holds the "+" after review in the fill
     /// the pointer gives it; `build-prompt-edit` is the reviewers' prompt in
     /// its sheet with the kit's line typed in it, and `build-prompt-review`
-    /// that sheet with Review… pressed, at its review; the rest pose Add's and
+    /// that sheet with Review… pressed, at its review; `build-file-review` is
+    /// that sheet over a first prompt from a file; the rest pose Add's and
     /// Delete's questions and toasts, and the form of a new line.
     fn shot_build_changes(&mut self, shot: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(read) = self
@@ -731,6 +736,17 @@ impl Footplate {
                 self.toggle_build_chat(window, cx)
             }
             "build-hover" => self.build_hot = Some(2),
+            // A first prompt for the group that works review, as a file gave it.
+            "build-file-review" => {
+                self.build_pick = Some(super::build::BuildPick {
+                    depot: "yardr".into(),
+                    flow: "default".into(),
+                    flow_type: String::new(),
+                    stage: "review".into(),
+                });
+                let text = "You review beads.\n\nRead the diff whole before the note, and run the tests the bead names.\nName the file and the line for each thing you send back.\n";
+                self.propose_prompt("yardr", "reviewers", text.into(), window, cx);
+            }
             "build-new-line" | "build-new-line-made" => self.shot_new_line(shot, window, cx),
             // The switch may be read later: the first frame that has a local
             // yardr opens it then (`sync_build_fields`).

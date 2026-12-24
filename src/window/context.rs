@@ -1655,12 +1655,23 @@ impl Footplate {
                 Some(group) => model::line_no_prompt_words(group).to_string(),
                 None => "No group serves this stage, so there is no prompt.".to_string(),
             };
-            return div().p(px(PANE_SIDE)).child(
-                div()
-                    .debug_selector(|| "context prompt none".to_string())
-                    .text_color(palette.faint)
-                    .child(words),
-            );
+            // A first prompt begun in Build is the same editor here.
+            let editor = group.and_then(|group| {
+                let owner = PromptOwner::Group(group.name.clone());
+                self.prompt_editor(depot, &owner, "context prompt", palette, cx)
+            });
+            return div()
+                .p(px(PANE_SIDE))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .debug_selector(|| "context prompt none".to_string())
+                        .text_color(palette.faint)
+                        .child(words),
+                )
+                .children(editor);
         };
         let key = select::key(("context prompt", depot, flow, &stage.stage));
         let mut tab = div().flex().flex_col().child(self.context_file_meta(

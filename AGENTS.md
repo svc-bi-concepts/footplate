@@ -378,6 +378,10 @@ The window, its state and the yard:
     leaves the file, the route and the group; where a stage cannot go it says
     why (`build_delete_held`).
 
+    A text of the panel is also given by a Markdown file, chosen or dropped
+    (`build/fromfile.rs`), and a group with no prompt its first one
+    (`build/prompt.rs`), both through `stagefile.rs`'s editor.
+
     The five forms are files of their own. Each stays as it was typed, its
     fields off, until the yard answers, and a refusal is said in it, or in the
     toast where it shows no longer or half of the change was made
@@ -406,6 +410,20 @@ The window, its state and the yard:
       still names the command the editor stands over (`write`), and its undo
       (`model::CommandRestore`, `build_undo_cmd`) writes the old one back
       under the same check.
+    - `src/window/build/fromfile.rs`: From File… and a drop on the panel.
+      `FileFor` says which text a file is for (the stage's instructions, or
+      with a group its prompt), `read_markdown` takes or refuses it (kind,
+      size, UTF-8, control characters, blank), and `take_files` opens the
+      editor at its review (`propose_stage_file`, `propose_prompt` in
+      `stagefile.rs`; a repository's file is read first, `RepoOpening`'s
+      `proposed`). A refusal stands at its text (`build_file_said`).
+    - `src/window/build/prompt.rs`: a group's first prompt (`adds_prompts`),
+      which `PutPrompt` refuses. The editor over none is
+      `StageEdit::adds_prompt`, and its Save, past the gate, is
+      `add_prompt_in`: the line is read again, `setup::Yardr::add_prompt`
+      writes the file in the yard's home as the yard names its own and points
+      the group at it. Its undo (`model::PromptRestore`, `build_undo_prompt`)
+      unsets it while the group still names that file.
     - `src/window/build/newline.rs`: a new line for a depot (`BuildNewLine`),
       in the track's place, on the page of a depot with no flow (`talk_flow`)
       or, where no depot has one, in All Depots' (`talk_arrivals`, both

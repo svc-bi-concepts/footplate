@@ -19,8 +19,8 @@
 //! stage are the model's rules (`build_routes`, `build_works`).
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, SharedString, Window, div,
-    prelude::*, px, rems,
+    AnyElement, App, Context, Div, Entity, ExternalPaths, Focusable, FontWeight, SharedString,
+    Window, div, prelude::*, px, rems,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -65,11 +65,14 @@ pub(crate) struct BuildPick {
 mod add;
 mod command;
 mod delete;
+mod fromfile;
 mod newline;
+mod prompt;
 mod runs;
 mod worker;
 pub(crate) use add::{BuildPlus, StationForm};
 pub(crate) use command::BuildCmd;
+pub(crate) use fromfile::FileFor;
 pub(crate) use newline::{BuildNewLine, NEW_LINE, NEW_LINE_KEY, Stood, first_line_depot, flowless};
 mod rename;
 pub(crate) use rename::BuildRename;
@@ -139,6 +142,7 @@ impl Footplate {
             model::Undo::Worker(worker) => &worker.depot,
             model::Undo::Command(command) => &command.depot,
             model::Undo::Runs(runs) => &runs.depot,
+            model::Undo::Prompt(prompt) => &prompt.depot,
             model::Undo::Line(line) => &line.depot,
             // It left the depot's page, or the one it was asked on.
             model::Undo::LineGone(line) => {
@@ -318,6 +322,7 @@ impl Footplate {
                 | Undo::Worker(_)
                 | Undo::Command(_)
                 | Undo::Runs(_)
+                | Undo::Prompt(_)
                 | Undo::Line(_)
                 | Undo::LineGone(_),
             ) => self.build_writes(),
@@ -439,6 +444,7 @@ impl Footplate {
         // in it goes with the pick, as Cancel drops it.
         self.build_cmd = None;
         self.build_rename = None;
+        self.build_file_said = None;
         cx.notify();
     }
 
@@ -1578,7 +1584,9 @@ impl Footplate {
                 && edit.pick.stage == stage.stage
         });
         let mut facts = self.build_facts(stage, worker, palette, cx);
-        if who == "agents" && group.is_some_and(|group| group.prompt.is_none()) {
+        // Where this window can give it one, that stands as a section instead.
+        let bare = who == "agents" && group.is_some_and(|group| group.prompt.is_none());
+        if bare && !self.adds_prompts() {
             facts = facts.child(fact(
                 "Group prompt",
                 fact_words("build read prompt none", "None"),
@@ -1636,16 +1644,26 @@ impl Footplate {
                 self.build_stage_read(depot, flow, stage, palette, cx),
             ));
             if let ("agents", Some(group)) = (who, group)
-                && let Some(prompt) = &group.prompt
+                && (group.prompt.is_some() || self.adds_prompts())
             {
                 column = column.child(section(
-                    self.build_prompt_read(depot, flow, stage, group, prompt, palette, cx),
+                    self.build_prompt_read(depot, flow, stage, group, palette, cx),
                 ));
             }
         }
-        div()
-            .debug_selector(|| "build panel".to_string())
-            .p_6()
+        let panel = div().debug_selector(|| "build panel".to_string()).p_6();
+        // A file dropped beside the texts is for the instructions. A script
+        // reads none.
+        let to = FileFor {
+            stage: StageAt::of(depot, flow, &stage.stage),
+            group: None,
+        };
+        panel
+            .when(who != "script", |el| {
+                el.on_drop(cx.listener(move |this, files: &ExternalPaths, window, cx| {
+                    this.take_files(to.clone(), files.paths().to_vec(), window, cx)
+                }))
+            })
             .child(column)
             .into_any_element()
     }
@@ -1827,7 +1845,9 @@ impl Footplate {
     /// The stage file read in place: its name, its first eight lines and
     /// the fold, with Edit… (Add Instructions… where the stage has none),
     /// which opens the sheet, on every flow whose source the window knows: a
-    /// repository's too, whose file is read first. What a save of the file
+    /// repository's too, whose file is read first. From File… beside it, or a
+    /// file dropped here, opens the sheet at the review of a Markdown file's
+    /// text (`build/fromfile.rs`). What a save of the file
     /// left stands under the read, with its way back. On a directory depot's
     /// flow, and one of a source it does not know, the stage file's section
     /// (`stage_file_source`) stands under it instead.
@@ -1877,6 +1897,12 @@ impl Footplate {
                     }
                 }))
         });
+        let to = FileFor {
+            stage: at.clone(),
+            group: None,
+        };
+        let from =
+            (edit.is_some()).then(|| self.file_button("build read stagefile", to.clone(), cx));
         let control = (discuss.is_some() || edit.is_some()).then(|| {
             div()
                 .flex()
@@ -1884,6 +1910,7 @@ impl Footplate {
                 .items_center()
                 .gap_2()
                 .children(discuss)
+                .children(from)
                 .children(edit)
                 .into_any_element()
         });
@@ -1921,7 +1948,7 @@ impl Footplate {
                 read = read.children(section);
             }
         }
-        read
+        self.takes_file(read, "build read stagefile", to, palette, cx)
     }
 
     /// The way back that the line of a save names, under that line: the
@@ -1954,8 +1981,11 @@ impl Footplate {
 
     /// The group's prompt read in place, as the stage file is, with an Edit
     /// where the read says a card can carry it: a prompt that no card can
-    /// carry has its reason where an Edit would stand. Edit opens the editor in a sheet over the pane; what
-    /// a save of the prompt left stands under the read.
+    /// carry has its reason where an Edit would stand. Edit opens the editor in
+    /// a sheet over the pane, and From File… or a file dropped here opens it at
+    /// the review of that file's text; what a save of the prompt left stands
+    /// under the read. A group that names no prompt has Add Prompt… in Edit's
+    /// place, over the same sheet (`build/prompt.rs`).
     #[allow(clippy::too_many_arguments)]
     fn build_prompt_read(
         &self,
@@ -1963,27 +1993,68 @@ impl Footplate {
         flow: &LineFlow,
         stage: &LineStage,
         group: &LineGroup,
-        prompt: &LinePrompt,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
         let owner = PromptOwner::Group(group.name.clone());
+        let to = FileFor {
+            stage: StageAt::of(depot, flow, &stage.stage),
+            group: Some(group.name.clone()),
+        };
+        let from = |this: &Self, edit: Button, cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(this.file_button("build read prompt", to.clone(), cx))
+                .child(edit)
+                .into_any_element()
+        };
+        let read_key = select::key((
+            "build prompt",
+            depot,
+            &flow.name,
+            &flow.flow_type,
+            &stage.stage,
+            &group.name,
+        ));
+        let key = text_key(depot, flow, &stage.stage, &format!("prompt {}", group.name));
+        let Some(prompt) = &group.prompt else {
+            let (of, name) = (depot.to_string(), group.name.clone());
+            let add = ui::button_bezel("build read prompt add", "Add Prompt…")
+                .disabled(self.line_stale())
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.add_prompt(&of, &name, window, cx)),
+                );
+            let read = self.build_read(
+                "prompt",
+                key,
+                read_key,
+                "Group prompt",
+                None,
+                None,
+                format!("No prompt for {}.", group.name),
+                Some(from(self, add, cx)),
+                palette,
+                cx,
+            );
+            return self.takes_file(read, "build read prompt", to, palette, cx);
+        };
         let control = match (model::prompt_editable(prompt), prompt.why.is_empty()) {
             (true, _) => {
                 let (depot, owner, prompt) = (depot.to_string(), owner.clone(), prompt.clone());
-                Some(
-                    ui::button_bezel("build read prompt edit", "Edit…")
-                        .disabled(self.line_stale())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.edit_prompt(&depot, &owner, &prompt, window, cx);
-                            // The sheet opens at its top, however far down
-                            // the page its button was.
-                            if this.prompt_edit_at(&depot, &owner).is_some() {
-                                this.decision.set_offset(gpui::point(px(0.), px(0.)));
-                            }
-                        }))
-                        .into_any_element(),
-                )
+                let edit = ui::button_bezel("build read prompt edit", "Edit…")
+                    .disabled(self.line_stale())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.edit_prompt(&depot, &owner, &prompt, window, cx);
+                        // The sheet opens at its top, however far down
+                        // the page its button was.
+                        if this.prompt_edit_at(&depot, &owner).is_some() {
+                            this.decision.set_offset(gpui::point(px(0.), px(0.)));
+                        }
+                    }));
+                Some(from(self, edit, cx))
             }
             (false, false) => Some(
                 div()
@@ -1998,15 +2069,8 @@ impl Footplate {
         };
         let mut read = self.build_read(
             "prompt",
-            text_key(depot, flow, &stage.stage, &format!("prompt {}", group.name)),
-            select::key((
-                "build prompt",
-                depot,
-                &flow.name,
-                &flow.flow_type,
-                &stage.stage,
-                &group.name,
-            )),
+            key,
+            read_key,
             "Group prompt",
             Some(model::build_path_words(&prompt.path, 2)),
             (!prompt.text.is_empty()).then_some(prompt.text.as_str()),
@@ -2018,7 +2082,7 @@ impl Footplate {
         if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "build prompt", palette, cx) {
             read = read.child(saved);
         }
-        read
+        self.takes_file(read, "build read prompt", to, palette, cx)
     }
 
     /// One text read in place: its head with its title and path and, at the
@@ -2060,6 +2124,8 @@ impl Footplate {
             .flex()
             .flex_row()
             .items_center()
+            // Where the buttons leave the title no room they go under it.
+            .flex_wrap()
             .gap_2()
             .min_h(px(32.))
             .child(read_title(title))
@@ -2654,6 +2720,7 @@ pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
             model::line_group_cmd(line, &edit.group).is_some_and(|now| now == edit.is)
         }
         model::Undo::Runs(edit) if line.depot == edit.depot => edit.holds(line),
+        model::Undo::Prompt(added) if line.depot == added.depot => added.stands(line),
         // The depot follows the line it was given, as it was given it.
         model::Undo::Line(made) if line.depot == made.depot => (line.flows.iter()).any(|flow| {
             flow.flow_type.is_empty()

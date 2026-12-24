@@ -279,6 +279,8 @@ pub const STATES: &[&str] = &[
     "build-hover",
     "build-prompt-edit",
     "build-prompt-review",
+    "build-prompt-add",
+    "build-file-review",
     "build-delete-held",
     "build-delete-confirm",
     "build-delete-confirm-shared",
@@ -3641,6 +3643,8 @@ fn populate(yard: &Yard, state: &str) {
         | "build-hover"
         | "build-prompt-edit"
         | "build-prompt-review"
+        | "build-prompt-add"
+        | "build-file-review"
         | "build-delete-held"
         | "build-delete-confirm"
         | "build-delete-confirm-shared"
@@ -6834,6 +6838,8 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-hover"
             | "build-prompt-edit"
             | "build-prompt-review"
+            | "build-prompt-add"
+            | "build-file-review"
             | "build-delete-held"
             | "build-delete-confirm"
             | "build-delete-confirm-shared"
@@ -7098,9 +7104,15 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
             | "build-person"
             | "build-prompt-edit"
             | "build-prompt-review"
+            | "build-prompt-add"
+            | "build-file-review"
     ) || state.starts_with("build-repo-")
     {
         build_texts(&mut default);
+    }
+    // The group that works review names no prompt yet.
+    if matches!(state, "build-prompt-add" | "build-file-review") {
+        default["stages"][2]["route"]["chain"][0]["prompt"] = serde_json::Value::Null;
     }
     if state.starts_with("build-repo-") {
         default["source"] = json!(format!("repo@{}", &BUILD_REPO_COMMIT[..7]));
@@ -9468,6 +9480,8 @@ mod tests {
                 | "build-hover"
                 | "build-prompt-edit"
                 | "build-prompt-review"
+                | "build-prompt-add"
+                | "build-file-review"
                 | "build-delete-held"
                 | "build-delete-confirm"
                 | "build-delete-confirm-shared"
@@ -9736,7 +9750,9 @@ mod tests {
                             assert_eq!(file.is_some(), texts, "{state}");
                             assert_eq!(
                                 group.is_some_and(|group| group.prompt.is_some()),
-                                texts,
+                                // Two are of the first prompt of its group.
+                                texts
+                                    && !matches!(*state, "build-prompt-add" | "build-file-review"),
                                 "{state}"
                             );
                             if texts {
@@ -9749,8 +9765,8 @@ mod tests {
                                 assert_eq!(file.path, home, "{state}");
                                 // Twelve lines, which the panel folds at eight.
                                 assert_eq!(file.text.lines().count(), 12, "{state}");
-                                let prompt = group.unwrap().prompt.as_ref().unwrap();
-                                assert!(prompt.carriable, "{state}");
+                                let prompt = group.unwrap().prompt.as_ref();
+                                assert!(prompt.is_none_or(|prompt| prompt.carriable), "{state}");
                                 let approved = &stages[3];
                                 let ask = approved.stage_file.as_ref().unwrap();
                                 assert!(ask.text.contains("\n## Ask\n"), "{state}");
@@ -11190,6 +11206,27 @@ mod tests {
             }
         }
         assert!(tried > 0, "the demo has a line that can go");
+    }
+
+    /// The first prompt of a group stands in the shot's line as Add Prompt
+    /// has it written, and goes again with the Undo.
+    #[test]
+    fn a_first_prompt_of_a_shot_comes_and_goes() {
+        let yard = Yard::start();
+        populate(&yard, "build-prompt-add");
+        let tmp = tempfile::tempdir().unwrap();
+        let mut yardr = shot_s_yardr(&yard, tmp.path());
+        yardr.home = Some(tmp.path().join("yard"));
+        let read = || {
+            let line = yard.client().line("yardr").unwrap();
+            let group = crate::model::line_group(&line, "reviewers").unwrap();
+            (group.prompt.as_ref()).map(|prompt| (prompt.path.clone(), prompt.digest.clone()))
+        };
+        assert_eq!(read(), None);
+        let added = yardr.add_prompt("reviewers", "Mind the yard.\n").unwrap();
+        assert_eq!(read(), Some(added));
+        yardr.unset_prompt("reviewers").unwrap();
+        assert_eq!(read(), None);
     }
 
     #[test]

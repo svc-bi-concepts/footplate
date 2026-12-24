@@ -15,7 +15,8 @@ fn proposes(yard: &Yard, seq: u64, from: &str, (flow, stage): (&str, &str), text
 /// The sheet's one button puts the stage and the text as typed in the
 /// yardmaster's line, unsent. The answer opens at the sheet's review: another
 /// takes its place, a text the conversation does not hold is not written over,
-/// Cancel drops it, and Save writes it as any other change.
+/// Cancel drops it, and Save writes it as any other change. A text from a file
+/// opens in the same sheet, and neither takes the other's place.
 #[gpui::test]
 fn a_stage_file_is_drafted_with_the_yardmaster(cx: &mut TestAppContext) {
     let yard = Yard::start();
@@ -160,6 +161,44 @@ fn a_stage_file_is_drafted_with_the_yardmaster(cx: &mut TestAppContext) {
         let said = &v.model.as_ref().unwrap().notice.text;
         assert!(said.contains("the one that stands"), "{said}");
     });
+    click_on(cx, "build stagefile review editor cancel");
+
+    // A file chosen in the picker once a proposal stands at its review does
+    // not take its place, nor a proposal that of a file's text: each is said.
+    let holds = |view: &Entity<Footplate>, cx: &mut VisualTestContext, text: &str| {
+        wait(cx, "why it did not open", |cx| {
+            view.read_with(cx, |v, _| {
+                let said = &v.model.as_ref().unwrap().notice.text;
+                said.contains("inish or cancel the open edit")
+            })
+        });
+        assert_eq!(stage_typed(view, cx).as_deref(), Some(text));
+        view.update(cx, |v, cx| v.notice(String::new(), cx));
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("review.md");
+    std::fs::write(&path, "From a file.\n").unwrap();
+    let last = "The last draft.\n";
+    proposes(&yard, 25, "yardmaster", ("default", "review"), last);
+    wait(cx, "the proposal", |cx| {
+        drawn(cx, "review draft 25 0") && drawn(cx, "build read stagefile file")
+    });
+    click_on(cx, "build read stagefile file");
+    click_on(cx, "review draft 25 0");
+    wait(cx, "its review", |cx| {
+        stage_typed(&view, cx).as_deref() == Some(last)
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+    holds(&view, cx, last);
+    click_on(cx, "build stagefile review editor cancel");
+    wait(cx, "the panel", |cx| drawn(cx, "build read stagefile file"));
+    click_on(cx, "build read stagefile file");
+    cx.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+    wait(cx, "the file's review", |cx| {
+        stage_typed(&view, cx).as_deref() == Some("From a file.\n")
+    });
+    click_on(cx, "review draft 25 0");
+    holds(&view, cx, "From a file.\n");
 }
 
 /// From the conversation in Crew a proposal opens its flow in Build first, and

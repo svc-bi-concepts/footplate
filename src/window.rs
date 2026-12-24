@@ -793,6 +793,9 @@ pub struct Footplate {
     repo_opening: Option<stagefile::RepoOpening>,
     /// A stage file the yardmaster proposed, until its review is open.
     stage_proposal: Option<stagefile::StageProposal>,
+    /// Why the last file given for a text of Build's panel was not taken, and
+    /// which text it was for, until another is given.
+    build_file_said: Option<(build::FileFor, String)>,
     /// What the last stage file or prompt save left under it, until another
     /// is made or the yard is left.
     stage_saved: Option<stagefile::StageSaved>,
@@ -1958,6 +1961,7 @@ impl Footplate {
             stage_edit: None,
             repo_opening: None,
             stage_proposal: None,
+            build_file_said: None,
             stage_saved: None,
             line_filing: false,
             line_filed: None,
@@ -2686,6 +2690,7 @@ mod tests {
     // file's top gives it the helpers of this one.
     mod adding_yard;
     mod answer_in_place;
+    mod build_files;
     mod build_track;
     mod caret;
     mod colours;

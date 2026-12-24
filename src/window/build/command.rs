@@ -42,8 +42,8 @@ const CMD_BLANK: &str = "Type the command to run.";
 /// is not the one the write was held to, and whether the group works no stage
 /// of the depot any more, which leaves its editor no place.
 #[derive(Default)]
-struct Refused {
-    why: String,
+pub(super) struct Refused {
+    pub(super) why: String,
     stands: Option<String>,
     gone: bool,
 }
@@ -278,10 +278,11 @@ impl Footplate {
         );
     }
 
-    /// Runs one write of a command off the window's thread and reads the
-    /// line again after it, written or not. `done` says what the toast says,
-    /// or `None` where the refusal stands somewhere else.
-    fn write_command(
+    /// Runs one write of a command, or an Undo of a first prompt, off the
+    /// window's thread and reads the line again after it, written or not.
+    /// `done` says what the toast says, or `None` where the refusal stands
+    /// somewhere else.
+    pub(super) fn write_command(
         &mut self,
         depot: String,
         apply: impl FnOnce(&Client) -> Result<Notice, Refused> + Send + 'static,

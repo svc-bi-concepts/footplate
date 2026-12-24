@@ -162,6 +162,19 @@ fn an_undo_holds_while_the_line_reads_as_the_write_left_it() {
     assert!(undo_holds(&command("scripts/assemble --squash"), &before));
     assert!(!undo_holds(&command("scripts/land"), &before));
 
+    let prompt = |path: &str| {
+        model::Undo::Prompt(Box::new(model::PromptRestore {
+            depot: "yardr".into(),
+            group: "reviewers".into(),
+            path: path.into(),
+            digest: String::new(),
+        }))
+    };
+    let named = model::line_group(&before, "reviewers").unwrap();
+    let named = &named.prompt.as_ref().unwrap().path;
+    assert!(undo_holds(&prompt(named), &before));
+    assert!(!undo_holds(&prompt("/elsewhere.md"), &before));
+
     let text = model::line_flow_json(&before.flows[0].stages);
     let made = |flow: &str, text: &str| {
         model::Undo::Line(Box::new(model::LineRestore {

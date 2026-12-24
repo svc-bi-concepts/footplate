@@ -1710,6 +1710,7 @@ impl Footplate {
         self.build_worker = None;
         self.build_new_line = None;
         self.build_undo = None;
+        self.build_file_said = None;
         self.build_return = None;
         self.usage_open = false;
         self.build_delete = None;
@@ -4726,6 +4727,7 @@ impl Footplate {
                 model::Undo::Worker(restore) => self.undo_worker(*restore, cx),
                 model::Undo::Command(restore) => self.build_undo_cmd(*restore, cx),
                 model::Undo::Runs(restore) => self.undo_runs(*restore, cx),
+                model::Undo::Prompt(restore) => self.build_undo_prompt(*restore, cx),
                 model::Undo::Line(restore) => self.undo_new_line(*restore, cx),
                 model::Undo::LineGone(gone) => self.undo_delete_line(*gone, cx),
                 model::Undo::Group => self.undo_group_save(cx),

@@ -12,7 +12,8 @@
 //! program (`login_shell_path`) and where one is fetched to (`fetch`). The
 //! login shells in all of it are doctor's own, and the two questions
 //! `fetch::Machine` asks: where yardr is, and the PATH a terminal starts
-//! with. The one file written is a shell's startup file, one line of it, and
+//! with. Build writes a group’s first prompt (see [`Yardr::add_prompt`]).
+//! Setup writes one line of a shell’s startup file, and
 //! only on the person's yes ([`Reach::add`]), so that a terminal finds the
 //! programs that are fetched to `~/.local/bin`.
 
@@ -138,6 +139,67 @@ pub fn group_setting(key: &str, value: &str) -> String {
         Ok(_) => format!("{key}={}", Value::from(value)),
         Err(_) => format!("{key}={value}"),
     }
+}
+
+/// The name the yard gives the file of a group's prompt: the group's, in the
+/// letters every file system takes, and the digest of the text.
+fn prompt_file(group: &str, digest: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let name: String = (group.chars())
+        .map(|c| if plain(c) { c } else { '_' })
+        .collect();
+    format!("{name}.{digest}.md")
+}
+
+/// Writes `text` to `path`, which only its owner reads and nobody writes, as
+/// the yard does. The file is named by its text, so one that stands with it
+/// is that file already, and one with another text is not written over.
+fn keep_prompt(path: &Path, text: &str) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o400);
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            // A name left by an earlier Save may be reused only for the
+            // same private, read-only file. Never follow a link or wait on
+            // a pipe, and bound the comparison even if the file grows.
+            if !fs::symlink_metadata(path)?.is_file() {
+                return Err(err);
+            }
+            let mut read = OpenOptions::new();
+            read.read(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::custom_flags(
+                &mut read,
+                libc::O_NOFOLLOW | libc::O_NONBLOCK,
+            );
+            let prior = read.open(path)?;
+            let meta = prior.metadata()?;
+            if !meta.is_file() || meta.len() != text.len() as u64 {
+                return Err(err);
+            }
+            #[cfg(unix)]
+            if std::os::unix::fs::MetadataExt::mode(&meta) & 0o777 != 0o400 {
+                return Err(err);
+            }
+            let mut bytes = Vec::new();
+            prior.take(meta.len() + 1).read_to_end(&mut bytes)?;
+            return match bytes == text.as_bytes() {
+                true => Ok(()),
+                false => Err(err),
+            };
+        }
+        Err(err) => return Err(err),
+    };
+    (file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all()))
+    .inspect_err(|_| {
+        // Half a text under the name of the whole one.
+        let _ = fs::remove_file(path);
+    })
 }
 
 impl Yardr {
@@ -274,6 +336,58 @@ impl Yardr {
         let mut names = vec![group];
         names.extend(settings.iter().map(String::as_str));
         self.run(&words, &names)?.done("group set").map(|_| ())
+    }
+
+    /// Gives a herdr group its first prompt and keeps the rest of the group:
+    /// the file it names from then on, and that file's digest. The text goes
+    /// in the yard's home as the yard keeps a prompt it writes itself,
+    /// `roles/<group>.<sha256>.md` and read-only, so that `PutPrompt` saves
+    /// over it later: that call refuses a file that stands anywhere else. A
+    /// file that `group set` was not told of stays: one that did not answer
+    /// may have set it, and a group that names a file which is gone starts
+    /// no session.
+    pub fn add_prompt(&self, group: &str, text: &str) -> Result<(String, String), String> {
+        let digest = crate::fetch::sha256(text.as_bytes());
+        let roles = self.yard_home()?.join("roles");
+        let path = roles.join(prompt_file(group, &digest));
+        fs::create_dir_all(&roles)
+            .and_then(|()| {
+                if !fs::symlink_metadata(&roles)?.is_dir() {
+                    return Err(io::Error::other("roles must be a directory, not a link"));
+                }
+                keep_prompt(&path, text)
+            })
+            .map_err(|err| format!("{} could not be written: {err}", path.display()))?;
+        let path = path
+            .to_str()
+            .ok_or("the yard's home has a name that is not UTF-8")?;
+        self.run(&["group", "set"], &[group, &format!("prompt={path}")])?
+            .done("group set")?;
+        Ok((path.to_string(), digest))
+    }
+
+    /// The group names no prompt any more.
+    pub fn unset_prompt(&self, group: &str) -> Result<(), String> {
+        self.run(&["group", "set", "--unset", "prompt"], &[group])?
+            .done("group set")
+            .map(|_| ())
+    }
+
+    /// The directory of the yard these commands are of, whole: the one named,
+    /// or with none the one yardr takes by itself.
+    fn yard_home(&self) -> Result<PathBuf, String> {
+        let home = self.home.as_deref();
+        #[cfg(all(debug_assertions, unix))]
+        let home = crate::shot::command_home()?.or(home);
+        let home = match home {
+            Some(home) => home.to_path_buf(),
+            // A test never writes in the person's own yard.
+            None if cfg!(test) => return Err("The test named no home.".into()),
+            None => (crate::api::socket_path().parent())
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        };
+        std::path::absolute(home).map_err(|err| format!("The yard's home was not found: {err}"))
     }
 
     pub fn add_route(&self, stage: &str, depot: &str, group: &str) -> Result<String, String> {
@@ -3200,6 +3314,60 @@ mod tests {
                 assert_eq!(yardr.depot_pointer("essays", "design").unwrap(), None);
             }
         }
+    }
+
+    /// A group's first prompt is a file of the yard's home, named as the yard
+    /// names its own and read-only, and `group set` names it by its whole
+    /// path; the same text again is the same file. Another text under that
+    /// name is not written over, and nothing is set then.
+    #[test]
+    fn a_first_prompt_is_a_file_the_group_is_told_of() {
+        let dir = tempfile::tempdir().unwrap();
+        let yardr = yardr(dir.path());
+        standin::answers(&yardr.program, "group-set", 0, &json!({"name": "a/b c"}));
+        let digest = crate::fetch::sha256(b"Mind it.\n");
+        let home = dir.path().join("home/.yardr");
+        let file = home.join(format!("roles/a_b_c.{digest}.md"));
+        let added = Ok((file.to_str().unwrap().to_string(), digest));
+        assert_eq!(yardr.add_prompt("a/b c", "Mind it.\n"), added);
+        assert_eq!(yardr.add_prompt("a/b c", "Mind it.\n"), added);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "Mind it.\n");
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |file: &Path| fs::metadata(file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&file), 0o400);
+        yardr.unset_prompt("a/b c").unwrap();
+        let flags = format!("[--json] [--home] [{}] [--] [a/b c]", home.display());
+        let set = format!("[group] [set] {flags} [prompt={}]", file.display());
+        assert_eq!(
+            standin::calls(&yardr.program),
+            [
+                set.clone(),
+                set,
+                format!("[group] [set] [--unset] [prompt] {flags}")
+            ]
+        );
+
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(yardr.add_prompt("a/b c", "Mind it.\n").is_err());
+        fs::write(&file, "Another.\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(yardr.add_prompt("a/b c", "Mind it.\n").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "Another.\n");
+
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        let other = outside.join("other.md");
+        fs::write(&other, "Mind it.\n").unwrap();
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o400)).unwrap();
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&other, &file).unwrap();
+        assert!(yardr.add_prompt("a/b c", "Mind it.\n").is_err());
+        fs::remove_file(&file).unwrap();
+        fs::remove_dir(home.join("roles")).unwrap();
+        std::os::unix::fs::symlink(&outside, home.join("roles")).unwrap();
+        assert!(yardr.add_prompt("a/b c", "Mind it.\n").is_err());
+        assert!(!outside.join(file.file_name().unwrap()).exists());
+        assert_eq!(standin::calls(&yardr.program).len(), 3);
     }
 
     /// The switch's commands are arguments too: status, down with and
