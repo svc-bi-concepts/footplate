@@ -364,9 +364,14 @@ The window, its state and the yard:
     whole flow over whatever stands, so `flow_now` reads the flow right before
     each write and its Undo, and one that changed since is not written over.
 
-    What the local operator changes of the line itself (its stages, who works
-    them, a script's command, a depot's new line) is written at once, by the
-    switch's yardr, with no mail and no card (`build_writes`, `station_cli`);
+    What the operator changes of the line itself (its stages, who works
+    them, a script's command, a depot's new line) goes by `line_changes`. On
+    this machine it is written at once, by the switch's yardr, with no mail and
+    no card (`LineChanges::Here`, `build_writes`, `station_cli`). A yard at an
+    address takes no such write: the same forms put `model::LineAsked`'s words
+    in the yardmaster's line, unsent (`LineChanges::Asked`, `ask_for_line`),
+    and their button says so (`line_act`), but for how a group runs, which
+    `runs.rs` writes there too;
     the save of a stage file or a prompt is `stagefile.rs`'s, with its review
     and its gate. `build_set_flow` puts a flow (`setup::Yardr::set_flow`),
     reads the line again and keeps the one undo (`Footplate::build_undo`),
@@ -440,7 +445,8 @@ The window, its state and the yard:
       `Yardr::flows` again (`flow set` replaces a flow of the name), writes
       `model::smallest_flow_json` or `Yardr::store_flow`'s copy with its stage
       files, and points the depot last (`Yardr::point_depot`); a refusal takes
-      the flow back out. Its undo (`model::LineRestore`, whose `previous` is
+      the flow back out. For a yard at an address the flows are the ones its
+      depots follow (`followed_flows`). Its undo (`model::LineRestore`, whose `previous` is
       `Yardr::depot_pointer`; `unmake_line`) points the depot back and removes
       the flow, but not one that reads otherwise than it was made
       (`LineRestore::text`; one that was not read then has no Undo), and
@@ -468,12 +474,26 @@ The window, its state and the yard:
       moved was changed or removed). Discuss is here too
       (`build_discuss_stage`): it opens the yardmaster's line with the stage's
       file named and the lines selected in it quoted.
+
+      The line itself is renamed by the same `BuildRename`, whose pick names no
+      stage then (`BuildPick::line`, `is_line`), in Build's head (`build_name`),
+      from a line's menu and the File menu (`line_to_rename`,
+      `build_rename_line_in`). yardr has no such command, so `rename_line`
+      writes the flow under the new name with its stage files, points every
+      depot there and removes the old one last, and puts all back at a refusal;
+      a linked yard's intake on the old name refuses it first, which yardr does
+      not check. Its undo (`model::LineNamed`) is the same rename back. The
+      yard tells of it before the write has answered: `Model::follow_rename`
+      has the open flow go on under its new name, and `build_line_follows` the
+      panel's pick.
     - `src/window/build/runs.rs`: how the group of an agents' stage runs, its
       harness, model and limit (`RunsEdit`, a part of `WorkerEdit`, so that
       they share a Save's answer, Cancel and Esc; `runs_changed`). What is
       `Picked` stands over the group as it is read. Save and Undo are one
       `Yardr::set_group` of the changed keys (`plan`), held to the group read
-      right before (`write`); `also_works` names the group's other stages. A
+      right before (`write`), and for a yard at an address one
+      `PutGroupSettings` (`By::Yard`, `put`), which takes no harness, so that
+      it is no list there; `also_works` names the group's other stages. A
       group with arguments keeps its harness (`harnesses`), since `group set`
       would start the other one with them. Its undo is `model::GroupRestore`.
     - `src/window/build/worker.rs`: who works a stage that is there

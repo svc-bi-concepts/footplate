@@ -1549,6 +1549,8 @@ pub enum Undo {
     Line(Box<LineRestore>),
     /// A depot's line that was taken away.
     LineGone(Box<LineGone>),
+    /// Build: a line that was given another name.
+    LineNamed(Box<LineNamed>),
     /// The Yard view: the last save of a group's settings.
     Group,
     /// The Yard view: the last change of a route.
@@ -1592,6 +1594,7 @@ impl NoticeAct {
             NoticeAct::Undo(Undo::Prompt(_)) => "toast undo prompt",
             NoticeAct::Undo(Undo::Line(_)) => "toast undo line",
             NoticeAct::Undo(Undo::LineGone(_)) => "toast undo delete line",
+            NoticeAct::Undo(Undo::LineNamed(_)) => "toast undo rename line",
             NoticeAct::Undo(Undo::Group) => "toast undo group",
             NoticeAct::Undo(Undo::Route) => "toast undo route",
             NoticeAct::Undo(Undo::Depot) => "toast undo depot",
@@ -1614,6 +1617,7 @@ impl Undo {
             Undo::Prompt(_) => "Add Prompt",
             Undo::Line(_) => "New Line",
             Undo::LineGone(_) => "Delete Line",
+            Undo::LineNamed(_) => "Rename Line",
             Undo::Group | Undo::Runs(_) => "Group Change",
             Undo::Route => "Route Change",
             Undo::Depot => "Depot Change",
@@ -1694,6 +1698,220 @@ impl LineGone {
     pub fn undone(&self) -> Notice {
         let follows = line_follows(&self.depot, &self.flow_type, true, &self.flow);
         Notice::done(format!("{follows} again"))
+    }
+}
+
+/// A line that was given another name, as its Undo needs it, which gives it the
+/// old one back: the depot and the type of bead it was renamed from (empty for
+/// the depot's own), and the two names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineNamed {
+    pub depot: String,
+    pub flow_type: String,
+    pub from: String,
+    pub to: String,
+}
+
+impl LineNamed {
+    /// The same line on its way back.
+    pub fn back(self) -> Self {
+        Self {
+            from: self.to,
+            to: self.from,
+            ..self
+        }
+    }
+
+    /// `depots` is how many follow the line, which all go with it.
+    pub fn applied(self, depots: usize) -> Notice {
+        Notice::done(self.said(depots)).with(NoticeAct::Undo(Undo::LineNamed(Box::new(self))))
+    }
+
+    pub fn undone(&self, depots: usize) -> Notice {
+        Notice::done(self.said(depots))
+    }
+
+    fn said(&self, depots: usize) -> String {
+        let renamed = format!("{} renamed to {}", self.from, self.to);
+        match depots {
+            0 | 1 => renamed,
+            all => format!("{renamed} in {all} depots"),
+        }
+    }
+}
+
+/// Why a line can't be called `name`, by yardr's rule for the name of a flow.
+/// It is wider than a stage's, which names a file.
+pub fn line_name_malformed(name: &str) -> Option<&'static str> {
+    let first = name
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_alphanumeric());
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    match first && name.bytes().all(plain) {
+        true => None,
+        false if first => Some("A name has letters, digits, dots, dashes and underscores only."),
+        false => Some("A name starts with a letter or a digit."),
+    }
+}
+
+/// A change of a line that a yard takes from its own machine alone, as the
+/// yardmaster of a yard at an address is asked for it: the person reads the
+/// words in their line and sends them.
+#[derive(Debug)]
+pub enum LineAsked<'a> {
+    /// The line gets another name.
+    Renamed { line: &'a str, to: &'a str },
+    /// A stage between two that stand.
+    StageAdded {
+        line: &'a str,
+        stage: &'a str,
+        after: &'a str,
+        before: &'a str,
+        worker: WorkerAsked<'a>,
+    },
+    /// A stage goes, and the beads that would come to it go `onto` another.
+    StageRemoved {
+        line: &'a str,
+        stage: &'a str,
+        onto: &'a str,
+    },
+    StageRenamed {
+        line: &'a str,
+        stage: &'a str,
+        to: &'a str,
+    },
+    /// Another group works a stage.
+    StageWorked {
+        line: &'a str,
+        stage: &'a str,
+        worker: WorkerAsked<'a>,
+    },
+    /// The command a group runs.
+    Command { group: &'a str, cmd: &'a str },
+    /// A new line for a depot, or its beads of the type `kind`: a copy of
+    /// another, or the smallest where `copy` is empty.
+    Made {
+        depot: &'a str,
+        kind: &'a str,
+        line: &'a str,
+        copy: &'a str,
+    },
+    /// A depot's line goes, or this depot alone where others follow it.
+    Removed {
+        depot: &'a str,
+        kind: &'a str,
+        line: &'a str,
+        shared: bool,
+    },
+}
+
+/// Who is to work a stage: a group that is there, or a new one.
+#[derive(Debug)]
+pub enum WorkerAsked<'a> {
+    Group(&'a str),
+    Agents {
+        group: &'a str,
+        like: &'a str,
+    },
+    People {
+        group: &'a str,
+        members: &'a [String],
+    },
+    Command {
+        group: &'a str,
+        cmd: String,
+    },
+}
+
+impl WorkerAsked<'_> {
+    /// What is asked for so that `what` is worked by it.
+    fn words(&self, what: &str) -> String {
+        let (group, made) = match self {
+            WorkerAsked::Group(group) => return format!("have {group} work {what}"),
+            WorkerAsked::Agents { group, like } => (group, format!("agents set up like {like}")),
+            WorkerAsked::People { group, members } => {
+                let members: Vec<&str> = members.iter().map(String::as_str).collect();
+                (group, build_names(&members))
+            }
+            WorkerAsked::Command { group, cmd } => (group, format!("the command `{cmd}`")),
+        };
+        format!("make a new group {group} ({made}) and have it work {what}")
+    }
+}
+
+impl LineAsked<'_> {
+    pub fn words(&self) -> String {
+        let whose = |depot: &str, kind: &str| match kind.is_empty() {
+            true => depot.to_string(),
+            false => format!("{depot}\u{2019}s {kind} beads"),
+        };
+        match self {
+            LineAsked::Renamed { line, to } => format!(
+                "Please rename the line {line} to {to}: keep its stages and its stage files, \
+                 point every depot that follows it at {to}, then remove {line}."
+            ),
+            LineAsked::StageAdded {
+                line,
+                stage,
+                after,
+                before,
+                worker,
+            } => format!(
+                "Please add the stage {stage} to the line {line}, between {after} and {before}, \
+                 and {}.",
+                worker.words("it")
+            ),
+            LineAsked::StageRemoved { line, stage, onto } => format!(
+                "Please remove the stage {stage} from the line {line}: beads that would come to \
+                 it go to {onto} instead."
+            ),
+            LineAsked::StageRenamed { line, stage, to } => format!(
+                "Please rename the stage {stage} of the line {line} to {to}, and keep its \
+                 instructions and who works it."
+            ),
+            LineAsked::StageWorked {
+                line,
+                stage,
+                worker,
+            } => format!(
+                "Please {}, in every depot that follows it.",
+                worker.words(&format!("the stage {stage} of the line {line}"))
+            ),
+            LineAsked::Command { group, cmd } => {
+                format!("Please have the group {group} run this command from now on: `{cmd}`")
+            }
+            LineAsked::Made {
+                depot,
+                kind,
+                line,
+                copy,
+            } => {
+                let starts = match copy.is_empty() {
+                    true => "with the stages backlog, new and merged".to_string(),
+                    false => format!("as a copy of {copy} with its stage files"),
+                };
+                let whose = whose(depot, kind);
+                format!("Please make a new line {line} {starts}, and point {whose} at it.")
+            }
+            LineAsked::Removed {
+                depot,
+                kind,
+                line,
+                shared,
+            } => {
+                let whose = whose(depot, kind);
+                match shared {
+                    true => format!(
+                        "Please take {whose} off the line {line}. The line stays, since others \
+                         follow it."
+                    ),
+                    false => format!(
+                        "Please delete the line {line}: take {whose} off it, then remove it."
+                    ),
+                }
+            }
+        }
     }
 }
 
@@ -3089,6 +3307,9 @@ pub struct Model {
     /// The yard has no Flows call: as above, for the flows half of the
     /// Lines view.
     flows_too_old: bool,
+    /// The two names of the line this window renamed last, which the open flow
+    /// is followed by ([`Model::follow_rename`]).
+    line_named: Option<(String, String)>,
     /// How often the yard said that a depot was added, changed or removed:
     /// the Depots page reads its list again as this moves on.
     depots_told: u64,
@@ -3658,6 +3879,7 @@ impl Model {
             flows: state.flows,
             arrivals_too_old: state.arrivals_too_old,
             flows_too_old: state.flows_too_old,
+            line_named: None,
             depots_told: 0,
             yards_told: 0,
             operator: state.operator,
@@ -3870,6 +4092,7 @@ impl Model {
         // A depot may have changed while the yard was away.
         found.depots_told = self.depots_told + 1;
         found.yards_told = self.yards_told + 1;
+        found.line_named = self.line_named.clone();
         // The counts carry on before a row opens and reads, so that a late
         // answer to the model that is gone is known as older than this one's.
         found.line_generation = self.line_generation;
@@ -6180,9 +6403,49 @@ impl Model {
     pub fn flows(&mut self, board: Flows) -> Vec<Effect> {
         self.flows = board;
         self.flows_too_old = false;
-        let mut effects = self.reselect();
+        let mut effects = self.follow_line_name();
+        effects.extend(self.reselect());
         effects.extend(self.trailing(Read::Flows));
         effects
+    }
+
+    /// The line `from` is being given the name `to` by this window: the yard
+    /// tells of it piece by piece before the write has answered, and the open
+    /// flow goes on under its new name.
+    pub fn follow_rename(&mut self, from: &str, to: &str) {
+        self.line_named = Some((from.to_string(), to.to_string()));
+    }
+
+    /// The other name of the line this window renamed last, for one of its
+    /// two.
+    pub fn line_renamed(&self, name: &str) -> Option<&str> {
+        let (from, to) = self.line_named.as_ref()?;
+        match name {
+            _ if name == from => Some(to),
+            _ if name == to => Some(from),
+            _ => None,
+        }
+    }
+
+    /// The open flow under the name it has now, where the yard's flows no
+    /// longer have the one it was opened by: it is the same line, so what
+    /// shows it stays. It goes back the same way as the rename is undone, or
+    /// was refused half way.
+    fn follow_line_name(&mut self) -> Vec<Effect> {
+        let Some(open @ Selected::Flow(depot, name, kind)) = &self.selected else {
+            return Vec::new();
+        };
+        let Some(other) = self.line_renamed(name) else {
+            return Vec::new();
+        };
+        let now = Selected::Flow(depot.clone(), other.to_string(), kind.clone());
+        if self.flow_stands(open) || !self.flow_stands(&now) {
+            return Vec::new();
+        }
+        let depot = depot.clone();
+        self.selected = Some(now);
+        self.opened();
+        self.reread_line(&depot)
     }
 
     /// Whether the yard has no Flows call: one from before the Lines
@@ -11666,12 +11929,12 @@ impl Model {
         let mut open = 0;
         let mut counted = false;
         for owner in self.depots() {
-            if owner.name != depot && flow.source != "store" {
+            if owner.name != depot && !flow.in_store() {
                 continue;
             }
             for other in &owner.flows {
                 if other.name == flow.name
-                    && other.source == flow.source
+                    && flow.comes_from(&other.source)
                     && let Some(at) = other.stages.iter().find(|s| s.stage == name)
                 {
                     open += at.beads.len();
@@ -11683,6 +11946,23 @@ impl Model {
             open += stage.open;
         }
         open
+    }
+
+    /// Why the store flow `name` cannot be renamed `typed`, or `None` where it
+    /// can: `Some` of nothing for no name and for the one it has. A flow of
+    /// the yard's holds its name, one of a repository too, which a store flow
+    /// of that name would stand in front of. Beads on the line don't hold it:
+    /// they go with it, each in the stage it is in.
+    pub fn line_name_held(&self, name: &str, typed: &str) -> Option<String> {
+        let to = typed.trim();
+        if to.is_empty() || to == name {
+            return Some(String::new());
+        }
+        if let Some(why) = line_name_malformed(to) {
+            return Some(why.into());
+        }
+        let taken = (self.flows.depots.iter()).any(|at| at.flows.iter().any(|of| of.name == to));
+        taken.then(|| format!("There is already a flow called {to}."))
     }
 
     /// Why the stage `from` of the store flow `flow` cannot be renamed
@@ -11701,7 +11981,7 @@ impl Model {
         from: &str,
         typed: &str,
     ) -> Option<String> {
-        if flow.source != "store" {
+        if !flow.in_store() {
             return Some("This flow can't be changed from footplate.".into());
         }
         let Some(stage) = flow.stages.iter().find(|s| s.stage == from) else {
@@ -11770,7 +12050,7 @@ impl Model {
     /// Why the station `name` of `flow` can't be deleted, by the flow that
     /// would remain and the yard's last occupancy; `None` where it can.
     pub fn build_delete_held(&self, depot: &str, flow: &LineFlow, name: &str) -> Option<String> {
-        if flow.source != "store" {
+        if !flow.in_store() {
             return Some("This flow can't be changed from footplate.".into());
         }
         let stages = &flow.stages;
@@ -14780,13 +15060,18 @@ fn build_success(stage: &LineStage) -> Option<&str> {
         .or_else(|| stage.next.first().map(String::as_str))
 }
 
+/// Where beads go instead once `stage` of `read` is gone.
+pub fn build_onto<'a>(read: &'a LineFlow, stage: &str) -> Option<&'a str> {
+    build_success(read.stages.iter().find(|of| of.stage == stage)?)
+}
+
 pub fn build_delete_question(
     depots: &[FlowDepot],
     current: &str,
     read: &LineFlow,
     name: &str,
 ) -> Option<String> {
-    let target = build_success(read.stages.iter().find(|stage| stage.stage == name)?)?;
+    let target = build_onto(read, name)?;
     let mut incoming = read.stages.iter().filter(|s| {
         s.stage != name
             && (s.next.iter().any(|to| to == name)
@@ -22846,6 +23131,7 @@ mod tests {
                 }],
             }),
             trust: [("jo".to_string(), "jo".to_string())].into(),
+            intakes: Vec::new(),
         }
     }
 
@@ -25774,6 +26060,32 @@ mod tests {
         assert_eq!((exits, ways), (Vec::new(), Vec::new()));
     }
 
+    /// A line's name is what yardr takes for a flow, dots and capitals too, and
+    /// the toast counts the depots that go with it only where there are more.
+    #[test]
+    fn a_line_takes_a_name_yardr_takes() {
+        for name in ["starter.default", "Shop_2", "2nd-line"] {
+            assert_eq!(line_name_malformed(name), None, "{name}");
+        }
+        for name in ["", ".shop", "-shop", "my shop", "shop/two", "café"] {
+            assert!(line_name_malformed(name).is_some(), "{name}");
+        }
+        let named = LineNamed {
+            depot: "web".into(),
+            flow_type: String::new(),
+            from: "starter.default".into(),
+            to: "shop".into(),
+        };
+        assert_eq!(
+            named.clone().back().undone(1).text,
+            "shop renamed to starter.default"
+        );
+        assert_eq!(
+            named.applied(4).text,
+            "starter.default renamed to shop in 4 depots"
+        );
+    }
+
     /// A line of the store's goes where no bead is left without one: the beads
     /// of a type go on under the depot's own line where it has their stages,
     /// and those of the depot's own have none to go to.
@@ -25833,6 +26145,90 @@ mod tests {
         assert!(line_shared(&[web.clone(), api], "web", &chores));
         let two = depot("web", vec![chores.clone(), flow("chores", "pr", &[])]);
         assert!(line_shared(&[two], "web", &chores));
+    }
+
+    /// What the yardmaster of a yard at an address is asked for names the
+    /// line, the stage and who is meant, so that it can be done from the
+    /// words alone.
+    #[test]
+    fn a_change_of_a_line_is_asked_for_in_whole_words() {
+        let signers = ["ada".to_string(), "jo".to_string()];
+        let added = |worker: WorkerAsked| {
+            LineAsked::StageAdded {
+                line: "default",
+                stage: "check",
+                after: "new",
+                before: "merged",
+                worker,
+            }
+            .words()
+        };
+        let start = "Please add the stage check to the line default, between new and merged, and ";
+        for (worker, words) in [
+            (WorkerAsked::Group("seniors"), "have seniors work it."),
+            (
+                WorkerAsked::Agents {
+                    group: "seniors",
+                    like: "builders",
+                },
+                "make a new group seniors (agents set up like builders) and have it work it.",
+            ),
+            (
+                WorkerAsked::People {
+                    group: "signers",
+                    members: &signers,
+                },
+                "make a new group signers (ada and jo) and have it work it.",
+            ),
+            (
+                WorkerAsked::Command {
+                    group: "tests",
+                    cmd: "make test".to_string(),
+                },
+                "make a new group tests (the command `make test`) and have it work it.",
+            ),
+        ] {
+            assert_eq!(added(worker), format!("{start}{words}"));
+        }
+        let worked = LineAsked::StageWorked {
+            line: "default",
+            stage: "check",
+            worker: WorkerAsked::Group("seniors"),
+        };
+        assert_eq!(
+            worked.words(),
+            "Please have seniors work the stage check of the line default, in every depot that \
+             follows it."
+        );
+        let removed = |kind: &'static str, shared: bool| {
+            LineAsked::Removed {
+                depot: "web",
+                kind,
+                line: "chores",
+                shared,
+            }
+            .words()
+        };
+        assert_eq!(
+            removed("", false),
+            "Please delete the line chores: take web off it, then remove it."
+        );
+        assert_eq!(
+            removed("chore", true),
+            "Please take web\u{2019}s chore beads off the line chores. The line stays, since \
+             others follow it."
+        );
+        let made = LineAsked::Made {
+            depot: "web",
+            kind: "chore",
+            line: "tidy",
+            copy: "chores",
+        };
+        assert_eq!(
+            made.words(),
+            "Please make a new line tidy as a copy of chores with its stage files, and point \
+             web\u{2019}s chore beads at it."
+        );
     }
 
     /// Under a disc stand the stage's name and who works it, as the flow's

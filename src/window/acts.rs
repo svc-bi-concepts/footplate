@@ -220,6 +220,7 @@ impl Footplate {
             id if EVERYWHERE.contains(&id) => true,
             Id::OpenWork => self.decides(),
             Id::MakeLine => self.new_line_depot().is_some(),
+            Id::RenameLine => self.line_to_rename().is_some(),
             Id::DeleteLine => self.line_to_delete().is_some(),
             Id::AttachFiles => self.attaches(),
             Id::ToggleVoice => {
@@ -349,6 +350,11 @@ impl Footplate {
             Id::MakeLine => {
                 if let Some(depot) = self.new_line_depot() {
                     self.build_open_new_line(&depot, window, cx);
+                }
+            }
+            Id::RenameLine => {
+                if let Some(line) = self.line_to_rename() {
+                    self.build_rename_line_in(line, window, cx);
                 }
             }
             Id::DeleteLine => {

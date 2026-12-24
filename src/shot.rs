@@ -270,10 +270,12 @@ pub const STATES: &[&str] = &[
     "build-agent-edit",
     "build-agent-proposal",
     "build-rename",
+    "build-rename-line",
     "build-rename-refused",
     "build-line-failed",
     "build-worker",
     "build-group",
+    "build-far",
     "build-command",
     "build-command-edit",
     "build-command-saved",
@@ -374,6 +376,7 @@ pub const OWN_SETTINGS: &[&str] = &[
     "switcher-member",
     "member-pair",
     "lines-away",
+    "build-far",
     "screen-hosted",
 ];
 
@@ -401,6 +404,7 @@ fn own_settings(state: &str) -> Option<OwnSettings> {
         | "page-unset-many"
         | "mail-edge"
         | "yard-connection-edge"
+        | "build-far"
         | "yard-depots-far"
         | "yard-shell-cards-far"
         | "yard-shell-cards-far-confirm"
@@ -3478,7 +3482,7 @@ fn populate(yard: &Yard, state: &str) {
                     .unwrap()
                     .push(json!({"name":"approvers","runner":"manual","members":["jo"]}));
             }
-            if state == "build-group" {
+            if matches!(state, "build-group" | "build-far") {
                 yard.answer("Providers", &providers_ledger_shot());
             }
             yard.answer("Groups", &groups.to_string());
@@ -3493,7 +3497,7 @@ fn populate(yard: &Yard, state: &str) {
                     .to_string(),
             );
             // The group works a stage of another depot too.
-            if state == "build-group" {
+            if matches!(state, "build-group" | "build-far") {
                 yard.answer(
                     "Routes",
                     r#"{"result": [{"id": "r-new", "stage": "new", "group": "reviewers", "depot": "footplate"}]}"#,
@@ -3704,8 +3708,10 @@ fn populate(yard: &Yard, state: &str) {
         | "build-agent-edit"
         | "build-agent-proposal"
         | "build-rename"
+        | "build-rename-line"
         | "build-worker"
         | "build-group"
+        | "build-far"
         | "build-command"
         | "build-command-edit"
         | "build-command-saved"
@@ -6898,10 +6904,12 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-agent-edit"
             | "build-agent-proposal"
             | "build-rename"
+            | "build-rename-line"
             | "build-rename-refused"
             | "build-line-failed"
             | "build-worker"
             | "build-group"
+            | "build-far"
             | "build-command"
             | "build-command-edit"
             | "build-command-saved"
@@ -7167,8 +7175,10 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
             | "build-agent-edit"
             | "build-agent-proposal"
             | "build-rename"
+            | "build-rename-line"
             | "build-worker"
             | "build-group"
+            | "build-far"
             | "build-command"
             | "build-command-edit"
             | "build-command-saved"
@@ -9541,10 +9551,12 @@ mod tests {
                 | "build-agent-edit"
                 | "build-agent-proposal"
                 | "build-rename"
+                | "build-rename-line"
                 | "build-rename-refused"
                 | "build-line-failed"
                 | "build-worker"
                 | "build-group"
+                | "build-far"
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-saved"

@@ -182,10 +182,27 @@ impl Footplate {
     /// Undo in the toast. A refusal is said under the field, over the text as
     /// it was typed, or in the toast where the editor is not in view. Held
     /// while the text is blank, breaks across lines or is what stands, and
-    /// while the line is read again.
+    /// while the line is read again. The yardmaster of a yard at an address is
+    /// asked for it.
     pub(crate) fn build_save_cmd(&mut self, cx: &mut Context<Self>) {
-        if self.line_held() {
+        if self.line_held() || self.reconnecting() {
             return;
+        }
+        let Some(edit) = self.build_cmd.as_ref() else {
+            return;
+        };
+        let typed = edit.field.read(cx).value().to_string();
+        if model::build_cmd_held(&typed, &edit.over).is_some() {
+            return;
+        }
+        if self.line_asked() {
+            let group = edit.group.clone();
+            self.build_cmd = None;
+            let asked = model::LineAsked::Command {
+                group: &group,
+                cmd: typed.trim(),
+            };
+            return self.ask_for_line(asked, cx);
         }
         let Some(cli) = self.station_cli() else {
             return;
@@ -193,10 +210,6 @@ impl Footplate {
         let Some(edit) = self.build_cmd.as_mut() else {
             return;
         };
-        let typed = edit.field.read(cx).value().to_string();
-        if model::build_cmd_held(&typed, &edit.over).is_some() {
-            return;
-        }
         edit.sending = true;
         edit.said = None;
         let field = edit.field.clone();
@@ -320,10 +333,10 @@ impl Footplate {
     }
 
     /// A script's command, whole and in the code face, with an Edit… that
-    /// opens its editor in the panel where this window is the operator's on
-    /// the yard's machine, and a quiet line that a script file it names is
-    /// changed where it lives. Nothing of the file stands
-    /// here: the yard has the command and not the file.
+    /// opens its editor in the panel where this window is the operator's, and
+    /// a quiet line that a script file it names is changed where it lives.
+    /// Nothing of the file stands here: the yard has the command and not the
+    /// file.
     pub(super) fn build_command(
         &self,
         depot: &str,
@@ -385,9 +398,8 @@ impl Footplate {
                         palette,
                     ),
                 };
-                let here = self.model.as_ref().is_some_and(Model::is_operator)
-                    && self.switch_yardr().is_some();
-                let edit = group.filter(|_| here).map(|group| {
+                let changes = self.line_changes().is_some();
+                let edit = group.filter(|_| changes).map(|group| {
                     let (depot, name) = (depot.to_string(), group.name.clone());
                     let text = read.to_string();
                     ui::button_bezel("build cmd edit", "Edit…")
@@ -451,7 +463,7 @@ impl Footplate {
                     "build cmd editor save",
                     match edit.sending {
                         true => "Saving…",
-                        false => "Save",
+                        false => self.line_act("Save"),
                     },
                 )
                 .disabled(off)

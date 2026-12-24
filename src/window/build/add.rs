@@ -51,12 +51,13 @@ pub(crate) enum StationForm {
 /// that was made before the refusal and stays, which the form then has as
 /// who works the stage. `half` where some of it was written and could not be
 /// put back: the line reads otherwise from then on, so the form may not stand
-/// to say it.
+/// to say it. `lost` where the yard gave no answer, and may have written it.
 #[derive(Clone, Debug)]
 pub(super) struct Refused {
     pub(super) why: String,
     pub(super) made: Option<String>,
     pub(super) half: bool,
+    pub(super) lost: bool,
 }
 
 impl From<String> for Refused {
@@ -65,6 +66,7 @@ impl From<String> for Refused {
             why,
             made: None,
             half: false,
+            lost: false,
         }
     }
 }
@@ -267,6 +269,7 @@ impl Addition {
                 why: format!("{}. {stays}", why.trim_end_matches('.')),
                 made: self.options.is_some().then(|| group.clone()),
                 half: false,
+                lost: false,
             });
         }
         Ok(self.edit.applied())
@@ -353,6 +356,26 @@ impl WorkerFields {
             self.new_options(m, cx)?;
         }
         Ok(())
+    }
+
+    /// The words for `group`, the one chosen or the new one, for a yard whose
+    /// yardmaster is asked for it.
+    pub(super) fn asked<'a>(&'a self, group: &'a str, cx: &App) -> model::WorkerAsked<'a> {
+        match self.new_runner() {
+            _ if self.worker != NEW => model::WorkerAsked::Group(group),
+            "manual" => model::WorkerAsked::People {
+                group,
+                members: &self.members,
+            },
+            "exec" => model::WorkerAsked::Command {
+                group,
+                cmd: self.cmd.read(cx).value().trim().to_string(),
+            },
+            _ => model::WorkerAsked::Agents {
+                group,
+                like: &self.like,
+            },
+        }
     }
 
     pub(super) fn options(&self, m: &Model, cx: &App) -> Result<Option<Vec<String>>, String> {
@@ -658,7 +681,7 @@ impl Footplate {
             .map(|edit| (edit.field.clone(), "command"));
         command.or_else(|| {
             (self.build_rename.as_ref())
-                .filter(|open| self.build_rename_shown() && typed(&open.field, &open.pick.stage))
+                .filter(|open| self.build_rename_shown() && typed(&open.field, open.pick.name()))
                 .map(|open| (open.field.clone(), "name"))
         })
     }
@@ -765,7 +788,7 @@ impl Footplate {
             .and_then(|l| {
                 l.flows
                     .iter()
-                    .find(|f| f.name == flow && f.flow_type == ty && f.source == "store")
+                    .find(|f| f.name == flow && f.flow_type == ty && f.in_store())
             })
             .and_then(|f| {
                 f.stages
@@ -839,9 +862,7 @@ impl Footplate {
     }
 
     pub(super) fn build_add_plus(&mut self, cx: &mut Context<Self>) {
-        let (Some(p), Some(m), Some(mut cli)) =
-            (&self.build_plus, &self.model, self.switch_yardr())
-        else {
+        let (Some(p), Some(m)) = (&self.build_plus, &self.model) else {
             return;
         };
         if self.line_held() || self.reconnecting() || !m.is_operator() || self.client.is_none() {
@@ -850,15 +871,32 @@ impl Footplate {
         let Some(flow) = m.line_read_for(&p.depot).and_then(|l| {
             l.flows
                 .iter()
-                .find(|f| f.name == p.flow && f.flow_type == p.flow_type && f.source == "store")
+                .find(|f| f.name == p.flow && f.flow_type == p.flow_type && f.in_store())
         }) else {
             return;
         };
         let Ok(add) = p.prepare(m, flow, cx) else {
             return;
         };
+        if self.line_asked() {
+            let Some(p) = self.build_plus.take() else {
+                return;
+            };
+            let stage = add.edit.stage;
+            let group = add.edit.added.map(|of| of.group).unwrap_or_default();
+            let asked = model::LineAsked::StageAdded {
+                line: &p.flow,
+                stage: &stage,
+                after: &p.after,
+                before: &p.before,
+                worker: p.fields.asked(&group, cx),
+            };
+            return self.ask_for_line(asked, cx);
+        }
+        let Some(cli) = self.station_cli() else {
+            return;
+        };
         let depot = p.depot.clone();
-        cli.actor = Some(m.me().into());
         self.write_station(
             depot,
             "Not added",
@@ -980,7 +1018,11 @@ impl Footplate {
             move |client, _| apply(client),
             move |this, result, cx| {
                 let result = result.map_err(|refused| {
-                    let said = format!("{failure}: {}.", refused.why.trim_end_matches('.'));
+                    let why = refused.why.trim_end_matches('.');
+                    let said = match refused.lost {
+                        true => format!("{}.", begun(why)),
+                        false => format!("{failure}: {why}."),
+                    };
                     (said, refused)
                 });
                 let mut told = false;

@@ -14,9 +14,11 @@
 //! Edit, sheet and save over the prompt (`PutPrompt`), and a script's command
 //! an Edit in the panel that saves at once (`build/command.rs`). Nothing is
 //! collected here to be sent later: each edit is written as it is saved, and
-//! has its Undo. The read is the drawer's `Line` read
-//! (`Model::read_build_line`); what is drawn of the outcomes and who works a
-//! stage are the model's rules (`build_routes`, `build_works`).
+//! has its Undo. A yard at an address takes few of them from here, and its
+//! yardmaster is asked for the others (`LineChanges`). The read is the
+//! drawer's `Line` read (`Model::read_build_line`); what is drawn of the
+//! outcomes and who works a stage are the model's rules (`build_routes`,
+//! `build_works`).
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, ExternalPaths, Focusable, FontWeight, SharedString,
@@ -39,6 +41,7 @@ use super::metrics::{
 };
 use super::motion;
 use super::stagefile::{EditAt, READING, RESTORE, StageAt, StageEdit};
+use super::state::SwitchFor;
 use super::ui::{
     self, Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, kit_link, person_glyph,
     plus_glyph, select as kit_select, terminal_glyph_at, text_measured,
@@ -52,6 +55,19 @@ use crate::theme::{
     Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE, veiled,
 };
 
+/// What the button that asks the yardmaster for a change of a line says.
+const ASK_YARDMASTER: &str = "Ask Yardmaster";
+
+/// How a line is changed from this window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LineChanges {
+    /// By this machine's yardr, at once.
+    Here,
+    /// By the yardmaster of a yard at an address, who is asked: such a yard
+    /// takes no flow, no route of a depot and no new group from here.
+    Asked,
+}
+
 /// The stage Build has picked: its depot, flow (name and type) and stage.
 /// A press on a stage picks it, and another press on it lets it go.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +76,31 @@ pub(crate) struct BuildPick {
     pub(crate) flow: String,
     pub(crate) flow_type: String,
     pub(crate) stage: String,
+}
+
+impl BuildPick {
+    /// The line itself, which no stage is picked of: what a rename of the line
+    /// is of.
+    pub(crate) fn line(depot: &str, flow: &str, flow_type: &str) -> Self {
+        Self {
+            depot: depot.into(),
+            flow: flow.into(),
+            flow_type: flow_type.into(),
+            stage: String::new(),
+        }
+    }
+
+    pub(crate) fn is_line(&self) -> bool {
+        self.stage.is_empty()
+    }
+
+    /// The name of what is picked: the stage's, or the line's.
+    pub(crate) fn name(&self) -> &str {
+        match self.is_line() {
+            true => &self.flow,
+            false => &self.stage,
+        }
+    }
 }
 
 mod add;
@@ -136,7 +177,8 @@ impl Footplate {
     /// The last write of Build that ⌘Z takes back, where Build stands on its
     /// depot.
     pub(crate) fn build_undoes(&self) -> Option<&model::Undo> {
-        let undo = self.build_undo.as_ref().filter(|_| self.build_writes())?;
+        let undo = (self.build_undo.as_ref())
+            .filter(|undo| self.build_writes(matches!(undo, model::Undo::Runs(_))))?;
         let depot = match undo {
             model::Undo::Flow(flow) => &flow.depot,
             model::Undo::Worker(worker) => &worker.depot,
@@ -144,6 +186,7 @@ impl Footplate {
             model::Undo::Runs(runs) => &runs.depot,
             model::Undo::Prompt(prompt) => &prompt.depot,
             model::Undo::Line(line) => &line.depot,
+            model::Undo::LineNamed(line) => &line.depot,
             // It left the depot's page, or the one it was asked on.
             model::Undo::LineGone(line) => {
                 let on = self.model.as_ref()?.selected()?;
@@ -270,7 +313,8 @@ impl Footplate {
                 .any(|flow| stage.is_none_or(|stage| flow.stages.iter().any(|s| s.stage == stage)))
         };
         let left = |pick: &BuildPick| {
-            pick.depot == depot && gone(&pick.flow, &pick.flow_type, Some(&pick.stage))
+            let stage = (!pick.is_line()).then_some(pick.stage.as_str());
+            pick.depot == depot && gone(&pick.flow, &pick.flow_type, stage)
         };
         let delete = self.build_delete.as_ref().is_some_and(left);
         let rename =
@@ -302,14 +346,54 @@ impl Footplate {
         });
     }
 
-    /// Whether a write of Build's would be made now: the operator's, through
-    /// this machine's yardr, with the yard there and no other write on its
-    /// way.
-    fn build_writes(&self) -> bool {
+    /// How the operator changes a line from this window, if they can.
+    pub(crate) fn line_changes(&self) -> Option<LineChanges> {
+        let model = self.model.as_ref().filter(|model| model.is_operator())?;
+        if self.switch_yardr().is_some() {
+            return Some(LineChanges::Here);
+        }
+        let far = matches!(self.switch_for(), SwitchFor::Far);
+        (far && model.can_write(model::YARDMASTER)).then_some(LineChanges::Asked)
+    }
+
+    /// Whether a change of a line is the yardmaster's to make, who is asked.
+    pub(super) fn line_asked(&self) -> bool {
+        self.line_changes() == Some(LineChanges::Asked)
+    }
+
+    /// What the button that makes a change of a line is called: `here`, or
+    /// that the yardmaster is asked for it.
+    pub(super) fn line_act(&self, here: &'static str) -> &'static str {
+        match self.line_asked() {
+            true => ASK_YARDMASTER,
+            false => here,
+        }
+    }
+
+    /// Puts what is asked of the yardmaster in their line, for the person to
+    /// read and send.
+    pub(super) fn ask_for_line(&self, asked: model::LineAsked, cx: &mut Context<Self>) {
+        let (words, handle, this) = (asked.words(), self.handle, cx.entity());
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| this.open_line_chat(words, window, cx))
+            });
+        });
+        cx.notify();
+    }
+
+    /// Whether a write of Build's would be made now: the operator's, with the
+    /// yard there and no other write on its way. All of them go through this
+    /// machine's yardr but `runs`, how a group runs, which a yard at an address
+    /// takes as well.
+    fn build_writes(&self, runs: bool) -> bool {
         !self.line_filing
             && !self.reconnecting()
-            && self.switch_yardr().is_some()
-            && self.model.as_ref().is_some_and(Model::is_operator)
+            && match self.line_changes() {
+                Some(LineChanges::Here) => true,
+                Some(LineChanges::Asked) => runs,
+                None => false,
+            }
     }
 
     /// Whether what a toast offers can be done now. An undo of Build's that
@@ -321,11 +405,12 @@ impl Footplate {
                 Undo::Flow(_)
                 | Undo::Worker(_)
                 | Undo::Command(_)
-                | Undo::Runs(_)
                 | Undo::Prompt(_)
                 | Undo::Line(_)
-                | Undo::LineGone(_),
-            ) => self.build_writes(),
+                | Undo::LineGone(_)
+                | Undo::LineNamed(_),
+            ) => self.build_writes(false),
+            NoticeAct::Undo(Undo::Runs(_)) => self.build_writes(true),
             _ => true,
         }
     }
@@ -441,9 +526,10 @@ impl Footplate {
             false => Some(pick),
         };
         // The command editor is of the stage that was picked: what is typed
-        // in it goes with the pick, as Cancel drops it.
+        // in it goes with the pick, as Cancel drops it. The line's name is over
+        // every stage of it.
         self.build_cmd = None;
-        self.build_rename = None;
+        self.build_rename.take_if(|open| !open.pick.is_line());
         self.build_file_said = None;
         cx.notify();
     }
@@ -453,7 +539,7 @@ impl Footplate {
     pub(crate) fn build_chat_button(&self, model: &Model, cx: &mut Context<Self>) -> Button {
         let label = match model.beside() {
             true => "Hide Chat",
-            false => "Ask Yardmaster",
+            false => ASK_YARDMASTER,
         };
         let button = ui::button_plain("build chat", label)
             .icon(IconName::MessageCircle)
@@ -674,7 +760,7 @@ impl Footplate {
         if let Some(line) = model.line_now(&edit.depot) {
             let expected = if undo { &edit.after } else { &edit.text };
             if !line.flows.iter().any(|flow| {
-                flow.source == "store"
+                flow.in_store()
                     && flow.name == name
                     && model::line_flow_json(&flow.stages) == *expected
             }) {
@@ -950,8 +1036,18 @@ impl Footplate {
                 .child(self.build_new_line_block(model, form, pane, palette, cx))
                 .into_any_element();
         }
+        // A line that is being renamed has its name in view before it is read.
+        let this = BuildPick::line(depot, name, flow_type);
+        let naming_line = self
+            .build_rename
+            .as_ref()
+            .is_some_and(|open| open.pick == this);
         let Some(line) = model.line_read_for(depot) else {
-            let body = body.overflow_y_scroll().track_scroll(&self.decision);
+            let head = naming_line.then(|| self.build_name(this, None, false, palette, cx));
+            let body = body
+                .overflow_y_scroll()
+                .track_scroll(&self.decision)
+                .children(head);
             return match unread {
                 Some(unread) => body.child(unread),
                 None => body.child(quiet("build reading", "Reading the line…".to_string())),
@@ -976,7 +1072,7 @@ impl Footplate {
         };
 
         let floor = build_floor(pane, rem);
-        let adds = flow.source == "store" && model.is_operator() && self.switch_yardr().is_some();
+        let adds = flow.in_store() && self.line_changes().is_some();
         let rail = build_rail(pane, rem);
         let detail = pane - rail.unwrap_or(0.);
         let naming = self.build_naming(depot, flow, palette, cx);
@@ -1028,7 +1124,7 @@ impl Footplate {
             None
         };
         let covered = editor.is_some();
-        let named = !(single && (floor || !covered));
+        let named = naming_line || !(single && (floor || !covered));
         let sheet = editor.or_else(|| {
             self.build_source_layer(depot, flow, single && picked.is_some(), pane, palette, cx)
         });
@@ -1063,7 +1159,7 @@ impl Footplate {
         body.children(unread)
             .when(named, |el| {
                 let source = self.flow_source_line(depot, flow, palette, cx);
-                el.child(build_name(flow, source, palette))
+                el.child(self.build_name(this, Some(source), covered, palette, cx))
             })
             .child(content.children(sheet))
             .into_any_element()
@@ -1263,9 +1359,7 @@ impl Footplate {
             .flows
             .iter()
             .find(|flow| flow.name == pick.flow && flow.flow_type == pick.flow_type)?;
-        if read.source != "store" || !model.is_operator() || self.switch_yardr().is_none() {
-            return None;
-        }
+        let changes = self.line_changes().filter(|_| read.in_store())?;
         let reason = model.build_delete_held(&pick.depot, read, &pick.stage);
         let selector = format!("build delete {}", pick.stage);
         let hang = (self.panel_spots).hang(&selector, super::agents::CONFIRM_TALL);
@@ -1285,6 +1379,7 @@ impl Footplate {
         } else {
             let question =
                 model::build_delete_question(model.depots(), &pick.depot, read, &pick.stage)?;
+            let onto = model::build_onto(read, &pick.stage)?.to_string();
             let edit = model::FlowRestore {
                 added: None,
                 renamed: None,
@@ -1299,8 +1394,8 @@ impl Footplate {
                     .wide(super::agents::EDIT_WIDE)
                     .held(self.line_held()),
                 "delete",
-                "Delete",
-                true,
+                self.line_act("Delete"),
+                changes == LineChanges::Here,
                 palette,
                 cx,
                 Self::cancel_build_delete,
@@ -1309,7 +1404,17 @@ impl Footplate {
                         return;
                     }
                     this.cancel_build_delete(cx);
-                    this.build_set_flow(edit.clone(), false, cx);
+                    match changes {
+                        LineChanges::Here => this.build_set_flow(edit.clone(), false, cx),
+                        LineChanges::Asked => this.ask_for_line(
+                            model::LineAsked::StageRemoved {
+                                line: &edit.flow,
+                                stage: &edit.stage,
+                                onto: &onto,
+                            },
+                            cx,
+                        ),
+                    }
                 },
             ))
         };
@@ -1563,7 +1668,8 @@ impl Footplate {
     /// script's stage is its command, a person's its members and the
     /// instructions that hold its `## Ask`. Where this window may change who
     /// works the stage, Type and Group are how. Nothing here files a card:
-    /// each edit writes to the yard.
+    /// each edit writes to the yard, or puts what is asked of a yard at an
+    /// address in its yardmaster's line.
     fn build_panel(
         &self,
         depot: &str,
@@ -2298,7 +2404,7 @@ impl Footplate {
                     && stage.is_some()
                     && (self.model.as_ref()).is_some_and(|m| m.can_write(model::YARDMASTER));
                 let ask = asks.then(|| {
-                    ui::button_bezel("build sheet ask", "Ask Yardmaster")
+                    ui::button_bezel("build sheet ask", ASK_YARDMASTER)
                         .disabled(edit.sending || self.line_stale())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.ask_stage_draft(window, cx)),
@@ -2575,7 +2681,7 @@ impl Footplate {
                     "build naming add",
                     match sending {
                         true => "Adding…",
-                        false => "Add",
+                        false => self.line_act("Add"),
                     },
                 )
                 .disabled(add.is_none())
@@ -2699,7 +2805,7 @@ pub(super) fn ready_accessibility_label(row: &ReadyStage, first: Option<&str>) -
 pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
     match undo {
         model::Undo::Flow(edit) if line.depot == edit.depot => line.flows.iter().any(|flow| {
-            flow.source == "store"
+            flow.in_store()
                 && flow.name == edit.flow
                 && model::line_flow_json(&flow.stages) == edit.after
         }),
@@ -2727,9 +2833,15 @@ pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
                 && flow.name == made.flow
                 && model::line_flow_json(&flow.stages) == made.text
         }),
+        model::Undo::LineNamed(named) if line.depot == named.depot => {
+            (line.flows.iter()).any(|flow| {
+                flow.in_store() && flow.name == named.to && flow.flow_type == named.flow_type
+            })
+        }
         // Nothing of the yard's took the place of the line that went.
-        model::Undo::LineGone(gone) if line.depot == gone.depot => !(line.flows.iter())
-            .any(|flow| flow.flow_type == gone.flow_type && flow.source == "store"),
+        model::Undo::LineGone(gone) if line.depot == gone.depot => {
+            !(line.flows.iter()).any(|flow| flow.flow_type == gone.flow_type && flow.in_store())
+        }
         _ => true,
     }
 }
@@ -2745,9 +2857,7 @@ fn flow_now(client: &Client, edit: &model::FlowRestore) -> Result<LineFlow, Stri
     (line.flows.into_iter())
         .find(|flow| {
             let text = model::line_flow_json(&flow.stages);
-            flow.source == "store"
-                && flow.name == edit.flow
-                && (text == edit.text || text == edit.after)
+            flow.in_store() && flow.name == edit.flow && (text == edit.text || text == edit.after)
         })
         .ok_or_else(|| format!("{} changed since.", edit.flow))
 }
@@ -2849,31 +2959,6 @@ pub(crate) fn sheet_from(
         );
     }
     from
-}
-
-/// The flow's name over its line, and under it where the line is read from
-/// and what it is made of.
-fn build_name(flow: &LineFlow, source: Div, palette: Palette) -> Div {
-    div()
-        .px_6()
-        .py_4()
-        .border_b_1()
-        .border_color(palette.line)
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .debug_selector(|| "build name".to_string())
-                .min_w_0()
-                .truncate()
-                .overflow_hidden()
-                .text_size(rems(TYPE_QUESTION))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(flow.name.clone()),
-        )
-        .child(source)
 }
 
 /// The key a text of the panel stands open under: its depot, its flow, its

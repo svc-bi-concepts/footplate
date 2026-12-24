@@ -287,6 +287,7 @@ impl ChangeWorker {
                         why: message,
                         made: self.options.is_some().then(|| undo.group.clone()),
                         half,
+                        lost: false,
                     });
                 }
             }
@@ -362,15 +363,16 @@ impl Footplate {
         let pick = self.build_pick.as_ref()?;
         let m = self.model.as_ref()?;
         if !m.building()
-            || !m.is_operator()
-            || self.switch_yardr().is_none()
+            || self.line_changes().is_none()
             || !matches!(m.selected(), Some(Selected::Flow(d, f, t)) if d == &pick.depot && f == &pick.flow && t == &pick.flow_type)
         {
             return None;
         }
-        let flow = m.line_read_for(&pick.depot)?.flows.iter().find(|f| {
-            f.source == "store" && f.name == pick.flow && f.flow_type == pick.flow_type
-        })?;
+        let flow = m
+            .line_read_for(&pick.depot)?
+            .flows
+            .iter()
+            .find(|f| f.in_store() && f.name == pick.flow && f.flow_type == pick.flow_type)?;
         let stage = flow
             .stages
             .iter()
@@ -522,7 +524,7 @@ impl Footplate {
                             "build worker save",
                             match sending {
                                 true => "Saving…",
-                                false => "Save",
+                                false => self.line_act("Save"),
                             },
                         )
                         .disabled(disabled)
@@ -563,16 +565,15 @@ impl Footplate {
         Some(cli)
     }
 
+    /// Save: the routes that give the stage the group chosen, or the
+    /// yardmaster asked for them.
     fn save_worker(&mut self, cx: &mut Context<Self>) {
-        if self.line_held() {
+        if self.line_held() || self.reconnecting() {
             return;
         }
-        let (Some(cli), Some(edit), Some(m), Some((pick, current))) = (
-            self.station_cli(),
-            &self.build_worker,
-            &self.model,
-            self.worker_stage(),
-        ) else {
+        let (Some(edit), Some(m), Some((pick, current))) =
+            (&self.build_worker, &self.model, self.worker_stage())
+        else {
             return;
         };
         if pick != &edit.pick
@@ -583,6 +584,20 @@ impl Footplate {
             return;
         }
         let Ok(change) = edit.prepare(m, cx) else {
+            return;
+        };
+        if self.line_asked() {
+            let Some(edit) = self.build_worker.take() else {
+                return;
+            };
+            let asked = model::LineAsked::StageWorked {
+                line: &change.pick.flow,
+                stage: &change.pick.stage,
+                worker: edit.fields.asked(&change.group, cx),
+            };
+            return self.ask_for_line(asked, cx);
+        }
+        let Some(cli) = self.station_cli() else {
             return;
         };
         let operator = m.me().to_owned();
@@ -645,9 +660,11 @@ impl Footplate {
 
 #[cfg(debug_assertions)]
 impl Footplate {
-    /// Poses `build-rename`, `build-worker` and `build-group`: the panel on
-    /// yardr's review with its name being typed over, with the list of who
-    /// can work it open, or with its group's settings changed and not saved.
+    /// Poses `build-rename`, `build-rename-line`, `build-far`, `build-worker`
+    /// and `build-group`: the panel on yardr's review with its name being
+    /// typed over, or its line's name over the track, on a yard at an address
+    /// whose yardmaster is asked for another name, with the list of who can
+    /// work it open, or with its group's settings changed and not saved.
     pub(crate) fn shot_build_panel(
         &mut self,
         shot: &str,
@@ -669,8 +686,21 @@ impl Footplate {
             ..pick
         };
         self.build_pick = Some(pick.clone());
+        // A name that was asked for, in the yardmaster's line beside the track.
+        if shot == "build-far" {
+            let asked = model::LineAsked::StageRenamed {
+                line: "default",
+                stage: "approved",
+                to: "signed-off",
+            };
+            return self.ask_for_line(asked, cx);
+        }
         if shot.starts_with("build-rename") {
-            self.build_start_rename(pick, window, cx);
+            let named = match shot {
+                "build-rename-line" => BuildPick::line("yardr", "default", ""),
+                _ => pick,
+            };
+            self.build_start_rename(named, window, cx);
             // A name the yard refused, as its answer leaves the field.
             if shot == "build-rename-refused"
                 && let Some(open) = self.build_rename.as_mut()

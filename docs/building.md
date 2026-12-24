@@ -868,7 +868,10 @@ Review… to press; `SHOT_SIZE=624x418` shoots either of the two at the floor,
 where the panel is a page of its own), `build-agent-proposal` (that change
 proposed by the yardmaster in the conversation beside Build, and open in the
 sheet at its review), `build-rename` (that panel with the
-stage's name in its field), `build-rename-refused` (approved's new name with
+stage's name in its field), `build-rename-line` (that panel with the
+line's own name in the field, over the track), `build-far` (that panel on a
+yard at an address, with the group's model and # Agents to change, and
+another name for approved asked for in the yardmaster's line beside it, unsent), `build-rename-refused` (approved's new name with
 the yard's refusal of it under the field), `build-line-failed` (that panel
 once the line was read again and refused: what stood stays, under the yard's
 words with Try Again) and `build-worker` (that panel with the list of who can

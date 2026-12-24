@@ -24,6 +24,66 @@ fn undo_named(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<&'
     cx.update(|window, cx| view.read(cx).undo_stands(window, cx))
 }
 
+/// The flow an installed line brought is changed as the yard's own is: a stage
+/// added, renamed, taken away and given to another, with the way back.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn an_installed_line_is_edited_as_the_yard_s_own(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
+    let stages = &mut flows["result"]["depots"][0]["flows"][0]["stages"];
+    stages[0]["beads"] = stages[1]["beads"].take();
+    yard.answer("Flows", &flows.to_string());
+    let mut line = panel_line(&numbered("the check", 12));
+    line["result"]["flows"][0]["source"] = json!("pack starter");
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    standin::answers(&program, "flow-set", 0, &json!({"name": "default"}));
+    view.update(cx, |v, cx| {
+        v.switch_program = Some(program.clone());
+        v.switch_path = Some("/usr/bin:/bin".into());
+        cx.notify();
+    });
+    click_on(cx, "build stage review");
+    for act in [
+        "build plus 0",
+        "build rename",
+        "build delete review",
+        "build worker",
+    ] {
+        assert!(drawn(cx, act), "{act}");
+    }
+
+    // `Flows` says "store" of it, and its beads are counted all the same.
+    let mut busy = flows.clone();
+    let stages = &mut busy["result"]["depots"][0]["flows"][0]["stages"];
+    stages[1]["beads"] = json!([{"bead": "yd-r", "title": "R", "expected": "1h", "remark": "",
+        "tone": "none", "working": false}]);
+    let read = |flows: &Value| serde_json::from_value(flows["result"].clone()).unwrap();
+    view.update(cx, |v, cx| v.change(cx, |m| m.flows(read(&busy))));
+    click_on(cx, "build delete review");
+    assert!(drawn(cx, "build held ok"));
+    click_on(cx, "build held ok");
+    view.update(cx, |v, cx| v.change(cx, |m| m.flows(read(&flows))));
+
+    yard.answer_for("Line", "depot", "yardr", &without_review(&line).to_string());
+    click_on(cx, "build delete review");
+    click_on(cx, "build confirm delete");
+    wait(cx, "the way back", |cx| drawn(cx, "toast undo deletion"));
+    assert_eq!(undo_named(&view, cx), Some("Delete Stage"));
+    let set = |calls: Vec<String>| calls.iter().filter(|c| c.contains("[flow] [set]")).count();
+    assert_eq!(set(standin::calls(&program)), 1);
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    click_on(cx, "toast undo deletion");
+    wait(cx, "review again", |cx| drawn(cx, "build stage review"));
+    assert_eq!(set(standin::calls(&program)), 2);
+}
+
 /// Build's last write is ⌘Z's after its toast has gone, once, and not after a
 /// read of the line that differs from what the write left.
 // The stand-in yardr is a shell script.

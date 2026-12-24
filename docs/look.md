@@ -601,8 +601,9 @@ from, with a copy at each address (`src/window/depot.rs`).
 Each line has its ⋯ on its depot's page at the end of its card's head, and at
 the end of its own head, for a window that may change it; All Depots, which is
 for reading, has none. A right press on the card opens the same menu in both.
-Delete Line is the last of it, in red, and asks nothing: Undo brings the line
-back. Where it can't go the entry stands all the same, and the toast says what
+Rename… stands under Open in Build for a line the yard keeps, and opens Build
+with the field in the name's place. Delete Line is the last of it, in red, and
+asks nothing: Undo brings the line back. Where it can't go the entry stands all the same, and the toast says what
 holds it.
 
 A flow's pane has one head: its depot, muted, which leads back to the depot's

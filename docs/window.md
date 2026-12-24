@@ -1429,8 +1429,13 @@ other moves are ones a person makes by hand. The one that goes on to the next
 stage is `done → approved`, and one that goes elsewhere says where, `changes:
 back to new` or `failed: on to decide`.
 
-If you're the operator on the yard's machine, a **+** (Add Stage) appears
-between connected stages of a store flow. Press it to open **New stage between
+What follows is written at once where the yard is on this machine. For a yard
+on another one, see [Lines on another machine](#lines-on-another-machine).
+
+If you're the operator, a **+** (Add Stage) appears
+between connected stages of a store flow, which is one the yard itself keeps:
+your own, or one that an installed line (a pack) brought. Installing that line
+again leaves a flow you changed as it is. Press it to open **New stage between
 review and merged**, for example. Enter a name using letters, digits and
 dashes, starting with a letter or digit. **Who works it** lists the yard's
 groups, each with what it is: `(agents)`, `(command)`, or its members and
@@ -1510,7 +1515,7 @@ The panel of the picked stage names it, with where it stands on the line
 (`Stage 3 of 5`), and under that says its **Type** (**Agents**, **Command** or
 **A Person**), its **Group**, what runs it and the stages after it.
 
-If you're the operator on the yard's machine, pick **Group** on a store
+If you're the operator, pick **Group** on a store
 flow to change a stage's worker. Choose an AI group, people or a script, or
 use **New Group…** as you would when adding a stage. Esc lets go of a pick
 that is not saved. **Save**, or Enter in a new group's field, changes the
@@ -1526,8 +1531,8 @@ Save and Undo read the routes first, and change none that someone changed
 since. A new group stays available. If a depot refuses a change, Build stops,
 puts the earlier routes back and says so in the form, which keeps what you
 picked. Where one could not be put back, a notice names it. Stages that close
-a bead have no picker. On repository flows and remote yards, the panel shows
-the type and the group as words.
+a bead have no picker. On repository flows the panel shows the type and the
+group as words.
 
 Under **Group** an agents' stage has how its group runs: **Harness**, a list
 where the yard has more than one that is in use or signed in, **Model**, from
@@ -1545,8 +1550,8 @@ until you do either.
 **Undo** in the notice, or `cmd+z`, writes the old settings back. Both read
 the group first and leave one that someone changed since: the panel says so
 and shows it as it is now, with what you picked still picked. A refusal stands
-over the buttons in yardr's words. Repository flows and remote yards show the
-harness and the model as words.
+over the buttons in yardr's words. Repository flows show the harness and the
+model as words.
 
 What the stage reads stands under that, each text in place and folded at eight
 lines, with how many more there are and **Show the Whole File**, which opens
@@ -1591,7 +1596,7 @@ yard holds. At the window's floor the sheet covers the panel's page and fills th
 pane, which scrolls to the buttons where it is a few lines too
 low for them.
 
-If you're the operator on the yard's machine, a script's command is changed
+If you're the operator, a script's command is changed
 from its panel. **Edit…** opens a field in the code face in the read's place,
 over the command that stands. **Save**, or Enter, writes it at once with
 `yardr group set`, as you. Several words are one command (`scripts/land
@@ -1609,9 +1614,6 @@ toast says so. The command is read again before Save and Undo write: one that
 changed since you opened it is left alone, and the words say what it is now.
 Save again to write over that one.
 
-For a yard at an address, change the command on its machine with `yardr group
-set`.
-
 A group's prompt is changed from its panel in the same sheet, whose head names
 the group and the flow, over the prompt's file. Its words and its gate are [a
 prompt's](#editing-a-prompt), and the line that says it was saved stands under
@@ -1619,7 +1621,7 @@ the prompt's read. Nothing is mailed. The editor is the window's one: a
 prompt's editor opened in the drawer stands in Build too, as the sheet, over a
 flow that has a stage the group serves.
 
-If you're the operator on the yard's machine, press × beside a stage's name
+If you're the operator, press × beside a stage's name
 on a store flow, which shows under the pointer and while the stage is picked. The question at the stage says where beads will go (its `done`
 outcome or first exit) and names any other depots that use the flow. Cancel or
 Esc leaves it alone. Press a grey × to see why the stage must stay.
@@ -1687,7 +1689,7 @@ revision instead. Esc, `alt+s` or a press outside shuts it.
 
 ### A new line
 
-If you're the operator on the yard's machine, **New Line…** gives the depot a
+If you're the operator, **New Line…** gives the depot a
 line of its own. It stands in the head of the depot's page in Lines, as the
 last row of Build's flow picker and in the **File** menu. A pick of a depot
 with `no flow` in the depot picker gives that depot its first. The form stands
@@ -1734,13 +1736,28 @@ not read as it was made has no Undo.
 If you go elsewhere while a line is being made or taken back, you stay there,
 and the toast says what came of it.
 
+### Renaming a line
+
+**Rename** beside the line's name in Build opens a field over it. Enter or the
+field's Rename writes at once, as you: the line keeps its stages and their
+files, every depot that follows it goes with it, and so do the beads on it, each
+in the stage it is in. **Undo**, in the toast or `cmd+z`, gives it the old name
+back. **Rename…** in the line's ⋯, and **Rename Line…** in the **File** menu,
+lead to the same field.
+
+A name has letters, digits, dots, dashes and underscores, starts with a letter
+or a digit, and is no other flow's. Where yardr refuses a step, what was done is
+put back and the field says why: a line that a bead is pinned to keeps its name,
+and so does one that a linked yard's beads arrive on. A line that is kept in the
+depot's repository has its name there.
+
 ### Deleting a line
 
 **Delete Line** takes a line away. It's in the ⋯ of the line's card on its
 depot's page and of its own head, beside **Edit Line**, on a
 right press on the card, and in the **File** menu for the line that is open.
 **Open in Build** stands over it in the ⋯. Like New Line…, it's there for the
-operator on the yard's machine.
+operator.
 
 It goes at once, with **Undo** in the toast, and with `cmd+z` while one of the
 depot's pages is open. Undo makes the flow again as it was, stage files
@@ -1763,6 +1780,20 @@ the others. The **File** menu's Delete Line does the same there. A flow that a b
 tells, and the depot follows it no more. A line that is kept in the depot's
 repository is changed there, not here. To take a whole depot off the yard, see
 [Depots](#depots).
+
+### Lines on another machine
+
+A yard on another machine takes two of these changes from here: a group's
+**Model** and its **# Agents**. **Save** writes them at once, with **Undo**, as
+it does for a yard on this machine. The harness stands as a word.
+
+The others it takes from its own machine alone. The forms are the same, and
+their button reads **Ask Yardmaster**: a stage added, renamed or removed, who
+works one, a script's command, and a line made, renamed or deleted. It puts the
+request in the yardmaster's line in whole words, under what is typed there
+already, and sends nothing. Read it, add to it and send it; the track shows the
+change once the yardmaster has made it. A new line can start as a copy of any
+flow that one of the yard's depots follows. Esc and Cancel ask for nothing.
 
 ## Pages
 
