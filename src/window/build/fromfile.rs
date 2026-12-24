@@ -109,7 +109,7 @@ impl Footplate {
         read.children(said)
             .rounded(px(RADIUS_CONTROL))
             .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                style.bg(palette.tint).shadow(vec![
+                style.shadow(vec![
                     BoxShadow::new(px(0.), px(0.), palette.accent.into()).spread_radius(px(2.)),
                 ])
             })
