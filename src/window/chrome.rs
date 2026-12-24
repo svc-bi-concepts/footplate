@@ -10385,6 +10385,8 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Decided("bead-p".into(), 21));
         }
         Ok("decide-default") => return Some(Selected::Decision("footplate-q2rd".into())),
+        Ok("decide-general") => return Some(Selected::Decision("signalbox-cw5t".into())),
+        Ok("decide-ran-out") => return Some(Selected::Decision("footplate-q2rd".into())),
         Ok("decide-default-taken") | Ok("decide-default-change") => {
             return Some(Selected::Decided("signalbox-cw5t".into(), 9));
         }

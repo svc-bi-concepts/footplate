@@ -118,6 +118,12 @@ no row is left out. With no card at all the list says "Nothing waits for you."
   ask --default 2 --by 4h`), soonest first. Each says when, and what the yard
   will take (`takes 2 · After Friday`). Such a question waits on nobody: it
   has no dot and no number that calls you counts it.
+- **Ran Out**: the general commands nobody approved in time, the last one
+  first. The yard runs such a command, one that yardr itself does not check,
+  only for an hour from its asking. While that lasts its row and its card say
+  how much is left (`41 minutes left`) in place of how long it waits. Once it
+  is over nothing can run any more, so the question waits on nobody: it has no
+  dot and no number counts it. See "A card that ran out" below.
 - **Parked**: each bead parked for your move, newest first: open in a stage a
   manual group works, with you one of its members or the group listing none,
   and with no question of yours open on it. The first five stand; **Show All
@@ -614,6 +620,29 @@ put aside can be approved from its card under "Decided". An approved one reads
 `Approved, ran:` there, with the command and, under it, what it printed; one
 the yard has not carried out yet reads `Approved, being carried out:`, and one
 whose carrying out failed reads `Approved, failed:` with the failure under it.
+
+#### A card that ran out
+
+A general command is one that yardr does not check itself, and the yard runs it
+only within an hour of its asking: approved later it is refused, and nothing
+runs. So its card says how long is left in place of how long it waits, and
+once the hour is over it no longer offers what can only be refused:
+
+- It says "This card ran out. Nothing ran." and offers **Ask Again** where
+  **Approve** stood, by the same key. That declines the card with words that
+  say it ran out and to ask again if it is still wanted, so the crew that
+  asked can come with a new one. **Decline…** stays, for a command you do not
+  want any more. There is no Put Aside: the card would come back as it went.
+- It leaves "Waiting for You" for "Ran Out", and the counts, the notifications
+  and the menu bar with it.
+- An unlock that was asked for it goes away and sends nothing. A
+  `cmd+enter` on its way to approve it as the hour ends does nothing: the card
+  takes no key for a moment, as one that opened by itself.
+
+The window goes by this computer's clock to say so, and the yard by its own to
+run the command. footplate declines no such card by itself, since a decline is
+your word to the crew. A yardr of 0.21 or later takes its old cards back
+itself.
 
 ### Crew
 

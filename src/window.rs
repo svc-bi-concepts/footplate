@@ -1086,6 +1086,9 @@ pub struct Footplate {
     /// Which read of the queue a put-aside return waits for: an older
     /// timer does nothing when the queue was read since.
     ask_generation: u64,
+    /// Which wait for a general card to run out counts: one stands at a time,
+    /// for the open yard and every held one ([`Footplate::schedule_run_outs`]).
+    run_out_generation: u64,
     /// The moment up to which the queue was read for put-aside returns: a
     /// return at or before it does not read the queue again.
     returns_read: Option<chrono::DateTime<chrono::Utc>>,
@@ -2071,6 +2074,7 @@ impl Footplate {
             handle: window.window_handle(),
             icon: Arc::new(Image::from_bytes(ImageFormat::Png, ICON.to_vec())),
             ask_generation: 0,
+            run_out_generation: 0,
             returns_read: None,
             settings: Settings::default(),
             kept: None,
@@ -2751,6 +2755,7 @@ mod tests {
     mod providers_page;
     mod rail_frame;
     mod rail_usage;
+    mod ran_out;
     mod reaching;
     mod read_first;
     mod rename_line;
@@ -3052,6 +3057,8 @@ mod tests {
             shows_code: false,
             default: Vec::new(),
             default_line: String::new(),
+            left: String::new(),
+            ran_out: false,
         }
     }
 

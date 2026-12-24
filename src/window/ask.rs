@@ -332,12 +332,12 @@ pub(crate) fn asked_age(waits: &str) -> String {
 
 /// What an inline ask's preview says over its question: that it waits on
 /// the person reading, which ask, and how long it waits. An ask the yard
-/// will take the default of (`defaults`) waits on no one, as Decide and the
-/// badge count it, so its head leaves the first out and the default's line
-/// stands under it.
-pub(crate) fn ask_preview_head(kind: &str, ask: u64, waits: &str, defaults: bool) -> String {
+/// will take the default of, and one that ran out, waits on no one (`quiet`),
+/// as Decide and the badge count it, so its head leaves the first out; the
+/// default's line stands under it.
+pub(crate) fn ask_preview_head(kind: &str, ask: u64, waits: &str, quiet: bool) -> String {
     [
-        match defaults {
+        match quiet {
             true => String::new(),
             false => "Waiting for you".to_string(),
         },
@@ -808,6 +808,32 @@ pub(crate) fn card_act(
         &id,
         tip,
     )
+}
+
+/// What a card that ran out offers where another approves.
+pub(crate) const ASK_AGAIN: &str = "Ask Again";
+
+/// What that does, under the pointer: the yard has no call that asks again, so
+/// the card is declined with [`ASK_AGAIN_WORDS`], which its asker reads.
+pub(crate) const ASK_AGAIN_HELP: &str =
+    "Decline this card. Its asker is told to ask again if it is still wanted.";
+
+/// The words that go with it, to whoever asked.
+pub(crate) const ASK_AGAIN_WORDS: &str =
+    "This card ran out before it was approved, and nothing ran. Ask again if it is still wanted.";
+
+/// What the card itself says once its hour is over.
+pub(crate) const RAN_OUT_LINE: &str = "This card ran out. Nothing ran.";
+
+/// The act of a card that ran out, filled: it asks for a new one, by the key
+/// that would have approved this one. `keyed` as on [`approve_act`].
+pub(crate) fn ask_again_act(
+    id: String,
+    keyed: bool,
+    click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+) -> Button {
+    let tip = tip_of(ASK_AGAIN, keyed.then(|| spell(APPROVE_KEY, MAC))).help(ASK_AGAIN_HELP);
+    card_act(id, ASK_AGAIN.to_string(), true, tip, click)
 }
 
 /// The words of the way to a command that was not read.

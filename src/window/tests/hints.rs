@@ -577,7 +577,7 @@ fn a_run_card_s_moves_are_their_words_and_say_their_keys_under_the_pointer(
     assert!(drawn(cx, "decide keys") && drawn(cx, "keys hint card"));
     let promised = bounds_of(cx, "promise card");
     // The bar names Approve's own key first, as it does on a run ask.
-    let approve_key = decide::bar_keys(model::CardKind::Run, 0, true, keys::MAC)
+    let approve_key = decide::bar_keys(model::CardKind::Run, 0, true, false, keys::MAC)
         .remove(0)
         .code;
     assert!(drawn(cx, &format!("decide key {approve_key}")));

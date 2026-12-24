@@ -598,13 +598,18 @@ The window, its state and the yard:
     and is not asked), so it stands with the line unread or refused.
   - `src/window/decide.rs`: Decide's column and pane. The column
     (`decide_column`) has a row for each ask and parked bead, under Waiting
-    for You, Will Take Their Default, Parked and Done, and a group stands only
-    while it holds something. The rows and their order are the model's:
+    for You, Will Take Their Default, Ran Out, Parked and Done, and a group
+    stands only while it holds something. The rows and their order are the model's:
     `Model::decide_cards` orders beads by their newest ask and each bead's
     asks in yard order, then parked beads newest first. An open ask that names
     a default is no wait (`model::waits_on_person`): it stands soonest first
     after the waits, has no lamp and counts in no badge;
-    `Model::taken_by_default` is what the yard took of them. A row's dot is
+    `Model::taken_by_default` is what the yard took of them. A general card
+    (`Run.general`) is good for an hour from its `since` (`model::run_ends`);
+    `Model::run_outs` takes which ran out, at each read of the queue and by the
+    window's own timer (`schedule_run_outs`), since the yard sends no event.
+    One that ran out waits on nobody either, approves nothing and has Ask Again
+    (`ask_again`, a decline in fixed words) where Approve stood. A row's dot is
     unread, kept per yard in the settings (`is_new`, `seen_with`).
 
     The pane (`talk_decide`) draws only the picked card, from its top
