@@ -91,6 +91,20 @@ pub const PROVED_WPE: &[ProvedWpe] = &[
         link_connections: 0,
         link_proxy_connects: 5,
     },
+    ProvedWpe {
+        build: "588830e572b01885d5cd761c4c958e064afc1d5155414da09c963d160ec75723",
+        label: "arch x86_64: wpewebkit 2.54.6-1, libsoup3 3.8.2-1, glib2 2.90.3-1, bubblewrap 0.13.1-1, xdg-dbus-proxy 0.1.9-1",
+        bead: "footplate-tqr5",
+        link_connections: 0,
+        link_proxy_connects: 5,
+    },
+    ProvedWpe {
+        build: "a80b77ee34a4f0a7f480af3ff803a829920d2c8ef007af2c0ec6e61f20a3cf1c",
+        label: "debian x86_64: bubblewrap 0.13.1-1, libglib2.0-0t64 2.90.3-1, libsoup-3.0-0 3.8.2-2, libwpewebkit-2.0-1 2.54.6-1, xdg-dbus-proxy 0.1.9-1",
+        bead: "footplate-tqr5",
+        link_connections: 0,
+        link_proxy_connects: 5,
+    },
 ];
 
 /// Whether a page is drawn on the build of `hash`: an exact match against
