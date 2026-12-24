@@ -21,7 +21,7 @@ use super::Footplate;
 use super::state::Counts;
 use super::ui;
 use super::words::{capital, count_words};
-use crate::model::{self, BeadTold, Mode, Model, Selected};
+use crate::model::{self, BeadTold, Model};
 use crate::settings::{self, YardOrder};
 use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 
@@ -441,15 +441,7 @@ impl Footplate {
         let Some(Found { yard, bead, .. }) = row.cloned() else {
             return;
         };
-        self.switch_to(&yard, window, cx);
-        // Not where another yard has to be waited for, or this one is away.
-        if let Some((bead, _)) = bead
-            && self.yard == yard
-            && self.model.is_some()
-        {
-            self.set_mode(Mode::Timetable, window, cx);
-            self.select(Selected::Bead(bead), window, cx);
-        }
+        self.open_in_yard(&yard, bead.map(|(bead, _)| bead), window, cx);
     }
 
     /// The field and the choice of an order, over the rows.

@@ -1136,6 +1136,8 @@ impl Footplate {
         };
         let depot = &board.depots[d];
         let flow = &depot.flows[f];
+        let away = (s.and_then(|s| flow.stages[s].beads.get(i)))
+            .and_then(|b| self.model.as_ref()?.away_words(b));
         let (kind, id, title, at, group, worker) = if let Some(s) = s {
             let stage = &flow.stages[s];
             let b = &stage.beads[i];
@@ -1145,8 +1147,10 @@ impl Footplate {
                     &b.bead,
                     &b.title,
                     &b.entered_stage_at,
-                    b.group.as_str(),
-                    b.worker.as_str(),
+                    // Another yard's name says it, with no word of the group
+                    // that sent it there.
+                    away.as_ref().map_or(b.group.as_str(), |_| ""),
+                    away.as_deref().unwrap_or(&b.worker),
                 )
             } else {
                 (

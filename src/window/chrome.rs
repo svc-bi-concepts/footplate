@@ -2369,6 +2369,12 @@ impl Footplate {
                         self.inspector.side.tab = super::inspector::BeadTab::Activity;
                         effects.extend(model.read_bead("yd-zulu"));
                     }
+                    // The bead that another yard has, beside its row.
+                    #[cfg(debug_assertions)]
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-away") {
+                        self.drawer = Some("yd-r3".into());
+                        effects.extend(model.read_bead("yd-r3"));
+                    }
                     // The context shot opens the drawer on footplate's
                     // default flow at new, as a press on its station
                     // does: the depot's line is read, and the drawer
@@ -10388,6 +10394,7 @@ fn shot_selected() -> Option<Selected> {
             "lines-flow"
             | "lines-folded"
             | "lines-bead"
+            | "lines-away"
             | "lines-board-wide"
             | "lines-view-refused"
             | "lines-view-failed"
@@ -10433,7 +10440,7 @@ fn shot_mode() -> Option<Mode> {
     #[cfg(debug_assertions)]
     if matches!(
         std::env::var("FOOTPLATE_SHOT").as_deref(),
-        Ok("decide-none" | "decide-clear")
+        Ok("decide-none" | "decide-clear" | "decide-next")
     ) {
         return Some(Mode::Decisions);
     }

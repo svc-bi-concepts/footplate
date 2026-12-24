@@ -1,5 +1,5 @@
 #!/bin/sh
-# yardr for a shot alone: doctor, status, edge and settings answer canned JSON,
+# yardr for a shot alone: doctor, status, edge, settings and bead answer canned JSON,
 # and --version the version of a release, which the About card shows. (Its
 # version file says 99 so that the fetch keeps it; what it says to --version
 # is a real release's.)
@@ -102,6 +102,13 @@ flow)
     [ "$#" -eq 1 ] && [ -S "$1" ] || exit 1
     exec curl -q -fsS --path-as-is --noproxy "*" --max-time 5 --unix-socket "$1" \
         --data-binary "@$file" "http://localhost/call/ShotFlowSet/$flow"
+    ;;
+bead)
+    # The one bead of the lines-away shot that another yard has.
+    [ "$2" = show ] || exit 1
+    ago() { date -u "-v-$1M" +%FT%TZ 2>/dev/null || date -u -d "$1 minutes ago" +%FT%TZ; }
+    printf '{"id":"yd-r3","peer":{"peer":"plantime","direction":"out","bead":"pl-88","at":"%s","delivered_at":"%s","heard_at":"%s","there_stage":"review","said_at":"%s"}}\n' \
+        "$(ago 190)" "$(ago 188)" "$(ago 2)" "$(ago 41)"
     ;;
 doctor) cat "$D/doctor.json" ;;
 status) cat "$D/status.json" ;;

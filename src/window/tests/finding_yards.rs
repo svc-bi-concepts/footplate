@@ -105,9 +105,6 @@ fn a_long_list_is_searched_and_return_goes_to_what_was_found(cx: &mut TestAppCon
     assert_eq!(listed_now(&view, cx), ["second home"]);
     assert!(drawn(cx, "switch found second home"));
     cx.simulate_keystrokes("enter");
-    view.read_with(cx, |v, _| {
-        eprintln!("DBG {:?} {} {:?}", v.switching, v.yard, v.key_down)
-    });
     assert!(!drawn(cx, "switcher"));
     assert_eq!(open_yard(&view, cx), "second home");
     assert_eq!(open_row(&view, cx), Some(Selected::Bead("da-1b".into())));

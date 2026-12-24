@@ -157,7 +157,12 @@ and the next as you answer one. A parked bead, or a question the yard will take
 the default of, opens when you pick it, by its row or an arrow, and once a
 parked bead's move is made the next parked bead opens. With no card open the
 pane shows a check mark over "Nothing waits for you."; `down` opens the list's first card, and `up`
-does nothing. A card you open, by its row, an arrow or `tab`, takes
+does nothing. Where questions wait for you in other yards of your list it says
+which instead ("2 wait in it-hetzner, 1 in finance-mini."), with **Go to
+it-hetzner**: that yard opens on its Decide, and once nothing waits there its
+own button leads on to the next. The button and **Go ▸ Next Yard That Waits**
+(`cmd+j`), which does the same from any view, take the yards in the order of
+your list, from the open one on, and pass one that cannot be reached. A card you open, by its row, an arrow or `tab`, takes
 your answer at once. One that opens by itself takes none for half a second,
 nor while you are still typing a sentence meant for the card before it, and a
 key still held down does nothing until you let it go. An arrow kept down walks
@@ -839,6 +844,17 @@ was opened, which stands as it did. A question on it is answered in Decide
 from the sidebar, and where it stands once the bead is whole; the moves the
 yard offers you end its Description there.
 
+A bead that this yard sent to a yard linked with it says so in place of who
+works it: **At it-hetzner**, in its row and at its head. On a yard of this
+machine its head has more: when that yard was last heard from, whether the bead
+is held there, and its way as a line of stops, **Sent**, **Taken**, the stage
+it is in there and **Back Here**, each with its time. **Open There** (`alt+t`)
+opens the bead in that yard, where it is one of your list. The yardr on this
+machine is asked for all this as the bead opens, each time the yard tells of
+another, and once a minute while the bead shows. Of a yard at an address the
+name alone is known, and where you are not its operator the words are "At
+another yard".
+
 #### A bead's page
 
 A bead opened from a conversation, Yard Notices, Decide or Arrivals has a page of
@@ -880,6 +896,7 @@ table says so.
 | `cmd+[`, `cmd+]` | the view before, after, around the ends |
 | `cmd+k` | opens [Go to…](#the-menus-and-the-keys), a field that goes to any place of the window by a few letters of its name |
 | `cmd+y` | opens the switcher; the arrows move, Enter opens the yard they are on, `+` opens Add Yard, `esc` or a click outside leaves; [with six yards or more](yards.md#many-yards) letters search it and Tab changes its order |
+| `cmd+j` | opens the next yard where a question waits for you, in its Decide |
 | `cmd+1`–`cmd+9` | opens the yard at that place in the settings' list, from anywhere; its row in the switcher has the key |
 | `cmd+n` | opens [Add Yard](#adding-a-yard), from anywhere |
 | `cmd+shift+p` | opens [the Pages](#pages); `esc`, or the key again, goes back to what was open |
@@ -924,8 +941,8 @@ table says so.
 | `alt+y`, `alt+s`, `alt+f`, in [Build](#build) | opens or shuts the yardmaster's conversation; says where the line comes from, or compares its two sources; edits the flow's file, where a repository holds it |
 | `esc`, in [Build](#build) | shuts what was opened last, then leads back to the list |
 | `up`, `down`, `cmd+backspace`, `n`, on [Depots](#depots) | the depot before, after; removes it, once it has asked; opens Add Depot… |
-| `alt+1`, `alt+2`, `alt+3`, with a bead in [the sidebar](#the-bead-sidebar) or whole | its Description, Activity, Details. On a Mac these and the four below are letters while you type in a field |
-| `alt+c`, `alt+y`, `alt+w`, `alt+enter`, there | copies the bead's id; asks the yardmaster about it; watches the screen of who works it; shows it whole, or goes back |
+| `alt+1`, `alt+2`, `alt+3`, with a bead in [the sidebar](#the-bead-sidebar) or whole | its Description, Activity, Details. On a Mac these and the five below are letters while you type in a field |
+| `alt+c`, `alt+y`, `alt+w`, `alt+t`, `alt+enter`, there | copies the bead's id; asks the yardmaster about it; watches the screen of who works it; opens it in the yard that has it, on a bead's page too; shows it whole, or goes back |
 | `alt+d`, on a depot's page in [Lines](#lines) | opens or shuts its settings; with them open `alt+c` copies its path, `alt+o` opens its folder, and `alt+r` and `alt+b` copy and open its remote where one is known |
 | `esc`, in Build | leaves a field, a form or a drawer, then the editor for the flow's List |
 | `left`, `right`, `enter`, `=`, `-`, `0`, `shift` with an arrow, on a [Lines view](line-views.md) | the bead before, after; opens it; closer; further; the whole line; moves the picture |

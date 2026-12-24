@@ -45,6 +45,7 @@ mod decide;
 mod depot;
 mod depots;
 mod edge;
+mod elsewhere;
 mod feedback;
 mod find_yard;
 mod firstrun;
@@ -153,6 +154,8 @@ actions!(
         UsualSize,
         NextLook,
         SwitchYards,
+        // On to the next yard where an ask waits.
+        NextWaiting,
         // What the switcher's yards stand by: the next order, the one before.
         NextOrder,
         PreviousOrder,
@@ -670,6 +673,8 @@ pub struct Footplate {
     /// Work, over the place the rail's other tiles open (`home.rs`).
     home_open: bool,
     dashboard: home::Dashboard,
+    /// Where the open bead is, while another yard has it.
+    stay: Option<elsewhere::Stay>,
     home_picker: Option<ui::Picker>,
     lines_picker: Option<ui::Picker>,
     /// The stage the context drawer at the window's right stands open
@@ -1915,6 +1920,7 @@ impl Footplate {
             home_open: home::is_sample()
                 && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("work"),
             dashboard: home::Dashboard::default(),
+            stay: None,
             home_picker: None,
             lines_picker: None,
             context: None,
@@ -2346,6 +2352,7 @@ impl Render for Footplate {
         self.sync_flow_picker(window, cx);
         self.size_inspector(window);
         self.sync_inspector_stage(cx);
+        self.sync_away(cx);
         self.sync_home_picker(window, cx);
         self.sync_lines_picker(window, cx);
         self.sync_menus(window, cx);
@@ -2705,6 +2712,7 @@ mod tests {
     #[cfg(unix)]
     mod edge;
     mod editors;
+    mod elsewhere;
     mod finding_yards;
     mod first_run;
     mod foot_room;

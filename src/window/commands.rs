@@ -62,7 +62,7 @@ ids! {
     ShowFlowList, ShowFlowBoard, ShowFlowBuild, ToggleSidebar, ToggleContext, ShowScreen, ToggleKeyHints,
     LookAuto, LookLight, LookDark, NextLook, Larger, Smaller, UsualSize,
     ViewZoomIn, ViewZoomOut, ViewFit, ReloadPage, ToggleFullScreen,
-    OpenWork, OpenPages, OpenYard, PreviousMode, NextMode, JumpNewest, JumpOldest, SwitchYards, GoTo,
+    OpenWork, OpenPages, OpenYard, PreviousMode, NextMode, JumpNewest, JumpOldest, SwitchYards, NextWaiting, GoTo,
     StartYard, StopYard, OpenProviders, OpenGroups, OpenRouting, OpenAgentsYou,
     OpenTeammates, OpenGrants, OpenPairing, OpenEdge, OpenDepots, OpenConnection, OpenTelemetry,
     OpenStartAtLogin, YardInvite, YardNewRoute, YardNewDepot, BandToggle, BandEdit, BandShowGroups, AskLimits, RemoveSignIn,
@@ -379,6 +379,7 @@ pub(crate) const TABLE: &[Command] = {
         row(JumpOldest, "Oldest").on(Go, 3).keys("cmd-up", "secondary-home").at(JUMPS).views(SCROLLS),
         row(SwitchYards, "Switch Yard…").on(Go, 4).key("secondary-y"),
         row(Yards, "Each Yard").on(Go, 4).key("secondary-1–9"),
+        row(NextWaiting, "Next Yard That Waits").on(Go, 4).key("secondary-j"),
 
         row(StartYard, "Start Yard").on(Yard, 0),
         row(StopYard, "Stop Yard…").on(Yard, 0),

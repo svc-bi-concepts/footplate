@@ -124,6 +124,50 @@ impl Depot {
     }
 }
 
+/// A bead's stay at another yard, as the `peer` of `yardr bead show` tells it.
+/// The stage it is in there and whether it is held are that yard's word.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct BeadOut {
+    /// The other yard, by the name its link has here; empty once the link is
+    /// gone.
+    pub peer: String,
+    /// `out` for a bead that was sent, `in` for one that came.
+    direction: String,
+    /// What the other yard calls the bead; empty until it has said.
+    pub bead: String,
+    /// When it was sent.
+    pub at: String,
+    /// When the other yard had it; none while it waits to be delivered.
+    pub delivered_at: Option<String>,
+    /// When that yard was last heard from, of whatever.
+    pub heard_at: Option<String>,
+    pub there_stage: String,
+    pub there_held: bool,
+    /// When it last said how the bead stands.
+    pub said_at: Option<String>,
+    /// When the stay ended.
+    returned_at: Option<String>,
+    /// The sending ended before anything was sent.
+    unsent: bool,
+    /// Where a bead that came from one yard was sent on to.
+    onward: Option<Box<BeadOut>>,
+}
+
+impl BeadOut {
+    /// The stay that lasts, of a bead as `yardr bead show` prints it.
+    pub(crate) fn of(bead: &Value) -> Result<Option<BeadOut>, serde_json::Error> {
+        let stay: Option<BeadOut> =
+            serde_json::from_value(bead.get("peer").cloned().unwrap_or_default())?;
+        let stay = match stay {
+            Some(stay) if stay.direction != "out" => stay.onward.map(|onward| *onward),
+            stay => stay,
+        };
+        Ok(stay
+            .filter(|stay| stay.direction == "out" && stay.returned_at.is_none() && !stay.unsent))
+    }
+}
+
 /// The `cmd=` setting that `group add` and `group set` take for `cmd`. A
 /// command that reads as JSON (`true`, `3`) is written as a JSON string,
 /// since a setting keeps a JSON value's type and a command is a string.
@@ -790,6 +834,14 @@ impl Yardr {
     pub fn depot_now(&self, name: &str) -> Result<Depot, String> {
         let shown = self.run(&["depot", "show"], &[name])?;
         Depot::read(shown.done("depot show")?, "depot show")
+    }
+
+    /// Where the bead `id` is, as `yardr bead show` has it: none for one that
+    /// is at no other yard now.
+    pub fn bead_out(&self, id: &str) -> Result<Option<BeadOut>, String> {
+        let shown = self.run(&["bead", "show"], &[id])?.done("bead show")?;
+        BeadOut::of(&shown)
+            .map_err(|_| "yardr bead show answered what footplate cannot read.".to_string())
     }
 
     /// Makes `depot` one of the yard's, or changes the one of its name to

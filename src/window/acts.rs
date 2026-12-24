@@ -265,6 +265,7 @@ impl Footplate {
                     && !self.stands(&[Layer::About, Layer::PluginRemoval, Layer::YardRemoval])
             }
             Id::Places | Id::PreviousMode | Id::NextMode => model.is_some(),
+            Id::NextWaiting => !self.covered() && !self.waits_elsewhere().is_empty(),
             Id::JumpNewest | Id::JumpOldest => {
                 self.keys_move_mail(window, cx) || self.scrolled().is_some()
             }
@@ -416,6 +417,7 @@ impl Footplate {
             Id::JumpNewest => self.jump_newest(&JumpNewest, window, cx),
             Id::JumpOldest => self.jump_oldest(&JumpOldest, window, cx),
             Id::SwitchYards => self.toggle_switcher(window, cx),
+            Id::NextWaiting => self.next_waiting(window, cx),
             Id::GoTo => self.toggle_go_to(window, cx),
             Id::Yards => self.switch_nth(0, window, cx),
             Id::StartYard => self.start_yard(cx),

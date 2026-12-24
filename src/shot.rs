@@ -93,6 +93,7 @@ pub const STATES: &[&str] = &[
     "decide-ask-long",
     "decide-none",
     "decide-clear",
+    "decide-next",
     "decide-several",
     "decide-several-decided",
     "decide-aside",
@@ -256,6 +257,7 @@ pub const STATES: &[&str] = &[
     "lines-overview",
     "lines-depot",
     "lines-bead",
+    "lines-away",
     "work",
     "lines-served",
     "lines-no-flow",
@@ -354,6 +356,7 @@ pub const STATES: &[&str] = &[
 /// each writes is [`own_settings`], held to this list by a test.
 pub const OWN_SETTINGS: &[&str] = &[
     "demo",
+    "decide-next",
     "yard-depots-far",
     "yard-connection-edge",
     "pages-edge",
@@ -370,6 +373,7 @@ pub const OWN_SETTINGS: &[&str] = &[
     "switcher-many",
     "switcher-member",
     "member-pair",
+    "lines-away",
     "screen-hosted",
 ];
 
@@ -401,7 +405,9 @@ fn own_settings(state: &str) -> Option<OwnSettings> {
         | "yard-shell-cards-far"
         | "yard-shell-cards-far-confirm"
         | "yard-shell-cards-far-on" => Some(OwnSettings::Far),
-        "switcher" | "switcher-shut" | "switcher-many" => Some(OwnSettings::Switcher),
+        "switcher" | "switcher-shut" | "switcher-many" | "decide-next" | "lines-away" => {
+            Some(OwnSettings::Switcher)
+        }
         "demo" => Some(OwnSettings::Demo),
         "switcher-member" => Some(OwnSettings::Member),
         "member-pair" => Some(OwnSettings::MemberPair),
@@ -2076,6 +2082,12 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
         if state == "switcher-many" {
             add_many_yards();
         }
+        if state == "decide-next" {
+            two_wait(&plantime);
+        }
+        if matches!(state, "decide-next" | "lines-away") {
+            opens_here();
+        }
         shot.extra = vec![
             std::sync::Arc::new(adventuretime),
             std::sync::Arc::new(plantime),
@@ -2810,6 +2822,61 @@ fn switcher_plantime(yard: &Yard) {
     yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
 }
 
+/// Two questions on the plantime yard, for the shot whose own yard has none.
+fn two_wait(yard: &Yard) {
+    let ask = |n: u64, title: &str| {
+        json!({"bead": format!("pl-{n}"), "bead_title": title, "ask": n, "question": title,
+               "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"})
+    };
+    let open = [
+        ask(1, "Renew the domain?"),
+        ask(2, "Which backup goes first?"),
+    ];
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": open, "decided": []}}).to_string(),
+    );
+}
+
+/// Has the window of a switcher's shot open on this machine's yard.
+fn opens_here() {
+    let kept = crate::settings::file().and_then(|file| {
+        let set = crate::settings::Settings::read(&file);
+        set.opening(crate::settings::HERE).write(&file).ok()
+    });
+    if kept.is_none() {
+        eprintln!("footplate: the shot keeps no settings");
+        std::process::exit(1);
+    }
+}
+
+/// yardr's review with a bead that the plantime yard has, and the group that
+/// sent it there. What `yardr bead show` says of it is `scripts/shot-yardr.sh`'s.
+fn with_away_bead(yard: &Yard, mut flows: serde_json::Value) -> serde_json::Value {
+    let stages = &mut flows["result"]["depots"][0]["flows"][0]["stages"];
+    let review = (stages.as_array_mut().unwrap().iter_mut())
+        .find(|stage| stage["stage"] == "review")
+        .unwrap();
+    let title = "Renew the VPN certificates";
+    review["beads"][2] = json!({"bead": "yd-r3", "title": title, "expected": "—",
+        "remark": "", "tone": "none", "working": true, "worker": "peer", "group": "plantime",
+        "entered_stage_at": "2026-10-10T09:30:00Z"});
+    yard.answer(
+        "Groups",
+        r#"{"result": [{"name": "plantime", "runner": "peer", "limit": 1, "config": {"peer": "plantime"}}]}"#,
+    );
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "yd-r3",
+        &json!({"result": {"id": "yd-r3", "title": title, "depot": "yardr", "stage": "review",
+            "status": "open", "labels": [], "notes": [], "asks": [],
+            "body": "The certificates of both gateways run out on 14 January."}})
+        .to_string(),
+    );
+    flows
+}
+
 /// Doctor's answer for the `setup` shot: git and herdr installed, and
 /// two installed providers with the labels and the model offers the
 /// second step shows. The first run stands at that step with it, having
@@ -3093,6 +3160,7 @@ fn populate(yard: &Yard, state: &str) {
         // Over the sample routes, which take the place of its flows below.
         "work" | "lines-overview" | "lines-depot" => "lines-arrivals",
         "lines-bead"
+        | "lines-away"
         | "lines-folded"
         | "lines-board-wide"
         | "lines-view-refused"
@@ -3108,6 +3176,8 @@ fn populate(yard: &Yard, state: &str) {
         "quick" | "quick-typed" => "decide-ask",
         // The issues in triage, after the one before was dropped.
         "toast-moved" => "decide-triage",
+        // That yard with nothing in it, and questions in two others.
+        "decide-next" => "decide-none",
         // The same yard's run, its approval refused.
         "decide-run-refused" => "decide-run",
         // The decide-run yard, in a window behind another one.
@@ -6543,6 +6613,7 @@ fn populate(yard: &Yard, state: &str) {
                 }
                 served
             }
+            _ if named == "lines-away" => with_away_bead(yard, with_quiet_flows(served)),
             "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
             // Nothing holds approved's new name before the yard refuses it:
             // no other flow has a stage called that.
@@ -9316,6 +9387,7 @@ mod tests {
                 | "lines-lamps"
                 | "lines-flow"
                 | "lines-bead"
+                | "lines-away"
                 | "lines-folded"
                 | "lines-board-wide"
                 | "lines-view-refused"
@@ -10014,7 +10086,7 @@ mod tests {
                 | "quick" | "quick-typed" | "toast-done" | "toast-fault" | "toast-answered"
                 | "toast-undo" | "decide-unfolded" | "decide-run" | "decide-run-refused"
                 | "toast-moved" | "behind" | "decide-many" | "decide-ask-long" | "decide-none"
-                | "decide-clear" => {
+                | "decide-clear" | "decide-next" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the
                     // three asks, the run's command one line.
@@ -10025,8 +10097,9 @@ mod tests {
                             | "decide-menu"
                             | "decide-none"
                             | "decide-clear"
+                            | "decide-next"
                     );
-                    let parked = if *state == "decide-none" {
+                    let parked = if matches!(*state, "decide-none" | "decide-next") {
                         0
                     } else if asks {
                         33
