@@ -1401,6 +1401,13 @@ Text and drawing helpers:
 
 - `src/draft.rs`: what is written and not sent yet, per conversation; neither
   calls nor draws.
+- `src/clipboard.rs` (Mac builds, and tests): the image a Mac's paste brings
+  where gpui's clipboard tells only the text beside it, and the PNG made of a
+  TIFF, pasted or a copied file's: what is asked for first and what becomes of
+  it as plain functions, then the pasteboard and AppKit's conversion. The
+  composer's paste asks it after the files (`composer_box_with` in
+  `src/window/bead.rs`), and `Footplate::paste_read` holds the image's place in
+  the draft while it is read (`Drafts::replace`).
 - `src/save.rs`: a picture or a mail's file saved to a file, as plain
   functions tested with a temp folder: the Downloads folder
   (`XDG_DOWNLOAD_DIR`, else `~/Downloads`), the name it goes under (the file's

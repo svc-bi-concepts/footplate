@@ -928,6 +928,35 @@ impl Drafts {
         id
     }
 
+    /// Puts what was found in the place of the attachment `id`, which stood
+    /// for it while it was read, in whichever draft has it. One past the `max`
+    /// files that draft's letter carries by now is marked. False where the
+    /// person removed it meanwhile.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn replace(&mut self, id: u64, found: Found, max: Option<u64>) -> bool {
+        let Some(draft) = self
+            .all_mut()
+            .find(|d| d.attachments.iter().any(|a| a.id == id))
+        else {
+            return false;
+        };
+        let count = draft.attachments.len();
+        let refused = found.refused.or_else(|| {
+            let max = max.filter(|max| count as u64 > *max)?;
+            Some(one_too_many(&found.name, count.saturating_sub(1), max))
+        });
+        for attachment in draft.attachments.iter_mut().filter(|a| a.id == id) {
+            *attachment = Attachment {
+                id,
+                name: found.name.clone(),
+                bytes: found.bytes.clone(),
+                size: found.size,
+                refused: refused.clone(),
+            };
+        }
+        true
+    }
+
     /// Takes the attachment `id` off whichever draft has it: an id is its
     /// attachment's alone, in whichever yard.
     pub fn remove(&mut self, id: u64) -> bool {
@@ -1017,6 +1046,49 @@ mod tests {
         );
         assert_eq!(first.refused, None);
         assert_eq!(drafts.reasons("yardmaster"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn completing_an_attachment_preserves_its_place_and_removal() {
+        let mut drafts = Drafts::default();
+        drafts.turn_to("first");
+        let id = drafts.attach("yardmaster", pasted(Vec::new()));
+        let next = drafts.attach("yardmaster", pasted(vec![2]));
+        drafts.turn_to("second");
+        assert!(drafts.replace(id, pasted(vec![1]), None));
+        assert!(drafts.attachments("yardmaster").is_empty());
+        drafts.turn_to("first");
+        assert_eq!(ids(&drafts, "yardmaster"), [id, next]);
+        assert_eq!(drafts.attachments("yardmaster")[0].bytes, [1]);
+        assert!(drafts.remove(id));
+        assert!(!drafts.replace(id, pasted(vec![3]), None));
+        assert_eq!(ids(&drafts, "yardmaster"), [next]);
+    }
+
+    #[test]
+    fn completing_an_attachment_checks_its_current_owning_draft_count() {
+        let mut drafts = Drafts::default();
+        drafts.turn_to("first");
+        let first = drafts.attach("yardmaster", pasted(vec![1]));
+        let pending = drafts.attach("yardmaster", pasted(Vec::new()));
+        drafts.turn_to("second");
+        assert!(drafts.replace(pending, pasted(vec![2]), Some(1)));
+        drafts.turn_to("first");
+        assert!(drafts.attachments("yardmaster")[1].refused.is_some());
+        assert!(drafts.remove(first));
+        drafts.turn_to("second");
+        drafts.attach("yardmaster", pasted(vec![3]));
+        drafts.attach("yardmaster", pasted(vec![4]));
+        assert!(drafts.replace(pending, pasted(vec![2]), Some(1)));
+        drafts.turn_to("first");
+        assert_eq!(drafts.attachments("yardmaster")[0].refused, None);
+        let mut too_large = pasted(vec![2]);
+        too_large.refused = Some("over the byte cap".into());
+        assert!(drafts.replace(pending, too_large, Some(0)));
+        assert_eq!(
+            drafts.attachments("yardmaster")[0].refused.as_deref(),
+            Some("over the byte cap")
+        );
     }
 
     #[test]

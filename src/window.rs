@@ -12335,7 +12335,7 @@ yardr.dev
     #[gpui::test]
     fn a_finder_copy_pastes_as_its_files(cx: &mut TestAppContext) {
         let yard = Yard::start();
-        let (view, cx, _dir, notes) = opened_with_a_pdf(&yard, cx);
+        let (view, cx, dir, notes) = opened_with_a_pdf(&yard, cx);
         // Finder puts the file's name as a string beside its path: the
         // paste attaches the file, and no name is typed.
         cx.write_to_clipboard(gpui::ClipboardItem {
@@ -12351,6 +12351,133 @@ yardr.dev
             attached(&view, cx) == [(1, "notes.pdf".to_string(), None)]
         });
         assert_eq!(typed(&view, cx), "");
+
+        // So is an image that was copied in Finder, under its own name, and
+        // it is drawn; a name copied as text alone is text.
+        let shot = dir.path().join("a screenshot #1.png");
+        std::fs::write(&shot, png()).unwrap();
+        cx.write_to_clipboard(gpui::ClipboardItem {
+            entries: vec![
+                gpui::ClipboardEntry::String(gpui::ClipboardString::new(
+                    "a screenshot #1.png".into(),
+                )),
+                gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+                    std::iter::once(shot).collect(),
+                )),
+            ],
+        });
+        cx.simulate_keystrokes("secondary-v");
+        wait(cx, "the pasted image", |cx| attached(&view, cx).len() == 2);
+        assert_eq!(
+            attached(&view, cx)[1],
+            (2, "a screenshot #1.png".to_string(), None)
+        );
+        view.read_with(cx, |v, _| assert!(v.thumbs.contains_key(&2)));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("screenshot.png".into()));
+        cx.simulate_keystrokes("secondary-v");
+        assert_eq!(typed(&view, cx), "screenshot.png");
+        assert_eq!(attached(&view, cx).len(), 2);
+    }
+
+    /// What a Mac's paste does with an image of its pasteboard, on any system:
+    /// the pasteboard's own part is in clipboard.rs.
+    #[gpui::test]
+    fn native_pasted_images_are_attached_and_sent_to_the_yard(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx, _dir, _) = opened_with_a_pdf(&yard, cx);
+        yard.answer("Mail", "{}");
+        yard.answer(
+            "PutBlob",
+            &json!({"result": {"hash": HASH, "type": "image/png", "bytes": 70}}).to_string(),
+        );
+        yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "files_max": "1"}}"#,
+        );
+        cx.simulate_input("Like this.");
+        let first = view.update(cx, |v, cx| {
+            let (with, _) = v.open().unwrap();
+            let first = v.attach(&with, crate::draft::pasted(png()), cx);
+            v.paste_read(
+                move |cap| {
+                    assert_eq!(cap, Some(api::BLOB_MAX_BYTES));
+                    Some(crate::draft::pasted(png()))
+                },
+                cx,
+            );
+            first
+        });
+        // It stands in its place at once, and the draft waits for it.
+        let reading = "the pasted image is still being read".to_string();
+        assert_eq!(
+            attached(&view, cx),
+            [
+                (first, PASTED.to_string(), None),
+                (first + 1, PASTED.to_string(), Some(reading))
+            ]
+        );
+        view.update(cx, |v, cx| v.remove(first, cx));
+        view.update_in(cx, |v, window, cx| v.send(window, cx));
+        assert!(yard.asked("Mail").is_empty());
+        assert_eq!(typed(&view, cx), "Like this.");
+        // The count is the draft's as the image is read: one file, not two.
+        wait(cx, "the image that was read", |cx| {
+            attached(&view, cx) == [(first + 1, PASTED.to_string(), None)]
+        });
+        view.read_with(cx, |v, _| assert!(v.thumbs.contains_key(&(first + 1))));
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the image's mail", |_| {
+            yard.asked("Mail")
+                == [
+                    json!({"to": "yardmaster", "text": "Like this.", "actor": "jo", "on": "Crew",
+                    "files": [{"hash": HASH, "name": PASTED}]}),
+                ]
+        });
+        wait(cx, "the empty draft", |cx| attached(&view, cx).is_empty());
+
+        // One that cannot be read says so and stays until it is removed.
+        view.update(cx, |v, cx| v.paste_read(|_| None, cx));
+        wait(cx, "that the image is unreadable", |cx| {
+            attached(&view, cx)
+                .iter()
+                .any(|(_, _, why)| why.as_deref() == Some("the pasted image could not be read"))
+        });
+    }
+
+    #[gpui::test]
+    fn native_pasted_images_retry_unknown_limits_at_send(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx, _dir, _) = opened_with_a_pdf(&yard, cx);
+        let mut bytes = png();
+        bytes.resize(api::BLOB_MAX_BYTES as usize + 1, 0);
+        yard.answer("Mail", "{}");
+        let blob = json!({"hash": HASH, "type": "image/png", "bytes": bytes.len()});
+        yard.answer_parts(bytes.len(), api::BLOB_PART_BYTES, &blob.to_string());
+        yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "blob_max_bytes": "16777216"}}"#,
+        );
+        yard.answer_once_status("Settings", 503, "unavailable");
+        view.update(cx, |v, cx| {
+            v.paste_read(
+                move |cap| {
+                    assert_eq!(cap, None);
+                    Some(crate::draft::pasted(bytes))
+                },
+                cx,
+            )
+        });
+        wait(cx, "the image ready without limits", |cx| {
+            attached(&view, cx) == [(1, PASTED.to_string(), None)]
+        });
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the image's mail, by the limits said since", |_| {
+            yard.asked("Mail")
+                == [
+                    json!({"to": "yardmaster", "text": "", "actor": "jo", "on": "Crew",
+                    "files": [{"hash": HASH, "name": PASTED}]}),
+                ]
+        });
     }
 
     #[gpui::test]

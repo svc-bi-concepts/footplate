@@ -391,6 +391,12 @@ impl Button {
     }
 }
 
+/// An attachment's image, drawn from the bytes that came, where they are one.
+fn thumb(bytes: &[u8]) -> Option<Arc<Image>> {
+    let format = model::image_type(bytes).and_then(ImageFormat::from_mime_type)?;
+    Some(Arc::new(Image::from_bytes(format, bytes.to_vec())))
+}
+
 impl Footplate {
     /// Asks the yard for the images shown it was not asked for yet: the
     /// open conversation's, the open row's expanded cards' notes', and
@@ -1159,7 +1165,21 @@ impl Footplate {
                         ClipboardEntry::String(_) | ClipboardEntry::Image(_) => None,
                     });
                     if let Some(paths) = paths {
-                        let _ = weak.update(cx, |this, cx| this.dropped(&paths, cx));
+                        let _ = weak.update(cx, |this, cx| this.paste_files(&paths, cx));
+                        return true;
+                    }
+                    // Of an image with a text beside it gpui tells the text
+                    // alone, so a Mac's pasteboard is asked itself, after the
+                    // files: Finder puts a file's icon beside its path. A
+                    // card's words take no image, so there the text is typed.
+                    #[cfg(all(target_os = "macos", not(test)))]
+                    if weak
+                        .read_with(cx, |this, _| this.open().is_some())
+                        .unwrap_or(false)
+                        && let Some(bytes) = crate::clipboard::image()
+                    {
+                        let read = move |cap| crate::clipboard::pasted(bytes, cap);
+                        let _ = weak.update(cx, |this, cx| this.paste_read(read, cx));
                         return true;
                     }
                     if item.text().is_some() {
@@ -1349,9 +1369,7 @@ impl Footplate {
     /// Attaches what was pasted or dropped to the draft for `with`. An
     /// image among it is drawn from the bytes that came.
     pub(crate) fn attach(&mut self, with: &str, found: Found, cx: &mut Context<Self>) -> u64 {
-        let image = model::image_type(&found.bytes)
-            .and_then(ImageFormat::from_mime_type)
-            .map(|format| Arc::new(Image::from_bytes(format, found.bytes.clone())));
+        let image = thumb(&found.bytes);
         let id = self.drafts.attach(with, found);
         if let Some(image) = image {
             self.thumbs.insert(id, image);
@@ -1398,6 +1416,45 @@ impl Footplate {
         );
     }
 
+    /// Attaches a pasted image that `read` makes off the window's thread, by
+    /// the yard's cap where it said one. Until then a marked attachment
+    /// stands in its place, so that what is pasted next comes after it and
+    /// Enter does not send the draft without it.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn paste_read(
+        &mut self,
+        read: impl FnOnce(Option<u64>) -> Option<Found> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((with, _)) = self.open() else {
+            return;
+        };
+        let marked = |why: &str| Found {
+            refused: Some(why.to_string()),
+            ..draft::pasted(Vec::new())
+        };
+        let id = self.attach(&with, marked("the pasted image is still being read"), cx);
+        self.ask_through(
+            cx,
+            move |client, _| {
+                // A yard that says nothing now is asked at Enter.
+                let settings = client.settings().ok();
+                let cap = settings.as_ref().map(|settings| settings.blob_cap());
+                (read(cap), settings.map(|settings| settings.files_cap()))
+            },
+            move |this, (found, max), cx| {
+                let found = found.unwrap_or_else(|| marked("the pasted image could not be read"));
+                let image = thumb(&found.bytes);
+                if this.drafts.replace(id, found, max) {
+                    if let Some(image) = image {
+                        this.thumbs.insert(id, image);
+                    }
+                    cx.notify();
+                }
+            },
+        );
+    }
+
     /// The composer's Attach, at its leading edge: a paperclip alone with its
     /// tooltip, as the composer's one button is drawn. The system's picker,
     /// whose files go as dropped ones do. A cancelled picker does nothing.
@@ -1434,6 +1491,28 @@ impl Footplate {
     /// conversation. A zip or a folder drops to its files, each in the
     /// order it came.
     pub(crate) fn dropped(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        self.attach_paths(paths, |found, _| found, cx);
+    }
+
+    /// Attaches the files that were copied in the Finder or a file manager
+    /// and pasted, as a drop of them. On a Mac a TIFF among those for a
+    /// conversation goes as a PNG, as a pasted one does, since the yard draws
+    /// no TIFF.
+    fn paste_files(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        self.attach_paths(paths, crate::clipboard::file, cx);
+        #[cfg(not(target_os = "macos"))]
+        self.dropped(paths, cx);
+    }
+
+    /// Attaches the files at `paths`, each as `goes` makes of it by the yard's
+    /// cap, off the window's thread. A card's note takes them as they are.
+    fn attach_paths(
+        &mut self,
+        paths: &[PathBuf],
+        goes: fn(Found, Option<u64>) -> Found,
+        cx: &mut Context<Self>,
+    ) {
         if self.card().is_some() {
             return self.dropped_on_card(paths, cx);
         }
@@ -1455,7 +1534,7 @@ impl Footplate {
                 for path in &paths {
                     let unpacked = draft::dropped(path, cap, max, at);
                     at += unpacked.len();
-                    found.extend(unpacked);
+                    found.extend(unpacked.into_iter().map(|found| goes(found, cap)));
                 }
                 found
             },

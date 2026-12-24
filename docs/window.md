@@ -897,7 +897,7 @@ table says so.
 | `enter` | sends the draft, the line and the files attached, as one mail to the one whose conversation is open (a long text as several: "A long text"), as the Send button does; on a card, does what the filled button says; on a parked bead's card or a bead's page, makes the move that is picked, with the line's words as its note |
 | `shift+enter` | breaks the line where the cursor is; a text wider than the box goes on in the next row, and the box grows with its rows up to a third of the window, then scrolls |
 | `up`, `down` in a text of several rows | the row above, below, in the same column; `home` and `end` are the row's |
-| `cmd+v` | pastes text into the line, with its line breaks; a picture, or a file copied in the Finder or a file manager, is attached to the draft, never its name typed |
+| `cmd+v` | pastes text into the line, with its line breaks; a picture, or a file copied in the Finder or a file manager, is attached to the draft, never its name typed. On a Mac a picture is attached too where a text was copied with it, and a TIFF goes as a PNG; while the picture is still being read, `enter` keeps the draft and says so |
 | `cmd+shift+a` | opens the file picker, as Attach does |
 | `backspace` in an empty line | removes the last attachment |
 | `cmd+c` | copies what is selected, as it was written: of a message, with the Markdown marks that are not drawn, or of the line while you type in it |

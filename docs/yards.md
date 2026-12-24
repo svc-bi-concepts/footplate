@@ -212,8 +212,10 @@ to pick one each time.
 **Sending files.** Paste a file (`cmd+v`, `ctrl+v` on Linux) or drop files
 on the window, anywhere: each is attached to the draft of the open
 conversation, an image shown small above the line, anything else by its
-name. A zip drops to its files, each an attachment under its base name,
-and a folder to the files one level deep; the zip itself never travels.
+name. On a Mac a pasted TIFF, a screenshot tool's or a file's, goes as a PNG,
+since a TIFF is a file to the yard and not an image. A zip drops to its files,
+each an attachment under its base name, and a folder to the files one level
+deep; the zip itself never travels.
 Where a card is open instead, a dropped file is for its note, as below.
 Nothing is sent yet. Write something or not, and Enter sends one mail with
 the text and every file attached, each with its base name, in the order

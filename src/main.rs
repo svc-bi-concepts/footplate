@@ -33,6 +33,10 @@ mod cage_proof;
 // tests reach them.
 #[cfg_attr(not(test), allow(dead_code))]
 mod audio;
+// What a Mac's paste brings beside gpui's clipboard. Its rules are tested on
+// any system.
+#[cfg(any(target_os = "macos", test))]
+mod clipboard;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod dock;
 mod draft;
