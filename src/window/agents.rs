@@ -621,7 +621,7 @@ pub(crate) fn save_failed_words(err: &crate::api::Error) -> (String, bool) {
 }
 
 /// One save of a group's settings by the yard's client.
-fn send_edit(
+pub(crate) fn send_edit(
     client: &crate::api::Client,
     group: &str,
     edit: GroupEdit,

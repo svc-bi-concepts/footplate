@@ -117,6 +117,23 @@ pub(crate) fn first_line_depot(model: &Model) -> Option<&str> {
     Some(&read.name)
 }
 
+/// The flows that `depots` follow, each once.
+fn followed_flows(depots: &[FlowDepot]) -> Vec<ListedFlow> {
+    let mut flows: Vec<ListedFlow> = Vec::new();
+    for flow in depots.iter().flat_map(|depot| &depot.flows) {
+        if !flows
+            .iter()
+            .any(|of| of.name == flow.name && of.source == flow.source)
+        {
+            flows.push(ListedFlow {
+                name: flow.name.clone(),
+                source: flow.source.clone(),
+            });
+        }
+    }
+    flows
+}
+
 /// The flow `name` that the beads of `depot` of the type `kind` follow, or its
 /// own where that is empty, as the yard has it now: none where they follow no
 /// such flow.
@@ -224,10 +241,9 @@ fn unmake_line(client: &Client, yardr: &Yardr, made: &model::LineRestore) -> Res
 }
 
 impl Footplate {
-    /// Whether this window may give a depot a line: the operator's, on the
-    /// yard's machine.
+    /// Whether this window may give a depot a line, or ask for one.
     pub(crate) fn makes_lines(&self) -> bool {
-        self.model.as_ref().is_some_and(Model::is_operator) && self.switch_yardr().is_some()
+        self.line_changes().is_some()
     }
 
     /// The form, while the flow it was opened over is open in Build, or the
@@ -384,8 +400,15 @@ impl Footplate {
     }
 
     /// Asks the yard's yardr for the flows there are, which the form's list
-    /// offers to copy and its name is held to.
+    /// offers to copy and its name is held to. Of a yard at an address they are
+    /// the ones its depots follow.
     fn ask_new_line_flows(&mut self, cx: &mut Context<Self>) {
+        if self.line_asked()
+            && let (Some(form), Some(model)) = (&mut self.build_new_line, &self.model)
+        {
+            form.flows = Some(Ok(followed_flows(model.depots())));
+            return cx.notify();
+        }
         let (Some(form), Some(yardr)) = (&self.build_new_line, self.switch_yardr()) else {
             return;
         };
@@ -459,7 +482,8 @@ impl Footplate {
     }
 
     /// Enter or Make Line. The form stands until the yard has taken it, so
-    /// that a refusal leaves what was typed.
+    /// that a refusal leaves what was typed. The yardmaster of a yard at an
+    /// address is asked for the line.
     pub(crate) fn build_make_line(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.new_line_form() else {
             return;
@@ -474,6 +498,16 @@ impl Footplate {
             name: form.field.read(cx).value().to_string(),
             copy: form.copy.clone(),
         };
+        if self.line_asked() {
+            self.build_new_line = None;
+            let asked = model::LineAsked::Made {
+                depot: &wanted.depot,
+                kind: &wanted.kind,
+                line: &wanted.name,
+                copy: &wanted.copy,
+            };
+            return self.ask_for_line(asked, cx);
+        }
         let (depot, name) = (wanted.depot.clone(), wanted.name.clone());
         let open = Selected::Flow(depot, name, wanted.kind.clone());
         self.write_line(
@@ -837,7 +871,7 @@ impl Footplate {
                                     "new line make",
                                     match form.sending {
                                         true => "Making…",
-                                        false => "Make Line",
+                                        false => self.line_act("Make Line"),
                                     },
                                 )
                                 .disabled(make.is_none())

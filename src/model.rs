@@ -1755,13 +1755,164 @@ pub fn line_name_malformed(name: &str) -> Option<&'static str> {
     }
 }
 
-/// What the yardmaster is asked for a line of a yard that takes a flow from its
-/// own machine alone: the person reads it in their line and sends it.
-pub fn line_rename_words(from: &str, to: &str) -> String {
-    format!(
-        "Please rename the line {from} to {to}: keep its stages and its stage files, \
-         point every depot that follows it at {to}, then remove {from}."
-    )
+/// A change of a line that a yard takes from its own machine alone, as the
+/// yardmaster of a yard at an address is asked for it: the person reads the
+/// words in their line and sends them.
+#[derive(Debug)]
+pub enum LineAsked<'a> {
+    /// The line gets another name.
+    Renamed { line: &'a str, to: &'a str },
+    /// A stage between two that stand.
+    StageAdded {
+        line: &'a str,
+        stage: &'a str,
+        after: &'a str,
+        before: &'a str,
+        worker: WorkerAsked<'a>,
+    },
+    /// A stage goes, and the beads that would come to it go `onto` another.
+    StageRemoved {
+        line: &'a str,
+        stage: &'a str,
+        onto: &'a str,
+    },
+    StageRenamed {
+        line: &'a str,
+        stage: &'a str,
+        to: &'a str,
+    },
+    /// Another group works a stage.
+    StageWorked {
+        line: &'a str,
+        stage: &'a str,
+        worker: WorkerAsked<'a>,
+    },
+    /// The command a group runs.
+    Command { group: &'a str, cmd: &'a str },
+    /// A new line for a depot, or its beads of the type `kind`: a copy of
+    /// another, or the smallest where `copy` is empty.
+    Made {
+        depot: &'a str,
+        kind: &'a str,
+        line: &'a str,
+        copy: &'a str,
+    },
+    /// A depot's line goes, or this depot alone where others follow it.
+    Removed {
+        depot: &'a str,
+        kind: &'a str,
+        line: &'a str,
+        shared: bool,
+    },
+}
+
+/// Who is to work a stage: a group that is there, or a new one.
+#[derive(Debug)]
+pub enum WorkerAsked<'a> {
+    Group(&'a str),
+    Agents {
+        group: &'a str,
+        like: &'a str,
+    },
+    People {
+        group: &'a str,
+        members: &'a [String],
+    },
+    Command {
+        group: &'a str,
+        cmd: String,
+    },
+}
+
+impl WorkerAsked<'_> {
+    /// What is asked for so that `what` is worked by it.
+    fn words(&self, what: &str) -> String {
+        let (group, made) = match self {
+            WorkerAsked::Group(group) => return format!("have {group} work {what}"),
+            WorkerAsked::Agents { group, like } => (group, format!("agents set up like {like}")),
+            WorkerAsked::People { group, members } => {
+                let members: Vec<&str> = members.iter().map(String::as_str).collect();
+                (group, build_names(&members))
+            }
+            WorkerAsked::Command { group, cmd } => (group, format!("the command `{cmd}`")),
+        };
+        format!("make a new group {group} ({made}) and have it work {what}")
+    }
+}
+
+impl LineAsked<'_> {
+    pub fn words(&self) -> String {
+        let whose = |depot: &str, kind: &str| match kind.is_empty() {
+            true => depot.to_string(),
+            false => format!("{depot}\u{2019}s {kind} beads"),
+        };
+        match self {
+            LineAsked::Renamed { line, to } => format!(
+                "Please rename the line {line} to {to}: keep its stages and its stage files, \
+                 point every depot that follows it at {to}, then remove {line}."
+            ),
+            LineAsked::StageAdded {
+                line,
+                stage,
+                after,
+                before,
+                worker,
+            } => format!(
+                "Please add the stage {stage} to the line {line}, between {after} and {before}, \
+                 and {}.",
+                worker.words("it")
+            ),
+            LineAsked::StageRemoved { line, stage, onto } => format!(
+                "Please remove the stage {stage} from the line {line}: beads that would come to \
+                 it go to {onto} instead."
+            ),
+            LineAsked::StageRenamed { line, stage, to } => format!(
+                "Please rename the stage {stage} of the line {line} to {to}, and keep its \
+                 instructions and who works it."
+            ),
+            LineAsked::StageWorked {
+                line,
+                stage,
+                worker,
+            } => format!(
+                "Please {}, in every depot that follows it.",
+                worker.words(&format!("the stage {stage} of the line {line}"))
+            ),
+            LineAsked::Command { group, cmd } => {
+                format!("Please have the group {group} run this command from now on: `{cmd}`")
+            }
+            LineAsked::Made {
+                depot,
+                kind,
+                line,
+                copy,
+            } => {
+                let starts = match copy.is_empty() {
+                    true => "with the stages backlog, new and merged".to_string(),
+                    false => format!("as a copy of {copy} with its stage files"),
+                };
+                let whose = whose(depot, kind);
+                format!("Please make a new line {line} {starts}, and point {whose} at it.")
+            }
+            LineAsked::Removed {
+                depot,
+                kind,
+                line,
+                shared,
+            } => {
+                let whose = whose(depot, kind);
+                match shared {
+                    true => format!(
+                        "Please take {whose} off the line {line}. The line stays, since others \
+                         follow it."
+                    ),
+                    false => format!(
+                        "Please delete the line {line}: take {whose} off it, then remove it."
+                    ),
+                }
+            }
+        }
+    }
 }
 
 /// That a depot, or its beads of the type `kind`, follows `flow` or does not.
@@ -14874,13 +15025,18 @@ fn build_success(stage: &LineStage) -> Option<&str> {
         .or_else(|| stage.next.first().map(String::as_str))
 }
 
+/// Where beads go instead once `stage` of `read` is gone.
+pub fn build_onto<'a>(read: &'a LineFlow, stage: &str) -> Option<&'a str> {
+    build_success(read.stages.iter().find(|of| of.stage == stage)?)
+}
+
 pub fn build_delete_question(
     depots: &[FlowDepot],
     current: &str,
     read: &LineFlow,
     name: &str,
 ) -> Option<String> {
-    let target = build_success(read.stages.iter().find(|stage| stage.stage == name)?)?;
+    let target = build_onto(read, name)?;
     let mut incoming = read.stages.iter().filter(|s| {
         s.stage != name
             && (s.next.iter().any(|to| to == name)
@@ -25954,6 +26110,90 @@ mod tests {
         assert!(line_shared(&[web.clone(), api], "web", &chores));
         let two = depot("web", vec![chores.clone(), flow("chores", "pr", &[])]);
         assert!(line_shared(&[two], "web", &chores));
+    }
+
+    /// What the yardmaster of a yard at an address is asked for names the
+    /// line, the stage and who is meant, so that it can be done from the
+    /// words alone.
+    #[test]
+    fn a_change_of_a_line_is_asked_for_in_whole_words() {
+        let signers = ["ada".to_string(), "jo".to_string()];
+        let added = |worker: WorkerAsked| {
+            LineAsked::StageAdded {
+                line: "default",
+                stage: "check",
+                after: "new",
+                before: "merged",
+                worker,
+            }
+            .words()
+        };
+        let start = "Please add the stage check to the line default, between new and merged, and ";
+        for (worker, words) in [
+            (WorkerAsked::Group("seniors"), "have seniors work it."),
+            (
+                WorkerAsked::Agents {
+                    group: "seniors",
+                    like: "builders",
+                },
+                "make a new group seniors (agents set up like builders) and have it work it.",
+            ),
+            (
+                WorkerAsked::People {
+                    group: "signers",
+                    members: &signers,
+                },
+                "make a new group signers (ada and jo) and have it work it.",
+            ),
+            (
+                WorkerAsked::Command {
+                    group: "tests",
+                    cmd: "make test".to_string(),
+                },
+                "make a new group tests (the command `make test`) and have it work it.",
+            ),
+        ] {
+            assert_eq!(added(worker), format!("{start}{words}"));
+        }
+        let worked = LineAsked::StageWorked {
+            line: "default",
+            stage: "check",
+            worker: WorkerAsked::Group("seniors"),
+        };
+        assert_eq!(
+            worked.words(),
+            "Please have seniors work the stage check of the line default, in every depot that \
+             follows it."
+        );
+        let removed = |kind: &'static str, shared: bool| {
+            LineAsked::Removed {
+                depot: "web",
+                kind,
+                line: "chores",
+                shared,
+            }
+            .words()
+        };
+        assert_eq!(
+            removed("", false),
+            "Please delete the line chores: take web off it, then remove it."
+        );
+        assert_eq!(
+            removed("chore", true),
+            "Please take web\u{2019}s chore beads off the line chores. The line stays, since \
+             others follow it."
+        );
+        let made = LineAsked::Made {
+            depot: "web",
+            kind: "chore",
+            line: "tidy",
+            copy: "chores",
+        };
+        assert_eq!(
+            made.words(),
+            "Please make a new line tidy as a copy of chores with its stage files, and point \
+             web\u{2019}s chore beads at it."
+        );
     }
 
     /// Under a disc stand the stage's name and who works it, as the flow's

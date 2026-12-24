@@ -615,7 +615,7 @@ fn a_yard_at_an_address_is_asked_for_a_depot_by_mail(cx: &mut TestAppContext) {
     );
     assert_eq!(typed(&view, cx), crate::model::DEPOT_WANTED);
 
-    // The + in Lines asks the same, and there is no line to make from here.
+    // The + in Lines asks the same. New Line… asks as well (`far_lines.rs`).
     view.update(cx, |v, cx| v.set_line(String::new(), cx));
     click_on(cx, "rail timetable");
     wait(cx, "Lines", |cx| drawn(cx, "lines add depot"));
@@ -623,7 +623,7 @@ fn a_yard_at_an_address_is_asked_for_a_depot_by_mail(cx: &mut TestAppContext) {
         v.select(Selected::Line("web".into()), window, cx)
     });
     cx.run_until_parked();
-    assert!(!drawn(cx, "depot new line"));
+    assert!(drawn(cx, "depot new line"));
     cx.simulate_keystrokes("n");
     assert!(view.read_with(cx, |v, _| v.depots.form.is_none()));
     click_on(cx, "lines add depot");

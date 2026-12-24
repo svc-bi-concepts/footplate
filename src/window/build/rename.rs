@@ -13,7 +13,6 @@
 //! on the way puts back what was done, and Undo is the same rename back. A
 //! yard at an address takes no flow from another machine, so there the name
 //! goes to the yardmaster's line, as a request the person sends.
-use super::super::state::SwitchFor;
 use super::*;
 use crate::api::{Client, Route};
 use crate::setup::Yardr;
@@ -204,29 +203,12 @@ fn rename_line(client: &Client, yardr: &Yardr, named: &model::LineNamed) -> Resu
     Ok(depots.len())
 }
 
-/// How a line gets another name from here.
-#[derive(Clone, Copy, PartialEq)]
-enum LineRename {
-    /// By this machine's yardr, at once.
-    Here,
-    /// By the yardmaster of a yard at an address, who is asked.
-    Asked,
-}
-
 impl Footplate {
     /// How the line `pick` names is renamed from this window, if it can be: a
     /// store flow, by the operator.
-    fn line_renames(&self, pick: &BuildPick) -> Option<LineRename> {
-        let model = self.model.as_ref().filter(|model| model.is_operator())?;
-        let flow = model.flow(&pick.depot, &pick.flow, &pick.flow_type)?;
-        if flow.source != "store" {
-            return None;
-        }
-        if self.switch_yardr().is_some() {
-            return Some(LineRename::Here);
-        }
-        let far = matches!(self.switch_for(), SwitchFor::Far);
-        (far && model.can_write(model::YARDMASTER)).then_some(LineRename::Asked)
+    fn line_renames(&self, pick: &BuildPick) -> Option<LineChanges> {
+        let flow = (self.model.as_ref()?).flow(&pick.depot, &pick.flow, &pick.flow_type)?;
+        self.line_changes().filter(|_| flow.source == "store")
     }
 
     /// The line that the File menu's Rename Line… is of: the open flow's,
@@ -270,13 +252,10 @@ impl Footplate {
     }
 
     /// The store flow `pick` names, as the line read it, where this window
-    /// may change it from Build: the local operator's, with the switch's
-    /// yardr at hand.
+    /// may change it from Build (`line_changes`).
     pub(super) fn renamable(&self, pick: &BuildPick) -> Option<&LineFlow> {
         let model = self.model.as_ref()?;
-        if !model.is_operator() || self.switch_yardr().is_none() {
-            return None;
-        }
+        self.line_changes()?;
         model.line_read_for(&pick.depot)?.flows.iter().find(|flow| {
             flow.name == pick.flow && flow.flow_type == pick.flow_type && flow.in_store()
         })
@@ -384,14 +363,14 @@ impl Footplate {
             return self.build_cancel_rename(window, cx);
         }
         match open.pick.is_line() {
-            true => self.build_rename_line(typed, window, cx),
+            true => self.build_rename_line(typed, cx),
             false => self.build_rename_stage(typed, window, cx),
         }
     }
 
     /// Renames the line at once, where nothing holds the name, or puts the
     /// request in the yardmaster's line, unsent.
-    fn build_rename_line(&mut self, to: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn build_rename_line(&mut self, to: String, cx: &mut Context<Self>) {
         let Some(open) = self.build_rename.as_ref() else {
             return;
         };
@@ -400,11 +379,11 @@ impl Footplate {
             return;
         }
         match self.line_renames(&pick) {
-            Some(LineRename::Here) if self.station_cli().is_some() => {}
-            Some(LineRename::Asked) => {
+            Some(LineChanges::Here) if self.station_cli().is_some() => {}
+            Some(LineChanges::Asked) => {
                 self.build_rename = None;
-                let words = model::line_rename_words(&pick.flow, &to);
-                return self.open_line_chat(words, window, cx);
+                let line = &pick.flow;
+                return self.ask_for_line(model::LineAsked::Renamed { line, to: &to }, cx);
             }
             _ => return,
         }
@@ -473,7 +452,8 @@ impl Footplate {
     }
 
     /// Renames the stage to the name typed, where nothing holds it, at once;
-    /// the toast says so and offers Undo.
+    /// the toast says so and offers Undo. The yardmaster of a yard at an
+    /// address is asked for it.
     fn build_rename_stage(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.build_rename.as_ref() else {
             return;
@@ -486,6 +466,15 @@ impl Footplate {
             return;
         }
         let pick = open.pick.clone();
+        if self.line_asked() {
+            self.build_rename = None;
+            let asked = model::LineAsked::StageRenamed {
+                line: &pick.flow,
+                stage: &pick.stage,
+                to: &typed,
+            };
+            return self.ask_for_line(asked, cx);
+        }
         let (Some(model), Some(flow), Some(mut cli)) = (
             self.model.as_ref(),
             self.renamable(&pick),
@@ -654,7 +643,7 @@ impl Footplate {
                     .justify_end()
                     .gap_2()
                     .children(self.build_foot_in_view())
-                    .children(rename_buttons(open, "Rename", waits, cx)),
+                    .children(rename_buttons(open, self.line_act("Rename"), waits, cx)),
             )
     }
 
@@ -705,16 +694,12 @@ impl Footplate {
         };
         let held = self.build_rename_held(cx).filter(|_| !open.sending);
         let waits = held.is_some() || self.line_filing || self.reconnecting() || renames.is_none();
-        let takes = match renames {
-            Some(LineRename::Asked) => "Ask Yardmaster",
-            _ => "Rename",
-        };
         head.child(
             self.clear_of_toast(row)
                 .flex_wrap()
                 .gap_2()
                 .child(rename_field(open).flex_1().min_w(px(160.)).max_w(px(360.)))
-                .children(rename_buttons(open, takes, waits, cx)),
+                .children(rename_buttons(open, self.line_act("Rename"), waits, cx)),
         )
         .children(rename_words(open, held, palette))
         .children(source)

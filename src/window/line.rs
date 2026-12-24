@@ -451,6 +451,7 @@ impl Footplate {
                 | "build-line-failed"
                 | "build-worker"
                 | "build-group"
+                | "build-far"
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-saved"
@@ -618,6 +619,7 @@ impl Footplate {
             | "build-rename-refused"
             | "build-worker"
             | "build-group"
+            | "build-far"
                 if !std::mem::replace(&mut self.build_delete_posed, true) =>
             {
                 self.shot_build_panel(shot, window, cx)

@@ -8,6 +8,9 @@
 //! says what else it works before Save. `group set` compares nothing itself:
 //! the groups are read right before either write, and one that changed since
 //! is left as it is.
+//!
+//! A yard at an address takes the model and how many run at once from here by
+//! its own `PutGroupSettings`, and no other harness: that is one line then.
 use super::add::{Refused, StationForm};
 use super::worker::same_filters;
 use super::*;
@@ -15,7 +18,8 @@ use crate::api::{FlowDepot, Group, ProviderKind, Providers, Route};
 use crate::model::{GroupRestore, GroupRuns, Notice};
 use crate::setup::Yardr;
 use crate::window::agents::{
-    HARNESS_DEFAULT, agent_group, effort_levels, group_kind, model_choices,
+    HARNESS_DEFAULT, Settings, agent_group, effort_levels, group_edit, group_kind, model_choices,
+    save_failed_words, send_edit,
 };
 use crate::window::providers::label;
 
@@ -87,14 +91,55 @@ fn still_runs(group: &Group, was: &GroupRuns) -> bool {
     agent_group(group) && GroupRuns::of(group) == *was
 }
 
-/// Takes `group` from `was` to `is`, where the yard still has it as `was`.
-fn write(
+/// By what a group's settings are written: the switch's yardr, or the yard at
+/// an address itself, as the operator that is named.
+enum By {
+    Yardr(Yardr),
+    Yard(String),
+}
+
+/// Takes `group` from `was` to `is` by the yard's own call, which writes
+/// nothing where the group no longer reads as `was`.
+fn put(
     client: &Client,
-    cli: &Yardr,
+    me: &str,
     group: &str,
     was: &GroupRuns,
     is: &GroupRuns,
 ) -> Result<(), Refused> {
+    let settings = |runs: &GroupRuns| Settings {
+        model: runs.model.clone(),
+        effort: runs.effort.clone(),
+        login_for: String::new(),
+        limit: runs.limit,
+    };
+    let Some(edit) = group_edit(&settings(was), &settings(is)) else {
+        return Ok(());
+    };
+    match send_edit(client, group, edit, me) {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            let (why, refused) = save_failed_words(&err);
+            Err(Refused {
+                lost: !refused,
+                ..Refused::from(why)
+            })
+        }
+    }
+}
+
+/// Takes `group` from `was` to `is`, where the yard still has it as `was`.
+fn write(
+    client: &Client,
+    by: &By,
+    group: &str,
+    was: &GroupRuns,
+    is: &GroupRuns,
+) -> Result<(), Refused> {
+    let cli = match by {
+        By::Yardr(cli) => cli,
+        By::Yard(me) => return put(client, me, group, was, is),
+    };
     let groups = client.groups().map_err(|err| err.to_string())?;
     let Some(now) = groups.iter().find(|now| now.name == group) else {
         return Err(format!("The yard has no group {group} now.").into());
@@ -360,15 +405,24 @@ impl Footplate {
         });
     }
 
-    /// Save: one `group set` of what changed, held to the group as it is on
+    /// By what how a group runs is written now, if it can be.
+    fn runs_by(&self) -> Option<By> {
+        if !self.line_asked() {
+            return self.station_cli().map(By::Yardr);
+        }
+        let model = self.model.as_ref().filter(|_| self.build_writes(true))?;
+        (self.client.is_some()).then(|| By::Yard(model.me().to_string()))
+    }
+
+    /// Save: one write of what changed, held to the group as it is on
     /// screen. The form stands with its fields off until the answer, and
     /// keeps what was picked where the yard refused it.
     pub(super) fn save_runs(&mut self, cx: &mut Context<Self>) {
         if self.line_held() || !self.runs_changed() {
             return;
         }
-        let (Some(cli), Some((group, was, is)), Some(edit)) =
-            (self.station_cli(), self.runs_now(), &self.build_worker)
+        let (Some(by), Some((group, was, is)), Some(edit)) =
+            (self.runs_by(), self.runs_now(), &self.build_worker)
         else {
             return;
         };
@@ -389,7 +443,7 @@ impl Footplate {
             "Not saved",
             StationForm::Worker,
             move |client| {
-                write(client, &cli, &saved.group, &saved.was, &saved.is)?;
+                write(client, &by, &saved.group, &saved.was, &saved.is)?;
                 Ok(saved.applied())
             },
             cx,
@@ -399,7 +453,7 @@ impl Footplate {
     /// Undo: the settings that stood before the save, where the ones it left
     /// still stand.
     pub(crate) fn undo_runs(&mut self, saved: GroupRestore, cx: &mut Context<Self>) {
-        let Some(cli) = self.station_cli() else {
+        let Some(by) = self.runs_by() else {
             return;
         };
         self.write_station(
@@ -407,7 +461,7 @@ impl Footplate {
             "Couldn’t undo",
             StationForm::None,
             move |client| {
-                write(client, &cli, &saved.group, &saved.is, &saved.was)?;
+                write(client, &by, &saved.group, &saved.is, &saved.was)?;
                 Ok(Notice::done(format!("{} is as it was", saved.group)))
             },
             cx,
@@ -444,7 +498,8 @@ impl Footplate {
         let edit = &self.build_worker.as_ref()?.runs;
         let (group, _, now) = self.runs_now()?;
         let providers = self.model.as_ref().and_then(Model::providers);
-        let offered = providers.map_or(0, |providers| harnesses(group, providers).len());
+        let offered = (providers.filter(|_| !self.line_asked()))
+            .map_or(0, |providers| harnesses(group, providers).len());
         let kind = harness_of(group, &now, providers);
         let harness = match offered > 1 {
             true => div()

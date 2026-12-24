@@ -414,7 +414,11 @@ fn a_yard_at_an_address_is_asked_for_the_name(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "build rename field"));
     assert_eq!(
         typed(&view, cx),
-        crate::model::line_rename_words("chores", "house")
+        crate::model::LineAsked::Renamed {
+            line: "chores",
+            to: "house"
+        }
+        .words()
     );
     assert_eq!(open_row(&view, cx), Some(chores("chores")));
     assert!(yard.asked("Mail").is_empty());

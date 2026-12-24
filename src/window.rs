@@ -2706,6 +2706,7 @@ mod tests {
     #[cfg(unix)]
     mod edge;
     mod editors;
+    mod far_lines;
     mod finding_yards;
     mod first_run;
     mod foot_room;
@@ -34035,8 +34036,8 @@ yardr.dev
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.text.clone())
         };
 
-        // No Edit without the yardr of this machine, nor for a yard at an
-        // address.
+        // No Edit without the yardr of this machine. A yard at an address has
+        // one, whose yardmaster is asked (`far_lines.rs`).
         click_on(cx, "build stage merged");
         wait(cx, "the script's panel", |cx| {
             drawn(cx, "build cmd scripts/assemble")
@@ -34045,13 +34046,6 @@ yardr.dev
         view.update(cx, |v, cx| {
             v.switch_program = Some(program.clone());
             v.switch_path = Some("/usr/bin:/bin".into());
-            v.env.yard = Some("https://remote.example".into());
-            cx.notify();
-        });
-        cx.run_until_parked();
-        assert!(!drawn(cx, "build cmd edit"));
-        view.update(cx, |v, cx| {
-            v.env.yard = None;
             cx.notify();
         });
         wait(cx, "Edit", |cx| drawn(cx, "build cmd edit"));
@@ -34841,16 +34835,11 @@ yardr.dev
             let program = standin::make(dir.path());
             let why = "review still holds yd-a";
             standin::answers(&program, "flow-set", 1, &json!({"error":why}));
-            view.update(cx, |v, cx| {
-                v.switch_program = Some(program.clone());
-                v.switch_path = Some("/usr/bin:/bin".into());
-                v.env.yard = Some("https://remote.example".into());
-                cx.notify();
-            });
             click_on(cx, "build stage review");
             assert!(!drawn(cx, "build delete review"));
             view.update(cx, |v, cx| {
-                v.env.yard = None;
+                v.switch_program = Some(program.clone());
+                v.switch_path = Some("/usr/bin:/bin".into());
                 cx.notify();
             });
             wait(cx, "the local control", |cx| {
@@ -35121,11 +35110,12 @@ yardr.dev
         // An installed line's flow is the yard's own copy.
         open(&view, cx, "contributors.issue", "issue");
         assert!(drawn(cx, "build plus 0"));
+        // So is one of a yard at an address, whose yardmaster is asked.
         view.update(cx, |v, _| {
             v.env.yard = Some("https://remote.example".into())
         });
         open(&view, cx, "yardr.design", "design");
-        assert!(!drawn(cx, "build plus 0"));
+        assert!(drawn(cx, "build plus 0"));
         view.update(cx, |v, cx| {
             v.env.yard = None;
             cx.notify();

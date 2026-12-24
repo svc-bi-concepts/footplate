@@ -131,9 +131,13 @@ impl Footplate {
         let named = BuildPick::line(&depot.name, &flow.name, &flow.flow_type);
         let built = model.building() && model.selected() == Some(&at);
         // The words say what goes: the line, or this depot from it.
-        let label = match model::line_shared(model.depots(), &depot.name, flow) {
-            true => "Remove from This Depot",
-            false => "Delete Line",
+        let asked = self.line_asked();
+        let shared = model::line_shared(model.depots(), &depot.name, flow);
+        let label = match (shared, asked) {
+            (true, false) => "Remove from This Depot",
+            (true, true) => "Remove from This Depot…",
+            (false, false) => "Delete Line",
+            (false, true) => "Delete Line…",
         };
         let waits = self.line_filing || self.reconnecting();
         let mut menu = vec![
@@ -153,7 +157,8 @@ impl Footplate {
                 selector: format!("{key} menu delete"),
                 label: label.into(),
                 separated: true,
-                danger: true,
+                // The yardmaster is asked for it, and nothing goes yet.
+                danger: !asked,
                 disabled: waits,
                 act: Box::new(move |this, _, cx| {
                     this.next_act();
@@ -247,11 +252,13 @@ impl Footplate {
         .then(|| open.clone())
     }
 
-    /// Delete Line: at once, or the toast says what holds it.
+    /// Delete Line: at once, or the toast says what holds it. The yardmaster
+    /// of a yard at an address is asked for it.
     pub(crate) fn build_delete_line(&mut self, line: &Selected, cx: &mut Context<Self>) {
         let Selected::Flow(depot, name, kind) = line else {
             return;
         };
+        let is_asked = self.line_asked();
         let Some(model) = (self.model.as_mut()).filter(|_| !self.line_filing) else {
             return;
         };
@@ -265,6 +272,17 @@ impl Footplate {
                 return cx.notify();
             }
             Some(None) => {}
+        }
+        if is_asked {
+            let shared = (model.flow(depot, name, kind))
+                .is_some_and(|flow| model::line_shared(model.depots(), depot, flow));
+            let asked = model::LineAsked::Removed {
+                depot,
+                kind,
+                line: name,
+                shared,
+            };
+            return self.ask_for_line(asked, cx);
         }
         let back = model.selected().cloned().unwrap_or(Selected::Arrivals);
         // The flow's own page goes with it; any other stays.
