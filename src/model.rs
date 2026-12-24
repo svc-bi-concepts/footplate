@@ -1531,6 +1531,8 @@ pub enum Undo {
     Worker(Box<WorkerRestore>),
     /// Build: what a script's stage runs.
     Command(Box<CommandRestore>),
+    /// Build: how the group of an agents' stage runs.
+    Runs(Box<GroupRestore>),
     /// Build: the new line a depot was given.
     Line(Box<LineRestore>),
     /// A depot's line that was taken away.
@@ -1574,6 +1576,7 @@ impl NoticeAct {
             NoticeAct::Undo(Undo::Flow(_)) => "toast undo deletion",
             NoticeAct::Undo(Undo::Worker(_)) => "toast undo worker",
             NoticeAct::Undo(Undo::Command(_)) => "toast undo command",
+            NoticeAct::Undo(Undo::Runs(_)) => "toast undo runs",
             NoticeAct::Undo(Undo::Line(_)) => "toast undo line",
             NoticeAct::Undo(Undo::LineGone(_)) => "toast undo delete line",
             NoticeAct::Undo(Undo::Group) => "toast undo group",
@@ -1597,7 +1600,7 @@ impl Undo {
             Undo::Command(_) => "Command Change",
             Undo::Line(_) => "New Line",
             Undo::LineGone(_) => "Delete Line",
-            Undo::Group => "Group Change",
+            Undo::Group | Undo::Runs(_) => "Group Change",
             Undo::Route => "Route Change",
             Undo::Depot => "Depot Change",
             Undo::Words { .. } => "Clear Draft",
@@ -1769,6 +1772,73 @@ impl CommandRestore {
 
     pub fn undone(&self) -> Notice {
         Notice::done(format!("{} runs {} again", self.group, self.was))
+    }
+}
+
+/// How a group of agents runs, as Build's panel sets it: each key empty where
+/// the group names none, and how many of its sessions run at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GroupRuns {
+    pub kind: String,
+    pub model: String,
+    pub effort: String,
+    pub limit: i64,
+}
+
+impl GroupRuns {
+    pub fn of(group: &crate::api::Group) -> GroupRuns {
+        GroupRuns {
+            kind: group.config.kind.clone(),
+            model: group.config.model.clone(),
+            effort: group.config.effort.clone(),
+            limit: group.limit,
+        }
+    }
+}
+
+/// A group's settings saved in Build, as their Undo needs them: the group,
+/// the depot whose line it was set from, and how it ran and runs now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupRestore {
+    pub depot: String,
+    pub group: String,
+    pub was: GroupRuns,
+    pub is: GroupRuns,
+}
+
+impl GroupRestore {
+    /// What changed, in the notice that offers its Undo.
+    pub fn applied(self) -> Notice {
+        let (was, is) = (&self.was, &self.is);
+        let mut says = Vec::new();
+        if was.kind != is.kind {
+            says.push(format!("harness {}", is.kind));
+        }
+        if was.model != is.model {
+            says.push(match is.model.is_empty() {
+                true => "the harness\u{2019}s own model".to_string(),
+                false => format!("model {}", is.model),
+            });
+        }
+        if was.limit != is.limit {
+            says.push(format!("{} at once", is.limit));
+        }
+        let text = format!("{} saved: {}", self.group, says.join(", "));
+        Notice::done(text).with(NoticeAct::Undo(Undo::Runs(Box::new(self))))
+    }
+
+    /// Whether `line` still has the group as the save left it. A group that
+    /// names no harness reads as the yard's default there, which says nothing.
+    pub fn holds(&self, line: &Line) -> bool {
+        (line.flows.iter())
+            .flat_map(|flow| &flow.stages)
+            .filter_map(|stage| stage.route.as_ref())
+            .flat_map(|route| &route.chain)
+            .find(|served| served.name == self.group)
+            .is_some_and(|served| {
+                (self.is.kind.is_empty() || served.kind == self.is.kind)
+                    && served.model == self.is.model
+            })
     }
 }
 

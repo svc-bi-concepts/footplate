@@ -1315,9 +1315,11 @@ ends the bead has a flag, and the backlog a tray. One that nobody works has a
 dashed edge and a person with a plus: press it, and the panel's **Type** and
 **Group** fill it. Beside it stand the stage's name and who works it: the
 group's name, a script's command in the code face, or a manual group's
-members. A press on a stage picks it, and its panel opens beside the track; a
-press on the one picked lets it go. Build opens on the first stage with a bead
-at work, unless a stage was picked already or one is being added. Below 760
+members. For agents on a local store flow the operator also sees the saved
+session limit and model under the group. A press on a stage picks it, and
+its panel opens beside the track. Press it again to close the panel. Build
+opens on the first stage with a bead at work, unless a stage was picked
+already or one is being added. Below 760
 pixels of pane at the usual text size the panel takes the track's place, with
 a way back.
 
@@ -1353,11 +1355,11 @@ are out of view, and the usage panel opened over one shuts first. Another
 stage picked or another yard drops what was begun in the panel, and so does a
 **+**. While the form of a new stage stands no other stage can be picked.
 
-A stage's panel has one of them open at a time: its name, its command or who
-works it. One in which you typed nothing shuts as you open another. One with
-something typed stays, with the focus back in its field, until you save or
-cancel it, and the panel says so under **Group**. While the yard is taking one of them
-no other opens.
+A stage's panel has one of them open at a time: its name, its command, who
+works it or how the group runs. One in which you typed nothing shuts as you
+open another. One with something typed stays, with the focus back in its
+field, until you save or cancel it, and the panel says so under **Group**.
+While the yard is taking one of them no other opens.
 
 If several depots use this flow, the stage appears in all of them. Build
 checks their routes before making any changes. It creates any new group first,
@@ -1425,6 +1427,25 @@ puts the earlier routes back and says so in the form, which keeps what you
 picked. Where one could not be put back, a notice names it. Stages that close
 a bead have no picker. On repository flows and remote yards, the panel shows
 the type and the group as words.
+
+Under **Group** an agents' stage has how its group runs: **Harness**, a list
+where the yard has more than one that is in use or signed in, **Model**, from
+the models that harness lists or its default, and **# Agents**, how many of
+its sessions run at once (1 or more: the group's switch under [Yard](#yard)
+pauses it). Change one and the panel says what else the group works, first or
+as a fallback, since the change reaches all of it: `reviewers also works
+review in jbb and check in tools.` **Save** writes what changed at once, with
+one `yardr group set`, as you, and new sessions start with it. Another harness
+starts with its default model, and drops an effort it doesn't take. A group
+with arguments of its own keeps its harness, since they are written for that
+one. **Cancel** or Esc leaves the group alone, and **Group** and **Type** wait
+until you do either.
+
+**Undo** in the notice, or `cmd+z`, writes the old settings back. Both read
+the group first and leave one that someone changed since: the panel says so
+and shows it as it is now, with what you picked still picked. A refusal stands
+over the buttons in yardr's words. Repository flows and remote yards show the
+harness and the model as words.
 
 What the stage reads stands under that, each text in place and folded at eight
 lines, with how many more there are and **Show the Whole File**, which opens

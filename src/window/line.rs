@@ -448,6 +448,7 @@ impl Footplate {
                 | "build-rename-refused"
                 | "build-line-failed"
                 | "build-worker"
+                | "build-group"
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-saved"
@@ -594,9 +595,10 @@ impl Footplate {
                 }
                 cx.notify();
             }
-            // The panel on review with its name's field open, or with the
-            // list of who can work it. Once: a later read leaves it be.
-            "build-rename" | "build-rename-refused" | "build-worker"
+            // The panel on review with its name's field open, with the list
+            // of who can work it, or with its group's settings picked. Once:
+            // a later read leaves it be.
+            "build-rename" | "build-rename-refused" | "build-worker" | "build-group"
                 if !std::mem::replace(&mut self.build_delete_posed, true) =>
             {
                 self.shot_build_panel(shot, window, cx)

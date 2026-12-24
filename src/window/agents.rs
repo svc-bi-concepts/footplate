@@ -354,7 +354,7 @@ fn shell_word(name: &str) -> String {
 
 /// The harness kind a group runs: the one its config names, or the one
 /// `Providers` lists it under (the yard's default).
-fn group_kind<'a>(group: &Group, providers: &'a Providers) -> Option<&'a ProviderKind> {
+pub(crate) fn group_kind<'a>(group: &Group, providers: &'a Providers) -> Option<&'a ProviderKind> {
     providers
         .kinds
         .iter()
@@ -436,7 +436,7 @@ pub(crate) const WEIGHT_LINE: &str = "code: changes what each session the group 
 
 /// What a group's model, or its effort, is called where it names none: its
 /// harness's own applies.
-const HARNESS_DEFAULT: &str = "harness default";
+pub(crate) const HARNESS_DEFAULT: &str = "harness default";
 
 /// What a group's login is called where it names no user: the yard's own,
 /// the operator's.

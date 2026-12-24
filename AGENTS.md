@@ -449,6 +449,14 @@ The window, its state and the yard:
       moved was changed or removed). Discuss is here too
       (`build_discuss_stage`): it opens the yardmaster's line with the stage's
       file named and the lines selected in it quoted.
+    - `src/window/build/runs.rs`: how the group of an agents' stage runs, its
+      harness, model and limit (`RunsEdit`, a part of `WorkerEdit`, so that
+      they share a Save's answer, Cancel and Esc; `runs_changed`). What is
+      `Picked` stands over the group as it is read. Save and Undo are one
+      `Yardr::set_group` of the changed keys (`plan`), held to the group read
+      right before (`write`); `also_works` names the group's other stages. A
+      group with arguments keeps its harness (`harnesses`), since `group set`
+      would start the other one with them. Its undo is `model::GroupRestore`.
     - `src/window/build/worker.rs`: who works a stage that is there
       (`WorkerEdit`, over the `WorkerFields` Add's form has; `sync_worker`
       keeps it while its stage is out of view, and drops it with another stage

@@ -744,6 +744,149 @@ fn a_type_tile_pressed_by_mistake_is_left_with_esc(cx: &mut TestAppContext) {
     assert!(standin::calls(&program).is_empty());
 }
 
+/// The settings of the group that works a stage are changed in its panel, in
+/// one write of the keys that changed, and Undo writes the old ones back. A
+/// refusal leaves what was picked and says why, and so does a group that
+/// somebody else changed since.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_group_s_model_and_limit_are_set_in_the_panel(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    yard.answer(
+        "Providers",
+        &json!({"result": {"kinds": [
+            {"kind": "claude", "label": "Claude Code", "in_use": true, "models": ["opus", "sonnet"]},
+            {"kind": "codex", "label": "Codex", "in_use": true, "models": ["gpt-5.5"]},
+        ]}})
+        .to_string(),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    wait(cx, "the settings", |cx| {
+        drawn(cx, "build runs harness") && drawn(cx, "build runs limit 1")
+    });
+    assert!(!drawn(cx, "build works meta") && !drawn(cx, "build runs save"));
+
+    // One form at a time: the worker is held while a setting is changed, and
+    // Esc lets go of it.
+    click_on(cx, "build runs limit more");
+    wait(cx, "Save", |cx| drawn(cx, "build runs save"));
+    assert!(drawn(cx, "build runs reaches"));
+    click_on(cx, "build rename");
+    assert!(!drawn(cx, "build rename field") && drawn(cx, "build runs limit 2"));
+    assert!(drawn(cx, "build runs review 1 at once · opus"));
+    assert!(drawn(
+        cx,
+        "build works held Save or cancel the settings first."
+    ));
+    click_on(cx, "build type exec off");
+    assert!(!drawn(cx, "worker assembly"));
+    cx.simulate_keystrokes("escape");
+    wait(cx, "as it was", |cx| !drawn(cx, "build runs save"));
+    assert!(drawn(cx, "build runs limit 1") && drawn(cx, "build panel name"));
+
+    // Another harness has its own models, and the group's own is back with it.
+    click_on(cx, "build runs harness");
+    wait(cx, "the harnesses", |cx| {
+        drawn(cx, "build runs harness pick codex")
+    });
+    click_on(cx, "build runs harness pick codex");
+    click_on(cx, "build runs model");
+    wait(cx, "its models", |cx| {
+        drawn(cx, "build runs model pick gpt-5.5")
+    });
+    assert!(!drawn(cx, "build runs model pick opus"));
+    click_on(cx, "build runs model pick gpt-5.5");
+    click_on(cx, "build runs harness");
+    wait(cx, "the harnesses", |cx| {
+        drawn(cx, "build runs harness pick claude")
+    });
+    click_on(cx, "build runs harness pick claude");
+    wait(cx, "nothing changed", |cx| !drawn(cx, "build runs save"));
+
+    click_on(cx, "build runs model");
+    wait(cx, "the models", |cx| {
+        drawn(cx, "build runs model pick sonnet")
+    });
+    click_on(cx, "build runs model pick sonnet");
+    click_on(cx, "build runs limit more");
+    let said = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let edit = v.build_worker.as_ref()?;
+            edit.fields.said.clone().filter(|_| !v.line_held())
+        })
+    };
+    standin::answers(
+        &program,
+        "group-set",
+        1,
+        &json!({"error": "the store is locked"}),
+    );
+    click_on(cx, "build runs save");
+    wait(cx, "the refusal", |cx| said(&view, cx).is_some());
+    assert_eq!(said(&view, cx).unwrap(), "Not saved: the store is locked.");
+    assert!(drawn(cx, "build form refused") && drawn(cx, "build runs limit 2"));
+    assert_eq!(notice(&view, cx), "");
+    let save = "[group] [set] [--limit] [2] [--json] [--actor=jo] [--] [reviewers] [model=sonnet]";
+    assert_eq!(standin::calls(&program), [save]);
+
+    // Somebody else's change is not written over, and is what the panel has
+    // then, under what is picked here.
+    let runs = |model: &str, limit: i64| {
+        json!({"result": [{"name": "reviewers", "runner": "herdr", "limit": limit,
+            "config": {"kind": "claude", "model": model}}]})
+        .to_string()
+    };
+    standin::answers(&program, "group-set", 0, &json!({}));
+    yard.answer("Groups", &runs("haiku", 1));
+    click_on(cx, "build runs save");
+    wait(cx, "the change", |cx| {
+        said(&view, cx).is_some_and(|said| said.contains("changed since"))
+    });
+    assert_eq!(standin::calls(&program).len(), 1);
+    yard.answer("Groups", &runs("opus", 1));
+    view.update(cx, |v, cx| v.change(cx, Model::reread_groups));
+    let reads = |view: &Entity<Footplate>, cx: &mut VisualTestContext, model: &str| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().unwrap().groups().unwrap()[0].config.model == model
+        })
+    };
+    wait_reread(cx, "the group as it was", |cx| reads(&view, cx, "opus"));
+
+    let line = |model: &str| {
+        let mut line = panel_line(&numbered("the check", 12));
+        line["result"]["flows"][0]["stages"][1]["route"]["chain"][0]["model"] = json!(model);
+        line.to_string()
+    };
+    yard.answer_for("Line", "depot", "yardr", &line("sonnet"));
+    click_on(cx, "build runs save");
+    wait(cx, "saved", |cx| drawn(cx, "toast undo runs"));
+    assert_eq!(
+        notice(&view, cx),
+        "reviewers saved: model sonnet, 2 at once"
+    );
+    assert_eq!(standin::calls(&program)[1..], [save]);
+    yard.answer("Groups", &runs("sonnet", 2));
+    view.update(cx, |v, cx| v.change(cx, Model::reread_groups));
+    wait_reread(cx, "the group as saved", |cx| reads(&view, cx, "sonnet"));
+    assert!(drawn(cx, "build runs limit 2") && !drawn(cx, "build runs save"));
+    assert!(drawn(cx, "build runs review 2 at once · sonnet"));
+    assert_eq!(undo_named(&view, cx), Some("Group Change"));
+
+    yard.answer_for("Line", "depot", "yardr", &line("opus"));
+    click_on(cx, "toast undo runs");
+    wait(cx, "undone", |cx| {
+        notice(&view, cx) == "reviewers is as it was"
+    });
+    assert_eq!(
+        standin::calls(&program)[2..],
+        ["[group] [set] [--limit] [1] [--json] [--actor=jo] [--] [reviewers] [model=opus]"]
+    );
+}
+
 /// Has the window read the yard's state again, as it does where the yard went
 /// away and is back.
 #[cfg(unix)]

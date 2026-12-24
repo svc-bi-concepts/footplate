@@ -389,7 +389,7 @@ impl Footplate {
             let rename = self.renamable(&pick).is_some().then(|| {
                 ui::in_row(ui::button_plain("build rename", "Rename"))
                     .flex_none()
-                    .disabled(self.line_held())
+                    .disabled(self.line_held() || self.runs_changed())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.build_start_rename(pick.clone(), window, cx)
                     }))

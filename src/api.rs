@@ -1553,6 +1553,18 @@ pub struct GroupConfig {
     pub login_for: String,
 }
 
+impl GroupConfig {
+    /// Whether the group starts its harness with arguments of its own.
+    pub fn has_args(&self) -> bool {
+        match &self.args {
+            Value::Null => false,
+            Value::String(args) => !args.is_empty(),
+            Value::Array(args) => !args.is_empty(),
+            _ => true,
+        }
+    }
+}
+
 /// One route of the yard as `Routes` answers it: which group takes the beads
 /// of a stage, and what a bead must be for the route to take it. A route with
 /// no depot is a yard default, which serves every depot that has none of its

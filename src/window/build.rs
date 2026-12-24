@@ -66,6 +66,7 @@ mod add;
 mod command;
 mod delete;
 mod newline;
+mod runs;
 mod worker;
 pub(crate) use add::{BuildPlus, StationForm};
 pub(crate) use command::BuildCmd;
@@ -137,6 +138,7 @@ impl Footplate {
             model::Undo::Flow(flow) => &flow.depot,
             model::Undo::Worker(worker) => &worker.depot,
             model::Undo::Command(command) => &command.depot,
+            model::Undo::Runs(runs) => &runs.depot,
             model::Undo::Line(line) => &line.depot,
             // It left the depot's page, or the one it was asked on.
             model::Undo::LineGone(line) => {
@@ -315,6 +317,7 @@ impl Footplate {
                 Undo::Flow(_)
                 | Undo::Worker(_)
                 | Undo::Command(_)
+                | Undo::Runs(_)
                 | Undo::Line(_)
                 | Undo::LineGone(_),
             ) => self.build_writes(),
@@ -591,10 +594,12 @@ impl Footplate {
         let add = (self.build_plus.as_ref()).filter(|_| self.station_form_shown(StationForm::Add));
         worker.is_some_and(|fields| {
             focused(&fields.group) || focused(&fields.cmd) || fields.list_open(cx)
-        }) || self
-            .build_cmd
-            .as_ref()
-            .is_some_and(|edit| focused(&edit.field))
+        }) || (self.build_worker.as_ref()).is_some_and(|edit| edit.runs.list_open(cx))
+            && self.station_form_shown(StationForm::Worker)
+            || self
+                .build_cmd
+                .as_ref()
+                .is_some_and(|edit| focused(&edit.field))
             || self.new_line_focused(window, cx)
             || add.is_some_and(|edit| {
                 focused(&edit.field)
@@ -1171,7 +1176,14 @@ impl Footplate {
                         .bg(palette.strong),
                 );
             }
-            item = item.child(self.build_stage_row(depot, flow, stage, mono.clone(), palette, cx));
+            item = item.child(self.build_stage_row(
+                (depot, flow),
+                stage,
+                adds,
+                mono.clone(),
+                palette,
+                cx,
+            ));
             let branching = ways.iter().any(|way| way.from == at);
             let mut gap = div()
                 .relative()
@@ -1320,9 +1332,9 @@ impl Footplate {
     /// × that takes the stage off the line.
     fn build_stage_row(
         &self,
-        depot: &str,
-        flow: &LineFlow,
+        (depot, flow): (&str, &LineFlow),
         stage: &LineStage,
+        editable: bool,
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -1358,6 +1370,18 @@ impl Footplate {
                 .text_color(tint)
                 .into_any_element(),
         };
+        let runs = (editable && model::line_who(stage) == "agents")
+            .then(|| self.track_runs(&who))
+            .flatten()
+            .map(|summary| {
+                let at = format!("build runs {name} {summary}");
+                div()
+                    .debug_selector(move || at.clone())
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .truncate()
+                    .child(summary)
+            });
         let who_selector = format!("build who {name}");
         let mut who_words = div()
             .debug_selector({
@@ -1456,7 +1480,8 @@ impl Footplate {
                     )
                     .children(delete),
             )
-            .child(who_words);
+            .child(who_words)
+            .children(runs);
         div()
             .id(SharedString::from(format!("build stage {name}")))
             .debug_selector({
@@ -1590,7 +1615,10 @@ impl Footplate {
                     .gap_4()
                     .child(title)
                     .child(facts)
-                    .children(worker.and_then(|edit| self.worker_actions(edit, palette, cx))),
+                    .children(worker.and_then(|edit| {
+                        (self.worker_actions(edit, palette, cx))
+                            .or_else(|| self.runs_actions(palette, cx))
+                    })),
             );
         if who == "script" {
             column = column.child(section(self.build_command(
@@ -1626,7 +1654,8 @@ impl Footplate {
     /// With `worker`, the change of it that this window may make, Type is the
     /// choice of a kind, a press on which lists that kind's groups, and Group
     /// the groups themselves; both are off while another form of the panel
-    /// holds them, which the last row says then.
+    /// holds them, which the last row says then. What runs an agents' group
+    /// is set in rows of its own under it (`build/runs.rs`).
     fn build_facts(
         &self,
         stage: &LineStage,
@@ -1668,6 +1697,9 @@ impl Footplate {
             };
         };
         let typed = self.build_form_typed(cx).map(|(_, what)| what);
+        let elsewhere = self.line_filing || typed.is_some();
+        // The settings picked are of the group that stands.
+        let typed = typed.or_else(|| self.runs_changed().then_some("settings"));
         let held = self.line_filing || typed.is_some();
         let choosing = edit.fields.kind;
         let kinds = TYPES.map(|(key, words, runner)| {
@@ -1714,12 +1746,18 @@ impl Footplate {
                 .child(words)
         });
         // What runs it is of the group that was read, not of one chosen.
-        let runner = (!self.worker_chosen()).then_some(meta);
+        let runs_as = match self.runs_facts(elsewhere, palette, cx) {
+            Some(rows) => rows,
+            None => (!self.worker_chosen())
+                .then(|| fact(runs, fact_words("build works meta", meta), palette))
+                .into_iter()
+                .collect(),
+        };
         facts
             .child(fact("Type", div().flex().child(types), palette))
             .child(fact("Group", edit.picker(held), palette))
             .children(waits)
-            .children(runner.map(|meta| fact(runs, fact_words("build works meta", meta), palette)))
+            .children(runs_as)
     }
 
     /// Where the pane has no room for the track beside it, the picked stage
@@ -2598,6 +2636,7 @@ pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
         model::Undo::Command(edit) if line.depot == edit.depot => {
             model::line_group_cmd(line, &edit.group).is_some_and(|now| now == edit.is)
         }
+        model::Undo::Runs(edit) if line.depot == edit.depot => edit.holds(line),
         // The depot follows the line it was given, as it was given it.
         model::Undo::Line(made) if line.depot == made.depot => (line.flows.iter()).any(|flow| {
             flow.flow_type.is_empty()

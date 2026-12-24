@@ -117,10 +117,10 @@ fn the_labels_of_build_s_panel_stand_in_one_column(cx: &mut TestAppContext) {
     let line = panel_line(&numbered("the check", 12));
     yard.answer_for("Line", "depot", "yardr", &line.to_string());
     let (view, cx) = opened_in_build(&yard, "default", 1280., 860., cx);
-    let level = |rows: [(&str, &str); 3], cx: &mut VisualTestContext| {
+    let level = |rows: &[(&str, &str)], cx: &mut VisualTestContext| {
         let left = bounds_of(cx, "build caption Type").left();
         let mut under = px(0.);
-        for (label, says) in rows {
+        for (label, says) in rows.iter().copied() {
             let at = bounds_of(cx, &format!("build caption {label}"));
             let says = bounds_of(cx, says);
             assert!(near(at.left(), left) && at.top() >= under, "{label} {at:?}");
@@ -140,9 +140,10 @@ fn the_labels_of_build_s_panel_stand_in_one_column(cx: &mut TestAppContext) {
         ("Group", "build works name"),
         ("Runner", "build works meta"),
     ];
-    level(served, cx);
+    level(&served, cx);
 
-    // The operator's own: the type and the group are chosen in the same rows.
+    // The operator's own: the type and the group are chosen in the same rows,
+    // and what runs the group is set in rows of its own.
     let dir = tempfile::tempdir().unwrap();
     let program = standin::make(dir.path());
     view.update(cx, |v, cx| {
@@ -155,9 +156,11 @@ fn the_labels_of_build_s_panel_stand_in_one_column(cx: &mut TestAppContext) {
     let served = [
         ("Type", "build type herdr on"),
         ("Group", "build worker"),
-        ("Runner", "build works meta"),
+        ("Harness", "build runs harness words"),
+        ("Model", "build runs model"),
+        ("# Agents", "build runs limit 1"),
     ];
-    level(served, cx);
+    level(&served, cx);
     let (rename, name) = (
         bounds_of(cx, "build rename"),
         bounds_of(cx, "build panel name"),
@@ -169,7 +172,7 @@ fn the_labels_of_build_s_panel_stand_in_one_column(cx: &mut TestAppContext) {
     );
     click_on(cx, "build rename");
     wait(cx, "the field", |cx| drawn(cx, "build rename field"));
-    level(served, cx);
+    level(&served, cx);
 }
 
 /// The copy control of a code block of one line stands in the middle of its

@@ -266,6 +266,7 @@ pub const STATES: &[&str] = &[
     "build-rename-refused",
     "build-line-failed",
     "build-worker",
+    "build-group",
     "build-command",
     "build-command-edit",
     "build-command-saved",
@@ -3371,9 +3372,9 @@ fn populate(yard: &Yard, state: &str) {
             }
             yard.answer("ReadyStages", &ready_stages().to_string());
             let mut groups = json!({"result":[
-                {"name":"builders","runner":"herdr","config":{"kind":"claude","model":"opus"}},
-                {"name":"checkers","runner":"herdr","config":{"kind":"claude","model":"opus"}},
-                {"name":"reviewers","runner":"herdr","config":{"kind":"codex","model":"gpt"}},
+                {"name":"builders","runner":"herdr","limit":1,"config":{"kind":"claude","model":"opus"}},
+                {"name":"checkers","runner":"herdr","limit":1,"config":{"kind":"claude","model":"opus"}},
+                {"name":"reviewers","runner":"herdr","limit":1,"config":{"kind":"codex","model":"gpt"}},
                 {"name":"assembly","runner":"exec","config":{"cmd":"scripts/assemble"}},
                 {"name":"decisions","runner":"manual","members":["jo"]}
             ]});
@@ -3386,6 +3387,9 @@ fn populate(yard: &Yard, state: &str) {
                     .unwrap()
                     .push(json!({"name":"approvers","runner":"manual","members":["jo"]}));
             }
+            if state == "build-group" {
+                yard.answer("Providers", &providers_ledger_shot());
+            }
             yard.answer("Groups", &groups.to_string());
             let stage = if state == "build-added-toast" {
                 "approve"
@@ -3397,6 +3401,13 @@ fn populate(yard: &Yard, state: &str) {
                 &json!({"result":[{"id":"r-approved","stage":stage,"group":"approvers","depot":"yardr"}]})
                     .to_string(),
             );
+            // The group works a stage of another depot too.
+            if state == "build-group" {
+                yard.answer(
+                    "Routes",
+                    r#"{"result": [{"id": "r-new", "stage": "new", "group": "reviewers", "depot": "footplate"}]}"#,
+                );
+            }
         }
         // A repository's files, read and saved in place; the refused save is
         // a push the remote did not take.
@@ -3600,6 +3611,7 @@ fn populate(yard: &Yard, state: &str) {
         | "build-agent-edit"
         | "build-rename"
         | "build-worker"
+        | "build-group"
         | "build-command"
         | "build-command-edit"
         | "build-command-saved"
@@ -6764,6 +6776,7 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-rename-refused"
             | "build-line-failed"
             | "build-worker"
+            | "build-group"
             | "build-command"
             | "build-command-edit"
             | "build-command-saved"
@@ -7027,6 +7040,7 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
             | "build-agent-edit"
             | "build-rename"
             | "build-worker"
+            | "build-group"
             | "build-command"
             | "build-command-edit"
             | "build-command-saved"
@@ -9346,6 +9360,7 @@ mod tests {
                 | "build-rename-refused"
                 | "build-line-failed"
                 | "build-worker"
+                | "build-group"
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-saved"

@@ -844,7 +844,9 @@ stage's name in its field), `build-rename-refused` (approved's new name with
 the yard's refusal of it under the field), `build-line-failed` (that panel
 once the line was read again and refused: what stood stays, under the yard's
 words with Try Again) and `build-worker` (that panel with the list of who can
-work the stage open, New Group… at its foot), `build-command` (the same line
+work the stage open, New Group… at its foot), `build-group` (that panel with
+another model and one more agent picked for its group, not saved: what else
+the group works stands over Save), `build-command` (the same line
 with merged picked, which a script works: its command whole),
 `build-command-edit` (that script's Edit… pressed, with the kit's
 `scripts/land` typed in the field in the panel) and `build-command-saved`

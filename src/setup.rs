@@ -127,9 +127,16 @@ impl Depot {
 /// command that reads as JSON (`true`, `3`) is written as a JSON string,
 /// since a setting keeps a JSON value's type and a command is a string.
 pub fn command_setting(cmd: &str) -> String {
-    match serde_json::from_str::<Value>(cmd) {
-        Ok(_) => format!("cmd={}", Value::from(cmd)),
-        Err(_) => format!("cmd={cmd}"),
+    group_setting("cmd", cmd)
+}
+
+/// The `key=value` setting that `group add` and `group set` take for a text:
+/// one that reads as JSON is quoted, since yardr would keep it as what it
+/// reads as.
+pub fn group_setting(key: &str, value: &str) -> String {
+    match serde_json::from_str::<Value>(value) {
+        Ok(_) => format!("{key}={}", Value::from(value)),
+        Err(_) => format!("{key}={value}"),
     }
 }
 
@@ -252,6 +259,21 @@ impl Yardr {
         self.run(&["group", "set"], &[group, &command_setting(cmd)])?
             .done("group set")
             .map(|_| ())
+    }
+
+    /// Changes the settings named and keeps the rest of the group: `flags` are
+    /// `group set`'s own (`--limit`, `--unset`), `settings` its `key=value`s.
+    pub fn set_group(
+        &self,
+        group: &str,
+        flags: &[String],
+        settings: &[String],
+    ) -> Result<(), String> {
+        let mut words = vec!["group", "set"];
+        words.extend(flags.iter().map(String::as_str));
+        let mut names = vec![group];
+        names.extend(settings.iter().map(String::as_str));
+        self.run(&words, &names)?.done("group set").map(|_| ())
     }
 
     pub fn add_route(&self, stage: &str, depot: &str, group: &str) -> Result<String, String> {

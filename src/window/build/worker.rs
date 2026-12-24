@@ -13,7 +13,9 @@ fn link(group: &str, when: &str) -> String {
     }
 }
 
-fn same_filters(a: &Route, b: &Route, operator: &str) -> bool {
+/// Whether two routes take the same beads of a stage: a depot's own then
+/// stands in front of a yard default.
+pub(super) fn same_filters(a: &Route, b: &Route, operator: &str) -> bool {
     fn labels(r: &Route) -> std::collections::BTreeSet<&String> {
         r.label.iter().chain(&r.and_labels).collect()
     }
@@ -299,7 +301,9 @@ impl ChangeWorker {
 pub(crate) struct WorkerEdit {
     pub(super) pick: BuildPick,
     pub(crate) fields: add::WorkerFields,
-    current: String,
+    pub(super) current: String,
+    /// How the group that works the stage runs, set under the picker.
+    pub(super) runs: runs::RunsEdit,
     /// The shot that opens the list asks for it here: a list opens in the
     /// frame after one that drew it.
     #[cfg(debug_assertions)]
@@ -387,7 +391,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.line_filing {
+        if self.line_filing || self.runs_changed() {
             return;
         }
         if let Some((field, _)) = self.build_form_typed(cx) {
@@ -443,6 +447,7 @@ impl Footplate {
                 pick,
                 fields,
                 current,
+                runs: runs::RunsEdit::new(w, cx),
                 #[cfg(debug_assertions)]
                 open_asked: false,
             });
@@ -454,6 +459,10 @@ impl Footplate {
                 &edit.fields.worker
             };
             edit.fields.sync(m, chosen.clone(), w, cx);
+            let works = (m.groups().unwrap_or_default().iter()).find(|g| g.name == edit.current);
+            if let Some(group) = works {
+                edit.runs.sync(group, m.providers(), w, cx);
+            }
             #[cfg(debug_assertions)]
             if std::mem::take(&mut edit.open_asked) {
                 edit.fields.worker_list.open_later(w, cx);
@@ -523,12 +532,13 @@ impl Footplate {
         )
     }
 
-    /// Whether another worker is chosen for the picked stage and not saved:
-    /// its Cancel stands.
+    /// Whether another worker is chosen for the picked stage, or another
+    /// setting of the group that works it, and not saved: its Cancel stands.
     pub(crate) fn worker_chosen(&self) -> bool {
-        self.build_worker.as_ref().is_some_and(|edit| {
-            !edit.fields.worker.is_empty() && edit.fields.worker != edit.current
-        })
+        self.runs_changed()
+            || self.build_worker.as_ref().is_some_and(|edit| {
+                !edit.fields.worker.is_empty() && edit.fields.worker != edit.current
+            })
     }
 
     /// Cancel, or Esc: the stage keeps who works it, and the form lets go of
@@ -635,8 +645,9 @@ impl Footplate {
 
 #[cfg(debug_assertions)]
 impl Footplate {
-    /// Poses `build-rename` and `build-worker`: the panel on yardr's review
-    /// with its name being typed over, or the list of who can work it open.
+    /// Poses `build-rename`, `build-worker` and `build-group`: the panel on
+    /// yardr's review with its name being typed over, with the list of who
+    /// can work it open, or with its group's settings changed and not saved.
     pub(crate) fn shot_build_panel(
         &mut self,
         shot: &str,
@@ -671,10 +682,14 @@ impl Footplate {
             return;
         }
         self.sync_worker(window, cx);
+        let lists = shot == "build-worker";
         // The yardr that may change it is known a moment later than the line.
         cx.spawn(async move |view, cx| {
             for _ in 0..50 {
                 let opened = view.update(cx, |this, cx| {
+                    if !lists {
+                        return this.shot_runs(cx).then_some(());
+                    }
                     let edit = this.build_worker.as_mut();
                     edit.map(|edit| edit.open_asked = true)
                         .inspect(|_| cx.notify())

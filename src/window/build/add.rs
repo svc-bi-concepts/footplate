@@ -174,8 +174,7 @@ pub(super) fn ai_group_options(groups: &[Group], like: &str) -> Result<Vec<Strin
         .iter()
         .find(|g| g.runner == "herdr" && g.name == like)
         .ok_or("Choose an agent group.")?;
-    let args = &template.config.args;
-    if !args.is_null() && args.as_str() != Some("") && !args.as_array().is_some_and(Vec::is_empty) {
+    if template.config.has_args() {
         return Err("Build can’t safely copy this group’s arguments. Choose another group.".into());
     }
     let c = &template.config;

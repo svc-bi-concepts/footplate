@@ -4680,6 +4680,7 @@ impl Footplate {
                 model::Undo::Flow(restore) => self.build_set_flow(*restore, true, cx),
                 model::Undo::Worker(restore) => self.undo_worker(*restore, cx),
                 model::Undo::Command(restore) => self.build_undo_cmd(*restore, cx),
+                model::Undo::Runs(restore) => self.undo_runs(*restore, cx),
                 model::Undo::Line(restore) => self.undo_new_line(*restore, cx),
                 model::Undo::LineGone(gone) => self.undo_delete_line(*gone, cx),
                 model::Undo::Group => self.undo_group_save(cx),
