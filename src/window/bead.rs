@@ -39,8 +39,8 @@ use super::keys::{self, MAC, spell};
 use super::layer::Layer;
 use super::metrics::{
     ATTACHMENT, BUILD_COLUMN, CONTROL_H, CONTROL_ROW_H, IMAGE_HEIGHT, IMAGE_MARGIN, IMAGE_WIDTH,
-    LETTER_ACTIONS, LETTER_TRAIL, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_FLOAT,
-    READING_WIDTH, build_column, drawer_fits, letter_beside_fits, letter_trail_fits, picture_size,
+    LETTER_ACTIONS, LETTER_TRAIL, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH,
+    build_column, drawer_fits, letter_beside_fits, letter_trail_fits, picture_size,
 };
 use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{AskText, Film, ImageOpen, Picture, PictureMenu, Unsent, post};
@@ -2967,7 +2967,7 @@ impl Footplate {
                         .max_w(relative(BUBBLE))
                         .px_4()
                         .py_2()
-                        .rounded(px(RADIUS_FLOAT))
+                        .rounded(px(RADIUS_CARD + 6.))
                         .bg(match column {
                             // A column's own ground is the bubble's, near
                             // enough: there it is raised.
@@ -3670,7 +3670,7 @@ impl Footplate {
                             .debug_selector(|| "composer".to_string())
                             .my_3()
                             .p(px(COMPOSER_PAD))
-                            .rounded(px(RADIUS_CARD))
+                            .rounded(px(RADIUS_CARD + 4.))
                             .border_1()
                             .border_color(palette.line)
                             .bg(palette.raised)

@@ -36527,7 +36527,7 @@ yardr.dev
 
     /// The conversation reads as a column in turns: with one other in it no
     /// mail has a head, a separator breaks over each day, and at 1920 pixels
-    /// the mail stands in the 720 column, centred in the pane: another's
+    /// the mail stands in the reading column, centred in the pane: another's
     /// words across it, the person's own in a bubble at its right, no wider
     /// than three quarters of it, with the composer under it in the same
     /// column.
@@ -36584,21 +36584,21 @@ yardr.dev
             between > leading,
             "the letters stand no further apart than the lines: {between} past {leading}"
         );
-        // At 1920 pixels the mail stands in the reading column: capped at
-        // 720, off both edges of the pane.
+        // At 1920 pixels the mail stands in the reading column,
+        // off both edges of the pane.
         cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
         let rows = bounds_of(cx, "rows");
         for seq in [12, 13, 14] {
             let text = bounds_of(cx, &format!("text {seq}"));
             assert!(
-                text.size.width <= px(720.),
+                text.size.width <= px(READING_WIDTH),
                 "mail {seq} runs past the column: {text:?}"
             );
             // Another's words run across the column, but for the gutter
             // that a letter's acts stand in.
             if seq != 14 {
                 assert!(
-                    text.size.width >= px(560.),
+                    text.size.width >= px(READING_WIDTH - 160.),
                     "mail {seq} stands off the column's width: {text:?}"
                 );
             }
@@ -36616,21 +36616,21 @@ yardr.dev
         let (bubble, text) = (bounds_of(cx, "bubble 14"), bounds_of(cx, "text 14"));
         let column = bounds_of(cx, "text 12");
         assert!(
-            (bubble.right() - column.left() - px(720.)).abs() <= px(1.),
+            (bubble.right() - column.left() - px(READING_WIDTH)).abs() <= px(1.),
             "the bubble stands off the column's right: {bubble:?} {column:?}"
         );
-        assert!(bubble.size.width <= px(720. * 0.76), "{bubble:?}");
+        assert!(bubble.size.width <= px(READING_WIDTH * 0.76), "{bubble:?}");
         assert!(bubble.contains(&text.center()), "{text:?} in {bubble:?}");
-        // The composer stands in the same column: capped at 720 and
+        // The composer stands in the same column,
         // centred in the pane as the mail is, so its edges meet the
         // column's.
         let frame = bounds_of(cx, "composer");
         assert!(
-            frame.size.width <= px(720.),
+            frame.size.width <= px(READING_WIDTH),
             "the composer runs past the column: {frame:?}"
         );
         assert!(
-            frame.size.width >= px(690.),
+            frame.size.width >= px(READING_WIDTH - 30.),
             "the composer stands off the column's width: {frame:?}"
         );
         let middle = frame.origin.x + frame.size.width / 2.;
@@ -54875,7 +54875,7 @@ yardr.dev
     ) {
         let yard = Yard::start();
         a_yard_with_parked_beads(&yard);
-        // The card is as wide as what is read, 720 in any window: the second
+        // The card is as wide as what is read: the second
         // move is named in few words, so that both stand on one row as the
         // test platform's wide glyphs draw them.
         let long = "changes: send back to shape (note required)";

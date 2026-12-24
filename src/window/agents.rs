@@ -50,8 +50,8 @@ use super::chrome::{RAIL_AWAY, rail_tile, row_shell, setting_stacks};
 use super::keys::{FORM_CONTEXT, MAC, Row, row, spell};
 use super::layer::Layer;
 use super::metrics::{
-    AGENTS_LIST, HEAD_INSET, LIST_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_FLOAT, ROW_LAMP, ROW_TWO,
-    TABLE_MAX, ledger_fits, pane_width_at,
+    AGENTS_LIST, HEAD_INSET, LIST_INSET, PANE_SIDE, RADIUS_CARD, ROW_LAMP, ROW_TWO, TABLE_MAX,
+    ledger_fits, pane_width_at,
 };
 use super::motion;
 use super::providers::{
@@ -5092,7 +5092,7 @@ impl Footplate {
                 let dialog = dialog
                     .bg(palette.raised)
                     .border_color(palette.line)
-                    .rounded(px(RADIUS_FLOAT));
+                    .rounded(px(RADIUS_CARD));
                 let this = view.read(cx);
                 if let Some(about) = this.about.as_ref() {
                     this.about_dialog(dialog, about, weak.clone(), palette, window)

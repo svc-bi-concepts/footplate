@@ -1270,7 +1270,10 @@ mod tests {
             assert_eq!(theme.font_size, px(18.));
             assert_eq!(theme.mono_font_size, px(18. * 12. / 16.));
             assert_eq!(theme.mono_font_family, SharedString::from("Menlo"));
-            assert_eq!((theme.radius, theme.radius_lg), (px(6.), px(10.)));
+            assert_eq!(
+                (theme.radius, theme.radius_lg),
+                (px(RADIUS_CONTROL), px(RADIUS_CARD))
+            );
         }
         // A colour with its own alpha keeps it.
         assert_eq!(hex(rgba(0xd3602f55)), "#d3602f55");

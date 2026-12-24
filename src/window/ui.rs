@@ -27,7 +27,7 @@ use super::Footplate;
 use super::metrics::FORM_WIDTH;
 use super::metrics::{
     ALONE_WIDTH, CONTROL_H, CONTROL_ROW_H, PANE_HEAD, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL,
-    RADIUS_FLOAT, RAIL_GLYPH, ROW_LAMP, ROW_TWO, SETTING_ROW,
+    RAIL_GLYPH, ROW_LAMP, ROW_TWO, SETTING_ROW,
 };
 use crate::model::Outcome;
 use crate::select::{self, Selection, Tooltip};
@@ -719,11 +719,11 @@ pub(crate) enum Level {
 /// lift, whose edge is a shadow of one pixel's spread, so that no bounds
 /// move by it. An element that had an edge of its own gives it up.
 pub(crate) fn floating<E: Styled>(el: E, level: Level, palette: Palette) -> E {
-    let (radius, drop, blur) = match level {
-        Level::Pop => (RADIUS_CARD, 8., 24.),
-        Level::Sheet => (RADIUS_FLOAT, 16., 40.),
+    let (drop, blur) = match level {
+        Level::Pop => (8., 24.),
+        Level::Sheet => (16., 40.),
     };
-    el.bg(palette.raised).rounded(px(radius)).shadow(vec![
+    el.bg(palette.raised).rounded(px(RADIUS_CARD)).shadow(vec![
         BoxShadow::new(px(0.), px(drop), palette.shadow.into()).blur_radius(px(blur)),
         BoxShadow::new(px(0.), px(0.), palette.line.into()).spread_radius(px(1.)),
     ])

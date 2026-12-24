@@ -170,14 +170,13 @@ and the frame stay in pixels.
   operator's.
 - A control is 28 high (`CONTROL_H`), and 24 inside a row
   (`CONTROL_ROW_H`).
-- A control's radius is 6 (`RADIUS_CONTROL`), a card's and a group's 10
-  (`RADIUS_CARD`), a sheet's, a dialog's and the person's own message's 12
-  (`RADIUS_FLOAT`). A corner inside another is rounder by no more than the
-  gap between them.
+- A control's radius is 6 (`RADIUS_CONTROL`). Cards, groups, sheets and
+  dialogs have a radius of 8 (`RADIUS_CARD`). The composer adds 4 to that
+  radius and the person's own message adds 6.
 - A pane's words start 24 in from its side (`PANE_SIDE`), its title, its
   heads and its rows at the same place. Two groups stand 20 apart
   (`GROUP_GAP`).
-- What is read stands in a column of at most 720 (`READING_WIDTH`),
+- What is read stands in a column of at most 880 (`READING_WIDTH`),
   centred: a conversation with its composer, a card, a bead. A group of
   settings is at most 560 wide (`FORM_WIDTH`) and a table 1040
   (`TABLE_MAX`), both at the pane's leading edge. Work's page is at most 1280
@@ -268,8 +267,8 @@ each of them alone in the shot state `pieces` (`gallery`).
   no card open asks for nothing, so it is quieter: a check mark over one
   line, both in `faint`.
 - **What floats** (`floating`) stands on `raised` with a pixel of `line`
-  round it and a shadow: a popover, a menu and a toast at a radius of 10 and near
-  the window (`Level::Pop`), a sheet and a dialog at 12, further off
+  round it, a radius of 8 and a shadow. A popover, a menu and a toast stand
+  near the window (`Level::Pop`), a sheet and a dialog further off
   (`Level::Sheet`). Neither is ever larger
   than the window leaves, and what does not fit scrolls in it.
 - **What opens moves in, and nothing moves out** (`src/window/motion.rs`).
@@ -441,10 +440,10 @@ drawn, and no count is ever a badge.
 
 ## Cards and the one-fill rule
 
-An open ask's card in Decide is flat on the pane: one column of at most 720,
+An open ask's card in Decide is flat on the pane: one column of at most 880,
 its parts 12 apart, no frame round it. Under a letter in a conversation and on
 a bead's page the same card stands in a frame (`raised`, a hairline, a radius
-of 10, 16 of padding) with its question in the title role. From the top it is:
+of 8, 16 of padding) with its question in the title role. From the top it is:
 what the yard says it weighs, in the body role, semibold and in the text's own
 colour, as on Grants (`consequence_line`); who asks, the kind, the depot, the
 bead, the ask and its age on one quiet line, with the card's ⋯ at its end, or
@@ -454,7 +453,7 @@ files; and then the ask's own body, its field, its refusal and its buttons.
 A run ask keeps the two who speak apart. What the asker wrote stands under
 its name (`yardmaster says`) beside a 2-pixel bar (`asker_frame`), so that
 no line of it reads as the yard's. What the yard says stands in its own block
-(`run_block`: `raised`, a hairline, a radius of 10): what it runs, as whom
+(`run_block`: `raised`, a hairline, a radius of 8): what it runs, as whom
 and where, over the command whole on the code ground with Copy at its end,
 then the command's own help line, and the files it carries behind one press.
 
@@ -501,7 +500,7 @@ begins, and its moves as buttons, the one that is picked filled. Its note's
 field has the frame of a card's words.
 
 A stranger's text stands in a block of its own (`outside_block`): the side
-ground, a hairline, a radius of 10, 12 and 16 of padding. It is a mapping
+ground, a hairline, a radius of 8, 12 and 16 of padding. It is a mapping
 card's held message (between the context and the options, the open card's and
 a put-aside one's) or a hook delivery read whole (under its notice in Yard
 Notices, and under the card of the pick that released it). Its head, in the
@@ -664,7 +663,7 @@ a page (`talk_bead`) under the pane's head: a chevron back, whose tooltip names
 where it was opened from (All Depots, Arrivals, the flow, the depot, a
 conversation, Yard Notices or Decide), the bead's id as the title, and Open in
 Browser at the right where the web view answers. It is one centred column of
-at most 720, its parts 16 apart. First the bead's title whole, in the question
+at most 880, its parts 16 apart. First the bead's title whole, in the question
 role; its depot and labels in one quiet line; its route as a strip of stages
 with the one it is at; what the yard remarks of it in the remark's own colour,
 with when it is expected quiet after it; and who works it, with Screen beside
@@ -753,7 +752,7 @@ repository's file it is Compare Sources, and opens a sheet with the two texts
 of each stage that differs, line by line, and the ways to take one over.
 
 The sheet (`build_layer`) floats: the `raised` ground, its hairline, the sheet's
-shadow and a radius of 12, 756 wide at the most and 584 high, and taller where
+shadow and a radius of 8, 756 wide at the most and 584 high, and taller where
 what a save reaches or a refusal needs the room, with 16 of padding and its
 parts 12 apart, over the Build pane, and below the
 flow's head. Its own head (`sheet_head`) is what it edits as a small chip in
@@ -936,10 +935,10 @@ press opens the bead.
 
 ## Crew
 
-A conversation and its composer stand in one centred column of at most 720.
+A conversation and its composer stand in one centred column of at most 880.
 What another writes is text on the ground, in the read role, with no frame
 and no head where only the two of you write; what the person writes stands at
-the right in a bubble (on `open`, a radius of 12, 16 and 8 of padding)
+the right in a bubble (on `open`, a radius of 14, 16 and 8 of padding)
 no wider than three quarters of the column. A letter's acts (Copy, the thumbs)
 and its time stand in the gutter at its right (`LETTER_TRAIL`) under the
 pointer, so that they cover no word and move none; the person's own have
@@ -947,7 +946,7 @@ Copy and the time at the left of the bubble. Where the column has no room
 for them a row under the letter is kept (`LETTER_ACTIONS`). A right press on
 a letter opens them as a menu. A picture in a letter is drawn at its own size
 up to 480 by 240 (`IMAGE_WIDTH`, `IMAGE_HEIGHT`). A day's break is one quiet
-line in the middle. The composer is one card on `raised`:
+line in the middle. The composer is one card on `raised` with a radius of 12:
 Attach, the line, and one button, which is voice, send or stop.
 
 A crew member's conversation head carries Context and Screen at its right,

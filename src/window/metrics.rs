@@ -123,13 +123,7 @@ pub(crate) const ROW_MARK: f32 = 12.;
 pub(crate) const LINE_MARK: f32 = 16.;
 
 pub(crate) const RADIUS_CONTROL: f32 = 6.;
-pub(crate) const RADIUS_CARD: f32 = 10.;
-
-/// The radius of what is larger than a card and stands by itself: a sheet, a
-/// dialog, the person's own message, the composer. A corner inside another
-/// is rounder by no more than the gap between them: its radius is the outer
-/// one less that gap.
-pub(crate) const RADIUS_FLOAT: f32 = 12.;
+pub(crate) const RADIUS_CARD: f32 = 8.;
 
 /// The rail's width in pixels, fixed: room for a label under each
 /// icon, as the review has it.
@@ -524,9 +518,9 @@ pub(crate) const BACKLOG_TITLES: usize = 6;
 
 /// The reading width, in pixels at the usual text size and drawn in rems, so
 /// that a line holds as many words at every size: what is read stands full
-/// width up to 720, centred in the pane. It is the mail's, the notice's and
+/// width up to 880, centred in the pane. It is the mail's, the notice's and
 /// the composer's, and an ask's card's with its pinned foot.
-pub(crate) const READING_WIDTH: f32 = 720.;
+pub(crate) const READING_WIDTH: f32 = 880.;
 
 /// The widest a page of columns stands, in logical pixels, inside its
 /// gutters: Work's, and a bead's in full view.
@@ -667,7 +661,7 @@ mod tests {
     #[test]
     fn content_width_reserves_gutters_before_capping_the_page() {
         assert_eq!(content_width(2496., 16., WIDE_WIDTH), 1280.);
-        assert_eq!(content_width(1200., 16., READING_WIDTH), 720.);
+        assert_eq!(content_width(1200., 16., READING_WIDTH), READING_WIDTH);
         assert_eq!(content_width(1200., 16., WIDE_WIDTH), 1168.);
         assert_eq!(content_width(783., 16., WIDE_WIDTH), 751.);
         assert_eq!(content_width(560., 20., READING_WIDTH), 520.);
@@ -799,9 +793,7 @@ mod tests {
         assert!(room(pane_width(px(960.), 16., true)) >= FORM_WIDTH);
         assert!(room(WINDOW_MIN - RAIL) >= ALONE_WIDTH);
         assert!(room(pane_width_at(AGENTS_LIST, px(OPEN_W), 16.)) <= TABLE_MAX);
-        // The radii nest: a control 4 in from a card's edge has its own.
-        assert_eq!(RADIUS_CARD - 4., RADIUS_CONTROL);
-        const { assert!(RADIUS_FLOAT > RADIUS_CARD) }
+        const { assert!(RADIUS_CONTROL < RADIUS_CARD) }
         // The top line is one line: the strip that moves the window, the
         // column's head and the pane's.
         assert_eq!(PANE_HEAD, titlebar::HEIGHT);

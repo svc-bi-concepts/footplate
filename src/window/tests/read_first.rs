@@ -90,7 +90,7 @@ fn grown_at_its_end(
 /// nobody read.
 #[gpui::test]
 fn a_command_in_view_in_one_frame_of_a_resize_is_not_read(cx: &mut TestAppContext) {
-    for args in [160, 200, 260] {
+    for args in [200, 240, 320] {
         let narrower = |cx: &mut VisualTestContext| {
             cx.simulate_resize(gpui::size(px(720.), px(900.)));
         };
@@ -102,7 +102,7 @@ fn a_command_in_view_in_one_frame_of_a_resize_is_not_read(cx: &mut TestAppContex
 #[gpui::test]
 fn a_command_in_view_in_one_frame_of_larger_text_is_not_read(cx: &mut TestAppContext) {
     let larger = |cx: &mut VisualTestContext| cx.simulate_keystrokes("secondary-+");
-    grown_at_its_end(150, (1280., 860.), larger, cx);
+    grown_at_its_end(190, (1280., 860.), larger, cx);
 }
 
 /// A person who scrolls through a command without a halt has read it: it is in

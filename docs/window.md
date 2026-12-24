@@ -34,6 +34,10 @@ you opened in it. **View ▸ Hide Sidebar** (`ctrl+cmd+s` on a Mac, `ctrl+b`
 elsewhere) gives the pane the list's room, and the window remembers it; the
 same command, or a press on the lit tile, brings the list back.
 
+Conversations, decision cards and beads share a centred column up to 880
+pixels wide at the usual text size. The column scales with the text. Cards
+have an 8-pixel corner radius and controls a 6-pixel one.
+
 The list's head names the open yard, beside a small square in the yard's own
 colour, as every list of yards has it. Under the pointer it says how the yard
 is reached and how it stands, and a press on it (`cmd+y`) opens the switcher:
