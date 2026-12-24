@@ -40,7 +40,9 @@ use crate::select;
 use crate::session::{self, Update};
 use crate::settings::{self, Notify, Section, Settings};
 use crate::setup;
-use crate::theme::{Look, Palette, TYPE_LABEL, TYPE_META, crew_dot, yard_color, yard_ink};
+use crate::theme::{
+    Look, Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, crew_dot, yard_color, yard_ink,
+};
 use crate::titlebar::Gesture;
 use crate::voice::{DEFAULT_VOICE, VOICES};
 use crate::yard::{self, Env};
@@ -50,6 +52,8 @@ use super::agents::rail_dot;
 use super::ask::group_head;
 use super::asks::{dir_url, yard_field, yard_help, yard_submit};
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
+#[cfg(all(debug_assertions, unix))]
+use super::firstrun::Step;
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{KeysView, SECONDARY, keys_for};
 use super::metrics::{
@@ -58,6 +62,7 @@ use super::metrics::{
     build_pane, list_cap, pane_width,
 };
 use super::rail::{Film, PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
+use super::screen::screen_control;
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
 use super::state::{
@@ -365,13 +370,15 @@ impl Footplate {
                 .update(cx, |input, cx| input.set_value("far", window, cx));
         }
         // The setup shot is step 2 of setting up a yard here, posed: no
-        // yard answers, and the first run stands at the yard's form. A
-        // debug build's alone, as above, and one with a socket: the shots
-        // are taken against a fake yard at one.
+        // yard answers, and the first run stands at the yard's form. The
+        // setup-blocked shot is that first run at its folder step, beside a
+        // yard that answers. A debug build's alone, as above, and one with a
+        // socket: the shots are taken against a fake yard at one.
         #[cfg(all(debug_assertions, unix))]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup") {
+        if let Ok(state @ ("setup" | "setup-blocked")) = std::env::var("FOOTPLATE_SHOT").as_deref()
+        {
             let first_run = cx.new(|cx| {
-                FirstRun::shot_step2(
+                let mut first_run = FirstRun::shot_step2(
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
@@ -379,7 +386,11 @@ impl Footplate {
                     this.handle,
                     window,
                     cx,
-                )
+                );
+                if state == "setup-blocked" {
+                    first_run.step = Step::Depot;
+                }
+                first_run
             });
             this.first_run = Some(first_run);
         }
@@ -7924,9 +7935,10 @@ impl Footplate {
         self.column_of(width, body, palette, top, cx)
     }
 
-    /// The left column's shell at `width`: the status row at its head and
-    /// `body` beneath it, as [`Footplate::column`] says. Build's column of
-    /// the yardmaster's conversation stands in it at its own width.
+    /// The left column's shell at `width`: the status row at its head, a row
+    /// for each crew member that waits at a prompt, and `body` beneath them,
+    /// as [`Footplate::column`] says. Build's column of the yardmaster's
+    /// conversation stands in it at its own width.
     pub(crate) fn column_of(
         &self,
         width: Div,
@@ -7967,7 +7979,47 @@ impl Footplate {
                 ),
                 (false, true) => None,
             })
+            .children(self.blocked_rows(palette, cx))
             .child(body)
+    }
+
+    /// A row for each crew member that waits at a prompt in its pane, with
+    /// its screen one press away. It stands in the column's shell, so that it
+    /// is seen in whatever list is open and beside the first run, and nothing
+    /// but the member's status takes it away. None while the yard is away:
+    /// what it last said may be over.
+    fn blocked_rows(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(model) = self.model.as_ref().filter(|_| self.down.is_none()) else {
+            return Vec::new();
+        };
+        model
+            .blocked_crew()
+            .into_iter()
+            .map(|name| {
+                let selector = format!("blocked {name}");
+                div()
+                    .debug_selector(move || selector)
+                    .flex_none()
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(rems(TYPE_BODY))
+                            .text_color(palette.text_accent)
+                            .child(format!("{name} {}", model::AT_A_PROMPT)),
+                    )
+                    .children(model.screen_for_crew(name).map(|session| {
+                        screen_control(session, format!("blocked screen {name}"), palette, cx)
+                    }))
+            })
+            .collect()
     }
 
     /// The open mode's list: chat's crew with the yard row, decisions'
@@ -8683,7 +8735,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("pair-ask") => {
             return Some(Selected::Decision("bead-s".into()));
         }
-        Ok("frame") | Ok("decide") => {
+        Ok("frame") | Ok("decide") | Ok("decide-blocked") => {
             return Some(Selected::Decision("footplate-q2rd".into()));
         }
         Ok("decide-triage") => {

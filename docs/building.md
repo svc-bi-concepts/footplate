@@ -522,7 +522,8 @@ question forges the yard's lines, and which carries two files), `run-texts`
 (that card with its tap open, each file under its name), `frame` (a short-command run ask
 with its moves row and its bead's thread and image under it, its head
 naming the stage alone), `decide` (that card with the bead's flow
-served), `decide-triage` (36 parked triage issues, no asks, the first issue
+served), `decide-blocked` (that window with the yardmaster at a prompt in its
+pane: the list's top names it, with Screen at its right), `decide-triage` (36 parked triage issues, no asks, the first issue
 open), `decide-ask` (33 parked issues and three asks, the core question
 open), `decide-unfolded`
 (that queue with its parked beads unfolded), `decide-none` (no asks or parked
@@ -654,7 +655,8 @@ with Claude chosen and a claude on PATH that is not Claude Code, what it
 printed, and the claude fetched to `~/.local/bin` standing behind it),
 `setup-agents` (that step with none of the four agents installed and none
 chosen), `setup-agents-installed` (the same with Claude and opencode
-installed), `setup-linux` (that step on a Linux box with no password store:
+installed), `setup-blocked` (the first run at its folder step, beside the yard
+it started, whose yardmaster waits at a prompt in its pane), `setup-linux` (that step on a Linux box with no password store:
 Copilot that cannot be used, herdr with its one-click install, git by
 hand), `setup-copy` (that step where yardr pins no file for herdr: its line
 of how to install it by hand, with "copy" beside it, pressed), `hosted` (the first screen with

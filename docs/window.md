@@ -250,7 +250,11 @@ button beside it is drawn) at the right of its header, and a bead a session
 works carries Screen where the window says so (its row of the arrivals, its
 details). Either opens what that session's pane shows over the window
 (`SessionScreen`), as the terminal draws it, with Refresh, and `esc` to
-leave it. A pane taller than the card opens at its bottom, where the agent's
+leave it. A crew member that waits at a prompt in its pane is named at the
+top of the list, whichever list is open and beside the first run once the
+yard answers: `yardmaster waits at a prompt in its pane`, with Screen at its
+right. The row cannot be put away: it goes when the member waits no longer,
+and none stands while the yard is away. A pane taller than the card opens at its bottom, where the agent's
 input line and its latest output are. While it is open and the window can be
 seen, in front or not, it is read again two seconds after each answer: a
 reader at the bottom stays there, and one who scrolled up stays where they

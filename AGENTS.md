@@ -365,6 +365,9 @@ The window, its state and the yard:
     clear of the answer rows and composer (`clear_of_toast`). A fault waits
     for Esc or Close. A success has six seconds off hover (`ToastTimer`).
     The yard log's own notices are `YardNotice`.
+    `column_of`, the shell every list column stands in, draws a row for each
+    crew member at a prompt in its pane (`blocked_rows` over
+    `Model::blocked_crew`), with `screen.rs`'s `screen_control`.
     `told` takes in what the yard says, and `Footplate::run_in`
     performs the `Effect`s the model asks for, each a call by the yard's
     client. `change`, `change_in`, `keep_place`, `sync_mail`, `reach_top` and

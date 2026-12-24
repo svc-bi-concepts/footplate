@@ -368,6 +368,10 @@ pub fn state_of(member: &CrewMember) -> &'static str {
     }
 }
 
+/// What a crew member whose [`state_of`] is `blocked` does, after their
+/// name.
+pub const AT_A_PROMPT: &str = "waits at a prompt in its pane";
+
 /// A crew member's state for the dot beside their name in the list: what
 /// runs, what rests, what waits, what stopped, what failed. A session at
 /// its harness's login screen waits, for a person.
@@ -6623,6 +6627,20 @@ impl Model {
         self.member(name).map(|member| member.name.clone())
     }
 
+    /// The crew members that wait at a prompt in their pane, in the crew's
+    /// order: every list names them. None where the window is not the
+    /// operator's, who alone can see to it.
+    pub fn blocked_crew(&self) -> Vec<&str> {
+        if !self.is_operator() {
+            return Vec::new();
+        }
+        self.crew
+            .iter()
+            .filter(|member| state_of(member) == "blocked")
+            .map(|member| member.name.as_str())
+            .collect()
+    }
+
     /// Whether a session's screen is read on the yard's machine: the yard
     /// refused it as a request come down the link from its edge, which a
     /// yard from before it served the screen there does. The window offers
@@ -9525,7 +9543,7 @@ impl Model {
         match member.map(state_of) {
             Some("idle") => format!("sent; {name} is idle"),
             Some("working") => format!("sent; {name} is working and reads mail when idle"),
-            Some("blocked") => format!("{name} waits at a prompt in its pane and cannot read mail"),
+            Some("blocked") => format!("{name} {AT_A_PROMPT} and cannot read mail"),
             // Where the yard leads the login, the person answers it at the
             // asks: footplate's Decisions.
             Some("not logged in") if member.is_some_and(|r| r.login_led) => format!(
@@ -20350,6 +20368,32 @@ mod tests {
             []
         );
         assert_eq!(m.rows()[0].line, "blocked");
+    }
+
+    /// The lists name every member that waits at a prompt, in the crew's
+    /// order and for the operator's window alone; one at its harness's login
+    /// screen is led through the yard's asks instead.
+    #[test]
+    fn the_blocked_crew_are_named_for_the_operator_alone() {
+        let mut state = yard(&[]);
+        let mut at_login = member("clerk", "running", "blocked");
+        at_login.login_screen = true;
+        state.crew = vec![
+            member("yardmaster", "running", "blocked"),
+            at_login,
+            member("shaper", "running", "idle"),
+            member("brakeman", "stopped", "blocked"),
+            member("assembly", "running", "blocked"),
+        ];
+        let (m, _) = Model::new(state.clone(), Mode::Chat, None);
+        assert!(!m.is_operator());
+        assert!(m.blocked_crew().is_empty());
+        state.operator = "jo".into();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        assert_eq!(m.blocked_crew(), ["yardmaster", "assembly"]);
+        // A yard that reads no screen for the window still has them named.
+        m.screen_refused_down_the_link();
+        assert_eq!(m.blocked_crew(), ["yardmaster", "assembly"]);
     }
 
     #[test]

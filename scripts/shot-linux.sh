@@ -40,7 +40,8 @@
 # yard whose web view is the browser's address at the edge: the row carries
 # Open), `run` (an
 # open card of a run ask), `run-texts` (that card with the files it carries
-# open under its tap),
+# open under its tap), `decide-blocked` (Decide open on its card with the
+# yardmaster at a prompt in its pane: the list's top names it, with Screen),
 # `teammates` (an open card of a teammate invite), `teammates-list` (the teammates view open on its row),
 # `held-message` (a mapping card that holds a stranger's mail, which the
 # operator reads on the card above its options before a pick),
@@ -104,7 +105,9 @@
 # printed, and the claude fetched to `~/.local/bin` standing behind it),
 # `setup-agents` (that step with none of the four agents installed and none
 # chosen), `setup-agents-installed` (the same with Claude and opencode
-# installed), `setup-linux` (that step on a Linux box with no password store:
+# installed), `setup-blocked` (the first run at its folder step, beside the
+# yard it started, whose yardmaster waits at a prompt in its pane),
+# `setup-linux` (that step on a Linux box with no password store:
 # Copilot that cannot be used, herdr with its one-click install, git by hand),
 # `setup-copy` (that step where yardr pins no file for herdr: its line of how
 # to install it by hand, with "copy" beside it, pressed),

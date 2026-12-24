@@ -12908,6 +12908,103 @@ yardr.dev
         assert_eq!(yard.asked("SessionScreen").len(), 2);
     }
 
+    /// The yard says what the yardmaster's session does, as it changes.
+    fn crew_status(yard: &Yard, seq: u64, status: &str) {
+        yard.emit(
+            &json!({"seq": seq, "kind": "crew_status",
+                    "data": {"crew": "yardmaster", "status": status}})
+            .to_string(),
+        );
+    }
+
+    fn yardmaster_state(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+    ) -> Option<&'static str> {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().and_then(|m| m.crew_state("yardmaster"))
+        })
+    }
+
+    /// A crew member that waits at a prompt in its pane is named at the top
+    /// of whichever list is open, from the yard's word alone, with no mail
+    /// and no ask, and its screen is one press away. The row goes with the
+    /// prompt, and none stands while the yard is away.
+    #[gpui::test]
+    fn a_crew_member_at_a_prompt_is_named_in_every_list(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "SessionScreen",
+            r#"{"result": {"screen": "Accept? (y/n)"}}"#,
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        assert_eq!(yardmaster_state(&view, cx), Some("idle"));
+        assert!(!drawn(cx, "blocked yardmaster"));
+
+        let mails_before = yard.asked("Mail").len();
+        let asks_before = yard.asked("UserAsks").len();
+        crew_status(&yard, 21, "blocked");
+        wait(cx, "the yardmaster named in Crew", |cx| {
+            drawn(cx, "blocked yardmaster")
+        });
+        assert_eq!(yard.asked("Mail").len(), mails_before);
+        assert_eq!(yard.asked("UserAsks").len(), asks_before);
+        to_decisions(&view, cx);
+        assert_eq!(rail_mode(&view, cx), Mode::Decisions);
+        assert!(drawn(cx, "blocked yardmaster"));
+        to_timetable(&view, cx);
+        assert_eq!(rail_mode(&view, cx), Mode::Timetable);
+        assert!(drawn(cx, "blocked yardmaster") && drawn(cx, "blocked screen yardmaster"));
+        // It stands over the list, and at the window's floor its words wrap
+        // beside Screen, inside the column.
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        let row = bounds_of(cx, "blocked yardmaster");
+        let screen = bounds_now(cx, "blocked screen yardmaster");
+        assert!(row.bottom() <= bounds_now(cx, "rows").top());
+        assert!(screen.right() <= row.right(), "{screen:?} {row:?}");
+
+        // Its Screen opens over the window, on the yardmaster's session.
+        click_on(cx, "blocked screen yardmaster");
+        wait(cx, "the yardmaster's screen", |cx| {
+            screen_of(&view, cx) == "1 lines"
+        });
+        assert_eq!(overlay_screen(&view, cx), Some("yardmaster".to_string()));
+        assert_eq!(
+            yard.asked("SessionScreen"),
+            [json!({"session": "yardmaster"})]
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(overlay_screen(&view, cx), None);
+        assert_eq!(rail_mode(&view, cx), Mode::Timetable);
+
+        // Answered at the pane, it is named no longer.
+        crew_status(&yard, 22, "idle");
+        wait(cx, "the row gone", |cx| !drawn(cx, "blocked yardmaster"));
+
+        // A yard that reads no screen for this window has the row alone.
+        crew_status(&yard, 23, "blocked");
+        wait(cx, "the yardmaster named again", |cx| {
+            drawn(cx, "blocked yardmaster")
+        });
+        view.update(cx, |v, cx| {
+            v.model.as_mut().unwrap().screen_refused_down_the_link();
+            cx.notify();
+        });
+        assert!(drawn(cx, "blocked yardmaster"));
+        assert!(!drawn(cx, "blocked screen yardmaster"));
+
+        // Away, what the yard last said may be over: its rows stay, and
+        // this one does not.
+        yard.stop();
+        wait(cx, "that the yard is away", |cx| {
+            view.read_with(cx, |v, _| v.reconnecting())
+        });
+        assert_eq!(yardmaster_state(&view, cx), Some("blocked"));
+        assert!(!drawn(cx, "blocked yardmaster"));
+    }
+
     #[gpui::test]
     fn no_screen_opens_where_the_window_is_not_the_operator_s(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -12916,6 +13013,13 @@ yardr.dev
         yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         assert!(!drawn(cx, "talk screen yardmaster"));
+        // Nor is one named that waits at a prompt: only the operator can
+        // see to it.
+        crew_status(&yard, 21, "blocked");
+        wait(cx, "the yardmaster at a prompt", |cx| {
+            yardmaster_state(&view, cx) == Some("blocked")
+        });
+        assert!(!drawn(cx, "blocked yardmaster"));
         // Nor on another member's conversation.
         click_on(cx, "row assembly");
         wait(cx, "assembly's conversation", |cx| {
@@ -44046,6 +44150,29 @@ yardr.dev
             view.read_with(cx, |v, _| v.down.is_none() && v.model.is_some())
         });
         assert!(view.read_with(cx, |v, _| v.first_run.is_some()));
+
+        // The yardmaster comes up on a screen of its harness's that asks for
+        // something: the list beside the step names it, its Screen opens over
+        // the first run, and Esc goes back to the step.
+        near.answer(
+            "SessionScreen",
+            r#"{"result": {"screen": "Accept? (y/n)"}}"#,
+        );
+        assert!(!drawn(cx, "blocked yardmaster"));
+        crew_status(&near, 21, "blocked");
+        wait(cx, "the yardmaster named beside the step", |cx| {
+            drawn(cx, "blocked yardmaster") && drawn(cx, "setup set up")
+        });
+        click_on(cx, "blocked screen yardmaster");
+        wait(cx, "the yardmaster's screen", |cx| {
+            screen_of(&view, cx) == "1 lines"
+        });
+        assert_eq!(overlay_screen(&view, cx), Some("yardmaster".to_string()));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(overlay_screen(&view, cx), None);
+        assert_eq!(step_of(&view, cx), Some(Step::Depot));
+        assert!(drawn(cx, "setup set up"));
 
         // The folder: its name is offered, and a folder that is no git
         // checkout has no branch. The import's questions are answered.

@@ -37,7 +37,9 @@ use crate::yard::Env;
 /// with one of jo's beads changed, so Lines carries its badge, an open
 /// card of a run ask, the frame's card (a short-command run ask with
 /// its moves row, its bead's thread and its image under it), that card
-/// with the bead's flow served for its head's stage dots, an open card of a teammate invite, the
+/// with the bead's flow served for its head's stage dots, that window with
+/// the yardmaster at a prompt in its pane, the first run at its folder step
+/// beside a yard whose yardmaster waits so, an open card of a teammate invite, the
 /// teammates view open on its row with a paired and a waiting
 /// teammate, a weighty run ask's card beside a routine one's,
 /// a weighty mapping ask's card beside a routine one's, a weighty run
@@ -202,6 +204,7 @@ pub const STATES: &[&str] = &[
     "run-texts",
     "frame",
     "decide",
+    "decide-blocked",
     "decide-triage",
     "decide-ask",
     "toast-done",
@@ -294,6 +297,7 @@ pub const STATES: &[&str] = &[
     "setup-copy",
     "setup-agents",
     "setup-agents-installed",
+    "setup-blocked",
     "hosted",
     "signedout",
     "away",
@@ -5530,7 +5534,28 @@ fn populate(yard: &Yard, state: &str) {
             yard.answer_for("Bead", "bead", "yardr-qbhp", &decide_run_bead());
             yard.answer_for("Bead", "bead", "yardr-55a8", &decide_use_bead());
         }
-        "frame" | "decide" => {
+        "setup-blocked" => {
+            // The yard the first run has just started, at its folder step:
+            // a yardmaster that waits at a prompt in its pane, and nothing
+            // else yet.
+            yard.answer(
+                "Crew",
+                r#"{"result": [{"name": "yardmaster", "enabled": true, "state": "running", "status": "blocked"}]}"#,
+            );
+            yard.answer("Peers", r#"{"result": []}"#);
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+            yard.answer("Arrivals", r#"{"result": []}"#);
+            yard.answer(
+                "Flows",
+                r#"{"result": {"travelling": 0, "depots": [], "unassigned": []}}"#,
+            );
+        }
+        "frame" | "decide" | "decide-blocked" => {
             // The frame at 960x640: the open card's bead with two asks,
             // a run ask with a short command and its moves row and a
             // pick, and the bead's thread with its image under the
@@ -5540,14 +5565,22 @@ fn populate(yard: &Yard, state: &str) {
             // holds the image, as in the mail state. The decide state
             // serves the open bead's flow besides, for its head's stage
             // dots; the frame state serves none, and its head names the
-            // stage alone.
+            // stage alone. The decide-blocked state is the decide state
+            // with the yardmaster at a prompt in its pane.
             yard.blob(IMAGE_HASH, IMAGE);
+            let yardmaster = match state {
+                "decide-blocked" => "blocked",
+                _ => "idle",
+            };
             yard.answer(
                 "Crew",
-                r#"{"result": [{"name": "yardmaster", "enabled": true, "state": "running", "status": "idle"},
-                               {"name": "assembly", "enabled": true, "state": "running", "status": "working"},
-                               {"name": "shaper", "enabled": true, "state": "running", "status": "working"},
-                               {"name": "brakeman", "enabled": true, "state": "stopped"}]}"#,
+                &json!({"result": [
+                    {"name": "yardmaster", "enabled": true, "state": "running", "status": yardmaster},
+                    {"name": "assembly", "enabled": true, "state": "running", "status": "working"},
+                    {"name": "shaper", "enabled": true, "state": "running", "status": "working"},
+                    {"name": "brakeman", "enabled": true, "state": "stopped"},
+                ]})
+                .to_string(),
             );
             yard.answer(
                 "UserInbox",
@@ -5595,7 +5628,7 @@ fn populate(yard: &Yard, state: &str) {
             for (bead, answer) in beads_frame() {
                 yard.answer_for("Bead", "bead", bead, &answer);
             }
-            if state == "decide" {
+            if state != "frame" {
                 yard.answer("Flows", &flows_frame());
             }
         }
@@ -7883,7 +7916,8 @@ mod tests {
                 }
                 "waiting" | "waiting-end" | "old-waiting" | "lines-waiting"
                 | "lines-waiting-end" | "lines-help" | "lines-panel" | "lines-panel-moving"
-                | "lines-panel-turn" | "lines-departures" | "lines-siding" | "frame" | "decide" => {
+                | "lines-panel-turn" | "lines-departures" | "lines-siding" | "frame" | "decide"
+                | "decide-blocked" => {
                     assert_eq!(history(&loaded).len(), 12, "{state}")
                 }
                 "pair-qr"
@@ -8833,7 +8867,21 @@ mod tests {
                         assert_eq!(core.asks[0].context.len(), told, "{state}");
                     }
                 }
-                "frame" | "decide" => {
+                "setup-blocked" => {
+                    // The yard answers beside the first run, with the one
+                    // member that waits.
+                    let crew: Vec<_> = loaded
+                        .crew
+                        .iter()
+                        .map(|member| (member.name.as_str(), crate::model::state_of(member)))
+                        .collect();
+                    assert_eq!(crew, [("yardmaster", "blocked")], "{state}");
+                    assert!(loaded.asks.open.is_empty(), "{state}");
+                    assert!(loaded.flows.depots.is_empty(), "{state}");
+                }
+                "frame" | "decide" | "decide-blocked" => {
+                    let waits = crate::model::state_of(&loaded.crew[0]) == "blocked";
+                    assert_eq!(waits, *state == "decide-blocked", "{state}");
                     assert_eq!(loaded.asks.open.len(), 5, "{state}");
                     let run = loaded.asks.open[0].run.as_ref().unwrap();
                     assert_eq!(
@@ -8855,7 +8903,7 @@ mod tests {
                     // The decide state serves the open bead's flow for its
                     // head's stage dots: five stages with the bead at
                     // decide, the second. The frame state serves none.
-                    if *state == "decide" {
+                    if *state != "frame" {
                         let stages = &loaded.flows.depots[0].flows[0].stages;
                         let names: Vec<&str> = stages.iter().map(|s| s.stage.as_str()).collect();
                         assert_eq!(
