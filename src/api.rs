@@ -2005,6 +2005,11 @@ pub struct Secret {
     /// alone, and empty on any other, as `harness` is.
     #[serde(default)]
     pub login: String,
+    /// The group whose sessions get the values in their environment: set on
+    /// an ask for a group's environment alone, and empty on any other, as
+    /// `harness` is. Such an ask has no `source`.
+    #[serde(default)]
+    pub group: String,
     /// The names to ask the person a value for.
     #[serde(default, deserialize_with = "or_default")]
     pub env: Vec<String>,
@@ -2017,7 +2022,10 @@ pub struct Secret {
     /// which do not. Absent from a yard from before the field, and from a
     /// harness-key ask and a waiting login's input (`harness`, `login`),
     /// whose card says where the value goes in the words of their kind
-    /// already: the card then has none.
+    /// already: the card then has none. A group's ask (`group`) has a reach,
+    /// and under it the words of a harness key's card (`secret_goes`), since
+    /// each session of the group gets the values as a harness's session gets
+    /// its key; an ask for a file's value has a reach and the file's words.
     #[serde(default, deserialize_with = "or_default")]
     pub reach: Vec<String>,
 }
@@ -8514,11 +8522,14 @@ mod tests {
         // whose API key is asked for (with the crew member at whose login
         // screen it is asked, which the window does not read), and the
         // waiting login whose input it is. Neither has a source or a reach.
+        // A group's ask has no source either, and names the group.
         let key = json!({"source": "", "env": ["ANTHROPIC_API_KEY"],
             "crew": "yardmaster", "harness": "claude",
             "line": "a secret: ANTHROPIC_API_KEY, the API key Claude Code runs with, asked for crew member yardmaster; it is read by every Claude Code session that burns the operator's login (the crew, groups without login_for, the operator's conversations), from its next start"});
         let waiting = json!({"source": "", "env": ["INPUT"], "login": "claude-example1",
             "line": "a secret: INPUT, for the waiting login claude-example1"});
+        let grouped = json!({"source": "", "env": ["SIGN_TOKEN", "SIGN_USER"], "group": "signers",
+            "line": "a secret: SIGN_TOKEN and SIGN_USER, for the group signers; each of its sessions gets them from its next start"});
         yard.answer(
             "UserAsks",
             &json!({"result": {
@@ -8537,7 +8548,10 @@ mod tests {
                              "secret": key, "given": ["ANTHROPIC_API_KEY"]},
                             {"bead": "yd-crm", "ask": 13, "question": "The code the sign-in showed",
                              "asker": "yardmaster", "state": "answered",
-                             "secret": waiting, "given": ["INPUT"]}]
+                             "secret": waiting, "given": ["INPUT"]},
+                            {"bead": "yd-crm", "ask": 12, "question": "The token the release is signed with",
+                             "asker": "yardmaster", "state": "answered",
+                             "secret": grouped, "given": ["SIGN_TOKEN", "SIGN_USER"]}]
             }})
             .to_string(),
         );
@@ -8560,16 +8574,22 @@ mod tests {
         assert!(asked.reach.is_empty());
         assert_eq!(asks.decided[2].secret.as_ref().unwrap().reach, reach);
         // The kind is the yard's to say: a harness key names its harness, a
-        // waiting login's input its login, and any other secret, as one
-        // from a yard from before the two fields, names neither.
-        fn kind(secret: &Option<Secret>) -> (&str, &str) {
+        // waiting login's input its login, a group's ask its group, and any
+        // other secret, as one from a yard from before the three fields,
+        // names none.
+        fn kind(secret: &Option<Secret>) -> (&str, &str, &str) {
             let secret = secret.as_ref().unwrap();
-            (secret.harness.as_str(), secret.login.as_str())
+            (
+                secret.harness.as_str(),
+                secret.login.as_str(),
+                secret.group.as_str(),
+            )
         }
-        assert_eq!(kind(&asks.open[0].secret), ("", ""));
-        assert_eq!(kind(&asks.decided[2].secret), ("", ""));
-        assert_eq!(kind(&asks.decided[3].secret), ("claude", ""));
-        assert_eq!(kind(&asks.decided[4].secret), ("", "claude-example1"));
+        assert_eq!(kind(&asks.open[0].secret), ("", "", ""));
+        assert_eq!(kind(&asks.decided[2].secret), ("", "", ""));
+        assert_eq!(kind(&asks.decided[3].secret), ("claude", "", ""));
+        assert_eq!(kind(&asks.decided[4].secret), ("", "claude-example1", ""));
+        assert_eq!(kind(&asks.decided[5].secret), ("", "", "signers"));
         // An ask the yard says nothing of is concealed, in the queue and
         // on the bead; one it marks unconcealed is not.
         assert!(asks.open[0].concealed);
@@ -8589,7 +8609,9 @@ mod tests {
                 {"ask": 14, "question": "The key it runs with", "options": [],
                  "state": "answered", "secret": key, "given": ["ANTHROPIC_API_KEY"]},
                 {"ask": 13, "question": "The code the sign-in showed", "options": [],
-                 "state": "answered", "secret": waiting, "given": ["INPUT"]}
+                 "state": "answered", "secret": waiting, "given": ["INPUT"]},
+                {"ask": 12, "question": "The token the release is signed with", "options": [],
+                 "state": "answered", "secret": grouped, "given": ["SIGN_TOKEN", "SIGN_USER"]}
             ]}})
             .to_string(),
         );
@@ -8599,9 +8621,10 @@ mod tests {
         assert_eq!(bead.asks[1].given, ["BOOKS_TOKEN"]);
         assert_eq!(bead.asks[2].secret, None);
         assert_eq!(bead.asks[3].secret.as_ref().unwrap().reach, reach);
-        assert_eq!(kind(&bead.asks[0].secret), ("", ""));
-        assert_eq!(kind(&bead.asks[4].secret), ("claude", ""));
-        assert_eq!(kind(&bead.asks[5].secret), ("", "claude-example1"));
+        assert_eq!(kind(&bead.asks[0].secret), ("", "", ""));
+        assert_eq!(kind(&bead.asks[4].secret), ("claude", "", ""));
+        assert_eq!(kind(&bead.asks[5].secret), ("", "claude-example1", ""));
+        assert_eq!(kind(&bead.asks[6].secret), ("", "", "signers"));
         assert!(bead.asks[0].concealed);
         assert!(!bead.asks[1].concealed);
         assert!(bead.asks[2].concealed);

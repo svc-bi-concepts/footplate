@@ -416,12 +416,14 @@ impl Footplate {
             };
             // What the value is for, in the order `secret_goes` tests
             // the kinds. The yard sends no source on a harness key's
-            // ask or a waiting login's input, so each names its own:
-            // the harness as the yard writes it, since the card's line
-            // above has its label and a table of labels here would
-            // fall behind every kind the yard adds.
+            // ask, a group's or a waiting login's input, so each names
+            // its own: the harness as the yard writes it, since the
+            // card's line above has its label and a table of labels
+            // here would fall behind every kind the yard adds.
             if !secret.harness.is_empty() {
                 format!("{name} for the {} key{of}", secret.harness)
+            } else if !secret.group.is_empty() {
+                format!("{name} for the group {}{of}", secret.group)
             } else if !secret.login.is_empty() {
                 format!("{name} for the waiting login {}{of}", secret.login)
             } else {

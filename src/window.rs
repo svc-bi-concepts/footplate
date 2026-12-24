@@ -46096,6 +46096,18 @@ yardr.dev
     const KEY_LINE: &str = "a secret: ANTHROPIC_API_KEY, the API key Claude Code runs with, asked for crew member yardmaster; it is read by every Claude Code session that burns the operator's login (the crew, groups without login_for, the operator's conversations), from its next start";
     const LOGIN_LINE: &str = "a secret: INPUT, for the waiting login claude-example1";
 
+    /// What the yard says a group's ask asks for, and the reach it sends
+    /// with it: where the values land, who reads them, what they replace and
+    /// who else has the file.
+    const GROUP_LINE: &str = "a secret: SIGN_TOKEN and SIGN_USER, for the group signers; each of its sessions gets them from its next start";
+    const GROUP_REACH: [&str; 5] = [
+        "lands in: the group's env_file",
+        "read by: each session of the group signers as it starts; an agent or a script of the group can read the values",
+        "not reached: a session already running",
+        "replaces: SIGN_USER, which the file has already",
+        "also given to: the group post, whose env file is the same file",
+    ];
+
     /// The secret of a harness key's ask, as the yard sends it.
     fn key_of() -> Value {
         json!({"source": "", "env": ["ANTHROPIC_API_KEY"], "crew": "yardmaster",
@@ -46105,6 +46117,12 @@ yardr.dev
     /// The secret of a waiting login's input, as the yard sends it.
     fn login_of() -> Value {
         json!({"source": "", "env": ["INPUT"], "login": "claude-example1", "line": LOGIN_LINE})
+    }
+
+    /// The secret of a group's environment, as the yard sends it.
+    fn group_of() -> Value {
+        json!({"source": "", "env": ["SIGN_TOKEN", "SIGN_USER"], "group": "signers",
+               "reach": GROUP_REACH, "line": GROUP_LINE})
     }
 
     /// The lines of a secret ask's card stand top down as the yard's `line`,
@@ -46533,18 +46551,19 @@ yardr.dev
         }
     }
 
-    /// A harness key's card and a waiting login's say where the value goes
-    /// in the yard's words for their kind, not a file's: every session of
-    /// the harness receives the key, and the login's input is kept nowhere.
-    /// The yard sends neither a reach, so the go-line stands under the line.
-    /// This window draws no file's card, so that go-line is drawn on
-    /// neither: a window keeps the bounds of every selector it ever drew, so
-    /// no test that opens a file's card first can say as much. Each field
+    /// A harness key's card, a waiting login's and a group's say where the
+    /// value goes in the yard's words for their kind, not a file's: every
+    /// session of the harness receives the key, every session of the group its
+    /// values, and the login's input is kept nowhere. The yard sends a reach
+    /// for the group's alone, which stands between its line and its go-line;
+    /// on the others the go-line stands under the line. No card of this
+    /// window is a file's, so the file's go-line is drawn on none. Each field
     /// says what it takes in the words of its kind as well, the harness the
-    /// key is of and the login the input is for, since the yard sends no
-    /// source on either for the field to name.
+    /// key is of, the login the input is for and the group the values are
+    /// for, since the yard sends no source on any of them for the field to
+    /// name.
     #[gpui::test]
-    fn a_harness_key_and_a_waiting_login_say_where_the_value_goes_in_the_words_of_their_kind(
+    fn a_harness_key_a_waiting_login_and_a_group_say_where_the_value_goes_in_the_words_of_their_kind(
         cx: &mut TestAppContext,
     ) {
         let dir = tempfile::tempdir().unwrap();
@@ -46556,16 +46575,18 @@ yardr.dev
         key["secret"] = key_of();
         let mut login = queued_secret(&["INPUT"], 8, "", &[]);
         login["secret"] = login_of();
+        let mut group = queued_secret(&["SIGN_TOKEN", "SIGN_USER"], 9, "", &[]);
+        group["secret"] = group_of();
         yard.answer(
             "UserAsks",
-            &json!({"result": {"open": [key, login], "decided": []}}).to_string(),
+            &json!({"result": {"open": [key, login, group], "decided": []}}).to_string(),
         );
-        yard.answer("Bead", &bead_secret(&["ANTHROPIC_API_KEY"], &[7, 8]));
+        yard.answer("Bead", &bead_secret(&["ANTHROPIC_API_KEY"], &[7, 8, 9]));
         let at = env_on(&yard, &file);
         let (view, cx) = opened_on_the_ask(at, &file, cx);
 
         // One band stands open at a time: the key's first, then the
-        // login's.
+        // login's, then the group's.
         assert!(drawn(cx, KEY_LINE));
         secret_lines_stand_in_order(cx, KEY_LINE, &[], HARNESS_GOES);
         assert!(!drawn(cx, SECRET_GOES));
@@ -46584,6 +46605,15 @@ yardr.dev
         );
         assert!(drawn(cx, LOGIN_LINE));
         secret_lines_stand_in_order(cx, LOGIN_LINE, &[], LOGIN_GOES);
+
+        view.update(cx, |v, cx| v.select_ask("bead-s".into(), 9, cx));
+        assert_eq!(
+            secret_field(&view, cx).2,
+            "SIGN_TOKEN for the group signers (1 of 2)"
+        );
+        assert!(drawn(cx, GROUP_LINE));
+        secret_lines_stand_in_order(cx, GROUP_LINE, &GROUP_REACH, HARNESS_GOES);
+        assert!(!drawn(cx, SECRET_GOES));
     }
 
     /// A refused answer says why on its card, in place: the yard's

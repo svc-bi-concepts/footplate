@@ -544,22 +544,26 @@ again. While the yard is asked, a quiet line says so. Every window asks, since
 the yard says who may read the code and why not. A yard from before the
 card sends no `shows_code`, and its asks are drawn as before.
 
-**A secret ask** (`yardr bead ask --secret`) asks for a credential of a
-source, and its card has no options and no line for words. In their place
-it shows the yard's own line of what is asked for, made from the source's
-declaration and never from the asker's words. Under it stand the yard's
-lines of what the value reaches once it is given: where it lands, which
-reads use it and which do not. A yard from before it sent them has none to
-show, and nor has an ask for a harness key or a waiting login's input,
-whose card says where the value goes in words of their own. Then come the
-card's own line of where the value goes and a field that draws a mark for
-each character. The line is the yard's, by the kind of ask: for a source's
-credential, and for an ask whose kind the yard does not say, "it goes to a
-file only the yard's server reads; no agent is shown it"; for a harness's
-API key, which every session of that kind receives, "the value is kept out
-of notes, events and logs; each such session receives it in its
-environment"; for a waiting login's input, "it goes to the waiting login
-only; it is kept nowhere, and no agent is shown it".
+**A secret ask** asks for a credential of a source
+(`yardr bead ask --secret`) or for values of a group's environment
+(`--secret-group`), and its card has no options and no line for words. In
+their place it shows the yard's own line of what is asked for, which is
+never made from the asker's words. Under it stand the yard's lines of what
+the value reaches once it is given: where it lands, which reads use it and
+which do not; for a group, also that an agent or a script of the group can
+read the values, which names they replace and who else reads the same file.
+A yard from before it sent them has none to show, and nor has an ask for a
+harness key or a waiting login's input, whose card says where the value goes
+in the words of their kind. Then come the card's own line of where the value
+goes and a field that draws a mark for each character. The line is the
+yard's, by the kind of ask: for a source's credential, and for an ask whose
+kind the yard does not say, "it goes to a file only the yard's server reads;
+no agent is shown it"; for a harness's API key, which every session of that
+kind receives, and for a group's values, which every session of that group
+receives, "the value is kept out of notes, events and logs; each such
+session receives it in its environment"; for a waiting login's input, "it
+goes to the waiting login only; it is kept nowhere, and no agent is shown
+it".
 `i` or a click types in the field. What is pasted goes in;
 copy and cut take nothing out. Enter sends the value to the yard in
 `GiveSecret` and empties the field, whatever the yard answers; an ask for
