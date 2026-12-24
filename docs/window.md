@@ -780,12 +780,24 @@ narrow. Work is only to look at: what waits on you is in Decide.
 
 ### Lines
 
-Lines shows the beads under way. Its list starts with **All Depots** and
-**Arrivals**; under them stands each depot with work on its way, with how many
+Lines shows the beads under way. With more than one yard its list starts with
+[**All Yards**](#all-yards). Then come **All Depots** and **Arrivals**; under them stands each depot with work on its way, with how many
 beads are in transit there, and the open one has its flows under it. A press
 on a depot opens its page, which has a track for each of its flows. **No
 Flow** holds the beads that travel with no flow, and **Quiet Depots** and an
 open depot's **Quiet Lines** fold what holds nothing.
+
+<a id="all-yards"></a>
+**All Yards** lists the beads under way in every yard of the switcher, in the
+order of the settings' list. Each yard has its name and its colour with how
+much waits for you there, as in the switcher, and under it its beads: the
+title, the id, the stage, who has it or what it waits for, and its yard again
+at the row's end. The backlogs are left out, as in All Depots. A yard whose
+beads can't be shown says why in one line: `Not read yet`, or that it is not
+reached and why, or what it answered. A press on a bead switches to its yard
+and opens it there; the list itself changes nothing. It stays open when you
+switch yards. When you restart Footplate with All Yards selected, it opens
+the list again.
 
 The **+** at the head of **Depots**, or `n`, adds a depot by the dialog of the
 Yard view's [Depots](#depots) page and opens the new one here, where **New
@@ -865,8 +877,8 @@ another yard".
 
 #### A bead's page
 
-A bead opened from a conversation, Yard Notices, Decide or Arrivals has a page of
-its own. The head has the way back to where you opened it from, which stands
+A bead opened from a conversation, Yard Notices, Decide, All Yards or Arrivals
+has a page of its own. The head has the way back to where you opened it from, which stands
 as you left it and is named under the pointer, the bead's id, and **Open in
 Browser** where the yard's web view answers. Under it stand the title, the
 depot and the labels, the stages of its flow with the one it is at, what the

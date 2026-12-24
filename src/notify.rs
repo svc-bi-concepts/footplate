@@ -232,6 +232,7 @@ pub fn name(yard: &str, target: &Selected) -> String {
         Selected::Pairing => "pairing".to_string(),
         Selected::Edge => "edge".to_string(),
         Selected::Yard => "yard".to_string(),
+        Selected::AllYards => "all yards".to_string(),
         Selected::Arrivals => "arrivals".to_string(),
         Selected::Line(line) => format!("line:{line}"),
         // A flow's notification opens its depot: no name stands for
@@ -270,6 +271,9 @@ fn row_in_yard(name: &str) -> Option<Selected> {
     }
     if name == "edge" {
         return Some(Selected::Edge);
+    }
+    if name == "all yards" {
+        return Some(Selected::AllYards);
     }
     if name == "arrivals" {
         return Some(Selected::Arrivals);
@@ -877,6 +881,7 @@ mod tests {
             Selected::Pairing,
             Selected::Edge,
             Selected::Yard,
+            Selected::AllYards,
             Selected::Arrivals,
             Selected::Bead("yardr-n8ta".into()),
         ] {

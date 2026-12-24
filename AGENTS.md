@@ -167,7 +167,12 @@ The window, its state and the yard:
     has in its bar, from the same table. A pick gives the keys back to what
     had them and then calls `perform`.
   - `src/window/arrivals.rs`: Lines: its list (`list_timetable`), and what
-    stands beside it: All Depots with its panel of tracks (`talk_arrivals`,
+    stands beside it: All Yards (`talk_all_yards`, `Selected::AllYards`: the
+    beads under way of every yard the window follows, read from the models it
+    holds, or why it has none, `yard_beads`; a press opens the bead in its own
+    yard, `open_in_yard` in `elsewhere.rs`; it stands with several yards alone,
+    `Model::set_several`, and stays open as a yard is switched,
+    `keep_all_yards`), All Depots with its panel of tracks (`talk_arrivals`,
     the code's Overview), the Arrivals board (`departures_board`), a depot
     (`talk_flow`), a flow (`talk_flow_list`: the head's List and Board
     segmented and Edit Line, which opens Build, the first two views, and

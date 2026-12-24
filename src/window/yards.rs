@@ -44,7 +44,7 @@ use super::yard::LOGIN;
 use crate::api::{self, Address, Client};
 use crate::e2e;
 use crate::fetch;
-use crate::model::{self, Entry, Model};
+use crate::model::{self, Entry, Mode, Model, Selected};
 use crate::session;
 use crate::settings;
 use crate::setup;
@@ -207,12 +207,28 @@ impl Footplate {
         }
         window.focus(&self.line.focus_handle(cx), cx);
         if opens {
+            self.keep_all_yards(name, cx);
             self.set(self.settings.clone().opening(name), cx);
             self.reopen(cx);
         }
         if self.model.is_some() {
             self.focus_row(window, cx);
         }
+    }
+    /// All Yards is of no one yard: where it is the chosen row, the yard
+    /// called `name` opens on it too, as far down as it stands.
+    fn keep_all_yards(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref().filter(|m| m.all_yards_chosen()) else {
+            return;
+        };
+        let off = match model.selected() {
+            Some(Selected::AllYards) => px(0.) - self.decision.offset().y,
+            _ => px(0.),
+        };
+        let place = self.places.entry(name.to_string()).or_default();
+        place.rows[Mode::Timetable.index()] = Some(Selected::AllYards);
+        place.off = off;
+        self.set(self.settings.clone().with_mode(Mode::Timetable), cx);
     }
     /// What the status row at the list's head is for the open yard: its
     /// state with Start/Stop, or none.

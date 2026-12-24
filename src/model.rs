@@ -855,6 +855,9 @@ pub enum Selected {
     /// A conversation, by crew name, user name or `<name>@<peer>`.
     Conversation(String),
     Yard,
+    /// The beads under way in every yard the window follows, by yard. It
+    /// has a row where the window has several yards ([`Model::set_several`]).
+    AllYards,
     /// The arrivals pane: the panel of tracks, or the departures
     /// board under the head's toggle.
     Arrivals,
@@ -889,7 +892,8 @@ impl Selected {
             | Selected::Teammates
             | Selected::Pairing
             | Selected::Edge => Mode::Decisions,
-            Selected::Arrivals
+            Selected::AllYards
+            | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
             | Selected::NoLine
@@ -3311,6 +3315,10 @@ pub struct Model {
     /// The two names of the line this window renamed last, which the open flow
     /// is followed by ([`Model::follow_rename`]).
     line_named: Option<(String, String)>,
+    /// Why the last read of the flows failed, until one is made.
+    flows_refused: Option<String>,
+    /// Whether the window has other yards than this one.
+    several: bool,
     /// How often the yard said that a depot was added, changed or removed:
     /// the Depots page reads its list again as this moves on.
     depots_told: u64,
@@ -3881,6 +3889,8 @@ impl Model {
             arrivals_too_old: state.arrivals_too_old,
             flows_too_old: state.flows_too_old,
             line_named: None,
+            flows_refused: state.flows_notice,
+            several: false,
             depots_told: 0,
             yards_told: 0,
             operator: state.operator,
@@ -4786,6 +4796,9 @@ impl Model {
                 }
             }
             Mode::Timetable => {
+                if self.several {
+                    out.push(Selected::AllYards);
+                }
                 out.push(Selected::Arrivals);
                 // The keys stop at the rows the list draws: a depot, and the
                 // open one's flows under it.
@@ -5816,19 +5829,18 @@ impl Model {
     /// The beads in transit: every stage's but the backlog's, each
     /// depot's Elsewhere, and those with no line.
     fn transit_beads(&self) -> impl Iterator<Item = &FlowBead> {
-        self.flows
-            .depots
-            .iter()
-            .flat_map(|depot| {
-                depot
-                    .flows
-                    .iter()
-                    .flat_map(|flow| flow.stages.iter())
-                    .filter(|stage| stage.stage != "backlog")
-                    .flat_map(|stage| stage.beads.iter())
-                    .chain(depot.elsewhere.iter())
-            })
-            .chain(self.flows.unassigned.iter())
+        self.transit_stages().map(|(bead, _)| bead)
+    }
+
+    fn transit_stages(&self) -> impl Iterator<Item = (&FlowBead, Option<&FlowStage>)> {
+        let depots = self.flows.depots.iter().flat_map(|depot| {
+            (depot.flows.iter().flat_map(|flow| &flow.stages))
+                .filter(|stage| stage.stage != "backlog")
+                .flat_map(|stage| stage.beads.iter().map(move |bead| (bead, Some(stage))))
+                .chain(depot.elsewhere.iter().map(|bead| (bead, None)))
+        });
+        let loose = self.flows.unassigned.iter().map(|bead| (bead, None));
+        depots.chain(loose)
     }
 
     /// The Overview's head counts. In transit is the yard's own complete
@@ -6359,6 +6371,42 @@ impl Model {
             .max()
     }
 
+    /// The beads in transit, each once, with its stage in its flow: none for
+    /// one that stands in no stage, or travels with no flow.
+    pub fn under_way(&self) -> Vec<(&FlowBead, Option<&FlowStage>)> {
+        let mut seen = HashSet::new();
+        self.transit_stages()
+            .filter(|(bead, _)| seen.insert(bead.bead.as_str()))
+            .collect()
+    }
+
+    /// Why the flows were not read, where the last read of them failed.
+    pub fn flows_refused(&self) -> Option<&str> {
+        self.flows_refused.as_deref()
+    }
+
+    /// Whether the window has to say again whether it has several yards.
+    pub fn several_stale(&self, several: bool) -> bool {
+        self.several != several || !several && self.selected == Some(Selected::AllYards)
+    }
+
+    /// The window says whether it has several yards, whenever it draws: All
+    /// Yards stands in Lines while it does, and with one yard left All Depots
+    /// is open in its place.
+    pub fn set_several(&mut self, several: bool) -> Vec<Effect> {
+        self.several = several;
+        match self.selected {
+            Some(Selected::AllYards) if !several => self.select(Selected::Arrivals),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether All Yards is the chosen row: it is open, or a bead opened
+    /// from it.
+    pub fn all_yards_chosen(&self) -> bool {
+        self.shown_row() == Some(Selected::AllYards)
+    }
+
     /// Every bead of the yard the window knows, those that wait for the
     /// person first: what the switcher finds a yard by.
     pub fn beads_told(&self) -> Vec<BeadTold<'_>> {
@@ -6404,6 +6452,7 @@ impl Model {
     pub fn flows(&mut self, board: Flows) -> Vec<Effect> {
         self.flows = board;
         self.flows_too_old = false;
+        self.flows_refused = None;
         let mut effects = self.follow_line_name();
         effects.extend(self.reselect());
         effects.extend(self.trailing(Read::Flows));
@@ -6467,7 +6516,9 @@ impl Model {
                 self.reselect()
             }
             false => {
-                self.notice = Notice::fault(format!("the flows could not be read: {err}"));
+                let why = format!("the flows could not be read: {err}");
+                self.flows_refused = Some(why.clone());
+                self.notice = Notice::fault(why);
                 Vec::new()
             }
         }
@@ -8054,7 +8105,7 @@ impl Model {
                 Selected::Flow(depot.clone(), name.clone(), flow_type.clone())
             }
             Some(Selected::NoLine) if !self.flows.unassigned.is_empty() => Selected::NoLine,
-            Some(Selected::Arrivals) => Selected::Arrivals,
+            Some(Selected::AllYards) if self.several => Selected::AllYards,
             _ => Selected::Arrivals,
         }
     }
@@ -11598,7 +11649,8 @@ impl Model {
         // A sign-in code is held for the row that shows it alone.
         self.codes_held();
         if let Some(
-            sel @ (Selected::Arrivals
+            sel @ (Selected::AllYards
+            | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
             | Selected::NoLine),
@@ -13461,6 +13513,8 @@ impl Model {
     fn stands(&self, mode: Mode, order: &[Selected], sel: &Selected) -> bool {
         order.contains(sel)
             || (mode == Mode::Timetable && self.flow_stands(sel))
+            // The window takes it away itself ([`Model::set_several`]).
+            || (mode == Mode::Timetable && *sel == Selected::AllYards)
             || matches!(sel, Selected::Decided(bead, ask)
                 if mode == Mode::Decisions
                     && !self.decided_expanded
@@ -22157,6 +22211,20 @@ mod tests {
         m.select(Selected::Bead("yd-shed".into()));
         assert_eq!(m.bead_back(), Selected::NoLine);
         assert!(m.no_line_row().unwrap().selected);
+        // From All Yards, for as long as the window has several.
+        assert!(!m.order_in(Mode::Timetable).contains(&Selected::AllYards));
+        m.set_several(true);
+        assert_eq!(m.order_in(Mode::Timetable)[0], Selected::AllYards);
+        m.select(Selected::AllYards);
+        m.select(Selected::Bead("yd-zulu".into()));
+        assert_eq!(m.bead_back(), Selected::AllYards);
+        assert!(m.all_yards_chosen() && !m.arrivals_row().selected);
+        assert!(!m.several_stale(true));
+        m.select(Selected::AllYards);
+        m.set_several(false);
+        assert_eq!(m.selected(), Some(&Selected::Arrivals));
+        m.select(Selected::NoLine);
+        m.select(Selected::Bead("yd-shed".into()));
         // The line is gone: the board.
         m.flows(Flows::default());
         assert_eq!(m.bead_back(), Selected::Arrivals);

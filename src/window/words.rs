@@ -457,8 +457,11 @@ pub(crate) fn next_stage(flow: &Flow) -> Option<&str> {
 /// The list's row of every depot, and what the way back to it says.
 pub(crate) const ALL_DEPOTS: &str = "All Depots";
 
+/// The list's row of every yard the window follows, over that of every depot.
+pub(crate) const ALL_YARDS: &str = "All Yards";
+
 /// What the way back from a bead's page names: where it was opened from,
-/// as the list has it: Overview or Arrivals, the depot, the flow, or No Flow;
+/// as the list has it: All Yards, All Depots or Arrivals, the depot, the flow, or No Flow;
 /// or the conversation, the yard's notices, or Decide.
 pub(crate) fn bead_back_name(back: &Selected, departures: bool) -> String {
     match back {
@@ -467,6 +470,7 @@ pub(crate) fn bead_back_name(back: &Selected, departures: bool) -> String {
         Selected::Decision(_) | Selected::Waiting(_) | Selected::Decided(_, _) => {
             Mode::Decisions.label().to_string()
         }
+        Selected::AllYards => ALL_YARDS.to_string(),
         Selected::Arrivals => match departures {
             true => "Arrivals".to_string(),
             false => ALL_DEPOTS.to_string(),

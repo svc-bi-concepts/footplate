@@ -1903,7 +1903,7 @@ impl Footplate {
                 held.said = state.yard.take();
                 let parked_notice = state.parked_notice.take();
                 let arrivals_notice = state.arrivals_notice.take();
-                let flows_notice = state.flows_notice.take();
+                let flows_notice = state.flows_notice.clone();
                 let grants_notice = state.grants_notice.clone();
                 let teammates_notice = state.teammates_notice.take();
                 let pairing_notice = state.pairing_notice.take();
@@ -2019,7 +2019,7 @@ impl Footplate {
                 self.said = state.yard.take();
                 let parked_notice = state.parked_notice.take();
                 let arrivals_notice = state.arrivals_notice.take();
-                let flows_notice = state.flows_notice.take();
+                let flows_notice = state.flows_notice.clone();
                 let grants_notice = state.grants_notice.clone();
                 let teammates_notice = state.teammates_notice.take();
                 let pairing_notice = state.pairing_notice.take();
@@ -2076,7 +2076,12 @@ impl Footplate {
                             if forced_shot_mode.is_some() {
                                 None
                             } else {
-                                kept.row(mode).or(shot)
+                                kept.row(mode).or(shot).or_else(|| {
+                                    (mode == Mode::Timetable
+                                        && self.settings.all_yards
+                                        && self.several_yards())
+                                    .then_some(Selected::AllYards)
+                                })
                             },
                             kept.decided_expanded,
                             kept.quiet_expanded,
@@ -3227,6 +3232,7 @@ impl Footplate {
                 | Some(Selected::Teammates)
                 | Some(Selected::Pairing)
                 | Some(Selected::Edge)
+                | Some(Selected::AllYards)
                 | Some(Selected::Arrivals)
                 | Some(Selected::Bead(_)) => {
                     self.pane_to_top();
@@ -3320,6 +3326,14 @@ impl Footplate {
                 if to != self.mode() {
                     self.set(self.settings.clone().with_mode(to), cx);
                 }
+            }
+        }
+        if before_sel != after_sel && self.several_yards() {
+            let all_yards = self.model.as_ref().is_some_and(Model::all_yards_chosen);
+            if self.settings.all_yards != all_yards {
+                let mut settings = self.settings.clone();
+                settings.all_yards = all_yards;
+                self.set(settings, cx);
             }
         }
         self.shown_in_window(window, cx);
@@ -3636,6 +3650,7 @@ impl Footplate {
             | Selected::Teammates
             | Selected::Pairing
             | Selected::Edge
+            | Selected::AllYards
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -3684,7 +3699,8 @@ impl Footplate {
             // The board's, a line's, a flow's, No line's, the
             // grants', the teammates' and the pairing's rows came with
             // the state: they are whole at once.
-            Selected::Arrivals
+            Selected::AllYards
+            | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
             | Selected::NoLine
@@ -3744,6 +3760,7 @@ impl Footplate {
             | Selected::Teammates
             | Selected::Pairing
             | Selected::Edge
+            | Selected::AllYards
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -3868,6 +3885,7 @@ impl Footplate {
                 | Selected::Teammates
                 | Selected::Pairing
                 | Selected::Edge
+                | Selected::AllYards
                 | Selected::Arrivals
                 | Selected::Line(_)
                 | Selected::Flow(_, _, _)
@@ -4327,6 +4345,7 @@ impl Footplate {
             | Selected::Teammates
             | Selected::Pairing
             | Selected::Edge
+            | Selected::AllYards
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
@@ -9563,6 +9582,14 @@ impl Footplate {
         if self.model.as_ref().is_some_and(|m| m.room() != room) {
             self.change(cx, |m| m.set_room(room));
         }
+        let several = self.several_yards();
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.several_stale(several))
+        {
+            self.change(cx, |m| m.set_several(several));
+        }
     }
 
     /// A context drawer that is a page leaves the pane undrawn, and a key
@@ -10004,6 +10031,7 @@ impl Footplate {
                 self.talk_yard(model, counted, palette, cx)
                     .into_any_element()
             }
+            Some(Selected::AllYards) => self.talk_all_yards(palette, cx).into_any_element(),
             Some(Selected::Arrivals) => self
                 .talk_arrivals(model, self.pane(window), window, palette, cx)
                 .into_any_element(),
@@ -10405,6 +10433,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("lines-context" | "lines-overview")
         | Ok("lines-no-flow" | "lines-no-flow-form")
         | Ok("lines-served") => return Some(Selected::Arrivals),
+        Ok("lines-all-yards") => return Some(Selected::AllYards),
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-no-flow-depot") => return Some(Selected::Line("drafts".into())),

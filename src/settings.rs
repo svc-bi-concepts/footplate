@@ -522,6 +522,9 @@ pub struct Settings {
     /// Left out of the file while it is shown.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sidebar_hidden: bool,
+    /// Restore the shared Lines row at startup. Individual bead ids stay in memory.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub all_yards: bool,
     /// The yards the window can show, in the order the switcher lists
     /// them: never none. They are left out of the file while they are the
     /// one yard nobody chose, so the file of a person who never chose is
@@ -703,6 +706,7 @@ struct Kept {
     look: Look,
     key_hints: Option<bool>,
     sidebar_hidden: bool,
+    all_yards: bool,
     bead_width: Option<u16>,
     yards: Vec<Yard>,
     yard_order: YardOrder,
@@ -736,6 +740,7 @@ impl Default for Kept {
             look: Look::Auto,
             key_hints: None,
             sidebar_hidden: false,
+            all_yards: false,
             bead_width: None,
             yards: Vec::new(),
             yard_order: YardOrder::default(),
@@ -838,6 +843,7 @@ impl From<Kept> for Settings {
             look: kept.look,
             key_hints: kept.key_hints,
             sidebar_hidden: kept.sidebar_hidden,
+            all_yards: kept.all_yards,
             bead_width: (kept.bead_width).map(|width| width.clamp(BEAD_WIDTH.0, BEAD_WIDTH.1)),
             open,
             rail,
@@ -951,6 +957,7 @@ impl Default for Settings {
             look: Look::Auto,
             key_hints: None,
             sidebar_hidden: false,
+            all_yards: false,
             bead_width: None,
             yards: vec![Yard::near(HERE, "")],
             yard_order: YardOrder::default(),

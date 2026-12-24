@@ -1,9 +1,11 @@
 //! Window tests of a switcher with many yards: its field, what its yards
-//! stand by, and where a row that was found leads.
+//! stand by, and where a row that was found leads; and of All Yards, which
+//! lists the beads of the same yards.
 
 use super::*;
 use crate::settings::YardOrder;
 use crate::window::keys::KeysView;
+use crate::window::ui::measured_text;
 
 /// The flows of a yard with the bead `da-1b` at review.
 const FLOWS: &str = r#"{"result": {"travelling": 3, "depots": [{"name": "rows", "flows": [
@@ -264,4 +266,114 @@ fn a_yard_that_is_read_late_takes_its_place(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(listed_now(&view, cx)[0], "second home");
     assert_eq!(on(&view, cx), "this machine");
+}
+
+/// All Yards has the beads of every yard under its name, and says why a yard
+/// has none. A press on one opens it in its own yard, whose way back leads to
+/// the list, and the list stays the open row in the yard that is shown next.
+#[gpui::test]
+fn all_yards_lists_every_yard_s_beads_and_opens_each_in_its_own(app: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second, far) = (Yard::start(), Yard::start(), Yard::start_tcp());
+    let (view, file, cx) = on_seven(dir.path(), (&near, &second, &far), app);
+    view.update_in(cx, |v, window, cx| {
+        let flows = r#"{"travelling": 2, "depots": [{"name": "rows", "flows": [
+            {"name": "default", "type": "", "stages": [
+                {"stage": "backlog", "beads": [{"bead": "hm-0", "title": "Not begun"}]},
+                {"stage": "build", "beads": [{"bead": "hm-1", "title": "Under way"}]}]}],
+            "elsewhere": [{"bead": "hm-2", "title": "In no stage"}]}]}"#;
+        let flows = serde_json::from_str(flows).unwrap();
+        v.model.as_mut().unwrap().flows(flows);
+        v.set_mode(Mode::Timetable, window, cx);
+    });
+    cx.run_until_parked();
+    click_on(cx, "row all yards");
+    let open_on = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        (open_yard(view, cx), open_row(view, cx).unwrap())
+    };
+    let here = || "this machine".to_string();
+    assert_eq!(open_on(&view, cx), (here(), Selected::AllYards));
+
+    // The rows of two yards, the open one and a held one, each under its yard.
+    let tops = [
+        "all yards head this machine",
+        "all yards bead this machine hm-1",
+        "all yards bead this machine hm-2",
+        "all yards head second home",
+        "all yards bead second home da-1b",
+        "all yards head far",
+    ]
+    .map(|at| bounds_of(cx, at).top());
+    assert!(tops.is_sorted(), "{tops:?}");
+    assert!(!drawn(cx, "all yards bead this machine hm-0"));
+
+    // A yard too old to tell of its beads, one with none, one that is away,
+    // one that refused them and one that was not read yet each say so.
+    let said = |yard: &str| measured_text(&format!("all yards line {yard}")).0;
+    assert_eq!(said("far"), crate::model::LINES_TOO_OLD);
+    view.update(cx, |v, cx| {
+        let held = v.held.get_mut("far").unwrap();
+        held.model.as_mut().unwrap().flows(Default::default());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(said("far"), "Nothing in transit");
+    let why = view.read_with(cx, |v, _| v.unreached["web-mini"]);
+    assert_eq!(said("web-mini"), format!("Not reached: {why}"));
+    view.update(cx, |v, cx| {
+        let refused = crate::api::Error::Refused {
+            code: "forbidden".into(),
+            message: "jo may not read them".into(),
+        };
+        for name in ["far", "second home"] {
+            let held = v.held.get_mut(name).unwrap();
+            held.model.as_mut().unwrap().flows_failed(&refused);
+        }
+        v.unreached.remove("web-mini");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let refusal = said("far");
+    assert!(refusal.starts_with("The flows could not be read"));
+    assert!(refusal.contains("jo may not read them"), "{refusal}");
+    assert_eq!(said("web-mini"), "Not read yet");
+
+    // A refusal replaces even rows read earlier, until a fresh read succeeds.
+    assert_eq!(said("second home"), refusal);
+    assert!(!drawn(cx, "all yards bead second home da-1b"));
+    view.update(cx, |v, cx| {
+        let mut reply: serde_json::Value = serde_json::from_str(FLOWS).unwrap();
+        let flows = serde_json::from_value(reply["result"].take()).unwrap();
+        let held = v.held.get_mut("second home").unwrap();
+        held.model.as_mut().unwrap().flows(flows);
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    // A bead of the held yard opens there, and its way back is the list.
+    click_on(cx, "all yards bead second home da-1b");
+    let there = || "second home".to_string();
+    let bead = Selected::Bead("da-1b".into());
+    assert_eq!(open_on(&view, cx), (there(), bead));
+    view.update_in(cx, |v, window, cx| {
+        let back = v.model.as_ref().unwrap().bead_opened_from();
+        v.select(back, window, cx);
+    });
+    assert_eq!(open_on(&view, cx), (there(), Selected::AllYards));
+    // So is it in the yard that is opened next.
+    cx.simulate_keystrokes("secondary-1");
+    assert_eq!(open_on(&view, cx), (here(), Selected::AllYards));
+    // One of the open yard opens with no other yard.
+    click_on(cx, "all yards bead this machine hm-1");
+    let bead = Selected::Bead("hm-1".into());
+    assert_eq!(open_on(&view, cx), (here(), bead));
+
+    // A new window remembers the shared row, without reopening the bead.
+    assert!(Settings::read(&file).all_yards);
+    let (again, cx) = opened_at(env_on(&near, &file), &file, app);
+    wait(cx, "the shared row after restart", |cx| {
+        open_row(&again, cx) == Some(Selected::AllYards)
+    });
+    again.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
+    assert!(!Settings::read(&file).all_yards);
 }

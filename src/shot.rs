@@ -210,6 +210,7 @@ pub const STATES: &[&str] = &[
     "switcher",
     "switcher-shut",
     "switcher-many",
+    "lines-all-yards",
     "switcher-member",
     "member-pair",
     "refs",
@@ -373,6 +374,7 @@ pub const OWN_SETTINGS: &[&str] = &[
     "switcher",
     "switcher-shut",
     "switcher-many",
+    "lines-all-yards",
     "switcher-member",
     "member-pair",
     "lines-away",
@@ -409,9 +411,8 @@ fn own_settings(state: &str) -> Option<OwnSettings> {
         | "yard-shell-cards-far"
         | "yard-shell-cards-far-confirm"
         | "yard-shell-cards-far-on" => Some(OwnSettings::Far),
-        "switcher" | "switcher-shut" | "switcher-many" | "decide-next" | "lines-away" => {
-            Some(OwnSettings::Switcher)
-        }
+        "switcher" | "switcher-shut" | "switcher-many" | "decide-next" | "lines-away"
+        | "lines-all-yards" => Some(OwnSettings::Switcher),
         "demo" => Some(OwnSettings::Demo),
         "switcher-member" => Some(OwnSettings::Member),
         "member-pair" => Some(OwnSettings::MemberPair),
@@ -2092,6 +2093,13 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
         if matches!(state, "decide-next" | "lines-away") {
             opens_here();
         }
+        // Beads of their own in both, for All Yards over them.
+        if state == "lines-all-yards" {
+            for (yard, of) in [(&adventuretime, 0), (&plantime, 2)] {
+                let (_, _, mail, asks, minutes, beads) = &DEMO_YARDS[of];
+                demo_yard(yard, *mail, *asks, *minutes, beads);
+            }
+        }
         shot.extra = vec![
             std::sync::Arc::new(adventuretime),
             std::sync::Arc::new(plantime),
@@ -3748,6 +3756,7 @@ fn populate(yard: &Yard, state: &str) {
         | "switcher"
         | "switcher-shut"
         | "switcher-many"
+        | "lines-all-yards"
         | "switcher-member"
         | "member-pair"
         | "about"
@@ -8953,6 +8962,7 @@ mod tests {
                 | "switcher"
                 | "switcher-shut"
                 | "switcher-many"
+                | "lines-all-yards"
                 | "switcher-member"
                 | "member-pair"
                 | "about"

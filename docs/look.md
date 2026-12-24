@@ -526,6 +526,13 @@ and a harness are found, and off until then with Check Again beside it.
 
 ## Lines
 
+With several yards All Yards is the first row, over the Depots head, with the
+beads in transit of all of them. Its pane has a head for each yard, its mark
+(`yard_mark`) and its name with the switcher's waiting number, over rows of the
+stage drawer's shape: the bead's mark, title and age, then its id, stage and
+who has it, and at the end its yard's mark and name. A yard with none to show
+has one faint line in their place.
+
 All Depots is the first row under the Depots head, with the number of beads
 in transit; Arrivals stands under it. Each depot is one line: its mark, its
 name and, at the end, how many of its beads are in transit, and never another
@@ -660,7 +667,7 @@ offered.
 
 A bead opened from elsewhere, or by its id in a text where no sidebar fits, is
 a page (`talk_bead`) under the pane's head: a chevron back, whose tooltip names
-where it was opened from (All Depots, Arrivals, the flow, the depot, a
+where it was opened from (All Yards, All Depots, Arrivals, the flow, the depot, a
 conversation, Yard Notices or Decide), the bead's id as the title, and Open in
 Browser at the right where the web view answers. It is one centred column of
 at most 880, its parts 16 apart. First the bead's title whole, in the question

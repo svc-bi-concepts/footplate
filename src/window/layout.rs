@@ -405,6 +405,7 @@ impl Footplate {
         match model.selected() {
             Some(
                 Selected::Conversation(_)
+                | Selected::AllYards
                 | Selected::Arrivals
                 | Selected::NoLine
                 | Selected::Bead(_),

@@ -27,23 +27,26 @@ use super::panel::{
     buffer_stop, column_rule, fault_line, lines_too_old, panel_card, panel_stage_name, waits_head,
 };
 use super::screen::screen_control;
+use super::state::Counts;
 use super::ui::{
     Choice, MarkShape, Picker, SEARCH_AT, Tip, button_plain, count_chip, empty_state, fold_chevron,
     group, group_row, kit_link, measure, outcome_glyph, pane_head, segmented, select as kit_select,
     status_mark, text_measured, text_measured_in, tip_words, tipped, tipped_row, track_glyph_at,
+    yard_mark,
 };
 use super::words::{
-    ALL_DEPOTS, backlog_words, bead_waits, bead_words, chip_you, decide_move_words, depot_lamp,
-    flow_origin_words, flow_path, flow_status, headcode_color, lamp_dot, landed_age, line_counts,
-    moving_tip, next_stage, node_words, on_you_words, panel_beads, plural, remark_color,
-    stage_group_words, stage_lamp, station_node, waiting_words, waits_for_seat, who_words,
-    your_turn_tip,
+    ALL_DEPOTS, ALL_YARDS, backlog_words, bead_waits, bead_words, chip_you, decide_move_words,
+    depot_lamp, flow_origin_words, flow_path, flow_status, headcode_color, lamp_dot, landed_age,
+    line_counts, moving_tip, next_stage, node_words, on_you_words, panel_beads, plural,
+    remark_color, stage_group_words, stage_lamp, station_node, waiting_words, waits_for_seat,
+    who_words, your_turn_tip,
 };
 use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowLanding, FlowStage};
 use crate::model::{
     self, FlowView, Mode, Model, OverviewFilter, Selected, short_bead, stage_age, you_first,
 };
 use crate::select;
+use crate::settings;
 use crate::theme::{
     Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE, veiled,
 };
@@ -574,6 +577,7 @@ impl Footplate {
     ) -> impl IntoElement {
         let mut body = self
             .list_body()
+            .children((self.several_yards()).then(|| self.all_yards_tree_row(model, palette, cx)))
             .child(depots_head(self.depots_plus(cx), palette))
             .child(self.arrivals_tree_row(model, palette, cx))
             .child(self.eta_tree_row(model, palette, cx));
@@ -702,6 +706,35 @@ impl Footplate {
             "{kind} {:?} {:?} {:?}",
             depot.name, flow.name, flow.flow_type
         ))
+    }
+
+    /// The All Yards row of the list: the beads under way in every yard, with
+    /// how many there are in the ones that were read.
+    pub(crate) fn all_yards_tree_row(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let yards = self.settings.yards.iter();
+        let count: usize = (yards.filter_map(|yard| self.yard_beads(yard).ok()))
+            .map(|model| model.travelling())
+            .sum();
+        let row = self
+            .tree_row(
+                "row all yards".to_string(),
+                Selected::AllYards,
+                model.all_yards_chosen(),
+                palette,
+                cx,
+            )
+            .children(lines_row(
+                None,
+                ALL_YARDS.to_string(),
+                count.to_string(),
+                palette,
+            ));
+        tipped_row(row, "row all yards", tip_words(Self::ALL_YARDS_TIP))
     }
 
     /// The All Depots row of the list: every depot's lines as tracks, with how
@@ -1149,6 +1182,134 @@ impl Footplate {
 
     /// What the Arrivals row says under the pointer.
     pub(crate) const ETA_TIP: &str = "The beads under way, by when each is expected.";
+
+    /// What the All Yards row says under the pointer.
+    pub(crate) const ALL_YARDS_TIP: &str = "The beads under way in all your yards.";
+
+    /// What the window holds of the yard's beads, or why it has none to show.
+    fn yard_beads(&self, yard: &settings::Yard) -> Result<&Model, String> {
+        if let Some(why) = self.unreached.get(&yard.name) {
+            return Err(format!("Not reached: {why}"));
+        }
+        let model = (self.model_of(&yard.name)).ok_or("Not read yet")?;
+        match (model.flows_too_old(), model.flows_refused()) {
+            (true, _) => Err(model::LINES_TOO_OLD.to_string()),
+            (false, Some(why)) => Err(super::words::begun(why)),
+            _ => Ok(model),
+        }
+    }
+
+    /// All Yards: under the name of each yard, in the settings' order, its
+    /// beads under way, or in one line why there are none. The list is for
+    /// reading: a press on a bead opens it in its own yard.
+    pub(crate) fn talk_all_yards(
+        &self,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut head = pane_head("all yards", ALL_YARDS, palette)
+            .side(LINES_SIDE)
+            .tip(tip_words(Self::ALL_YARDS_TIP));
+        if let Some(yard) = self.yard_lead(palette, cx) {
+            head = head.lead(yard);
+        }
+        let mut page = lines_page().gap_4();
+        for yard in &self.settings.yards {
+            page = page.child(self.yard_group(yard, palette, cx));
+        }
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(head)
+            .children(self.lead_status(palette, cx))
+            .child(page_scroll("all yards", &self.decision).child(page))
+    }
+
+    /// One yard of All Yards: its mark and its name with what waits there, as
+    /// its row of the switcher has them, over its beads.
+    fn yard_group(&self, yard: &settings::Yard, p: Palette, cx: &mut Context<Self>) -> Div {
+        let name = yard.name.clone();
+        let read = self.yard_beads(yard);
+        let waits = (read.as_ref().ok().map(|model| Counts::of(model)))
+            .filter(|counts| counts.waiting() > 0)
+            .map(|counts| {
+                let (number, words) = counts.switcher();
+                let id = format!("all yards count {name}");
+                let count = div()
+                    .id(SharedString::from(id.clone()))
+                    .flex_none()
+                    .text_color(p.text_accent)
+                    .child(number);
+                tipped_row(count, &id, tip_words(words))
+            });
+        let head = div()
+            .debug_selector({
+                let name = name.clone();
+                move || format!("all yards head {name}")
+            })
+            .px_2()
+            .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(yard_mark(&name, p))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(rems(TYPE_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(yard.title()),
+            )
+            .children(waits);
+        let group = div().flex_none().w_full().flex().flex_col().child(head);
+        let beads = read.map(|model| (model, model.under_way()));
+        let (model, beads) = match beads {
+            Ok((model, beads)) if !beads.is_empty() => (model, beads),
+            none => {
+                let words = none
+                    .err()
+                    .unwrap_or_else(|| "Nothing in transit".to_string());
+                let id = format!("all yards line {name}");
+                return group.child(
+                    div()
+                        .debug_selector({
+                            let id = id.clone();
+                            move || id.clone()
+                        })
+                        // Under the name, past the yard's mark.
+                        .pl(px(ROW_LAMP + 16.))
+                        .pr_2()
+                        .pb_1()
+                        .text_size(rems(TYPE_META))
+                        .text_color(p.faint)
+                        .child(text_measured(&id, words)),
+                );
+            }
+        };
+        let (asked, now) = (model.on_you_beads(), self.dashboard.now().to_utc());
+        group.children(beads.into_iter().map(|(bead, stage)| {
+            let (to, id) = (name.clone(), bead.bead.clone());
+            let selector = format!("all yards bead {name} {id}");
+            Self::bead_row(
+                selector,
+                model,
+                stage,
+                bead,
+                &asked,
+                &now,
+                Some(yard),
+                p,
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_in_yard(&to, Some(id.clone()), window, cx)
+            }))
+        }))
+    }
 
     /// The arrivals pane: the panel of tracks, or the arrivals board where
     /// that row of the list is the open one. The head carries the panel's
@@ -2038,79 +2199,118 @@ impl Footplate {
         }
         for bead in beads {
             let id = bead.bead.clone();
-            let age = model::waits(&bead.entered_stage_at, &now);
             let selector = format!("panel bead {id}");
-            let you = chip_you(bead, model.me(), asked, model.waiting_too_old());
-            let mut status = if bead.working {
-                if bead.worker.is_empty() {
-                    "Working".into()
-                } else {
-                    model.worked_by(bead)
-                }
-            } else if you {
-                "Your turn".into()
-            } else if !bead.remark.is_empty() {
-                super::words::begun(&you_first(&bead.remark, model.me()))
-            } else if waits_for_seat(bead, stage) {
-                "Waiting for a seat".into()
-            } else {
-                "Waiting".into()
-            };
-            if (you || bead.working) && model::is_late(&bead.remark) {
-                status.push_str(&format!(" · {}", bead.remark));
-            }
-            let ink = headcode_color(bead.working, &bead.remark, &bead.tone, p);
-            let tint = if you {
-                p.text_accent
-            } else if ink == p.warn {
-                p.warn
-            } else {
-                p.faint
-            };
-            let mark = if bead.working || you || tint == p.warn {
-                div()
-                    .size(px(8.))
-                    .rounded_full()
-                    .bg(if bead.working { p.ok } else { tint })
-            } else {
-                super::home::queued_mark(p)
-            };
-            let title = div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().min_w_0().flex_1().child(bead.title.clone()))
-                .when(!age.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .flex_none()
-                            .text_size(rems(TYPE_META))
-                            .text_color(p.faint)
-                            .child(age),
-                    )
-                });
-            let identity = super::home::bead_identity(&id, p, cx)
-                .text_size(rems(TYPE_META))
-                .text_color(p.faint)
-                .child("·")
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_color(if bead.working { p.text } else { tint })
-                        .child(status),
-                );
-            let content = super::home::bead_lines(title, identity).py_2();
             list = list.child(
-                super::home::compact_bead_row(mark, content, p)
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
-                    .hover(|el| el.text_color(p.link))
+                Self::bead_row(selector, model, Some(stage), bead, asked, &now, None, p, cx)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_line_bead(id.clone(), window, cx);
                     })),
             );
         }
         list
+    }
+
+    /// One bead in a list of them: its mark and its title with how long it has
+    /// stood there, over its id and who has it or what it waits for. In a list
+    /// of several yards `yard` is the one it is of, which stands in the row
+    /// with the bead's stage, since no head over it says either.
+    #[allow(clippy::too_many_arguments)]
+    fn bead_row(
+        selector: String,
+        model: &Model,
+        stage: Option<&FlowStage>,
+        bead: &FlowBead,
+        asked: &HashSet<&str>,
+        now: &chrono::DateTime<chrono::Utc>,
+        yard: Option<&settings::Yard>,
+        p: Palette,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let age = model::waits(&bead.entered_stage_at, now);
+        let you = chip_you(bead, model.me(), asked, model.waiting_too_old());
+        let mut status = if bead.working {
+            if bead.worker.is_empty() {
+                "Working".into()
+            } else {
+                model.worked_by(bead)
+            }
+        } else if you {
+            "Your turn".into()
+        } else if !bead.remark.is_empty() {
+            super::words::begun(&you_first(&bead.remark, model.me()))
+        } else if stage.is_some_and(|stage| waits_for_seat(bead, stage)) {
+            "Waiting for a seat".into()
+        } else {
+            "Waiting".into()
+        };
+        if (you || bead.working) && model::is_late(&bead.remark) {
+            status.push_str(&format!(" · {}", bead.remark));
+        }
+        let ink = headcode_color(bead.working, &bead.remark, &bead.tone, p);
+        let tint = if you {
+            p.text_accent
+        } else if ink == p.warn {
+            p.warn
+        } else {
+            p.faint
+        };
+        let mark = if bead.working || you || tint == p.warn {
+            div()
+                .size(px(8.))
+                .rounded_full()
+                .bg(if bead.working { p.ok } else { tint })
+        } else {
+            super::home::queued_mark(p)
+        };
+        let title = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().min_w_0().flex_1().child(bead.title.clone()))
+            .when(!age.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(TYPE_META))
+                        .text_color(p.faint)
+                        .child(age),
+                )
+            });
+        let identity = super::home::bead_identity(&bead.bead, p, cx)
+            .text_size(rems(TYPE_META))
+            .text_color(p.faint)
+            .when_some(stage.filter(|_| yard.is_some()), |el, stage| {
+                el.child("·")
+                    .child(div().flex_none().child(stage.stage.clone()))
+            })
+            .child("·")
+            .child(
+                div()
+                    .min_w_0()
+                    .text_color(if bead.working { p.text } else { tint })
+                    .child(status),
+            );
+        // The yard's own colour and its name, at the row's end.
+        let of_yard = yard.map(|yard| {
+            div()
+                .flex_none()
+                .max_w(relative(0.4))
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(yard_mark(&yard.name, p))
+                .child(div().min_w_0().truncate().child(yard.title()))
+        });
+        let identity = (div().flex().items_center().gap_3())
+            .text_size(rems(TYPE_META))
+            .text_color(p.faint)
+            .child(identity.flex_1())
+            .children(of_yard);
+        let content = super::home::bead_lines(title, identity).py_2();
+        super::home::compact_bead_row(mark, content, p)
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .hover(|el| el.text_color(p.link))
     }
 
     /// One stage of a track: its dot and its name, and how many beads stand at
