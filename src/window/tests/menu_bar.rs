@@ -370,7 +370,7 @@ fn a_twin_stands_only_where_its_key_acts(cx: &mut TestAppContext) {
     }
     // One that cannot run does nothing, however it is asked.
     run(&view, cx, Id::CardApprove);
-    assert!(yard.asked("ApproveRun").is_empty());
+    assert!(yard.asked("ApproveAsk").is_empty());
 }
 
 /// The Card menu's Copy ID copies the bead's, and Show Whole Bead turns into

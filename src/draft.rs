@@ -1380,136 +1380,85 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_dropped_file_is_read_when_it_can_go_and_refused_in_words_when_not() {
-        let dir = tempfile::tempdir().unwrap();
-        let at = |name: &str, bytes: &[u8]| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, bytes).unwrap();
-            path
-        };
-
-        let found = dropped(&at("fence.png", PNG), Some(1024), 64, 0);
-        assert_eq!(
-            found,
-            vec![Found {
-                name: "fence.png".into(),
-                bytes: PNG.to_vec(),
-                size: 16,
-                refused: None
-            }]
-        );
-        // A PDF goes as a file, under its base name.
-        let found = dropped(&at("notes.pdf", b"%PDF-1.7 and more"), Some(1024), 64, 0);
-        assert_eq!(
-            found,
-            vec![Found {
-                name: "notes.pdf".into(),
-                bytes: b"%PDF-1.7 and more".to_vec(),
-                size: 17,
-                refused: None
-            }]
-        );
-        // The cap could not be asked for: Enter asks again.
-        assert_eq!(dropped(&at("fence.jpg", JPEG), None, 64, 0)[0].bytes, JPEG);
-
-        // Over the cap: refused, and not read past its first bytes.
-        let found = dropped(&at("big.png", PNG), Some(15), 64, 0);
-        assert!(
-            found[0]
-                .refused
-                .as_deref()
-                .unwrap()
-                .starts_with("the image is 16 bytes"),
-            "{found:?}"
-        );
-        assert!(found[0].bytes.is_empty());
-
-        // One too many for the letter: refused, and not read.
-        let found = dropped(&at("one-more.png", PNG), Some(1024), 64, 64);
-        assert_eq!(
-            found[0].refused.as_deref(),
-            Some(
-                "one-more.png is one too many: with 64 attached mail carries 64 at most (yardr settings: files_max)"
-            )
-        );
-        assert!(found[0].bytes.is_empty());
-
-        // No name the yard takes: refused, and not read. Windows cannot
-        // make a file with a newline in its name (os error 123), so this
-        // step is a unix system's; the names alone are refused on every
-        // system in the test above.
-        #[cfg(unix)]
-        {
-            let found = dropped(&at("a\nb.pdf", PNG), Some(1024), 64, 0);
-            assert!(
-                found[0]
-                    .refused
-                    .as_deref()
-                    .unwrap()
-                    .starts_with("a\nb.pdf is no name the yard takes"),
-                "{found:?}"
-            );
-            assert!(found[0].bytes.is_empty());
-        }
-
-        // A name past 255 bytes cannot exist on disk: shortening to
-        // the yard's 255 is a zip entry's, and tested there.
-
-        let found = dropped(&dir.path().join("gone.png"), None, 64, 0);
-        let why = found[0].refused.clone().unwrap();
-        assert!(why.starts_with("gone.png could not be read: "), "{why}");
-    }
-
     const HTML: &[u8] = b"<!DOCTYPE html><html><body>the mockup</body></html>";
     const PDF: &[u8] = b"%PDF-1.7 and more";
 
+    /// What is dropped for a mail and what is dropped for a card's note alike:
+    /// a note takes files as a conversation does, not pages alone.
     #[test]
-    fn a_note_takes_files_as_a_conversation_does_not_pages_alone() {
+    fn a_dropped_file_is_read_when_it_can_go_and_refused_in_words_when_not() {
+        type Drop = fn(&Path, Option<u64>, u64, usize) -> Vec<Found>;
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str, bytes: &[u8]| {
             let path = dir.path().join(name);
             std::fs::write(&path, bytes).unwrap();
             path
         };
+        for (dropped, letter) in [(dropped as Drop, "mail"), (dropped_note, "a note")] {
+            // An image, a page and a PDF each go whole, under their base name.
+            for (name, bytes) in [
+                ("fence.png", PNG),
+                ("mockup.html", HTML),
+                ("notes.pdf", PDF),
+            ] {
+                assert_eq!(
+                    dropped(&at(name, bytes), Some(1024), 64, 0),
+                    vec![Found {
+                        name: name.into(),
+                        bytes: bytes.to_vec(),
+                        size: bytes.len() as u64,
+                        refused: None
+                    }],
+                    "{letter}"
+                );
+            }
+            // The cap could not be asked for: Enter asks again.
+            assert_eq!(dropped(&at("fence.jpg", JPEG), None, 64, 0)[0].bytes, JPEG);
 
-        // A page as before, and a PDF as a file.
-        let found = dropped_note(&at("mockup.html", HTML), Some(1024), 64, 0);
-        assert_eq!(
-            found,
-            vec![Found {
-                name: "mockup.html".into(),
-                bytes: HTML.to_vec(),
-                size: 51,
-                refused: None
-            }]
-        );
-        let found = dropped_note(&at("notes.pdf", PDF), Some(1024), 64, 0);
-        assert_eq!(found[0].refused, None);
-        assert_eq!(found[0].bytes, PDF);
+            // Over the cap: refused by what the bytes are, and not read past
+            // the first of them.
+            for (name, bytes, said) in [
+                ("big.png", PNG, "the image is 16 bytes"),
+                ("big.html", HTML, "the page is 51 bytes"),
+            ] {
+                let found = dropped(&at(name, bytes), Some(15), 64, 0);
+                let why = found[0].refused.as_deref().unwrap();
+                assert!(why.starts_with(said), "{letter}: {why}");
+                assert!(found[0].bytes.is_empty(), "{letter}");
+            }
 
-        // The guards say a note: the cap by what the bytes are, the count
-        // by what carries them.
-        let found = dropped_note(&at("big.html", HTML), Some(15), 64, 0);
-        assert!(
-            found[0]
-                .refused
-                .as_deref()
-                .unwrap()
-                .starts_with("the page is 51 bytes"),
-            "{found:?}"
-        );
-        let found = dropped_note(&at("one-more.pdf", PDF), Some(1024), 2, 2);
-        assert_eq!(
-            found[0].refused.as_deref(),
-            Some(
-                "one-more.pdf is one too many: with 2 attached a note carries 2 at most (yardr settings: files_max)"
-            )
-        );
+            // One too many for the letter: refused, and not read.
+            let found = dropped(&at("one-more.png", PNG), Some(1024), 2, 2);
+            assert_eq!(
+                found[0].refused.as_deref().unwrap(),
+                format!(
+                    "one-more.png is one too many: with 2 attached {letter} carries 2 at most (yardr settings: files_max)"
+                )
+            );
+            assert!(found[0].bytes.is_empty(), "{letter}");
 
-        let found = dropped_note(&dir.path().join("gone.html"), None, 64, 0);
-        let why = found[0].refused.clone().unwrap();
-        assert!(why.starts_with("gone.html could not be read: "), "{why}");
+            // No name the yard takes: refused, and not read. Windows cannot
+            // make a file with a newline in its name (os error 123), so this
+            // step is a unix system's; the names alone are refused on every
+            // system in the test above.
+            #[cfg(unix)]
+            {
+                let found = dropped(&at("a\nb.pdf", PNG), Some(1024), 64, 0);
+                let why = found[0].refused.as_deref().unwrap();
+                assert!(
+                    why.starts_with("a\nb.pdf is no name the yard takes"),
+                    "{letter}: {why}"
+                );
+                assert!(found[0].bytes.is_empty(), "{letter}");
+            }
+
+            // A name past 255 bytes cannot exist on disk: shortening to
+            // the yard's 255 is a zip entry's, and tested there.
+
+            let found = dropped(&dir.path().join("gone.png"), None, 64, 0);
+            let why = found[0].refused.as_deref().unwrap();
+            assert!(why.starts_with("gone.png could not be read: "), "{why}");
+        }
     }
 
     #[test]

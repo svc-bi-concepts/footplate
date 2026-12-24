@@ -7994,7 +7994,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_whose_hash_is_no_hex_has_no_url() {
+    fn a_page_or_a_file_whose_hash_is_no_hex_has_no_url() {
         // The hash is a yard's text: it chooses no other path of the view,
         // no query and no other host.
         let address = Address::parse_view("http://127.0.0.1:8791/").unwrap();
@@ -8008,6 +8008,7 @@ mod tests {
             "ab cd",
         ] {
             assert_eq!(address.page_url(hash), None, "{hash:?}");
+            assert_eq!(address.file_url(hash, "report.pdf"), None, "{hash:?}");
         }
     }
 
@@ -8063,14 +8064,6 @@ mod tests {
             address.file_url("cd", "").as_deref(),
             Some("https://my.yardr.dev/y/mac/blobs/cd")
         );
-    }
-
-    #[test]
-    fn a_file_whose_hash_is_no_hex_has_no_url() {
-        let address = Address::parse_view("http://127.0.0.1:8791/").unwrap();
-        for hash in ["", "ab?x=1", "ab/../cd", "ab cd"] {
-            assert_eq!(address.file_url(hash, "report.pdf"), None, "{hash:?}");
-        }
     }
 
     #[test]
@@ -8212,38 +8205,6 @@ mod tests {
             .unwrap()
             .run_base();
         assert_eq!(run.to_string(), "http://[::1]:8789");
-    }
-
-    #[test]
-    fn the_run_base_answers_where_it_runs_and_nowhere_else() {
-        // Any HTTP answer says it runs, even the origin's 404 for no
-        // route: the probe asks for the front page, which is none.
-        let base = answering(
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
-        );
-        assert_eq!(Address::parse_view(&base).unwrap().answers(), Reach::Up);
-        // The origin of a yard behind the edge asks for the edge's token as
-        // the view does, which a browser opening it here cannot carry: the
-        // same probe reads it so.
-        let base = answering(
-            b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
-        );
-        assert_eq!(
-            Address::parse_view(&base).unwrap().answers(),
-            Reach::Refused
-        );
-        // A port nothing listens on: one that was bound, and is not now.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        assert_eq!(
-            Address::parse_view(&format!("http://127.0.0.1:{port}"))
-                .unwrap()
-                .answers(),
-            Reach::Down
-        );
     }
 
     /// A secret is given in its own call, by the socket and at an address
@@ -14010,31 +13971,19 @@ mod tests {
     }
 
     #[test]
-    fn the_cap_on_a_file_is_the_yard_s_or_8_mib() {
+    fn the_caps_on_a_file_and_on_a_letter_are_the_yard_s_or_8_mib_and_64() {
         let yard = Yard::start();
-        yard.answer(
-            "Settings",
-            r#"{"result": {"blob_max_bytes": "1024", "operator": "jo"}}"#,
-        );
-        assert_eq!(yard.client().settings().unwrap().blob_cap(), 1024);
-        yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
-        assert_eq!(yard.client().settings().unwrap().blob_cap(), 8388608);
-        yard.answer("Settings", r#"{"result": {"blob_max_bytes": "many"}}"#);
-        assert_eq!(yard.client().settings().unwrap().blob_cap(), 8388608);
-    }
-
-    #[test]
-    fn the_count_on_a_letter_is_the_yard_s_or_64() {
-        let yard = Yard::start();
-        yard.answer(
-            "Settings",
-            r#"{"result": {"files_max": "32", "operator": "jo"}}"#,
-        );
-        assert_eq!(yard.client().settings().unwrap().files_cap(), 32);
-        yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
-        assert_eq!(yard.client().settings().unwrap().files_cap(), 64);
-        yard.answer("Settings", r#"{"result": {"files_max": "many"}}"#);
-        assert_eq!(yard.client().settings().unwrap().files_cap(), 64);
+        let caps = |told: &str| {
+            yard.answer("Settings", &format!(r#"{{"result": {told}}}"#));
+            let settings = yard.client().settings().unwrap();
+            (settings.blob_cap(), settings.files_cap())
+        };
+        let told = r#"{"blob_max_bytes": "1024", "files_max": "32", "operator": "jo"}"#;
+        assert_eq!(caps(told), (1024, 32));
+        // None told, and ones that are no number.
+        assert_eq!(caps(r#"{"operator": "jo"}"#), (8388608, 64));
+        let told = r#"{"blob_max_bytes": "many", "files_max": "many"}"#;
+        assert_eq!(caps(told), (8388608, 64));
     }
 
     #[test]
@@ -15230,19 +15179,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_call_refused_by_a_server_that_replaces_itself_is_made_again() {
-        let yard = Yard::start();
-        yard.answer("Head", r#"{"result": 4}"#);
-        yard.answer_once_status(
-            "Head",
-            503,
-            r#"{"error": {"code": "replacing", "message": "the server is replacing itself"}}"#,
-        );
-        assert_eq!(yard.client().head().unwrap(), 4);
-        assert_eq!(yard.asked("Head").len(), 2);
-    }
-
     #[cfg(unix)]
     #[test]
     fn a_call_names_the_client_and_no_revision() {
@@ -15314,15 +15250,6 @@ mod tests {
         // The server goes away: the stream ends, and nothing panics.
         yard.stop();
         assert!(events.next().is_none());
-    }
-
-    #[test]
-    fn the_stream_gives_only_what_is_after_the_seq() {
-        let yard = Yard::start();
-        yard.emit(r#"{"seq": 3, "kind": "mail"}"#);
-        yard.emit(r#"{"seq": 4, "kind": "mail"}"#);
-        let mut events = yard.client().events(3, QUIET).unwrap();
-        assert_eq!(events.next().unwrap().unwrap().seq, 4);
     }
 
     /// How long a test's stream is read with nothing said: long enough

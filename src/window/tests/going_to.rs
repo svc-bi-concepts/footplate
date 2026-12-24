@@ -74,6 +74,14 @@ fn return_goes_where_the_letters_say(cx: &mut TestAppContext) {
     go(cx, "assem");
     cx.simulate_keystrokes("enter");
     assert_eq!(row(cx), Some(Selected::Conversation("assembly".into())));
+    // The person's own conversation is found by the name the list gives it,
+    // and the yard's notices are a place as a crew member is.
+    go(cx, "your notes");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(row(cx), Some(Selected::Conversation("jo".into())));
+    go(cx, "notices");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(row(cx), Some(Selected::Yard));
     go(cx, "decide");
     cx.simulate_keystrokes("enter");
     assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Decisions);
@@ -189,7 +197,7 @@ fn return_opens_an_ask_and_answers_nothing(cx: &mut TestAppContext) {
     go(cx, "xda1");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    for call in ["ApproveRun", "AnswerAsk", "DeferAsk", "DeclineAsk"] {
+    for call in ["ApproveAsk", "AnswerAsk", "DeferAsk", "DeclineAsk"] {
         assert!(yard.asked(call).is_empty(), "{call}");
     }
 }
@@ -352,30 +360,4 @@ fn what_is_under_it_takes_no_command(cx: &mut TestAppContext) {
         assert!(!drawn(cx, "go to"));
         go(cx, "");
     }
-}
-
-/// The yard's notices are a place as a crew member is.
-#[gpui::test]
-fn the_notices_are_a_row(cx: &mut TestAppContext) {
-    let yard = a_yard_of_bands();
-    let (view, cx) = on_the_bands(&yard, cx);
-    go(cx, "notices");
-    cx.simulate_keystrokes("enter");
-    assert_eq!(
-        view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
-        Some(Selected::Yard)
-    );
-}
-
-/// The person's own conversation is found by the name the list gives it.
-#[gpui::test]
-fn your_notes_are_found_by_the_name_the_list_gives_them(cx: &mut TestAppContext) {
-    let yard = a_yard_of_bands();
-    let (view, cx) = on_the_bands(&yard, cx);
-    go(cx, "your notes");
-    cx.simulate_keystrokes("enter");
-    assert_eq!(
-        view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
-        Some(Selected::Conversation("jo".into()))
-    );
 }

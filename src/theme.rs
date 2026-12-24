@@ -716,6 +716,28 @@ mod tests {
         }
     }
 
+    /// The colours of words that mean something are the tokens' own
+    /// (`--text-link`, `--text-accent`, `--text-peer`) in either look, and
+    /// none is taken for another word beside it. That they read is held below.
+    #[test]
+    fn the_colours_of_words_are_the_tokens_and_stand_apart() {
+        for ((look, palette), link, text_accent, peer) in [
+            (looks()[0], 0x1a56c8, 0x8f3c19, 0x6440b8),
+            (looks()[1], 0x7aa2f7, 0xe2794a, 0xb693f5),
+        ] {
+            assert_eq!(palette.link, rgb(link), "{look}");
+            assert_eq!(palette.text_accent, rgb(text_accent), "{look}");
+            assert_eq!(palette.peer, rgb(peer), "{look}");
+            for other in [palette.accent, palette.warn, palette.text] {
+                assert_ne!(palette.link, other, "{look}");
+            }
+            assert_ne!(palette.text_accent, palette.accent, "{look}");
+            for other in [palette.text, palette.faint] {
+                assert_ne!(palette.peer, other, "{look}");
+            }
+        }
+    }
+
     /// A word in any of the colours words are drawn in reads at text contrast
     /// on every ground it can stand on, in either look.
     #[test]
@@ -955,26 +977,6 @@ mod tests {
     }
 
     #[test]
-    fn links_are_blue_at_text_contrast_on_every_ground_in_either_look() {
-        // The token's --text-link in either look.
-        let dark = Palette::of(Look::Dark, WindowAppearance::Dark);
-        let light = Palette::of(Look::Light, WindowAppearance::Light);
-        assert_eq!((dark.link, light.link), (rgb(0x7aa2f7), rgb(0x1a56c8)));
-        for palette in [dark, light] {
-            for ground in [palette.side, palette.ground, palette.hover, palette.open] {
-                assert!(
-                    contrast(palette.link, ground) >= 4.5,
-                    "{:?} on {ground:?}",
-                    palette.link
-                );
-            }
-            assert_ne!(palette.link, palette.accent);
-            assert_ne!(palette.link, palette.warn);
-            assert_ne!(palette.link, palette.text);
-        }
-    }
-
-    #[test]
     fn the_accent_is_yard_rust_with_readable_text_on_it_in_either_look() {
         // --accent is --yard-500 in both looks, and the selection
         // carries its tint.
@@ -1035,42 +1037,6 @@ mod tests {
             Palette::of(Look::Light, WindowAppearance::Light).warn,
             rgb(0xb3382c)
         );
-    }
-
-    #[test]
-    fn text_accent_uses_the_readable_yard_rust_step_in_either_look() {
-        let dark = Palette::of(Look::Dark, WindowAppearance::Dark);
-        let light = Palette::of(Look::Light, WindowAppearance::Light);
-        assert_eq!(dark.text_accent, rgb(0xe2794a));
-        assert_eq!(light.text_accent, rgb(0x8f3c19));
-        for palette in [dark, light] {
-            for ground in [palette.side, palette.ground, palette.hover, palette.open] {
-                assert!(
-                    contrast(palette.text_accent, ground) >= 4.5,
-                    "{:?} on {ground:?}",
-                    palette.text_accent
-                );
-            }
-            assert_ne!(palette.text_accent, palette.accent);
-        }
-    }
-
-    #[test]
-    fn the_peer_suffix_reads_on_every_list_ground_in_either_look() {
-        // The token's --text-peer in either look.
-        assert_eq!((PEER_DARK, PEER_LIGHT), (0xb693f5, 0x6440b8));
-        for look in [Look::Dark, Look::Light] {
-            let palette = Palette::of(look, WindowAppearance::Dark);
-            for ground in [palette.side, palette.ground, palette.hover, palette.open] {
-                assert!(
-                    contrast(palette.peer, ground) >= 4.5,
-                    "{:?} on {ground:?}",
-                    palette.peer
-                );
-            }
-            assert_ne!(palette.peer, palette.text);
-            assert_ne!(palette.peer, palette.faint);
-        }
     }
 
     #[test]

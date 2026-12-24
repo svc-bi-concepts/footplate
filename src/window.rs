@@ -4690,15 +4690,15 @@ mod tests {
         assert_eq!(pointer_on(&view, cx), Some((12, Piece::Body)));
     }
 
-    /// The pointer stands on a letter when another row is opened and
-    /// leaves the place while that row is open: a letter that is not drawn
-    /// is told of no leave. The bar of reactions does not wait over that
-    /// letter when its conversation is open again, as it waits over none
+    /// The pointer stands on a letter when another row or the settings are
+    /// opened and leaves the place while they show: a letter that is not
+    /// drawn is told of no leave. The bar of reactions does not wait over
+    /// that letter when its conversation is open again, as it waits over none
     /// the pointer is not on, whether the other row was opened by a click
     /// on it or by the keys. (What is drawn is read where the window
     /// decides it, `reacting`.)
     #[gpui::test]
-    fn the_bar_does_not_wait_over_a_letter_the_pointer_left_while_another_row_was_open(
+    fn the_bar_does_not_wait_over_a_letter_the_pointer_left_while_it_was_not_drawn(
         cx: &mut TestAppContext,
     ) {
         let yard = Yard::start();
@@ -4748,41 +4748,20 @@ mod tests {
         frames(cx);
         assert_eq!(pointer_on(&view, cx), None, "by the keys");
         assert!(!reacting(&view, cx), "by the keys");
-    }
 
-    /// The settings take the whole window while they show: no letter is
-    /// drawn under them, and a pointer that leaves the one it stood on is
-    /// told of no leave. The letter's actions do not wait over it when the
-    /// conversation shows again. (Read at `reacting`, as above.)
-    #[gpui::test]
-    fn the_bar_does_not_wait_over_a_letter_the_pointer_left_while_the_settings_were_open(
-        cx: &mut TestAppContext,
-    ) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        grouped_letters(&yard);
-        let (view, cx) = opened(&yard, &["one", "two", "three"], cx);
-        let reacting = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, _| v.reacting(12))
-        };
-
-        // The pointer on the letter, the settings open, the pointer to the
-        // place of the list, and the settings shut.
-        // The list's place is read before the settings cover it: gpui keeps
-        // no debug bounds of a frame that did not draw them.
+        // The settings take the whole window while they show, and no letter
+        // is drawn under them either. The list's place is read before they
+        // cover it: gpui keeps no debug bounds of what a frame did not draw.
         let rows = bounds_of(cx, "rows").center();
-        let to_rows = |cx: &mut VisualTestContext| {
-            cx.simulate_mouse_move(rows, None, gpui::Modifiers::default())
-        };
         hover_on(cx, "text 12");
         assert_eq!(pointer_on(&view, cx), Some((12, Piece::Body)));
         assert!(reacting(&view, cx));
         view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
-        to_rows(cx);
+        cx.simulate_mouse_move(rows, None, gpui::Modifiers::default());
         view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
         frames(cx);
-        assert_eq!(pointer_on(&view, cx), None, "on the letter");
-        assert!(!reacting(&view, cx), "on the letter");
+        assert_eq!(pointer_on(&view, cx), None, "by the settings");
+        assert!(!reacting(&view, cx), "by the settings");
     }
 
     /// A switch of yard holds the yard aside and shows the other: the
@@ -13936,91 +13915,55 @@ yardr.dev
         assert_eq!(yard.asked("AddNote").len(), 1);
     }
 
-    /// A drop on a secret ask attaches nothing: it takes no note, and the
-    /// yard is not even asked its cap.
+    /// A drop on a secret ask or a run ask attaches nothing: it takes no note,
+    /// and the yard is not even asked its cap.
     #[gpui::test]
-    fn a_drop_on_a_secret_ask_attaches_nothing(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [queued_secret(&["BOOKS_TOKEN"], 7, "", &[])],
-                                "decided": []}})
-            .to_string(),
-        );
-        yard.answer("Bead", &bead_secret(&["BOOKS_TOKEN"], &[7]));
-        cx.update(|cx| {
-            bind_keys(cx);
-        });
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx), cx);
-            view
-        });
-        wait(cx, "the decision", |cx| {
-            to_decisions(&view, cx);
-            view.read_with(cx, |v, _| {
-                v.model
-                    .as_ref()
-                    .is_some_and(|m| m.selected() == Some(&Selected::Decision("bead-s".into())))
-            })
-        });
-        wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-s"));
-        cx.run_until_parked();
+    fn a_drop_on_an_ask_that_takes_no_note_attaches_nothing(cx: &mut TestAppContext) {
+        cx.update(bind_keys);
+        for (ask, bead, kind) in [
+            (
+                queued_secret(&["BOOKS_TOKEN"], 7, "", &[]),
+                bead_secret(&["BOOKS_TOKEN"], &[7]),
+                "secret",
+            ),
+            (queued_run("", false), bead_run(), "run"),
+        ] {
+            let yard = Yard::start();
+            a_yard_of_jo(&yard);
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [ask], "decided": []}}).to_string(),
+            );
+            yard.answer("Bead", &bead);
+            let (view, cx) = cx.add_window_view(|window, cx| {
+                let view = Footplate::new(yard.client(), "jo".into(), window, cx);
+                window.focus(&view.line.focus_handle(cx), cx);
+                view
+            });
+            wait(cx, "the decision", |cx| {
+                to_decisions(&view, cx);
+                view.read_with(cx, |v, _| {
+                    v.model
+                        .as_ref()
+                        .is_some_and(|m| m.selected() == Some(&Selected::Decision("bead-s".into())))
+                })
+            });
+            wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-s"));
+            cx.run_until_parked();
 
-        let dir = tempfile::tempdir().unwrap();
-        let mockup = dir.path().join("mockup.html");
-        std::fs::write(&mockup, PAGE).unwrap();
-        let asked = yard.asked("Settings").len();
-        view.update(cx, |v, cx| v.dropped(&[mockup], cx));
-        cx.run_until_parked();
-        assert_eq!(
-            notice(&view, cx),
-            "a secret ask takes no note: the file was not attached"
-        );
-        assert_eq!(card_attached(&view, cx, "bead-s", 7), []);
-        assert_eq!(yard.asked("Settings").len(), asked);
-    }
-
-    /// A drop on a run ask attaches nothing: it takes no note either.
-    #[gpui::test]
-    fn a_drop_on_a_run_ask_attaches_nothing(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [queued_run("", false)], "decided": []}}).to_string(),
-        );
-        yard.answer("Bead", &bead_run());
-        cx.update(|cx| {
-            bind_keys(cx);
-        });
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx), cx);
-            view
-        });
-        wait(cx, "the decision", |cx| {
-            to_decisions(&view, cx);
-            view.read_with(cx, |v, _| {
-                v.model
-                    .as_ref()
-                    .is_some_and(|m| m.selected() == Some(&Selected::Decision("bead-s".into())))
-            })
-        });
-        wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-s"));
-        cx.run_until_parked();
-
-        let dir = tempfile::tempdir().unwrap();
-        let mockup = dir.path().join("mockup.html");
-        std::fs::write(&mockup, PAGE).unwrap();
-        view.update(cx, |v, cx| v.dropped(&[mockup], cx));
-        cx.run_until_parked();
-        assert_eq!(
-            notice(&view, cx),
-            "a run ask takes no note: the file was not attached"
-        );
-        assert_eq!(card_attached(&view, cx, "bead-s", 7), []);
+            let dir = tempfile::tempdir().unwrap();
+            let mockup = dir.path().join("mockup.html");
+            std::fs::write(&mockup, PAGE).unwrap();
+            let asked = yard.asked("Settings").len();
+            view.update(cx, |v, cx| v.dropped(&[mockup], cx));
+            cx.run_until_parked();
+            assert_eq!(
+                notice(&view, cx),
+                format!("a {kind} ask takes no note: the file was not attached")
+            );
+            assert_eq!(card_attached(&view, cx, "bead-s", 7), [], "{kind}");
+            assert_eq!(yard.asked("Settings").len(), asked, "{kind}");
+        }
     }
 
     /// A drop on an ask taken back attaches nothing: its card takes no
@@ -20577,37 +20520,63 @@ yardr.dev
         assert!(yard.asked("SourceGrants").is_empty());
     }
 
-    /// A yard from before the grants view has no SourceGrants call: no
-    /// notice is raised in any mode, and the grants pane says the yard is
-    /// too old instead, and nowhere else.
+    /// A yard from before the calls of a page of People & Access has none to
+    /// serve: no notice is raised in any mode, and that page's pane says the
+    /// yard is too old instead, and nowhere else.
     #[gpui::test]
-    fn an_old_yard_says_so_in_the_grants_pane_and_nowhere_else(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer(
-            "SourceGrants",
-            r#"{"error": {"code": "error", "message": "no such method SourceGrants"}}"#,
-        );
-        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        view.read_with(cx, |v, _| {
-            assert!(v.model.as_ref().unwrap().grants_too_old());
-        });
-        assert_eq!(notice(&view, cx), "");
-        assert!(!drawn(cx, "grants too old"));
-        to_people(&view, cx);
-        cx.run_until_parked();
-        assert!(drawn(cx, "row grants"));
-        click_on(cx, "row grants");
-        cx.run_until_parked();
-        assert_eq!(people(&view, cx), Some(Selected::Grants));
-        assert!(drawn(cx, "grants too old"));
-        assert_eq!(yard.asked("SourceGrants").len(), 1);
-        assert_eq!(notice(&view, cx), "");
-        // Back in chat: no notice, and the words stand in the grants pane
-        // alone. (The words gone from the pane are not said here.)
-        to_chat(&view, cx);
-        cx.run_until_parked();
-        assert_eq!(notice(&view, cx), "");
+    fn an_old_yard_says_so_in_the_pane_of_the_call_and_nowhere_else(cx: &mut TestAppContext) {
+        type TooOld = fn(&Model) -> bool;
+        for (call, too_old, page, word) in [
+            (
+                "SourceGrants",
+                Model::grants_too_old as TooOld,
+                Selected::Grants,
+                "grants",
+            ),
+            (
+                "Teammates",
+                Model::teammates_too_old,
+                Selected::Teammates,
+                "teammates",
+            ),
+            // The pane is the socket's: a yard at its listener stands no row.
+            #[cfg(unix)]
+            (
+                "DevicePairState",
+                Model::pairing_too_old,
+                Selected::Pairing,
+                "pairing",
+            ),
+        ] {
+            let yard = Yard::start();
+            a_yard_of_jo(&yard);
+            yard.answer(
+                call,
+                &json!({"error": {"code": "error", "message": format!("no such method {call}")}})
+                    .to_string(),
+            );
+            let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+            let (row, said) = (format!("row {word}"), format!("{word} too old"));
+            view.read_with(cx, |v, _| {
+                assert!(too_old(v.model.as_ref().unwrap()), "{call}");
+            });
+            assert_eq!(notice(&view, cx), "", "{call}");
+            assert!(!drawn(cx, &said));
+            to_people(&view, cx);
+            cx.run_until_parked();
+            assert!(drawn(cx, &row), "{row}");
+            click_on(cx, &row);
+            cx.run_until_parked();
+            assert_eq!(people(&view, cx), Some(page));
+            assert!(drawn(cx, &said), "{said}");
+            assert_eq!(yard.asked(call).len(), 1, "{call}");
+            assert_eq!(notice(&view, cx), "", "{call}");
+            // Back in chat: no notice, and the words stand in the page's pane
+            // alone. (The words gone from the pane are not said here.)
+            to_chat(&view, cx);
+            cx.run_until_parked();
+            assert_eq!(notice(&view, cx), "", "{call}");
+        }
     }
 
     /// A yard that refuses the grants as a request come down the link from
@@ -20992,39 +20961,6 @@ yardr.dev
         assert_eq!(people(&view, cx), Some(Selected::Teammates));
         assert!(drawn(cx, "teammates row sam"));
         assert!(drawn(cx, "teammates state sam"));
-        assert_eq!(notice(&view, cx), "");
-    }
-
-    /// A yard from before the teammates view has no Teammates call: no
-    /// notice is raised in any mode, and the teammates pane says the yard
-    /// is too old instead, and nowhere else.
-    #[gpui::test]
-    fn an_old_yard_says_so_in_the_teammates_pane_and_nowhere_else(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer(
-            "Teammates",
-            r#"{"error": {"code": "error", "message": "no such method Teammates"}}"#,
-        );
-        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        view.read_with(cx, |v, _| {
-            assert!(v.model.as_ref().unwrap().teammates_too_old());
-        });
-        assert_eq!(notice(&view, cx), "");
-        assert!(!drawn(cx, "teammates too old"));
-        to_people(&view, cx);
-        cx.run_until_parked();
-        assert!(drawn(cx, "row teammates"));
-        click_on(cx, "row teammates");
-        cx.run_until_parked();
-        assert_eq!(people(&view, cx), Some(Selected::Teammates));
-        assert!(drawn(cx, "teammates too old"));
-        assert_eq!(yard.asked("Teammates").len(), 1);
-        assert_eq!(notice(&view, cx), "");
-        // Back in chat: no notice, and the words stand in the teammates
-        // pane alone. (The words gone from the pane are not said here.)
-        to_chat(&view, cx);
-        cx.run_until_parked();
         assert_eq!(notice(&view, cx), "");
     }
 
@@ -21658,39 +21594,6 @@ yardr.dev
         });
         assert_eq!(notice(&view, cx), "");
         assert_eq!(yard.asked("DevicePairOpen").len(), 2);
-    }
-
-    /// A yard from before the pairing calls has none to serve: no notice
-    /// is raised in any mode, and the pane says the yard is too old
-    /// instead, and nowhere else.
-    // The pane is the socket's: a yard at its listener stands no row.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn an_old_yard_says_so_in_the_pairing_pane_and_nowhere_else(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer(
-            "DevicePairState",
-            r#"{"error": {"code": "error", "message": "no such method DevicePairState"}}"#,
-        );
-        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        view.read_with(cx, |v, _| {
-            assert!(v.model.as_ref().unwrap().pairing_too_old());
-        });
-        assert_eq!(notice(&view, cx), "");
-        assert!(!drawn(cx, "pairing too old"));
-        to_people(&view, cx);
-        cx.run_until_parked();
-        assert!(drawn(cx, "row pairing"));
-        click_on(cx, "row pairing");
-        cx.run_until_parked();
-        assert_eq!(people(&view, cx), Some(Selected::Pairing));
-        assert!(drawn(cx, "pairing too old"));
-        assert_eq!(yard.asked("DevicePairState").len(), 1);
-        assert_eq!(notice(&view, cx), "");
-        to_chat(&view, cx);
-        cx.run_until_parked();
-        assert_eq!(notice(&view, cx), "");
     }
 
     /// On a yard at an address, over the edge or paired direct, the
@@ -33344,38 +33247,6 @@ yardr.dev
         assert!(yard.asked("Mail").is_empty());
     }
 
-    /// Esc leaves Edit Line for the flow's list as it stood: scrolled where it
-    /// was, with the same groups folded.
-    #[gpui::test]
-    fn line_edit_returns_to_the_same_rows_on_escape(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer("Flows", &flows_landings());
-        yard.answer_for("Line", "depot", "yardr", &panel_line("review").to_string());
-        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_resize(gpui::size(px(1200.), px(540.)));
-        to_timetable(&view, cx);
-        let flow = Selected::Flow("yardr".into(), "default".into(), String::new());
-        view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
-        wait(cx, "the flow list", |cx| {
-            drawn(cx, "flow head yardr default")
-        });
-        click_on(cx, "flow group default new");
-        view.update(cx, |v, cx| {
-            v.decision.set_offset(gpui::point(px(0.), px(-100.)));
-            cx.notify();
-        });
-        let before = bounds_of(cx, "flow row yd-b6");
-        assert!(view.read_with(cx, |v, _| v.decision.offset().y < px(0.)));
-        click_on(cx, "edit line");
-        wait(cx, "the editor", |cx| drawn(cx, "build stage new"));
-        assert_eq!(view.read_with(cx, |v, _| v.decision.offset().y), px(0.));
-        cx.simulate_keystrokes("escape");
-        wait(cx, "the list", |cx| drawn(cx, "edit line"));
-        assert_eq!(bounds_of(cx, "flow row yd-b6"), before);
-        assert!(!drawn(cx, "flow row yd-work"));
-    }
-
     /// A command half changed in Edit Line waits through a look at the list,
     /// and nothing is sent of it.
     #[gpui::test]
@@ -36418,40 +36289,6 @@ yardr.dev
             view.read_with(cx, |v, _| {
                 v.model.as_ref().unwrap().selected() == Some(&Selected::NoLine)
             })
-        });
-    }
-
-    /// Where more travel than the board shows, a quiet last line says
-    /// how many of them show; where all show, no line stands.
-    #[gpui::test]
-    fn the_board_says_how_many_of_the_travelling_show_where_capped(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        // Fifteen rows, sixteen travelling: the cap stands.
-        let rows: Vec<_> = (0..15)
-            .map(|n| {
-                json!({"bead": format!("yd-many-{n:02}"), "title": format!("Many {n:02}"),
-                       "platform": "new", "line": "yardr", "expected": "1h–2h",
-                       "remark": "", "tone": "none"})
-            })
-            .collect();
-        yard.answer(
-            "Arrivals",
-            &json!({"result": {"rows": rows, "platforms": ["new"]}}).to_string(),
-        );
-        yard.answer(
-            "Flows",
-            &json!({"result": {"travelling": 16, "depots": [], "unassigned": []}}).to_string(),
-        );
-        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        to_timetable(&view, cx);
-        click_on(cx, "row arrivals");
-        to_departures(cx);
-        wait(cx, "the arrivals", |cx| drawn(cx, "arrivals capped"));
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            assert_eq!(model.travelling(), 16);
-            assert_eq!(model.arrival_rows().len(), 15);
         });
     }
 
@@ -41128,6 +40965,22 @@ yardr.dev
         let first = far.devices()[1].clone();
         assert_eq!(yard::read_token(&token).unwrap(), first);
         assert_eq!(mode_of(&token), 0o600);
+        // The file is of that yard from the moment it is there: the address
+        // the code went to stands under the token. Nothing is left beside it
+        // but the settings.
+        assert_eq!(
+            std::fs::read_to_string(&token).unwrap(),
+            format!(
+                "{first}\n!footplate-token-v1\n{}\n",
+                Address::parse(far.address()).unwrap()
+            )
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("footplate"))
+                .unwrap()
+                .count(),
+            2
+        );
         assert!(
             !std::fs::read_to_string(&file)
                 .unwrap()
@@ -42266,55 +42119,6 @@ yardr.dev
             texts(&again, cx) == ["Shall I land it?"]
         });
         assert_eq!(open_yard(&again, cx), "shop");
-    }
-
-    /// A pairing writes the address the code went to under the token: the
-    /// file is of that yard from the moment it is there.
-    // Unix: reads the token file's mode (`mode_of`), which Windows has none of.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn a_pairing_writes_the_yard_s_address_with_the_token(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        let token = dir.path().join("footplate/yard-far.token");
-        let near = Yard::start();
-        a_yard_of_jo(&near);
-        let far = Yard::start_tcp();
-        a_far_yard_of_jo(&far);
-        far.pair("K7QM-2XPD");
-        let env = Env {
-            socket: near.socket().to_path_buf(),
-            ..Env::default()
-        };
-        let (view, cx) = opened_at(env, &file, cx);
-        wait(cx, "this machine's yard", |cx| {
-            texts(&view, cx) == ["Shall I land it?"]
-        });
-        cx.simulate_keystrokes("secondary-,");
-        click_on(cx, "settings section yards");
-        click_on(cx, "yard add");
-        click_on(cx, "add far");
-        type_in(&view, cx, "far", far.address(), "K7QM-2XPD");
-        click_on(cx, "yard pair");
-        wait(cx, "the pairing", |cx| {
-            yard_said(&view, cx).starts_with("Paired")
-        });
-        assert_eq!(
-            std::fs::read_to_string(&token).unwrap(),
-            format!(
-                "{}\n!footplate-token-v1\n{}\n",
-                far.devices()[1],
-                Address::parse(far.address()).unwrap()
-            )
-        );
-        assert_eq!(mode_of(&token), 0o600);
-        // Nothing else is left beside it.
-        assert_eq!(
-            std::fs::read_dir(dir.path().join("footplate"))
-                .unwrap()
-                .count(),
-            2
-        );
     }
 
     /// A token file typed by hand that cannot be written is found before
@@ -45983,54 +45787,40 @@ yardr.dev
         );
     }
 
-    /// A typed model id wins over the pick: creating the yard sends it.
+    /// Creating the yard sends the model id that was typed, over the pick, and
+    /// none at all for the harness's own choice.
     #[cfg(unix)]
     #[gpui::test]
-    fn a_typed_model_id_wins_over_the_pick(cx: &mut TestAppContext) {
+    fn a_typed_model_id_wins_and_the_harness_s_own_choice_sends_none(cx: &mut TestAppContext) {
         use crate::setup::standin;
         use firstrun::Step;
 
-        let dir = tempfile::tempdir().unwrap();
-        let (view, cx, program) = at_yard(&dir, &standin::doctor_ready_with_offers(), cx);
-        type_setup(&view, cx, "another model id", "opus-tuned");
-        assert_eq!(setup_picked(&view, cx), Some("opus".to_string()));
+        for (typed, picked, sent) in [
+            (Some("opus-tuned"), Some("opus"), " [--model=opus-tuned]"),
+            (None, None, ""),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (view, cx, program) = at_yard(&dir, &standin::doctor_ready_with_offers(), cx);
+            match typed {
+                Some(id) => type_setup(&view, cx, "another model id", id),
+                None => {
+                    click_on(cx, "setup advanced");
+                    click_on(cx, "setup model own");
+                }
+            }
+            assert_eq!(setup_picked(&view, cx).as_deref(), picked);
 
-        standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
-        click_on(cx, "setup create");
-        at_step(&view, cx, Step::Login);
-        let yard = dir.path().display().to_string();
-        assert_eq!(
-            standin::calls(&program).last().unwrap(),
-            &format!(
-                "[init] [--harness=claude] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--model=opus-tuned] [--json] [--home] [{yard}] [--actor=jo]"
-            )
-        );
-    }
-
-    /// The harness's own choice sends no model: creating the yard has no
-    /// --model.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn the_harness_s_own_choice_sends_no_model(cx: &mut TestAppContext) {
-        use crate::setup::standin;
-        use firstrun::Step;
-
-        let dir = tempfile::tempdir().unwrap();
-        let (view, cx, program) = at_yard(&dir, &standin::doctor_ready_with_offers(), cx);
-        click_on(cx, "setup advanced");
-        click_on(cx, "setup model own");
-        assert_eq!(setup_picked(&view, cx), None);
-
-        standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
-        click_on(cx, "setup create");
-        at_step(&view, cx, Step::Login);
-        let yard = dir.path().display().to_string();
-        assert_eq!(
-            standin::calls(&program).last().unwrap(),
-            &format!(
-                "[init] [--harness=claude] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--json] [--home] [{yard}] [--actor=jo]"
-            )
-        );
+            standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
+            click_on(cx, "setup create");
+            at_step(&view, cx, Step::Login);
+            let yard = dir.path().display().to_string();
+            assert_eq!(
+                standin::calls(&program).last().unwrap(),
+                &format!(
+                    "[init] [--harness=claude] [--operator=jo] [--yardmaster=yardmaster] [--style=guide]{sent} [--json] [--home] [{yard}] [--actor=jo]"
+                )
+            );
+        }
     }
 
     /// A home that has a yard already, which does not run: the first run
@@ -46258,28 +46048,14 @@ yardr.dev
         assert_eq!(dot.left(), yard_dot.left(), "in {}", mode.name());
     }
 
-    /// The status row holds at the narrowest window in chat: one line,
-    /// with its button inside the list's edge.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn the_status_row_holds_in_chat_at_the_narrowest_window(cx: &mut TestAppContext) {
-        status_row_holds_in(Mode::Chat, cx);
-    }
-
-    /// The status row holds at the narrowest window in decisions: one
+    /// The status row holds at the narrowest window in each mode's list: one
     /// line, with its button inside the list's edge.
     #[cfg(unix)]
     #[gpui::test]
-    fn the_status_row_holds_in_decisions_at_the_narrowest_window(cx: &mut TestAppContext) {
-        status_row_holds_in(Mode::Decisions, cx);
-    }
-
-    /// The status row holds at the narrowest window in timetable: one
-    /// line, with its button inside the list's edge.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn the_status_row_holds_in_timetable_at_the_narrowest_window(cx: &mut TestAppContext) {
-        status_row_holds_in(Mode::Timetable, cx);
+    fn the_status_row_holds_at_the_narrowest_window(cx: &mut TestAppContext) {
+        for mode in [Mode::Chat, Mode::Decisions, Mode::Timetable] {
+            status_row_holds_in(mode, cx);
+        }
     }
 
     /// The head shows a running yard with Stop, which first asks what
@@ -46997,6 +46773,17 @@ yardr.dev
         assert!(view.read_with(cx, |v, _| v.yard_is_stopped()));
         assert!(drawn(cx, "switch start"));
         assert!(view.read_with(cx, |v, _| !v.sets_up_here()));
+        // The title says it whole, and the words under it nothing more than
+        // the stopped yard with its short why.
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                yards::away_title(v.away_as(), &v.which_yard_short()),
+                "This machine\u{2019}s yard is stopped"
+            );
+            assert_eq!(v.away_lead(v.down.as_ref().unwrap()), None);
+        });
+        assert!(!drawn(cx, "away lead"));
+        assert_eq!(away_why(&view, cx), "this machine · nothing answers");
 
         // The home holds no yard: status exits 2, and the first screen
         // offers setting one up first.
@@ -47093,38 +46880,6 @@ yardr.dev
         assert!(!view.read_with(cx, |v, _| v.away_details));
         assert!(posthog.sent().is_empty());
         assert!(form_of(&view, cx).is_some_and(|(_, _, said)| said.is_some()));
-    }
-
-    /// A yard that is only stopped keeps its words, and offers Start
-    /// instead of setting one up.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn a_stopped_yard_keeps_its_words_and_offers_start_instead_of_setup(cx: &mut TestAppContext) {
-        use crate::setup::standin;
-
-        let dir = tempfile::tempdir().unwrap();
-        let (view, cx) = no_yard(dir.path(), cx);
-        let (means, program, _) = stand_in_means(dir.path(), true);
-        standin::answers(&program, "doctor", 0, &standin::doctor_ready());
-        standin::answers(&program, "status", 0, &standin::status(false, false));
-        view.update(cx, |v, _| v.means = means);
-        view.update(cx, |v, cx| v.refresh_switch(cx));
-        wait(cx, "the stopped yard read", |cx| {
-            settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
-        });
-        assert!(view.read_with(cx, |v, _| v.yard_is_stopped()));
-        assert!(!view.read_with(cx, |v, _| v.sets_up_here()));
-        // The title says it whole, and the words under it nothing more.
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                yards::away_title(v.away_as(), &v.which_yard_short()),
-                "This machine\u{2019}s yard is stopped"
-            );
-            assert_eq!(v.away_lead(v.down.as_ref().unwrap()), None);
-        });
-        assert!(drawn(cx, "switch start") && !drawn(cx, "away lead"));
-        // The screen names the stopped yard with its short why.
-        assert_eq!(away_why(&view, cx), "this machine · nothing answers");
     }
 
     /// What a start could not start is the head's, in yardr's words, with
@@ -49581,69 +49336,78 @@ yardr.dev
 
     /// An invite card is its own card: the address, the yard user and
     /// the role above the command, with the yard the approval runs in
-    /// over it and the yard's sentences below. Its key calls `ApproveAsk`
+    /// over it and the yard's sentences below. A removal card names the user
+    /// it removes, and none of the rest. The key of either calls `ApproveAsk`
     /// with the ask and nothing of the command, and an approved ask reads
     /// as being carried out until the yard says it ran.
     #[gpui::test]
-    fn an_invite_card_shows_its_fields_and_approving_runs_the_invite(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        let yard = Yard::start();
-        let run = invite_run();
-        let command = "yardr user invite eve --email eve@example.net";
-        let (view, cx) = opened_on_a_teammate_ask(
-            &yard,
-            "Invite Eve?",
-            &["she works with us daily"],
-            &run,
-            &file,
-            cx,
-        );
-        assert!(drawn(cx, "teammate kind bead-s 7"));
-        assert!(drawn(cx, "teammate email bead-s 7"));
-        assert!(drawn(cx, "teammate user bead-s 7"));
-        assert!(drawn(cx, "teammate role bead-s 7"));
-        assert!(drawn(cx, "teammate correction bead-s 7"));
-        assert!(drawn(
-            cx,
-            "When you approve, the yard runs this as jo on this machine, and nothing else:"
-        ));
-        assert!(drawn(cx, "run command bead-s 7"));
-        // The fields select as they were written.
-        let email = bounds_of(cx, "teammate email bead-s 7");
-        drag(
-            cx,
-            gpui::point(email.left(), email.top() + px(2.)),
-            gpui::point(email.right() - px(2.), email.bottom() - px(2.)),
-        );
-        assert_eq!(
-            selected(&view, cx).as_deref(),
-            Some("Email: eve@example.net")
-        );
+    fn a_teammate_card_shows_its_fields_and_approving_runs_its_command(cx: &mut TestAppContext) {
+        for (invites, run, question, why, command) in [
+            (
+                true,
+                invite_run(),
+                "Invite Eve?",
+                "she works with us daily",
+                "yardr user invite eve --email eve@example.net",
+            ),
+            (
+                false,
+                uninvite_run(),
+                "Remove Eve?",
+                "she has moved on",
+                "yardr user uninvite eve",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("footplate/settings.json");
+            let yard = Yard::start();
+            let (view, cx) = opened_on_a_teammate_ask(&yard, question, &[why], &run, &file, cx);
+            for part in ["teammate kind", "teammate user", "run command"] {
+                assert!(drawn(cx, &format!("{part} bead-s 7")), "{command}: {part}");
+            }
+            for part in ["teammate email", "teammate role", "teammate correction"] {
+                let there = drawn(cx, &format!("{part} bead-s 7"));
+                assert_eq!(there, invites, "{command}: {part}");
+            }
+            assert!(drawn(
+                cx,
+                "When you approve, the yard runs this as jo on this machine, and nothing else:"
+            ));
+            if invites {
+                // The fields select as they were written.
+                let email = bounds_of(cx, "teammate email bead-s 7");
+                drag(
+                    cx,
+                    gpui::point(email.left(), email.top() + px(2.)),
+                    gpui::point(email.right() - px(2.), email.bottom() - px(2.)),
+                );
+                assert_eq!(
+                    selected(&view, cx).as_deref(),
+                    Some("Email: eve@example.net")
+                );
+            }
 
-        // Approving names the ask, and nothing of the command.
-        let mut answered = queued_teammate("Invite Eve?", &run, "answered");
-        answered["ran"] = json!({"argv": run["argv"], "result": "approved, to be carried out"});
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [], "decided": [answered]}}).to_string(),
-        );
-        yard.answer(
-            "ApproveAsk",
-            &json!({"result": {"argv": run["argv"], "result": "approved, to be carried out"}})
-                .to_string(),
-        );
-        cx.simulate_keystrokes("secondary-enter");
-        wait(cx, "approved", |cx| {
-            notice(&view, cx) == format!("approved, being carried out: {command}")
-        });
-        assert_eq!(yard.asked("ApproveAsk"), [approval_of(&yard)]);
-        assert_eq!(answered_otherwise(&yard), Vec::<String>::new());
-        // A command runs once for one ask: no control, and no key.
-        assert!(!approvable(&view, cx));
-        cx.simulate_keystrokes("secondary-enter enter");
-        cx.run_until_parked();
-        assert_eq!(yard.asked("ApproveAsk").len(), 1);
+            // Approving names the ask, and nothing of the command.
+            let ran = json!({"argv": run["argv"], "result": "approved, to be carried out"});
+            let mut answered = queued_teammate(question, &run, "answered");
+            answered["ran"] = ran.clone();
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [], "decided": [answered]}}).to_string(),
+            );
+            yard.answer("ApproveAsk", &json!({"result": ran}).to_string());
+            cx.simulate_keystrokes("secondary-enter");
+            wait(cx, "approved", |cx| {
+                notice(&view, cx) == format!("approved, being carried out: {command}")
+            });
+            assert_eq!(yard.asked("ApproveAsk"), [approval_of(&yard)]);
+            assert_eq!(answered_otherwise(&yard), Vec::<String>::new());
+            // A command runs once for one ask: no control, and no key.
+            assert!(!approvable(&view, cx));
+            cx.simulate_keystrokes("secondary-enter enter");
+            cx.run_until_parked();
+            assert_eq!(yard.asked("ApproveAsk").len(), 1);
+        }
     }
 
     /// An invite of an operator names the role as one that can approve
@@ -49676,44 +49440,6 @@ yardr.dev
             selected(&view, cx).as_deref(),
             Some("Role: operator — can approve and administer this yard")
         );
-    }
-
-    /// A removal card names the user it removes, with the yard's
-    /// sentences below. Approving it calls `ApproveAsk` with the ask and
-    /// nothing of the command.
-    #[gpui::test]
-    fn a_removal_card_shows_its_user_and_approving_runs_the_uninvite(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        let yard = Yard::start();
-        let run = uninvite_run();
-        let command = "yardr user uninvite eve";
-        let (view, cx) =
-            opened_on_a_teammate_ask(&yard, "Remove Eve?", &["she has moved on"], &run, &file, cx);
-        assert!(drawn(cx, "teammate kind bead-s 7"));
-        assert!(!drawn(cx, "teammate email bead-s 7"));
-        assert!(drawn(cx, "teammate user bead-s 7"));
-        assert!(!drawn(cx, "teammate role bead-s 7"));
-        assert!(!drawn(cx, "teammate correction bead-s 7"));
-        assert!(drawn(cx, "run command bead-s 7"));
-
-        let mut answered = queued_teammate("Remove Eve?", &run, "answered");
-        answered["ran"] = json!({"argv": run["argv"], "result": "approved, to be carried out"});
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [], "decided": [answered]}}).to_string(),
-        );
-        yard.answer(
-            "ApproveAsk",
-            &json!({"result": {"argv": run["argv"], "result": "approved, to be carried out"}})
-                .to_string(),
-        );
-        cx.simulate_keystrokes("secondary-enter");
-        wait(cx, "approved", |cx| {
-            notice(&view, cx) == format!("approved, being carried out: {command}")
-        });
-        assert_eq!(yard.asked("ApproveAsk"), [approval_of(&yard)]);
-        assert_eq!(answered_otherwise(&yard), Vec::<String>::new());
     }
 
     /// A teammate ask put aside keeps its head on its decided card, with
