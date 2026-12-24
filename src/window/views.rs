@@ -50,7 +50,7 @@ impl Footplate {
     /// Yard and the settings are not in the round, and a step from one of
     /// them is from the view under it.
     pub(super) fn next_stop(&self, by: isize) -> Stop {
-        let pages = self.pages_open_here().then_some(Stop::Pages);
+        let pages = (self.pages_open_here() || self.pages_shown()).then_some(Stop::Pages);
         let work = self.model.is_some().then_some(Stop::Work);
         let round: Vec<Stop> = (work.into_iter())
             .chain(self.plugin_rail().into_iter().map(Stop::View))
@@ -67,10 +67,12 @@ impl Footplate {
     /// Whether Work stands over the open row: it was opened, and there is a
     /// yard's work to show, as the yard has it or as it was last seen.
     pub(super) fn work_shown(&self) -> bool {
-        self.home_open
-            && self.model.is_some()
-            && self.first_run.is_none()
-            && self.answers_or_tries()
+        self.home_open && self.has_rows()
+    }
+    /// Whether there is a yard's own to show: it answers, or it reconnects
+    /// and stands as it was last seen.
+    pub(super) fn has_rows(&self) -> bool {
+        self.model.is_some() && self.first_run.is_none() && self.answers_or_tries()
     }
     /// Opens what the settings kept over the rail's mode, as the window
     /// starts. A view that is not installed any more, or is off, is Lines.

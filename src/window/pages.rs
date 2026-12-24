@@ -944,9 +944,10 @@ pub(crate) struct Follow {
 
 impl Footplate {
     /// Whether the Pages sheet stands where the conversation is: it was
-    /// opened, and a yard answers.
+    /// opened, and there is a yard's own to show. One that reconnects has it
+    /// stand, as Work does, with what was last read.
     pub(crate) fn pages_shown(&self) -> bool {
-        self.pages.open && self.pages_open_here()
+        self.pages.open && self.has_rows()
     }
 
     /// Whether the web view is hidden in this frame. A painted page is an
@@ -1000,9 +1001,9 @@ impl Footplate {
 
     /// Reads the list where the sheet came to show with none asked for: in
     /// another yard than it was opened in, or as the window starts. Called as
-    /// each frame starts.
+    /// each frame starts; a yard that is away is asked once it answers.
     pub(crate) fn sync_pages(&mut self, cx: &mut Context<Self>) {
-        if self.pages_shown() && self.pages.list_asked.0 == 0 {
+        if self.pages_shown() && self.down.is_none() && self.pages.list_asked.0 == 0 {
             self.read_pages(cx);
             self.ask_view_as(cx);
         }

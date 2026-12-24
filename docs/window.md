@@ -45,22 +45,23 @@ never paired), which asks for what it needs over the window, where you are.
 The arrows move, Enter opens the yard they are on, and the last row, **Add
 Yard…** (`cmd+n`), opens [the dialog that adds one](#adding-a-yard). With six
 yards or more the list has [a field and an order](yards.md#many-yards) over
-its rows. The place that is lit in the rail stays as you open another yard, and is
-the one the next start opens: Work stays Work, and Decide stays Decide. In it
+its rows. The place that is lit in the rail stays as you open another yard, and
+is the one the next start opens: Work stays Work, and Decide stays Decide. In it
 you are on the row you left in that yard, or on the place's first where there
-is none, and a depot the new yard has not is **All Depots** again. How the open yard is stands under the head only while there is something to say, such
-as `Reconnecting…` or `Stopped`, with what mends it at its right. Where no
-list stands, the pane's head starts with the yard.
+is none, and a depot the new yard has not is **All Depots** again. How the open
+yard is stands under the head only while there is something to say, such as
+`Reconnecting…` or `Stopped`, with what mends it at its right. Where no list
+stands, the pane's head starts with the yard.
 
 A yard that answered while the window ran and is away for a moment keeps what
 you see as it was last seen, under `Reconnecting…`: its rows, the open
 conversation, card or bead's page with what you picked and typed on it, a flow
-in the view you had, the drawer beside it, and the [Yard](#yard) pages. When
-it is back you go on typing with no click. Sending is held meanwhile, with why
-beside it, and nothing is queued. A yard that was not reached yet, that no
-longer lets this device in or that you are signed out of has a screen instead:
-it says why, with the one act that rights it filled and **Add Yard…** beside
-it.
+in the view you had, the drawer beside it, [Work](#work), the [Pages](#pages)
+and the [Yard](#yard) pages. When it is back you go on typing with no click.
+Sending is held meanwhile, with why beside it, and nothing is queued. A yard
+that was not reached yet, that no longer lets this device in or that you are
+signed out of has a screen instead: it says why, with the one act that rights it
+filled and **Add Yard…** beside it.
 
 What an act came to is said once, in a notice at the window's bottom right.
 One that is done goes after six seconds, and waits while the pointer is over

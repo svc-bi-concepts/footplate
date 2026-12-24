@@ -2585,6 +2585,9 @@ impl Render for Footplate {
             (Some(_), Some(_)) if self.reconnecting() && self.first_run.is_some() => {
                 self.first_run_place(palette, top, cx)
             }
+            (Some(_), Some(_)) if self.reconnecting() && self.pages_shown() => {
+                self.pages_place(palette, top, window, cx)
+            }
             (Some(_), Some(model)) if self.reconnecting() => {
                 self.main_place(model, palette, top, window, cx)
             }

@@ -364,3 +364,54 @@ fn another_yard_and_the_next_start_show_the_place_that_is_open(cx: &mut TestAppC
         assert_eq!(open, Some(id));
     });
 }
+
+/// The Pages stand as Work does where the yard that is opened reconnects, and
+/// not the row under them; its pages are read once it answers. Another tile
+/// leaves them for good.
+#[cfg(unix)]
+#[gpui::test]
+fn the_pages_stand_in_a_yard_that_reconnects(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    a_second_yard_of_jo(&second);
+    for yard in [&near, &second] {
+        yard.answer("Pages", r#"{"result": []}"#);
+    }
+    let file = two_yards(dir.path(), &second);
+    let (view, cx) = opened_at(env_on(&near, &file), &file, cx);
+    wait(cx, "both yards read", |cx| {
+        view.read_with(cx, |v, _| {
+            let held = v.held.get("second home");
+            v.model.is_some() && held.is_some_and(|held| held.model.is_some())
+        })
+    });
+    click_on(cx, "pages tile");
+    second.stop();
+    wait(cx, "the second yard away", |cx| {
+        view.read_with(cx, |v, _| v.held["second home"].down.is_some())
+    });
+    cx.simulate_keystrokes("secondary-2");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(v.yard == "second home" && v.reconnecting() && v.pages_shown());
+        assert_eq!(v.pages.list_asked.0, 0);
+    });
+    assert!(drawn(cx, "pages rows") && window_has_keys(&view, cx));
+    // The yard answers again.
+    view.update(cx, |v, cx| {
+        v.down = None;
+        cx.notify();
+    });
+    wait(cx, "its pages asked for", |cx| {
+        view.read_with(cx, |v, _| v.pages.list_asked.0 == 1)
+    });
+    view.update(cx, |v, cx| {
+        v.down = Some("away".into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click_on(cx, "rail chat");
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |v, _| v.pages_shown() || v.pages.open));
+}
