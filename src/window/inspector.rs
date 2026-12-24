@@ -293,7 +293,7 @@ impl Footplate {
                 stage,
             } = &open.subject
             && self.model.as_ref().is_some_and(|m| {
-                m.flow(depot, flow, flow_type)
+                m.flow_now(depot, flow, flow_type)
                     .is_some_and(|f| f.stages.iter().any(|s| s.stage == *stage))
             })
         {

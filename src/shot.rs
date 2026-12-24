@@ -381,7 +381,10 @@ pub const STATES: &[&str] = &[
     "build-prompt-edit",
     "build-prompt-review",
     "build-command-card",
-    "build-flow-card",
+    "build-role",
+    "build-flow-review",
+    "build-flow-saved",
+    "build-flow-refused",
     "build-plus-types",
     "build-plus-ready",
     "build-plus-pick",
@@ -389,7 +392,6 @@ pub const STATES: &[&str] = &[
     "build-typed-added",
     "build-repo-review",
     "build-repo-saved",
-    "build-repo-refused",
     "build-repo-flow",
     "crew-context",
     "crew-prime",
@@ -2885,8 +2887,11 @@ fn populate(yard: &Yard, state: &str) {
             yard.answer_for("Line", "depot", "yardr", &build_line(state).to_string());
             yard.answer("ReadyStages", &ready_stages().to_string());
         }
-        // A repository's files, read and saved in place; the refused save is
-        // a push the remote did not take.
+        // The flow someone else saved since it was read.
+        if state == "build-flow-refused" {
+            yard.answer("PutDepotFlow", r#"{"error": {"code": "error", "message": "the flow of yardr is not as it was read: review was changed since, so nothing is saved: read the Line again"}}"#);
+        }
+        // A repository's flow file, read in place.
         if state.starts_with("build-repo-") {
             yard.repository(
                 "yardr",
@@ -2897,16 +2902,6 @@ fn populate(yard: &Yard, state: &str) {
                     (".yardr/flows/default.flow", BUILD_REPO_FLOW),
                 ],
             );
-            if state == "build-repo-refused" {
-                yard.answer_for(
-                    "DepotFile",
-                    "read_at",
-                    BUILD_REPO_COMMIT,
-                    &json!({"error": {"code": "error", "message":
-                        "origin took no push of main: it moved since. Nothing was saved."}})
-                    .to_string(),
-                );
-            }
         }
         // The drawer's depot reads the same way: footplate's default
         // flow at new, with its stage file, its serving group and the
@@ -3083,7 +3078,10 @@ fn populate(yard: &Yard, state: &str) {
         | "build-prompt-edit"
         | "build-prompt-review"
         | "build-command-card"
-        | "build-flow-card"
+        | "build-role"
+        | "build-flow-review"
+        | "build-flow-saved"
+        | "build-flow-refused"
         | "build-plus-types"
         | "build-plus-ready"
         | "build-plus-pick"
@@ -3091,7 +3089,6 @@ fn populate(yard: &Yard, state: &str) {
         | "build-typed-added"
         | "build-repo-review"
         | "build-repo-saved"
-        | "build-repo-refused"
         | "build-repo-flow"
         | "crew-context"
         | "crew-prime"
@@ -6152,7 +6149,10 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-prompt-edit"
             | "build-prompt-review"
             | "build-command-card"
-            | "build-flow-card"
+            | "build-role"
+            | "build-flow-review"
+            | "build-flow-saved"
+            | "build-flow-refused"
             | "build-plus-types"
             | "build-plus-ready"
             | "build-plus-pick"
@@ -6160,7 +6160,6 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-typed-added"
             | "build-repo-review"
             | "build-repo-saved"
-            | "build-repo-refused"
             | "build-repo-flow"
     )
 }
@@ -6351,9 +6350,14 @@ fn build_line(state: &str) -> serde_json::Value {
             | "build-prompt-edit"
             | "build-prompt-review"
             | "build-command-card"
+            | "build-role"
     ) || state.starts_with("build-repo-")
+        || state.starts_with("build-flow-")
     {
         build_texts(&mut default);
+    }
+    if state == "build-role" || state.starts_with("build-flow-") {
+        build_roles(&mut default);
     }
     if state.starts_with("build-repo-") {
         default["source"] = json!(format!("repo@{}", &BUILD_REPO_COMMIT[..7]));
@@ -6396,6 +6400,28 @@ pub(crate) fn build_review_edited() -> String {
             "what must change in the note.",
             "what must change in the note, one line each.",
         )
+}
+
+/// Gives the default flow the roles its stages are worked by, and the other
+/// places that follow it: `review` at a number of the depot's own, off its
+/// seats' pace and with a rule for some beads.
+fn build_roles(flow: &mut serde_json::Value) {
+    flow["digest"] = json!("f-1");
+    flow["governs"] = json!([{"depot": "yardr", "type": ""},
+        {"depot": "signalbox-view", "type": ""}, {"depot": "yardr-internal", "type": ""}]);
+    let stages = flow["stages"].as_array_mut().into_iter().flatten();
+    for stage in stages {
+        stage["role"] = match stage["stage"].as_str() {
+            Some("backlog") => json!({"role": "shaper"}),
+            Some("new") => json!({"role": "builder", "max": 3}),
+            Some("review") => json!({"role": "reviewer", "max": 2, "pace": "off",
+                "for": [{"when": "label:security", "role": "auditor"}]}),
+            _ => continue,
+        };
+        if stage["stage"] == "review" {
+            stage["depot_max"] = json!(4);
+        }
+    }
 }
 
 /// Gives the stages of the default flow the texts the panel shots read: the
@@ -8490,7 +8516,10 @@ mod tests {
                 | "build-prompt-edit"
                 | "build-prompt-review"
                 | "build-command-card"
-                | "build-flow-card"
+                | "build-role"
+                | "build-flow-review"
+                | "build-flow-saved"
+                | "build-flow-refused"
                 | "build-plus-types"
                 | "build-plus-ready"
                 | "build-plus-pick"
@@ -8498,7 +8527,6 @@ mod tests {
                 | "build-typed-added"
                 | "build-repo-review"
                 | "build-repo-saved"
-                | "build-repo-refused"
                 | "build-repo-flow" => {
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
@@ -8533,11 +8561,7 @@ mod tests {
                             "{state}"
                         );
                         assert_eq!(typed.stages.len(), 4, "{state}");
-                        assert_eq!(
-                            crate::model::line_flow_door(typed),
-                            crate::model::FlowDoor::Card,
-                            "{state}"
-                        );
+                        assert!(crate::model::line_stage_source(typed).editable(), "{state}");
                     }
                     let stages = &line.flows[0].stages;
                     let (exits, ways) = crate::model::build_routes(stages);
@@ -8567,7 +8591,6 @@ mod tests {
                                     | "build-depots"
                                     | "build-hover"
                                     | "build-added"
-                                    | "build-flow-card"
                                     | "build-plus-types"
                                     | "build-plus-ready"
                                     | "build-plus-pick"

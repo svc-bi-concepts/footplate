@@ -759,6 +759,17 @@ pub struct LineFlow {
     /// `repo@<commit>`, `repo (directory)`, `pack <name>` or `store`.
     #[serde(default)]
     pub source: String,
+    /// What a save of the flow names as the flow it was read as
+    /// (`PutDepotFlow`'s `read`), to be compared and never taken apart: it
+    /// moves with the flow, with the depot's pointers and with the
+    /// repository's flows. Empty from a yard that saves no flow.
+    #[serde(default)]
+    pub digest: String,
+    /// Every depot and bead type that follows the flow, this one among them:
+    /// a save of it changes them all. Empty from a yard from before the
+    /// field.
+    #[serde(default, deserialize_with = "or_default")]
+    pub governs: Vec<FlowPlace>,
     /// The directory a dir depot's directory flow was read from;
     /// empty on any other flow.
     #[serde(default)]
@@ -779,6 +790,99 @@ pub struct LineFlow {
     pub warnings: Vec<String>,
     #[serde(default, deserialize_with = "or_default")]
     pub stages: Vec<LineStage>,
+}
+
+/// One place a flow governs: a depot's own beads, or with a `type` its beads
+/// of that type.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct FlowPlace {
+    pub depot: String,
+    #[serde(default, rename = "type", deserialize_with = "or_default")]
+    pub bead_type: String,
+}
+
+/// What a flow says of a stage beside its moves: the role that works it, and
+/// how many of its beads run at once and at what pace. A save of a flow
+/// carries the record of every stage, and one left out of it is removed: so
+/// what a later yard adds to a record is kept in `more` and goes back as it
+/// came.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StageRole {
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub role: String,
+    /// How many of the stage's beads run at once; none where it sets no
+    /// number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u64>,
+    /// `off` where the stage waives its seats' conditions; empty where it
+    /// says nothing, which holds the stage to them.
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub pace: String,
+    /// What is said otherwise for some beads, in order, as the yard wrote it.
+    #[serde(
+        default,
+        rename = "for",
+        deserialize_with = "or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub entries: Vec<RoleEntry>,
+    #[serde(flatten)]
+    pub more: Map<String, Value>,
+}
+
+/// One `for` entry of a stage's record: which beads it is of, and the role
+/// and pace it sets for them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoleEntry {
+    pub when: String,
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub role: String,
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub pace: String,
+    #[serde(flatten)]
+    pub more: Map<String, Value>,
+}
+
+/// What one save of a line sends in `PutDepotFlow`: the place it is of, the
+/// flow whole where its moves, stages or roles change, and the stage texts
+/// that change with it. Neither of the two is the call that has the depot go
+/// back to its repository, which no save here makes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FlowSave {
+    pub depot: String,
+    /// The bead type whose flow it is; empty for the depot's own.
+    pub bead_type: String,
+    /// The digest of the flow as the `Line` gave it, or `none`.
+    pub read: String,
+    /// The flow in the JSON the yard reads; none where the texts alone are
+    /// saved.
+    pub flow: Option<Value>,
+    pub files: Vec<FlowText>,
+}
+
+/// One stage text of a [`FlowSave`], whole, with the digest it was read at:
+/// `none` where the stage had no text, empty from a yard that named none.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FlowText {
+    pub stage: String,
+    pub text: String,
+    pub read: String,
 }
 
 /// The repository file a store flow stands in front of, as the yard reads
@@ -823,6 +927,17 @@ pub struct LineStage {
     pub warnings: Vec<String>,
     #[serde(default)]
     pub stage_file: Option<LineStageFile>,
+    /// What the flow says of who works the stage; absent where it says
+    /// nothing.
+    #[serde(default)]
+    pub role: Option<StageRole>,
+    /// The depot's own number for the stage, which is in force before the
+    /// flow's; absent where it has none.
+    #[serde(default)]
+    pub depot_max: Option<u64>,
+    /// The depot's own pace for it, likewise.
+    #[serde(default, deserialize_with = "or_default")]
+    pub depot_pace: String,
 }
 
 /// How work in a stage can end, as the flow offers it.
@@ -957,7 +1072,7 @@ pub struct LinePrompt {
 /// A stage's file: its path as `flow show` names it, and its text whole,
 /// with the digest the yard holds it under, the text it stood as before
 /// its last save where the yard kept one, and what the yard found wrong
-/// with it. `PutStageFile` answers the same shape for the file it wrote.
+/// with it.
 /// Every field past the text is absent from a yard from before stage
 /// files were edited, and reads as empty there.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -966,7 +1081,7 @@ pub struct LineStageFile {
     #[serde(default)]
     pub text: String,
     /// The text's sha256 as 64 lowercase hex digits: what a save names as
-    /// the file it was written over (`expect_digest`).
+    /// the file it was written over (`FlowText::read`).
     #[serde(default)]
     pub digest: String,
     /// The digest of the text the file stood as before its last save;
@@ -1591,9 +1706,13 @@ pub struct GroupConfig {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Route {
     pub id: String,
-    /// The stage whose beads the route takes.
-    #[serde(default)]
+    /// The stage whose beads the route takes; empty where it is a seat's.
+    #[serde(default, deserialize_with = "or_default")]
     pub stage: String,
+    /// The role whose work the route takes, where it is a seat: such a route
+    /// names no stage, and serves each stage whose flow names the role.
+    #[serde(default, deserialize_with = "or_default")]
+    pub role: String,
     /// The bead type it takes; none takes any.
     #[serde(default, rename = "type")]
     pub bead_type: Option<String>,
@@ -5684,36 +5803,45 @@ impl Client {
         self.answer("ReadyStages", json!({ "type": stage_type }))
     }
 
-    /// Writes a store flow's stage file: `text` whole, over the file the
-    /// read named by `expect_digest` (its digest, `none` where no file
-    /// stands, or empty to take whatever stands), and answers the file as
-    /// it now stands, with the text it replaced as its prior and a
-    /// `warning` where its `## Ask` is broken: the yard saves such a file
-    /// all the same. A file that moved since the read is refused, in the
-    /// yard's words. `weighed` is the client's word that its person saw
-    /// the change's weight and passed its gate: the yard refuses a write
-    /// without it. It goes only where it is said, as for every weighty
-    /// call. Not a read: a timeout on it may have written the file.
-    pub fn put_stage_file(
+    /// Saves the flow of a depot or of one of its bead types, the stage texts
+    /// that change with it, or the texts alone, in one write that is in force
+    /// at once, and answers the flow as it now stands, which has another name
+    /// where the place had none of its own before. Anything of it that moved
+    /// since it was read is refused in the yard's words, with nothing
+    /// written. `weighed` is the client's word that its person saw the
+    /// change's weight and passed its gate: the yard refuses a write without
+    /// it. Not a read: a timeout on it may have saved the flow.
+    pub fn put_depot_flow(
         &self,
-        flow: &str,
-        stage: &str,
-        text: &str,
-        expect_digest: &str,
+        save: &FlowSave,
         actor: &str,
         weighed: bool,
-    ) -> Result<LineStageFile> {
+    ) -> Result<Option<LineFlow>> {
         let mut args = json!({
-            "flow": flow,
-            "stage": stage,
-            "text": text,
-            "expect_digest": expect_digest,
+            "depot": save.depot,
+            "read": save.read,
             "actor": actor,
         });
+        if !save.bead_type.is_empty() {
+            args["type"] = json!(save.bead_type);
+        }
+        if let Some(flow) = &save.flow {
+            args["flow"] = flow.clone();
+        }
+        if !save.files.is_empty() {
+            let file = |file: &FlowText| {
+                let mut sent = json!({"stage": file.stage, "text": file.text});
+                if !file.read.is_empty() {
+                    sent["read"] = json!(file.read);
+                }
+                sent
+            };
+            args["files"] = save.files.iter().map(file).collect();
+        }
         if weighed {
             args["weighed"] = json!(true);
         }
-        self.answer("PutStageFile", args)
+        self.answer("PutDepotFlow", args)
     }
 
     /// Changes a group at once, with no card, as `yardr group set` does on
@@ -12138,75 +12266,107 @@ mod tests {
         assert!(group.card);
     }
 
-    /// A stage file is written in its own call, by name on the socket and
-    /// at an address alike (the yard has no positional form of it): the
-    /// flow, the stage, the text whole, the file it was read over and the
-    /// operator, with the client's word that its person passed the gate
-    /// only where it is said. The yard answers the file as it now stands,
-    /// the text it replaced and any warning of its `## Ask`, and says no in
-    /// its own words, whole.
+    /// A flow is saved in one call, by name on the socket and at an address
+    /// alike: the place, the flow whole, the texts that go with it, each over
+    /// what was read, and the operator, with the client's word that its person
+    /// passed the gate only where it is said. A text alone goes with no flow,
+    /// and a depot's own flow with no type. The yard answers the flow as it
+    /// now stands, and says no in its own words, whole.
     #[test]
-    fn a_stage_file_is_put_by_name_over_the_digest_it_was_read_at() {
+    fn a_depot_s_flow_is_put_by_name_over_what_was_read() {
         let digest = "d1".repeat(32);
         for yard in [Yard::start(), Yard::start_tcp()] {
             let client = yard.client();
             let way = client.place();
-            let put = |over: &str, weighed: bool| {
-                client.put_stage_file("default", "new", "Go.\n", over, "jo", weighed)
+            let flow = json!({"stages": ["new", "done"], "transitions": {"new": ["done"]},
+                "terminal": ["done"], "roles": {"new": {"role": "builder"}}});
+            let mut save = FlowSave {
+                depot: "web".into(),
+                bead_type: "design".into(),
+                read: "aa-bb-cc".into(),
+                flow: Some(flow.clone()),
+                files: vec![
+                    FlowText {
+                        stage: "new".into(),
+                        text: "Go.\n".into(),
+                        read: digest.clone(),
+                    },
+                    FlowText {
+                        stage: "done".into(),
+                        text: "Say so.\n".into(),
+                        read: String::new(),
+                    },
+                ],
             };
             // A yard from before the call says so, as of any method.
-            let err = put(&digest, true).unwrap_err();
-            assert_eq!(err.to_string(), "no such method PutStageFile", "{way}");
+            let err = client.put_depot_flow(&save, "jo", true).unwrap_err();
+            assert_eq!(err.to_string(), "no such method PutDepotFlow", "{way}");
             yard.answer(
-                "PutStageFile",
-                &json!({"result": {
-                    "path": "/home/jo/.yardr/flows/default/new.md", "text": "Go.\n",
-                    "digest": "a3".repeat(32), "prior_digest": digest,
-                    "prior_text": "Start here.\n",
-                    "warning": "/home/jo/.yardr/flows/default/new.md: the ## Ask section is empty"}})
+                "PutDepotFlow",
+                &json!({"result": {"name": "web.design", "type": "design", "source": "store",
+                    "digest": "ee-ff-00", "governs": [{"depot": "web", "type": "design"}],
+                    "stages": [{"stage": "new", "next": ["done"], "terminal": false,
+                        "role": {"role": "builder", "max": 1, "pace": "off",
+                            "for": [{"when": "label eyes", "role": "designer", "why": "it shows"}]},
+                        "depot_max": 2, "depot_pace": "off"}]}})
                 .to_string(),
             );
-            let file = put(&digest, true).unwrap();
+            let saved = client.put_depot_flow(&save, "jo", true).unwrap().unwrap();
             assert_eq!(
-                yard.asked("PutStageFile").last(),
-                Some(&json!({"flow": "default", "stage": "new", "text": "Go.\n",
-                    "expect_digest": digest, "actor": "jo", "weighed": true})),
+                yard.asked("PutDepotFlow").last(),
+                Some(
+                    &json!({"depot": "web", "type": "design", "read": "aa-bb-cc", "flow": flow,
+                    "files": [{"stage": "new", "text": "Go.\n", "read": digest},
+                        {"stage": "done", "text": "Say so.\n"}],
+                    "actor": "jo", "weighed": true})
+                ),
                 "{way}"
             );
-            assert_eq!(file.path, "/home/jo/.yardr/flows/default/new.md", "{way}");
-            assert_eq!(file.digest, "a3".repeat(32), "{way}");
-            assert_eq!(file.prior_digest, digest, "{way}");
-            assert_eq!(file.prior_text, "Start here.\n", "{way}");
-            assert!(
-                file.warning.ends_with("the ## Ask section is empty"),
-                "{way}"
-            );
-            // A file that is not there yet is named `none`, and the
-            // client's word is left out where it is not said.
-            put("none", false).unwrap();
             assert_eq!(
-                yard.asked("PutStageFile").last(),
-                Some(&json!({"flow": "default", "stage": "new", "text": "Go.\n",
-                    "expect_digest": "none", "actor": "jo"})),
+                (saved.name.as_str(), saved.digest.as_str()),
+                ("web.design", "ee-ff-00"),
                 "{way}"
             );
-            // A write is no read: a timeout on it may have written the file.
-            assert!(!reads("PutStageFile"), "{way}");
+            assert_eq!(saved.governs[0].bead_type, "design", "{way}");
+            let stage = &saved.stages[0];
+            assert_eq!(
+                (stage.depot_max, stage.depot_pace.as_str()),
+                (Some(2), "off")
+            );
+            // A record goes back as it came, with what this window does not
+            // know of it.
+            assert_eq!(
+                serde_json::to_value(stage.role.as_ref().unwrap()).unwrap(),
+                json!({"role": "builder", "max": 1, "pace": "off",
+                    "for": [{"when": "label eyes", "role": "designer", "why": "it shows"}]}),
+                "{way}"
+            );
+            // The texts alone, on the depot's own flow, with the client's
+            // word left out where it is not said.
+            save.bead_type.clear();
+            save.flow = None;
+            save.files.truncate(1);
+            client.put_depot_flow(&save, "jo", false).unwrap();
+            assert_eq!(
+                yard.asked("PutDepotFlow").last(),
+                Some(&json!({"depot": "web", "read": "aa-bb-cc", "actor": "jo",
+                    "files": [{"stage": "new", "text": "Go.\n", "read": digest}]})),
+                "{way}"
+            );
+            // A write is no read: a timeout on it may have saved the flow.
+            assert!(!reads("PutDepotFlow"), "{way}");
             // The yard says no, in its words, whole.
-            let refusal = "stage file default/new changed since it was read: it is now 7c9e41d2b0a8, not d1d1d1d1d1d1. Nothing was written.";
+            let refusal = "the flow of web is not as it was read: a pointer to a flow changed since, so nothing is saved: read the Line again";
             yard.answer(
-                "PutStageFile",
+                "PutDepotFlow",
                 &json!({"error": {"code": "error", "message": refusal}}).to_string(),
             );
-            assert_eq!(
-                put(&digest, true).unwrap_err().to_string(),
-                refusal,
-                "{way}"
-            );
+            let err = client.put_depot_flow(&save, "jo", true).unwrap_err();
+            assert_eq!(err.to_string(), refusal, "{way}");
             // The yard went away over the call: no reply, and no word on
             // whether it wrote.
-            yard.answer_nothing("PutStageFile");
-            let err = put(&digest, true).unwrap_err();
+            yard.answer_nothing("PutDepotFlow");
+            let err = client.put_depot_flow(&save, "jo", true).unwrap_err();
             assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
         }
     }

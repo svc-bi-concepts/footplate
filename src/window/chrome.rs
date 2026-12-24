@@ -1185,9 +1185,10 @@ impl Footplate {
         self.build_cmd = None;
         self.build_plus = None;
         self.build_cards = None;
+        self.build_role = None;
+        self.build_kind = None;
         self.stage_edit = None;
         self.source_details = None;
-        self.build_destination = None;
         self.repo_opening = None;
         self.stage_saved = None;
         self.line_filing = false;
@@ -3058,16 +3059,18 @@ impl Footplate {
             return Some(self.inspector.scroll(self.bead_full, &self.drawer_scroll));
         }
         let model = self.model.as_ref()?;
+        // The type of the flow Build draws, which finds the one it is.
+        let kind = model.build_place().map(|(_, _, kind)| kind);
         match model.selected() {
-            Some(Selected::Flow(depot, flow, kind))
+            Some(Selected::Flow(depot, ..))
                 if model.building()
                     && self.build_cards.is_none()
                     && self.stage_edit.is_none()
                     && !self.build_pick.as_ref().is_some_and(|pick| {
-                        (&pick.depot, &pick.flow, &pick.flow_type) == (depot, flow, kind)
+                        pick.depot == *depot && Some(pick.flow_type.as_str()) == kind
                     })
                     && !self.build_plus.as_ref().is_some_and(|plus| {
-                        (&plus.depot, &plus.flow, &plus.flow_type) == (depot, flow, kind)
+                        plus.depot == *depot && Some(plus.flow_type.as_str()) == kind
                     }) =>
             {
                 Some(&self.build_scroll)
@@ -4531,7 +4534,7 @@ impl Footplate {
                                     Vec::new()
                                 });
                                 if session == this.session {
-                                    this.repo_line_read(&depot, cx);
+                                    this.line_read_under(&depot, cx);
                                 }
                                 // The editor's shots open once the line
                                 // is read: a debug build's alone.
@@ -5290,9 +5293,13 @@ impl Footplate {
             window.focus(&self.focus.clone(), cx);
             return;
         }
-        // Esc shuts Build's view of the cards a Save laid out: it holds no
-        // text, and nothing in it was mailed.
-        if self.build_cards.take().is_some() {
+        // Esc shuts Build's review of its changes: they stand on the line as
+        // they did.
+        if self.build_cards.is_some() {
+            self.build_close_cards(cx);
+            return;
+        }
+        if self.build_kind.take().is_some() {
             cx.notify();
             return;
         }

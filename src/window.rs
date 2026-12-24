@@ -587,14 +587,14 @@ pub struct Footplate {
     /// The naming of a stage a "+" was pressed for, while one stands: where
     /// the stage will stand and the field its name is typed in.
     build_plus: Option<build::BuildPlus>,
-    /// The depot whose changes Save laid out as cards, while that view
-    /// stands over the pane: what the yardmaster will be asked to file,
-    /// before the mail goes.
-    build_cards: Option<String>,
-    build_destination: Option<(
-        model::Destination,
-        Vec<(model::ChangeKey, model::RepositoryLine)>,
-    )>,
+    /// The review of a depot's changes, while it stands over the pane: a
+    /// flow with its Save, or what the yardmaster will be asked to file.
+    build_cards: Option<build::BuildSheet>,
+    /// The fields of who works the stage picked, made as its panel shows.
+    build_role: Option<build::BuildRole>,
+    /// The question for the bead type to give a flow of its own, while it
+    /// stands.
+    build_kind: Option<build::BuildKind>,
     /// The "+" held in the fill the pointer gives it, which a screenshot
     /// state sets, since a shot has no pointer: its place on the track.
     build_hot: Option<usize>,
@@ -1513,7 +1513,8 @@ impl Footplate {
             build_cmd: None,
             build_plus: None,
             build_cards: None,
-            build_destination: None,
+            build_role: None,
+            build_kind: None,
             build_hot: None,
             home_open: home::is_sample()
                 && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-context"),
@@ -23172,15 +23173,17 @@ yardr.dev
 
     /// Where the system offers no unlock, the stage's name typed back is
     /// the gate: with anything else the review says nothing was saved and
-    /// sends nothing. A save the yard refuses (a digest that moved, or a
-    /// yard from before the call) leaves the editor, its review and the
-    /// text typed as they were, with the yard's words; and a file the line
-    /// read again says is another holds the save, whatever is typed.
+    /// sends nothing. A save the yard refuses as stale leaves the text typed
+    /// under the yard's words, the line is read again and the review goes on
+    /// over the text that stands now, so that the next save goes. One with no
+    /// answer says it may have gone, and the line read again settles it. A
+    /// yard from before the call gets a bead with the text, and a stage gone
+    /// from the line holds the save.
     #[gpui::test]
     fn a_stage_file_save_the_yard_refuses_or_that_moved_keeps_what_was_typed(
         cx: &mut TestAppContext,
     ) {
-        use stagefile::StageStep::{Edit, Review};
+        use stagefile::StageStep::Review;
         let path = "/home/jo/.yardr/flows/default/new.md";
         let line = |text: &str| {
             json!({"result": {"depot": "yardr", "kind": "git", "flows": [
@@ -23215,7 +23218,7 @@ yardr.dev
         }
         click_on(cx, "context stage editor confirm");
         cx.run_until_parked();
-        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
         let said = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| {
                 v.stage_edit.as_ref().and_then(|edit| edit.said.clone())
@@ -23231,105 +23234,135 @@ yardr.dev
         cx.simulate_input("review");
         click_on(cx, "context stage editor confirm");
         cx.run_until_parked();
-        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
 
-        // A save the yard refuses because the file moved says so in the
-        // yard's words, and the review and the text stay.
-        let moved = "stage file default/new changed since it was read: it is now 7c9e41d2b0a8, not 3b1d90e4a6c2. Nothing was written.";
-        yard.answer(
-            "PutStageFile",
-            &json!({"error": {"code": "error", "message": moved}}).to_string(),
-        );
-        click_on(cx, "context stage editor review typeback");
-        cx.simulate_keystrokes("secondary-a");
-        cx.simulate_input("new");
-        click_on(cx, "context stage editor confirm");
-        wait(cx, "the refusal", |_| yard.asked("PutStageFile").len() == 1);
-        wait(cx, "its words", |cx| {
-            said(&view, cx).is_some_and(|said| said.starts_with("not saved: "))
-        });
-        assert_eq!(said(&view, cx), Some(format!("not saved: {moved}")));
-        assert_eq!(stage_step(&view, cx), Some(Review));
+        // Someone else wrote the file: the yard refuses, in its words, and
+        // the line read again stands under what was typed.
+        let theirs = "Start here.\nSomeone else was here.\n";
+        yard.answer_for("Line", "depot", "yardr", &line(theirs));
+        let confirm = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            click_on(cx, "context stage editor review typeback");
+            cx.simulate_keystrokes("secondary-a");
+            cx.simulate_input("new");
+            click_on(cx, "context stage editor confirm");
+            wait(cx, "the answer and the line", |cx| {
+                view.read_with(cx, |v, _| {
+                    v.stage_edit.as_ref().is_none_or(|edit| !edit.sending)
+                        && !v.model.as_ref().unwrap().line_rereading()
+                })
+            });
+        };
+        confirm(&view, cx);
+        assert_eq!(yard.asked("PutDepotFlow").len(), 1);
+        assert_eq!(yard.asked("Line").len(), 2);
         assert_eq!(
-            stage_typed(&view, cx).as_deref(),
-            Some("Start here, then test.\n")
+            said(&view, cx).as_deref(),
+            Some(
+                "Not saved: the text of stage new is not as it was read, so nothing is saved: read the Line again"
+            )
         );
-        view.read_with(cx, |v, _| assert!(!v.stage_edit.as_ref().unwrap().sending));
+        assert!(drawn(cx, "context stage editor followed"));
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        let typed = "Start here, then test.\n";
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+        // The review is over the text that stands now: both its lines go.
+        view.read_with(cx, |v, _| {
+            let edit = v.stage_edit.as_ref().unwrap();
+            assert_eq!(edit.over_text, theirs);
+            assert_eq!(edit.over_digest, crate::fake::digest(theirs));
+        });
+        assert!(drawn(cx, "context stage editor review removed 1"));
         // The name is used up by a try, as the system's unlock is: it is
         // typed again for the next.
         click_on(cx, "context stage editor confirm");
         cx.run_until_parked();
-        assert_eq!(yard.asked("PutStageFile").len(), 1);
+        assert_eq!(yard.asked("PutDepotFlow").len(), 1);
 
-        // A yard from before the call refuses it as it does any method
-        // it does not have, and the editor stays the same way.
+        // No answer: it may have been saved, and the line, which has not the
+        // text, says it was not. The text stays for another try.
+        let lost = json!({"error": {"code": "no_answer", "message": "the yard did not answer"}});
+        yard.answer_once_status("PutDepotFlow", 200, &lost.to_string());
+        confirm(&view, cx);
+        assert_eq!(yard.asked("Line").len(), 3);
+        assert_eq!(said(&view, cx).as_deref(), Some(stagefile::NOT_LANDED));
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+        // The next one went, though its answer was lost as well: the line has
+        // the text, so the editor shuts and says it is in force.
+        yard.answer_once_status("PutDepotFlow", 200, &lost.to_string());
+        yard.answer_for("Line", "depot", "yardr", &line(typed));
+        confirm(&view, cx);
+        view.read_with(cx, |v, _| {
+            assert!(v.stage_edit.is_none());
+            assert_eq!(
+                v.stage_saved.as_ref().unwrap().words,
+                "Saved. In force for yardr now."
+            );
+        });
+
+        // A yard from before the call says it is older than saving here, and
+        // the text goes in a bead.
         yard.answer(
-            "PutStageFile",
-            r#"{"error": {"code": "error", "message": "no such method PutStageFile"}}"#,
+            "PutDepotFlow",
+            r#"{"error": {"code": "error", "message": "no such method PutDepotFlow"}}"#,
         );
-        click_on(cx, "context stage editor review typeback");
-        cx.simulate_input("new");
-        click_on(cx, "context stage editor confirm");
-        wait(cx, "the old yard", |_| {
-            yard.asked("PutStageFile").len() == 2
-        });
-        wait(cx, "its words", |cx| {
-            said(&view, cx).is_some_and(|said| said.ends_with("no such method PutStageFile"))
-        });
-        assert_eq!(
-            said(&view, cx).as_deref(),
-            Some("not saved: no such method PutStageFile")
-        );
+        yard.answer("FileBead", &role_bead_filed());
+        click_on(cx, "context stage edit");
+        stage_type(&view, cx, "Start here, then rest.\n");
+        click_on(cx, "context stage editor save");
+        assert!(!drawn(cx, "context stage editor bead"));
+        confirm(&view, cx);
+        assert_eq!(said(&view, cx).as_deref(), Some(model::PUT_FLOW_TOO_OLD));
         assert_eq!(
             stage_typed(&view, cx).as_deref(),
-            Some("Start here, then test.\n")
+            Some("Start here, then rest.\n")
         );
-        assert_eq!(stage_step(&view, cx), Some(Review));
+        click_on(cx, "context stage editor bead");
+        wait(cx, "the bead", |cx| {
+            view.read_with(cx, |v, _| v.stage_edit.is_none())
+        });
+        let filed = yard.asked("FileBead");
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0]["title"], "Change the instructions of new in yardr");
+        let body = filed[0]["body"].as_str().unwrap();
+        assert!(body.contains("Start here, then rest."), "{body}");
+        assert!(drawn(cx, "context stage saved"));
 
-        // A line read again that says the file is another holds the save:
-        // the editor says so, Confirm save and Save… send nothing, and the
-        // text typed stays for the person to copy.
+        // The stage is gone from the line: the editor says so and saves
+        // nothing, and the text stays for the person to copy.
+        click_on(cx, "context stage edit");
+        stage_type(&view, cx, "Rest.\n");
+        click_on(cx, "context stage editor save");
+        let sent = yard.asked("PutDepotFlow").len();
         yard.answer_for(
             "Line",
             "depot",
             "yardr",
-            &line("Start here.\nSomeone else was here.\n"),
+            &json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+                stage_flow("default", "", "store", &[("other", None)])], "crew": []}})
+            .to_string(),
         );
         view.update(cx, |v, cx| v.change(cx, |m| m.reread_line("yardr")));
-        wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
-        wait(cx, "the moved file", |cx| {
-            drawn(cx, "context stage editor moved")
+        wait(cx, "the line without it", |cx| {
+            view.read_with(cx, |v, _| {
+                let line = v.model.as_ref().unwrap().line_read_for("yardr");
+                line.is_some_and(|line| line.flows[0].stages[0].stage == "other")
+            })
         });
-        click_on(cx, "context stage editor review typeback");
-        cx.simulate_input("new");
-        click_on(cx, "context stage editor confirm");
+        view.update(cx, |v, cx| v.confirm_stage_edit(cx));
         cx.run_until_parked();
-        assert_eq!(yard.asked("PutStageFile").len(), 2);
-        click_on(cx, "context stage editor back");
-        assert_eq!(stage_step(&view, cx), Some(Edit));
-        click_on(cx, "context stage editor save");
-        assert_eq!(stage_step(&view, cx), Some(Edit));
-        assert_eq!(
-            stage_typed(&view, cx).as_deref(),
-            Some("Start here, then test.\n")
-        );
-        // Cancel drops it, and Edit opens over the text that stands now.
-        click_on(cx, "context stage editor cancel");
-        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
-        click_on(cx, "context stage edit");
-        assert_eq!(
-            stage_typed(&view, cx).as_deref(),
-            Some("Start here.\nSomeone else was here.\n")
-        );
+        assert_eq!(yard.asked("PutDepotFlow").len(), sent);
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some("Rest.\n"));
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
     }
 
     /// The context drawer's Stage tab draws the same section and editor
     /// over the stage it stands on. A pack's stage file edits in place
     /// through the review and the gate (here the stage's name typed back) and
     /// saves with `weighed`, and Restore prior text… puts back the text it
-    /// replaced. A repository's stage file opens on the file itself and saves
-    /// as one commit; a folder's names the file to edit.
+    /// replaced. A repository's saves in the yard too, over the text the line
+    /// read, and so does a folder's: neither is asked where it goes, and the
+    /// depot follows the yard's flow from then on.
     #[gpui::test]
     fn the_context_drawer_s_stage_tab_edits_a_packs_stage_file_and_a_repository_s_in_place(
         cx: &mut TestAppContext,
@@ -23349,25 +23382,17 @@ yardr.dev
               "crew": []}})
             .to_string(),
         );
-        yard.answer_for(
-            "Line",
-            "depot",
-            "notes",
-            &json!({"result": {"depot": "notes", "kind": "git", "flows": [
-                stage_flow("main", "", "repo@abcdef0", &[
-                    ("inbox", Some(stage_file_read(
-                        ".yardr/flows/main/inbox.md", "Sort for jo.\n", "", "")))]),
-                stage_flow("folder", "", "repo (directory)", &[
-                    ("inbox", Some(stage_file_read("inbox.md", "Sort.\n", "", "")))])],
-              "crew": []}})
-            .to_string(),
-        );
-        let read_at = "abcdef01".repeat(5);
-        yard.repository(
-            "notes",
-            &read_at,
-            &[(".yardr/flows/main/inbox.md", "Sort for {{operator}}.\n")],
-        );
+        for (depot, source, text) in [
+            ("notes", "repo@abcdef0", "Sort for jo.\n"),
+            ("folder", "repo (directory)", "Sort.\n"),
+        ] {
+            let file = stage_file_read("inbox.md", text, "", "");
+            let mut flow = stage_flow("main", "", source, &[("inbox", Some(file))]);
+            flow["digest"] = "f-1".into();
+            let line = json!({"result": {"depot": depot, "kind": "git", "flows": [flow],
+                                         "crew": []}});
+            yard.answer_for("Line", "depot", depot, &line.to_string());
+        }
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1440.), px(1600.)));
         to_timetable(&view, cx);
@@ -23407,13 +23432,13 @@ yardr.dev
         click_on(cx, "context stage editor review typeback");
         cx.simulate_input("new");
         click_on(cx, "context stage editor confirm");
-        wait(cx, "the save", |_| yard.asked("PutStageFile").len() == 1);
+        wait(cx, "the save", |_| yard.asked("PutDepotFlow").len() == 1);
         assert_eq!(
-            yard.asked("PutStageFile"),
-            vec![
-                json!({"flow": "managed", "stage": "new", "text": "Begin.\nThen test.\n",
-                "expect_digest": crate::fake::digest("Begin.\n"), "actor": "jo", "weighed": true})
-            ]
+            yard.asked("PutDepotFlow"),
+            vec![json!({"depot": "yardr", "read": "", "files": [
+                    {"stage": "new", "text": "Begin.\nThen test.\n",
+                     "read": crate::fake::digest("Begin.\n")}],
+                    "actor": "jo", "weighed": true})]
         );
         wait(cx, "the drawer's line again", |_| {
             yard.asked("Line").len() == 2
@@ -23428,89 +23453,67 @@ yardr.dev
         click_on(cx, "context stage editor review typeback");
         cx.simulate_input("new");
         click_on(cx, "context stage editor confirm");
-        wait(cx, "the restore", |_| yard.asked("PutStageFile").len() == 2);
+        wait(cx, "the restore", |_| yard.asked("PutDepotFlow").len() == 2);
         assert_eq!(
-            yard.asked("PutStageFile")[1],
-            json!({"flow": "managed", "stage": "new", "text": "Begin.\n",
-                "expect_digest": crate::fake::digest("Begin.\nThen test.\n"),
-                "actor": "jo", "weighed": true})
+            yard.asked("PutDepotFlow")[1]["files"],
+            json!([{"stage": "new", "text": "Begin.\n",
+                "read": crate::fake::digest("Begin.\nThen test.\n")}])
         );
 
-        // A repository's stage file opens on the file itself, which has the
-        // operator's name as the repository keeps it, and its Save is one
-        // commit over the commit it was read at.
-        let open = |view: &Entity<Footplate>, cx: &mut VisualTestContext, flow: &str| {
+        // A repository's stage file and a folder's: the text the line read,
+        // saved over its digest, with nothing asked of the repository.
+        for (n, depot, text) in [(2, "notes", "Sort for jo.\n"), (3, "folder", "Sort.\n")] {
             view.update(cx, |v, cx| {
                 v.open_context(
-                    "notes".into(),
-                    flow.into(),
+                    depot.into(),
+                    "main".into(),
                     String::new(),
                     "inbox".into(),
                     cx,
                 )
             });
-            wait(cx, "the repository's line", |cx| {
+            wait(cx, "the depot's line", |cx| {
                 view.read_with(cx, |v, _| {
-                    v.model
-                        .as_ref()
-                        .is_some_and(|m| m.line_read_for("notes").is_some())
+                    (v.model.as_ref()).is_some_and(|m| m.line_read_for(depot).is_some())
                 })
             });
-        };
-        open(&view, cx, "main");
-        assert!(!drawn(cx, "context stage folder"));
-        click_on(cx, "context stage edit");
-        wait(cx, "the file", |cx| drawn(cx, "context stage editor"));
-        assert_eq!(
-            yard.asked("DepotFile"),
-            vec![json!({"depot": "notes", "path": ".yardr/flows/main/inbox.md"})]
-        );
-        assert_eq!(
-            stage_typed(&view, cx).as_deref(),
-            Some("Sort for {{operator}}.\n")
-        );
-        let typed = "Sort for {{operator}}.\nThen file it.\n";
-        stage_type(&view, cx, typed);
-        click_on(cx, "context stage editor save");
-        assert_eq!(stage_step(&view, cx), Some(Review));
-        assert!(drawn(cx, "context stage editor review diff"));
-        assert!(drawn(cx, "context stage editor review weight"));
-        assert!(!drawn(cx, "context stage editor bead"));
-        // An unlock that is cancelled saves nothing, and the review stands
-        // as it was.
-        unlock_as(&view, cx, true, false);
-        click_on(cx, "context stage editor confirm");
-        cx.run_until_parked();
-        assert_eq!(yard.asked("DepotFile").len(), 1);
-        assert_eq!(stage_step(&view, cx), Some(Review));
-        view.read_with(cx, |v, _| assert!(!v.stage_edit.as_ref().unwrap().sending));
-        unlock_as(&view, cx, true, true);
-        click_on(cx, "context stage editor confirm");
-        wait(cx, "the saved line", |cx| drawn(cx, "context stage saved"));
-        assert_eq!(
-            yard.asked("DepotFile")[1..],
-            [
-                json!({"depot": "notes", "path": ".yardr/flows/main/inbox.md", "text": typed,
-                "read_at": read_at, "actor": "jo", "weighed": true})
-            ]
-        );
-        assert_eq!(yard.asked("PutStageFile").len(), 2);
-        view.read_with(cx, |v, _| {
-            assert!(v.stage_edit.is_none());
-            let words = &v.stage_saved.as_ref().unwrap().words;
-            assert!(
-                words.starts_with("Saved: commit ")
-                    && words.ends_with(" on main of notes, pushed to origin."),
-                "{words}"
+            click_on(cx, "context stage edit");
+            assert_eq!(stage_typed(&view, cx).as_deref(), Some(text));
+            let typed = format!("{text}Then file it.\n");
+            stage_type(&view, cx, &typed);
+            click_on(cx, "context stage editor save");
+            assert_eq!(stage_step(&view, cx), Some(Review));
+            // An unlock that is cancelled saves nothing, and the review
+            // stands as it was.
+            unlock_as(&view, cx, true, false);
+            click_on(cx, "context stage editor confirm");
+            cx.run_until_parked();
+            assert_eq!(yard.asked("PutDepotFlow").len(), n);
+            assert_eq!(stage_step(&view, cx), Some(Review));
+            unlock_as(&view, cx, true, true);
+            click_on(cx, "context stage editor confirm");
+            wait(cx, "the saved line", |cx| drawn(cx, "context stage saved"));
+            assert_eq!(
+                yard.asked("PutDepotFlow")[n],
+                json!({"depot": depot, "read": "f-1", "files": [
+                    {"stage": "inbox", "text": typed, "read": crate::fake::digest(text)}],
+                    "actor": "jo", "weighed": true})
             );
-        });
-
-        // A folder's stage file has no Edit: its line names the file.
-        open(&view, cx, "folder");
-        wait(cx, "the folder's line", |cx| {
-            drawn(cx, "context stage folder")
-        });
-        assert!(!drawn(cx, "context stage edit"));
+            view.read_with(cx, |v, _| {
+                assert_eq!(
+                    v.stage_saved.as_ref().unwrap().words,
+                    format!("Saved. In force for {depot} now.")
+                );
+                let line = v.model.as_ref().unwrap().line_read_for(depot).unwrap();
+                assert_eq!(
+                    (line.flows[0].name.as_str(), line.flows[0].source.as_str()),
+                    (format!("{depot}.default").as_str(), "store")
+                );
+            });
+        }
+        for method in ["DepotFile", "FileBead", "Mail"] {
+            assert_eq!(yard.asked(method), Vec::<Value>::new(), "{method}");
+        }
     }
 
     /// A press on a station opens the stage's context drawer; a press
@@ -32686,6 +32689,22 @@ yardr.dev
         .to_string()
     }
 
+    /// The Flows and Line answers of a depot whose one flow is its
+    /// repository's, `repo` of `panel_line`.
+    fn repo_flows() -> String {
+        let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
+        let all = flows["result"]["depots"][0]["flows"].as_array_mut();
+        all.unwrap().remove(0);
+        flows.to_string()
+    }
+
+    fn repo_line() -> Value {
+        let mut line = panel_line("read");
+        line["result"]["flows"].as_array_mut().unwrap().remove(0);
+        line["result"]["flows"][0]["digest"] = "r-1".into();
+        line
+    }
+
     /// `n` lines of a list: a Markdown text that stands as one row each.
     fn numbered(what: &str, n: usize) -> String {
         (1..=n).map(|at| format!("- {what} {at}\n")).collect()
@@ -32877,7 +32896,8 @@ yardr.dev
             drawn(cx, "build stage proposed check")
         });
         view.read_with(cx, |v, _| assert!(v.build_plus.is_none()));
-        assert_eq!(counts(&view, cx), (4, 0));
+        // Its text goes with its flow, and is no change beside it.
+        assert_eq!(counts(&view, cx), (3, 0));
         view.read_with(cx, |v, _| {
             let keys: Vec<model::ChangeKey> = v
                 .model
@@ -33094,7 +33114,7 @@ yardr.dev
         wait(cx, "the panel again", |cx| {
             drawn(cx, "build read stagefile edit")
         });
-        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
 
         // Edit again: Save… is held until the text changes, then shows the
         // review, and Confirm save writes once, over the digest the file was
@@ -33110,14 +33130,15 @@ yardr.dev
         unlock_as(&view, cx, true, false);
         click_on(cx, "build stagefile review editor confirm");
         cx.run_until_parked();
-        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
         unlock_as(&view, cx, true, true);
         click_on(cx, "build stagefile review editor confirm");
-        wait(cx, "the save", |_| yard.asked("PutStageFile").len() == 1);
+        wait(cx, "the save", |_| yard.asked("PutDepotFlow").len() == 1);
         assert_eq!(
-            yard.asked("PutStageFile"),
-            vec![json!({"flow": "default", "stage": "review", "text": typed,
-                "expect_digest": crate::fake::digest(&first), "actor": "jo", "weighed": true})]
+            yard.asked("PutDepotFlow"),
+            vec![json!({"depot": "yardr", "read": "", "files": [
+                {"stage": "review", "text": typed, "read": crate::fake::digest(&first)}],
+                "actor": "jo", "weighed": true})]
         );
         // The sheet is gone, the line is read again and the panel reads what
         // the yard holds now.
@@ -33196,7 +33217,7 @@ yardr.dev
                 Some("new")
             )
         });
-        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
     }
 
     #[gpui::test]
@@ -33560,18 +33581,13 @@ yardr.dev
     /// A group's prompt is edited in place from Build, in a sheet, and saves
     /// as the drawer's does: no change stands on the line and nothing is
     /// mailed; a depot's own role file has the same sheet, and its save
-    /// files a bead. What Build proposes beside it: a command of several words,
-    /// and a stage added at a "+", whose name a question beside the track
-    /// asks for. Each stands on the line marked proposed. Save lays out the
-    /// two cards the yardmaster will be asked for, each with its weight line,
-    /// its command block and its change box, and mails nothing; Mail the
-    /// yardmaster then mails once, with both, and approves nothing. A
-    /// repository flow's stage is a bead the depot files, and the card for
-    /// it says so.
+    /// files a bead. What Build changes beside it: a command of several
+    /// words, and a stage added at a "+", whose name a question beside the
+    /// track asks for. Each stands on the line marked proposed. Review
+    /// changes saves the flow in one call and then lays out the card of the
+    /// command, which Mail the yardmaster mails once and approves nothing.
     #[gpui::test]
-    fn build_saves_a_prompt_in_place_and_lays_out_a_command_and_a_stage_as_cards(
-        cx: &mut TestAppContext,
-    ) {
+    fn build_saves_a_prompt_and_a_stage_and_lays_out_a_command_as_a_card(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &panel_flows());
@@ -33585,7 +33601,7 @@ yardr.dev
         yard.answer_for("Line", "depot", "yardr", &line.to_string());
         yard.answer("Mail", "{}");
         yard.answer("FileBead", &role_bead_filed());
-        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 1100., cx);
         let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().changes_count("yardr"))
         };
@@ -33763,153 +33779,82 @@ yardr.dev
             review < lint && lint < approved,
             "{review:?} {lint:?} {approved:?}"
         );
+        // The stage takes a press as any other: its panel opens.
         click_on(cx, "build stage lint");
         view.read_with(cx, |v, _| {
             assert_eq!(
                 v.build_pick.as_ref().map(|pick| pick.stage.as_str()),
-                Some("merged")
+                Some("lint")
             )
         });
 
-        // Save lays the two out and mails nothing: a card for each change,
-        // with its weight line, its command block and its change box, and
-        // under them Mail the yardmaster and Close.
+        // Review changes shows the flow first, with its Save, and says the
+        // command comes after it.
         click_on(cx, "build save");
-        wait(cx, "the cards", |cx| drawn(cx, "build card 1"));
+        wait(cx, "the review", |cx| drawn(cx, "build review 0"));
         assert!(carded(&view, cx));
+        assert!(drawn(cx, "build review rest") && drawn(cx, "build review weight"));
+        assert!(!drawn(cx, "build review others"));
+        assert!(!drawn(cx, "build card 0") && !drawn(cx, "build cards mail"));
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
+        click_on(cx, "build review save");
+        // Saved, the sheet goes on to the card of the command.
+        wait(cx, "the card", |cx| drawn(cx, "build card 0"));
+        let saves = yard.asked("PutDepotFlow");
+        assert_eq!(saves.len(), 1);
+        assert_eq!(
+            saves[0]["flow"]["stages"],
+            json!(["new", "review", "lint", "approved", "merged"])
+        );
         assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
-        for n in 0..2 {
-            for part in [
-                "build card",
-                "build card weight",
-                "build card question",
-                "build card command",
-                "build card words",
-            ] {
-                assert!(drawn(cx, &format!("{part} {n}")), "{part} {n}");
-            }
-            assert!(drawn(cx, &format!("build card {n} change diff")), "{n}");
+        assert_eq!(counts(&view, cx), (1, 0));
+        for part in ["weight", "question", "command", "words", "change"] {
+            let part = match part {
+                "change" => "build card 0 change diff".to_string(),
+                part => format!("build card {part} 0"),
+            };
+            assert!(drawn(cx, &part), "{part}");
         }
-        assert!(drawn(cx, "build card strip 1"));
-        assert!(drawn(cx, "build cards mail") && drawn(cx, "build cards close"));
+        assert!(!drawn(cx, "build card 1"));
         let (sheet, foot) = (
             bounds_of(cx, "build cards"),
             bounds_of(cx, "build cards mail"),
         );
         assert!(sheet.contains(&foot.center()), "{foot:?} in {sheet:?}");
+        // Under the line, what the save came to.
         view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            let asked: Vec<&str> = cards.iter().map(|card| card.question.as_str()).collect();
             assert_eq!(
-                asked,
-                ["Change what assembly runs?", "Add lint to default?"]
-            );
-            assert_eq!(
-                cards[0].command,
-                "yardr group set assembly 'cmd=scripts/assemble --squash'"
-            );
-            assert_eq!(cards[1].command, "yardr flow set default");
-            assert!(cards.iter().all(|card| card.weight.is_some()));
+                v.stage_saved.as_ref().unwrap().words,
+                "Saved. In force for yardr now."
+            )
         });
 
-        // Mail the yardmaster mails once, with both, and shuts the view.
+        // Mail the yardmaster mails the command alone, and shuts the view.
         click_on(cx, "build cards mail");
         wait(cx, "the mail", |_| yard.asked("Mail").len() == 1);
         let mail = yard.asked("Mail")[0]["text"].as_str().unwrap().to_string();
         assert!(
-            mail.starts_with(
-                "depot: yardr\n2 changes to the line, each filed on its own, as its own part below says.\n\n"
-            ),
+            mail.starts_with("depot: yardr\ngroup: assembly\n"),
             "{mail}"
         );
-        assert_eq!(mail.matches("\n\n---\n\n").count(), 1);
-        // The prompt was saved in place: no part of the mail is its.
-        assert!(!mail.contains("prompt file:"), "{mail}");
         assert!(
             mail.contains("\nG: group\nG: set\nG: assembly\nG: cmd=scripts/assemble --squash\n")
         );
-        assert!(
-            mail.contains("depot: yardr\nflow: default\n\nFile the flow card flow set default")
-        );
-        assert!(
-            mail.contains("\"stages\":[\"new\",\"review\",\"lint\",\"approved\",\"merged\"]"),
-            "{mail}"
-        );
+        assert!(!mail.contains("lint"), "{mail}");
         wait(cx, "what was mailed", |cx| drawn(cx, "build filed"));
         assert!(!carded(&view, cx));
-        assert_eq!(counts(&view, cx), (0, 2));
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.line_filed.as_ref().unwrap().words,
-                "Mailed the yardmaster to file 2 cards, one for each change of the line. The cards will stand in Decide; this window approves nothing."
-            );
-        });
-        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
-
-        // A repository flow's stage is a bead in the depot, which no card
-        // weighs: its view says so and its mail asks for the bead.
-        view.update_in(cx, |v, window, cx| {
-            v.select(
-                Selected::Flow("yardr".into(), "repo".into(), String::new()),
-                window,
-                cx,
-            )
-        });
-        wait(cx, "the repository flow", |cx| drawn(cx, "build plus 0"));
-        click_on(cx, "build plus 0");
-        click_on(cx, "build plus type ai");
-        view.read_with(cx, |v, _| {
-            assert!(
-                v.build_plus
-                    .as_ref()
-                    .is_some_and(|plus| plus.kind.is_some())
-            )
-        });
-        cx.simulate_input("lint");
-        click_on(cx, "build naming add");
-        wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));
-        click_on(cx, "build save");
-        wait(cx, "the card", |cx| carded(&view, cx));
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            assert_eq!(cards.len(), 1);
-            assert_eq!(cards[0].weight, None);
-            assert_eq!(cards[0].question, "Add lint to repo?");
-            assert_eq!(
-                cards[0].command,
-                "a bead in yardr that carries .yardr/flows/repo.flow"
-            );
-        });
-        assert!(!drawn(cx, "build cards repository"));
-        click_on(cx, "build cards mail");
-        wait(cx, "the bead's mail", |_| yard.asked("Mail").len() == 2);
-        let bead = yard.asked("Mail")[1]["text"].as_str().unwrap().to_string();
-        assert!(
-            bead.starts_with("depot: yardr\nflow: repo\nflow file: .yardr/flows/repo.flow\n\nFile a bead in depot yardr"),
-            "{bead}"
-        );
-        assert!(
-            bead.contains("# stage lint: added here, with no moves yet\n"),
-            "{bead}"
-        );
+        assert_eq!(counts(&view, cx), (0, 1));
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
 
-    /// A "+" stands where a card or a bead can be filed for the flow, which
-    /// the flow's source says: a store flow, a line's and a repository's have
-    /// one, and the bead type a flow governs makes no difference. A directory
-    /// depot's flow is the folder's file, and a source this version does not
-    /// know has no door, typed or not, so neither has one. A stage added to a
-    /// type's flow stands marked proposed, and Save's mail names that flow: the
-    /// flow card `flow set <its name>` for a store flow, its own file
-    /// (`type/<type>.flow`) as a bead of the depot for a repository's, never
-    /// the depot's default.
+    /// A "+" stands on every flow whose source the window knows, a folder's
+    /// and a repository's too, and the bead type a flow governs makes no
+    /// difference: a save puts any of them in the yard. A source this version
+    /// does not know has none, typed or not. A stage added to a type's flow
+    /// is saved with that flow, by its type, and never the depot's own; and a
+    /// flow the line reads twice is one change.
     #[gpui::test]
-    fn a_plus_stands_where_the_flow_s_source_has_a_door_whatever_its_type(cx: &mut TestAppContext) {
+    fn a_plus_stands_where_a_flow_can_be_saved_whatever_its_type(cx: &mut TestAppContext) {
         let stage = |name: &str| {
             json!({"stage": name, "group": "builders", "human": false, "lamp": "none",
                    "beads": [{"bead": "yd-a", "title": "A", "expected": "1h", "remark": "",
@@ -33975,120 +33920,93 @@ yardr.dev
             cx.update(|window, _| window.refresh());
             cx.run_until_parked();
         };
-        // Nothing of a "+" was drawn for the folder's flow, whose discs stand
-        // all the same, nor for the directory flow of a type, nor for a
-        // source this version does not know, typed or not.
-        assert!(drawn(cx, "build stage done"));
-        assert!(!drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"));
-        for (name, flow_type) in [("type/memo", "memo"), ("unknown", ""), ("type/odd", "odd")] {
+        // The folder's flows have them, typed or not, and a source this
+        // version does not know has none, though its discs stand.
+        for (name, flow_type, adds) in [
+            ("inbox", "", true),
+            ("type/memo", "memo", true),
+            ("unknown", "", false),
+            ("type/odd", "odd", false),
+        ] {
             open(&view, cx, name, flow_type);
-            assert!(
-                !drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"),
-                "{name}"
-            );
+            assert!(drawn(cx, "build stage done"), "{name}");
+            for plus in ["build plus 0", "build plus 1"] {
+                assert_eq!(drawn(cx, plus), adds, "{name} {plus}");
+            }
         }
-
-        // A store flow of a bead type has them, after each stage as a store
-        // flow of the depot's own has: a press asks who works the stage and
-        // then for its name, the stage stands in the flow dashed with its
-        // pill, and Save lays out its card and mails the yardmaster for the
-        // flow's own card.
-        open(&view, cx, "yardr.design", "design");
-        wait(cx, "the typed store flow's plus", |cx| {
-            drawn(cx, "build plus 1")
-        });
-        assert!(drawn(cx, "build plus 0"));
-        click_on(cx, "build plus 0");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        click_on(cx, "build plus type ai");
-        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
-        cx.simulate_input("lint");
-        click_on(cx, "build naming add");
-        wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));
+        unlock_as(&view, cx, true, true);
         let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().changes_count("yardr"))
         };
+        let add = |cx: &mut VisualTestContext, name: &str| {
+            click_on(cx, "build plus 0");
+            wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
+            click_on(cx, "build plus type ai");
+            wait(cx, "the question", |cx| drawn(cx, "build naming field"));
+            cx.simulate_input(name);
+            click_on(cx, "build naming add");
+        };
+
+        // A store flow the line reads twice, as the depot's own and as the
+        // flow of a type, is one flow: a stage added through each reading
+        // stands in the one change, and both tracks show both.
+        let shown = |view: &Entity<Footplate>, cx: &mut VisualTestContext, ty: &str| {
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                let flow = model.line_flow("yardr", "default", ty).unwrap();
+                model::line_flow_names(&model.build_flow("yardr", &flow).stages)
+            })
+        };
+        open(&view, cx, "default", "");
+        add(cx, "lint");
+        wait(cx, "the own reading's stage", |cx| counts(&view, cx).0 == 1);
+        assert_eq!(shown(&view, cx, "task"), "new\nlint\ndone");
+        open(&view, cx, "default", "task");
+        add(cx, "check");
+        wait(cx, "the twin reading's stage", |cx| {
+            shown(&view, cx, "task") == "new\ncheck\nlint\ndone"
+        });
         assert_eq!(counts(&view, cx), (1, 0));
-        click_on(cx, "build save");
-        wait(cx, "the card", |cx| {
-            view.read_with(cx, |v, _| v.build_cards.is_some())
-        });
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            assert_eq!(cards.len(), 1);
-            assert_eq!(cards[0].question, "Add lint to design · yardr.design?");
-            assert_eq!(cards[0].command, "yardr flow set yardr.design");
-        });
-        click_on(cx, "build cards mail");
-        wait(cx, "the flow card's mail", |_| {
-            yard.asked("Mail").len() == 1
-        });
-        let card = yard.asked("Mail")[0]["text"].as_str().unwrap().to_string();
-        assert!(
-            card.starts_with(
-                "depot: yardr\nflow: yardr.design\n\nFile the flow card flow set yardr.design"
-            ),
-            "{card}"
-        );
-        assert!(
-            card.contains("\"stages\":[\"new\",\"lint\",\"done\"]"),
-            "{card}"
-        );
-        assert!(!card.contains("flow file:"), "{card}");
-        wait(cx, "what was mailed", |cx| drawn(cx, "build filed"));
-        assert_eq!(counts(&view, cx), (0, 1));
+        assert_eq!(shown(&view, cx, ""), "new\ncheck\nlint\ndone");
+        click_on(cx, "build undo");
+        click_on(cx, "build undo");
+        assert_eq!(counts(&view, cx), (0, 0));
 
-        // A repository flow of a bead type is a bead in the depot over its
-        // own file, `type/<type>.flow`, which no card weighs.
-        open(&view, cx, "type/release", "release");
-        click_on(cx, "build plus 0");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        click_on(cx, "build plus type ai");
-        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
-        cx.simulate_input("lint");
-        click_on(cx, "build naming add");
-        wait(cx, "the stage", |cx| counts(&view, cx) == (1, 1));
-        click_on(cx, "build save");
-        wait(cx, "the card", |cx| {
-            view.read_with(cx, |v, _| v.build_cards.is_some())
-        });
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            assert_eq!(cards.len(), 1);
-            assert_eq!(cards[0].weight, None);
-            assert_eq!(cards[0].question, "Add lint to release · type/release?");
+        // A repository's flow of a type, and a store's: one save each, by the
+        // type, with no mail and nothing asked of the repository.
+        for (n, name, flow_type) in [
+            (0, "type/release", "release"),
+            (1, "yardr.design", "design"),
+        ] {
+            open(&view, cx, name, flow_type);
+            wait(cx, "the flow", |cx| drawn(cx, "build plus 0"));
+            add(cx, "lint");
+            wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));
+            click_on(cx, "build save");
+            wait(cx, "the review", |cx| drawn(cx, "build review save"));
+            click_on(cx, "build review save");
+            wait(cx, "the save", |cx| counts(&view, cx) == (0, 0));
+            let save = &yard.asked("PutDepotFlow")[n];
+            assert_eq!(save["type"], flow_type);
+            assert_eq!(save["flow"]["stages"], json!(["new", "lint", "done"]));
+            // The stage before leads to it, and it leads on to where that did.
             assert_eq!(
-                cards[0].command,
-                "a bead in yardr that carries .yardr/flows/type/release.flow"
+                save["flow"]["transitions"],
+                json!({"new": ["lint"], "lint": ["done"]})
             );
-        });
-        assert!(!drawn(cx, "build cards repository"));
-        click_on(cx, "build cards mail");
-        wait(cx, "the bead's mail", |_| yard.asked("Mail").len() == 2);
-        let bead = yard.asked("Mail")[1]["text"].as_str().unwrap().to_string();
-        assert!(
-            bead.starts_with(
-                "depot: yardr\nflow: type/release\nflow file: .yardr/flows/type/release.flow\n\nFile a bead in depot yardr"
-            ),
-            "{bead}"
-        );
-        assert!(
-            bead.contains("# stage lint: added here, with no moves yet\n"),
-            "{bead}"
-        );
-        assert!(
-            !bead.contains("default.flow") && !bead.contains("flow set"),
-            "{bead}"
-        );
+            wait(cx, "the line again", |cx| {
+                view.read_with(cx, |v, _| {
+                    v.build_cards.is_none() && !v.model.as_ref().unwrap().line_rereading()
+                })
+            });
+            // The board has not the new name yet, and the pane still draws
+            // the flow, with its stage no change any more.
+            assert!(drawn(cx, "build stage lint") && !drawn(cx, "build stage proposed lint"));
+        }
 
-        // A ready stage goes to a bead type's pack flow as it does to the
-        // depot's own: its stage file, its route and the line's group as a
-        // new one are the cards of that flow, by its name, filed with its
-        // flow card.
+        // A ready stage goes to a bead type's flow as it does to the depot's
+        // own: its text is saved with the flow, and its group and its route
+        // are the yardmaster's cards.
         open(&view, cx, "contributors.issue", "issue");
         click_on(cx, "build plus 0");
         wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
@@ -34100,109 +34018,564 @@ yardr.dev
         wait(cx, "the questions", |cx| drawn(cx, "build ready outcomes"));
         click_on(cx, "build naming add");
         wait(cx, "the stage and what came with it", |cx| {
-            counts(&view, cx) == (4, 2)
+            counts(&view, cx) == (3, 0)
         });
         click_on(cx, "build save");
-        wait(cx, "the cards", |cx| {
-            view.read_with(cx, |v, _| v.build_cards.is_some())
-        });
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            assert_eq!(
-                cards
-                    .iter()
-                    .map(|card| card.question.as_str())
-                    .collect::<Vec<_>>(),
-                [
-                    "Add the group checkers?",
-                    "Add check to issue · contributors.issue?",
-                    "Give check its stage file?",
-                    "Send check to checkers?"
-                ]
-            );
-        });
+        wait(cx, "the review", |cx| drawn(cx, "build review 1"));
+        click_on(cx, "build review save");
+        wait(cx, "the cards", |cx| drawn(cx, "build card 1"));
+        let save = &yard.asked("PutDepotFlow")[2];
+        assert_eq!(save["type"], "issue");
+        assert_eq!(
+            save["files"],
+            json!([{"stage": "check", "text": "# Check the bead\n\nRead it whole.\n",
+                    "read": "none"}])
+        );
         click_on(cx, "build cards mail");
         wait(cx, "the ready stage's mail", |_| {
-            yard.asked("Mail").len() == 3
+            yard.asked("Mail").len() == 1
         });
-        let ready = yard.asked("Mail")[2]["text"].as_str().unwrap().to_string();
-        let parts: Vec<&str> = ready.split("\n\n---\n\n").collect();
-        assert_eq!(parts.len(), 4, "{ready}");
+        let mail = yard.asked("Mail")[0]["text"].as_str().unwrap().to_string();
+        assert_eq!(mail.split("\n\n---\n\n").count(), 2, "{mail}");
+        assert!(mail.contains("group add checkers"), "{mail}");
         assert!(
-            parts[1].contains("depot: yardr\nflow: contributors.issue\n\nFile the flow card flow set contributors.issue"),
-            "{ready}"
+            mail.contains("route add --stage check --group checkers for depot yardr"),
+            "{mail}"
         );
-        assert!(
-            parts[2].contains("flow set-stage contributors.issue check --digest none"),
-            "{ready}"
-        );
-        assert!(
-            parts[3].contains("route add --stage check --group checkers for depot yardr"),
-            "{ready}"
-        );
+        for method in ["DepotFile", "FileBead", "ApproveAsk"] {
+            assert_eq!(yard.asked(method), Vec::<Value>::new(), "{method}");
+        }
+    }
 
-        // A store flow the line reads twice, as the depot's own and as the
-        // flow of a type, is one flow: a stage added through each reading
-        // stands in the one change, both tracks show both, and Save files
-        // one flow card that names them both.
-        let shown = |view: &Entity<Footplate>, cx: &mut VisualTestContext, ty: &str| {
+    /// The line of the tests of who works a stage: the depot's own flow with
+    /// a record on every stage that has work, a rule for some beads among
+    /// them, and something of a later yard's in it.
+    fn worked_line(source: &str) -> Value {
+        let mut fresh = panel_stage(
+            "new",
+            &["review"],
+            None,
+            Some(stage_file_read("new.md", "Build it.\n", "", "")),
+        );
+        fresh["outcomes"] = json!([{"name": "done", "to": "review"}]);
+        fresh["role"] = json!({"role": "builder", "max": 2, "later": {"kept": true},
+            "for": [{"when": "type:bug", "role": "fixer", "pace": "off", "also": 1}]});
+        let mut review = panel_stage(
+            "review",
+            &["done", "new"],
+            None,
+            Some(stage_file_read("review.md", "Review it.\n", "", "")),
+        );
+        review["outcomes"] = json!([{"name": "done", "to": "done"},
+            {"name": "changes", "to": "new", "max": 3, "then": "done"}]);
+        review["role"] = json!({"role": "reviewer", "pace": "off"});
+        let mut done = panel_stage("done", &[], None, None);
+        done["terminal"] = true.into();
+        json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+            {"name": "default", "type": "", "source": source, "digest": "f-1",
+             "governs": [{"depot": "yardr", "type": ""}],
+             "stages": [fresh, review, done]}], "crew": []}})
+    }
+
+    /// The records of `worked_line`, as a save that changes none sends them.
+    fn worked_roles() -> Value {
+        let line = worked_line("store");
+        let stages = &line["result"]["flows"][0]["stages"];
+        json!({"new": stages[0]["role"], "review": stages[1]["role"]})
+    }
+
+    /// A yard in Build on `line`, a `worked_line`, with an unlock that
+    /// passes, and a seat for a role the line does not name.
+    fn worked_in_build<'a>(
+        yard: &Yard,
+        line: &Value,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
+        let depot = &mut flows["result"]["depots"][0];
+        depot["flows"].as_array_mut().unwrap().truncate(1);
+        depot["flows"][0]["stages"][1]["beads"][0]["type"] = "memo".into();
+        yard.answer("Flows", &flows.to_string());
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        yard.answer(
+            "Routes",
+            &json!({"result": [{"id": "r-9", "role": "tester", "group": "testers"}]}).to_string(),
+        );
+        let (view, cx) = opened_in_build(yard, "default", 1200., 900., cx);
+        unlock_as(&view, cx, true, true);
+        (view, cx)
+    }
+
+    /// Opens the review of Build's changes and saves the flow it shows.
+    fn save_flow(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        click_on(cx, "build save");
+        wait(cx, "the review", |cx| drawn(cx, "build review save"));
+        click_on(cx, "build review save");
+        wait(cx, "the answer and the line", |cx| {
             view.read_with(cx, |v, _| {
-                let model = v.model.as_ref().unwrap();
-                let flow = model
-                    .line_read_for("yardr")
-                    .unwrap()
-                    .flows
-                    .iter()
-                    .find(|flow| flow.name == "default" && flow.flow_type == ty)
-                    .unwrap();
-                model::line_flow_names(&model.build_flow("yardr", flow).stages)
+                v.build_cards.as_ref().is_none_or(|sheet| !sheet.sending)
+                    && !v.model.as_ref().unwrap().line_rereading()
+            })
+        });
+    }
+
+    /// Adds the stage `name` after the stage at `at` of the track.
+    fn add_stage(cx: &mut VisualTestContext, at: usize, name: &str) {
+        click_on(cx, &format!("build plus {at}"));
+        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
+        click_on(cx, "build plus type ai");
+        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
+        cx.simulate_input(name);
+        click_on(cx, "build naming add");
+        wait(cx, "the stage", |cx| {
+            drawn(cx, &format!("build stage proposed {name}"))
+        });
+    }
+
+    /// The first edit of a depot that follows its repository: a stage added,
+    /// its text, its role, its `max` and its `pace`, and another stage's role
+    /// picked, are one Save and one call. The call carries the record of
+    /// every stage as it was read, the rules for some beads and what a later
+    /// yard has in it too, but for the fields set. The window asks nothing of
+    /// the repository, files nothing and mails nothing, and says for whom the
+    /// line is in force.
+    #[gpui::test]
+    fn a_first_save_takes_a_repository_s_flow_into_the_yard_with_every_role(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        let (view, cx) = worked_in_build(&yard, &worked_line("repo@abcdef0"), cx);
+        add_stage(cx, 0, "check");
+        click_on(cx, "build stage check");
+        wait(cx, "its panel", |cx| drawn(cx, "build role fields"));
+        // Its text is kept with the change, with no gate of its own.
+        click_on(cx, "build read stagefile edit");
+        wait(cx, "the sheet", |cx| {
+            drawn(cx, "build stagefile check editor")
+        });
+        stage_type(&view, cx, "Check it.\n");
+        click_on(cx, "build stagefile check editor save");
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
+        // The roles offered are those the line names and the yard's seats.
+        click_on(cx, "build role");
+        wait(cx, "the roles", |cx| drawn(cx, "build role tester"));
+        for role in ["none", "builder", "fixer", "reviewer"] {
+            assert!(drawn(cx, &format!("build role {role}")), "{role}");
+        }
+        click_on(cx, "build role tester");
+        click_on(cx, "build max");
+        cx.simulate_input("4");
+        click_on(cx, "build pace off off");
+        wait(cx, "the pace", |cx| drawn(cx, "build pace off on"));
+        // No number is no change, and is said.
+        click_on(cx, "build max");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("0");
+        assert!(drawn(cx, "build role held"));
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("4");
+        assert!(!drawn(cx, "build role held"));
+        // The stage new has a rule for some beads, which is not edited here.
+        click_on(cx, "build stage new");
+        wait(cx, "its fields", |cx| drawn(cx, "build role entries"));
+        click_on(cx, "build max");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("5");
+        wait(cx, "its mark", |cx| drawn(cx, "build stage proposed new"));
+
+        save_flow(&view, cx);
+        let mut roles = worked_roles();
+        roles["new"]["max"] = 5.into();
+        roles["check"] = json!({"role": "tester", "max": 4, "pace": "off"});
+        assert_eq!(
+            yard.asked("PutDepotFlow"),
+            [
+                json!({"depot": "yardr", "read": "f-1", "actor": "jo", "weighed": true,
+                "flow": {
+                    "stages": ["new", "check", "review", "done"],
+                    "transitions": {"new": ["check"], "check": ["review"],
+                                    "review": ["done", "new"]},
+                    "outcomes": {"new": [{"name": "done", "to": "check"}],
+                                 "check": [{"name": "done", "to": "review"}],
+                                 "review": [{"name": "done", "to": "done"},
+                                    {"name": "changes", "to": "new", "max": 3, "then": "done"}]},
+                    "terminal": ["done"],
+                    "roles": roles,
+                },
+                "files": [{"stage": "check", "text": "Check it.\n", "read": "none"}]})
+            ]
+        );
+        for method in ["DepotFile", "FileBead", "Mail", "ApproveAsk"] {
+            assert_eq!(yard.asked(method), Vec::<Value>::new(), "{method}");
+        }
+        assert!(drawn(cx, "build flow saved"));
+        view.read_with(cx, |v, _| {
+            assert!(v.build_cards.is_none());
+            assert_eq!(
+                v.stage_saved.as_ref().unwrap().words,
+                "Saved. In force for yardr now."
+            );
+            let model = v.model.as_ref().unwrap();
+            assert_eq!(model.changes("yardr").count(), 0);
+            let flow = &model.line_read_for("yardr").unwrap().flows[0];
+            assert_eq!(
+                (flow.name.as_str(), flow.source.as_str()),
+                ("yardr.default", "store")
+            );
+        });
+        // The stage picked stays open under the flow's new name.
+        assert!(drawn(cx, "build panel") && !drawn(cx, "build stage proposed new"));
+    }
+
+    /// A change of one text sends no flow, so no role is at stake; a change
+    /// of one move sends the flow whole, with every role and every rule for
+    /// some beads as it was read.
+    #[gpui::test]
+    fn a_save_of_one_text_or_one_move_keeps_every_role(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = worked_in_build(&yard, &worked_line("store"), cx);
+        click_on(cx, "build stage review");
+        wait(cx, "its panel", |cx| drawn(cx, "build read stagefile edit"));
+        click_on(cx, "build read stagefile edit");
+        stage_type(&view, cx, "Review it twice.\n");
+        click_on(cx, "build stagefile review editor save");
+        click_on(cx, "build stagefile review editor confirm");
+        wait(cx, "the saved text", |cx| {
+            view.read_with(cx, |v, _| {
+                v.stage_edit.is_none() && !v.model.as_ref().unwrap().line_rereading()
+            })
+        });
+        assert_eq!(
+            yard.asked("PutDepotFlow"),
+            [
+                json!({"depot": "yardr", "read": "f-1", "actor": "jo", "weighed": true,
+                "files": [{"stage": "review", "text": "Review it twice.\n",
+                           "read": crate::fake::digest("Review it.\n")}]})
+            ]
+        );
+        let roles = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+                model::line_flow_json(&line.flows[0].stages)["roles"].clone()
             })
         };
-        open(&view, cx, "default", "");
-        click_on(cx, "build plus 0");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        click_on(cx, "build plus type ai");
-        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
-        cx.simulate_input("lint");
-        click_on(cx, "build naming add");
-        wait(cx, "the own reading's stage", |cx| counts(&view, cx).0 == 1);
-        assert_eq!(shown(&view, cx, "task"), "new\nlint\ndone");
-        open(&view, cx, "default", "task");
-        click_on(cx, "build plus 0");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        click_on(cx, "build plus type ai");
-        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
-        cx.simulate_input("check");
-        click_on(cx, "build naming add");
-        wait(cx, "the twin reading's stage", |cx| {
-            shown(&view, cx, "task") == "new\ncheck\nlint\ndone"
-        });
-        assert_eq!(counts(&view, cx).0, 1);
-        assert_eq!(shown(&view, cx, ""), "new\ncheck\nlint\ndone");
-        click_on(cx, "build save");
-        wait(cx, "the card", |cx| {
-            view.read_with(cx, |v, _| v.build_cards.is_some())
-        });
+        assert_eq!(roles(&view, cx), worked_roles());
+        // The move of new, led to a stage put after it.
+        add_stage(cx, 0, "check");
+        save_flow(&view, cx);
+        let save = yard.asked("PutDepotFlow")[1].clone();
+        assert_eq!(save["flow"]["transitions"]["new"], json!(["check"]));
+        assert_eq!(save["flow"]["roles"], worked_roles());
+        assert!(save.get("files").is_none());
+        assert_eq!(roles(&view, cx), worked_roles());
+    }
+
+    /// Where the depot has a `max` or a `pace` of its own, that is the one in
+    /// force and the one the fields show. The yard takes it away only where
+    /// the save changes the flow's, so a value the flow has already is held,
+    /// with why.
+    #[gpui::test]
+    fn a_depot_s_own_number_is_the_one_shown(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let mut line = worked_line("store");
+        let stage = &mut line["result"]["flows"][0]["stages"][0];
+        stage["depot_max"] = 7.into();
+        stage["depot_pace"] = "off".into();
+        let (view, cx) = worked_in_build(&yard, &line, cx);
+        click_on(cx, "build stage new");
+        wait(cx, "its fields", |cx| drawn(cx, "build role own"));
+        let max = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                let fields = v.build_role.as_ref().unwrap();
+                fields.max.read(cx).value().to_string()
+            })
+        };
+        assert_eq!(max(&view, cx), "7");
+        assert!(drawn(cx, "build pace off on"));
+        // The flow says 2 already: it cannot take the place of the 7.
+        click_on(cx, "build max");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("2");
+        assert!(drawn(cx, "build role held"));
+        click_on(cx, "build pace on off");
+        assert!(drawn(cx, "build role held") && drawn(cx, "build pace off on"));
+        assert!(!drawn(cx, "build stage proposed new"));
+        // Another number does, and Undo puts the depot's own back.
+        click_on(cx, "build max");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("3");
+        wait(cx, "the mark", |cx| drawn(cx, "build stage proposed new"));
+        click_on(cx, "build undo");
+        assert_eq!(max(&view, cx), "7");
+        assert!(!drawn(cx, "build stage proposed new"));
+        click_on(cx, "build max");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("3");
+        save_flow(&view, cx);
+        assert_eq!(
+            yard.asked("PutDepotFlow")[0]["flow"]["roles"]["new"]["max"],
+            3
+        );
+        assert_eq!(max(&view, cx), "3");
+    }
+
+    /// A bead type that follows the depot's own flow is given one of its own:
+    /// it opens on the depot's flow, and its first save carries the flow
+    /// whole with every stage's text, since the yard takes none over, for the
+    /// type, held to the depot's flow it was drafted over.
+    #[gpui::test]
+    fn a_bead_type_is_given_its_first_flow(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = worked_in_build(&yard, &worked_line("store"), cx);
+        click_on(cx, "build kind");
+        wait(cx, "the question", |cx| drawn(cx, "build kind field"));
+        cx.simulate_input("memo");
+        click_on(cx, "build kind start");
+        wait(cx, "the draft", |cx| drawn(cx, "build draft"));
+        assert!(drawn(cx, "build stage new") && !drawn(cx, "build stage proposed new"));
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
+        // The way back to the depot's own flow, and to the draft again.
+        click_on(cx, "build own flow");
+        wait(cx, "the own flow", |cx| drawn(cx, "build draft memo off"));
+        click_on(cx, "build draft memo off");
+        wait(cx, "the draft again", |cx| drawn(cx, "build draft"));
+        // One text of it changed.
+        click_on(cx, "build stage new");
+        wait(cx, "its panel", |cx| drawn(cx, "build read stagefile edit"));
+        click_on(cx, "build read stagefile edit");
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some("Build it.\n"));
+        stage_type(&view, cx, "Write it.\n");
+        click_on(cx, "build stagefile new editor save");
+        save_flow(&view, cx);
+        let save = yard.asked("PutDepotFlow")[0].clone();
+        assert_eq!(
+            (&save["type"], &save["read"]),
+            (&json!("memo"), &json!("f-1"))
+        );
+        assert_eq!(save["flow"]["stages"], json!(["new", "review", "done"]));
+        assert_eq!(save["flow"]["roles"], worked_roles());
+        assert_eq!(
+            save["files"],
+            json!([{"stage": "new", "text": "Write it.\n", "read": "none"},
+                   {"stage": "review", "text": "Review it.\n", "read": "none"}])
+        );
         view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.stage_saved.as_ref().unwrap().words,
+                "Saved. In force for memo beads in yardr now."
+            );
             let model = v.model.as_ref().unwrap();
             let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            assert_eq!(cards.len(), 1);
-            assert_eq!(cards[0].command, "yardr flow set default");
+            assert_eq!(line.flows.len(), 2);
+            assert_eq!(model.changes("yardr").count(), 0);
         });
-        click_on(cx, "build cards mail");
-        wait(cx, "the twin flow's mail", |_| {
-            yard.asked("Mail").len() == 4
+        // The pane goes on standing on it, a flow like any other now.
+        assert!(drawn(cx, "build stage new") && !drawn(cx, "build draft"));
+        assert!(drawn(cx, "build flow saved"));
+    }
+
+    /// A flow other places follow names them over Save, for a flow and for a
+    /// text, and the line under it after the save names them all.
+    #[gpui::test]
+    fn a_shared_flow_names_the_others_it_changes(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let mut line = worked_line("store");
+        line["result"]["flows"][0]["governs"] = json!([{"depot": "yardr", "type": ""},
+            {"depot": "signalbox-view"}, {"depot": "yardr-internal", "type": "memo"}]);
+        let (view, cx) = worked_in_build(&yard, &line, cx);
+        add_stage(cx, 0, "check");
+        click_on(cx, "build save");
+        wait(cx, "the review", |cx| drawn(cx, "build review others"));
+        view.read_with(cx, |v, _| {
+            let review = v.model.as_ref().unwrap().flow_review("yardr").unwrap();
+            assert_eq!(
+                review.others.as_deref(),
+                Some("Also changes signalbox-view and memo beads in yardr-internal.")
+            );
         });
-        let twin = yard.asked("Mail")[3]["text"].as_str().unwrap().to_string();
-        assert_eq!(twin.matches("flow set default").count(), 1, "{twin}");
         assert!(
-            twin.contains("\"stages\":[\"new\",\"check\",\"lint\",\"done\"]"),
-            "{twin}"
+            bounds_of(cx, "build review others").bottom()
+                <= bounds_of(cx, "build review save").top()
         );
-        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+        // At the window's floor the changes stand whole over the words, and
+        // the sheet scrolls: they had no height there.
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        cx.run_until_parked();
+        let (list, change, others, sheet) = (
+            bounds_of(cx, "build cards list"),
+            bounds_of(cx, "build review 0"),
+            bounds_of(cx, "build review others"),
+            bounds_of(cx, "build cards"),
+        );
+        assert!(change.size.height > px(60.), "{change:?}");
+        assert!(list.bottom() >= change.bottom() && others.top() >= list.bottom());
+        assert!(sheet.bottom() >= bounds_of(cx, "build review save").bottom());
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        click_on(cx, "build cards close");
+        save_flow(&view, cx);
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.stage_saved.as_ref().unwrap().words,
+                "Saved. In force for yardr, signalbox-view and memo beads in yardr-internal now."
+            )
+        });
+        click_on(cx, "build stage review");
+        wait(cx, "its panel", |cx| drawn(cx, "build read stagefile edit"));
+        click_on(cx, "build read stagefile edit");
+        stage_type(&view, cx, "Review it twice.\n");
+        click_on(cx, "build stagefile review editor save");
+        assert!(drawn(cx, "build stagefile review editor review others"));
+    }
+
+    /// A save of a flow that does not go keeps every change under the yard's
+    /// words. A stale one is over the line read again, so the next goes, with
+    /// what someone else changed in it; one with no answer says it may have
+    /// been saved, and the line says whether it was. The gate's cancel and a
+    /// name not typed back send nothing.
+    #[gpui::test]
+    fn a_flow_s_save_that_does_not_go_keeps_what_was_changed(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = worked_in_build(&yard, &worked_line("store"), cx);
+        let said = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let sheet = v.build_cards.as_ref();
+                sheet.and_then(|sheet| sheet.said.clone())
+            })
+        };
+        let again = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            click_on(cx, "build review save");
+            wait(cx, "the answer and the line", |cx| {
+                view.read_with(cx, |v, _| {
+                    v.build_cards.as_ref().is_none_or(|sheet| !sheet.sending)
+                        && !v.model.as_ref().unwrap().line_rereading()
+                })
+            });
+        };
+        add_stage(cx, 0, "check");
+        unlock_as(&view, cx, true, false);
+        save_flow(&view, cx);
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
+        // No unlock is offered: the flow's name is typed back.
+        unlock_as(&view, cx, false, false);
+        click_on(cx, "build review save");
+        assert_eq!(
+            said(&view, cx).as_deref(),
+            Some("Not saved: type default to save it.")
+        );
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
+
+        // Someone else changed the flow since: another role on review.
+        let mut theirs = worked_line("store");
+        let flow = &mut theirs["result"]["flows"][0];
+        flow["digest"] = "f-2".into();
+        flow["stages"][1]["role"]["role"] = "auditor".into();
+        yard.answer_for("Line", "depot", "yardr", &theirs.to_string());
+        click_on(cx, "build review typeback");
+        cx.simulate_input("default");
+        again(&view, cx);
+        assert_eq!(yard.asked("PutDepotFlow").len(), 1);
+        assert_eq!(
+            said(&view, cx).as_deref(),
+            Some(
+                "Not saved: the flow of yardr is not as it was read: the flow changed since, so nothing is saved: read the Line again"
+            )
+        );
+        assert!(drawn(cx, "build review said") && drawn(cx, "build stage proposed check"));
+
+        // No answer, and the line has not the stage: not saved.
+        unlock_as(&view, cx, true, true);
+        let lost = json!({"error": {"code": "no_answer", "message": "the yard did not answer"}});
+        yard.answer_once_status("PutDepotFlow", 200, &lost.to_string());
+        again(&view, cx);
+        assert_eq!(said(&view, cx).as_deref(), Some(stagefile::NOT_LANDED));
+        assert!(drawn(cx, "build stage proposed check"));
+
+        // The next goes over the line as it reads now, their change in it.
+        again(&view, cx);
+        let save = yard.asked("PutDepotFlow")[2].clone();
+        assert_eq!(save["read"], "f-2");
+        assert_eq!(save["flow"]["roles"]["review"]["role"], "auditor");
+        view.read_with(cx, |v, _| assert!(v.build_cards.is_none()));
+        assert!(drawn(cx, "build flow saved"));
+
+        // An answer lost on a save that went: the line has it, so it is said
+        // saved and nothing waits.
+        add_stage(cx, 0, "lint");
+        let mut line = worked_line("store");
+        let stages = line["result"]["flows"][0]["stages"].as_array_mut().unwrap();
+        stages[0]["next"] = json!(["lint"]);
+        stages[0]["outcomes"][0]["to"] = "lint".into();
+        for (at, name, to) in [(1, "lint", "check"), (2, "check", "review")] {
+            let mut stage = panel_stage(name, &[to], None, None);
+            stage["outcomes"] = json!([{"name": "done", "to": to}]);
+            stages.insert(at, stage);
+        }
+        yard.answer_once_status("PutDepotFlow", 200, &lost.to_string());
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        save_flow(&view, cx);
+        view.read_with(cx, |v, _| {
+            assert!(v.build_cards.is_none());
+            assert_eq!(
+                v.stage_saved.as_ref().unwrap().words,
+                "Saved. In force for yardr now."
+            );
+            assert_eq!(v.model.as_ref().unwrap().changes("yardr").count(), 0);
+        });
+    }
+
+    /// A yard from before the call says it is older than saving here and
+    /// offers a bead, which carries the flow and its texts whole; the changes
+    /// stay until it is filed.
+    #[gpui::test]
+    fn a_yard_that_saves_no_flow_offers_a_bead(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let mut line = worked_line("store");
+        line["result"]["flows"][0]["stages"][0]["role"]["later"]["fence"] = "```".into();
+        let (view, cx) = worked_in_build(&yard, &line, cx);
+        yard.answer(
+            "PutDepotFlow",
+            r#"{"error": {"code": "error", "message": "no such method PutDepotFlow"}}"#,
+        );
+        add_stage(cx, 0, "check");
+        save_flow(&view, cx);
+        view.read_with(cx, |v, _| {
+            let sheet = v.build_cards.as_ref().unwrap();
+            assert_eq!(sheet.said.as_deref(), Some(model::PUT_FLOW_TOO_OLD));
+        });
+        assert!(!drawn(cx, "build review save") && drawn(cx, "build stage proposed check"));
+        // A bead the yard refuses leaves the changes and the offer.
+        yard.answer(
+            "FileBead",
+            r#"{"error": {"code": "error", "message": "no room"}}"#,
+        );
+        click_on(cx, "build review bead");
+        wait(cx, "the refusal", |cx| {
+            view.read_with(cx, |v, _| {
+                v.build_cards.as_ref().unwrap().said.as_deref() == Some("Not filed: no room")
+            })
+        });
+        yard.answer("FileBead", &role_bead_filed());
+        click_on(cx, "build review bead");
+        wait(cx, "the bead", |cx| {
+            view.read_with(cx, |v, _| v.build_cards.is_none())
+        });
+        let filed = yard.asked("FileBead")[1].clone();
+        assert_eq!(filed["title"], "Change the flow of yardr");
+        let body = filed["body"].as_str().unwrap();
+        for part in ["\"check\"", "\"fixer\"", "\"type:bug\"", "\"transitions\""] {
+            assert!(body.contains(part), "{part} in {body}");
+        }
+        assert!(body.contains("````json\n"), "{body}");
+        assert!(body.contains("\"fence\": \"```\""), "{body}");
+        assert!(body.ends_with("\n````"), "{body}");
+        assert!(drawn(cx, "build flow saved"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.model.as_ref().unwrap().changes("yardr").count(), 0)
+        });
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
     }
 
     /// Build says where a repository's flow comes from once, in its head
@@ -34361,14 +34734,14 @@ yardr.dev
             stage_typed(&view, cx).as_deref(),
             Some("Check the change.\n")
         );
-        assert!(yard.asked("PutStageFile").is_empty());
+        assert!(yard.asked("PutDepotFlow").is_empty());
         unlock_as(&view, cx, true, true);
         click_on(cx, "build stagefile review editor confirm");
         wait(cx, "yard adoption", |_| {
-            yard.asked("PutStageFile").len() == 1
+            yard.asked("PutDepotFlow").len() == 1
         });
         assert_eq!(
-            yard.asked("PutStageFile")[0]["expect_digest"],
+            yard.asked("PutDepotFlow")[0]["files"][0]["read"],
             crate::fake::digest("Local instructions.\n")
         );
         wait(cx, "reread", |cx| {
@@ -34399,33 +34772,29 @@ yardr.dev
         );
     }
 
-    /// A yard on `repo`'s stage new in Build, its line read, whose
-    /// repository stands at `commit` with the stage's file.
-    fn repo_stage_in_build<'a>(
+    /// A yard on `repo`'s flow in Build with its own file open, whose
+    /// repository stands at `commit` with that file.
+    fn repo_file_in_build<'a>(
         yard: &Yard,
         commit: Option<&str>,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         a_yard_of_jo(yard);
-        yard.answer("Flows", &panel_flows());
-        yard.answer_for("Line", "depot", "yardr", &panel_line("read").to_string());
+        yard.answer("Flows", &repo_flows());
+        yard.answer_for("Line", "depot", "yardr", &repo_line().to_string());
         yard.answer("FileBead", &role_bead_filed());
         if let Some(commit) = commit {
-            yard.repository("yardr", commit, &[(REPO_NEW, "Build it.\n")]);
+            yard.repository("yardr", commit, &[(REPO_FLOW, "Build it.\n")]);
         }
         let (view, cx) = opened_in_build(yard, "repo", 1200., 800., cx);
-        click_on(cx, "build stage new");
-        wait(cx, "the file", |cx| drawn(cx, "build read stagefile edit"));
-        click_on(cx, "build read stagefile edit");
-        wait(cx, "the sheet", |cx| {
-            drawn(cx, "build stagefile new editor")
-        });
+        click_on(cx, "build flow edit");
+        wait(cx, "the sheet", |cx| drawn(cx, "build flowfile editor"));
         unlock_as(&view, cx, true, true);
         (view, cx)
     }
 
-    /// The stage file `repo_stage_in_build` opens.
-    const REPO_NEW: &str = ".yardr/flows/repo/new.md";
+    /// The flow file `repo_file_in_build` opens.
+    const REPO_FLOW: &str = ".yardr/flows/repo.flow";
 
     /// What the open editor says of its last save.
     fn stage_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
@@ -34443,8 +34812,8 @@ yardr.dev
         cx: &mut VisualTestContext,
         source: &str,
     ) {
-        let mut line = panel_line("read");
-        line["result"]["flows"][1]["source"] = source.into();
+        let mut line = repo_line();
+        line["result"]["flows"][0]["source"] = source.into();
         yard.answer_for("Line", "depot", "yardr", &line.to_string());
         let reads = yard.asked("DepotFile").len();
         view.update(cx, |v, cx| v.build_read_again("yardr", cx));
@@ -34465,33 +34834,31 @@ yardr.dev
     fn a_refused_repository_save_keeps_the_text_and_files_it_as_a_bead(cx: &mut TestAppContext) {
         let yard = Yard::start();
         let commit = "abcdef01".repeat(5);
-        let (view, cx) = repo_stage_in_build(&yard, Some(&commit), cx);
+        let (view, cx) = repo_file_in_build(&yard, Some(&commit), cx);
         let typed = "A draft with ``` inside.\n";
         stage_type(&view, cx, typed);
-        click_on(cx, "build stagefile new editor save");
-        assert!(!drawn(cx, "build stagefile new editor bead"));
+        click_on(cx, "build flowfile editor save");
+        assert!(!drawn(cx, "build flowfile editor bead"));
         let why = json!({"error": {"code": "error", "message": "origin took no push"}});
         yard.answer_once_status("DepotFile", 200, &why.to_string());
-        click_on(cx, "build stagefile new editor confirm");
+        click_on(cx, "build flowfile editor confirm");
         wait(cx, "the refusal", |cx| {
-            drawn(cx, "build stagefile new editor bead")
+            drawn(cx, "build flowfile editor bead")
         });
         assert_eq!(stage_said(&view, cx), "Not saved: origin took no push");
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
-        assert!(drawn(cx, "build stagefile new editor confirm"));
-        click_on(cx, "build stagefile new editor bead");
-        wait(cx, "the receipt", |cx| {
-            drawn(cx, "build read stagefile saved")
-        });
+        assert!(drawn(cx, "build flowfile editor confirm"));
+        click_on(cx, "build flowfile editor bead");
+        wait(cx, "the receipt", |cx| drawn(cx, "build flow saved"));
         let filed = yard.asked("FileBead");
         assert_eq!(filed.len(), 1);
         let body = filed[0]["body"].as_str().unwrap();
         assert!(
-            body.contains(REPO_NEW) && body.contains(&commit) && body.contains(typed.trim()),
+            body.contains(REPO_FLOW) && body.contains(&commit) && body.contains(typed.trim()),
             "{body}"
         );
         view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
-        assert!(yard.asked("PutStageFile").is_empty());
+        assert!(yard.asked("PutDepotFlow").is_empty());
     }
 
     /// A yard from before `DepotFile` opens the editor on the line's text,
@@ -34499,16 +34866,16 @@ yardr.dev
     #[gpui::test]
     fn a_yard_that_saves_no_repository_file_offers_a_bead_alone(cx: &mut TestAppContext) {
         let yard = Yard::start();
-        let (view, cx) = repo_stage_in_build(&yard, None, cx);
-        assert_eq!(stage_typed(&view, cx).as_deref(), Some("Build it.\n"));
+        let (view, cx) = repo_file_in_build(&yard, None, cx);
+        assert!(stage_typed(&view, cx).unwrap().contains("new"));
         stage_type(&view, cx, "Build it, then test it.\n");
-        click_on(cx, "build stagefile new editor save");
-        assert!(drawn(cx, "build stagefile new editor review weight"));
-        assert!(!drawn(cx, "build stagefile new editor confirm"));
+        click_on(cx, "build flowfile editor save");
+        assert!(drawn(cx, "build flowfile editor review weight"));
+        assert!(!drawn(cx, "build flowfile editor confirm"));
         view.update(cx, |v, cx| v.confirm_stage_edit(cx));
         cx.run_until_parked();
         assert_eq!(yard.asked("DepotFile").len(), 1);
-        click_on(cx, "build stagefile new editor bead");
+        click_on(cx, "build flowfile editor bead");
         wait(cx, "the bead", |_| yard.asked("FileBead").len() == 1);
         let filed = yard.asked("FileBead");
         let body = filed[0]["body"].as_str().unwrap();
@@ -34524,13 +34891,13 @@ yardr.dev
     #[gpui::test]
     fn a_repository_save_with_no_answer_is_settled_by_the_file(cx: &mut TestAppContext) {
         let yard = Yard::start();
-        let (view, cx) = repo_stage_in_build(&yard, Some(&"abcdef01".repeat(5)), cx);
+        let (view, cx) = repo_file_in_build(&yard, Some(&"abcdef01".repeat(5)), cx);
         let typed = "Build it, then test it.\n";
         stage_type(&view, cx, typed);
-        click_on(cx, "build stagefile new editor save");
+        click_on(cx, "build flowfile editor save");
         let none = json!({"error": {"code": "no_answer", "message": "the yard did not answer"}});
         yard.answer_once_status("DepotFile", 200, &none.to_string());
-        click_on(cx, "build stagefile new editor confirm");
+        click_on(cx, "build flowfile editor confirm");
         wait(cx, "the file again", |cx| {
             yard.asked("DepotFile").len() == 3
                 && view.read_with(cx, |v, _| !v.stage_edit.as_ref().unwrap().sending)
@@ -34541,14 +34908,12 @@ yardr.dev
             "{said}"
         );
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
-        assert!(!drawn(cx, "build stagefile new editor bead"));
+        assert!(!drawn(cx, "build flowfile editor bead"));
         // The next one went, though its answer was lost as well.
-        yard.repository("yardr", &"abcdef02".repeat(5), &[(REPO_NEW, typed)]);
+        yard.repository("yardr", &"abcdef02".repeat(5), &[(REPO_FLOW, typed)]);
         yard.answer_once_status("DepotFile", 200, &none.to_string());
-        click_on(cx, "build stagefile new editor confirm");
-        wait(cx, "the saved line", |cx| {
-            drawn(cx, "build read stagefile saved")
-        });
+        click_on(cx, "build flowfile editor confirm");
+        wait(cx, "the saved line", |cx| drawn(cx, "build flow saved"));
         view.read_with(cx, |v, _| {
             assert!(v.stage_edit.is_none());
             let words = &v.stage_saved.as_ref().unwrap().words;
@@ -34565,20 +34930,20 @@ yardr.dev
     #[gpui::test]
     fn a_repository_file_is_read_again_when_its_line_moves(cx: &mut TestAppContext) {
         let yard = Yard::start();
-        let (view, cx) = repo_stage_in_build(&yard, Some(&"abcdef01".repeat(5)), cx);
+        let (view, cx) = repo_file_in_build(&yard, Some(&"abcdef01".repeat(5)), cx);
         let typed = "Build it, then test it.\n";
         stage_type(&view, cx, typed);
-        click_on(cx, "build stagefile new editor save");
+        click_on(cx, "build flowfile editor save");
         yard.repository(
             "yardr",
             &"abcdef02".repeat(5),
-            &[(REPO_NEW, "Build it.\n"), ("other.md", "New.\n")],
+            &[(REPO_FLOW, "Build it.\n"), ("other.md", "New.\n")],
         );
         line_moves_to(&yard, &view, cx, "repo@abcdef02");
-        assert!(!drawn(cx, "build stagefile new editor moved"));
-        yard.repository("yardr", &"abcdef03".repeat(5), &[(REPO_NEW, "Build.\n")]);
+        assert!(!drawn(cx, "build flowfile editor moved"));
+        yard.repository("yardr", &"abcdef03".repeat(5), &[(REPO_FLOW, "Build.\n")]);
         line_moves_to(&yard, &view, cx, "repo@abcdef03");
-        assert!(drawn(cx, "build stagefile new editor moved"));
+        assert!(drawn(cx, "build flowfile editor moved"));
         let reads = yard.asked("DepotFile").len();
         view.update(cx, |v, cx| v.confirm_stage_edit(cx));
         cx.run_until_parked();
@@ -34586,75 +34951,42 @@ yardr.dev
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
         // It reads as it did again, and the save goes over that commit.
         let last = "abcdef04".repeat(5);
-        yard.repository("yardr", &last, &[(REPO_NEW, "Build it.\n")]);
+        yard.repository("yardr", &last, &[(REPO_FLOW, "Build it.\n")]);
         line_moves_to(&yard, &view, cx, "repo@abcdef04");
-        click_on(cx, "build stagefile new editor confirm");
+        click_on(cx, "build flowfile editor confirm");
         wait(cx, "the save", |cx| {
             view.read_with(cx, |v, _| v.stage_edit.is_none())
         });
         assert_eq!(yard.asked("DepotFile").last().unwrap()["read_at"], last);
 
-        // A missing file that appears empty has changed too, even though its
-        // text is still empty. Do not move the save's read point over it.
-        let missing = "abcdef05".repeat(5);
-        yard.repository("yardr", &missing, &[]);
-        let mut line = panel_line("read");
-        line["result"]["flows"][1]["source"] = json!(format!("repo@{}", &missing[..8]));
-        yard.answer_for("Line", "depot", "yardr", &line.to_string());
-        view.update(cx, |v, cx| v.build_read_again("yardr", cx));
-        wait(cx, "the line at the missing file", |cx| {
-            view.read_with(cx, |v, _| {
-                v.model
-                    .as_ref()
-                    .and_then(|m| m.line_read_for("yardr"))
-                    .is_some_and(|line| line.flows[1].source == format!("repo@{}", &missing[..8]))
-            })
+        // A file that is gone has changed too.
+        click_on(cx, "build flow edit");
+        wait(cx, "the editor again", |cx| {
+            drawn(cx, "build flowfile editor")
         });
-        click_on(cx, "build read stagefile edit");
-        wait(cx, "the empty editor", |cx| {
-            drawn(cx, "build stagefile new editor")
-        });
-        assert_eq!(stage_typed(&view, cx).as_deref(), Some(""));
-        stage_type(&view, cx, "New instructions.\n");
-        click_on(cx, "build stagefile new editor save");
-
-        let appeared = "abcdef06".repeat(5);
-        yard.repository("yardr", &appeared, &[(REPO_NEW, "")]);
-        line_moves_to(&yard, &view, cx, &format!("repo@{}", &appeared[..8]));
-        assert!(drawn(cx, "build stagefile new editor moved"));
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.stage_edit
-                    .as_ref()
-                    .unwrap()
-                    .repo
-                    .as_ref()
-                    .unwrap()
-                    .read_at,
-                missing
-            )
-        });
-        let reads = yard.asked("DepotFile").len();
-        view.update(cx, |v, cx| v.confirm_stage_edit(cx));
-        cx.run_until_parked();
-        assert_eq!(yard.asked("DepotFile").len(), reads);
+        stage_type(&view, cx, typed);
+        click_on(cx, "build flowfile editor save");
+        yard.repository("yardr", &"abcdef05".repeat(5), &[("other.md", "New.\n")]);
+        line_moves_to(&yard, &view, cx, "repo@abcdef05");
+        assert!(drawn(cx, "build flowfile editor moved"));
     }
 
-    /// A stage with no file in the repository opens an empty editor, and its
-    /// save writes the new file; the line is read again and shows it.
+    /// A depot that follows its repository, whose stage has no text yet: the
+    /// first save is one call with that text alone, held to none standing,
+    /// and nothing is asked of the repository.
     #[gpui::test]
-    fn a_new_stage_file_is_saved_in_the_repository_from_build_s_sheet(cx: &mut TestAppContext) {
+    fn a_first_text_is_saved_in_the_yard_for_a_depot_that_follows_its_repository(
+        cx: &mut TestAppContext,
+    ) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        yard.answer("Flows", &panel_flows());
-        let mut line = panel_line(&numbered("the check", 12));
-        line["result"]["flows"][1]["stages"][0]
+        yard.answer("Flows", &repo_flows());
+        let mut line = repo_line();
+        line["result"]["flows"][0]["stages"][0]
             .as_object_mut()
             .unwrap()
             .remove("stage_file");
         yard.answer_for("Line", "depot", "yardr", &line.to_string());
-        let commit = "abcdef01".repeat(5);
-        yard.repository("yardr", &commit, &[]);
         let (view, cx) = opened_in_build(&yard, "repo", 1200., 800., cx);
         click_on(cx, "build stage new");
         wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
@@ -34666,25 +34998,30 @@ yardr.dev
         click_on(cx, "build stagefile new editor save");
         unlock_as(&view, cx, true, true);
         click_on(cx, "build stagefile new editor confirm");
+        // The flow has another name from here on, and its panel stays open
+        // with the text and what the save came to.
         wait(cx, "the saved line", |cx| {
             drawn(cx, "build read stagefile saved")
         });
         assert_eq!(
-            yard.asked("DepotFile")[1..],
-            [json!({"depot": "yardr", "path": REPO_NEW, "text": typed,
-                "read_at": commit, "actor": "jo", "weighed": true})]
+            yard.asked("PutDepotFlow"),
+            [json!({"depot": "yardr", "read": "r-1", "files": [
+                {"stage": "new", "text": typed, "read": "none"}],
+                "actor": "jo", "weighed": true})]
         );
-        wait(cx, "the saved file", |cx| {
-            view.read_with(cx, |v, _| {
-                v.model
-                    .as_ref()
-                    .and_then(|m| m.line_read_for("yardr"))
-                    .and_then(|line| line.flows[1].stages[0].stage_file.as_ref())
-                    .is_some_and(|file| file.text == typed)
-            })
+        wait(cx, "the line again", |cx| {
+            view.read_with(cx, |v, _| !v.model.as_ref().unwrap().line_rereading())
         });
-        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
-        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+        view.read_with(cx, |v, _| {
+            let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+            assert_eq!(line.flows[0].name, "yardr.default");
+            let file = line.flows[0].stages[0].stage_file.as_ref().unwrap();
+            assert_eq!(file.text, typed);
+        });
+        assert!(drawn(cx, "build panel") && drawn(cx, "build read stagefile saved"));
+        for method in ["DepotFile", "FileBead", "Mail", "ApproveAsk"] {
+            assert_eq!(yard.asked(method), Vec::<Value>::new(), "{method}");
+        }
     }
 
     /// At the window's floor the panel of a picked stage is a page under the

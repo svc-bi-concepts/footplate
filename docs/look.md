@@ -527,6 +527,17 @@ position on the line. The type, group, runner and next stages share
 a column of quiet labels. An absent group prompt gets a single row.
 An unassigned or terminal stage shows what happens there. Only the insertion form offers a choice of stage type.
 
+Role, Max and Pace stand in the same column of labels, but on a terminal
+stage: the window's Select, its field and two small buttons (`Hold to pace`,
+`Off`), the one in force filled. The Select and the field are 280 wide at the
+most. Under them, in the meta role and only where they apply: that a number is
+the depot's own, how many rules stand for some beads, and in `warn` why
+a value is held.
+
+**Give a bead type its own flow** is a small outline button over the track. It
+opens the window's field in its place, with the types the depot has beads of as
+small outline buttons, and Cancel and Start.
+
 The stage file and group prompt follow in separate sections. Each has
 a title, a quiet path in the code face, and an action on the right when
 editing is available. Each shows up to eight lines with a control to
@@ -545,7 +556,7 @@ the track and panel stay under it. At the floor it covers the page and fills
 the pane, with no edge, radius or shadow, 12 of padding and 8 between its
 parts.
 
-What is proposed and not approved yet stands dashed in the accent, with the
+What is changed and not in force yet stands dashed in the accent, with the
 word `proposed` in a pill, the kit's small outline `Tag`: 20 high at the least,
 a 1px `accent` edge, full radius, the meta role in semibold in `text_accent`. A stage's disc
 takes a 2px dashed `accent` ring on the window's ground (the gpui shader lays
@@ -556,7 +567,7 @@ read in place takes a 1px dashed `accent` frame, 8 outside its box (the padding
 is the margin taken back, so the mark moves nothing), with the pill after its
 title. The editor header shows the count of
 changes in the meta role (`1 change`, `Filed · waits in Decide`, `No changes`)
-and, while any waits for Save, Undo (the small button) and Save (the filled
+and, while any waits, Undo (the small button) and Review changes (the filled
 primary button). A script's command editor stands in the read's place: the
 title in the section role, the window's field in the code role, and under it a
 row with what Propose does in the meta role, Cancel (the small button) and
@@ -573,7 +584,7 @@ the body role), a ready stage under them is the kit's `ListItem`, and each
 choice of where an outcome leads and who works it is the kit's small `Button`,
 outlined, and filled as the primary one where it is chosen. A stage that is added stands on the
 track with the dashed ring and the pill, and an empty disc, since no group
-works it yet; it takes no press.
+works it yet; a press picks it as any other.
 
 A group's prompt is edited in the same sheet as a stage file, its kicker chip
 `prompt` and its group in the title role: the editor's field takes the height
@@ -581,7 +592,19 @@ down to three rems, and under it a row with what the text changes and what
 Propose does in the meta role, the hint (`Enter breaks a line · esc leaves the
 field and keeps the text`) under that, and at the right Cancel and Propose.
 
-Save's view of the cards stands in the sheet's place: the kicker chip `save`,
+The review of a flow stands in the sheet's place: the kicker chip `save`, the
+flow in the title role and whose it is in the meta role; then `Stages` and
+`Instructions of <stage>` as section titles, each with its count in the meta
+role over its change box. They scroll, but in a window under 640 high, where
+they stand whole and the sheet scrolls; under them, pinned, stand who else the
+save changes in the body role, that it is in force at once in `text_accent`, the
+name to type back where no unlock is offered, a refusal in `warn`, and at the
+right Close and Save (the filled primary button). On a yard without the call
+File a bead stands in Save's place. A role's record is a line of its own under
+its stage, set in, in the code role. What the save left stands under the flow's
+name as one quiet line.
+
+The view of the cards stands in the same place: the kicker chip `save`,
 `Cards to file` in the title role and the count in the meta role; the words of
 what is asked in the meta role; the cards, each on the window's ground with a
 1px `line` edge, an 8 radius, 12 of padding and its parts 10 apart: the weight
@@ -670,9 +693,8 @@ The Stage tab has one section for what can be done with the text
 yard's warning of a broken `## Ask` stands first, right under the file line,
 in `warn`: its words are the yard's. Then
 the controls as kit outline buttons: Edit, or Add stage file where none stands, and Restore prior text…
-where the yard kept the text before the last save; a repository's stage has
-the first alone, and a folder's has a quiet line that names the file to edit
-in their place. While the editor stands over the stage the controls give way to it,
+where the yard kept the text before the last save; a repository's and a
+folder's have the first alone. While the editor stands over the stage the controls give way to it,
 and the file's rendered text with them.
 
 The line editor names the active source first under the title, beside the
@@ -686,11 +708,12 @@ in place. The narrow stage page keeps the same control beside the back
 button, and the stage file sheet repeats the source label.
 
 A Git-backed line has Edit flow file, a small outline button, after its
-source (Alt+F). Its files open in the same sheet as a stored line's, and
+source (Alt+F). It opens in the same sheet as a stage file, and
 **Review changes** ends in the same one **Save**. After a save the yard
 refused, **File a bead instead** stands before it as an outline button; on a
 yard that cannot save the file, it stands alone. A change to the line made on
-the track goes to Yardmaster for the cards or beads shown in review.
+the track is saved in the yard from its review; a group's command, a new group
+and a route go to Yardmaster for the cards shown there.
 A group's prompt keeps its own review and approval rules.
 
 **Compare sources** shows the yard copy against the repository revision.
@@ -705,8 +728,9 @@ at least 8 rems high. The review opens in its
 place: `Review change` in the label role semibold, a quiet count (`1 line taken out, 2 lines put in`), the
 change in a box on the `raised` ground with a hairline and a 6px radius,
 and under it the weight in the accent text colour, as a card's head
-says it (`WEIGHTY · code: …`), never in red; a repository's file names the
-commit in the same line. The change is set in the
+says it (`WEIGHTY · code: …`), never in red; a repository's flow file names the
+commit in the same line. Where others follow the flow, they are named under it
+in the body role (`Also changes signalbox-view and yardr-internal.`). The change is set in the
 code role, one row a line with a 10-wide marker before it: `-` and the
 line in `warn` for what is taken out, `+` and the line in `ok` for what is
 put in, and what stands round them in quiet text, three lines either

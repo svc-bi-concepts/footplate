@@ -202,11 +202,13 @@
 # (review's group prompt in its sheet, a line typed in it),
 # `build-prompt-review` (that sheet with Save… pressed: its review),
 # `build-repo-review` (a repository's stage file edited, at its review),
-# `build-repo-saved` (that change saved, its commit under the file),
-# `build-repo-refused` (that save refused, with File a bead instead),
+# `build-repo-saved` (that change saved in the yard),
 # `build-repo-flow` (the flow's own file open in the sheet),
 # `build-command-card` (the script's command proposed and Save pressed) and
-# `build-flow-card` (the stage added and Save pressed), `build-typed` (the
+# `build-role` (a stage's role, `max` and `pace`), `build-flow-review` (a stage
+# added with its text, at the review of a flow other depots follow),
+# `build-flow-saved` (that saved), `build-flow-refused` (that save refused as
+# stale), `build-typed` (the
 # design flow, a flow of a bead type, in Build, with the "+" after each
 # stage), `build-typed-added` (a stage added there, dashed and proposed),
 # `crew-context` (the

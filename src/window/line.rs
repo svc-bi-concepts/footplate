@@ -473,14 +473,16 @@ impl Footplate {
                 | "build-prompt-edit"
                 | "build-prompt-review"
                 | "build-command-card"
-                | "build-flow-card"
+                | "build-role"
+                | "build-flow-review"
+                | "build-flow-saved"
+                | "build-flow-refused"
                 | "build-plus-types"
                 | "build-plus-ready"
                 | "build-plus-pick"
                 | "build-typed-added"
                 | "build-repo-review"
                 | "build-repo-saved"
-                | "build-repo-refused"
                 | "build-repo-flow"
         ) || self.stage_edit.is_some()
             || self.repo_opening.is_some()
@@ -514,7 +516,9 @@ impl Footplate {
             | "build-prompt-edit"
             | "build-prompt-review"
             | "build-command-card"
-            | "build-flow-card"
+            | "build-flow-review"
+            | "build-flow-saved"
+            | "build-flow-refused"
             | "build-plus-types"
             | "build-plus-ready"
             | "build-plus-pick"
@@ -522,8 +526,11 @@ impl Footplate {
                 self.shot_build_changes(shot, window, cx);
                 cx.notify();
             }
-            "build-agent"
+            "build-role"
+            | "build-agent"
             | "build-agent-edit"
+            | "build-repo-review"
+            | "build-repo-saved"
             | "build-command"
             | "build-command-edit"
             | "build-command-proposed"
@@ -557,7 +564,11 @@ impl Footplate {
                             let file = flow.stages.get(2)?.stage_file.clone()?;
                             Some((StageAt::of("yardr", flow, "review"), file))
                         });
-                    if let (Some((at, file)), "build-agent-edit") = (found, shot) {
+                    let edited = matches!(
+                        shot,
+                        "build-agent-edit" | "build-repo-review" | "build-repo-saved"
+                    );
+                    if let (Some((at, file)), true) = (found, edited) {
                         self.edit_stage_file(at, Some(&file), false, window, cx);
                         let typed = crate::shot::build_review_edited();
                         if let Some(edit) = self.stage_edit.as_ref() {
@@ -566,6 +577,16 @@ impl Footplate {
                                 // Read from its top, as an editor opens.
                                 line.set_cursor_position(Position::new(0, 0), window, cx);
                             });
+                        }
+                        if shot != "build-agent-edit" {
+                            self.review_stage_edit(window, cx);
+                        }
+                        if shot == "build-repo-saved" {
+                            let typeback = self.stage_edit.as_ref().map(|e| e.typeback.clone());
+                            if let Some(field) = typeback {
+                                field.update(cx, |field, cx| field.set_value("review", window, cx));
+                            }
+                            self.confirm_stage_edit(cx);
                         }
                     }
                 }
@@ -581,14 +602,8 @@ impl Footplate {
                 }
                 cx.notify();
             }
-            "build-repo-review" | "build-repo-saved" | "build-repo-refused" | "build-repo-flow" => {
-                // A repository's flow: the Edit of review's stage file, or
-                // of the flow's own, whose file is read first; what is typed
-                // and pressed then is `shot_repo_file`'s.
-                let stage = match shot {
-                    "build-repo-flow" => "",
-                    _ => "review",
-                };
+            "build-repo-flow" => {
+                // Edit flow file, whose file is read first.
                 self.build_pick = Some(super::build::BuildPick {
                     depot: "yardr".into(),
                     flow: "default".into(),
@@ -599,7 +614,7 @@ impl Footplate {
                     depot: "yardr".into(),
                     flow: "default".into(),
                     flow_type: String::new(),
-                    stage: stage.into(),
+                    stage: String::new(),
                 };
                 self.edit_repo_file(at, cx);
             }
@@ -636,35 +651,6 @@ impl Footplate {
         }
     }
 
-    /// The shots of a repository's file, once its editor is open over what
-    /// `DepotFile` answered: `build-repo-review` types a change over the
-    /// stage file and stands at its review, `build-repo-saved` saves it,
-    /// `build-repo-refused` has the yard refuse that, and `build-repo-flow`
-    /// is the flow file as it opens.
-    #[cfg(unix)]
-    pub(crate) fn shot_repo_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shot = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
-        if !matches!(
-            shot.as_str(),
-            "build-repo-review" | "build-repo-saved" | "build-repo-refused"
-        ) {
-            return;
-        }
-        if let Some(edit) = self.stage_edit.as_ref() {
-            edit.field.update(cx, |line, cx| {
-                line.set_value(crate::shot::build_review_edited(), window, cx)
-            });
-        }
-        self.review_stage_edit(window, cx);
-        if shot != "build-repo-review" {
-            let typeback = self.stage_edit.as_ref().map(|edit| edit.typeback.clone());
-            if let Some(field) = typeback {
-                field.update(cx, |field, cx| field.set_value("review", window, cx));
-            }
-            self.confirm_stage_edit(cx);
-        }
-    }
-
     /// The shots of what Build proposes, on yardr's default flow once its
     /// line is read: `build-hover` holds the "+" after review in the fill the
     /// pointer gives it; `build-added` has a stage added there (`security`,
@@ -673,8 +659,9 @@ impl Footplate {
     /// `build-prompt-review` that sheet with Save… pressed, at its review;
     /// `build-command-card` is the script's multiword command proposed and
     /// Save pressed, so the general card's whole command is visible;
-    /// `build-flow-card` the stage added and Save pressed. Each card is the
-    /// view of what the yardmaster will be asked to file, before the mail.
+    /// `build-flow-review` the stage added, its text and a number of `new`'s
+    /// at the review, `build-flow-saved` that saved and `build-flow-refused`
+    /// that save refused as stale.
     /// `build-typed-added` stands on the design flow, a flow of a bead type,
     /// with a stage added after `critique` (`brand`, as proposed as
     /// `security` is on the default's).
@@ -699,11 +686,33 @@ impl Footplate {
                 self.shot_build_plus(shot, window, cx);
                 return;
             }
-            "build-added" | "build-flow-card" => {
+            "build-added" => {
                 self.change(cx, |m| {
                     m.build_add_stage("yardr", &read, "review", "security");
                     Vec::new()
                 });
+            }
+            "build-flow-review" | "build-flow-saved" | "build-flow-refused" => {
+                self.change(cx, |m| {
+                    m.build_add_stage("yardr", &read, "review", "security");
+                    m.build_keep_text(
+                        "yardr",
+                        &read,
+                        "security",
+                        "",
+                        "Look for what the change lets in.\n",
+                    );
+                    m.build_set_role("yardr", &read, "new", model::RoleSet::Max(Some(5)));
+                    Vec::new()
+                });
+                self.build_save("yardr", window, cx);
+                if shot != "build-flow-review" {
+                    let sheet = self.build_cards.as_ref().map(|s| s.typeback.clone());
+                    if let Some(field) = sheet {
+                        field.update(cx, |field, cx| field.set_value("default", window, cx));
+                    }
+                    self.build_save_flow(cx);
+                }
             }
             "build-typed-added" => {
                 self.change(cx, |m| {
@@ -762,7 +771,7 @@ impl Footplate {
             }
         }
         if carding {
-            self.build_cards = Some("yardr".into());
+            self.build_save("yardr", window, cx);
         }
     }
 }

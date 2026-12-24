@@ -267,6 +267,14 @@ pub(crate) const BUILD_MARGIN: f32 = 40.;
 pub(crate) const BUILD_SHEET_WIDE: f32 = 756.;
 pub(crate) const BUILD_SHEET_HIGH: f32 = 584.;
 
+/// Whether a window `high` pixels high is too low for a review in Build whose
+/// changes scroll between the words over them and the buttons: the heads over
+/// the sheet, its words, its name typed back and its buttons take about 480 at
+/// the usual text size, and under 160 more the changes are not to be read.
+pub(crate) fn build_review_low(high: f32, rem: f32) -> bool {
+    high < 640. * (rem / 16.).max(1.)
+}
+
 /// The insertion form’s stage type choices wrap on a narrow page.
 pub(crate) const BUILD_TILE_WIDE: f32 = 96.;
 pub(crate) const BUILD_TILE_LEAST: f32 = 64.;

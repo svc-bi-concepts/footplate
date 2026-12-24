@@ -803,14 +803,16 @@ dashed and proposed, with no moves, the head with `1 change`),
 kit's line typed in it), `build-prompt-review` (that sheet with Save… pressed:
 the change line by line, the prompt's weight and Confirm save),
 `build-repo-review` (the default flow as the depot's repository holds it,
-review picked, its stage file read and edited, at the review: the commit the
-save makes, its weight and one Save), `build-repo-saved` (that change saved:
-the commit under the file), `build-repo-refused` (that save refused by the
-yard, with File a bead instead), `build-repo-flow` (that flow's own file open
+review picked, its stage file edited, at the review), `build-repo-saved` (that
+change saved in the yard, with what is in force under the file), `build-repo-flow` (that flow's own file open
 in the sheet, under the head's Edit flow file),
 `build-command-card` (the script's command proposed as `scripts/land` and Save
-pressed), `build-flow-card` (the stage added and Save pressed: the flow card
-with the stage's change box and the flow as a route strip), `build-plus-types`
+pressed), `build-role` (review picked: its role, its `max`, which is the
+depot's own, its `pace` and its rule for some beads), `build-flow-review` (a
+stage added with its text and another's `max` changed, at the review: what
+changes, the depots that follow the flow too, and Save), `build-flow-saved`
+(that saved: what is in force under the line's name), `build-flow-refused`
+(that save refused as stale, with the changes kept), `build-plus-types`
 (the "+" after review pressed: its four type tiles), `build-plus-ready` (AI
 picked: "Write a new one" over the ready stages of two lines),
 `build-plus-pick` (the first ready stage picked: its name, its first outcome

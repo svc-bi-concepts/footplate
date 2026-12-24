@@ -52,6 +52,12 @@ pub fn prompt_reason(kind: &str, name: &str, yard: &str) -> String {
     }
 }
 
+/// What the system shows with its prompt for a change to a line: whose line
+/// it is (a depot, or a depot's beads of a type), and in which yard.
+pub fn line_reason(place: &str, yard: &str) -> String {
+    format!("change the line of {place} in {yard}")
+}
+
 /// What the system shows with its prompt for a change to the flow file of a
 /// depot's repository: whose flow, of which depot, and in which yard.
 pub fn flow_file_reason(flow: &str, depot: &str, yard: &str) -> String {
@@ -387,6 +393,10 @@ mod tests {
         assert_eq!(
             stage_file_reason("", "plantime"),
             "change a stage file in plantime"
+        );
+        assert_eq!(
+            line_reason("design beads in web", "plantime"),
+            "change the line of design beads in web in plantime"
         );
         assert_eq!(
             prompt_reason("group", "builders", "plantime"),

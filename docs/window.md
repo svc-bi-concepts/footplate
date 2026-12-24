@@ -895,22 +895,47 @@ have filed it, and says so. A directory depot's role file has no commit, and
 nothing lands from a directory depot, so it has no Edit: the read's reason
 stands there.
 
+### Editing a line
+
+A Save on a line puts it in force in the yard at once: a stage's text, a new
+stage with its moves, the role that works a stage, its `max` and its `pace`,
+or a flow of its own for a bead type. There is no mail, no card, no commit and
+no question where it goes. It is one call, `PutDepotFlow`, and under what was
+saved stands `Saved. In force for web now.`, with every other depot and type
+that follows the same flow named too.
+
+A depot that follows its repository is saved the same way. Its first save
+takes its flows into the yard, and from then on the yard's are the ones its
+beads follow; the window asks nothing about it. The one edit that is still a
+commit is Edit flow file ([A repository's file](#a-repositorys-file)).
+
+What a save sends:
+
+- a change of texts alone sends those texts and no flow;
+- a change to the flow sends the flow whole, with the record of every stage as
+  it was read: its role, its `max`, its `pace` and its rules for some beads,
+  what this version does not know in them too;
+- all of it is held to what the line read had, by the flow's digest and each
+  text's.
+
+A save that does not go keeps everything you changed or typed:
+
+- one the yard refuses says `Not saved: ` and the yard's words. The line is
+  read again, and the edit stays open over what stands now, so the next Save
+  goes over it;
+- one that got no answer says that it may have been saved, and the line is
+  read again. Where the line has it, it is saved; where not, it says so;
+- on a yard from before the call the review says that the yard is older than
+  saving a line here, and File a bead files a task in the depot with the change
+  whole.
+
 ### Editing a stage file
 
 A stage file is the text a session in the stage reads when it starts. A stage
 file has an Edit, in the context drawer's Stage tab and in Build's panel (Add
-instructions, or Add stage file, where the stage has none), and the edit ends
-in one Save: no mail, no card and no yardmaster between. Where it is saved
-follows from where the flow is read from:
-
-- a flow the yard stores, a line's too, is saved in the yard, also where it
-  stands in front of a repository's file;
-- a git depot's own flow is saved in the repository, as one commit on the
-  depot's base ([A repository's file](#a-repositorys-file)). Its flow file has
-  an Edit as well;
-- a directory depot's flow has no Edit. Its line names the file to edit, and
-  the folder it is in;
-- a flow whose source this window does not know has none.
+instructions, or Add stage file, where the stage has none), on every flow whose
+source this window knows: one the yard stores, a line's, a git depot's own and
+a directory depot's. It ends in one Save ([Editing a line](#editing-a-line)).
 
 Where a flow's stage files come from is said once, at the top of the flow
 (below), and not under each stage. The drawer's Stage tab draws the section
@@ -932,7 +957,7 @@ depot and where the file comes from. The words are the flow's source:
 
 - `Repository · abcdef0` for a git depot's own flow, with the commit the line
   read it at, and Edit flow file beside it (`alt+f`);
-- `Directory` for a directory depot's, with the file to edit under it;
+- `Directory` for a directory depot's;
 - `Yard configuration` for a flow the yard stores, with `Overrides repository`
   or `Overrides directory` where it stands in front of a file of the depot's:
   the yard's read says so (`shadows`) whether or not the two differ;
@@ -958,6 +983,8 @@ nothing:
   one;
 - the weight, in the words of a card's: `WEIGHTY · code: changes what
   every future session in this stage reads`;
+- where other depots or bead types follow the same flow, their names: `Also
+  changes signalbox-view and yardr-internal.`;
 - Cancel, Back to edit, which keeps what was typed, and Save.
 
 Save passes the weighty gate before anything is written: the
@@ -965,20 +992,17 @@ system's unlock where it offers one (Touch ID or the login password on a
 Mac, polkit on Linux), and where it offers none the stage's name typed
 back into the review's field, with anything else sending nothing. An
 unlock that is cancelled writes nothing, and the review stands as it was.
-Passed, the window writes the text whole through `PutStageFile`, over the
-digest the file was read at, with `weighed`. The yard answers the file as
-it now stands, the editor closes and the line is read again. A line under
-the file says it was saved, or, where the yard found its `## Ask` broken,
-says so in red with the yard's words.
+Passed, the window writes the text whole through `PutDepotFlow`, over the
+digest the file was read at, with `weighed`. The yard answers the flow as it
+now stands, the editor closes and the line is read again. A line under
+the file says it was saved and for whom it is in force, and, where the yard
+found its `## Ask` broken, the yard's words after it, in red.
 
-The save is refused where the file moved since it was read: a line read
-again that says the file is another holds Review changes and Save, with a
-line saying so and the typed text kept, and a yard that refuses the call
-for the same reason, or because it is older than the call, says so in its
-words in red, in the editor, with the review and the text as they were.
-Copy the text out if you want it, cancel, and edit again over the text
-that stands. A yard that did not answer may or may not have written the
-file, and says so; the editor stays.
+A line read again under an open editor that has another text for the stage
+keeps what you typed and says that the text changed: the review then shows
+yours against the text that stands now. Only where the stage itself is gone
+from the line is Save held, for you to copy the text out. A save that is
+refused or gets no answer is as [above](#editing-a-line).
 
 Restore prior text… opens the same review from the text that stands to the
 text the file stood as before its last save, passes the same gate and
@@ -987,24 +1011,21 @@ more: the text the restore replaces becomes the new prior text.
 
 #### A repository's file
 
-Edit on a stage file of a git depot's own flow reads the file itself first,
-at the tip of the depot's base (`DepotFile`), and opens on that: the text as
-the repository has it, with `{{operator}}` where the read of the line fills in
-a name. A stage with no file opens an empty editor. Edit flow file, beside the
-flow's source in Build, does the same for the file the flow is read from: its
-own (`.yardr/flows/<flow>.flow`), or `.yardr/line.yaml` where it has none. A
+Edit flow file, beside the flow's source in Build, is for a git depot's own
+flow while the depot follows its repository. It reads the file itself first, at
+the tip of the depot's base (`DepotFile`), and opens on that: the flow's own
+(`.yardr/flows/<flow>.flow`), or `.yardr/line.yaml` where it has none. A
 file that could not be read opens nothing, and why stands beside the Edit.
 
 The review is the one above, and its weight names the commit: `WEIGHTY ·
-code: commits .yardr/flows/default/review.md to the repository of web, and
-changes what every future session in this stage reads`. A flow file's says
-that it changes the stages and moves of every bead in the flow, and the name
-to type back is the flow's. Save commits the text on the depot's base and
-pushes it as the depot's landings push. The line under the file then says so:
-`Saved: commit 4f2c1ab on main of web, pushed to origin.` Where the depot
-pushes nowhere it ends `, on this yard only.`, and where the yard's own base
-is not at the commit yet it adds that the yard follows it from its next fetch.
-What the yard warns of stands after it, in red.
+code: commits .yardr/flows/default.flow to the repository of web, and changes
+the stages and moves of every bead in this flow`. The name to type back is the
+flow's. Save commits the text on the depot's base and
+pushes it as the depot's landings push. The line under the flow's name then
+says so: `Saved: commit 4f2c1ab on main of web, pushed to origin.` Where the
+depot pushes nowhere it ends `, on this yard only.`, and where the yard's own
+base is not at the commit yet it adds that the yard follows it from its next
+fetch. What the yard warns of stands after it, in red.
 
 - A save the yard refuses keeps the text, with `Not saved: ` and the yard's
   words under it. Save tries again, and File a bead instead files a task in
@@ -1014,9 +1035,9 @@ What the yard warns of stands after it, in red.
 - Where the line is read again at another commit, so is the file. One that
   reads as it did changes nothing for you: the save goes over the new commit.
   One that changed holds Save, says so and keeps the text.
-- A yard from before the call opens the editor on the text the line read. Its
-  review has File a bead instead and no Save, and says that the yard is older
-  than saving a repository's file in place.
+- A yard from before the call opens the editor with File a bead instead and no
+  Save, and says that the yard is older than saving a repository's file in
+  place.
 
 ### Choosing what serves a stage
 
@@ -1114,11 +1135,12 @@ blank, breaks the yard's rule for a stage's name (letters, digits and `. _ /
 -`, starting with a letter or a digit, so none has a space) or is one of the
 flow's stages already; Enter adds where Add is not held. Back steps back to the
 tiles. The stage stands where the "+" was, with a dashed accent ring and the
-`proposed` pill, with no moves, no stage file and no group yet, so the stage
-before it still goes on past it (its outcome is the curve it was) and the flow
-brings no bead to the new one until a move is made to it. Nothing opens a panel
-for it, and a press on it does nothing. A second "+" adds a second stage to the
-same change.
+`proposed` pill. The stage before leads to it by what led on, and it leads on
+by `done` to where that went, so the line is whole with it; a stage's moves are
+not edited otherwise here. A press on it opens its panel as any stage's, where
+its text is written and its role picked. Its text is kept with the change: the
+editor's button is Keep, with no review and no gate of its own, since the text
+is saved with the flow. A second "+" adds a second stage to the same change.
 
 Under "Write a new one" stand the "Ready stages" of that type: every reusable
 stage of every line the yard knows (`ReadyStages`), under each line's name,
@@ -1136,28 +1158,27 @@ a linked yard's, since the card carries no members and no peer. Add is held
 while who works it is unchosen, or a new group's name is blank, breaks the
 rule, or is a group's of the line already.
 
-Add puts up to four changes on the line: the stage with the moves its outcomes
-were led along, on the flow's change; its stage file, the line's text whole,
-where it has one; the new group, with its kind, its command and its prompt
+Add puts up to three changes on the line: the stage with the moves its outcomes
+were led along and its stage file, the line's text whole, on the flow's
+change; the new group, with its kind, its command and its prompt
 (the group's role, never the stage file: the two texts are never copied into
 each other); and a route card where no rule of the line sends a stage of that
 name to the group that works it. Undo takes the stage back with all that came
-with it. Save mails them as parts in the order they are filed: the group, the
-flow, the stage file, the route, each saying what it needs filed before it. A
-store flow's stage file is the `flow set-stage <flow> <stage> --digest none`
-card; a repository flow's rides in the same depot bead as the flow file, at
-`.yardr/flows/<flow>/<stage>.md`, and is no card of its own.
+with it. The review saves the flow with the stage and its text first; the group
+and the route are the yardmaster's to file, as cards, after it.
 
-A "+" is drawn on the flows a card or a bead can be filed for, wherever the
-flow is kept and whatever bead type it governs: a store flow, a line's and a
-repository's, the flow of a type (an issue's, a release's) as the depot's own;
-a directory depot's flow, which is the folder's file, has none, nor has a flow
-of a source this version does not know. A type's flow takes the same door as
-the depot's own and is named by its own name. A store type flow files its
-stages and stage file in cards for that flow; a repository type flow carries
-both in the depot bead over its own files, `.yardr/flows/type/<type>.flow` and
-`.yardr/flows/type/<type>/<stage>.md`. Its route change is the route card for
-the stage and group, as on the depot's own flow.
+A "+" is drawn on every flow whose source this version knows, wherever the
+flow is kept and whatever bead type it governs: a store flow, a line's, a
+repository's and a folder's, the flow of a type (an issue's, a release's) as
+the depot's own. A type's flow is saved by its type.
+
+Give a bead type its own flow stands under the flow's name. Where a type
+follows the depot's own flow, it asks for the type and opens Build on a draft
+of a flow for it: the depot's flow as it is, with its instructions. The types
+the depot has beads of are offered, and any other can be typed. The draft is changed
+as any flow is, and its Save gives the type that flow; until then its beads
+follow the depot's own. A way back to the depot's flow stands beside it, and a
+draft with changes waits under its type's name.
 
 Build shows the one flow. Another flow of the depot opens from its row under
 the depot in the list, or from the depot picker in the head. At the window's
@@ -1177,7 +1198,7 @@ its own, which Build is drawing. Its composer asks `Say what to change…`, the
 field ending in an ellipsis where those words run out, and its button is Voice
 until something is typed, as it is everywhere. What is typed there is the
 yardmaster's draft, which goes with the column and comes back with it, and
-which Crew has too. A Save in Build mails the yardmaster, so that mail and
+which Crew has too. Where a review in Build mails the yardmaster, that mail and
 what comes back stand in the column; nothing else is sent to it, and the line's
 state goes nowhere by itself. The column is drawn where the pane keeps more
 than its floor beside it: from 925 pixels wide at the usual text size, and
@@ -1193,7 +1214,25 @@ tiles, Agents (herdr), Command (exec) and A person (manual), the stage's own
 filled; no press changes a type here. Under them it says who works it, over
 the serving group's name and its words: `Works it` for a herdr group, `Runs
 it` for a script's, `Answered by` for a person's, `Served by` for another
-yard's. What the stage reads stands under that, each text in place and folded
+yard's.
+
+Three fields say how the stage is worked, on every stage but one that ends the
+bead:
+
+- Role, picked from the roles somebody works: those the depot's flows name and
+  those of the yard's seats, or none;
+- Max, how many of its beads run at once: a whole number from 1, or nothing for
+  no limit of its own;
+- Pace, Hold to pace or Off, which waives the conditions of its seats.
+
+Where the depot has a `max` or a `pace` of its own, that is the one in force and
+the one the field shows, with a line that says so. The yard takes the depot's
+own away when a save changes the flow's; a value the flow has already is
+therefore held, with why. A rule for some beads (`for`) is counted under the
+fields and is not edited here; a save keeps it as it is. A field changed marks
+the stage `proposed` and is saved with the flow.
+
+What the stage reads stands under that, each text in place and folded
 at eight lines behind "N more lines · Show the whole file", which opens that
 text whole until another view is chosen (the context drawer folds at 30):
 
@@ -1209,12 +1248,10 @@ text whole until another view is chosen (the context drawer folds at 30):
   who puts the change on a card for the operator to approve), and its stage
   file, which holds its `## Ask`.
 
-A stage file has an Edit, and an Add stage file where the stage has none, on
-every flow the yard stores and every git depot's own (see [Editing a stage
-file](#editing-a-stage-file)); a directory depot's names the file to edit in
-its folder. The context drawer's Stage tab keeps Restore
-prior text and the yard's warning of a broken `## Ask`, which Build does not
-draw.
+A stage file has an Edit, and an Add stage file where the stage has none (see
+[Editing a stage file](#editing-a-stage-file)). The context drawer's Stage tab
+keeps Restore prior text and the yard's warning of a broken `## Ask`, which
+Build does not draw.
 
 The stage file's Edit opens the drawer's editor in a sheet over the
 Build pane, below the line's name: 756 pixels wide and 584 high at the most,
@@ -1246,7 +1283,8 @@ serves stands with a dashed accent ring, the command it proposes under its name
 and a `proposed` pill, and the command's read stands in a dashed frame with the
 same pill. The
 head says how many changes wait (`1 change`; `No changes` where none does) and,
-while some do, offers Undo, which takes back the newest, and Save. The changes
+while some do, offers Undo, which takes back the newest step, and Review
+changes. The changes
 are the open depot's, one list for the window's life: another depot's wait for
 its return, a yard lost and found takes none away, and none is kept for the
 next start. A second change to the same group's command replaces the first.
@@ -1266,39 +1304,38 @@ the yard through `PutPrompt`, over the digest the prompt was read at. The sheet
 shuts once the save went, the line is read again, and under the prompt's read
 the line that says it was saved stands as in the drawer. The prompt is no
 change on the line: nothing of it is marked proposed, counted in the head or
-laid out in Save's cards, and nothing is mailed. The editor is the window's one:
+laid out in the review, and nothing is mailed. The editor is the window's one:
 a prompt's editor opened in the drawer stands in Build too,
 as the sheet, over a flow that has a stage the group serves.
 
-Save mails nothing. It lays out the cards the changes will ask the yardmaster
-for, in a view in the sheet's place, one for each change that is not mailed, each
+Review changes writes nothing. Where a flow has changed it shows that flow
+first, in a view in the sheet's place: its stages, moves and roles line by line,
+each text that goes with it, the names of the others that follow the flow over
+Save (`Also changes signalbox-view and yardr-internal.`), and that Save puts it
+in force at once. Save passes the weighty gate a stage file's does, with the
+flow's name typed back where no unlock is offered, and is one call with the
+flow and its texts ([Editing a line](#editing-a-line)). The view then goes on to
+the next flow that has changes, or closes, and `Saved. In force for web now.`
+stands under the flow's name.
+
+A group's command, a new group and a route are still the yardmaster's to file.
+Where such changes wait, the review of the flow says that they come after it,
+and with no flow left to save the view lays out their cards, one for each,
 with its weight line in the accent's text, its question and what it is, and its
 command block: what approving runs, whole, in the code face; the change box,
 with what it says of itself over it; and the yard's sentences for what approving
 does. The change box is the review's, with one line either side of a change where
-the review shows three: a command's old line and new, a flow's stage names (the
-stages of a flow, with the new one a line put in). The cards are drafts in the
+the review shows three. The cards are drafts in the
 yard's own words: a command of one word is the group set card, and one of
 several words the general card (`code`, shown whole and unchecked, good for an
-hour once it is filed, its words numbered); a store flow's stage is the flow
-card (`yardr flow set <flow>`), and a repository flow's the bead the depot
-files, which no card weighs; a type's flow is filed by its own name, a type's
-repository flow over its own file (`type/<type>.flow`). A store flow in front
-of a repository's file asks first where its change goes, and nothing is mailed
-until one is picked: Apply to yard files its flow card, Propose to repository
-the bead. The cards scroll between the words
+hour once it is filed, its words numbered). The cards scroll between the words
 over them and the buttons under them, Close and Mail the yardmaster, which stand
 at the sheet's foot; Close, Esc and Undo shut the view, and nothing was mailed.
 
-Mail the yardmaster mails once, with every change of the depot that is not
+Mail the yardmaster mails once, with every one of those changes that is not
 mailed, each as its own kind of mail has it, one line first saying that each is
-filed on its own where there are several. A command of one word asks for the
-group set card (`yardr group set <group> cmd=<command>`), with the depot, the
-group and the command it was read as and the one proposed; one of several words
-asks for a general card with one `G:` line for each word of `group set <group>
-cmd=<the whole line>`, the line itself one word; a store flow sends the whole
-flow as its flow card carries it, and a repository flow the depot bead's mail. Each becomes its own card in
-Decide (or a bead in the depot), and this window approves nothing. The view
+filed on its own where there are several. Each becomes its own card in
+Decide, and this window approves nothing. The view
 shuts once the mail has gone, the head says `Filed · waits in Decide`, and under
 the line's name stand the words of the mail (`Mailed the yardmaster to file
 the group set card… The card will stand in Decide; this window approves
@@ -1306,17 +1343,13 @@ nothing.`), the yardmaster's next mail as the answer, Read again and Clear. A
 change that was mailed stays marked until a later read of the line says what
 became of it, which Read again makes, as does opening Build anew (leaving it for
 Decide to approve the card and coming back reads the line again): if the line
-now reads what was proposed (the command, the flow's stages), the card was
+now reads what was proposed, the card was
 approved and the mark goes with the change; if it reads another, the change
 moved, the mark goes, and the panel says the command changed since it was
-proposed (for a flow, the line's name does), with Clear.
-Clear under the line's name lets go of what was mailed. The stages added to one
-flow are one change, since its card carries the whole flow, so Undo takes them
-back together.
+proposed, with Clear.
+Clear under the line's name lets go of what was mailed.
 
-Build files nothing but that mail. Its other writes are a stage file's and a
-group's prompt, each saved in place as the drawer saves them. Changing a stage's type, moving and
-removing stages and the yardmaster's column are other beads'; a stage's
+Changing a stage's type, moving and removing stages are other beads'; a stage's
 group is chosen in the drawer's Group tab (Served by), and the yard's
 default routes in [Yard](#yard)'s Routing.
 

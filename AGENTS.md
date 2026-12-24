@@ -337,10 +337,10 @@ The window, its state and the yard:
     `model::Change` (below): every stage its group serves stands dashed with a
     `proposed` pill (`proposed_tag`, `border_dashed`) and the command's read in
     a dashed frame (`build_read`'s `mark`), and the head (`build_changes`,
-    beside the segmented) says how many wait with Undo and Save. The "+" is
+    beside the segmented) says how many wait with Undo and Review changes. The "+" is
     `build_plus_control` (a stroked glyph in two layers, so that `group_hover`
     swaps its colour with the fill), drawn after every stop where
-    `model::line_flow_door` offers a door; a press asks who works the stage
+    the flow's source is `editable` (`model::line_stage_source`); a press asks who works the stage
     first (`build_press_plus`, `BuildPlus`, drawn by `build_naming`: four
     type tiles, `model::StageType`), then a name for "Write a new one" (held
     by `model::build_stage_held`) with the type's ready stages under it
@@ -348,10 +348,23 @@ The window, its state and the yard:
     for a ready stage picked (`BuildReady`) its name, where its outcomes lead
     and who works it (`build_ready_questions`); `build_add_plus` puts the
     change with `Model::build_add_stage` or `Model::build_add_ready`. The track draws the flow with the stages added
-    to it (`Model::build_flow`): an added stage's column takes the mark and no
-    press. Save (`build_save`) mails nothing: it opens the cards' view
-    (`Footplate::build_cards`, `build_cards_sheet`, a `model::BuildCard` drawn
-    by `build_card` with `stagefile.rs`'s `change_box`), whose Mail the
+    to it (`Model::build_flow`), each with the mark and a panel of its own, in
+    which its text is kept (`Model::build_keep_text`) until the flow is saved.
+    The panel's Role, Max and Pace are `build_role_fields` (`BuildRole`, told
+    the picked stage at each frame by `sync_build_role`; a change is
+    `build_set_role`, over `Model::build_set_role`), and `build_kinds_row`
+    gives a bead type a flow of its own (`BuildKind`, `build_start_kind`, drawn
+    over the open row by `build_show_kind`). Review changes (`build_save`)
+    opens one view (`Footplate::build_cards`, a `BuildSheet`): each flow that
+    changed first (`build_flow_sheet`, over `Model::flow_review`), whose Save
+    (`build_save_flow`) passes the weighty gate and makes the one call
+    (`stagefile.rs`'s `put_line_in`), then goes on or closes
+    (`build_sheet_on`); a refusal, a lost answer (settled by
+    `build_sheet_read` once the line is read again) and a yard from before the
+    call (`build_file_flow`, a bead) are said in it. With no flow left it is
+    the cards' view (`build_cards_sheet`, a `model::BuildCard` drawn by
+    `build_card` with `stagefile.rs`'s `change_box`) of a command, a new group
+    or a route, whose Mail the
     yardmaster (`build_mail`) mails once through `file_line_mail`, which marks
     the changes mailed once the mail has gone and closes the view; under the
     line's name `build_filed` says so in the filing's words (`line.rs`'s
@@ -741,11 +754,11 @@ The window, its state and the yard:
     and its file's path, `Prompt` with its
     depot and `model::PromptOwner`, or the role file below): the editor, its
     review and its gate are one, and what differs is small: the digest the moved check holds (a
-    stage file's, `model::line_stage_file_moved`; a prompt's,
+    stage file's, `model::line_stage_file_moved`, only where the stage is gone; a prompt's,
     `model::line_prompt_moved`), the name the gate takes back (the stage's, the
     group's or the crew member's), the weight, the unlock's reason
     (`unlock::stage_file_reason`, `prompt_reason`) and the write
-    (`put_stage_file_in`, `put_prompt_in`: `PutPrompt` over the digest the
+    (`put_line_in`, `put_prompt_in`: `PutPrompt` over the digest the
     `Line` read named, `weighed`, the depot only for a group; a yard that has
     no such method is said in `model::PUT_PROMPT_TOO_OLD`, with the text
     kept and no mail in its place). A prompt's save reads the line again and
@@ -784,17 +797,25 @@ The window, its state and the yard:
     the flow's stage files come from is said once, on the flow's top line
     (`flow_source_line`, over `model::line_source`), which Build draws in
     its head: a store flow whose read carries `shadows` (`LineShadow`, in
-    `src/api.rs`) says it overrides the depot's file, a repository's has the
-    Edit of its own file, and a directory's names the file to edit in its
-    folder (`model::directory_file_words`), as its stage files' sections do. The one
+    `src/api.rs`) says it overrides the depot's file, and a repository's has the
+    Edit of its own file. The one
     `StageEdit` on `Footplate` is the editor with its two steps: the text
     typed, and the review (`model::line_diff`, drawn by `change_box`, which
     the cards of Build's Save draw their change with too, at one line of
     context where the review shows three) where Save passes
     the weighty gate (`Footplate::unlock_then`, or the stage's name typed
     back where `unlock_available` is false) and only then calls
-    `PutStageFile` over the digest the file was read at, with `weighed`.
-    A repository's file (`StageSource::Repo`; `RepoFile` in
+    `PutDepotFlow` over the digests the line was read at, with `weighed`:
+    `put_line_in` is the one door for it, the editor's text (`SaveFrom::Editor`,
+    `Model::stage_text_save`) and Build's flow (`SaveFrom::Build`) alike.
+    `line_saved` leaves the line `Saved. In force for …`, `line_not_saved` keeps
+    what was typed, and either has the line read again; `line_read_under` then
+    puts what is open over what stands now, the flow's new name in it after a
+    depot's first save (`context_follows`), and settles a save whose answer was
+    lost. The text of a stage not in the yard yet is kept with Build's change
+    (`keep_stage_text`), and a yard from before the call gets a bead
+    (`file_text_bead`).
+    A repository's flow file (`EditAt::FlowFile`; `RepoFile` in
     `StageEdit::repo`) is read first by `edit_repo_file`, through
     `Client::depot_file` (`RepoOpening` while it is on its way, or why it did
     not open; `read_flow_file` falls back to `.yardr/line.yaml`), and
@@ -806,9 +827,7 @@ The window, its state and the yard:
     saved, moves `read_at` on or holds the save (`RepoFile::moved`); a yard
     with no `DepotFile` (`RepoFile::saves` false) opens on the line's text
     and offers the bead alone. Restore prior text… opens that
-    review over the text the file stood as before its last save. A file the
-    line read again says moved holds the save, and a refusal leaves the text
-    typed. `StageSaved` is the line a save leaves. No mail and no card: a
+    review over the text the file stood as before its last save. `StageSaved` is the line a save leaves. No mail and no card: a
     crew member's proposal is still a card, in Decide.
   - `src/window/state.rs`: what the window keeps beside the model: where a
     yard stood when it was left, what waits in the yards it follows, and
@@ -937,27 +956,28 @@ The window, its state and the yard:
   (`build_who`, `build_fold_words`, `build_meta`). Build's changes are one
   list of the model's (`Change`, kept through a yard lost and found and
   nowhere else): each is to one thing (`ChangeKey`: a group's `cmd`, a
-  flow's stages, which stand as one change by their names, one a line, so that the card's
-  change box is a diff of them, with a ready stage's moves in `moves`; and
-  what a ready stage brings beside it: its stage file, a new group and a
+  flow, which stands as one change with what was done to it in `edits`, its
+  stages with their moves, the roles set and whether it is a type's first; a
+  stage's text; and what a ready stage brings beside it: a new group and a
   route card, which `build_remove_stage` and `undo` take back with it, and
   which find their flow by its name, of whatever bead type
   (`line_flow_named`)), names its depot and holds the text the line
   had (`over`) and the one proposed; `propose` puts the newest and replaces
   one to the same key (held by `build_cmd_held`),
-  `undo` drops the newest not mailed, `filed` marks what a Save's mail was
+  `undo` takes back the newest step not mailed, `filed` marks what a Save's mail was
   of, and `line_read` settles what was mailed by one comparison,
-  `line_cmd_now` (a flow's names too): landed (the change goes), moved (it stands as words until `forget`) or
+  `line_cmd_now`: landed (the change goes), moved (it stands as words until `forget`) or
   still waiting (it stays marked). The track's flow with the stages added to
   it is `build_flow` (`build_flow_added` lays them in, `build_add_stage` adds
-  one). A stage is filed by the flow's door (`flow_door`, by its source
-  alone: the flow card, the depot bead, or none for a directory flow and a
-  source it does not know; the bead type a flow governs changes none of it,
-  and a type's flow is filed by its own name, `type/<type>.flow` for a
-  repository's). The mails are
+  one, `build_link` its moves), and `follow_flows` lays them over each read of the
+  line. A flow is saved, not filed: `flow_review` is what the review draws and
+  the `FlowSave` it sends, whose flow is `line_flow_json`, with every stage's
+  role record as it was read (`api::StageRole`, which keeps what it does not
+  know in `more`: a record left out is one the yard removes), and `flow_saved`
+  takes the answer in. A type's first flow is `draft_flow`, whose save carries
+  every text, since the yard takes none over. The mails are for the rest:
   `line_cmd_mail` (a command of several words is `line_cmd_general_mail`,
-  one `G:` line a word), `line_flow_mail` or
-  `line_flow_bead_mail` for a flow, each made for a change by
+  one `G:` line a word), a new group's and a route's, each made for a change by
   `build_change_mail` and joined by `build_save_mail`; `build_cards` draws
   the card of each from the line in the yard's own words (`BuildCard`), for
   the view Save opens. So are the rules of
@@ -1043,7 +1063,10 @@ The window, its state and the yard:
   and answers it as it was and is (`GroupChange`); the Agent groups switch
   sends its limit alone. `Client::ready_stages` is the operator's read of
   the reusable stages of every line the yard knows, of one type, each with
-  its stage file and its line's group (`ReadyStage`). `Client::file_bead`
+  its stage file and its line's group (`ReadyStage`). `Client::put_depot_flow`
+  saves a line's flow, its stages' texts or both in one call (`FlowSave`, each
+  over the digest it was read at) and answers the flow as it stands.
+  `Client::file_bead`
   files a task for the person in the depot a project names (`FileBead`) and
   answers the bead: the window files a depot's own role file's new text with
   it. `Client::put_blob`
@@ -1188,9 +1211,9 @@ Platform surface:
 - `src/unlock.rs`: the system's unlock in front of a weighty approval
   (the Mac's LocalAuthentication, Linux's polkit with the action in
   `assets/linux/`), with the reasons as plain functions (an ask's
-  approval or giving, a stage file's change, a flow file's, a prompt's);
+  approval or giving, a stage file's change, a line's, a flow file's, a prompt's);
   where no unlock is offered, the card takes the ask's number typed
-  back instead (`Approval::TypeBack`), and a stage file's, a flow file's or a
+  back instead (`Approval::TypeBack`), and a stage file's, a flow's or a
   prompt's review the stage's, the flow's, or the group's or crew member's
   name.
 - `src/titlebar.rs`: the window's title bar options per platform, and on
@@ -1497,9 +1520,10 @@ Setup, release and tests:
   otherwise than it was asked). `Yard::start()` is the
   socket's on unix and the TCP one's on Windows. A test's scripted `Line`
   answer is the yard's flows, stage files and prompts: where no answer to
-  `PutStageFile` or `PutPrompt` is scripted the yard writes
-  to them (`weighed`, the digest it was read at, a repository flow refused or
-  a prompt no card can carry, the prior text shifted or the prior file named,
+  `PutDepotFlow` (`flow_write`) or `PutPrompt` is scripted the yard writes
+  to them (`weighed`, the digest it was read at, a depot's first save that
+  renames its flows and moves their digests, a number of the depot's own that
+  gives way, a prompt no card can carry, the prior text shifted or the prior file named,
   a warning of an empty `## Ask`), so that the
   next read shows what was written; a test of a yard from before
   `PutPrompt` scripts its refusal as `no such method`.

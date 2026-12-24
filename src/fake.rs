@@ -1936,7 +1936,7 @@ fn route_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
 
 /// The digest the yard holds a stage file under: its text's sha256, in
 /// 64 lowercase hex digits. What a test names a file by in the line it
-/// scripts, and what `PutStageFile` answers for the text it wrote.
+/// scripts, and what the next `Line` says of a text `PutDepotFlow` wrote.
 pub fn digest(text: &str) -> String {
     crate::fetch::sha256(text.as_bytes())
 }
@@ -2041,7 +2041,7 @@ fn depot_file(state: &mut State, args: &Value) -> Option<Reply> {
 const NOT_WEIGHED: &str =
     "this change is weighty: the call says it was weighed, and this one did not";
 
-/// What the yard answers to `PutStageFile` and `PutPrompt`
+/// What the yard answers to `PutDepotFlow` ([`flow_write`]) and `PutPrompt`
 /// where a test scripted no answer to them: the answers to `Line` it did
 /// script are the yard's flows, stage files and prompts, and the write
 /// changes those, so that the next read of the line shows what was written,
@@ -2049,9 +2049,7 @@ const NOT_WEIGHED: &str =
 /// of these, or no scripted line has what it names: a yard from before the
 /// calls, which says there is no such method. The yard's checks are the ones
 /// the window must meet — `weighed`, the digest of the file or prompt as it
-/// was read, a store flow and not a repository's, a prompt a card can carry
-/// — and its warning is its own rule for the `## Ask` heading, nothing of
-/// the yard's real grammar.
+/// was read, a prompt a card can carry.
 fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
     let mut lines: Vec<(&mut Reply, Value)> = state
         .answers_for
@@ -2075,70 +2073,21 @@ fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
         chunk: None,
     };
     match method {
-        "PutStageFile" => {
-            let (flow, stage) = (args["flow"].as_str()?, args["stage"].as_str()?);
-            let at = lines
-                .iter_mut()
-                .position(|(_, line)| stage_in(line, flow, stage).is_some())?;
-            if args["weighed"] != true {
-                return Some(refusal(NOT_WEIGHED));
-            }
-            let (source, standing) = {
-                let (source, stage) = stage_in(&mut lines[at].1, flow, stage)?;
-                (source, stage["stage_file"].clone())
-            };
-            if source.starts_with("repo") {
-                return Some(refusal(&format!(
-                    "flow {flow} is a repository flow: its stage files are saved in the repository"
-                )));
-            }
-            let text = args["text"].as_str().unwrap_or_default();
-            let now = standing["text"].as_str().map(|text| {
-                match standing["digest"]
-                    .as_str()
-                    .filter(|digest| !digest.is_empty())
-                {
-                    Some(digest) => digest.to_string(),
-                    None => digest(text),
-                }
-            });
-            // The digest the call names: none where no file stands, empty
-            // for the file that stands, whatever it is.
-            let over = args["expect_digest"].as_str().unwrap_or_default();
-            let moved = match (over, &now) {
-                ("", _) => false,
-                ("none", now) => now.is_some(),
-                (over, now) => now.as_deref() != Some(over),
-            };
-            if moved {
-                let short = |digest: &str| digest.get(..12).unwrap_or(digest).to_string();
-                return Some(refusal(&format!(
-                    "stage file {flow}/{stage} changed since it was read: it is now {}, not {}. Nothing was written.",
-                    now.as_deref().map_or("none".to_string(), short),
-                    short(over)
-                )));
-            }
-            let path = standing["path"]
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("/home/jo/.yardr/flows/{flow}/{stage}.md"));
-            let mut file = serde_json::json!({"path": path, "text": text, "digest": digest(text)});
-            if let (Some(prior), Some(prior_digest)) = (standing["text"].as_str(), &now) {
-                file["prior_text"] = prior.into();
-                file["prior_digest"] = prior_digest.as_str().into();
-            }
-            if let Some(why) = ask_warning(text) {
-                file["warning"] = format!("{path}: {why}").into();
-            }
+        "PutDepotFlow" => {
+            // The one line of the depot, whichever scripted answers hold it:
+            // a save changes them all alike.
+            let mut after = None;
             for (reply, line) in &mut lines {
-                if let Some((source, stage)) = stage_in(line, flow, stage)
-                    && !source.starts_with("repo")
-                {
-                    stage["stage_file"] = file.clone();
-                    reply.body = line.to_string();
+                if line["result"]["depot"] != args["depot"] {
+                    continue;
                 }
+                match flow_write(&mut line["result"], args) {
+                    Err(why) => return Some(refusal(&why)),
+                    Ok(flow) => after = Some(flow),
+                }
+                reply.body = line.to_string();
             }
-            Some(answer(file))
+            after.map(answer)
         }
         "PutPrompt" => {
             let (kind, name) = match (args["group"].as_str(), args["crew"].as_str()) {
@@ -2235,19 +2184,157 @@ fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
     }
 }
 
-/// The stage `stage` of the flow `flow` in a scripted answer to `Line`,
-/// with the source its flow is read from.
-fn stage_in<'a>(line: &'a mut Value, flow: &str, stage: &str) -> Option<(String, &'a mut Value)> {
-    let flow = line["result"]["flows"]
-        .as_array_mut()?
-        .iter_mut()
-        .find(|read| read["name"] == flow)?;
-    let source = flow["source"].as_str().unwrap_or_default().to_string();
-    let stage = flow["stages"]
-        .as_array_mut()?
-        .iter_mut()
-        .find(|read| read["stage"] == stage)?;
-    Some((source, stage))
+/// Saves `args` in `line`, a depot's scripted `Line`, and answers the flow as
+/// it now stands. The checks are the ones the window must meet: `weighed`,
+/// the digest the flow was read at, each text's own digest and something in
+/// it, a stage the flow has, and a type with no flow of its own whose texts
+/// come with none. A first save on a flow that is not the store's takes every
+/// flow of the depot into it, each under the depot's own name, and moves
+/// their digests, as a pointer of the depot does. The flow's stages take
+/// what the call says of them and keep who serves them.
+fn flow_write(line: &mut Value, args: &Value) -> Result<Value, String> {
+    if args["weighed"] != true {
+        return Err(NOT_WEIGHED.into());
+    }
+    let depot = args["depot"].as_str().unwrap_or_default().to_string();
+    let kind = args["type"].as_str().unwrap_or_default().to_string();
+    let place = match kind.as_str() {
+        "" => depot.clone(),
+        kind => format!("{kind} beads in {depot}"),
+    };
+    let flows = line["flows"].as_array_mut().ok_or("no flows")?;
+    let typed = |flow: &Value, kind: &str| flow["type"].as_str().unwrap_or_default() == kind;
+    let own = flows.iter().position(|flow| typed(flow, &kind));
+    let from = own
+        .or_else(|| flows.iter().position(|flow| typed(flow, "")))
+        .ok_or("no flow governs it")?;
+    let digest_of = |of: &Value| of.as_str().unwrap_or_default().to_string();
+    if digest_of(&args["read"]) != digest_of(&flows[from]["digest"]) {
+        return Err(format!(
+            "the flow of {place} is not as it was read: the flow changed since, so nothing is saved: read the Line again"
+        ));
+    }
+    let given = &args["flow"];
+    if given.is_null() && own.is_none() {
+        return Err(format!(
+            "{place} has no flow of its own for these stage texts: save them with one"
+        ));
+    }
+    let mut flow = flows[from].clone();
+    if own.is_none() {
+        flow["type"] = kind.as_str().into();
+        flow["governs"] = serde_json::json!([{"depot": depot, "type": kind}]);
+        for stage in flow["stages"].as_array_mut().into_iter().flatten() {
+            stage["stage_file"] = Value::Null;
+            stage["open"] = 0.into();
+        }
+    }
+    if !given.is_null() {
+        let had = flow["stages"].as_array().cloned().unwrap_or_default();
+        let named = |stage: &str| had.iter().find(|had| had["stage"] == stage).cloned();
+        flow["stages"] = given["stages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|name| {
+                let name = name.as_str().unwrap_or_default();
+                let mut stage = named(name)
+                    .unwrap_or_else(|| serde_json::json!({"stage": name, "other_routes": []}));
+                let list = |of: &Value| match of[name].is_array() {
+                    true => of[name].clone(),
+                    false => serde_json::json!([]),
+                };
+                stage["next"] = list(&given["transitions"]);
+                stage["outcomes"] = list(&given["outcomes"]);
+                stage["terminal"] = given["terminal"]
+                    .as_array()
+                    .is_some_and(|ends| ends.iter().any(|end| end == name))
+                    .into();
+                // A number of the depot's own gives way where the save
+                // changes the flow's.
+                for (key, of) in [("depot_max", "max"), ("depot_pace", "pace")] {
+                    if stage["role"][of] != given["roles"][name][of] {
+                        stage[key] = Value::Null;
+                    }
+                }
+                stage["role"] = given["roles"][name].clone();
+                stage
+            })
+            .collect();
+    }
+    for file in args["files"].as_array().into_iter().flatten() {
+        let (name, text) = (
+            file["stage"].as_str().unwrap_or_default(),
+            file["text"].as_str().unwrap_or_default(),
+        );
+        let stage = flow["stages"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .find(|stage| stage["stage"] == name)
+            .ok_or_else(|| format!("the flow of {place} has no stage {name}"))?;
+        if text.trim().is_empty() {
+            return Err(format!("the text of stage {name} has nothing in it"));
+        }
+        let standing = stage["stage_file"].clone();
+        let now = standing["text"].as_str().map(|text| {
+            match standing["digest"].as_str().unwrap_or_default() {
+                "" => digest(text),
+                digest => digest.to_string(),
+            }
+        });
+        if let Some(read) = file["read"].as_str()
+            && now.as_deref().unwrap_or("none") != read
+        {
+            return Err(format!(
+                "the text of stage {name} is not as it was read, so nothing is saved: read the Line again"
+            ));
+        }
+        let path = standing["path"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("/home/jo/.yardr/flows/{depot}/{name}.md"));
+        let mut saved = serde_json::json!({"path": path, "text": text, "digest": digest(text)});
+        if let (Some(prior), Some(now)) = (standing["text"].as_str(), now) {
+            saved["prior_text"] = prior.into();
+            saved["prior_digest"] = now.into();
+        }
+        if let Some(why) = ask_warning(text) {
+            saved["warning"] = format!("{path}: {why}").into();
+        }
+        stage["stage_file"] = saved;
+    }
+    let store = |flow: &mut Value| {
+        let kind = flow["type"].as_str().unwrap_or("");
+        flow["name"] = match kind {
+            "" => format!("{depot}.default"),
+            kind => format!("{depot}.{kind}"),
+        }
+        .into();
+        flow["source"] = "store".into();
+    };
+    let first = flow["source"] != "store" || own.is_none();
+    if first {
+        store(&mut flow);
+    }
+    let at = own.unwrap_or(flows.len());
+    match own {
+        Some(at) => flows[at] = flow,
+        None => flows.push(flow),
+    }
+    if first {
+        flows
+            .iter_mut()
+            .filter(|flow| flow["source"] != "store")
+            .for_each(store);
+        let moved = digest(&flows[at].to_string());
+        for flow in flows.iter_mut() {
+            flow["digest"] = digest(&format!("{moved}{}", flow["name"])).into();
+        }
+    }
+    let now = digest(&flows[at].to_string());
+    flows[at]["digest"] = now.into();
+    Ok(flows[at].clone())
 }
 
 /// Every prompt in a scripted answer to `Line` that is `name`'s: a group's,

@@ -72,7 +72,7 @@ impl ContextOpen {
             return None;
         };
         model
-            .flow(depot, flow, flow_type)?
+            .flow_now(depot, flow, flow_type)?
             .stages
             .iter()
             .find(|s| s.stage == *stage)
@@ -583,6 +583,7 @@ impl Footplate {
     ) {
         self.drawer = None;
         self.depot_panel = None;
+        let flow = self.flow_name_now(&depot, flow, &flow_type);
         self.change(cx, |m| m.open_context(&depot, &flow, &flow_type, &stage));
         let subject = ContextSubject::Stage {
             depot,
@@ -717,6 +718,45 @@ impl Footplate {
             }
         }
         cx.notify();
+    }
+
+    /// The name the line has for the flow `name` of the bead type `kind`:
+    /// another than it was where a save, this window's or anyone's, took the
+    /// depot's flows into the yard. As it is where the line has none of it.
+    pub(super) fn flow_name_now(&self, depot: &str, name: String, kind: &str) -> String {
+        let model = self.model.as_ref();
+        model
+            .and_then(|m| {
+                m.line_flow(depot, &name, kind)
+                    .map(|flow| flow.name.clone())
+            })
+            .unwrap_or(name)
+    }
+
+    /// Keeps the drawer on its stage where the line now has its flow under
+    /// another name: what stands in it is found by that name.
+    pub(super) fn context_follows(&mut self, depot: &str) {
+        let Some(ContextSubject::Stage {
+            depot: on,
+            flow,
+            flow_type,
+            ..
+        }) = self.context.as_ref().map(|open| &open.subject)
+        else {
+            return;
+        };
+        if on != depot {
+            return;
+        }
+        let now = self.flow_name_now(depot, flow.clone(), flow_type);
+        if let Some(open) = &mut self.context
+            && let ContextSubject::Stage { flow, .. } = &mut open.subject
+        {
+            *flow = now.clone();
+        }
+        if let Some(model) = &mut self.model {
+            model.context_renamed(&now);
+        }
     }
 
     /// The drawer's flow as the depot's line reads it, by the name and
@@ -876,7 +916,7 @@ impl Footplate {
             } => {
                 let line = model
                     .depot(depot)
-                    .zip(model.flow(depot, flow, flow_type))
+                    .zip(model.flow_now(depot, flow, flow_type))
                     .map(|(d, f)| Self::flow_label(d, f))
                     .unwrap_or_else(|| flow.clone());
                 head.child(
@@ -1558,7 +1598,7 @@ impl Footplate {
                 flow_type,
                 stage,
             } => model
-                .flow(depot, flow, flow_type)
+                .flow_now(depot, flow, flow_type)
                 .and_then(|read| read.stages.iter().find(|read| read.stage == *stage))
                 .and_then(|read| model::context_seats_words(read.limit, read.taken)),
             ContextSubject::Crew { .. } => None,
