@@ -22,7 +22,7 @@ what wants to be told apart is told by its place, its shape or its words.
 | ground | `#161718` | `#F7F7F6` | the pane, and a page that fills the window |
 | side | `#101112` | `#EDEDEB` | the rail and the list column, one ground |
 | raised | `#1C1D1F` | `#FFFFFF` | a group of rows, a card inside a pane, the composer, a plain button, what floats |
-| line | `#27282B` | `#E2E2DF` | hairlines: under a head, between rows, round a group and round what floats; a row under the pointer, but on a Mac |
+| line | `#27282B` | `#E2E2DF` | hairlines: under a head, between rows, round a group and round what floats; a row under the pointer except on a Mac |
 | strong | `#333538` | `#CFCFCB` | a control's edge, a field's border, a plain button while it is pressed; the track of a ring or a bar |
 | open | `#2A2B2E` | `#E2E2DF` | the chosen row, filled; a row while it is pressed; the person's own message |
 | text | `#E3E5E8` | `#22242A` | the primary text |
@@ -252,7 +252,7 @@ each of them alone in the shot state `pieces` (`gallery`).
 - **The ⋯ is always drawn** where a row has more acts than its own
   (`dots_control`), before the switch. Its menu floats from it, and a right
   press on the row opens the same menu at the pointer. The row the pointer or
-  the arrows are on is lit (`Palette::lit`). An item that takes something away
+  the arrows are on is filled with `open`. An item that takes something away
   stands last, under a separator, in red, and ends in … where it asks once
   more.
 - **A toast** says what was done and holds one button for what can be done
@@ -412,9 +412,9 @@ the label role, one line, ended in an ellipsis; under it, where the row has
 more to say than its mark, one line in the meta role and quiet; and at the
 end of a line a count or a time, quiet. A row's fill is rounded and stands
 in from the list's sides, 1 pixel clear of the row above and below. The
-chosen row is filled with `open`, whole under the pointer too, and exactly one
-row is; any other stands on `hover` under the pointer, which
-a Mac has none of, and on `open` while it is pressed.
+chosen row keeps its `open` fill under the pointer. Other rows take `open`
+while pressed and `hover` under the pointer except on a Mac. In the light
+look these two fills are the same.
 
 - A crew member's row is its mark and its name, semibold, with a linked
   yard's suffix in the peer colour. Its second line is there where it says
