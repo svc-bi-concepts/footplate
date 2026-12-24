@@ -5056,6 +5056,7 @@ impl Footplate {
             Layer::Feedback,
             Layer::Adding,
             Layer::DepotForm,
+            Layer::Assign,
         ]) {
             self.show_keys = false;
         }
@@ -5063,12 +5064,14 @@ impl Footplate {
         if window.root::<gpui_kit::base::Root>().flatten().is_none() {
             self.sync_adding(window, cx);
             self.sync_depot_form(window, cx);
+            self.sync_assign(window, cx);
             return;
         }
         let want = self.about.is_some()
             || self.feedback.is_some()
             || in_dialog(self.adding.as_ref())
-            || self.depots.form.is_some();
+            || self.depots.form.is_some()
+            || self.assign.is_some();
         let open = window.has_active_dialog(cx);
         if want && !open {
             let weak = cx.entity().downgrade();
@@ -5102,6 +5105,8 @@ impl Footplate {
                     this.yard_dialog(dialog, weak.clone(), palette, window)
                 } else if let Some(form) = this.depots.form.as_ref() {
                     this.depot_dialog(dialog, form, weak.clone(), palette, window)
+                } else if let Some(form) = this.assign.as_ref() {
+                    this.assign_dialog(dialog, form, weak.clone(), palette, window, cx)
                 } else {
                     dialog
                 }
@@ -5122,6 +5127,7 @@ impl Footplate {
         self.sync_feedback(window, cx);
         self.sync_adding(window, cx);
         self.sync_depot_form(window, cx);
+        self.sync_assign(window, cx);
     }
 }
 

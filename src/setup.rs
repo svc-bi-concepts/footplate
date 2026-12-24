@@ -124,6 +124,20 @@ impl Depot {
     }
 }
 
+/// A bead as `yardr bead show` tells it, as far as giving it to a depot goes by
+/// it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct BeadNow {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub stage: String,
+    /// Empty for a bead that has none.
+    pub depot: String,
+    /// What a write says it was read at.
+    pub revision: String,
+}
+
 /// A bead's stay at another yard, as the `peer` of `yardr bead show` tells it.
 /// The stage it is in there and whether it is held are that yard's word.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -842,6 +856,42 @@ impl Yardr {
         let shown = self.run(&["bead", "show"], &[id])?.done("bead show")?;
         BeadOut::of(&shown)
             .map_err(|_| "yardr bead show answered what footplate cannot read.".to_string())
+    }
+
+    /// The bead `id` as the yard has it now.
+    pub fn bead_now(&self, id: &str) -> Result<BeadNow, String> {
+        let shown = self.run(&["bead", "show"], &[id])?.done("bead show")?;
+        serde_json::from_value(shown)
+            .map_err(|_| "yardr bead show answered what footplate cannot read.".to_string())
+    }
+
+    /// Gives the bead `id` to `depot`, as one of the type `kind` where that is
+    /// wanted, unless it was changed since it was read at `revision`. yardr
+    /// takes no bead out of a depot again: it can go to another alone.
+    pub fn give_bead(
+        &self,
+        id: &str,
+        revision: &str,
+        depot: &str,
+        kind: Option<&str>,
+    ) -> Result<(), String> {
+        let flags: Vec<String> = [
+            ("depot", Some(depot)),
+            ("type", kind),
+            ("revision", Some(revision).filter(|at| !at.is_empty())),
+        ]
+        .into_iter()
+        .filter_map(|(flag, value)| Some(format!("--{flag}={}", value?)))
+        .collect();
+        let mut words = vec!["bead", "update"];
+        words.extend(flags.iter().map(String::as_str));
+        self.told(&words, &[id], "bead update")
+    }
+
+    /// Moves the bead `id` to `stage`.
+    pub fn put_bead_at(&self, id: &str, stage: &str) -> Result<(), String> {
+        let to = format!("--to={stage}");
+        self.told(&["bead", "advance", &to], &[id], "bead advance")
     }
 
     /// Makes `depot` one of the yard's, or changes the one of its name to

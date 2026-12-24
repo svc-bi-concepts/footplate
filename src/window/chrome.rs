@@ -6323,6 +6323,8 @@ pub(crate) struct LeaveState {
     pub adding: bool,
     /// What is asked for a depot, in its dialog.
     pub depot_form: bool,
+    /// What is asked for beads with no flow, in its dialog.
+    pub assign: bool,
     /// A session's screen, over the window.
     pub screen: bool,
     /// The menu of a picture.
@@ -6448,6 +6450,8 @@ pub(crate) enum LeaveStep {
     Feedback,
     /// What is asked for a depot.
     DepotForm,
+    /// What is asked for beads with no flow.
+    Assign,
     Screen,
     PictureMenu,
     Image,
@@ -6537,6 +6541,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         // What is asked for a yard stands over all that is under it here.
         _ if state.adding => LeaveStep::Adding,
         _ if state.depot_form => LeaveStep::DepotForm,
+        _ if state.assign => LeaveStep::Assign,
         _ if state.screen => LeaveStep::Screen,
         _ if state.picture_menu => LeaveStep::PictureMenu,
         _ if state.image => LeaveStep::Image,
@@ -6704,6 +6709,7 @@ impl Footplate {
             feedback: self.feedback.is_some(),
             adding: in_dialog(self.adding.as_ref()),
             depot_form: self.depots.form.is_some(),
+            assign: self.assign.is_some(),
             screen: self.screen_open.is_some(),
             picture_menu: self.picture_menu.is_some(),
             image: self.image_open.is_some(),
@@ -6820,6 +6826,7 @@ impl Footplate {
             LeaveStep::Feedback => self.shut_feedback(window, cx),
             LeaveStep::Adding | LeaveStep::YardRename => self.leave_adding(window, cx),
             LeaveStep::DepotForm => self.leave_depot_form(cx),
+            LeaveStep::Assign => self.leave_assign(cx),
             LeaveStep::Screen => self.shut_screen(window, cx),
             LeaveStep::PictureMenu => self.shut_picture_menu(cx),
             LeaveStep::Image => self.shut_image(window, cx),
@@ -10408,6 +10415,9 @@ fn shot_selected() -> Option<Selected> {
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-no-flow-depot") => return Some(Selected::Line("drafts".into())),
+        Ok("lines-assign-rows" | "lines-assign" | "lines-assign-new") => {
+            return Some(Selected::NoLine);
+        }
         Ok("lines-board" | "lines-lamps" | "lines-depot") => {
             return Some(Selected::Line("footplate".into()));
         }

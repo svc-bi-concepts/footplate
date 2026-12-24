@@ -187,6 +187,21 @@ The window, its state and the yard:
     counts (`section_head`, and `fold_head`, which folds its rows), its acts,
     and the texts a run holds (`run_texts`: each of `run.files` under its
     name).
+  - `src/window/assign.rs`: Assign…, for beads that travel with no flow: the
+    form (`AssignForm`, the kit's `Dialog`, stood by `sync_dialogs`, its keys
+    and lists by `sync_assign`) that puts them on a line of a depot. A row of
+    `talk_no_line` opens it for its bead, and that page's head and All Depots'
+    foot for all of them (`assign_button`, `assigns_beads`). `Onto` is where the
+    form as it stands would put them: a line of the depot (`line_for` picks the
+    one of their type first), a new one (made by `newline.rs`'s `make_line`), or
+    on a yard at an address a depot to be made. New Depot… has `depots/form.rs`'s
+    dialog stand over this one, and `assign_depot_made` goes on with the depot.
+    `put` writes it off the window's thread, each bead read right before
+    (`Yardr::bead_now`, `give_bead`, `put_bead_at`), with the type
+    `model::assign_type` says it needs, and stops at the first refusal, over
+    which the form stands with the beads that are left. There is no Undo: yardr
+    takes no bead out of a depot. A yard at an address has
+    `model::AssignAsked`'s words in the yardmaster's line.
   - `src/window/asks.rs`: an ask's card and what it does. `decision_card_in`
     draws the card in one order wherever it stands: in Decide's pane, in a
     conversation, under a mail of Yard Notices or on its bead's page

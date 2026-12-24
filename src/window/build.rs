@@ -56,7 +56,7 @@ use crate::theme::{
 };
 
 /// What the button that asks the yardmaster for a change of a line says.
-const ASK_YARDMASTER: &str = "Ask Yardmaster";
+pub(crate) const ASK_YARDMASTER: &str = "Ask Yardmaster";
 
 /// How a line is changed from this window.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,7 +114,10 @@ mod worker;
 pub(crate) use add::{BuildPlus, StationForm};
 pub(crate) use command::BuildCmd;
 pub(crate) use fromfile::FileFor;
-pub(crate) use newline::{BuildNewLine, NEW_LINE, NEW_LINE_KEY, Stood, first_line_depot, flowless};
+pub(crate) use newline::{
+    BuildNewLine, NEW_LINE, NEW_LINE_KEY, Stood, Wanted as LineWanted, first_line_depot, flowless,
+    followed_flows, make_line, name_held as line_name_held, starts_choices,
+};
 mod rename;
 pub(crate) use rename::BuildRename;
 pub(crate) use worker::WorkerEdit;

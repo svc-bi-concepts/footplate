@@ -779,6 +779,9 @@ impl Footplate {
         self.agents_route_failed = None;
         // The depots, with what is asked for one, are that yard's.
         self.depots.reset();
+        // So are the beads that a line is asked for.
+        self.assign = None;
+        self.assign_back = None;
         // The Providers switch is scoped to that yard too; its late answer
         // is ignored with the old session, so do not carry its pulled state.
         self.providers_pulled = None;

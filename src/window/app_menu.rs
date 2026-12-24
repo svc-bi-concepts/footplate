@@ -219,6 +219,7 @@ impl Footplate {
             Layer::Feedback,
             Layer::Adding,
             Layer::DepotForm,
+            Layer::Assign,
         ]);
         if waits || self.means.apple {
             return;

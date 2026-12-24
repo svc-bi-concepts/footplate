@@ -14,6 +14,7 @@ use gpui_kit::component::button::Button;
 
 use super::Footplate;
 use super::ask::section_head;
+use super::assign::{ASSIGN, ASSIGN_ALL};
 use super::build::{NEW_LINE, NEW_LINE_KEY, first_line_depot, flowless};
 use super::chrome::row_shell;
 use super::metrics::{
@@ -2491,6 +2492,8 @@ impl Footplate {
     ) -> impl IntoElement + use<> {
         let travelling = model.unassigned().len();
         let words = Self::outside_stage_words(model, model.unassigned());
+        let beads = model.unassigned().iter().map(|bead| bead.bead.clone());
+        let assign = self.assign_button("panel loose assign".into(), ASSIGN, beads.collect(), cx);
         div()
             .flex()
             .flex_col()
@@ -2541,6 +2544,9 @@ impl Footplate {
                                 this.select(Selected::NoLine, window, cx)
                             }),
                         ),
+                    )
+                    .children(
+                        assign.map(|button| div().flex_1().flex().justify_end().child(button)),
                     ),
             )
     }
@@ -3826,6 +3832,12 @@ impl Footplate {
                     .when_some(mono, |el, mono| el.font_family(mono))
                     .child(row.expected.clone()),
             )
+            .children(self.assign_button(
+                format!("no line assign {bead}"),
+                ASSIGN,
+                vec![bead.clone()],
+                cx,
+            ))
     }
 
     /// The beads travelling with no flow: a plain list, newest change
@@ -3841,6 +3853,15 @@ impl Footplate {
         let mut head = pane_head("no line", model::NO_FLOW, palette).side(LINES_SIDE);
         if let Some(yard) = self.yard_lead(palette, cx) {
             head = head.lead(yard);
+        }
+        let beads: Vec<String> = (model.unassigned().iter())
+            .map(|bead| bead.bead.clone())
+            .collect();
+        if beads.len() > 1
+            && let Some(all) =
+                self.assign_button("no line assign all".into(), ASSIGN_ALL, beads, cx)
+        {
+            head = head.trail(all);
         }
         let mono = select::mono(cx);
         let page = page_scroll("no line", &self.decision);

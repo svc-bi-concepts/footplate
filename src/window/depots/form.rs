@@ -32,7 +32,7 @@ use crate::setup::{self, Depot, Yardr};
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL};
 
 /// How wide the form stands, and the names of its fields in it, in rems.
-const WIDE: f32 = 32.;
+pub(crate) const WIDE: f32 = 32.;
 const NAMES: f32 = 5.5;
 
 /// The pick that chooses none: no agent yet, or no flow of the yard's.
@@ -718,6 +718,8 @@ impl Footplate {
                     self.depots.form = None;
                 }
                 match from {
+                    // Beads wait for it, over which it was asked for.
+                    _ if self.assign_depot_made(&depot.name, cx) => {}
                     Some(from) => {
                         let open = Selected::Line(depot.name.clone());
                         self.open_line_in(self.session, Some(open), Some(from), cx);
@@ -923,7 +925,7 @@ fn form_is_plain(this: &Footplate, was: &Depot, dir: &Path) -> bool {
 }
 
 /// A row of the form: the field's name, and the field.
-fn named(label: &'static str, control: Div) -> Div {
+pub(crate) fn named(label: &'static str, control: Div) -> Div {
     div()
         .flex()
         .items_center()

@@ -552,6 +552,7 @@ impl Footplate {
             Layer::Feedback,
             Layer::Adding,
             Layer::DepotForm,
+            Layer::Assign,
             Layer::FirstRun,
             Layer::Away,
         ])

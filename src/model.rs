@@ -1916,6 +1916,96 @@ impl LineAsked<'_> {
     }
 }
 
+/// Where the yardmaster is asked to put beads that no line has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignAsked<'a> {
+    /// A line of `depot`: its own where `kind` is empty, else the one of its
+    /// beads of that type.
+    Line {
+        depot: &'a str,
+        kind: &'a str,
+        line: &'a str,
+    },
+    /// A line that is not there yet, as [`LineAsked::Made`] has it.
+    NewLine {
+        depot: &'a str,
+        kind: &'a str,
+        line: &'a str,
+        copy: &'a str,
+    },
+    /// A depot that is not there yet, whose address the person writes.
+    NewDepot,
+}
+
+impl AssignAsked<'_> {
+    pub fn words(&self, beads: &[&str]) -> String {
+        let beads_words = build_names(beads);
+        let (each, them) = match beads.len() {
+            1 => ("It", "it"),
+            _ => ("Each", "them"),
+        };
+        let typed = |kind: &str| match kind.is_empty() {
+            true => String::new(),
+            false => format!(" The line takes {kind} beads alone, so give {them} that type."),
+        };
+        let starts = format!(
+            " {each} keeps its stage where the line has it, and else starts at the line\u{2019}s \
+             first."
+        );
+        match self {
+            AssignAsked::Line { depot, kind, line } => format!(
+                "Please put {beads_words} on the line {line} of the depot {depot}.{}{starts}",
+                typed(kind)
+            ),
+            AssignAsked::NewLine {
+                depot,
+                kind,
+                line,
+                copy,
+            } => {
+                let made = LineAsked::Made {
+                    depot,
+                    kind,
+                    line,
+                    copy,
+                };
+                format!(
+                    "{} Then put {beads_words} in {depot}, on that line.{}{starts}",
+                    made.words(),
+                    typed(kind)
+                )
+            }
+            AssignAsked::NewDepot => format!(
+                "Please add a depot with a line to this yard, and put {beads_words} on it. \
+                 Clone it from: "
+            ),
+        }
+    }
+}
+
+/// The type a bead of the type `kind` must be given to follow `depot`'s
+/// line for the beads of the type `line`, or its own where that is empty: none
+/// where it follows it as it is. An error where every type yardr brings has a
+/// line of its own there.
+pub fn assign_type(depot: &FlowDepot, line: &str, kind: &str) -> Result<Option<String>, String> {
+    if !line.is_empty() {
+        return Ok((kind != line).then(|| line.to_string()));
+    }
+    let lined = |kind: &str| depot.flows.iter().any(|flow| flow.flow_type == kind);
+    if kind.is_empty() || !lined(kind) {
+        return Ok(None);
+    }
+    (["task", "bug", "feature", "chore"].into_iter())
+        .find(|kind| !lined(kind))
+        .map(|kind| Some(kind.to_string()))
+        .ok_or_else(|| {
+            format!(
+                "Every type of bead has a line of its own in {}.",
+                depot.name
+            )
+        })
+}
+
 /// That a depot, or its beads of the type `kind`, follows `flow` or does not.
 pub fn line_follows(depot: &str, kind: &str, follows: bool, flow: &str) -> String {
     match (kind.is_empty(), follows) {

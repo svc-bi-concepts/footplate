@@ -36,6 +36,7 @@ mod app_menu;
 mod arrivals;
 mod ask;
 mod asks;
+mod assign;
 mod bead;
 mod build;
 mod chrome;
@@ -611,6 +612,13 @@ pub struct Footplate {
     /// Where the keys go back to once what is asked for a yard has shut:
     /// some while that stands in its dialog.
     adding_back: Option<FocusHandle>,
+    /// What is asked for beads with no flow, while its dialog stands, and what
+    /// had the keys before it.
+    assign: Option<assign::AssignForm>,
+    assign_back: Option<FocusHandle>,
+    /// Whether its shot has opened it.
+    #[cfg(debug_assertions)]
+    assign_posed: bool,
     /// Of a yard at an address: who it says this device is.
     said: Option<api::Me>,
     line: Entity<TextareaState>,
@@ -1898,6 +1906,10 @@ impl Footplate {
             away_details: false,
             away_scroll: gpui::ScrollHandle::new(),
             adding_back: None,
+            assign: None,
+            assign_back: None,
+            #[cfg(debug_assertions)]
+            assign_posed: false,
             said: None,
             line,
             conversation: ScrollHandle::new(),
@@ -2370,6 +2382,8 @@ impl Render for Footplate {
         self.sync_depots(cx);
         #[cfg(debug_assertions)]
         self.shot_depots(window, cx);
+        #[cfg(debug_assertions)]
+        self.shot_assign(window, cx);
         // Telemetry's read-only sentence asks whether the web view answers.
         self.sync_telemetry(cx);
         // The first frame starts the look for a newer footplate.
@@ -2703,6 +2717,7 @@ mod tests {
     // file's top gives it the helpers of this one.
     mod adding_yard;
     mod answer_in_place;
+    mod assign;
     mod build_files;
     mod build_track;
     mod caret;

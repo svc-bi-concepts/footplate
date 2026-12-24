@@ -263,6 +263,9 @@ pub const STATES: &[&str] = &[
     "lines-no-flow",
     "lines-no-flow-form",
     "lines-no-flow-depot",
+    "lines-assign-rows",
+    "lines-assign",
+    "lines-assign-new",
     "build-rest",
     "build-depots",
     "build-twelve",
@@ -3167,6 +3170,9 @@ fn populate(yard: &Yard, state: &str) {
         | "lines-away"
         | "lines-folded"
         | "lines-board-wide"
+        | "lines-assign-rows"
+        | "lines-assign"
+        | "lines-assign-new"
         | "lines-view-refused"
         | "lines-view-failed"
         | "settings-view-refused" => "lines-flow",
@@ -9414,6 +9420,9 @@ mod tests {
                 | "lines-away"
                 | "lines-folded"
                 | "lines-board-wide"
+                | "lines-assign-rows"
+                | "lines-assign"
+                | "lines-assign-new"
                 | "lines-view-refused"
                 | "lines-view-failed"
                 | "settings-view-refused" => {

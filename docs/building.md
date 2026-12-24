@@ -841,7 +841,10 @@ in default and another person's turn in contributors.pr), `lines-no-flow` (the
 All Depots of a yard with three depots and no flow, with New Line… for its
 first), `lines-no-flow-form` (the form of that line in All Depots, with its
 Depot picker), `lines-no-flow-depot` (the page of the drafts depot in that
-yard, with New Line… for it), `lines-flow` (yardr's default flow open from that
+yard, with New Line… for it), `lines-assign-rows` (the two beads with no flow
+of the rich yard, each with its Assign…), `lines-assign` (the form of the first,
+with yardr's line for it), `lines-assign-new` (the form of both, with a new line
+to make), `lines-flow` (yardr's default flow open from that
 tree: its list grouped by stage, the empty stages folded), `lines-folded` (that list with the backlog's group
 folded to its head: its count and words stay, its chevron turns right, and the
 stages after it stand where its rows were), `lines-tree` (that tree with yardr open on
