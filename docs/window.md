@@ -2047,6 +2047,7 @@ the model it asks for ("harness default" where it names none). A yard with no
 agent group says so in one line.
 
 "Routing" is where beads go, as the yard last answered `Routes`: the routes of
+stages (a seat's, which names a role and no stage, is not drawn or counted) of
 the yard's own, those with no depot, which every depot that has none of its own
 with the same filters follows, and of those the ones a link of which names an
 agent group (or a group the yard's groups do not have): a route to a person's

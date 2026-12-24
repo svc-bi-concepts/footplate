@@ -27435,10 +27435,11 @@ yardr.dev
     /// route of the depot `web`'s own among the yard's defaults, which are
     /// three at `new` (the third with a note), two at `review` (one of them
     /// to a person's group alone, `elders`) and one at a stage no flow of
-    /// `flows_board` has.
+    /// `flows_board` has, and a seat's, which names a role and no stage.
     fn routes_answer() -> String {
         json!({"result": [
             {"id": "r-own", "stage": "new", "depot": "web", "group": "line-script"},
+            {"id": "r-seat", "role": "builder", "group": "builders"},
             {"id": "r-1", "stage": "new", "bead_priority": 0, "group": "builders"},
             {"id": "r-2", "stage": "new", "label": "difficulty:3", "group": "workers",
              "when": "machine.load<80",
@@ -29737,7 +29738,8 @@ yardr.dev
     /// with its count of routes. Each route is a band that says what it
     /// takes and holds its links left to right up to a `wait`, with no link
     /// of its own for the wait. A route of a depot's own is not drawn, nor
-    /// one to a person's group alone, and no line says more under the bands.
+    /// one to a person's group alone, nor a seat's, which names no stage, and
+    /// no line says more under the bands.
     /// A yard that says nothing of now (one from before `now`, as this one)
     /// draws no lamp, no state line and no answer in the head.
     #[gpui::test]
@@ -29793,19 +29795,13 @@ yardr.dev
         let routes = |cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| {
                 let m = v.model.as_ref().unwrap();
-                let groups = m.groups().unwrap();
-                agents::by_stage(
-                    (m.routes().unwrap())
-                        .iter()
-                        .filter(|route| agents::agent_route(route, groups)),
-                    &agents::stage_order(m.depots()),
-                )
-                .into_iter()
-                .map(|(stage, rows)| {
-                    let ids: Vec<String> = rows.iter().map(|route| route.id.clone()).collect();
-                    (stage.to_string(), ids)
-                })
-                .collect::<Vec<_>>()
+                agents::routed(m)
+                    .into_iter()
+                    .map(|(stage, rows)| {
+                        let ids: Vec<String> = rows.iter().map(|route| route.id.clone()).collect();
+                        (stage.to_string(), ids)
+                    })
+                    .collect::<Vec<_>>()
             })
         };
         let ids = |list: &[&str]| list.iter().map(|id| id.to_string()).collect::<Vec<_>>();
@@ -29830,7 +29826,7 @@ yardr.dev
             );
             last = band.bottom();
         }
-        for id in ["r-4", "r-5", "r-6", "r-own"] {
+        for id in ["r-4", "r-5", "r-6", "r-own", "r-seat"] {
             assert!(!drawn(cx, &format!("agents route {id}")), "{id}");
         }
         // A route of one group: its one link, and no row that waits.
@@ -29877,13 +29873,15 @@ yardr.dev
         );
         assert!(line.bottom() <= band.top() + px(1.));
 
-        // A yard with no default route says so in one line.
+        // A yard with no default route of a stage, a seat's alone, says so in
+        // one line.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Providers", &providers_answer(""));
         yard.answer(
             "Routes",
-            r#"{"result": [{"id": "r-own", "stage": "new", "depot": "web", "group": "builders"}]}"#,
+            r#"{"result": [{"id": "r-own", "stage": "new", "depot": "web", "group": "builders"},
+                           {"id": "r-seat", "role": "builder", "group": "builders"}]}"#,
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the routes read", |cx| routes_of(&view, cx).is_some());
@@ -29892,6 +29890,7 @@ yardr.dev
         click_on(cx, "agents entry routing");
         assert!(drawn(cx, "agents routes none"));
         assert!(!drawn(cx, "agents route r-own"));
+        assert!(!drawn(cx, "agents route r-seat"));
         assert!(!drawn(cx, "agents stage new"));
 
         // Keep the current-yard state and the unknown-link case on this

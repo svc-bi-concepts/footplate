@@ -784,13 +784,14 @@ pub(crate) fn by_stage<'a>(
 }
 
 /// The routes the Routing entry lists, by stage ([`by_stage`]): the yard's
-/// defaults that name an agent group ([`agent_route`]).
+/// defaults that name an agent group ([`agent_route`]), but for a seat's,
+/// which names a role and is no stage's.
 pub(crate) fn routed(model: &Model) -> Vec<(&str, Vec<&Route>)> {
     let groups = model.groups().unwrap_or_default();
     by_stage(
         (model.routes().unwrap_or_default())
             .iter()
-            .filter(|route| agent_route(route, groups)),
+            .filter(|route| route.role.is_empty() && agent_route(route, groups)),
         &stage_order(model.depots()),
     )
 }
@@ -5127,6 +5128,47 @@ mod tests {
             stages.iter().map(|(stage, _)| *stage).collect::<Vec<_>>(),
             ["alpha", "draft", "new", "review", "zebra"]
         );
+    }
+
+    /// A seat's route names a role and no stage: Routing lists the stages'
+    /// routes alone, and a yard whose defaults are all seats has none.
+    #[test]
+    fn a_seat_s_route_is_no_stage_s() {
+        let listed = |routes: Vec<Route>| {
+            let state = model::State {
+                me: "jo".into(),
+                operator: "jo".into(),
+                ..Default::default()
+            };
+            let (mut model, _) = Model::new(state, model::Mode::Chat, None);
+            model.ask_agents();
+            model.routes_read(1, routes);
+            assert!(model.routes().is_some());
+            routed(&model)
+                .into_iter()
+                .map(|(stage, rows)| {
+                    let ids = rows.iter().map(|route| route.id.clone()).collect();
+                    (stage.to_string(), ids)
+                })
+                .collect::<Vec<(String, Vec<String>)>>()
+        };
+        let seat = |id: &str, role: &str| Route {
+            role: role.into(),
+            ..route(id, "", "builders")
+        };
+        assert_eq!(
+            listed(vec![
+                seat("r-1", "builder"),
+                route("r-2", "review", "reviewers"),
+                seat("r-3", "reviewer"),
+                route("r-4", "new", "builders"),
+            ]),
+            [
+                ("new".to_string(), vec!["r-4".to_string()]),
+                ("review".to_string(), vec!["r-2".to_string()]),
+            ]
+        );
+        assert!(listed(vec![seat("r-1", "builder"), seat("r-3", "reviewer")]).is_empty());
     }
 
     /// A page's names stand whole in a column as wide as the longest needs,

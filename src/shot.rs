@@ -1427,11 +1427,15 @@ fn groups_shot() -> String {
 /// over a paused group (`codex-builders`, `muse-builders`, `kimi-security`)
 /// and one whose provider has its 5h window used up (`neon-reviewers`, on
 /// Codex), two that end in the yard's own `wait`, a route with a note and
-/// filters of every kind, and the route of the depot `web`'s own and two to
-/// a person's group or a script alone, which the view leaves out.
+/// filters of every kind, and the route of the depot `web`'s own, two to
+/// a person's group or a script alone and two seats', which name a role and
+/// no stage: these five the view leaves out.
 fn routes_shot() -> String {
     json!({"result": [
         {"id": "r-900", "stage": "new", "depot": "web", "group": "builders"},
+        {"id": "r-160", "role": "builder", "group": "builders"},
+        {"id": "r-161", "role": "reviewer", "group": "neon-reviewers",
+         "else": [{"name": "reviewers"}]},
         {"id": "r-101", "stage": "new", "bead_priority": 0, "group": "builders",
          "note": "P0 reserve"},
         {"id": "r-112", "stage": "new", "label": "difficulty:3", "group": "codex-builders",

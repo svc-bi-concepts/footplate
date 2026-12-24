@@ -179,7 +179,8 @@ The window, its state and the yard:
     the text system's advance of the code face; `fit_names`, `name_room`),
     and past that the room, each name cut to it. "Routing" (`routing_page`)
     is one stage's routes among `routed`: the yard defaults of
-    `Model::routes` (the routes with no depot, from the yard's `Routes`) that
+    `Model::routes` (the routes with no depot, from the yard's `Routes`; a
+    seat's, which names a role and no stage, is left out) that
     name an agent group (`agent_route`), by stage (`by_stage`, the stages in
     the order `Flows` serves them, `stage_order`, then the ones no flow has by
     name). The stages stand under the entry in the list column while it
