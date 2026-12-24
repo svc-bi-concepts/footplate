@@ -285,10 +285,14 @@ fn another_yard_and_the_next_start_show_the_place_that_is_open(cx: &mut TestAppC
     a_second_yard_of_jo(&second);
     for yard in [&near, &second] {
         yard.answer("Arrivals", &arrivals_board());
-        yard.answer("Flows", &flows_board());
         yard.answer("Pages", r#"{"result": []}"#);
     }
     let file = two_yards(dir.path(), &second);
+    near.answer("Flows", &flows_board());
+    let mut bare: serde_json::Value = serde_json::from_str(&flows_elsewhere()).unwrap();
+    bare["result"]["depots"] = json!([]);
+    bare["result"]["travelling"] = json!(2);
+    second.answer("Flows", &bare.to_string());
     let views = tempfile::tempdir().unwrap();
     let installed = crate::plugins::tests::installed_fixture(views.path());
     let id = installed[0].id.clone();
@@ -328,6 +332,16 @@ fn another_yard_and_the_next_start_show_the_place_that_is_open(cx: &mut TestAppC
             let keys = window_has_keys(&view, cx);
             assert_eq!(keys, tile != "rail chat", "{tile} in {yard}");
             match over {
+                None if tile == "rail timetable" && yard == "second home" => {
+                    // Leave this yard on No Line. It has no depot for the
+                    // installed view to pick when we return.
+                    view.update_in(cx, |v, window, cx| v.select(Selected::NoLine, window, cx));
+                    assert_eq!(open_row(&view, cx), Some(Selected::NoLine));
+                }
+                Some(Over::View(_)) if yard == "second home" => {
+                    assert_eq!(open_row(&view, cx), Some(Selected::Arrivals));
+                    assert!(drawn(cx, "line view status"));
+                }
                 Some(Over::View(_)) => view.read_with(cx, |v, _| {
                     let row = v.model.as_ref().unwrap().selected();
                     assert!(matches!(row, Some(Selected::Line(_) | Selected::Flow(..))));

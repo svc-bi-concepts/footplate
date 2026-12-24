@@ -171,6 +171,10 @@ pub(super) fn stand_under(m: &mut Model) -> Vec<Effect> {
             m.toggle_quiet();
         }
         effects.extend(m.select(row));
+    } else if matches!(m.selected(), Some(Selected::Bead(_) | Selected::NoLine)) {
+        // With no depot to draw, show the view's empty pane. A bead or
+        // No Line would make sync_panel leave the view on arrival.
+        effects.extend(m.select(Selected::Arrivals));
     }
     effects
 }
