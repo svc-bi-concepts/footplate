@@ -998,6 +998,16 @@ impl Footplate {
         cx.notify();
     }
 
+    /// Reads the list where the sheet came to show with none asked for: in
+    /// another yard than it was opened in, or as the window starts. Called as
+    /// each frame starts.
+    pub(crate) fn sync_pages(&mut self, cx: &mut Context<Self>) {
+        if self.pages_shown() && self.pages.list_asked.0 == 0 {
+            self.read_pages(cx);
+            self.ask_view_as(cx);
+        }
+    }
+
     /// Makes the note box under the page, where the sheet stands and has
     /// none yet: as the sheet opens, and as a frame is drawn, since a shot
     /// opens the sheet with no window at hand.

@@ -434,7 +434,9 @@ change as its mail, asks and notices arrive, and a switch shows it as it
 stands, with nothing read anew. Nothing of a yard that is not open is shown or
 marked read. One yard that is away, or that no longer lets this device in,
 changes nothing of the others, and one that is away is asked again every few
-seconds by itself. The yard that was open is the one the next start opens.
+seconds by itself. The place you are in ([Work, Decide, Crew and the
+rest](window.md)) stays as you switch. The yard that was open is the one the
+next start opens, in the place that was open.
 
 <a id="many-yards"></a>
 **Many yards.** From six yards on the switcher has a field over its rows, with
@@ -483,7 +485,7 @@ where you typed it. Nothing typed of a secret is kept across a switch.
 
 **Where they are kept.** The yards are in the settings file (`yards`, each
 with its `name` and its `socket`, or its `address` and `token_file`; `open`
-is the one to open). A token never is: each paired yard has a file of its
+is the one to open, and `rail` the place). A token never is: each paired yard has a file of its
 own, by default `yard-<name>.token` beside the settings, written with mode
 0600 and replaced by the next pairing of that yard. `token_file` is a bare
 name, for a file beside the settings, or a whole path; no two yards may

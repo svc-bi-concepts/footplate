@@ -1163,7 +1163,11 @@ The window, its state and the yard:
     page. The rows, rings and notes are plain functions.
   - `src/window/views.rs`: the rail's views (`View`, `plugin_rail`: the
     enabled Lines views among them), and the round the brackets step
-    (`next_stop`), in which Work stands first and the Pages last.
+    (`next_stop`), in which Work stands first and the Pages last. What the
+    rail has open is one choice for the window and not a yard's
+    (`settings::Rail`: the mode, and what stands `Over` it): `leave_yard` and
+    `arrive` let it stand, `sync_rail` keeps it at each frame and
+    `open_kept_rail` opens it at the start.
   - `src/window/waiting.rs`: a bead's moves, parked or not, where the yard
     serves some (`Model::has_moves`): the block that offers them
     (`moves_block_noting`: one button each in a row that wraps, the picked one

@@ -876,7 +876,7 @@ fn a_window_that_starts_on_a_question_picks_with_the_first_digit(cx: &mut TestAp
     });
     let (view, cx) = cx.add_window_view(|window, cx| {
         let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-        let kept = view.settings.clone().with_mode(&view.yard, Mode::Decisions);
+        let kept = view.settings.clone().with_mode(Mode::Decisions);
         let mut view = view;
         view.settings = kept;
         window.focus(&view.line.focus_handle(cx), cx);
@@ -1384,8 +1384,6 @@ fn a_yard_that_opens_on_a_question_picks_with_the_first_digit(cx: &mut TestAppCo
     second.answer("UserAsks", &asks_three());
     second.answer("Bead", &bead_three());
     let file = two_yards(dir.path(), &second);
-    let kept = Settings::read(&file).with_mode("second home", Mode::Decisions);
-    kept.write(&file).unwrap();
     let (view, cx) = watched(&near, &file, session::WATCH, cx);
     wait(cx, "the first yard", |cx| {
         texts(&view, cx) == ["Shall I land it?"]
@@ -1396,6 +1394,7 @@ fn a_yard_that_opens_on_a_question_picks_with_the_first_digit(cx: &mut TestAppCo
             held.is_some_and(|m| m.decide_cards().len() == 3)
         })
     });
+    to_decisions(&view, cx);
     cx.simulate_keystrokes("secondary-2");
     wait(cx, "the card", |cx| {
         open_row(&view, cx) == Some(Selected::Decision("bead-a".into()))

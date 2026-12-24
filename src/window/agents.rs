@@ -1691,9 +1691,9 @@ fn read_lines(
 
 impl Footplate {
     /// Whether the Yard view stands where the conversation is: it was
-    /// opened, and a yard is open, every window's, answering or away. It is
-    /// one yard's: it is shut when another is shown. Which entries it lists
-    /// is [`Footplate::yard_entries`]'s.
+    /// opened, and a yard is open, every window's, answering or away. It
+    /// stands on as another is shown, with that one's entries, which are
+    /// [`Footplate::yard_entries`]'s.
     pub(crate) fn agents_shown(&self) -> bool {
         self.agents_open && self.yard_open()
     }

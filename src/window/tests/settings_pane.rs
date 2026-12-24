@@ -291,7 +291,7 @@ fn a_view_s_removal_is_not_asked_under_what_is_opened_over_it(cx: &mut TestAppCo
     ask(&view, cx);
     cx.simulate_keystrokes("secondary-2");
     wait(cx, "the second home's yard", |cx| {
-        texts(&view, cx) == ["From the second home."]
+        view.read_with(cx, |v, _| v.yard == "second home" && v.model.is_some())
     });
     assert!(!asked(&view, cx));
     // Another section of the settings, by its row.

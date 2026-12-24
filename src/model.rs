@@ -900,7 +900,8 @@ impl Selected {
 
 /// One of the rail's three modes: the crew and the conversation, the open
 /// asks with their cards, or the timetable with the board and the lines.
-/// Kept per yard in the settings, chat where none was chosen.
+/// The settings keep the one that is open, for the window and not for each
+/// yard, chat where none was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {

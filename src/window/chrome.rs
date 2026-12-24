@@ -54,6 +54,7 @@ use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::build::StationForm;
 use super::firstrun::{Ended, FirstRun, SystemAct};
 use super::keys::{KeysView, MAC, spell};
+use super::line_view::stand_under;
 use super::metrics::{
     AGENTS_LIST, CONTEXT_WIDTH, ContextRoom, FORM_WIDTH, GROUP_GAP, LINE_MARK, LIST, LIST_INSET,
     MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT, RAIL_FILL_X, RAIL_FILL_Y,
@@ -651,6 +652,7 @@ impl Footplate {
         let mut this = Self::bare(env, name, window, cx).kept_in(file, window, cx);
         this.watch = watch;
         this.retry = retry;
+        this.open_kept_rail();
         this.reopen(cx);
         #[cfg(debug_assertions)]
         if let Ok(state) = std::env::var("FOOTPLATE_SHOT") {
@@ -1404,7 +1406,10 @@ impl Footplate {
         self.switch_reset();
         self.agents_reset(cx);
         self.telemetry_reset();
-        self.agents_open = false;
+        // The Yard view stands on, at this yard's entries and none of its
+        // rows.
+        self.leave_page(cx);
+        self.agents_row_to = self.agents_open;
         self.refresh_switch(cx);
     }
 
@@ -1429,7 +1434,10 @@ impl Footplate {
         self.switch_reset();
         self.agents_reset(cx);
         self.telemetry_reset();
-        self.agents_open = false;
+        // The Yard view stands on, at this yard's entries and none of its
+        // rows.
+        self.leave_page(cx);
+        self.agents_row_to = self.agents_open;
         self.refresh_switch(cx);
     }
 
@@ -1558,10 +1566,16 @@ impl Footplate {
         if !on.is_empty() {
             self.kept_comment_on.insert(self.yard.clone(), on);
         }
-        self.pages = super::pages::Pages::default();
+        // The place itself stands on, and reads the next yard's
+        // ([`Footplate::sync_pages`]).
+        self.pages = super::pages::Pages {
+            open: self.pages.open,
+            window_hidden: self.pages.window_hidden,
+            ..super::pages::Pages::default()
+        };
         self.pages.drafts = self.kept_page_drafts.remove(to).unwrap_or_default();
         self.pages.comment_on = self.kept_comment_on.remove(to).unwrap_or_default();
-        self.panel.leave();
+        self.panel.reset();
         // A voice session is of the conversation it was started in, in the
         // yard that is left: it ends, and is held with nothing.
         self.end_voice(cx);
@@ -1588,6 +1602,17 @@ impl Footplate {
         {
             // Decide with no card open, as in `set_mode`.
             kept.rows[Mode::Decisions.index()] = None;
+            kept.open = None;
+        }
+        // Lines is left with the yard, which may be come back to in another
+        // place: what was seen until now is no news there.
+        if keep
+            && self.mode() == Mode::Timetable
+            && let Some(model) = self.model.as_mut()
+        {
+            let looked = model.timetable_visited(false);
+            let yard = self.yard.clone();
+            self.set(self.settings.clone().with_timetable_seen(&yard, looked), cx);
         }
         self.returning = None;
         // The pointer's mark on a letter is of the yard that is left: a
@@ -1749,8 +1774,8 @@ impl Footplate {
         self.returns_read = held.returns_read.take();
     }
 
-    /// The yard that was held is shown: in its remembered mode, on the
-    /// row that mode was left on, where that is still there, and the line
+    /// The yard that was held is shown: in the rail's mode, on the row that
+    /// mode was left on there, where that is still there, and the line
     /// has what was typed in it. A yard that has not answered yet has
     /// none, and is shown when it does ([`Footplate::told`]).
     pub(crate) fn arrive(&mut self, cx: &mut Context<Self>) {
@@ -1759,7 +1784,7 @@ impl Footplate {
         let Some(model) = self.model.as_mut() else {
             return;
         };
-        let effects = model.back_to(
+        let mut effects = model.back_to(
             mode,
             kept.row(mode),
             kept.decided_expanded,
@@ -1779,6 +1804,14 @@ impl Footplate {
         model.set_decided_filter(&typed);
         // Back on Timetable: it is looked at again, and the dot clears.
         let looked = (mode == Mode::Timetable).then(|| model.timetable_visited(true));
+        if self.panel.plugin.is_some() && mode == Mode::Timetable {
+            effects.extend(stand_under(model));
+        }
+        // As where the Yard view is opened: it shows what was last read of
+        // this yard meanwhile.
+        if self.agents_open && model.providers_offered() {
+            effects.extend(model.ask_agents());
+        }
         if let Some(late) = self.late.take() {
             model.notice = late;
         }
@@ -1787,10 +1820,7 @@ impl Footplate {
             let yard = self.yard.clone();
             self.set(self.settings.clone().with_timetable_seen(&yard, looked), cx);
         }
-        self.returning = kept
-            .row(mode)
-            .filter(|row| to.as_ref() == Some(row))
-            .map(|row| ((row, kept.off), false));
+        self.returning = kept.returning(to.as_ref()).map(|at| (at, false));
         // The mode's list stands where it stood.
         let mut at = self.rows.offset();
         at.y = px(0.) - kept.list(mode);
@@ -1844,10 +1874,10 @@ impl Footplate {
         });
     }
 
-    /// The rail's mode in the open yard: the remembered one, chat where
-    /// none was.
+    /// The rail's mode, whichever yard is open: the one the settings keep,
+    /// chat where none was chosen.
     pub(crate) fn mode(&self) -> Mode {
-        self.settings.mode_of(&self.yard)
+        self.settings.rail.mode
     }
 
     /// What the follower of the following `session` learned: of the open
@@ -1878,7 +1908,7 @@ impl Footplate {
                 let teammates_notice = state.teammates_notice.take();
                 let pairing_notice = state.pairing_notice.take();
                 let (mut model, mut effects) = match held.model.as_ref() {
-                    Some(before) => before.resumed(state, self.settings.mode_of(&yard)),
+                    Some(before) => before.resumed(state, self.settings.rail.mode),
                     None => {
                         let mut model = Model::new_aside(state);
                         let picks = self.kept_picks.remove(&yard);
@@ -1997,8 +2027,8 @@ impl Footplate {
                 // yardmaster's conversation and not the open flow.
                 let open = self.model.as_ref().and_then(Self::line_row);
                 let fresh = self.model.is_none();
-                // The yard was opened: in its remembered mode, on the row
-                // that mode was left on, where that is still there. A
+                // The yard was opened: in the rail's mode, on the row that
+                // mode was left on there, where that is still there. A
                 // screenshot state opens in its own mode, and on its row if
                 // it has one.
                 let shot = fresh.then(shot_selected).flatten();
@@ -2009,8 +2039,7 @@ impl Footplate {
                     .or(forced_shot_mode)
                     .unwrap_or_else(|| self.mode());
                 if fresh && mode != self.mode() {
-                    let yard = self.yard.clone();
-                    self.set(self.settings.clone().with_mode(&yard, mode), cx);
+                    self.set(self.settings.clone().with_mode(mode), cx);
                 }
                 let kept = self
                     .places
@@ -2056,6 +2085,9 @@ impl Footplate {
                         );
                         if let Some(picks) = self.kept_picks.remove(&self.yard) {
                             effects.extend(model.take_over(picks));
+                        }
+                        if self.panel.plugin.is_some() && mode == Mode::Timetable {
+                            effects.extend(stand_under(&mut model));
                         }
                         (model, effects)
                     }
@@ -2241,10 +2273,7 @@ impl Footplate {
                     {
                         model.toggle_expand(&bead, ask);
                     }
-                    self.returning = kept
-                        .row(mode)
-                        .filter(|row| model.selected() == Some(row))
-                        .map(|row| ((row, kept.off), false));
+                    self.returning = kept.returning(model.selected()).map(|at| (at, false));
                     // The mode's list stands where it stood.
                     let mut at = self.rows.offset();
                     at.y = px(0.) - kept.list(mode);
@@ -3275,7 +3304,7 @@ impl Footplate {
             self.ask_turned(before_ask, window.as_deref_mut(), cx);
         }
         // The selection leads and the mode follows: a row of another mode
-        // opens its mode, and the yard remembers it. The row left is the
+        // opens its mode, and the window remembers it. The row left is the
         // old mode's again when the person steps back. Decide with no card
         // open is left as such.
         if let Some(after) = &after_sel {
@@ -3289,8 +3318,7 @@ impl Footplate {
                 kept.lists[from.index()] = (px(0.) - self.rows.offset().y).max(px(0.));
                 self.places.insert(self.yard.clone(), kept);
                 if to != self.mode() {
-                    let yard = self.yard.clone();
-                    self.set(self.settings.clone().with_mode(&yard, to), cx);
+                    self.set(self.settings.clone().with_mode(to), cx);
                 }
             }
         }
@@ -3615,6 +3643,7 @@ impl Footplate {
             | Selected::Bead(_) => px(0.) - self.decision.offset().y,
         };
         let model = self.model.as_ref();
+        kept.open = Some(row.clone());
         kept.rows[mode.index()] = Some(row);
         kept.lists[mode.index()] = (px(0.) - self.rows.offset().y).max(px(0.));
         kept.off = off.max(px(0.));
@@ -5963,11 +5992,12 @@ impl Footplate {
     }
 
     /// What is typed goes to a conversation. Elsewhere the window holds
-    /// the keys, and `x` marks a notice read.
+    /// the keys, and `x` marks a notice read; so it does where a sheet stands
+    /// over the conversation, whose line is not in view.
     pub(crate) fn focus_row(&self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match self.model.as_ref().and_then(|m| m.selected_conversation()) {
-            Some(_) => self.line.focus_handle(cx),
-            None => self.focus.clone(),
+            Some(_) if !self.sheet_open() => self.line.focus_handle(cx),
+            _ => self.focus.clone(),
         };
         window.focus(&focus, cx);
     }
@@ -6214,7 +6244,7 @@ impl Footplate {
             self.places.insert(self.yard.clone(), kept);
         }
         let yard = self.yard.clone();
-        let mut settings = self.settings.clone().with_mode(&yard, mode);
+        let mut settings = self.settings.clone().with_mode(mode);
         // Timetable opened or left: what was seen is kept, per yard.
         // Opening clears the dot.
         if (from == Mode::Timetable) != (mode == Mode::Timetable)
@@ -6936,7 +6966,7 @@ impl Footplate {
     /// nothing of the row it covers is laid out, scrolled, answered or
     /// told of as seen.
     pub(crate) fn sheet_open(&self) -> bool {
-        self.settings_open || self.agents_shown() || self.pages_shown() || self.home_open
+        self.settings_open || self.agents_shown() || self.pages_shown() || self.work_shown()
     }
 
     /// Whether a sheet stands over the open conversation and its cards. The
@@ -9224,7 +9254,7 @@ impl Footplate {
             (_, true, _) => Sheet::Yard,
             (_, _, true) => Sheet::Pages,
             // Settings stand over Work, and leave it as it was.
-            _ if self.home_open => Sheet::Work,
+            _ if self.work_shown() => Sheet::Work,
             _ => Sheet::None,
         }
     }

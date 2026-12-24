@@ -536,22 +536,21 @@ pub struct Settings {
     /// opens. Empty, or the name of none, is the first of the list.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub open: String,
-    /// The rail's mode in each yard that is not chat, by yard: the mode
-    /// remembered per yard. A yard not named opens chat, and stepping
-    /// back to chat unnames it. Left out of the file while none is
-    /// named, as the yards are.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub modes: BTreeMap<String, Mode>,
+    /// What the rail has open: one choice for the window, whichever yard
+    /// shows, which the next start opens. Left out of the file while it is
+    /// the conversations, as the yards are.
+    #[serde(skip_serializing_if = "Rail::is_first")]
+    pub rail: Rail,
     /// The newest change seen when Timetable was last open in each yard,
     /// by yard: an event seq. A yard not named was never looked at, and
     /// starts from the head it is read at, with no dot. Left out of the
-    /// file while none is named, as the modes are.
+    /// file while none is named, as the yards are.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub timetable_seen: BTreeMap<String, u64>,
     /// The open asks the person has opened in Decide, by yard, each as
     /// `<bead> <ask>`: an ask not among them reads as new. The yard keeps no
     /// such thing, so the window does, trimmed to the asks still open as it
-    /// adds one. Left out of the file while none is named, as the modes are.
+    /// adds one. Left out of the file while none is named, as the yards are.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub asks_seen: BTreeMap<String, BTreeSet<String>>,
     /// What the system tells of. Left out of the file while nothing was
@@ -600,7 +599,7 @@ pub struct Settings {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub voice_microphone: String,
     /// The settings' open section: the one the side list shows. Left out
-    /// of the file while it is the first, as the modes are.
+    /// of the file while it is the first, as the rail's choice is.
     #[serde(skip_serializing_if = "Section::is_first")]
     pub section: Section,
     /// Whether the window looks by itself for a newer footplate, on its
@@ -663,10 +662,40 @@ fn nobody_chose(yards: &[Yard]) -> bool {
 /// The narrowest and the widest the bead sidebar is dragged, in pixels.
 const BEAD_WIDTH: (u16, u16) = (320, 600);
 
+/// What the rail has open: one of its modes, and what stands over that,
+/// if anything does.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rail {
+    pub mode: Mode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub over: Option<Over>,
+}
+
+impl Rail {
+    fn is_first(&self) -> bool {
+        *self == Rail::default()
+    }
+}
+
+/// A place of the rail that is no mode and leaves the mode under it as it
+/// is. The settings are none: they are left for the place they were opened
+/// over.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Over {
+    Work,
+    Pages,
+    Yard,
+    /// An installed view of the lines, by its id.
+    View(String),
+}
+
 /// A settings file as it is read: today's, the one from before there
-/// were several yards, which had `remote` and `address` for its one, and
-/// the one from before each yard kept its own web view and run base,
-/// which named them once at the top.
+/// were several yards, which had `remote` and `address` for its one, the
+/// one from before each yard kept its own web view and run base, which
+/// named them once at the top, and the one from before the window had one
+/// choice of the rail, which kept a mode for each yard (`modes`).
 #[derive(Deserialize)]
 #[serde(default)]
 struct Kept {
@@ -678,6 +707,7 @@ struct Kept {
     yards: Vec<Yard>,
     yard_order: YardOrder,
     open: String,
+    rail: Option<Rail>,
     modes: BTreeMap<String, Mode>,
     timetable_seen: BTreeMap<String, u64>,
     asks_seen: BTreeMap<String, BTreeSet<String>>,
@@ -710,6 +740,7 @@ impl Default for Kept {
             yards: Vec::new(),
             yard_order: YardOrder::default(),
             open: String::new(),
+            rail: None,
             modes: BTreeMap::new(),
             timetable_seen: BTreeMap::new(),
             asks_seen: BTreeMap::new(),
@@ -790,6 +821,16 @@ impl From<Kept> for Settings {
                 yards[place].run_base = top_run.to_string();
             }
         }
+        // A file from before the one choice keeps a mode for each yard: the
+        // one of the yard that opens is the window's.
+        let rail = kept.rail.unwrap_or_else(|| {
+            let opens = (yards.iter().find(|yard| yard.name == open)).or(yards.first());
+            let mode = opens.and_then(|yard| kept.modes.get(&yard.name));
+            Rail {
+                mode: mode.copied().unwrap_or_default(),
+                over: None,
+            }
+        });
         Settings {
             yards,
             yard_order: kept.yard_order,
@@ -799,7 +840,7 @@ impl From<Kept> for Settings {
             sidebar_hidden: kept.sidebar_hidden,
             bead_width: (kept.bead_width).map(|width| width.clamp(BEAD_WIDTH.0, BEAD_WIDTH.1)),
             open,
-            modes: kept.modes,
+            rail,
             timetable_seen: kept.timetable_seen,
             asks_seen: kept.asks_seen,
             notifications: kept.notifications,
@@ -914,7 +955,7 @@ impl Default for Settings {
             yards: vec![Yard::near(HERE, "")],
             yard_order: YardOrder::default(),
             open: String::new(),
-            modes: BTreeMap::new(),
+            rail: Rail::default(),
             timetable_seen: BTreeMap::new(),
             asks_seen: BTreeMap::new(),
             notifications: Notify::default(),
@@ -1006,19 +1047,15 @@ impl Settings {
         }
     }
 
-    /// The rail's mode in the yard: the remembered one, chat where none
-    /// was.
-    pub fn mode_of(&self, yard: &str) -> Mode {
-        self.modes.get(yard).copied().unwrap_or_default()
+    /// With the rail's mode the one given, and what stands over it as it is.
+    pub fn with_mode(mut self, mode: Mode) -> Settings {
+        self.rail.mode = mode;
+        self
     }
 
-    /// With the rail's mode in the yard called `name` the one given. Chat
-    /// unnames the yard, and is what a yard not named opens.
-    pub fn with_mode(mut self, name: &str, mode: Mode) -> Settings {
-        match mode {
-            Mode::Chat => self.modes.remove(name),
-            _ => self.modes.insert(name.to_string(), mode),
-        };
+    /// With `over` what stands over the rail's mode.
+    pub fn with_over(mut self, over: Option<Over>) -> Settings {
+        self.rail.over = over;
         self
     }
 
@@ -1183,15 +1220,9 @@ impl Settings {
                 if self.open == self.yards[place].name {
                     self.open = name.clone();
                 }
-                // A yard that is renamed keeps its mode under its new
-                // name; a yard added or edited keeps what its name says.
-                if let Some(from) = at
-                    && from != name
-                    && let Some(mode) = self.modes.remove(from)
-                {
-                    self.modes.insert(name.clone(), mode);
-                }
-                // And when its Timetable was last open, as its mode.
+                // A yard that is renamed keeps when its Timetable was last
+                // open under its new name; a yard added or edited keeps what
+                // its name says.
                 if let Some(from) = at
                     && from != name
                     && let Some(seen) = self.timetable_seen.remove(from)
@@ -1359,7 +1390,6 @@ impl Settings {
         if self.open == name {
             self.open.clear();
         }
-        self.modes.remove(name);
         self.timetable_seen.remove(name);
         self.asks_seen.remove(name);
         (self, token, session)
@@ -2209,41 +2239,56 @@ mod tests {
     }
 
     #[test]
-    fn each_yard_s_mode_is_chat_until_stepped_kept_over_a_rename_and_gone_with_the_yard() {
-        let set = Settings::default();
-        assert_eq!(set.mode_of("mac"), Mode::Chat);
-        let set = set.with_mode("mac", Mode::Timetable);
-        assert_eq!(set.mode_of("mac"), Mode::Timetable);
-        assert_eq!(set.mode_of("shop"), Mode::Chat);
-        // Stepping back to chat unnames the yard.
-        let set = set.with_mode("mac", Mode::Chat);
-        assert_eq!(set.mode_of("mac"), Mode::Chat);
-        assert!(set.modes.is_empty());
-
-        // A yard that is renamed keeps its mode under its new name.
-        let set = Settings::default()
-            .with_yard(None, Yard::near("mac", ""), None)
-            .unwrap()
-            .with_mode("mac", Mode::Decisions);
-        let set = set
-            .with_yard(Some("mac"), Yard::near("shop", ""), None)
-            .unwrap();
-        assert_eq!(set.mode_of("shop"), Mode::Decisions);
-        assert_eq!(set.mode_of("mac"), Mode::Chat);
-        // The file keeps what is named, and leaves the map out while
-        // none is.
+    fn the_rail_s_choice_is_the_window_s_and_a_file_that_kept_one_for_each_yard_gives_the_open_one_s()
+     {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
-        set.clone().write(&file).unwrap();
-        assert_eq!(Settings::read(&file).mode_of("shop"), Mode::Decisions);
-        set.clone()
-            .with_mode("shop", Mode::Chat)
-            .write(&file)
-            .unwrap();
+        let first = Settings::default();
+        first.write(&file).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("rail"));
+        for over in [
+            None,
+            Some(Over::Work),
+            Some(Over::Pages),
+            Some(Over::Yard),
+            Some(Over::View("signalbox".into())),
+        ] {
+            let set = (first.clone())
+                .with_mode(Mode::Timetable)
+                .with_over(over.clone());
+            set.write(&file).unwrap();
+            assert_eq!(Settings::read(&file), set, "{over:?}");
+        }
+
+        // From before: the mode of the yard that opens, named or the first
+        // of the list, and chat where it had none.
+        let old = |open: &str, rail: &str| {
+            let text = format!(
+                r#"{{"yards": [{{"name": "mac"}}, {{"name": "shop"}}, {{"name": "new"}}],
+                    "open": "{open}", {rail}
+                    "modes": {{"mac": "timetable", "shop": "decisions"}}}}"#
+            );
+            fs::write(&file, text).unwrap();
+            Settings::read(&file)
+        };
+        for (open, mode) in [
+            ("shop", Mode::Decisions),
+            ("mac", Mode::Timetable),
+            ("", Mode::Timetable),
+            ("new", Mode::Chat),
+        ] {
+            let read = old(open, "");
+            assert_eq!(read.rail, Rail { mode, over: None }, "{open:?}");
+            assert_eq!(read.yards.len(), 3);
+        }
+        // Once: what is written has the one choice alone, and a file that
+        // names it goes by it.
+        old("shop", "").write(&file).unwrap();
         assert!(!fs::read_to_string(&file).unwrap().contains("modes"));
-        // Removing a yard drops its mode.
-        let (less, _, _) = set.without("shop", Some(&file));
-        assert_eq!(less.mode_of("shop"), Mode::Chat);
+        assert_eq!(Settings::read(&file).rail.mode, Mode::Decisions);
+        let named = old("shop", r#""rail": {"mode": "chat", "over": "work"},"#);
+        assert_eq!(named.rail.mode, Mode::Chat);
+        assert_eq!(named.rail.over, Some(Over::Work));
     }
 
     #[test]

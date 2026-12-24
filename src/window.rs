@@ -2392,6 +2392,8 @@ impl Render for Footplate {
         // The Pages sheet's note box, where a shot opened the sheet with no
         // window at hand.
         self.pages_box(window, cx);
+        self.sync_pages(cx);
+        self.sync_rail(cx);
         self.sync_page_draft(window, cx);
         self.sync_comment_on(window, cx);
         // The page's web view follows the pane: hidden under a layer or
@@ -9932,19 +9934,20 @@ yardr.dev
             Some("pg-new".into())
         );
         // A Pages read and comment wait belong to this yard; leaving it
-        // closes and drops the sheet so the next yard cannot inherit either.
+        // drops both, so the next yard cannot inherit either. The sheet itself
+        // stands on, for that yard's own pages.
         view.update(cx, |this, cx| {
             this.pages.sending = true;
             this.leave_yard("another yard", true, cx);
         });
         assert!(view.read_with(cx, |v, _| {
             !v.pages_shown()
-                && !v.pages.open
+                && v.pages.open
                 && matches!(v.pages.list, pages::Listed::Asking)
                 && v.pages.picked.is_none()
                 && v.pages.page.is_none()
                 && matches!(v.pages.view_as, pages::ViewAs::Unasked)
-                && v.pages.comment.is_none()
+                && v.pages.drafted.is_none()
                 && !v.pages.sending
         }));
     }
@@ -20306,12 +20309,7 @@ yardr.dev
         // The remembered mode, before the yard answers: the window opens
         // in decisions, and no other head is ever drawn.
         view.update(cx, |v, cx| {
-            v.set(
-                v.settings
-                    .clone()
-                    .with_mode(settings::HERE, Mode::Decisions),
-                cx,
-            );
+            v.set(v.settings.clone().with_mode(Mode::Decisions), cx);
         });
         wait(cx, "the decision", |cx| {
             view.read_with(cx, |v, _| {
@@ -39058,11 +39056,11 @@ yardr.dev
         });
     }
 
-    /// Each yard reopens in its remembered mode, and each mode on the row
-    /// it was left on: stepping modes keeps each mode's row, switching
-    /// yards keeps each yard's mode, and the settings keep both.
+    /// The mode is the window's, whichever yard shows, and each mode reopens
+    /// on the row it was left on in that yard: stepping modes keeps each
+    /// mode's row, switching yards keeps the mode, and the settings keep it.
     #[gpui::test]
-    fn each_yard_reopens_in_its_mode_and_each_mode_on_its_row(cx: &mut TestAppContext) {
+    fn a_switch_of_yards_keeps_the_mode_and_each_mode_its_row(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let near = Yard::start();
         a_yard_of_jo(&near);
@@ -39107,32 +39105,32 @@ yardr.dev
             open_row(&view, cx),
             Some(Selected::Decision("bead-a".into()))
         );
-        // The second yard opens in chat, as never stepped; stepped to
-        // the timetable, it stays there.
+        // The second yard opens in decisions too, where nothing waits.
+        // Stepped to the timetable, the first shows that as well.
         cx.simulate_keystrokes("secondary-2");
         wait(cx, "the second home's yard", |cx| {
-            texts(&view, cx) == ["From the second home."]
+            view.read_with(cx, |v, _| v.yard == "second home" && v.model.is_some())
         });
-        assert_eq!(rail_mode(&view, cx), Mode::Chat);
+        assert_eq!(rail_mode(&view, cx), Mode::Decisions);
+        assert_eq!(open_row(&view, cx), None);
         to_timetable(&view, cx);
         cx.run_until_parked();
         assert_eq!(open_row(&view, cx), Some(Selected::Arrivals));
-        // Back to the first: decisions, on the card. And back to the
-        // second: the timetable, on the arrivals row.
         cx.simulate_keystrokes("secondary-1");
-        wait(cx, "this machine's yard in decisions", |cx| {
-            rail_mode(&view, cx) == Mode::Decisions
-                && open_row(&view, cx) == Some(Selected::Decision("bead-a".into()))
-        });
-        cx.simulate_keystrokes("secondary-2");
-        wait(cx, "the second home's yard in the timetable", |cx| {
-            rail_mode(&view, cx) == Mode::Timetable
+        wait(cx, "this machine's yard in the timetable", |cx| {
+            view.read_with(cx, |v, _| v.yard == "this machine")
+                && rail_mode(&view, cx) == Mode::Timetable
                 && open_row(&view, cx) == Some(Selected::Arrivals)
         });
-        // The settings keep each yard's mode.
-        let kept = Settings::read(&file);
-        assert_eq!(kept.mode_of("this machine"), Mode::Decisions);
-        assert_eq!(kept.mode_of("second home"), Mode::Timetable);
+        assert_eq!(Settings::read(&file).rail.mode, Mode::Timetable);
+        // Its decisions stand on the card they were left on.
+        to_decisions(&view, cx);
+        cx.run_until_parked();
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Decision("bead-a".into()))
+        );
+        assert_eq!(Settings::read(&file).rail.mode, Mode::Decisions);
     }
 
     /// A yard at its listener, told from `a_yard_of_jo` by its mail.
@@ -41974,7 +41972,7 @@ yardr.dev
         cx.simulate_input("because");
         cx.simulate_keystrokes("enter secondary-2");
         wait(cx, "the second home's yard", |cx| {
-            texts(&view, cx) == ["From the second home."]
+            view.read_with(cx, |v, _| v.yard == "second home" && v.model.is_some())
         });
         wait(cx, "that it was not answered", |cx| {
             view.read_with(cx, |v, _| {
@@ -56154,7 +56152,7 @@ yardr.dev
 
     /// A yard left on a card is on that card again, expanded as it was
     /// and as far down it as it stood. A row that is gone when the yard is opened again is not
-    /// opened: the yard opens in its remembered mode with no row, as one opened for the
+    /// opened: the yard opens in the rail's mode with no row, as one opened for the
     /// first time.
     #[gpui::test]
     fn a_yard_opened_again_is_on_its_card_where_it_stood_or_as_new_when_the_row_is_gone(
@@ -56195,7 +56193,7 @@ yardr.dev
 
         cx.simulate_keystrokes("secondary-2");
         wait(cx, "the second home's yard", |cx| {
-            texts(&view, cx) == ["From the second home."]
+            view.read_with(cx, |v, _| v.yard == "second home" && v.model.is_some())
         });
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
@@ -56214,12 +56212,12 @@ yardr.dev
         assert_eq!(card_offset_of(&view, cx).y, px(-400.));
 
         // Its asks are dealt with elsewhere while the other yard is open:
-        // the card is gone, and the yard opens in its remembered mode
+        // the card is gone, and the yard opens in the rail's mode
         // with no row, as one opened for the first time: nothing to be
         // put back.
         cx.simulate_keystrokes("secondary-2");
         wait(cx, "the second home's yard again", |cx| {
-            texts(&view, cx) == ["From the second home."]
+            view.read_with(cx, |v, _| v.yard == "second home" && v.model.is_some())
         });
         near.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
         near.emit(r#"{"seq": 31, "kind": "noted", "actor": "yardmaster", "bead": "bead-a", "data": {"note": 4}, "at": "2026-10-10T10:31:00Z"}"#);
@@ -56289,7 +56287,7 @@ yardr.dev
 
         cx.simulate_keystrokes("secondary-2");
         wait(cx, "the second home's yard", |cx| {
-            texts(&view, cx) == ["From the second home."]
+            view.read_with(cx, |v, _| v.yard == "second home" && v.model.is_some())
         });
         cx.simulate_keystrokes("secondary-1");
         wait(cx, "the dealt-with card where it stood", |cx| {
@@ -56355,7 +56353,7 @@ yardr.dev
 
         cx.simulate_keystrokes("secondary-2");
         wait(cx, "the second home's yard", |cx| {
-            texts(&view, cx) == ["From the second home."]
+            view.read_with(cx, |v, _| v.yard == "second home" && v.model.is_some())
         });
         cx.simulate_keystrokes("secondary-1");
         wait(cx, "this machine's yard again, on its flow", |cx| {

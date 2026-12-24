@@ -178,7 +178,7 @@ impl Footplate {
             (Layer::Settings, self.settings_open),
             (Layer::Yard, self.agents_shown()),
             (Layer::Pages, self.pages_shown()),
-            (Layer::Work, self.home_open),
+            (Layer::Work, self.work_shown()),
             (Layer::BuildEditor, building && self.build_editor_stands()),
             (Layer::FirstRun, self.first_run.is_some()),
             (Layer::Away, away),

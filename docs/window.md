@@ -45,7 +45,10 @@ never paired), which asks for what it needs over the window, where you are.
 The arrows move, Enter opens the yard they are on, and the last row, **Add
 Yard…** (`cmd+n`), opens [the dialog that adds one](#adding-a-yard). With six
 yards or more the list has [a field and an order](yards.md#many-yards) over
-its rows. How the open yard is stands under the head only while there is something to say, such
+its rows. The place that is lit in the rail stays as you open another yard, and is
+the one the next start opens: Work stays Work, and Decide stays Decide. In it
+you are on the row you left in that yard, or on the place's first where there
+is none, and a depot the new yard has not is **All Depots** again. How the open yard is stands under the head only while there is something to say, such
 as `Reconnecting…` or `Stopped`, with what mends it at its right. Where no
 list stands, the pane's head starts with the yard.
 
@@ -2757,8 +2760,8 @@ Quit footplate
 
 There is a row for each yard of the settings, in their order, with what the
 switcher says waits in it, or that it is not reached and why. A yard's row
-shows the window on that yard, as the switcher opens it: on the row you
-left it on, or the yard's own where that is gone. The menu opens yards, and
+shows the window on that yard, as the switcher opens it: in the place that is
+open, on the row you left there, or the place's first where that is gone. The menu opens yards, and
 never a card or a conversation by name; nothing is answered from it. "Show
 window" shows the window on whatever is open, also when closing hid it.
 

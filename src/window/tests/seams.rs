@@ -882,6 +882,10 @@ fn another_yard_s_decide_opens_on_what_waits_with_its_keys(cx: &mut TestAppConte
     };
     assert_eq!(name(cx), "eve");
     cx.simulate_keystrokes("secondary-2");
+    wait(cx, "the second yard's teammates", |cx| {
+        view.read_with(cx, |v, _| v.agents_shown() && v.invite.is_none())
+    });
+    click_on(cx, "rail decisions");
     wait(cx, "the second yard's card", |cx| {
         has_bead(&view, cx, "bead-a")
     });
@@ -906,7 +910,7 @@ fn a_window_that_opens_on_decide_has_its_card_s_keys(cx: &mut TestAppContext) {
     yard.answer("Bead", &bead_three());
     let file = dir.path().join("footplate/settings.json");
     Settings::default()
-        .with_mode(crate::settings::HERE, Mode::Decisions)
+        .with_mode(Mode::Decisions)
         .write(&file)
         .unwrap();
     let (view, cx) = opened_at(env_on(&yard, &file), &file, cx);
@@ -1199,8 +1203,8 @@ fn a_stop_that_is_left_for_another_yard_is_said_at_its_own(cx: &mut TestAppConte
     wait(cx, "yardr's answer", |cx| {
         view.read_with(cx, |v, _| v.stop_let_go.is_some())
     });
-    assert!(line_focused(&view, cx));
-    cx.simulate_keystrokes("secondary-shift-y");
+    // The Yard view stands on, at this yard's own Stop.
+    assert!(window_has_keys(&view, cx));
     wait(cx, "the second yard's Stop", |cx| drawn(cx, "switch stop"));
     assert!(!drawn(cx, "stop question") && !drawn(cx, "stop let go"));
     cx.simulate_keystrokes("secondary-1");
@@ -1241,7 +1245,9 @@ fn a_comment_half_written_is_there_after_another_yard(cx: &mut TestAppContext) {
     };
     // The note box as the place opens on the page.
     let in_the_box = |cx: &mut VisualTestContext| {
-        cx.simulate_keystrokes("secondary-shift-p");
+        if !view.read_with(cx, |v, _| v.pages_shown()) {
+            cx.simulate_keystrokes("secondary-shift-p");
+        }
         wait(cx, "the page", |cx| drawn(cx, "page version 2"));
         view.read_with(cx, |v, cx| {
             let field = v.pages.comment.as_ref().expect("the note box stands");
@@ -1265,7 +1271,7 @@ fn a_comment_half_written_is_there_after_another_yard(cx: &mut TestAppContext) {
     assert!(unsent(cx));
     assert_eq!(in_the_box(cx), "");
     to_near(cx);
-    // Kept while another yard comes and goes, the place not opened at all.
+    // Kept while another yard comes and goes.
     to_second(&view, cx);
     to_near(cx);
     assert_eq!(in_the_box(cx), "For the summary");
@@ -1326,7 +1332,9 @@ fn a_comment_s_slide_is_there_after_another_yard(cx: &mut TestAppContext) {
     let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
     view.update(cx, |v, _| v.means.web = Rc::new(|| pages::Engine::None));
     let slide = |cx: &mut VisualTestContext| {
-        cx.simulate_keystrokes("secondary-shift-p");
+        if !view.read_with(cx, |v, _| v.pages_shown()) {
+            cx.simulate_keystrokes("secondary-shift-p");
+        }
         wait(cx, "the slides", |cx| drawn(cx, "page comment on"));
         cx.run_until_parked();
         view.read_with(cx, |v, cx| v.comment_on_shown(cx))
@@ -2234,7 +2242,10 @@ fn a_role_file_half_edited_is_the_same_after_a_landing(cx: &mut TestAppContext) 
         wait(cx, "the reads", |cx| {
             groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        // The view stands on over a switch of yards.
+        if !drawn(cx, "agents entry groups") {
+            click_on(cx, "agents tile");
+        }
         click_on(cx, "agents entry groups");
         view.update(cx, |v, cx| v.edit_group_prompt("builders", cx));
         wait(cx, "the editor", |cx| drawn(cx, "agents prompt editor"));
@@ -2266,17 +2277,19 @@ fn a_role_file_half_edited_is_the_same_after_a_landing(cx: &mut TestAppContext) 
 }
 
 /// Whether the window itself has the keys, and no field or line of it.
-fn window_has_keys(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn window_has_keys(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
     cx.update(|window, cx| view.read(cx).focus.is_focused(window))
 }
 
-/// Shows the second yard at its key, once its conversation is there.
+/// Shows the second yard at its key, once it is read, in the place that is
+/// open.
 fn to_second(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes("secondary-2");
     wait(cx, "the second home's yard", |cx| {
-        texts(view, cx) == ["From the second home."]
+        view.read_with(cx, |v, _| v.yard == "second home" && v.model.is_some())
     });
+    cx.run_until_parked();
 }
 
 /// Has the window reach the local operator's yardr at `program`.

@@ -904,7 +904,7 @@ impl Footplate {
         if self.pages_shown() {
             return "Pages".to_string();
         }
-        if self.home_open {
+        if self.work_shown() {
             return "Work".to_string();
         }
         match &self.model {

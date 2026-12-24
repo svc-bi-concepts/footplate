@@ -109,11 +109,14 @@ fn a_long_list_is_searched_and_return_goes_to_what_was_found(cx: &mut TestAppCon
     assert_eq!(open_yard(&view, cx), "second home");
     assert_eq!(open_row(&view, cx), Some(Selected::Bead("da-1b".into())));
 
-    // A yard found by its own name opens as it stood.
+    // A yard found by its own name opens in the place that is open, and each
+    // of its places as it stood.
     cx.simulate_keystrokes("secondary-y");
     cx.simulate_input("this");
     cx.simulate_keystrokes("enter");
     assert_eq!(open_yard(&view, cx), "this machine");
+    assert_eq!(open_row(&view, cx), Some(Selected::Arrivals));
+    to_chat(&view, cx);
     assert_eq!(
         open_row(&view, cx),
         Some(Selected::Conversation("yardmaster".into()))

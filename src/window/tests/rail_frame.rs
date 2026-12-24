@@ -2,7 +2,10 @@
 //! sidebar.
 
 use super::colours::fills;
+use super::seams::window_has_keys;
 use super::*;
+use crate::settings::Over;
+use crate::window::pages::Listed;
 
 /// The list column hides and comes back, and the pane has its room. The tile
 /// of the view that shows is the way back for a pointer, and which it is is
@@ -269,4 +272,95 @@ fn a_yard_s_mark_is_not_the_one_of_what_needs_you(cx: &mut TestAppContext) {
         let mark = format!("switch dot {name}");
         assert_eq!(corner(cx, &mark), 2., "{name}");
     }
+}
+
+/// The rail's choice is the window's: another yard shows the place that is
+/// open, whichever that is, and so does the next start. The window has the keys
+/// there, and not a line that is not in view.
+#[gpui::test]
+fn another_yard_and_the_next_start_show_the_place_that_is_open(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    a_second_yard_of_jo(&second);
+    for yard in [&near, &second] {
+        yard.answer("Arrivals", &arrivals_board());
+        yard.answer("Flows", &flows_board());
+        yard.answer("Pages", r#"{"result": []}"#);
+    }
+    let file = two_yards(dir.path(), &second);
+    let views = tempfile::tempdir().unwrap();
+    let installed = crate::plugins::tests::installed_fixture(views.path());
+    let id = installed[0].id.clone();
+    let mut again = cx.clone();
+    let (view, cx) = opened_at(env_on(&near, &file), &file, cx);
+    view.update(cx, |v, cx| {
+        v.installed = installed.clone();
+        cx.notify();
+    });
+    let shows = |cx: &mut VisualTestContext, yard: &str| {
+        wait(cx, yard, |cx| {
+            view.read_with(cx, |v, _| v.yard == yard && v.model.is_some())
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| (v.lit_tile(), v.mode()))
+    };
+    shows(cx, "this machine");
+    let stops = format!("rail {id}");
+    for (tile, over) in [
+        ("home", Some(Over::Work)),
+        ("rail chat", None),
+        ("rail decisions", None),
+        ("rail timetable", None),
+        (stops.as_str(), Some(Over::View(id.clone()))),
+        ("pages tile", Some(Over::Pages)),
+        ("agents tile", Some(Over::Yard)),
+    ] {
+        click_on(cx, tile);
+        let there = shows(cx, "this machine");
+        assert!(there.0.is_some(), "{tile}");
+        for (key, yard) in [
+            ("secondary-2", "second home"),
+            ("secondary-1", "this machine"),
+        ] {
+            cx.simulate_keystrokes(key);
+            assert_eq!(shows(cx, yard), there, "{tile} in {yard}");
+            let keys = window_has_keys(&view, cx);
+            assert_eq!(keys, tile != "rail chat", "{tile} in {yard}");
+            match over {
+                Some(Over::View(_)) => view.read_with(cx, |v, _| {
+                    let row = v.model.as_ref().unwrap().selected();
+                    assert!(matches!(row, Some(Selected::Line(_) | Selected::Flow(..))));
+                }),
+                Some(Over::Pages) => wait(cx, "the yard's pages", |cx| {
+                    view.read_with(cx, |v, _| matches!(v.pages.list, Listed::Rows(_)))
+                }),
+                _ => {}
+            }
+        }
+        let kept = Settings::read(&file).rail;
+        assert_eq!((kept.over, kept.mode), (over, there.1), "{tile}");
+    }
+
+    // The next start: the Yard view, over the mode it stood over. A view of
+    // the lines is found by its id, and one that is not installed is Lines.
+    let kept = Settings::read(&file).rail;
+    let (view, cx) = opened_at(env_on(&near, &file), &file, &mut again);
+    wait(cx, "the yard again", |cx| {
+        view.read_with(cx, |v, _| v.model.is_some())
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.agents_shown()));
+    assert!(window_has_keys(&view, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.settings.rail.clone()), kept);
+    view.update(cx, |v, _| {
+        v.settings.rail.over = Some(Over::View(id.clone()));
+        v.installed = Vec::new();
+        v.open_kept_rail();
+        assert!(v.panel.plugin.is_none());
+        v.installed = installed;
+        v.open_kept_rail();
+        let open = v.panel.plugin.as_ref().map(|plugin| plugin.id.clone());
+        assert_eq!(open, Some(id));
+    });
 }

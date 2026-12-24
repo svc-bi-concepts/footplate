@@ -122,7 +122,8 @@ pub(crate) enum Piece {
 }
 
 /// Where a yard stood when it was left for another: each mode's open row
-/// and its list's scroll, and the scroll of what the open row showed. Of
+/// and its list's scroll, and the scroll of what the open row showed, which
+/// is that row's alone: the yard may be come back to in another mode. Of
 /// a conversation and the yard row that is how far above its newest the
 /// view stood, since a yard opened again has the newest of a
 /// conversation first and the older above it; of a card, how far below
@@ -134,6 +135,8 @@ pub(crate) struct Place {
     pub(crate) rows: [Option<Selected>; 3],
     /// The list's scroll in each mode, by mode: how far below its top.
     pub(crate) lists: [Pixels; 3],
+    /// The row that was open, and how its pane stood.
+    pub(crate) open: Option<Selected>,
     pub(crate) off: Pixels,
     pub(crate) expanded: HashSet<(String, u64)>,
     pub(crate) texts: HashSet<(String, u64)>,
@@ -158,6 +161,13 @@ impl Place {
     /// The row the mode was left on, if any.
     pub(crate) fn row(&self, mode: Mode) -> Option<Selected> {
         self.rows[mode.index()].clone()
+    }
+
+    /// The row whose pane is put back where it stood, with how far that is:
+    /// `shown`, the row that is open now, where it is the one that was.
+    pub(crate) fn returning(&self, shown: Option<&Selected>) -> Option<(Selected, Pixels)> {
+        let row = self.open.as_ref().filter(|open| shown == Some(*open))?;
+        Some((row.clone(), self.off))
     }
 
     /// How far below its top the mode's list stood.

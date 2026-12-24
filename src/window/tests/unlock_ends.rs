@@ -1390,6 +1390,7 @@ fn a_value_left_with_its_yard_cuts_nothing_in_the_next(cx: &mut TestAppContext) 
     let yard = view.read_with(cx, |v, _| v.yard.clone());
     assert_eq!(yard, "second home");
     assert_eq!(notice(&view, cx), "");
+    to_chat(&view, cx);
     for letter in ["h", "e", "l", "l", "o"] {
         later(&clock, 150);
         cx.simulate_input(letter);

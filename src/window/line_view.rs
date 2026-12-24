@@ -12,7 +12,7 @@ use super::{
     },
 };
 use crate::api::{Flow, FlowDepot};
-use crate::model::{FlowView, Mode, Model, Selected};
+use crate::model::{Effect, FlowView, Mode, Model, Selected};
 use crate::plugins::{self, Plugin};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_META};
@@ -138,6 +138,43 @@ fn selection(model: &Model) -> Option<(&FlowDepot, Option<&Flow>)> {
     }
 }
 
+/// Has the model stand on a row that a view draws, a depot or a flow: the
+/// open one, else the one an open bead came from, else the first depot with
+/// something under way.
+pub(super) fn stand_under(m: &mut Model) -> Vec<Effect> {
+    m.shut_context();
+    let mut effects = if m.flow_view() == FlowView::Build {
+        m.set_flow_view(FlowView::List)
+    } else {
+        Vec::new()
+    };
+    if selection(m).is_some() {
+        return effects;
+    }
+    let back = m.bead_back();
+    let row = if matches!(m.selected(), Some(Selected::Bead(_)))
+        && matches!(back, Selected::Line(_) | Selected::Flow(..))
+    {
+        Some(back)
+    } else {
+        m.depots()
+            .iter()
+            .filter(|d| !d.flows.is_empty())
+            .min_by_key(|d| d.travelling == 0)
+            .map(|d| Selected::Line(d.name.clone()))
+    };
+    if let Some(row) = row {
+        if let Selected::Line(d) = &row
+            && m.depot(d).is_some_and(|d| d.travelling == 0)
+            && !m.quiet_expanded()
+        {
+            m.toggle_quiet();
+        }
+        effects.extend(m.select(row));
+    }
+    effects
+}
+
 const FIT: [f32; 3] = [1., 0., 0.];
 fn zoomed([z, x, y]: [f32; 3], [a, b]: [f32; 2], dy: f32) -> [f32; 3] {
     let next = (z * 1.1f32.powf(dy / 50.)).clamp(0.5, 8.);
@@ -186,7 +223,9 @@ impl Panel {
         self.plugin = None;
         self.reset();
     }
-    fn reset(&mut self) {
+    /// The view stands on, with nothing drawn yet: of another line, or of
+    /// another yard's.
+    pub(super) fn reset(&mut self) {
         self.crop = None;
         self.animation = None;
         self.tick = None;
@@ -398,39 +437,7 @@ impl Footplate {
         self.drawer = None;
         self.depot_panel = None;
         self.context = None;
-        self.change_in_window(Some(window), cx, |m| {
-            m.shut_context();
-            let mut effects = if m.flow_view() == FlowView::Build {
-                m.set_flow_view(FlowView::List)
-            } else {
-                Vec::new()
-            };
-            if selection(m).is_some() {
-                return effects;
-            }
-            let back = m.bead_back();
-            let row = if matches!(m.selected(), Some(Selected::Bead(_)))
-                && matches!(back, Selected::Line(_) | Selected::Flow(..))
-            {
-                Some(back)
-            } else {
-                m.depots()
-                    .iter()
-                    .filter(|d| !d.flows.is_empty())
-                    .min_by_key(|d| d.travelling == 0)
-                    .map(|d| Selected::Line(d.name.clone()))
-            };
-            if let Some(row) = row {
-                if let Selected::Line(d) = &row
-                    && m.depot(d).is_some_and(|d| d.travelling == 0)
-                    && !m.quiet_expanded()
-                {
-                    m.toggle_quiet();
-                }
-                effects.extend(m.select(row));
-            }
-            effects
-        });
+        self.change_in_window(Some(window), cx, stand_under);
         self.panel.reset();
         self.panel.plugin = Some(plugin);
         self.row_to.set(true);
@@ -485,11 +492,12 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         let inactive = self.mode() != Mode::Timetable
-            || self
-                .model
-                .as_ref()
-                .is_none_or(|m| matches!(m.selected(), Some(Selected::Bead(_) | Selected::NoLine)));
-        let hidden = self.sheet_open()
+            || self.model.as_ref().is_some_and(|m| {
+                matches!(m.selected(), Some(Selected::Bead(_) | Selected::NoLine))
+            });
+        // Until a yard has answered there is no line to draw.
+        let hidden = self.model.is_none()
+            || self.sheet_open()
             || self.switch_question.is_some()
             || self.first_run.is_some()
             || self.down.is_some();
