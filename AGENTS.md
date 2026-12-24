@@ -1977,7 +1977,8 @@ Setup, release and tests:
   Windows, and builds the release's Windows zip there;
   `.github/workflows/linux.yml` runs the two on Debian 13. Neither runs on a
   push: `docs/building.md` has the command that starts one and
-  `.yardr/depot.md` says when a run is due.
+  `.yardr/depot.md` says when a run is due. A private mirror runs the gate on
+  Linux, by a workflow that is not in this repository.
 
 ## Do not touch
 

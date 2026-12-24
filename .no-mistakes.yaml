@@ -1,0 +1,8 @@
+# The local gate does not wait for mirror CI; see docs/building.md.
+commands:
+  test: 'sh .yardr/test'
+no_ci: true
+
+# Keep pull requests aligned with the yard's integrations/pr-standard.md.
+pr:
+  template: .github/pr-template.md

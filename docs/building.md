@@ -29,7 +29,10 @@ what gpui needs of the system:
   hand, in a container (Debian 13, arm64) under Xvfb and under a headless
   sway. `.github/workflows/linux.yml` runs `cargo build` and `cargo test` on
   Debian 13, on a GitHub runner, by hand and on no push (the command is
-  below).
+  below). A private mirror runs the depot gate (`sh .yardr/test`) on Linux on
+  each push to it. Its workflow is added as the branch is pushed there and is
+  not in this repository, and the local no-mistakes run does not wait for it
+  (`.no-mistakes.yaml`).
 - Windows: the MSVC toolchain (`x86_64-pc-windows-msvc`, with the version
   `rust-toolchain.toml` pins) and the Visual Studio Build Tools with the C++
   workload, which bring the linker and the Windows SDK (`gpui-pre` embeds a
@@ -39,6 +42,13 @@ what gpui needs of the system:
   `.github/workflows/windows.yml` run `cargo build` and `cargo test` on a
   `windows-latest` runner when a release asks, or by hand, and build the
   release's zip there (below); the gate runs on a Mac and tries no Windows.
+
+Some tests are macOS's alone (`cfg(target_os = "macos")`), so no Linux run
+has them and the Mac's gate does: among them
+`the_macs_authorization_status_is_read_as_the_consent_it_means`
+(`src/audio.rs`), `the_center_answers_in_a_bundle_and_is_left_alone_outside_one`
+(`src/notify.rs`) and `this_mac_names_its_macos_and_webkit_build`
+(`src/webview.rs`).
 
 gpui is gpui-pre 0.3.15, a weekly snapshot of Zed's gpui on crates.io, named
 `gpui` in `Cargo.toml` and pinned exactly there, as gpui-kit 0.12.0 pins it;

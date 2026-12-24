@@ -1731,6 +1731,34 @@ mod tests {
         false
     }
 
+    /// Whether the process `pid` still runs. In a container with no init a
+    /// killed orphan stays a zombie under PID 1, and that one does not.
+    fn running(pid: i32) -> bool {
+        // SAFETY: signal 0 only asks whether the process is there.
+        (unsafe { libc::kill(pid, 0) }) == 0 && !zombie(pid)
+    }
+
+    /// A process stopped and not reaped is no longer running, though its pid
+    /// still answers: what a container that reaps nothing leaves of the
+    /// hanging shell's `sleep`.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_stopped_process_left_unreaped_is_not_running() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id() as i32;
+        assert!(running(pid));
+        child.kill().unwrap();
+        let stopped = Instant::now();
+        while running(pid) && stopped.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!running(pid));
+        // Not reaped yet: the pid is still there, as a zombie.
+        // SAFETY: signal 0 only asks whether the process is there.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+        child.wait().unwrap();
+    }
+
     /// A shell that hangs is stopped at the timeout with what it started,
     /// and the lookup goes on to say there is none.
     #[test]
@@ -1755,15 +1783,11 @@ mod tests {
         // before its echo line; what it had started died in its killed group.
         if let Ok(line) = fs::read_to_string(&pid) {
             let sleep: i32 = line.trim().parse().unwrap();
-            // In a container with no init the killed `sleep` stays a zombie
-            // under PID 1, and `kill(pid, 0)` still finds it.
-            // SAFETY: signal 0 only asks whether the process is there.
-            let alive = || unsafe { libc::kill(sleep, 0) } == 0 && !zombie(sleep);
             let stopped = Instant::now();
-            while alive() && stopped.elapsed() < Duration::from_secs(10) {
+            while running(sleep) && stopped.elapsed() < Duration::from_secs(10) {
                 thread::sleep(Duration::from_millis(10));
             }
-            assert!(!alive());
+            assert!(!running(sleep));
         }
     }
 
