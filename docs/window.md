@@ -2237,8 +2237,9 @@ is one row.
 - Numbers that are not new say so under their bars: `As of 3h ago` once the
   provider was asked more than a quarter of an hour ago, and `Kept, as of 3h
   ago, newer read failed: …` with the yard's words where they stand only
-  because a newer read failed, drawn fainter then. Numbers known from the yard's record alone say when they last changed
-  under the pointer on the provider's name.
+  because a newer read failed, drawn fainter then. Numbers known from the
+  yard's record alone say when they last changed under the pointer on the
+  provider's name.
 - **Harness** names the programs that reach the provider, with their models
   under the pointer.
 - **Used By** counts the groups, and those paused.

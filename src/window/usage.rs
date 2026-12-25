@@ -12,9 +12,9 @@
 //! percent and what the provider says of its pace and reset (`window_note`).
 //! A login that a newer read failed of keeps its numbers, drawn fainter and
 //! with why, and its ring too. Each login has a card, also where two say the
-//! same: the yard tells of no account behind them. The yard's own login is signed
-//! in to from its card (`sign_in_from_usage`), which has the yard file its
-//! card in Decide and types nothing here. The rows, the rings' shares and
+//! same: the yard tells of no account behind them. The yard's own login is
+//! signed in to from its card (`sign_in_from_usage`), which has the yard file
+//! its card in Decide and types nothing here. The rows, the rings' shares and
 //! their arcs are plain functions, tested with no screen.
 
 use std::fmt::Display;

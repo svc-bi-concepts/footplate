@@ -7911,13 +7911,15 @@ impl Model {
     }
 
     /// Marks the numbers that a read which failed as a whole would have
-    /// replaced as kept: all but what the daemon told since.
+    /// replaced as kept: all but what the daemon told since. Of what the
+    /// providers said none is newer than that read, whatever the yard's clock
+    /// says beside this machine's.
     fn keep_limits(&mut self) {
         let (Some((at, _)), Some(status)) = (&self.limits_failed, &mut self.provider_status) else {
             return;
         };
         for limits in &mut status.limits {
-            if limits_time(&limits.at).is_none_or(|told| told <= *at) {
+            if limits.asked || limits_time(&limits.at).is_none_or(|told| told <= *at) {
                 limits.failed_at = at.to_rfc3339();
             }
         }
@@ -15135,9 +15137,11 @@ fn lay_limits(status: &mut ProviderStatus, fresh: &[api::ProviderLimits]) {
         left.retain(|at| !asked.iter().any(|new| held(new) == Some(*at)));
         // Of several logins nobody can say which digest is whose. What was
         // asked names its groups, so it stands, unless all the daemon told is
-        // newer than all of it.
+        // newer than all of it, and of no fewer logins.
         let oldest = left.iter().map(|&at| limits_time(&told[at].at)).min();
-        if oldest.is_some_and(|told| asked.iter().all(|new| told > last_tried(new))) {
+        if left.len() >= asked.len()
+            && oldest.is_some_and(|told| asked.iter().all(|new| told > last_tried(new)))
+        {
             continue;
         }
         let mut rows: Vec<_> = (asked.iter())
@@ -29442,7 +29446,8 @@ mod tests {
         };
         m.limits_read(2, Ok(Vec::new()), now);
         assert!(m.limits_asking());
-        m.limits_read(3, Err(refused("the yard is busy")), at(13).parse().unwrap());
+        // This machine's clock is behind the yard's, which asked at 13.
+        m.limits_read(3, Err(refused("the yard is busy")), at(12).parse().unwrap());
         assert!(m.limits_failed().unwrap().contains("the yard is busy"));
         assert_eq!(rows(&m), failed);
         // All it would have replaced is kept, also as the store is read again,
@@ -29608,6 +29613,18 @@ mod tests {
             (
                 "of two digests one is newer: the ones that are named stand",
                 vec![row("env:4f1c", 13, Ok(12.)), row("env:9b1e", 9, Ok(40.))],
+                vec![
+                    asked("env:reviewers", 12, 18.),
+                    asked("env:testers", 12, 41.),
+                ],
+                vec![
+                    said("env:reviewers", Some(18.), true, ""),
+                    said("env:testers", Some(41.), true, ""),
+                ],
+            ),
+            (
+                "one newer digest does not stand for two logins",
+                vec![row("env:4f1c", 13, Ok(12.))],
                 vec![
                     asked("env:reviewers", 12, 18.),
                     asked("env:testers", 12, 41.),
