@@ -2042,17 +2042,16 @@ exit 0
         fs::write(program.with_file_name("edge-go"), "").unwrap();
     }
 
-    /// Whether an `edge connect` was started and has not ended.
+    /// Whether an `edge connect` was started and has not ended. Asked of the
+    /// kernel, since a `/bin/kill` program comes with procps, which the image
+    /// linux.yml runs in does not have.
     pub fn edge_waits(program: &Path) -> bool {
         let pid = fs::read_to_string(program.with_file_name("edge-pid")).unwrap_or_default();
-        let Ok(pid) = pid.trim().parse::<u32>() else {
+        let Ok(pid) = pid.trim().parse::<i32>() else {
             return false;
         };
-        std::process::Command::new("/bin/kill")
-            .args(["-0", &pid.to_string()])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+        // SAFETY: signal 0 only asks whether the process is there.
+        unsafe { libc::kill(pid, 0) == 0 }
     }
 
     /// The first document of an `edge connect` that asks for an approval.
