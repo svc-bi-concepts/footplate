@@ -141,9 +141,11 @@ getrandom04 = { package = "getrandom", version = "0.4", features = ["sys_rng"] }
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 cpal = "=0.18.2"
 
-# build.rs itself is built for the host even when checking another
-# target on a Mac. Only a Mac target builds the Mach helper.
-[build-dependencies]
+# build.rs names cc on a Mac host alone, so other hosts would report it unused.
+# For build dependencies cargo reads this condition against the host, where
+# build.rs is built and run, not the target: a Mac has cc even when checking
+# another target, and only a Mac target builds the Mach helper.
+[target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"
 
 # gpui's window options have no icon: on macOS the dock's is set on the
