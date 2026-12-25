@@ -294,7 +294,9 @@ fn live_a_bead_moves_to_an_offered_stage_and_not_from_an_old_revision(cx: &mut T
     let refused = Client::new(yard.socket())
         .move_bead("works-sort", &how, "", &revision, OPERATOR)
         .expect_err("a move from an old revision");
-    eprintln!("the yard refused: {refused}");
+    // For its revision, and not since review offers no such move.
+    let refused = refused.to_string();
+    assert!(refused.contains(&revision), "{refused}");
     assert_eq!(yard.bead("works-sort"), moved);
 
     // The window's own: the bead changes after its moves were read, and the
@@ -307,6 +309,8 @@ fn live_a_bead_moves_to_an_offered_stage_and_not_from_an_old_revision(cx: &mut T
     wait(cx, "the refusal", |cx| {
         drawn(cx, "waiting refused works-late")
     });
+    let said = view.read_with(cx, |v, _| v.refused[&("works-late".to_string(), 0)].clone());
+    assert!(said.contains("revision"), "{said}");
     assert_eq!(yard.bead("works-late"), changed);
     assert_eq!(yard.stage_of("works-late"), "sort");
 }
@@ -415,7 +419,8 @@ fn live_a_line_is_edited_and_taken_back_with_its_beads_in_it(cx: &mut TestAppCon
     cx.simulate_keystrokes("enter");
     let (typed, said) = refused_at_the_field(&view, cx);
     assert_eq!(typed, "house");
-    eprintln!("the pinned bead's line: {said:?}");
+    let said = said.expect("why it was not renamed");
+    assert!(said.contains("works-new"), "{said}");
     as_it_was(cx);
 }
 

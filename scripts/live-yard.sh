@@ -102,7 +102,11 @@ clean() {
         done
     done
     # A folder a server still writes to stays, to stop it by.
-    [ -n "$left" ] || rm -rf "${root:?}"
+    if [ -n "$left" ]; then
+        echo "$stem: left behind:$left, $root" >&2
+    else
+        rm -rf "${root:?}"
+    fi
 }
 trap 'clean' EXIT
 trap 'exit 1' HUP INT TERM
@@ -170,7 +174,7 @@ for name in $homes; do
     fi
 done
 
-echo "$stem: running against $("$yardr" --home "$root/moved" version)"
+echo "$stem: running against $(in_yard moved version)"
 status=0
 apart FOOTPLATE_REAL_YARDR="$yardr" FOOTPLATE_LIVE_YARDS="$root" \
     "$bin" --ignored --nocapture live_yard::live_ > "$root/run.log" 2>&1 || status=$?
@@ -201,7 +205,7 @@ if [ -n "$real" ]; then
 fi
 
 clean
-[ -z "$left" ] || fail "left behind:$left, $root"
+[ -z "$left" ] || exit 1
 [ ! -e "$root" ] || fail "$root is still there"
 if pgrep -f "$root/" >/dev/null 2>&1; then
     fail "a process of $root still runs"
