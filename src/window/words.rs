@@ -168,7 +168,7 @@ pub(crate) fn names_reader(remark: &str, me: &str) -> bool {
 
 /// A yard can mark a whole stage as a fault for a hold or a dependency.
 /// A stalled bead is red even if another bead on that stage is held.
-fn failed(remark: &str, tone: &str) -> bool {
+pub(crate) fn failed(remark: &str, tone: &str) -> bool {
     !is_held(remark)
         && !remark.starts_with("blocked by ")
         && (tone == "red" || remark == "stalled" || remark.starts_with("stalled ·"))

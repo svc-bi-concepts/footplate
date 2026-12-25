@@ -1188,7 +1188,7 @@ impl Footplate {
     pub(crate) const ALL_YARDS_TIP: &str = "The beads under way in all your yards.";
 
     /// What the window holds of the yard's beads, or why it has none to show.
-    fn yard_beads(&self, yard: &settings::Yard) -> Result<&Model, String> {
+    pub(super) fn yard_beads(&self, yard: &settings::Yard) -> Result<&Model, String> {
         if let Some(why) = self.unreached.get(&yard.name) {
             return Err(format!("Not reached: {why}"));
         }
@@ -1201,8 +1201,9 @@ impl Footplate {
     }
 
     /// All Yards: under the name of each yard, in the settings' order, its
-    /// beads under way, or in one line why there are none. The list is for
-    /// reading: a press on a bead opens it in its own yard.
+    /// beads under way that the picked status keeps, or in one line why there
+    /// are none. A press on a bead opens it in its own yard, and what else can
+    /// be done with it is its menu's (`triage.rs`).
     pub(crate) fn talk_all_yards(
         &self,
         palette: Palette,
@@ -1214,9 +1215,30 @@ impl Footplate {
         if let Some(yard) = self.yard_lead(palette, cx) {
             head = head.lead(yard);
         }
+        if let Some(picked) = self.lines_filter() {
+            head = head.after(picked);
+        }
         let mut page = lines_page().gap_4();
+        let mut kept = false;
         for yard in &self.settings.yards {
-            page = page.child(self.yard_group(yard, palette, cx));
+            // A yard with nothing the status keeps has no group; one whose
+            // beads can't be read still says so.
+            let beads = self
+                .yard_beads(yard)
+                .map(|model| self.all_yards_kept(model));
+            kept |= beads.as_ref().is_ok_and(|beads| !beads.is_empty());
+            if self.triage.filter.is_none() || !beads.is_ok_and(|beads| beads.is_empty()) {
+                page = page.child(self.yard_group(yard, palette, cx));
+            }
+        }
+        if let Some(filter) = self.triage.filter.filter(|_| !kept) {
+            page = page.child(
+                div()
+                    .debug_selector(|| "all yards filtered empty".to_string())
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(format!("No beads {}.", filter.words())),
+            );
         }
         div()
             .flex_1()
@@ -1226,7 +1248,11 @@ impl Footplate {
             .flex_col()
             .child(head)
             .children(self.lead_status(palette, cx))
-            .child(page_scroll("all yards", &self.decision).child(page))
+            .child(
+                page_scroll("all yards", &self.decision)
+                    .debug_selector(|| "all yards page".to_string())
+                    .child(page),
+            )
     }
 
     /// One yard of All Yards: its mark and its name with what waits there, as
@@ -1243,7 +1269,7 @@ impl Footplate {
                     .id(SharedString::from(id.clone()))
                     .flex_none()
                     .text_color(p.text_accent)
-                    .child(number);
+                    .child(text_measured(&id, number));
                 tipped_row(count, &id, tip_words(words))
             });
         let head = div()
@@ -1267,7 +1293,7 @@ impl Footplate {
             )
             .children(waits);
         let group = div().flex_none().w_full().flex().flex_col().child(head);
-        let beads = read.map(|model| (model, model.under_way()));
+        let beads = read.map(|model| (model, self.all_yards_kept(model)));
         let (model, beads) = match beads {
             Ok((model, beads)) if !beads.is_empty() => (model, beads),
             none => {
@@ -1295,20 +1321,22 @@ impl Footplate {
         group.children(beads.into_iter().map(|(bead, stage)| {
             let (to, id) = (name.clone(), bead.bead.clone());
             let selector = format!("all yards bead {name} {id}");
-            Self::bead_row(
+            let said = self.asked_words(&name, bead, stage);
+            let row = Self::bead_row(
                 selector,
                 model,
                 stage,
                 bead,
                 &asked,
                 &now,
-                Some(yard),
+                Some((yard, said)),
                 p,
                 cx,
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_in_yard(&to, Some(id.clone()), window, cx)
-            }))
+            }));
+            self.triage_row(row, &name, &bead.bead, p, cx)
         }))
     }
 
@@ -1373,13 +1401,7 @@ impl Footplate {
             return head;
         }
         let rem = f32::from(window.rem_size());
-        let picked = self.lines_picker.as_ref().map(|picker| {
-            div()
-                .debug_selector(|| "lines filter".to_string())
-                .flex_none()
-                .w(rems(FILTER_WIDE))
-                .child(kit_select(picker).placeholder(ALL_STATUSES))
-        });
+        let picked = self.lines_filter();
         let stats = Self::stats_said(model);
         let wide: f32 = stats
             .iter()
@@ -1399,12 +1421,25 @@ impl Footplate {
         }
     }
 
-    /// Brings the status menu in step with the Overview. Its counts are beads,
+    /// The menu of the statuses, where it has something to pick.
+    fn lines_filter(&self) -> Option<Div> {
+        self.lines_picker.as_ref().map(|picker| {
+            div()
+                .debug_selector(|| "lines filter".to_string())
+                .flex_none()
+                .w(rems(FILTER_WIDE))
+                .child(kit_select(picker).placeholder(ALL_STATUSES))
+        })
+    }
+
+    /// Brings the status menu in step with the Overview, or with All Yards,
+    /// which has a pick of its own and counts the beads of every yard. Its counts are beads,
     /// even where several stand on one line, and the picked status stays in it
     /// though none is left with it, so that a filter is never on unseen.
     pub(super) fn sync_lines_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let all = self.all_yards_shown();
         let Some(model) = self.model.as_ref().filter(|model| {
-            !self.home_open
+            all || !self.home_open
                 && !self.sheet_open()
                 && self.new_line_form().is_none()
                 && !model.departures()
@@ -1413,8 +1448,10 @@ impl Footplate {
             self.lines_picker = None;
             return;
         };
-        let stats = model.overview_stats();
-        let picked = model.overview_filter();
+        let (stats, picked) = match all {
+            true => (self.all_yards_stats(), self.triage.filter),
+            false => (model.overview_stats(), model.overview_filter()),
+        };
         let mut items = vec![
             Choice::new(ALL_STATUSES, ALL_STATUSES, "option all")
                 .note(stats.in_transit.to_string()),
@@ -1446,7 +1483,15 @@ impl Footplate {
                 searchable,
                 |this, value, window, cx| {
                     window.focus(&this.focus, cx);
-                    this.set_overview_filter(FILTERS.into_iter().find(|f| f.label() == value), cx);
+                    let filter = FILTERS.into_iter().find(|f| f.label() == value);
+                    match this.all_yards_shown() {
+                        true => {
+                            this.decision.set_offset(gpui::point(px(0.), px(0.)));
+                            this.triage.filter = filter;
+                            cx.notify();
+                        }
+                        false => this.set_overview_filter(filter, cx),
+                    }
                 },
                 window,
                 cx,
@@ -2211,23 +2256,14 @@ impl Footplate {
         list
     }
 
-    /// One bead in a list of them: its mark and its title with how long it has
-    /// stood there, over its id and who has it or what it waits for. In a list
-    /// of several yards `yard` is the one it is of, which stands in the row
-    /// with the bead's stage, since no head over it says either.
-    #[allow(clippy::too_many_arguments)]
-    fn bead_row(
-        selector: String,
+    /// What a bead's row says of it, who has it or what it waits for, and
+    /// whether that is the person reading.
+    pub(super) fn bead_status(
         model: &Model,
         stage: Option<&FlowStage>,
         bead: &FlowBead,
         asked: &HashSet<&str>,
-        now: &chrono::DateTime<chrono::Utc>,
-        yard: Option<&settings::Yard>,
-        p: Palette,
-        cx: &App,
-    ) -> Stateful<Div> {
-        let age = model::waits(&bead.entered_stage_at, now);
+    ) -> (String, bool) {
         let you = chip_you(bead, model.me(), asked, model.waiting_too_old());
         let mut status = if bead.working {
             if bead.worker.is_empty() {
@@ -2246,6 +2282,32 @@ impl Footplate {
         };
         if (you || bead.working) && model::is_late(&bead.remark) {
             status.push_str(&format!(" · {}", bead.remark));
+        }
+        (status, you)
+    }
+
+    /// One bead in a list of them: its mark and its title with how long it has
+    /// stood there, over its id and who has it or what it waits for. In a list
+    /// of several yards `yard` is the one it is of, which stands in the row
+    /// with the bead's stage, since no head over it says either, and with it
+    /// that somebody was asked about the bead.
+    #[allow(clippy::too_many_arguments)]
+    fn bead_row(
+        selector: String,
+        model: &Model,
+        stage: Option<&FlowStage>,
+        bead: &FlowBead,
+        asked: &HashSet<&str>,
+        now: &chrono::DateTime<chrono::Utc>,
+        yard: Option<(&settings::Yard, Option<String>)>,
+        p: Palette,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let age = model::waits(&bead.entered_stage_at, now);
+        let (mut status, you) = Self::bead_status(model, stage, bead, asked);
+        let (yard, said) = yard.unzip();
+        if let Some(said) = said.flatten() {
+            status.push_str(&format!(" · {said}"));
         }
         let ink = headcode_color(bead.working, &bead.remark, &bead.tone, p);
         let tint = if you {
@@ -2787,7 +2849,7 @@ impl Footplate {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.text_accent)
-                    .child(words)
+                    .child(text_measured("waits banner decide", words))
             }))
             .when(both, |el| {
                 el.child(div().text_color(palette.faint).child("\u{b7}"))

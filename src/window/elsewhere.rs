@@ -41,7 +41,7 @@ pub(super) struct Stay {
     again: Option<Task<()>>,
 }
 
-/// What waits in the other yards, each with how many of its asks do, in the
+/// What waits in the other yards, each with how many of its beads ask, in the
 /// order they are gone to: "2 wait in it-hetzner, 1 in finance-mini." None
 /// where none waits.
 pub(crate) fn waits_words(yards: &[(String, usize)]) -> Option<String> {
@@ -121,10 +121,10 @@ pub(crate) fn stop_time(at: &str, now: &DateTime<Local>) -> String {
 
 impl Footplate {
     /// The other yards of the list whose asks wait for the person, each with
-    /// how many, from the one after the open yard on and round the list's end,
-    /// so that going from one to the next comes by them all. Each is followed
-    /// all along, so nothing is asked of it. One that is not reached is left
-    /// out: nothing there can be answered now.
+    /// how many beads they are of, from the one after the open yard on and
+    /// round the list's end, so that going from one to the next comes by them
+    /// all. Each is followed all along, so nothing is asked of it. One that is
+    /// not reached is left out: nothing there can be answered now.
     pub(crate) fn waits_elsewhere(&self) -> Vec<(String, usize)> {
         if self.env.yard.is_some() {
             return Vec::new();

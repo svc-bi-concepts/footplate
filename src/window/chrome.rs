@@ -971,7 +971,7 @@ impl Footplate {
         }
         // The usage panel hangs from the rail once the rings stand there.
         #[cfg(debug_assertions)]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("rail-usage") {
+        if let Ok("rail-usage" | "rail-usage-kept") = std::env::var("FOOTPLATE_SHOT").as_deref() {
             this.usage_open = true;
         }
         // The About shots open with the card standing over the yardmaster's
@@ -1407,8 +1407,8 @@ impl Footplate {
         self.agents_reset(cx);
         self.telemetry_reset();
         // The Yard view stands on, at this yard's entries and none of its
-        // rows.
-        self.leave_page(cx);
+        // rows, but for a stage of Routing's that this yard has too.
+        self.leave_yards_page(cx);
         self.agents_row_to = self.agents_open;
         self.refresh_switch(cx);
     }
@@ -1435,8 +1435,8 @@ impl Footplate {
         self.agents_reset(cx);
         self.telemetry_reset();
         // The Yard view stands on, at this yard's entries and none of its
-        // rows.
-        self.leave_page(cx);
+        // rows, but for a stage of Routing's that this yard has too.
+        self.leave_yards_page(cx);
         self.agents_row_to = self.agents_open;
         self.refresh_switch(cx);
     }
@@ -1960,6 +1960,7 @@ impl Footplate {
                 held.model = Some(model);
                 held.down = None;
                 self.unreached.remove(&yard);
+                self.triage_up(session);
                 self.run_in(session, effects, cx);
                 // What the state read again says of a write that got no
                 // answer when the yard was lost: what the window kept of
@@ -1969,7 +1970,10 @@ impl Footplate {
                 // What arrived while the yard was away.
                 self.tell(&yard, news, false, cx);
             }
-            Update::Event(event) => self.change_in(session, cx, |m| m.event(&event)),
+            Update::Event(event) => {
+                self.triage_heard(session, &event);
+                self.change_in(session, cx, |m| m.event(&event))
+            }
             Update::Down(why, short) => {
                 held.down = Some(why);
                 held.away = Away::Trying;
@@ -2004,6 +2008,7 @@ impl Footplate {
         let was_down = self.down.is_some();
         match update {
             Update::Up(state) => {
+                self.triage_up(self.session);
                 let (before_card, before_ask) = (self.answering(), self.open_ask());
                 let before_sel = self.model.as_ref().and_then(|m| m.selected().cloned());
                 let mut state = *state;
@@ -2553,6 +2558,8 @@ impl Footplate {
                             | "agents-models-unknown"
                             | "agents-models-earlier"
                             | "agents-ledger"
+                            | "agents-usage"
+                            | "agents-usage-kept"
                             | "agents-fresh"
                             | "agents-unstaged",
                         ) => self.agents_open = true,
@@ -2745,9 +2752,26 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::StartAtLogin;
                         }
-                        Ok("agents-routing" | "agents-routing-lines") => {
+                        Ok("agents-routing") => {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::Routing;
+                        }
+                        // The depots' pages, and one stage with its routes
+                        // open, as presses would leave them.
+                        Ok(
+                            state @ ("agents-routing-lines"
+                            | "agents-routing-both"
+                            | "agents-routing-stage"
+                            | "agents-routing-failed"
+                            | "agents-routing-none"),
+                        ) => {
+                            self.agents_open = true;
+                            self.agents_entry = YardEntry::Routing;
+                            self.routing_depot = Some("footplate".to_string());
+                            if state == "agents-routing-stage" {
+                                let at = ("footplate".to_string(), "/new".to_string());
+                                self.routing_opened.insert(at);
+                            }
                         }
                         // The Routing frame: stage new, the third band's
                         // ⋯ open, as a press would leave it.
@@ -3033,6 +3057,7 @@ impl Footplate {
                 // the same way.
                 self.line_hears(&event);
                 self.pages_hear(&event, cx);
+                self.triage_heard(self.session, &event);
                 self.change(cx, |m| m.event(&event))
             }
             Update::Down(why, short) => {
@@ -5518,6 +5543,25 @@ impl Footplate {
                     })
                     .detach();
                 }
+                // Made as Routing shows a depot, and again where its line or
+                // its routes changed.
+                Effect::RoutingLine { depot, generation } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let depot = depot.clone();
+                        move |client, _| client.line(&depot)
+                    },
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| {
+                            match answered {
+                                Ok(line) => m.routing_line_read(&depot, generation, line),
+                                Err(err) => m.routing_line_failed(&depot, generation, &err),
+                            }
+                            Vec::new()
+                        })
+                    },
+                ),
                 // Made when the drawer or Build stands on a depot anew,
                 // and again after a save, or where a flow changed.
                 Effect::Line { depot, generation } => {
@@ -6376,6 +6420,8 @@ pub(crate) struct LeaveState {
     pub new_group: bool,
     /// What is asked for beads with no flow, in its dialog.
     pub assign: bool,
+    /// The form of a bead of All Yards, in its dialog.
+    pub triage: bool,
     /// A session's screen, over the window.
     pub screen: bool,
     /// The menu of a picture.
@@ -6462,6 +6508,8 @@ pub(crate) struct LeaveState {
     pub drawer: bool,
     /// The context drawer.
     pub context: bool,
+    /// The context drawer was opened from Routing.
+    pub from_routing: bool,
     /// A card of the open conversation, or a field of it.
     pub in_inline_card: bool,
     /// The line editor, with no text being typed in it nor a menu open.
@@ -6504,6 +6552,7 @@ pub(crate) enum LeaveStep {
     NewGroup,
     /// What is asked for beads with no flow.
     Assign,
+    Triage,
     Screen,
     PictureMenu,
     Image,
@@ -6552,6 +6601,8 @@ pub(crate) enum LeaveStep {
     BeadFull,
     DepotPanel,
     Drawer,
+    /// The drawer of a stage that was opened from Routing, for that.
+    ToRouting,
     Context,
     InlineCard,
     /// The line editor, for the flow's list.
@@ -6595,6 +6646,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.depot_form => LeaveStep::DepotForm,
         _ if state.new_group => LeaveStep::NewGroup,
         _ if state.assign => LeaveStep::Assign,
+        _ if state.triage => LeaveStep::Triage,
         _ if state.screen => LeaveStep::Screen,
         _ if state.picture_menu => LeaveStep::PictureMenu,
         _ if state.image => LeaveStep::Image,
@@ -6679,6 +6731,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.drawer => LeaveStep::Drawer,
         // Esc shuts the context drawer, as it shuts the bead drawer
         // above it: one right-side panel stands at a time.
+        _ if state.context && state.from_routing => LeaveStep::ToRouting,
         _ if state.context => LeaveStep::Context,
         _ if state.in_inline_card => LeaveStep::InlineCard,
         // Fields, menus and forms own Esc first: with none, it leaves the
@@ -6764,6 +6817,7 @@ impl Footplate {
             depot_form: self.depots.form.is_some(),
             new_group: self.new_group.is_some(),
             assign: self.assign.is_some(),
+            triage: self.triage.form.is_some(),
             screen: self.screen_open.is_some(),
             picture_menu: self.picture_menu.is_some(),
             image: self.image_open.is_some(),
@@ -6826,6 +6880,7 @@ impl Footplate {
             depot_panel: self.depot_panel.is_some(),
             drawer: self.drawer.is_some(),
             context: self.context.is_some(),
+            from_routing: self.leads_to_routing(),
             in_inline_card: self.inline_focused(window, cx).is_some(),
             line_edit: building
                 && !hidden
@@ -6882,6 +6937,7 @@ impl Footplate {
             LeaveStep::DepotForm => self.leave_depot_form(cx),
             LeaveStep::NewGroup => self.leave_new_group(cx),
             LeaveStep::Assign => self.leave_assign(cx),
+            LeaveStep::Triage => self.leave_triage(cx),
             LeaveStep::Screen => self.shut_screen(window, cx),
             LeaveStep::PictureMenu => self.shut_picture_menu(cx),
             LeaveStep::Image => self.shut_image(window, cx),
@@ -6954,6 +7010,7 @@ impl Footplate {
                 self.drawer = None;
                 cx.notify();
             }
+            LeaveStep::ToRouting => self.back_to_routing(window, cx),
             LeaveStep::Context => self.shut_context(cx),
             // From a field of the card to the card, and from the card to
             // the line, or to the window over a bead's page.
@@ -8212,6 +8269,7 @@ impl Footplate {
                 }
                 self.drafts.rename(&from, &name);
                 self.rename_unlocks(&from, &name);
+                self.rename_triage(&from, &name);
                 if let Some(place) = self.places.remove(&from) {
                     self.places.insert(name.clone(), place);
                 }
@@ -10478,7 +10536,9 @@ fn shot_selected() -> Option<Selected> {
         | Ok("lines-context" | "lines-overview")
         | Ok("lines-no-flow" | "lines-no-flow-form")
         | Ok("lines-served") => return Some(Selected::Arrivals),
-        Ok("lines-all-yards") => return Some(Selected::AllYards),
+        Ok(state) if state.starts_with("lines-all-yards") => {
+            return Some(Selected::AllYards);
+        }
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-no-flow-depot") => return Some(Selected::Line("drafts".into())),

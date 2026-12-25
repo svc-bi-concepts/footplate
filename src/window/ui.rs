@@ -1071,12 +1071,13 @@ pub(crate) fn setting_row(
 /// whole, and at the size of what is read, never a caption's.
 pub(crate) fn setting_note(id: &str, words: impl Into<SharedString>, palette: Palette) -> Div {
     let selector = id.to_string();
+    let words = text_measured(id, words);
     div()
         .debug_selector(move || selector)
         .w_full()
         .text_size(rems(TYPE_BODY))
         .text_color(palette.faint)
-        .child(words.into())
+        .child(words)
 }
 
 /// What a pane says that has nothing to show: one glyph (32 pixels, in

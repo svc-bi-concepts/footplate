@@ -1473,6 +1473,22 @@ pub struct ProviderLimits {
     /// group a fresh read was made for ([`Client::limits`]).
     #[serde(skip)]
     pub groups: Vec<String>,
+    /// Whether `at` is when the provider itself was asked, and not when the
+    /// daemon's answer last changed: only then is it the age of the numbers.
+    #[serde(skip)]
+    pub asked: bool,
+    /// When a newer read of this login failed, whose numbers are kept from
+    /// before it; empty where the last read is the one that is shown.
+    #[serde(skip)]
+    pub failed_at: String,
+}
+
+impl ProviderLimits {
+    /// Whether these are the numbers of an earlier read, kept since a newer
+    /// one failed.
+    pub fn is_kept(&self) -> bool {
+        !self.failed_at.is_empty() && !self.windows.is_empty()
+    }
 }
 
 /// One entry of `Limits`: a provider as its source answers now, and not as
@@ -1499,6 +1515,8 @@ pub struct LimitsReport {
     #[serde(default)]
     pub source: String,
     /// When the source was asked: every read of one minute shares an answer.
+    /// The report names no account: whose it is, is the login it was asked
+    /// under and no more.
     #[serde(default)]
     pub asked_at: String,
     #[serde(default)]
@@ -2753,6 +2771,16 @@ pub struct Parked {
     /// would stand. The bead still moves by hand.
     #[serde(default)]
     pub template_error: String,
+}
+
+/// A bead of a person's own, as `OwnBeads` lists it: what of its row the window
+/// asks for.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct OwnBead {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub created_by: String,
 }
 
 /// What `MoveBead` answers: the bead, the stage the move entered, and
@@ -6324,6 +6352,13 @@ impl Client {
         self.answer("Bead", json!({ "bead": bead }))
     }
 
+    /// The open beads that are `user`'s own to follow, those they filed among
+    /// them: `created_by` says which. A yard may count others in, so that
+    /// alone tells whose request a bead is ([`Client::withdraw_bead`]).
+    pub fn own_beads(&self, user: &str) -> Result<Vec<OwnBead>> {
+        self.list("OwnBeads", json!({ "user": user, "actor": user }))
+    }
+
     /// The published pages `viewer` may read, newest publication first, as
     /// the yard lists them. Over the network, through the edge too, the yard
     /// serves the device's own user and refuses a `viewer` that names
@@ -6413,6 +6448,17 @@ impl Client {
             args["note"] = json!(note);
         }
         self.answer("MoveBead", args)
+    }
+
+    /// Withdraws a request `actor` filed themselves, which closes it at once,
+    /// for a reason in their words. The yard refuses it for any other bead and
+    /// without a reason. A call that ends without a reply may have closed it.
+    pub fn withdraw_bead(&self, bead: &str, reason: &str, actor: &str) -> Result<()> {
+        self.call(
+            "WithdrawBead",
+            json!({ "bead": bead, "reason": reason, "actor": actor }),
+        )
+        .map(drop)
     }
 
     /// Answers a secret ask: each name of the ask with the value the person
@@ -7284,6 +7330,7 @@ const READS: &[&str] = &[
     "UserOpenAsks",
     "Waiting",
     "BeadMoves",
+    "OwnBeads",
     "Arrivals",
     "Flows",
     "Line",
@@ -13447,6 +13494,52 @@ mod tests {
         assert_eq!(err.to_string(), "no such method Waiting");
         // A read: a timeout on it changed nothing.
         assert!(reads("Waiting"));
+    }
+
+    /// `OwnBeads` says who filed each of the user's beads, and `WithdrawBead`
+    /// closes one with the reason. A yard from before either says so, and its
+    /// refusal of a withdrawal is told in its words.
+    #[test]
+    fn a_request_is_told_by_who_filed_it_and_withdrawn_with_a_reason() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let err = client.own_beads("jo").unwrap_err();
+            assert_eq!(err.to_string(), "no such method OwnBeads");
+            let err = client.withdraw_bead("yd-1", "Done", "jo").unwrap_err();
+            assert_eq!(err.to_string(), "no such method WithdrawBead");
+            yard.answer(
+                "OwnBeads",
+                r#"{"result": [{"id": "yd-1", "title": "One", "created_by": "jo", "hold": null},
+                               {"id": "yd-2", "created_by": "yardmaster"}]}"#,
+            );
+            let own = client.own_beads("jo").unwrap();
+            let own: Vec<_> = (own.iter())
+                .map(|bead| (bead.id.as_str(), bead.created_by.as_str()))
+                .collect();
+            assert_eq!(own, [("yd-1", "jo"), ("yd-2", "yardmaster")]);
+            yard.answer("OwnBeads", r#"{"result": null}"#);
+            assert_eq!(client.own_beads("jo").unwrap(), vec![]);
+            assert_eq!(
+                yard.asked("OwnBeads")[0],
+                json!({"user": "jo", "actor": "jo"})
+            );
+
+            yard.answer("WithdrawBead", r#"{"result": null}"#);
+            client.withdraw_bead("yd-1", "Not needed", "jo").unwrap();
+            assert_eq!(
+                yard.asked("WithdrawBead").last(),
+                Some(&json!({"bead": "yd-1", "reason": "Not needed", "actor": "jo"}))
+            );
+            yard.answer(
+                "WithdrawBead",
+                r#"{"error": {"code": "forbidden", "message": "jo did not file yd-2"}}"#,
+            );
+            let err = client
+                .withdraw_bead("yd-2", "Not needed", "jo")
+                .unwrap_err();
+            assert!(err.to_string().contains("jo did not file yd-2"), "{err}");
+        }
+        assert!(reads("OwnBeads") && !reads("WithdrawBead"));
     }
 
     /// `BeadMoves` asks for one bead's moves for the user by bead and name,

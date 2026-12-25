@@ -26,9 +26,20 @@ ring. A press opens the panel beside them, where every provider says the same
 things in the same places: its plan and how new its numbers are, whose login
 it is with the groups and crew that work on it, and every window with its bar,
 its pace and its reset, a model's own windows under the model's name. A
-provider read under two logins has a card for each, or one where both say the
-same. The providers are asked anew as the panel opens and while it stands, and
-every ten minutes for the rings.
+provider read under two logins has a card for each, also where both say the
+same: the yard tells whose login it read, its own or a group's, and not which
+account is behind it. The providers are asked anew as the panel opens and while
+it stands, and every ten minutes for the rings.
+
+`as of 5m ago` on a card is when the provider was asked for its numbers.
+`changed 5m ago` stands where only the yard's own record is known: that is when
+the numbers last changed, which can be long ago for a provider that is not
+used, and does not make them old. Where a newer read fails the card keeps the
+numbers it had, with their age, and says `Kept, newer read failed` with the
+end of the yard's words for why, which stand whole under the pointer; its bars,
+its percents and its ring are drawn fainter, and the ring says `kept` under the
+pointer. The next read that answers takes their place. A login that never
+answered says `Usage not read` in the same way.
 
 **Sign In Again…** on a card, or **Sign In…** where the yard is not signed in
 to a provider your agents use, has the yard file its card, which opens in
@@ -148,8 +159,23 @@ no row is left out. With no card at all the list says "Nothing waits for you."
   since is yours, and leaves it.
 - **Decided**: every question dealt with, folded until you open it.
 
-The Dock's number counts the questions that wait and the mail you have not
-read. The parked beads call you with no number: they stand in words, as `6 to
+**What the numbers count.** One count of what waits for your answer stands
+behind every number that calls you, whether the yard is open or not: the head
+of Waiting for You, the words of the Decide tile, the [switcher](yards.md),
+All Yards, Lines' line over its beads, the pane that leads on to another yard,
+the Dock and the [menu bar's item](#the-menu-bar-item). It counts beads and not
+questions: a bead with two open questions is 1, and both have a row in the
+list. The head says so under the pointer (`1 bead with 2 questions`). A
+question that will take its default is not in it, nor is one that ran out, from
+the moment its hour is over: those stand in the list under heads of their own,
+each with the number of its rows. So a yard with one command that ran out and
+one still good has two rows in Decide and says 1 everywhere. The switcher, All
+Yards, the Dock and the menu bar add the mail you have not read, and say under
+the pointer or in the menu how much of the number is which. The Dock and the
+menu bar add the yards up, and keep what a yard last had while it is not
+reached, where its own row says why instead.
+
+The parked beads call you with no number: they stand in words, as `6 to
 move`, under the pointer on the Decide tile, in the switcher and in the menu
 bar's menu. A yard from before the call says, in one quiet line in the list,
 that its yardr is older than the beads-to-move view and the date it needs.
@@ -836,9 +862,46 @@ title, the id, the stage, who has it or what it waits for, and its yard again
 at the row's end. The backlogs are left out, as in All Depots. A yard whose
 beads can't be shown says why in one line: `Not read yet`, or that it is not
 reached and why, or what it answered. A press on a bead switches to its yard
-and opens it there; the list itself changes nothing. It stays open when you
-switch yards. When you restart Footplate with All Yards selected, it opens
-the list again.
+and opens it there. It stays open when you switch yards. When you restart
+Footplate with All Yards selected, it opens the list again.
+
+**All Statuses** at its head keeps the beads of one status over all the yards,
+as in All Depots, whose own pick it leaves as it is. A yard with none of them
+is left out then, but not one whose beads can't be shown.
+
+A bead's menu opens by a right press on its row, by the **⋯** at the row's
+end, or by `.` on the row the arrows are on (`↑` and `↓` walk the rows,
+`Enter` opens the bead). Whatever it does goes to the bead's own yard,
+whichever yard is open, and leaves All Yards open, but for **Open** and
+**Answer…**, which lead to the bead and to its question's card in Decide:
+
+- **Open** and **Copy ID**
+- **Discuss with Yardmaster…** and **Ask for Next Step…**: a mail to the
+  yardmaster of the bead's yard that begins with the bead (its yard, id,
+  title, stage and what it waits for). You type the first; the second has a
+  text to send or change.
+- the moves the yard offers you there, each with a line for its note, or
+  **Answer…** where a question on it waits for you. Many moves of one kind are
+  one entry, **Move To…**
+- **Ask to Resume…** for a held bead and **Ask to Requeue…** for one that
+  makes no progress, each with a ready text and room for a reason
+- **Withdraw…** for a bead you filed yourself, else **Ask to Close…**. Both
+  want a reason. Withdraw closes the bead at once: its form says so, and only
+  its button does it, not `Enter`.
+
+Under them stands what can't be done now and why, in the yard's words: held
+and by whom, blocked by which bead, a question that waits on somebody else,
+who works it, at another yard, or that you are not the yard's operator or its
+yardr is too old. Where the yard gives no cause, the line says only that it
+offers you no move.
+
+**Ask…** is always a mail. The yardmaster decides by the yard's rules, and
+Footplate never says that the bead was resumed, requeued or closed: its row
+says `Asked just now`, and later how long ago, until the bead changes. A bead
+that is at another yard of your list is asked about there. A refusal stands in
+the form with what you typed. Where the yard gives no answer nothing is sent
+again: the bead, or the conversation, is read again, and the form says what
+came of it.
 
 The **+** at the head of **Depots**, or `n`, adds a depot by the dialog of the
 Yard view's [Depots](#depots) page and opens the new one here, where **New
@@ -1018,7 +1081,8 @@ table says so.
 | `x`, `shift+x`, on Yard Notices | marks the oldest unread notice read; marks all of them |
 | `space`, `enter`, `.`, `cmd+c`, on a row of [the Yard view](#yard) | turns it on or off; opens its Edit; opens its ⋯ menu; copies its command: each where the row has it |
 | `g`, `cmd+r`, `cmd+backspace`, on a row of [Providers](#providers) | shows its groups; reads the limits again; removes its sign-in, once it has asked |
-| `up`, `down`, `g`, `cmd+backspace`, `n`, on [Routing](#routing) | the route before, after; shows its group; deletes it; makes a new one |
+| `up`, `down`, `enter`, `g`, on [Routing](#routing) | the stage or route before, after; opens the stage in Lines, or edits the yard-wide route; shows its group |
+| `cmd+backspace`, `n`, on a yard-wide stage of [Routing](#routing) | deletes the route; makes a new one |
 | `n`, on [Teammates](#teammates) | opens Invite… |
 | `n`, on [Agent Groups](#agent-groups) | opens New Group… |
 | `n`, in [Lines](#lines) | opens Add Depot…, but not in Build |
@@ -1446,8 +1510,8 @@ is the set-aside for this depot alone (`route add --depot`): it names that
 rule and its scope, and the yard-wide rule itself is never named as changed,
 so every other depot that keeps it stands unmoved. A stage no rule serves
 takes a new rule the same way. A rule's filters and its chain's conditions are
-not edited here; the yard's default routes are [Yard](#yard)'s Routing, and
-the rest stay at a terminal.
+not edited here; the yard-wide routes are edited in [Yard](#yard)'s
+[Routing](#routing), and the rest stay at a terminal.
 
 ## Build
 
@@ -1769,8 +1833,8 @@ you selected in the file. The focus goes to the line, and what you send
 carries the Build line of the stage picked.
 
 Where the panel has no **Group** to pick from, a stage's group is
-changed by **Served By…** on the drawer's Group tab. Default routes are edited
-under [Yard](#yard) in Routing.
+changed by **Served By…** on the drawer's Group tab. Yard-wide routes are edited
+under [Yard](#yard) in [Routing](#routing), which lists every depot's as well.
 
 ### Comparing the two sources
 
@@ -2153,7 +2217,10 @@ erase are the command line's (`yardr page`), not the window's.
 runs its agents, who may reach it, and how this machine does. It opens with
 `cmd+shift+y` too, on the entry last shown while the window runs (Providers
 the first time), and `esc`, the key again or any other tile leaves it, with
-what was open before as it was.
+what was open before as it was. The entry is one choice for the window and not
+one for each yard: open another yard while Agent Groups shows, and you are on
+that yard's Agent Groups, as Work stays Work. Where the other yard has no such
+entry, its first one shows, and the one you chose is back in a yard that has it.
 
 Under the yard's name one row says how the yard stands (`Running`, `Stopped`,
 `Not answering`, `Not reached`, `Not paired`), with `You are not its operator`
@@ -2222,6 +2289,16 @@ is one row.
   `over pace`. The reset is under the pointer (`weekly: resets 4 Dec 01:53`).
   Where there is no window it says why: `Usage not read`, `No limits known`,
   or `No source of this yard reads Muse Code's limits`.
+- A provider that was read under several logins has a block for each, under its
+  name and its plan: `The yard's login`, or `A group's own login (reviewers)`
+  with the groups that work on it. Where the yard has told of several and not
+  whose they are, the first letters of the yard's key for each tell them apart.
+- Numbers that are not new say so under their bars: `As of 3h ago` once the
+  provider was asked more than a quarter of an hour ago, and `Kept, as of 3h
+  ago, newer read failed: …` where they stand only because a newer read failed,
+  drawn fainter then: the end of the yard's words, which are whole under the
+  pointer. Numbers known from the yard's record alone say when they last
+  changed under the pointer on the provider's name.
 - **Harness** names the programs that reach the provider, with their models
   under the pointer.
 - **Used By** counts the groups, and those paused.
@@ -2321,33 +2398,54 @@ panel back as it shuts, with what was changed there.
 
 ### Routing
 
-Where beads go: the yard's own routes, which a depot follows where it has none
-of its own with the same filters, and of those the ones that name an agent
-group. Its stages stand under the entry in the list, each with its count and a
-mark for whether a plain task is taken there now (green), waits, or cannot be
-told. A press on a stage shows its routes, and the head says the same in
-words: `10 routes, a plain task waits`.
+Who works each stage of every line. A route is a rule of the yard: it names a
+stage, the beads it takes and the groups they go to. **Yard-wide** routes serve
+every depot that has none of its own with the same filters; a depot's own serve
+that depot alone. The entry counts all of them: `74 routes · 8 depots · 9
+lines`.
 
-A yard whose routes are all its depots' own says so: `No yard-wide routes. Each
-line has its own: 71 routes in 6 lines. Open a line under Lines to see who
-works each station.`, where `Lines` opens [Lines](#lines), and its entry in the
-list says `None yard-wide · 71 in lines`.
+Under the entry the list has the stages of the yard-wide routes under
+**Yard-Wide**, where the yard has some, then **Depots**, each with how many
+routes are its own. `tab`, `up` and `down` walk what is on the page.
 
-A stage's routes are one table, in the order the yard tries them:
+**A depot** has a table for each of its lines, with its stages in the line's
+order. A stage says:
 
-- **Takes** is what the route takes: `P0 beads`, `Label claude`, `Type task`,
-  or `A plain task` where it asks for nothing. A route that names no
-  originator takes the operator's beads alone.
-- **Goes To** is its groups left to right, each tried where the one before did
-  not take the bead, with what the yard says of it now: `Takes now`, `Held ·
-  Weekly over pace`, `Held · machine load 82%`, `Paused`, `Used up until
-  16:07`, `Not known now`. A group past those the yard would try now says
-  nothing. Under the pointer stand its condition as typed and the yard's
-  reason.
+- **Goes To**: who takes a plain task of the operator's there, a bead that asks
+  for nothing special. Its groups stand left to right, each tried where the one
+  before did not take the bead, with its condition (`while Weekly<80`), what
+  the yard says of it now (`Takes now`, `Held · machine load 82%`, `Paused`,
+  `Used up until 16:07`, `Not known now`) and what it is: the harness and the
+  model, `people: jo, sam`, `a script`, or another yard. A chain that ends in a
+  wait says `Waits`.
+- **Route**: `This depot's own` or `Yard-wide`; whose beads it takes
+  (`Everyone's beads`, `Only the operator's beads`, `Only sam's beads`); and
+  `In place of the yard-wide one` where a yard-wide route with the same filters
+  stands behind it, which says so on its own page too.
+- `2 More Routes` where the stage has more. A press lists them all in the order
+  the yard tries them, each with what it takes.
 
-`up` and `down` walk the routes. The ⋯ menu has **Show Group** (`g`), **Copy
-Command** (`cmd+c`, `yardr route list --stage <stage>`), **Edit Links…**
-(Enter, or a double click) and, in red, **Delete Route…** (`cmd+backspace`).
+`No route: beads wait here`, in red, is a stage that nobody works; the last
+stage of a line says `Ends the line`. `No route takes the operator's plain
+tasks` is a stage that serves only some beads: its routes say which. A route at
+a stage that none of the depot's lines has stands under **Outside the Lines**.
+
+A press on a stage, or Enter, opens it in [Lines](#lines), with its
+[drawer](#a-depots-line) beside the line. The arrow at the drawer's head, or
+`esc`, leads back to where you were in Routing. The ⋯ menu has **Open Stage**,
+**Show Group** (`g`) and **Copy Command** (`cmd+c`, `yardr route list --depot
+<depot>`). A depot's own route is not changed here but on the drawer's Group tab
+([Choosing what serves a stage](#choosing-what-serves-a-stage)) or in
+[Build](#build).
+
+**A stage under Yard-Wide** has its routes as one table, in the order the yard
+tries them. **Takes** is what each takes (`P0 beads`, `Label claude`, `Type
+task`, or `A plain task`) and whose beads. **Goes To** is as above. The mark in
+the list, and the head in words, say what becomes of a plain task there: it is
+taken (green), waits, or cannot be told. Under the pointer stand a group's
+condition as typed and the yard's reason. Here **Copy Command** copies `yardr
+route list`, and the ⋯ menu also has **Edit Links…** (Enter, or a double click)
+and, in red, **Delete Route…** (`cmd+backspace`).
 
 - **Edit Links…** floats a panel with a line for each group: **First** and
   **Then**, the group, its condition (`Always` where it has none) and × to
@@ -2366,10 +2464,15 @@ Command** (`cmd+c`, `yardr route list --stage <stage>`), **Edit Links…**
 
 Each is written at once, with no card, and held to the route as it was read:
 where it changed since, the yard refuses and its words stand in the panel, or
-at the row. The notice's **Undo**, or `cmd+z`, puts the last one back, once. A
-depot's own routes are not listed: a stage's group in a depot is changed on
-the context drawer's Group tab ([Choosing what serves a
-stage](#choosing-what-serves-a-stage)) or in [Build](#build).
+at the row. The notice's **Undo**, or `cmd+z`, puts the last one back, once.
+
+What the page cannot show it says, each in its own way: `Asking the yard`; that
+the read failed, with the yard's words, **Try Again** and what was read before;
+**No Routes**, only where the yard has none at all, with who sets them; that the
+yard is too old to say; and that a yard tells its routes to its operator alone.
+A yard that does not say who takes a plain task leaves that out, and the routes
+stand without it. Another yard opens on Routing too, on the depot and the stage
+of the same name where it has them.
 
 ### Agents & You
 

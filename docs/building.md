@@ -567,7 +567,10 @@ switcher's search and orders), `pieces` (every shared piece of
 `src/window/ui.rs` in each of its states, beside that list), `crew` (chat with
 the sidebar's groups full: crew working and stopped, a linked yard's people,
 this yard's people, and unread notices), `rail-usage` (that chat with the
-usage panel open from the three rings at the rail's foot), `crew-empty` (the
+usage panel open from the three rings at the rail's foot), `rail-usage-kept`
+(that panel once Anthropic's read failed: the yard's login with the numbers of
+three hours ago, kept, beside the reviewers' own login and OpenAI read just
+now), `crew-empty` (the
 yardmaster's conversation before a word is said in it), `crew-none` (a yard
 with nobody to write to), `thread` (a long wrapped thread from alternating
 senders, the newest mail holding the whole-text Markdown sample, above one
@@ -791,6 +794,12 @@ outside it shuts it: the scripts drive no pointer, so the state asks the
 window for what the click asks), `switcher-many` (that list over sixteen
 yards, with its field and what they stand by), `lines-all-yards` (All Yards over
 four yards: two with beads of their own, this machine's, and one away),
+`lines-all-yards-menu-working`, `lines-all-yards-menu-held`,
+`lines-all-yards-menu-waiting`, `lines-all-yards-menu-blocked` (that list with
+the menu of a bead that is worked, held, asks you or is blocked),
+`lines-all-yards-ask` (Ask to Resume with a reason typed),
+`lines-all-yards-withdraw` (the Withdraw form), `lines-all-yards-filter` (the
+list with the held beads alone),
 `switcher-member` (that list over an own and
 a member hosted yard, the member marked with its operator's handle),
 `member-pair` (the settings' yards, with the Pair This Device dialog open for
@@ -983,17 +992,21 @@ over the panel's lower lines and foot, which stand where they stood),
 `agents-prompt` (that page with builders' prompt open in its editor over the
 pane, Discuss at its head, and the yardmaster's conversation where the list
 was), `agents-routing` (the same view on its Routing entry: the stages of the
-yard's default routes under the entry in the list column, `new`, `review`,
-`draft` and `review-security`, each with its count, and the page of `new`,
-each route a numbered row with its links left to right, from a yard that says
-nothing of now, so no mark, no state line and no answer in the head; the route
-of the depot `web`'s own and the two to a person's group or a script alone are
-not drawn), `agents-routing-lines` (that entry on a yard whose 71 routes are
-all its six depots' own: no stage under it, and the page that says so with its
-`Lines` link), `agents-routing-new` (stage new's ten routes with what the yard
+yard-wide routes under the entry in the list column, each with its count, then
+the depots, and the page of `new`, each route a numbered row with its links
+left to right, from a yard that says nothing of now, so no mark, no state line
+and no answer in the head), `agents-routing-lines` (that entry on a yard whose
+70 routes are all its eight depots' own, the page of `footplate` with its two
+lines, two stages of them with no route), `agents-routing-both` (that yard with
+four yard-wide routes as well, three of them to people), `agents-routing-stage`
+(that page with the routes of stage new opened under it, the depot's own in
+front of a yard-wide one; `SHOT_SIZE=640x760` shoots it with each stage in
+lines), `agents-routing-failed` (the page of `footplate` where its line could
+not be read: the yard's words, Try Again and the routes with no verdict),
+`agents-routing-none` (a yard with no route at all), `agents-routing-new` (stage new's ten routes with what the yard
 says each link would do now, the label routes held on the machine's load at
-82%, the difficulty routes on Claude's Weekly window, the head's `10 routes, a
-plain task waits`, and the third row's ⋯ menu open; a mark on each stage of
+82%, the difficulty routes on Claude's Weekly window, the head's `10 routes, the
+operator's plain tasks wait`, and the third row's ⋯ menu open; a mark on each stage of
 the column), `agents-routing-add` (that page with the New Route panel open
 under its button, nothing chosen yet), `agents-routing-edit` (that page with
 the seventh row's Edit Links… panel open under its ⋯, its three links as read
@@ -1016,6 +1029,9 @@ this yard stood on 2 Dec 2026: Anthropic read under the machine's login and a
 group's own, each named in words before its windows, OpenAI under one,
 Moonshot's answer telling of no limit, and Google's Antigravity, which no
 source reads, its fourteen models listed under the pointer on its harness),
+`agents-usage` and `agents-usage-kept` (that entry over the yard of
+`rail-usage`, and of `rail-usage-kept`: Anthropic's two logins, each with its
+own numbers and, where they are kept, their age and why),
 `agents-fresh` (the view for a yard that runs nothing: on Providers, Claude
 Code installed and not signed in, with Sign In…, and Codex not installed, with
 Install…, under "Not in Use"; the kinds the yard cannot bring in on the line
@@ -1519,3 +1535,23 @@ against it and the fake yard, and no test fetches or runs a real yardr. One
 test that the gate does not run puts the same commands to a real yardr, in
 a home of its own (`a_real_yardr_takes_the_first_run_s_commands` in
 `src/setup.rs` says how).
+
+Moving a bead and editing a line are tried against a real yardr by one command,
+on Linux and on a Mac, which the gate does not run:
+
+    scripts/live-yard.sh
+
+It builds the tests, makes seven throwaway yards in one new folder under `/tmp`,
+runs `src/window/tests/live_yard.rs` against them and takes them away, in
+about ten seconds once built. The window there is the real one on gpui's test
+platform, so nothing shows on the screen. It moves a bead, renames a stage and a
+line, adds and deletes a stage and takes each back, tries an edit over someone
+else's change, switches between two yards with the same line, and asks about,
+moves and withdraws the beads of one yard from All Yards with another open;
+after each act the yard's own yardr is asked what stands. No agent, daemon,
+peer or edge is in it. It needs `python3`, and takes the yardr on the PATH, or the one
+`FOOTPLATE_REAL_YARDR` names by its whole path; `LIVE_YARD_BIN` names a test
+binary that is built already. Your own yard's open beads and flows are read
+before and after, and never written; the script refuses to make a yard inside
+its home. Where that yard's own work changed it meanwhile, its events are
+looked through for the name the test writes under.

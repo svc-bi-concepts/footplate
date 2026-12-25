@@ -141,15 +141,16 @@ The window, its state and the yard:
     harness kind's levels as yardr's harness files list them, which the yard
     does not send.
 
-    "Routing" (`routing_page`) is one stage's yard defaults: the routes of
-    `Model::routes` with no depot that name an agent group (`agent_route`,
+    "Routing" (`talk_routing`) is one of two pages. That of a depot is
+    `routing.rs`'s. `routing_page` is one stage's yard-wide routes: those of
+    `Model::routes` with no depot, whatever group they name (`routed`,
     `by_stage`, in the order of `stage_order`). A route is a row whose links
-    say what the yard would do with a bead now (`route_band`, `route_link`,
+    say what the yard would do with a bead now (`route_band`, `link_mark`,
     `link_state` over the route's `now`, unread from a yard before it), and
-    the head says who takes a plain task (`plain_task`). Where every route is
-    a depot's own (`line_routes`) the page and the entry's count say so
-    (`in_lines`, whose "Lines" is `set_mode`). Its edits are
-    `route_edit.rs`'s.
+    the head says who takes a plain task, and whether everyone's or the
+    operator's alone (`plain_task`). A group named by a template
+    (`by_template`) is each depot's own, of which the yard says nothing here.
+    Its edits are `route_edit.rs`'s.
 
     The floats: a ⋯ (`dots_control`) and a right press (`menu_on_right_press`)
     open the same kit `PopupMenu` from one list of `MenuEntry`
@@ -972,6 +973,9 @@ The window, its state and the yard:
     one line for those it cannot (`idle_line`). `ledger_layout` says whether a
     row stands on one line or stacks. A need no provider's row shows is a row
     of its own.
+    `usage_cell` has a block for each login of a provider that has several
+    (`login_named`), and under its windows how old they are once they are
+    (`is_old`, `old_line`).
 
     What a row's acts reach is `band_acts` (`BandActs`), which the drawing,
     the menu and the keys share. The switch turns a kind off or on at once,
@@ -1014,6 +1018,26 @@ The window, its state and the yard:
     as a group's does (`let_route_edit_go`). The chain read and written
     (`chain_of`, `route_of`), the calls and the undo are plain functions,
     tested with no screen; the shot poses are `shot_route_edit`.
+  - `src/window/routing.rs`: Routing by depot, line and stage, which writes
+    nothing. `RoutingAt` is what is picked in the list under the entry
+    (`routing_rows`), a yard-wide stage or a depot; `routing_words` and
+    `depot_words` are the counts, one wording for the entry and the heads. A
+    depot's page (`depot_page`) is a table for each of its lines
+    (`depot_lines`), a row for each stage (`depot_stage`, a `StageRow` whose
+    key is `<type>/<stage>`). What serves a stage is `Served`, read from the
+    depot's `Line` by route id and never matched here: the order, the links
+    and what they would do now are `Routes`', and where `Line` has not
+    answered `Served::Unread` gives no verdict. The model reads that `Line`
+    for the depot that shows alone, since it carries every prompt
+    (`Model::read_routing_line`, asked by `sync_routing` where
+    `routing_line_wanted`; an event that may have changed it counts
+    `routing_moved` on, and `routes_alone` lets go of the texts).
+    `routing_state` says why there are no rows, each state its own way. A
+    press on a stage opens it in Lines (`open_routed_stage`), and
+    `FromRouting` is the way back (`back_to_routing`), by the button in the
+    drawer's head (`routing_back`) or Esc (`LeaveStep::ToRouting`). The depot
+    and the stage walked to stand as another yard is shown
+    (`leave_yards_page`).
   - `src/window/screen.rs`: one session's screen over the window, drawn like
     the terminal (monospace, dark, the styling as printed) from the
     `SessionScreen` answer, which `src/ansi.rs` parses. The open and every
@@ -1170,6 +1194,22 @@ The window, its state and the yard:
     `Counts`), how the open yard stands and what mends it (`SwitchState`,
     `Status`, `Fix`), and what the switch and the settings are asking
     (`Removal`), doing or let go of (`StopLetGo`).
+  - `src/window/triage.rs`: what can be done with a bead from All Yards: its
+    row's menu (`triage_row`, `triage_menu`), by a right press, its ⋯ or `.`
+    on the walked row (`step_all_yards`), and the one form behind the entries
+    with … (`TriageForm`, `stand_triage`, the kit's `Dialog`, stood by
+    `sync_dialogs`). An `Item` is a yard's name and a bead, and every call goes
+    by that yard's following (`session_of`, `ask_in`), never the open yard's.
+    What is offered and what is not, with why, are plain functions
+    (`offered`, `held_back`) over how the bead stands (`Standing`) and what the
+    yard said as the menu opened (`Said`, read by `read_offer`: `BeadMoves`,
+    `OwnBeads`, `Bead`). yardr has no call for a client that lifts a hold,
+    requeues or closes another's bead: those are mail to the yardmaster
+    (`Ask::mails`), and the window says no more than that it asked
+    (`asked_words`, until `triage_heard` or another `Stood`). `make` makes a
+    call once; one that got no answer is looked for in the yard and never
+    repeated. A bead has one call out at a time (`Triage::out`). The filter of
+    All Yards is `Triage::filter`.
   - `src/window/ui.rs`: the pieces every view is drawn with, so that a head, a
     row or a button is one thing: `pane_head`, `group` with `group_row`,
     `setting_row` with `setting_note` (what a control costs or consents to:
@@ -1210,7 +1250,9 @@ The window, its state and the yard:
     (`usage_rows`), which all say the same things: logo (`provider_logo`,
     `assets/providers/`), plan, age, whose login it is and who works on it
     (`users_of`), and its windows, their bars drawn as the rings are, and a
-    link to the Providers page. Two answers that say the same are one card, and
+    link to the Providers page. Each login has a card, since the yard
+    names no account behind it; one whose newer read failed keeps its numbers
+    (`ProviderLimits::is_kept`, drawn by `kept_ink`), and
     a provider in use that is not signed in has one with no window. The yard's
     own login is signed in to from its card (`sign_in_of`,
     `sign_in_from_usage`): the yard files the step's card, which `step_card_in`
@@ -1858,7 +1900,9 @@ Setup, release and tests:
   reference, not to the module that uses it, and able to resolve the audio
   otherwise than it was asked). `Yard::start()` is the
   socket's on unix and the TCP one's on Windows. A test's scripted `Line`
-  answer is the yard's flows, stage files and prompts: where no answer to
+  answer is the yard's flows, stage files and prompts (`Yard::routed` makes the
+  `Line` of each depot, `Flows`, `Groups` and `Routes` of one set of routes, as
+  the yard works out who serves a stage): where no answer to
   `PutStageFile` or `PutPrompt` is scripted the yard writes
   to them (`weighed`, the digest it was read at, a repository flow refused or
   a prompt no card can carry, the prior text shifted or the prior file named,
@@ -2042,10 +2086,14 @@ Setup, release and tests:
   full run, and the last two also for changes that skip cargo: the one for the
   view flow or its scripts, the other for the shot scripts or their tests.
   Ignored tests needing the net or a real yardr say so where
-  they are defined. A test probes no port of its machine that it did not open
-  itself: the usual web view and sandbox origin are not asked in a test
-  (`rail::reaches`), since the person's own may answer there, and Windows
-  refuses a connection to a closed port only after two seconds, on the test's
+  they are defined. `scripts/live-yard.sh` runs the ones of
+  `src/window/tests/live_yard.rs`: the real window against a real yardr in
+  throwaway yards the script makes (a bead moved, a line edited and taken back,
+  someone else's change, two yards). Each yardr call there has its `--home`,
+  and its operator `live-yard` is a name no real yard has. A test probes no
+  port of its machine that it did not open itself: the usual web view and
+  sandbox origin are not asked in a test (`rail::reaches`), since the person's
+  own may answer there, and Windows refuses a connection to a closed port only after two seconds, on the test's
   own thread. A view a test needs it stands up (`view_up`). One that is down
   it stands up as well (`view_down`): a listener that lets every connection go
   with no answer, which holds its port until `view_serve` has it answer there,

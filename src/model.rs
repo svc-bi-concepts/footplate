@@ -1068,6 +1068,14 @@ impl DecideCard {
     }
 }
 
+/// A travelling bead and where it stands ([`Model::bead_spot`]).
+pub struct BeadSpot<'a> {
+    pub bead: &'a FlowBead,
+    pub stage: Option<&'a FlowStage>,
+    pub depot: &'a str,
+    pub flow: &'a str,
+}
+
 /// A bead of the yard as the switcher finds it: its id, its words, and what
 /// else tells it (its depot, its stage, what the yard remarks of it, and the
 /// one and the group that work it).
@@ -1101,15 +1109,25 @@ pub fn decide_live(cards: &[DecideCard]) -> usize {
         .count()
 }
 
-/// The count line under the column's "Waits for you": the asks that need
-/// an answer, and how many of them are `new` where any are (`3 to answer`,
-/// `3 to answer, 1 new`), or `none`. An ask the yard will take the default
-/// of needs none, and one that ran out takes none.
+/// What the head of the column's "Waiting for You" says under the pointer:
+/// the asks that need an answer, and how many of them are `new` where any are
+/// (`3 to answer`, `3 to answer, 1 new`), or `none`. The head counts beads, as
+/// every number that calls the person does ([`Model::decisions_count`]), so
+/// where one has several asks the words say why more rows stand under it
+/// (`2 beads with 3 questions`). An ask the yard will take the default of
+/// needs none, and one that ran out takes none.
 pub fn decide_line(cards: &[DecideCard], new: usize) -> String {
-    match (decide_waits(cards), new) {
-        (0, _) => "none".to_string(),
-        (n, 0) => format!("{n} to answer"),
-        (n, new) => format!("{n} to answer, {new} new"),
+    let waits = &cards[..decide_waits(cards)];
+    let beads: HashSet<&str> = waits.iter().map(|card| card.bead.as_str()).collect();
+    let line = match (beads.len(), waits.len()) {
+        (_, 0) => return "none".to_string(),
+        (beads, asks) if beads == asks => format!("{asks} to answer"),
+        (1, asks) => format!("1 bead with {asks} questions"),
+        (beads, asks) => format!("{beads} beads with {asks} questions"),
+    };
+    match new {
+        0 => line,
+        new => format!("{line}, {new} new"),
     }
 }
 
@@ -2708,6 +2726,12 @@ pub enum Effect {
     /// `Routes`; answered to [`Model::routes_read`] or
     /// [`Model::routes_failed`], asked as `Groups` is.
     Routes { generation: u64 },
+    /// `Line` of one depot for the Routing page, which shows who works its
+    /// stages; answered to [`Model::routing_line_read`] or
+    /// [`Model::routing_line_failed`]. The answer carries every prompt and
+    /// stage file whole, so it is asked for the depot the page shows alone,
+    /// and not again until something moved it ([`Model::read_routing_line`]).
+    RoutingLine { depot: String, generation: u64 },
     /// `ProviderStep` of `kind`: the card of `step`, filed on the yard's
     /// providers journal or the one that stands for it; answered to
     /// [`Model::provider_step_read`]. Made by a press on a Providers row's
@@ -3380,6 +3404,30 @@ impl<T: Clone> Listed<T> {
     }
 }
 
+/// A depot's line as the Routing page reads it.
+#[derive(Debug, Clone, Default)]
+struct RoutingLine {
+    flows: Listed<LineFlow>,
+    /// [`Model::routing_moved`] as it was asked.
+    at: u64,
+}
+
+/// A line's flows with the routes of their stages alone: the texts, of which
+/// a line carries many, are the editors' to read.
+fn routes_alone(line: Line) -> Vec<LineFlow> {
+    let mut flows = line.flows;
+    for flow in &mut flows {
+        flow.repository_stages.clear();
+        for stage in &mut flow.stages {
+            stage.stage_file = None;
+            for group in stage.route.iter_mut().flat_map(|route| &mut route.chain) {
+                group.prompt = None;
+            }
+        }
+    }
+    flows
+}
+
 /// The move a bead's pick was made of.
 #[derive(Debug, Clone)]
 struct PickedMove {
@@ -3568,9 +3616,9 @@ pub struct Model {
     /// status that is read ([`lay_limits`]); empty where the yard has no such
     /// call.
     fresh_limits: Vec<api::ProviderLimits>,
-    /// When `Limits` was last asked, and why the whole read failed.
+    /// When `Limits` was last asked, and when the whole read failed and why.
     limits_asked: Option<Instant>,
-    limits_notice: Option<String>,
+    limits_failed: Option<(DateTime<Utc>, String)>,
     limits_generation: u64,
     /// The newest read is out and its answer has not come.
     limits_asking: bool,
@@ -3580,9 +3628,14 @@ pub struct Model {
     /// The yard's groups as `Groups` last answered, for the Agents view's
     /// Agent groups entry and the groups' words on its Routing entry.
     groups: Listed<Group>,
-    /// The yard's routes as `Routes` last answered, of which the Routing
-    /// entry draws the yard defaults.
+    /// The yard's routes as `Routes` last answered.
     routes: Listed<api::Route>,
+    /// What the Routing page read of its depots' lines, by depot: each flow
+    /// with its stages and who works them, without the texts.
+    routing_lines: HashMap<String, RoutingLine>,
+    /// Counts what may have changed a line's stages or their routes: a line
+    /// read before the last of it is read again once its depot shows.
+    routing_moved: u64,
     /// The cards `ProviderStep` answered in this run, by the kind and the
     /// step's word: an open ask carries no context, so which card stands
     /// for which step is known from these and from the asks of a bead read
@@ -4377,10 +4430,19 @@ impl Model {
             m.provider_status_notice = self.provider_status_notice.clone();
             m.provider_status_unserved = self.provider_status_unserved;
             m.fresh_limits = self.fresh_limits.clone();
+            m.limits_failed = self.limits_failed.clone();
         }
         m.limits_generation = self.limits_generation;
         m.groups = self.groups.carried(m.is_operator());
         m.routes = self.routes.carried(m.is_operator());
+        // The lines may have changed while the yard was away.
+        m.routing_moved = self.routing_moved + 1;
+        m.routing_lines = (self.routing_lines.iter())
+            .map(|(depot, line)| {
+                let flows = line.flows.carried(m.is_operator());
+                (depot.clone(), RoutingLine { flows, at: line.at })
+            })
+            .collect();
         m.providers_generation = self.providers_generation;
         m.provider_status_generation = self.provider_status_generation;
         // A code card's code is not carried: the yard that was lost may hold
@@ -4768,6 +4830,11 @@ impl Model {
     /// offers them to no one.
     pub fn is_operator(&self) -> bool {
         !self.operator.is_empty() && self.me == self.operator
+    }
+
+    /// The yard's operator by name; empty where the yard names none.
+    pub fn operator(&self) -> &str {
+        &self.operator
     }
 
     /// Whether the conversation's head offers the member's context: the
@@ -5164,9 +5231,11 @@ impl Model {
         }
     }
 
-    /// How many beads have open asks that wait on the person: the
-    /// Decisions head's count, the Decide tile's badge, the dock's and the
-    /// tray's. An ask the yard will take the default of is no wait.
+    /// How many beads have open asks that wait on the person: the one count
+    /// behind every number that calls them (the head of Decide's "Waiting for
+    /// You", the Decide tile, the switcher, All Yards, the dock's and the
+    /// tray's). A bead with several asks is one. An ask the yard will take the
+    /// default of is no wait, and neither is one that ran out.
     pub fn decisions_count(&self) -> usize {
         self.waits()
             .map(|ask| ask.bead.as_str())
@@ -7485,6 +7554,7 @@ impl Model {
         let mut status = status;
         lay_limits(&mut status, &self.fresh_limits);
         self.provider_status = Some(status);
+        self.keep_limits();
         self.provider_status_notice = None;
         self.provider_status_unserved = false;
         self.provider_status_asking = false;
@@ -7596,6 +7666,7 @@ impl Model {
     /// ([`Model::groups_changed`]).
     pub fn ask_agents(&mut self) -> Vec<Effect> {
         let mut effects = self.ask_providers();
+        self.routing_moved += 1;
         if self.is_operator() {
             effects.push(Effect::Groups {
                 generation: self.groups.ask(),
@@ -7673,6 +7744,83 @@ impl Model {
             .map(|generation| Effect::Routes { generation })
             .into_iter()
             .collect()
+    }
+
+    /// Whether the Routing page has `depot`'s line to read: it was not asked
+    /// for since something moved it, and no read of it is out, whose answer
+    /// is waited for first so that a burst of events costs two reads. A yard
+    /// that said it has no such call is asked once more after each such
+    /// change, as the routes are when the view opens.
+    pub fn routing_line_wanted(&self, depot: &str) -> bool {
+        self.is_operator()
+            && (self.routing_lines.get(depot))
+                .is_none_or(|line| !line.flows.asking && line.at != self.routing_moved)
+    }
+
+    /// Reads `depot`'s line for the Routing page, where it is wanted.
+    pub fn read_routing_line(&mut self, depot: &str) -> Vec<Effect> {
+        if !self.routing_line_wanted(depot) {
+            return Vec::new();
+        }
+        let line = self.routing_lines.entry(depot.to_string()).or_default();
+        line.at = self.routing_moved;
+        vec![Effect::RoutingLine {
+            depot: depot.to_string(),
+            generation: line.flows.ask(),
+        }]
+    }
+
+    /// Try Again on the Routing page: the groups and the routes, and the line
+    /// it shows with them, whose read follows ([`Model::routing_line_wanted`]).
+    pub fn ask_routing(&mut self) -> Vec<Effect> {
+        if !self.is_operator() {
+            return Vec::new();
+        }
+        self.routing_moved += 1;
+        vec![
+            Effect::Groups {
+                generation: self.groups.ask(),
+            },
+            Effect::Routes {
+                generation: self.routes.ask(),
+            },
+        ]
+    }
+
+    /// The line as read for the Routing page.
+    pub fn routing_line_read(&mut self, depot: &str, generation: u64, line: Line) {
+        if let Some(read) = self.routing_lines.get_mut(depot) {
+            read.flows.read(generation, routes_alone(line));
+        }
+    }
+
+    /// That line could not be read, as the groups could not.
+    pub fn routing_line_failed(&mut self, depot: &str, generation: u64, err: &api::Error) {
+        if let Some(read) = self.routing_lines.get_mut(depot) {
+            read.flows.failed(generation, "line", err);
+        }
+    }
+
+    /// The flows of `depot` with who works each stage, as `Line` last said
+    /// for the Routing page; none before an answer, and from a yard with no
+    /// such call.
+    pub fn routing_line(&self, depot: &str) -> Option<&[LineFlow]> {
+        self.routing_lines.get(depot)?.flows.rows.as_deref()
+    }
+
+    /// Why the last read of that line failed, in the window's words.
+    pub fn routing_line_notice(&self, depot: &str) -> Option<&str> {
+        self.routing_lines.get(depot)?.flows.notice.as_deref()
+    }
+
+    /// Whether a read of that line is out.
+    pub fn routing_line_asking(&self, depot: &str) -> bool {
+        (self.routing_lines.get(depot)).is_some_and(|line| line.flows.asking)
+    }
+
+    /// Whether the yard has no `Line` call.
+    pub fn routing_line_unserved(&self, depot: &str) -> bool {
+        (self.routing_lines.get(depot)).is_some_and(|line| line.flows.unserved)
     }
 
     /// A pull of an agent group's switch: `on` resumes it with the limit
@@ -7913,9 +8061,24 @@ impl Model {
         self.limits_asking
     }
 
-    /// Why the last read of them failed as a whole, in the window's words.
-    pub fn limits_notice(&self) -> Option<&str> {
-        self.limits_notice.as_deref()
+    /// Why the last read of them failed as a whole, in the yard's words.
+    pub fn limits_failed(&self) -> Option<&str> {
+        self.limits_failed.as_ref().map(|(_, why)| why.as_str())
+    }
+
+    /// Marks the numbers that a read which failed as a whole would have
+    /// replaced as kept: all but what the daemon told since. Of what the
+    /// providers said none is newer than that read, whatever the yard's clock
+    /// says beside this machine's.
+    fn keep_limits(&mut self) {
+        let (Some((at, _)), Some(status)) = (&self.limits_failed, &mut self.provider_status) else {
+            return;
+        };
+        for limits in &mut status.limits {
+            if limits.asked || limits_time(&limits.at).is_none_or(|told| told <= *at) {
+                limits.failed_at = at.to_rfc3339();
+            }
+        }
     }
 
     /// The env files that groups of agents carry, each as its provider's word
@@ -7972,7 +8135,13 @@ impl Model {
             return Vec::new();
         }
         self.limits_asking = false;
-        self.limits_notice = None;
+        self.limits_failed = None;
+        // What a whole read that failed marked is judged anew.
+        for limits in (self.provider_status.iter_mut()).flat_map(|status| &mut status.limits) {
+            if limits.unknown.is_empty() {
+                limits.failed_at.clear();
+            }
+        }
         let entries = match read {
             Ok(entries) => entries,
             Err(err) if line_too_old(&err) => {
@@ -7980,7 +8149,8 @@ impl Model {
                 return Vec::new();
             }
             Err(err) => {
-                self.limits_notice = Some(format!("usage could not be read: {err}"));
+                self.limits_failed = Some((now, err.to_string()));
+                self.keep_limits();
                 return Vec::new();
             }
         };
@@ -8009,7 +8179,11 @@ impl Model {
                     return Some(api::ProviderLimits {
                         provider,
                         login,
-                        unknown: entry.limits_unknown,
+                        unknown: match entry.limits_unknown.is_empty() {
+                            true => "the yard did not say why".to_string(),
+                            false => entry.limits_unknown,
+                        },
+                        failed_at: now.to_rfc3339(),
                         groups,
                         ..held.cloned().unwrap_or_else(|| api::ProviderLimits {
                             at: now.to_rfc3339(),
@@ -8029,6 +8203,8 @@ impl Model {
                     windows: report.windows,
                     unknown: entry.limits_unknown,
                     groups,
+                    asked: true,
+                    failed_at: String::new(),
                 })
             })
             .collect();
@@ -8288,6 +8464,14 @@ impl Model {
         self.yards_told
     }
 
+    /// The yard that has a bead sent there, by the name its link has here,
+    /// which the groups say to the operator alone.
+    pub fn away_yard(&self, bead: &api::FlowBead) -> Option<&str> {
+        let mut groups = self.groups().into_iter().flatten();
+        let sends = groups.find(|group| bead.is_away() && group.name == bead.group)?;
+        Some(sends.config.peer.as_str()).filter(|yard| !yard.is_empty())
+    }
+
     /// Where a bead is that another yard has: "At it-hetzner", by the name its
     /// link has here, which the groups say to the operator alone. None for a
     /// bead that is here.
@@ -8295,10 +8479,7 @@ impl Model {
         if !bead.is_away() {
             return None;
         }
-        let mut groups = self.groups().into_iter().flatten();
-        let sends = groups.find(|group| group.name == bead.group);
-        let yard = sends.map(|group| group.config.peer.as_str());
-        Some(match yard.filter(|yard| !yard.is_empty()) {
+        Some(match self.away_yard(bead) {
             Some(yard) => format!("At {yard}"),
             None => "At another yard".to_string(),
         })
@@ -8690,6 +8871,19 @@ impl Model {
             .iter()
             .find(|b| b.bead == bead)
             .map(|found| (found, None))
+    }
+
+    /// A travelling bead with where it stands: its depot and its flow, empty
+    /// where it has none, and its stage in that flow.
+    pub fn bead_spot(&self, bead: &str) -> Option<BeadSpot<'_>> {
+        let (depot, flow) = *self.bead_places().get(bead)?;
+        let (found, stage) = (self.transit_stages()).find(|(at, _)| at.bead == bead)?;
+        Some(BeadSpot {
+            bead: found,
+            stage,
+            depot: depot.unwrap_or_default(),
+            flow: flow.map_or("", |(name, _)| name),
+        })
     }
 
     /// The session whose screen opens for the bead: the one working it.
@@ -13271,12 +13465,16 @@ impl Model {
                 self.provider_status_wanted = false;
                 self.fresh_limits.clear();
                 self.limits_asked = None;
-                self.limits_notice = None;
+                self.limits_failed = None;
                 self.limits_generation = self.limits_generation.wrapping_add(1);
                 self.limits_asking = false;
                 self.limits_unserved = false;
                 self.groups.forget();
                 self.routes.forget();
+                for line in self.routing_lines.values_mut() {
+                    line.flows.forget();
+                }
+                self.routing_moved += 1;
                 self.provider_cards.clear();
                 self.provider_step_out = None;
                 self.provider_step_refused.clear();
@@ -13356,6 +13554,26 @@ impl Model {
         // The groups and routes the Agents view draws move with the events
         // that set, remove or rename a group and add, set or remove a route.
         effects.extend(self.groups_changed(e.kind.as_str()));
+        // So do the lines its Routing page reads, and with the flows and the
+        // depots. The page asks again for the one it shows.
+        if matches!(
+            e.kind.as_str(),
+            "group_set"
+                | "group_removed"
+                | "group_renamed"
+                | "route_added"
+                | "route_set"
+                | "route_removed"
+                | "flow_set"
+                | "flow_removed"
+                | "flow_pointer_set"
+                | "flow_pointer_cleared"
+                | "depot_updated"
+                | "depot_removed"
+        ) || e.kind == "setting_changed" && e.text("key") == "operator"
+        {
+            self.routing_moved += 1;
+        }
         // A bead shown is read again on every event whose bead it is: the
         // card's options, recommendation and state may have changed.
         if !e.bead.is_empty() && self.beads.contains_key(&e.bead) {
@@ -15153,14 +15371,14 @@ pub fn why_failed(words: &str) -> &str {
 }
 
 /// Lays what the providers themselves said (`fresh`) over what the yard's
-/// store holds of them, each over the answer under the same login unless the
-/// daemon told a later one. The store names a group's own login by a digest,
-/// which no answer carries, so a provider's fresh answers for its groups take
-/// the place of all it held of them. One that failed takes nothing away: the
-/// last numbers stand as of when they were told, beside why there are no
-/// newer ones.
+/// store holds of them, login by login, each over the answer under the same
+/// login unless the daemon told a later one. The store names a group's own
+/// login by a digest, which no answer carries: it is known for the group's
+/// where the provider has one such login alone, and is no login's of several.
+/// One that failed takes nothing away: the last numbers of its own login stand
+/// as of when they were told, beside why there are no newer ones, and never
+/// those of another login.
 fn lay_limits(status: &mut ProviderStatus, fresh: &[api::ProviderLimits]) {
-    let time = |at: &str| DateTime::parse_from_rfc3339(at).ok();
     let mut words: Vec<(&str, bool)> = Vec::new();
     for limits in fresh {
         let of = (limits.provider.as_str(), limits.login == AMBIENT);
@@ -15171,47 +15389,91 @@ fn lay_limits(status: &mut ProviderStatus, fresh: &[api::ProviderLimits]) {
     for (word, ambient) in words {
         let of = |l: &api::ProviderLimits| l.provider == word && (l.login == AMBIENT) == ambient;
         let told: Vec<_> = status.limits.iter().filter(|l| of(l)).cloned().collect();
-        let last = |rows: &[api::ProviderLimits]| rows.iter().filter_map(|l| time(&l.at)).max();
-        let asked: Vec<_> = fresh.iter().filter(|l| of(l)).cloned().collect();
-        if last(&told) > last(&asked) {
-            // Whose login it is stays known.
-            if let ([_], [named]) = (&told[..], &asked[..])
-                && let Some(held) = status.limits.iter_mut().find(|l| of(l))
-            {
-                held.groups = named.groups.clone();
-            }
-            continue;
-        }
+        let asked: Vec<_> = fresh.iter().filter(|l| of(l)).collect();
         // A failure alone, under a login the yard never told of, is no news.
         if told.is_empty() && asked.iter().all(|l| l.windows.is_empty()) {
             continue;
         }
-        let asked = asked.into_iter().map(|new| {
-            let held = (told.iter())
-                .find(|old| old.login == new.login)
-                .or(told.first().filter(|_| told.len() == 1));
-            match held {
-                Some(held) if new.windows.is_empty() && !new.unknown.is_empty() => {
-                    // With no numbers to be as old as, it is as this read.
-                    let at = match held.windows.is_empty() {
-                        true => new.at,
-                        false => held.at.clone(),
-                    };
-                    api::ProviderLimits {
-                        at,
-                        unknown: new.unknown,
-                        groups: new.groups,
-                        ..held.clone()
-                    }
-                }
-                _ => new,
-            }
-        });
+        let alone = told.len() == 1 && asked.len() == 1;
+        let held = |new: &api::ProviderLimits| {
+            (told.iter().position(|old| old.login == new.login)).or(alone.then_some(0))
+        };
+        let mut left: Vec<usize> = (0..told.len()).collect();
+        left.retain(|at| !asked.iter().any(|new| held(new) == Some(*at)));
+        // Of several logins nobody can say which digest is whose. What was
+        // asked names its groups, so it stands, unless all the daemon told is
+        // newer than all of it, and of no fewer logins.
+        let oldest = left.iter().map(|&at| limits_time(&told[at].at)).min();
+        if left.len() >= asked.len()
+            && oldest.is_some_and(|told| asked.iter().all(|new| told > last_tried(new)))
+        {
+            continue;
+        }
+        let mut rows: Vec<_> = (asked.iter())
+            .map(|new| match held(new) {
+                Some(at) => over_held(new, &told[at]),
+                None => (*new).clone(),
+            })
+            .collect();
+        // The numbers of one that failed may be among those nobody can place.
+        if asked.iter().any(|new| !new.unknown.is_empty()) {
+            rows.extend(left.into_iter().map(|at| told[at].clone()));
+        }
         let at = (status.limits.iter().position(of))
             .or_else(|| Some(status.limits.iter().rposition(|l| l.provider == word)? + 1))
             .unwrap_or(status.limits.len());
         status.limits.retain(|l| !of(l));
-        status.limits.splice(at..at, asked);
+        status.limits.splice(at..at, rows);
+    }
+}
+
+/// When a provider's answer was told, none for a time that cannot be read,
+/// which is before any other.
+fn limits_time(at: &str) -> Option<DateTime<chrono::FixedOffset>> {
+    DateTime::parse_from_rfc3339(at).ok()
+}
+
+/// When a login was last asked: when that failed, where the numbers are kept.
+fn last_tried(limits: &api::ProviderLimits) -> Option<DateTime<chrono::FixedOffset>> {
+    limits_time(&limits.at).max(limits_time(&limits.failed_at))
+}
+
+/// One login's answer: what it `new`ly said over what is `held` of it.
+fn over_held(new: &api::ProviderLimits, held: &api::ProviderLimits) -> api::ProviderLimits {
+    let numbers = |limits: &api::ProviderLimits| !limits.windows.is_empty();
+    let failed = |limits: &api::ProviderLimits| !limits.unknown.is_empty();
+    let newest = match limits_time(&held.at) > last_tried(new) {
+        true => held,
+        false => new,
+    };
+    if !failed(newest) {
+        // Whose login it is stays known, whoever told of it last.
+        return api::ProviderLimits {
+            groups: new.groups.clone(),
+            ..newest.clone()
+        };
+    }
+    // The last numbers there are, by whichever of the two had them later.
+    // With none to be as old as, it is as the read that failed last.
+    let last = match (numbers(new), numbers(held)) {
+        (true, true) if limits_time(&held.at) > limits_time(&new.at) => held,
+        (false, true) => held,
+        (false, false) => newest,
+        _ => new,
+    };
+    api::ProviderLimits {
+        unknown: newest.unknown.clone(),
+        failed_at: match newest.failed_at.is_empty() {
+            true => newest.at.clone(),
+            false => newest.failed_at.clone(),
+        },
+        groups: new.groups.clone(),
+        // A read that failed names no plan, so the one told before stands.
+        plan: match last.plan.is_empty() {
+            true => held.plan.clone(),
+            false => last.plan.clone(),
+        },
+        ..last.clone()
     }
 }
 
@@ -24917,6 +25179,10 @@ mod tests {
         assert_eq!(decide_line(&cards, 0), "2 to answer");
         assert_eq!(decide_line(&cards, 1), "2 to answer, 1 new");
         assert_eq!(decide_line(&cards[2..], 0), "none");
+        // Two asks of one bead are one in the head, and the words say so.
+        let twice = [cards[0].clone(), cards[0].clone()];
+        assert_eq!(decide_line(&twice, 0), "1 bead with 2 questions");
+        assert_eq!(decide_line(&twice, 2), "1 bead with 2 questions, 2 new");
         assert_eq!(decide_parked_line(&cards), "2 to triage, 1 to move");
         assert_eq!(decide_parked_line(&cards[3..]), "2 to triage");
         assert_eq!(decide_parked_line(&cards[2..3]), "1 to move");
@@ -29468,12 +29734,23 @@ mod tests {
         };
         m.limits_read(2, Ok(Vec::new()), now);
         assert!(m.limits_asking());
-        m.limits_read(3, Err(refused("the yard is busy")), now);
-        assert!(m.limits_notice().unwrap().contains("the yard is busy"));
+        // This machine's clock is behind the yard's, which asked at 13.
+        m.limits_read(3, Err(refused("the yard is busy")), at(12).parse().unwrap());
+        assert!(m.limits_failed().unwrap().contains("the yard is busy"));
         assert_eq!(rows(&m), failed);
+        // All it would have replaced is kept, also as the store is read again,
+        // and what is asked for next is judged by its own answer.
+        let kept = |m: &Model| -> Vec<bool> {
+            let limits = &m.provider_status().unwrap().limits;
+            limits.iter().map(api::ProviderLimits::is_kept).collect()
+        };
+        assert_eq!(kept(&m), [true, true]);
+        m.provider_status_read(m.provider_status_generation, store.clone());
+        assert_eq!((rows(&m), kept(&m)), (failed, vec![true, true]));
 
         // What the daemon told since is newer.
         m.provider_status_read(m.provider_status_generation, status(14));
+        assert_eq!(kept(&m), [false, false]);
         assert_eq!(
             rows(&m),
             [
@@ -29499,7 +29776,192 @@ mod tests {
         // A yard from before the call is asked once.
         m.limits_read(4, Err(refused("no such method Limits")), now);
         assert!(m.ask_limits().is_empty() && !m.limits_older_than(Duration::ZERO));
-        assert_eq!(m.limits_notice(), None);
+        assert_eq!(m.limits_failed(), None);
+    }
+
+    /// Numbers stay with the login they were read under. The newer reading of
+    /// a login takes the place of the older, also where it says less; a read
+    /// that failed keeps the login's last numbers, whoever told them; and no
+    /// failed login is given another's.
+    #[test]
+    fn a_login_has_its_own_last_numbers_and_no_other_s() {
+        let at = |hour: u32| format!("2026-12-25T{hour:02}:00:00Z");
+        // A login's answer at `hour`: its percent, or why there is none.
+        let row = |login: &str, hour: u32, said: Result<f64, &str>| api::ProviderLimits {
+            provider: "claude".into(),
+            login: login.into(),
+            at: at(hour),
+            windows: (said.iter())
+                .map(|used| api::LimitWindow {
+                    label: "Weekly".into(),
+                    used_percent: Some(*used),
+                    ..Default::default()
+                })
+                .collect(),
+            unknown: said.err().unwrap_or_default().into(),
+            ..Default::default()
+        };
+        let asked = |login: &str, hour: u32, used: f64| api::ProviderLimits {
+            asked: true,
+            ..row(login, hour, Ok(used))
+        };
+        let failed = |held: api::ProviderLimits, hour: u32| api::ProviderLimits {
+            unknown: "timed out".into(),
+            failed_at: at(hour),
+            ..held
+        };
+        // Each row that comes of it: its login, its percent, whether that is
+        // of an ask, whether it was kept, and why.
+        type Said = (String, Option<f64>, bool, bool, String);
+        let laid = |told: Vec<api::ProviderLimits>, fresh: &[api::ProviderLimits]| -> Vec<Said> {
+            let mut status = ProviderStatus {
+                limits: told,
+                ..Default::default()
+            };
+            lay_limits(&mut status, fresh);
+            (status.limits.into_iter())
+                .map(|l| {
+                    let used = l.windows.first().and_then(|w| w.used_percent);
+                    let kept = l.is_kept();
+                    (l.login, used, l.asked, kept, l.unknown)
+                })
+                .collect()
+        };
+        let said = |login: &str, used: Option<f64>, asked: bool, why: &str| -> Said {
+            let kept = used.is_some() && !why.is_empty();
+            (login.into(), used, asked, kept, why.into())
+        };
+        let none = || row(AMBIENT, 12, Err("timed out"));
+
+        // One that never answered is as old as the read that failed last,
+        // beside another whose numbers keep their time.
+        let never = |hour: u32| row("env:reviewers", hour, Err("timed out"));
+        for (told, tried, last) in [(9, 12, 12), (13, 12, 13)] {
+            let mut status = ProviderStatus {
+                limits: vec![row(AMBIENT, 9, Ok(53.)), never(told)],
+                ..Default::default()
+            };
+            let fresh = [failed(none(), 12), failed(never(tried), tried)];
+            lay_limits(&mut status, &fresh);
+            let ages: Vec<_> = (status.limits.iter())
+                .map(|l| (l.login.as_str(), l.at.clone(), l.is_kept()))
+                .collect();
+            assert_eq!(
+                ages,
+                [(AMBIENT, at(9), true), ("env:reviewers", at(last), false)]
+            );
+        }
+
+        // One the yard knows a plan of and no numbers keeps the plan where a
+        // newer read fails, which names none.
+        let planned = api::ProviderLimits {
+            plan: "max".into(),
+            unknown: String::new(),
+            ..never(9)
+        };
+        let mut status = ProviderStatus {
+            limits: vec![planned],
+            ..Default::default()
+        };
+        lay_limits(&mut status, &[failed(never(12), 12)]);
+        let left = &status.limits[0];
+        assert_eq!(
+            (left.plan.as_str(), left.unknown.as_str(), &left.at),
+            ("max", "timed out", &at(12))
+        );
+
+        for (what, told, fresh, stands) in [
+            (
+                "the same login fell from 53 to 1",
+                vec![asked(AMBIENT, 9, 53.)],
+                vec![asked(AMBIENT, 12, 1.)],
+                vec![said(AMBIENT, Some(1.), true, "")],
+            ),
+            (
+                "and from what the store has of it",
+                vec![row(AMBIENT, 9, Ok(53.))],
+                vec![asked(AMBIENT, 12, 1.)],
+                vec![said(AMBIENT, Some(1.), true, "")],
+            ),
+            (
+                "a failure keeps what the store has",
+                vec![row(AMBIENT, 9, Ok(53.))],
+                vec![failed(none(), 12)],
+                vec![said(AMBIENT, Some(53.), false, "timed out")],
+            ),
+            (
+                "or what the provider said, whichever is later",
+                vec![row(AMBIENT, 9, Ok(53.))],
+                vec![failed(asked(AMBIENT, 10, 57.), 12)],
+                vec![said(AMBIENT, Some(57.), true, "timed out")],
+            ),
+            (
+                "the store told between the two: its number, and the failure",
+                vec![row(AMBIENT, 11, Ok(58.))],
+                vec![failed(asked(AMBIENT, 10, 57.), 12)],
+                vec![said(AMBIENT, Some(58.), false, "timed out")],
+            ),
+            (
+                "the store told after the failure",
+                vec![row(AMBIENT, 13, Ok(58.))],
+                vec![failed(asked(AMBIENT, 10, 57.), 12)],
+                vec![said(AMBIENT, Some(58.), false, "")],
+            ),
+            (
+                "the daemon's own read is the one that failed",
+                vec![row(AMBIENT, 13, Err("not logged in"))],
+                vec![asked(AMBIENT, 12, 57.)],
+                vec![said(AMBIENT, Some(57.), true, "not logged in")],
+            ),
+            (
+                "one login fails beside another that does not",
+                vec![row(AMBIENT, 9, Ok(53.)), row("env:4f1c", 9, Ok(12.))],
+                vec![failed(none(), 12), asked("env:reviewers", 12, 18.)],
+                vec![
+                    said(AMBIENT, Some(53.), false, "timed out"),
+                    said("env:reviewers", Some(18.), true, ""),
+                ],
+            ),
+            (
+                "one digest is not known for either of two that failed",
+                vec![row("env:4f1c", 9, Ok(12.))],
+                vec![
+                    failed(row("env:reviewers", 12, Err("timed out")), 12),
+                    failed(row("env:testers", 12, Err("timed out")), 12),
+                ],
+                vec![
+                    said("env:reviewers", None, false, "timed out"),
+                    said("env:testers", None, false, "timed out"),
+                    said("env:4f1c", Some(12.), false, ""),
+                ],
+            ),
+            (
+                "of two digests one is newer: the ones that are named stand",
+                vec![row("env:4f1c", 13, Ok(12.)), row("env:9b1e", 9, Ok(40.))],
+                vec![
+                    asked("env:reviewers", 12, 18.),
+                    asked("env:testers", 12, 41.),
+                ],
+                vec![
+                    said("env:reviewers", Some(18.), true, ""),
+                    said("env:testers", Some(41.), true, ""),
+                ],
+            ),
+            (
+                "one newer digest does not stand for two logins",
+                vec![row("env:4f1c", 13, Ok(12.))],
+                vec![
+                    asked("env:reviewers", 12, 18.),
+                    asked("env:testers", 12, 41.),
+                ],
+                vec![
+                    said("env:reviewers", Some(18.), true, ""),
+                    said("env:testers", Some(41.), true, ""),
+                ],
+            ),
+        ] {
+            assert_eq!(laid(told, &fresh), stands, "{what}");
+        }
     }
 
     /// A provider that never said a thing is as old as the last read of it,
@@ -29865,6 +30327,93 @@ mod tests {
         );
         assert_eq!(m.provider_step_out(), None);
         assert_eq!(m.provider_step_refused("claude"), None);
+    }
+
+    /// A depot's line is read for the Routing page once, and again once an
+    /// event of the yard's groups, routes, flows or depots may have changed
+    /// it: a burst while a read is out asks once more, an older answer says
+    /// nothing, and a read that fails leaves what was read. It goes over a
+    /// yard lost and found, and is nobody's but the operator's.
+    #[test]
+    fn a_depot_s_line_is_read_for_routing_as_it_may_have_changed() {
+        fn asked(effects: &[Effect]) -> Vec<u64> {
+            (effects.iter())
+                .filter_map(|effect| match effect {
+                    Effect::RoutingLine { depot, generation } if depot == "web" => {
+                        Some(*generation)
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+        let line = |name: &str| api::Line {
+            flows: vec![api::LineFlow {
+                name: name.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let named = |m: &Model| m.routing_line("web").map(|flows| flows[0].name.clone());
+        let mut state = yard(&[]);
+        let (mut other, _) = Model::new(state.clone(), Mode::Chat, None);
+        assert!(!other.routing_line_wanted("web"));
+        assert!(other.read_routing_line("web").is_empty() && other.ask_routing().is_empty());
+
+        state.operator = "jo".into();
+        let (mut m, _) = Model::new(state.clone(), Mode::Chat, None);
+        let first = asked(&m.read_routing_line("web"));
+        assert_eq!(first.len(), 1);
+        assert!(m.routing_line_asking("web") && m.read_routing_line("web").is_empty());
+        m.routing_line_read("web", first[0], line("one"));
+        assert_eq!(named(&m).as_deref(), Some("one"));
+        assert!(!m.routing_line_wanted("web") && m.routing_line_wanted("api"));
+
+        for (seq, kind) in [
+            (21, "group_set"),
+            (22, "route_set"),
+            (23, "flow_set"),
+            (24, "depot_updated"),
+        ] {
+            m.event(&event(seq, kind, "yard", json!({})));
+            let again = asked(&m.read_routing_line("web"));
+            assert_eq!(again.len(), 1, "{kind}");
+            m.routing_line_read("web", again[0], line(kind));
+            assert_eq!(named(&m).as_deref(), Some(kind));
+        }
+        m.event(&event(25, "bead_updated", "yard", json!({})));
+        assert!(!m.routing_line_wanted("web"));
+
+        // Moved while a read is out: once more after it, and the older
+        // answer, come late, is not taken for the newer one.
+        m.event(&event(26, "route_set", "yard", json!({})));
+        let out = asked(&m.read_routing_line("web"));
+        m.event(&event(27, "route_set", "yard", json!({})));
+        assert!(!m.routing_line_wanted("web"));
+        m.routing_line_read("web", out[0], line("two"));
+        let next = asked(&m.read_routing_line("web"));
+        m.routing_line_read("web", out[0], line("late"));
+        assert_eq!(named(&m).as_deref(), Some("two"));
+        let refused = |message: &str| api::Error::Refused {
+            code: "error".into(),
+            message: message.into(),
+        };
+        m.routing_line_failed("web", next[0], &refused("the store is locked"));
+        assert_eq!(named(&m).as_deref(), Some("two"));
+        assert!(
+            m.routing_line_notice("web")
+                .unwrap()
+                .contains("the store is locked")
+        );
+        assert!(!m.routing_line_asking("web") && !m.routing_line_wanted("web"));
+
+        // Try Again, and a yard found again.
+        m.ask_routing();
+        assert!(m.routing_line_wanted("web"));
+        let (mut found, _) = m.resumed(state, Mode::Chat);
+        assert_eq!(named(&found).as_deref(), Some("two"));
+        let again = asked(&found.read_routing_line("web"));
+        found.routing_line_failed("web", again[0], &refused("no such method Line"));
+        assert!(found.routing_line_unserved("web"));
     }
 
     /// The groups and the routes are the operator's, asked wherever the

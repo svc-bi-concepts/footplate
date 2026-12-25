@@ -20,7 +20,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::agents::{
     CONFIRM_TALL, EDIT_KEY, EDIT_TALL, EditShell, Question, UNDO_KEY, WHY_TALL, confirm_popover,
-    edit_line, edit_lines, edit_shell, form, routed, shown_stage, takes_words,
+    edit_line, edit_lines, edit_shell, form, takes_words,
 };
 use super::commands::{self, Id};
 use super::keys::{MAC, Row, row, spell};
@@ -491,23 +491,6 @@ fn send(
 }
 
 impl Footplate {
-    /// The route of the stage Routing shows with the id `id`, as read.
-    fn shown_route(&self, id: &str) -> Option<(Route, String)> {
-        let model = self.model.as_ref()?;
-        let stages = routed(model);
-        let shown = shown_stage(&stages, self.agents_stage.as_deref())?;
-        let (stage, routes) = stages.iter().find(|(stage, _)| *stage == shown)?;
-        let route = routes.iter().find(|route| route.id == id)?;
-        Some(((*route).clone(), stage.to_string()))
-    }
-
-    /// The stage Routing shows, where it shows one.
-    fn routing_stage(&self) -> Option<String> {
-        let model = self.model.as_ref()?;
-        let stages = routed(model);
-        shown_stage(&stages, self.agents_stage.as_deref()).map(str::to_string)
-    }
-
     /// A condition field of the panel, holding `when`; Enter in it saves.
     fn condition_field(
         &mut self,
@@ -624,6 +607,7 @@ impl Footplate {
         }
         let (stage, id) = (draft.stage.clone(), draft.id().map(str::to_string));
         self.agents_stage = Some(stage);
+        self.routing_depot = None;
         self.agents_row_to = true;
         self.agents_band = None;
         self.agents_group_scroll_to = id;
@@ -1095,7 +1079,7 @@ impl Footplate {
 
     /// Enter on Routing: the panel's Save where one stands, the popover's
     /// Delete where it stands, else Edit Links… on the route walked to (or
-    /// whose menu stands open).
+    /// whose menu stands open), and on a depot's page Open Stage.
     pub(crate) fn route_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.route_panel_shown() {
             return self.save_route_edit(cx);
@@ -1105,6 +1089,8 @@ impl Footplate {
         }
         if let Some((route, _)) = self.acted_route() {
             self.edit_route(&route.id, window, cx);
+        } else if let Some(stage) = self.acted_stage() {
+            self.open_routed_stage(&stage, window, cx);
         }
     }
 
@@ -1143,7 +1129,17 @@ impl Footplate {
         if self.agents_route_confirm.is_some() {
             return vec![row("escape", "cancel", MAC), row(EDIT_KEY, "delete", MAC)];
         }
-        let mut keys = if self.route_ids().is_empty() {
+        let mut keys = if self.depot_routed().is_some() {
+            match self.stage_keys().is_empty() {
+                true => Vec::new(),
+                false => vec![
+                    row("\u{2191}\u{2193}", "stage", MAC),
+                    row(EDIT_KEY, "open stage", MAC),
+                    row(".", "menu", MAC),
+                    row("g", "its group", MAC),
+                ],
+            }
+        } else if self.route_ids().is_empty() {
             Vec::new()
         } else {
             vec![

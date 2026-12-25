@@ -66,7 +66,10 @@ pointer the tip has a row for each from the outermost in, which begins with
 that place (`Outer: `, `Middle: `, `Inner: `). A place keeps its provider: the
 first three of the yard's order have their own, and one that comes in from
 after them takes that of the one it leaves out (`usage_meters`). A window that
-is used up is in `warn`, and its ring is closed.
+is used up is in `warn`, and its ring is closed. Numbers that are kept since a
+newer read failed have their ring and their bars at 45% of that colour, as the
+rings of a yard that is away are, and their percent in `faint`; the words beside
+them say `kept` and how old they are.
 
 `hover` is a row's ground under the pointer, in the colour of `line`, and the
 ground of nothing at rest. A Mac shows nothing on a row under the pointer, so
@@ -531,7 +534,11 @@ beads in transit of all of them. Its pane has a head for each yard, its mark
 (`yard_mark`) and its name with the switcher's waiting number, over rows of the
 stage drawer's shape: the bead's mark, title and age, then its id, stage and
 who has it, and at the end its yard's mark and name. A yard with none to show
-has one faint line in their place.
+has one faint line in their place. A row ends in its ⋯, which is always
+drawn, and the row the arrows are on has the accent's bar at its left. The
+menu has what acts first and, under a separator, a line that is off for each
+thing that can't be done, with why. The status menu stands in the head as in
+All Depots.
 
 All Depots is the first row under the Depots head, with the number of beads
 in transit; Arrivals stands under it. Each depot is one line: its mark, its

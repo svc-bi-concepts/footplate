@@ -57,6 +57,7 @@ pub const STATES: &[&str] = &[
     "yardmaster",
     "crew",
     "rail-usage",
+    "rail-usage-kept",
     "crew-empty",
     "crew-none",
     "thread",
@@ -213,6 +214,13 @@ pub const STATES: &[&str] = &[
     "switcher-shut",
     "switcher-many",
     "lines-all-yards",
+    "lines-all-yards-menu-working",
+    "lines-all-yards-menu-held",
+    "lines-all-yards-menu-waiting",
+    "lines-all-yards-menu-blocked",
+    "lines-all-yards-ask",
+    "lines-all-yards-withdraw",
+    "lines-all-yards-filter",
     "switcher-member",
     "member-pair",
     "refs",
@@ -329,6 +337,10 @@ pub const STATES: &[&str] = &[
     "agents-prompt",
     "agents-routing",
     "agents-routing-lines",
+    "agents-routing-both",
+    "agents-routing-stage",
+    "agents-routing-failed",
+    "agents-routing-none",
     "agents-routing-new",
     "agents-routing-edit",
     "agents-routing-edit-pick",
@@ -339,6 +351,8 @@ pub const STATES: &[&str] = &[
     "agents-models-earlier",
     "agents-needs",
     "agents-ledger",
+    "agents-usage",
+    "agents-usage-kept",
     "agents-fresh",
     "agents-unstaged",
     "agents-menu",
@@ -382,6 +396,13 @@ pub const OWN_SETTINGS: &[&str] = &[
     "switcher-shut",
     "switcher-many",
     "lines-all-yards",
+    "lines-all-yards-menu-working",
+    "lines-all-yards-menu-held",
+    "lines-all-yards-menu-waiting",
+    "lines-all-yards-menu-blocked",
+    "lines-all-yards-ask",
+    "lines-all-yards-withdraw",
+    "lines-all-yards-filter",
     "switcher-member",
     "member-pair",
     "lines-away",
@@ -420,6 +441,7 @@ fn own_settings(state: &str) -> Option<OwnSettings> {
         | "yard-shell-cards-far-on" => Some(OwnSettings::Far),
         "switcher" | "switcher-shut" | "switcher-many" | "decide-next" | "lines-away"
         | "lines-all-yards" => Some(OwnSettings::Switcher),
+        state if state.starts_with("lines-all-yards-") => Some(OwnSettings::Switcher),
         "demo" => Some(OwnSettings::Demo),
         "switcher-member" => Some(OwnSettings::Member),
         "member-pair" => Some(OwnSettings::MemberPair),
@@ -997,7 +1019,9 @@ fn usage_status_shot(third: bool) -> String {
 /// The usage panel's yard: Anthropic under the yard's login and under the
 /// reviewers' own, OpenAI, and Moonshot, which is not signed in and tells of
 /// nothing. The store holds yesterday's numbers; the providers say today's.
-fn usage_panel_shot(yard: &Yard) {
+/// With `kept` they said it three hours ago, and Anthropic's read under the
+/// yard's login has failed since, the others' not.
+fn usage_panel_shot(yard: &Yard, kept: bool) {
     let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
     let mut providers: serde_json::Value = serde_json::from_str(&providers_ledger_shot()).unwrap();
     for kind in providers["result"]["kinds"].as_array_mut().unwrap() {
@@ -1044,14 +1068,27 @@ fn usage_panel_shot(yard: &Yard) {
         told("codex", "ambient", "prolite", codex(29))
     ]);
     yard.answer("ProviderStatus", &status.to_string());
-    let now = |plan: &str, windows: serde_json::Value| json!({"source": "aiquokka", "asked_at": at(0), "plan": plan, "windows": windows});
-    yard.answer(
-        "Limits",
-        &json!({"result": {"limits": [
-            {"provider": "claude", "limits": now(max, claude(61, 8, 60 * 99))},
+    let said = |asked: i64, plan: &str, windows: serde_json::Value| json!({"source": "aiquokka", "asked_at": at(asked), "plan": plan, "windows": windows});
+    let now = |plan: &str, windows: serde_json::Value| said(0, plan, windows);
+    let whole = |claude: serde_json::Value| {
+        json!({"result": {"limits": [
+            claude,
             {"provider": "codex", "limits": now("prolite", codex(35))},
             {"provider": "kimi", "limits_unknown": "source aiquokka: not logged in"}]}})
-        .to_string(),
+        .to_string()
+    };
+    if kept {
+        let earlier = said(-180, max, claude(53, 8, 60 * 99));
+        let earlier = json!({"provider": "claude", "limits": earlier});
+        yard.answer_once_status("Limits", 200, &whole(earlier));
+    }
+    yard.answer(
+        "Limits",
+        &whole(match kept {
+            true => json!({"provider": "claude", "limits_unknown":
+                "source aiquokka: limits command aiquokka claude --json: exit status 1; its stderr ended: 429 Too Many Requests"}),
+            false => json!({"provider": "claude", "limits": now(max, claude(61, 8, 60 * 99))}),
+        }),
     );
     yard.answer_for(
         "Limits",
@@ -1532,17 +1569,126 @@ fn routes_shot() -> String {
     .to_string()
 }
 
-/// What the yard answers `Routes` in `agents-routing-lines`: 71 routes, each
-/// one of six depots' own, and no yard default.
-fn line_routes_shot() -> String {
-    let depots = ["yardr", "footplate", "web", "signalbox", "docs", "design"];
-    let routes: Vec<serde_json::Value> = (0..71)
-        .map(|n| {
-            json!({"id": format!("r-{n}"), "stage": "new", "depot": depots[n % depots.len()],
-                "group": "builders"})
-        })
-        .collect();
-    json!({"result": routes}).to_string()
+/// The yards of the `agents-routing-lines`, `-both`, `-stage`, `-failed` and
+/// `-none` shots: eight depots, one of them with two lines, whose routes are
+/// 70 of their own; with `wide` beside them three yard-wide ones to people at
+/// three stages and, at one, one for every depot's builders; or none at all.
+fn routed_shot(yard: &crate::fake::Yard, state: &str) {
+    const LINE: &[&str] = &[
+        "backlog", "decide", "new", "review", "eyes", "approved", "land", "merged!",
+    ];
+    const FIX: &[&str] = &["new", "review", "land", "merged!"];
+    type Lines = &'static [(&'static str, &'static str, &'static [&'static str])];
+    const ONE: Lines = &[("default", "", LINE)];
+    const TWO: Lines = &[("default", "", LINE), ("quick-fix", "bug", FIX)];
+    let depots: [(&str, Lines); 8] = [
+        ("footplate", TWO),
+        ("yardr", ONE),
+        ("signalbox", ONE),
+        ("yardr-design", ONE),
+        ("web", ONE),
+        ("docs", ONE),
+        ("fahrplan-exports", ONE),
+        ("tools", ONE),
+    ];
+    let group = |name: &str, kind: &str, model: &str, limit: u32| {
+        json!({"name": name, "runner": "herdr", "limit": limit,
+            "config": {"kind": kind, "model": model}})
+    };
+    let groups = json!([
+        group("builders", "claude", "claude-opus-5-5", 3),
+        group("codex-builders", "codex", "gpt-5.5", 2),
+        group("reviewers", "claude", "", 2),
+        group("muse-eyes", "muse", "", 0),
+        {"name": "elders", "runner": "manual", "limit": 1, "config": {}, "members": ["jo", "sam"]},
+        {"name": "jo", "runner": "manual", "limit": 1, "config": {}, "members": ["jo"]},
+        {"name": "lander", "runner": "exec", "limit": 1, "config": {}},
+        {"name": "north", "runner": "peer", "limit": 1, "config": {"peer": "north"}}]);
+    let takes = |group: &str| json!([{"group": group, "state": "takes"}]);
+    let held = "Claude's Weekly window is 91% used, the route asks under 80";
+    let mut routes: Vec<serde_json::Value> = Vec::new();
+    if matches!(state, "agents-routing-both" | "agents-routing-stage") {
+        for (id, stage, group) in [("backlog", "backlog", "elders"), ("decide", "decide", "jo")] {
+            routes.push(
+                json!({"id": format!("w-{id}"), "stage": stage, "originator": "any",
+                "group": group, "now": takes(group)}),
+            );
+        }
+        routes.push(json!({"id": "w-p0", "stage": "new", "bead_priority": 0,
+            "originator": "any", "group": "elders", "now": takes("elders")}));
+        routes.push(json!({"id": "w-new", "stage": "new", "group": "elders",
+            "now": takes("elders")}));
+    }
+    // Nine of each depot's own but the last two, which have eight.
+    for (at, (depot, _)) in depots.iter().enumerate() {
+        let mut own = |stage: &str, id: &str, more: serde_json::Value| {
+            let mut route = json!({"id": format!("{depot}-{id}"), "stage": stage, "depot": depot});
+            for (key, value) in more.as_object().unwrap() {
+                route[key] = value.clone();
+            }
+            if route["now"].is_null() {
+                route["now"] = takes(route["group"].as_str().unwrap());
+            }
+            routes.push(route);
+        };
+        own(
+            "new",
+            "docs",
+            json!({"label": "docs", "group": "codex-builders"}),
+        );
+        if at < 6 {
+            own("new", "sam", json!({"originator": "sam", "group": "north"}));
+        }
+        own(
+            "new",
+            "new",
+            json!({"group": "builders", "when": "Weekly<80",
+            "else": [{"name": "codex-builders", "when": "5h<90"}, {"name": "wait"}],
+            "now": [{"group": "builders", "state": "held", "why": held},
+                    {"group": "codex-builders", "state": "takes"}]}),
+        );
+        own(
+            "review",
+            "review",
+            json!({"originator": "any", "group": "reviewers"}),
+        );
+        own(
+            "eyes",
+            "eyes",
+            json!({"originator": "any", "group": "muse-eyes",
+            "now": [{"group": "muse-eyes", "state": "paused"}]}),
+        );
+        own(
+            "land",
+            "land",
+            json!({"originator": "any", "group": "lander"}),
+        );
+        own(
+            "review",
+            "security",
+            json!({"label": "security", "originator": "any",
+            "group": "elders"}),
+        );
+        own(
+            "approved",
+            "sam-ok",
+            json!({"originator": "sam", "group": "elders"}),
+        );
+        own(
+            "land",
+            "hotfix",
+            json!({"bead_priority": 0, "originator": "any",
+            "group": "lander"}),
+        );
+    }
+    match state {
+        "agents-routing-none" => yard.routed(&groups, &depots, &json!([])),
+        _ => yard.routed(&groups, &depots, &json!(routes)),
+    }
+    if state == "agents-routing-failed" {
+        let locked = json!({"error": {"code": "error", "message": "the store is locked: another yardr writes to it"}});
+        yard.answer_for("Line", "depot", "footplate", &locked.to_string());
+    }
 }
 
 /// The machine's conditions of the frame's routes, as the yard keeps them.
@@ -1810,6 +1956,10 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-prompt"
             | "agents-routing"
             | "agents-routing-lines"
+            | "agents-routing-both"
+            | "agents-routing-stage"
+            | "agents-routing-failed"
+            | "agents-routing-none"
             | "agents-routing-new"
             | "agents-routing-edit"
             | "agents-routing-edit-pick"
@@ -2172,11 +2322,16 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
             opens_here();
         }
         // Beads of their own in both, for All Yards over them.
-        if state == "lines-all-yards" {
+        if state.starts_with("lines-all-yards") {
             for (yard, of) in [(&adventuretime, 0), (&plantime, 2)] {
                 let (_, _, mail, asks, minutes, beads) = &DEMO_YARDS[of];
                 demo_yard(yard, *mail, *asks, *minutes, beads);
             }
+        }
+        if state.starts_with("lines-all-yards-") {
+            triage_shot(&plantime);
+            adventuretime.answer("OwnBeads", r#"{"result": []}"#);
+            adventuretime.answer("BeadMoves", r#"{"result": null}"#);
         }
         shot.extra = vec![
             std::sync::Arc::new(adventuretime),
@@ -2693,6 +2848,33 @@ fn demo_yard(
         &json!({"result": {"travelling": beads.len(),
                            "depots": [{"name": "work", "flows": [flow]}]}})
         .to_string(),
+    );
+}
+
+/// The beads of plantime in the `lines-all-yards-…` shots: one held, one
+/// blocked, which the person filed, and one that is worked.
+fn triage_shot(yard: &Yard) {
+    let at = (chrono::Utc::now() - chrono::Duration::hours(26)).to_rfc3339();
+    let row = |bead: &str, title: &str, remark: &str, worker: &str| {
+        json!({"bead": bead, "title": title, "remark": remark, "worker": worker,
+               "working": !worker.is_empty(), "entered_stage_at": at})
+    };
+    let stages = json!([
+        {"stage": "build", "beads": [
+            row("bo-14", "Match the invoices", "blocked by bo-12", ""),
+            row("bo-15", "Report for the board", "", "books-build-2")]},
+        {"stage": "review", "beads": [
+            row("bo-12", "Close the month", "held by yardmaster", "")]}]);
+    let flow = json!({"name": "default", "type": "", "stages": stages});
+    yard.answer(
+        "Flows",
+        &json!({"result": {"travelling": 3, "depots": [{"name": "books", "flows": [flow]}]}})
+            .to_string(),
+    );
+    yard.answer("BeadMoves", r#"{"result": null}"#);
+    yard.answer(
+        "OwnBeads",
+        r#"{"result": [{"id": "bo-14", "created_by": "jo"}]}"#,
     );
 }
 
@@ -3279,7 +3461,8 @@ fn populate(yard: &Yard, state: &str) {
         // The shared pieces, drawn beside a list that is full.
         "pieces" => "crew",
         // The crew's yard, with the panel of the providers' usage open.
-        "rail-usage" => "crew",
+        // The page over the same yard, and both with a read that failed.
+        "rail-usage" | "rail-usage-kept" | "agents-usage" | "agents-usage-kept" => "crew",
         // Build over the same line, with what a refusal or a failed read
         // leaves on it.
         "build-rename-refused" => "build-rename",
@@ -3330,8 +3513,8 @@ fn populate(yard: &Yard, state: &str) {
         yard.answer("Providers", &providers_ledger_shot());
         yard.answer("ProviderStatus", &usage_status_shot(true));
     }
-    if asked == "rail-usage" {
-        usage_panel_shot(yard);
+    if asked.starts_with("rail-usage") || asked.starts_with("agents-usage") {
+        usage_panel_shot(yard, asked.ends_with("-kept"));
     }
     yard.answer(
         "Settings",
@@ -3843,6 +4026,13 @@ fn populate(yard: &Yard, state: &str) {
         | "switcher-shut"
         | "switcher-many"
         | "lines-all-yards"
+        | "lines-all-yards-menu-working"
+        | "lines-all-yards-menu-held"
+        | "lines-all-yards-menu-waiting"
+        | "lines-all-yards-menu-blocked"
+        | "lines-all-yards-ask"
+        | "lines-all-yards-withdraw"
+        | "lines-all-yards-filter"
         | "switcher-member"
         | "member-pair"
         | "about"
@@ -3861,6 +4051,10 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-prompt"
         | "agents-routing"
         | "agents-routing-lines"
+        | "agents-routing-both"
+        | "agents-routing-stage"
+        | "agents-routing-failed"
+        | "agents-routing-none"
         | "agents-routing-new"
         | "agents-routing-edit"
         | "agents-routing-edit-pick"
@@ -4061,10 +4255,11 @@ fn populate(yard: &Yard, state: &str) {
                         yard.answer_for("Line", "depot", depot, &group_prompts_line(depot));
                     }
                 }
-                "agents-routing-lines" => {
-                    yard.answer("Groups", &groups_shot());
-                    yard.answer("Routes", &line_routes_shot());
-                }
+                "agents-routing-lines"
+                | "agents-routing-both"
+                | "agents-routing-stage"
+                | "agents-routing-failed"
+                | "agents-routing-none" => routed_shot(yard, state),
                 "agents-routing-new"
                 | "agents-routing-edit"
                 | "agents-routing-edit-pick"
@@ -9133,6 +9328,13 @@ mod tests {
                 | "switcher-shut"
                 | "switcher-many"
                 | "lines-all-yards"
+                | "lines-all-yards-menu-working"
+                | "lines-all-yards-menu-held"
+                | "lines-all-yards-menu-waiting"
+                | "lines-all-yards-menu-blocked"
+                | "lines-all-yards-ask"
+                | "lines-all-yards-withdraw"
+                | "lines-all-yards-filter"
                 | "switcher-member"
                 | "member-pair"
                 | "about"
@@ -9151,6 +9353,10 @@ mod tests {
                 | "agents-prompt"
                 | "agents-routing"
                 | "agents-routing-lines"
+                | "agents-routing-both"
+                | "agents-routing-stage"
+                | "agents-routing-failed"
+                | "agents-routing-none"
                 | "agents-routing-new"
                 | "agents-routing-edit"
                 | "agents-routing-edit-pick"
@@ -10142,7 +10348,8 @@ mod tests {
                     assert!(loaded.crew.is_empty(), "{state}");
                     assert!(loaded.peers.is_empty(), "{state}");
                 }
-                "crew" | "pieces" | "rail-usage" => {
+                "crew" | "pieces" | "rail-usage" | "rail-usage-kept" | "agents-usage"
+                | "agents-usage-kept" => {
                     // The sidebar's groups full: three crew with their
                     // states, three of the linked yard, two people, three
                     // unread notices, one open ask, and one of jo's beads

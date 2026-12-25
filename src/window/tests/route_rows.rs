@@ -352,8 +352,11 @@ fn a_question_about_a_route_stands_at_its_row(cx: &mut TestAppContext) {
             bounds_of(cx, "agents pane"),
             bounds_of(cx, "agents route r-7"),
         );
+        // One with more groups than the smallest pane has lines for stands
+        // from its top, where its ⋯ is.
+        let bottom = pane.bottom().max(pane.top() + row.size.height);
         assert!(
-            pane.top() <= row.top() && row.bottom() <= pane.bottom(),
+            pane.top() <= row.top() && row.bottom() <= bottom,
             "{row:?} {pane:?}"
         );
     };
@@ -397,25 +400,16 @@ fn a_question_about_a_route_stands_at_its_row(cx: &mut TestAppContext) {
     }
 }
 
-/// A yard with no default route says so in the middle of the page, under the
-/// page's own title: with no route at all that alone, and with its lines' own
-/// how many those are, its "Lines" leaving the view for them.
+/// A yard with no route at all says so in the middle of the page, under the
+/// page's own title: what that means, and its "Lines" leaving the view for
+/// where they are set.
 #[gpui::test]
 fn a_yard_with_no_route_says_so(cx: &mut TestAppContext) {
     let yard = a_yard_of_bands();
     yard.answer("Routes", r#"{"result": []}"#);
-    let (_, cx) = on_the_page(&yard, "routing", "agents routes none", cx);
+    let (view, cx) = on_the_page(&yard, "routing", "agents routes none", cx);
     assert!(!drawn(cx, "agents routes") && !drawn(cx, "agents quiet"));
     assert!(!drawn(cx, "agents head stage") && drawn(cx, "agents title"));
-    assert!(!drawn(cx, "agents routes in lines"));
-
-    let yard = a_yard_of_bands();
-    yard.answer(
-        "Routes",
-        r#"{"result": [{"id": "r-own", "stage": "new", "depot": "web", "group": "builders"}]}"#,
-    );
-    let (view, cx) = on_the_page(&yard, "routing", "agents routes in lines", cx);
-    assert!(drawn(cx, "agents routes none") && !drawn(cx, "agents route r-own"));
     // At the window's floor the sentence wraps in the pane, over three lines
     // or more, and is not cut at its edge.
     cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
