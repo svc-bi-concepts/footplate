@@ -24834,6 +24834,10 @@ mod tests {
         assert_eq!(decide_line(&cards, 0), "2 to answer");
         assert_eq!(decide_line(&cards, 1), "2 to answer, 1 new");
         assert_eq!(decide_line(&cards[2..], 0), "none");
+        // Two asks of one bead are one in the head, and the words say so.
+        let twice = [cards[0].clone(), cards[0].clone()];
+        assert_eq!(decide_line(&twice, 0), "1 bead with 2 questions");
+        assert_eq!(decide_line(&twice, 2), "1 bead with 2 questions, 2 new");
         assert_eq!(decide_parked_line(&cards), "2 to triage, 1 to move");
         assert_eq!(decide_parked_line(&cards[3..]), "2 to triage");
         assert_eq!(decide_parked_line(&cards[2..3]), "1 to move");
