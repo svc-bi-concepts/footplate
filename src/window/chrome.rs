@@ -4575,19 +4575,22 @@ impl Footplate {
         if session != self.session {
             return;
         }
-        let shown = self.agents_shown();
+        let view = self.agents_shown();
+        // The usage panel's Sign In asks for one too, wherever it floats.
+        let panel = self.usage_asked.is_some() && self.usage_shown();
         let Some(model) = self.model.as_mut() else {
             return;
         };
-        if !shown {
+        if !view && !panel {
             model.drop_provider_card();
             return;
         }
         if let Some((bead, ask)) = model.provider_card_ready() {
+            self.usage_open = false;
             self.open_card(bead, ask, cx);
             // It opens as the yard files it, whatever is pressed then.
             self.card_shows(cx);
-            self.filed_from = Some(model::Show::Providers);
+            self.filed_from = view.then_some(model::Show::Providers);
         }
     }
 
@@ -5599,6 +5602,16 @@ impl Footplate {
                 // what it says: the yard answers from its store, so it is
                 // cheap. What an answer asks for is the one more read that
                 // events made while it was out are owed.
+                Effect::Limits { generation, groups } => self.ask_in(
+                    session,
+                    cx,
+                    move |client, _| client.limits(&groups),
+                    move |this, read, cx| {
+                        this.change_in(session, cx, |m| {
+                            m.limits_read(generation, read, chrono::Utc::now())
+                        })
+                    },
+                ),
                 Effect::ProviderStatus { generation } => self.ask_in(
                     session,
                     cx,

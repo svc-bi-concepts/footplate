@@ -1197,16 +1197,25 @@ The window, its state and the yard:
     its tooltip says of it (`gear_tip`).
   - `src/window/usage.rs`: how far the providers are used, at the rail's foot
     in every view (`rail_usage`), from the `ProviderStatus` the Providers page
-    reads, so the operator's window alone has it: one group of rings, one
+    reads, so the operator's window alone has it, and from the providers
+    themselves (`Limits`), which `sync_usage` has the yard ask once what they
+    said has aged (`FRESH_OPEN`, `FRESH_RINGS`; `model::lay_limits` puts the
+    newer of the two in place): one group of rings, one
     inside another, as high as a tile (`RAIL_RINGS`), a ring for each of the
     three providers used furthest (`usage_meters`, which also keeps a
     provider's place, all that tells one ring from another) drawn by `ring`
     over `ring_radius` and `ring_arc`. Their tooltip names each by its place
     (`Tip::rows`, `ring_places`). A press floats `usage_panel`
-    (`Footplate::usage_open`) with each provider's logo (`provider_logo`,
-    `assets/providers/`), plan, age and windows, their bars drawn as the rings
-    are, and a link to the Providers
-    page. The rows, rings and notes are plain functions.
+    (`Footplate::usage_open`) with a card for each provider and login
+    (`usage_rows`), which all say the same things: logo (`provider_logo`,
+    `assets/providers/`), plan, age, whose login it is and who works on it
+    (`users_of`), and its windows, their bars drawn as the rings are, and a
+    link to the Providers page. Two answers that say the same are one card, and
+    a provider in use that is not signed in has one with no window. The yard's
+    own login is signed in to from its card (`sign_in_of`,
+    `sign_in_from_usage`): the yard files the step's card, which `step_card_in`
+    opens in Decide while the panel stands. The rows, rings and notes are plain
+    functions.
   - `src/window/views.rs`: the rail's views (`View`, `plugin_rail`: the
     enabled Lines views among them), and the round the brackets step
     (`next_stop`), in which Work stands first and the Pages last. What the
@@ -1369,8 +1378,9 @@ The window, its state and the yard:
   The Yard view's reads are asked together by `Model::ask_agents`: as the
   window becomes the operator's, as the yard is read whole and as the view
   opens. The yard runs its agents to answer `Providers`, for up to 20 seconds,
-  so no event asks that one (`Model::ask_providers`); a sign-in removed on the
-  Providers page and its Try Again do. It answers `ProviderStatus`, `Groups`
+  so no event but a sign-in that was made asks that one
+  (`Model::ask_providers`); a sign-in removed on the Providers page and its Try
+  Again do. It answers `ProviderStatus`, `Groups`
   and `Routes` from its store, so those are read again on the events that
   change them (`Model::status_changed`, `Model::groups_changed`): one read at
   once, and one more when it is back if events came meanwhile. An answer older
@@ -1393,7 +1403,9 @@ The window, its state and the yard:
   string of the body's bytes), and nothing of what `Client::login_code`
   answers is quoted in an error. `Client::providers` has the yard run its
   agents and can take 20 seconds; `provider_status`, `groups` and `routes` are
-  answered from its store and cheap. A `Route` with no depot is a yard
+  answered from its store and cheap. `Client::limits` has the yard ask the
+  providers themselves, for up to 30 seconds: once for its own login and once
+  for each group named, whose refusal is that group's entry alone. A `Route` with no depot is a yard
   default; `Route::links` yields its chain, where the name `WAIT` ends it, and
   `now` is a `LinkNow` for each link up to the one that takes, cannot be
   judged or waits, empty from a yard before it. `Client::provider_step`

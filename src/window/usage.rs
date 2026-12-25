@@ -1,16 +1,22 @@
 //! How far the yard's LLM providers are used, at the rail's foot in every
 //! view: from the `ProviderStatus` the Yard view's Providers page reads, so
-//! it stands for the operator's window alone and asks the yard nothing of its
-//! own. `rail_usage` is one group of rings, a ring for each of up to three
-//! providers, filled by its window used furthest (`usage_meters`); under the
-//! pointer it names each of them, and a press floats a panel at the rail's
-//! right (`agents::kit_hang_beside`) with each provider's plan, when the yard
-//! last told of it and its windows, each with its bar as the ring is drawn,
-//! the pace's tick, the percent and what the provider says of its pace and
-//! reset (`window_note`), and a link to that page. The rows, the rings' shares
-//! and their arcs are plain functions, tested with no screen.
+//! it stands for the operator's window alone, and from the providers
+//! themselves, which `sync_usage` has the yard ask (`Limits`), since what the
+//! yard's store holds can be a day old. `rail_usage` is one group of rings, a
+//! ring for each of up to three providers, filled by its window used furthest
+//! (`usage_meters`); under the pointer it names each of them, and a press
+//! floats a panel at the rail's right (`agents::kit_hang_beside`). Every
+//! provider in it says the same things in the same places: its plan and how
+//! new its numbers are, whose login it is and who works on it, and its
+//! windows, each with its bar as the ring is drawn, the pace's tick, the
+//! percent and what the provider says of its pace and reset (`window_note`).
+//! Two answers that say the same are one card. The yard's own login is signed
+//! in to from its card (`sign_in_from_usage`), which has the yard file its
+//! card in Decide and types nothing here. The rows, the rings' shares and
+//! their arcs are plain functions, tested with no screen.
 
 use std::fmt::Display;
+use std::time::Duration;
 
 use chrono::{DateTime, TimeZone};
 use gpui::{
@@ -18,15 +24,23 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative, rems,
 };
 
+use gpui_kit::component::Disableable as _;
+
 use super::Footplate;
 use super::agents::{EDIT_TALL, kit_hang_beside, popped};
 use super::metrics::{
-    RADIUS_CONTROL, RAIL, RAIL_FILL_X, RAIL_FILL_Y, RAIL_RING, RAIL_RINGS, RAIL_RINGS_GAP,
+    CONTROL_ROW_H, RADIUS_CONTROL, RAIL, RAIL_FILL_X, RAIL_FILL_Y, RAIL_RING, RAIL_RINGS,
+    RAIL_RINGS_GAP,
 };
-use super::providers::{WindowRow, as_of_line, login_words, provider_label, window_row};
-use super::ui::{button_bezel, in_row, tip_of, tip_words, tipped_row};
+use super::providers::{
+    OPEN_IN_DECIDE, WindowRow, as_of_line, can_sign_in, login_words, next, provider_label,
+    window_row,
+};
+use super::ui::{button_bezel, button_plain, in_row, tip_of, tip_words, tipped_row};
+use super::words::capital;
 use super::yard::YardEntry;
-use crate::api::{ProviderStatus, Providers};
+use crate::api::{ProviderKind, ProviderLimits, ProviderStatus, Providers};
+use crate::model::{AMBIENT, Model, ProviderStep, StepCard};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 
@@ -44,6 +58,26 @@ const AMOUNT_WIDE: f32 = 3.5;
 const RINGS_AWAY: f32 = 0.45;
 /// What stands for a provider whose read failed.
 const NOT_READ: &str = "usage not read";
+/// How old the providers' own numbers get before the yard asks them again:
+/// while the panel is open, and while only the rings show. The yard asks a
+/// provider at most once a minute.
+const FRESH_OPEN: Duration = Duration::from_secs(60);
+const FRESH_RINGS: Duration = Duration::from_secs(10 * 60);
+/// How many who work on a login its card names.
+const NAMED: usize = 3;
+
+/// How a provider's card signs the yard in to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SignIn {
+    /// The harness kind the yard signs in.
+    pub kind: String,
+    /// `SignInAgain` where it is signed in, or was until the sign-in was lost.
+    pub step: ProviderStep,
+    /// Why the provider needs it, or empty where it works as it is.
+    pub needed: &'static str,
+    /// The card of it that waits in Decide.
+    pub card: Option<(String, u64)>,
+}
 
 /// One provider's usage under one login, as the panel says it.
 #[derive(Debug, PartialEq, Eq)]
@@ -63,11 +97,15 @@ pub(crate) struct UsageOf {
     pub models: Vec<String>,
     /// The provider's word, which its logo is drawn by ([`provider_logo`]).
     pub word: String,
-    /// The maker's label alone, and the login's words where the yard told
-    /// several of the provider (else empty): the panel's head says the two
-    /// apart, with the account between them.
+    /// The maker's label alone.
     pub name: String,
+    /// Whose login it is, and the groups and crew that work on it, where
+    /// they are known.
     pub login: String,
+    pub users: Vec<String>,
+    /// How the yard signs in to it; none for a group's own login, which is
+    /// in the group's env file.
+    pub sign_in: Option<SignIn>,
     /// The kind of account the plan is, as a tag: `Max 20x`, `Team`,
     /// `Personal` ([`account_tag`]); empty where the yard told no plan.
     pub account: String,
@@ -143,17 +181,108 @@ fn logo(word: &str, size: f32, color: gpui::Rgba) -> Option<gpui::Svg> {
     })
 }
 
+/// A window's label under its model's name, which it needs no more: `Weekly`
+/// for `Weekly Fable`. A label that is the model's name alone stands.
+fn without_model(label: &str, model: &str) -> String {
+    let left: Vec<&str> = (label.split_whitespace())
+        .filter(|word| !(model.split_whitespace()).any(|named| named.eq_ignore_ascii_case(word)))
+        .collect();
+    match left.is_empty() {
+        true => label.trim().to_string(),
+        false => left.join(" "),
+    }
+}
+
+/// The provider word `kind` is read by: the one its source names, or the
+/// first its groups and crew burn, or the kind itself.
+fn word_of<'a>(kind: &'a ProviderKind, status: &'a ProviderStatus) -> &'a str {
+    let read = (status.kinds.iter())
+        .find(|read| read.kind == kind.kind)
+        .map(|read| read.provider.as_str());
+    let burnt = (kind.groups.iter().chain(&kind.crew)).map(|used| used.provider.as_str());
+    (read.into_iter().chain(burnt))
+        .find(|word| !word.is_empty())
+        .unwrap_or(&kind.kind)
+}
+
+/// The groups and the crew that work on `word` under the yard's own login:
+/// each but the groups of `own`, which have theirs.
+fn users_of(
+    word: &str,
+    own: &[&String],
+    status: &ProviderStatus,
+    providers: &Providers,
+) -> Vec<String> {
+    let mut named: Vec<String> = Vec::new();
+    for kind in providers.kinds.iter().filter(|kind| kind.in_use) {
+        for used in kind.groups.iter().chain(&kind.crew) {
+            let burns = match used.provider.as_str() {
+                "" => word_of(kind, status),
+                burns => burns,
+            };
+            if burns == word && !own.contains(&&used.name) && !named.contains(&used.name) {
+                named.push(used.name.clone());
+            }
+        }
+    }
+    named
+}
+
+/// How the yard signs in to `word`: by the kind that needs it, else by the
+/// first it can sign in.
+fn sign_in_of(
+    word: &str,
+    status: &ProviderStatus,
+    providers: &Providers,
+    cards: &[StepCard],
+) -> Option<SignIn> {
+    let kinds = (providers.kinds.iter())
+        .filter(|kind| kind.in_use && can_sign_in(kind) && word_of(kind, status) == word);
+    let mut ways: Vec<SignIn> = kinds
+        .map(|kind| {
+            let lost = status.signed_out.iter().any(|out| out.kind == kind.kind);
+            let (step, needed) = match (lost, kind.signed_in.is_empty()) {
+                (true, _) => (ProviderStep::SignInAgain, "Sign-in lost"),
+                (false, true) => (ProviderStep::SignIn, "Not signed in"),
+                (false, false) => (ProviderStep::SignInAgain, ""),
+            };
+            SignIn {
+                kind: kind.kind.clone(),
+                step,
+                needed,
+                card: next(&kind.kind, step, cards).card,
+            }
+        })
+        .collect();
+    let at = (ways.iter().position(|way| !way.needed.is_empty())).unwrap_or(0);
+    (at < ways.len()).then(|| ways.swap_remove(at))
+}
+
 /// The panel's rows, in the yard's order: each answer of the status that
-/// has a window to show or that failed.
+/// has a window to show or that failed, two of one provider that say the same
+/// as one, and then each provider in use that told of nothing since it is not
+/// signed in.
 pub(crate) fn usage_rows<Tz: TimeZone>(
     status: &ProviderStatus,
     providers: Option<&Providers>,
+    cards: &[StepCard],
     now: &DateTime<Tz>,
 ) -> Vec<UsageOf>
 where
     Tz::Offset: Display,
 {
-    status
+    let own = |word: &str| -> Vec<&String> {
+        (status.limits.iter())
+            .filter(|limits| limits.provider == word)
+            .flat_map(|limits| &limits.groups)
+            .collect()
+    };
+    let users = |word: &str| {
+        providers.map_or_else(Vec::new, |known| users_of(word, &own(word), status, known))
+    };
+    let ambient = |limits: &ProviderLimits| matches!(limits.login.as_str(), "" | AMBIENT);
+    let sign_in = |word: &str| providers.and_then(|known| sign_in_of(word, status, known, cards));
+    let mut rows: Vec<UsageOf> = status
         .limits
         .iter()
         // A source may tell of what is no LLM provider (the machine's own
@@ -173,10 +302,10 @@ where
                 .map(|window| {
                     let model = window.model.trim().to_string();
                     let mut row = window_row(window, now);
-                    // Under its model's name, the label needs it no more.
                     if !model.is_empty() && !window.label.trim().is_empty() {
-                        row.label = window.label.trim().to_string();
+                        row.label = without_model(&window.label, &model);
                     }
+                    row.label = capital(&row.label);
                     (row, model)
                 })
                 .filter(|(row, _)| {
@@ -189,17 +318,8 @@ where
             }
             let word = limits.provider.as_str();
             let name = providers.map_or(word, |known| provider_label(known, word));
-            let several = status
-                .limits
-                .iter()
-                .filter(|other| other.provider == limits.provider)
-                .count()
-                > 1;
             Some(UsageOf {
-                label: match several {
-                    true => format!("{name} {}", login_words(&limits.login)),
-                    false => name.to_string(),
-                },
+                label: name.to_string(),
                 plan: limits.plan.clone(),
                 as_of: as_of_line(&limits.at, now),
                 unread,
@@ -207,14 +327,99 @@ where
                 models,
                 word: word.to_string(),
                 name: name.to_string(),
-                login: match several {
-                    true => login_words(&limits.login).to_string(),
-                    false => String::new(),
+                login: login_words(&limits.login).to_string(),
+                users: match ambient(limits) {
+                    true => users(word),
+                    false => limits.groups.clone(),
                 },
+                sign_in: ambient(limits).then(|| sign_in(word)).flatten(),
                 account: account_tag(&limits.plan),
             })
         })
-        .collect()
+        .collect();
+    // One account behind two logins is one card.
+    let mut at = 0;
+    while at < rows.len() {
+        let same = |row: &UsageOf| {
+            let other = &rows[at];
+            !row.windows.is_empty()
+                && (
+                    &row.word,
+                    &row.account,
+                    &row.windows,
+                    &row.models,
+                    &row.unread,
+                ) == (
+                    &other.word,
+                    &other.account,
+                    &other.windows,
+                    &other.models,
+                    &other.unread,
+                )
+        };
+        let Some(first) = rows[..at].iter().position(same) else {
+            at += 1;
+            continue;
+        };
+        let twin = rows.remove(at);
+        let kept = &mut rows[first];
+        for user in twin.users {
+            if !kept.users.contains(&user) {
+                kept.users.push(user);
+            }
+        }
+        if kept.sign_in.is_none() && twin.sign_in.is_some() {
+            (kept.sign_in, kept.login) = (twin.sign_in, twin.login);
+        }
+    }
+    for at in 0..rows.len() {
+        if (rows.iter())
+            .filter(|row| row.word == rows[at].word)
+            .count()
+            > 1
+        {
+            let whose = match (rows[at].sign_in.is_none(), rows[at].users.as_slice()) {
+                (true, [group]) => format!("({group})"),
+                _ => rows[at].login.clone(),
+            };
+            rows[at].label = format!("{} {whose}", rows[at].name);
+        }
+    }
+    // What is used and not signed in tells of no usage at all.
+    let Some(known) = providers else {
+        return rows;
+    };
+    for kind in known.kinds.iter().filter(|kind| kind.in_use) {
+        let word = word_of(kind, status);
+        let told = (rows.iter()).any(|row| row.word == word && row.sign_in.is_some());
+        let Some(way) = sign_in(word).filter(|way| !told && !way.needed.is_empty()) else {
+            continue;
+        };
+        // Every group has a login of its own: the yard's is missed by none.
+        let users = users(word);
+        if users.is_empty() {
+            continue;
+        }
+        let name = match provider_label(known, word) {
+            same if same == word && !kind.provider.is_empty() => kind.provider.as_str(),
+            label => label,
+        };
+        rows.push(UsageOf {
+            label: name.to_string(),
+            plan: String::new(),
+            as_of: String::new(),
+            unread: String::new(),
+            windows: Vec::new(),
+            models: Vec::new(),
+            word: word.to_string(),
+            name: name.to_string(),
+            login: login_words(AMBIENT).to_string(),
+            users,
+            sign_in: Some(way),
+            account: String::new(),
+        });
+    }
+    rows
 }
 
 /// How many providers have a ring at the most.
@@ -271,9 +476,12 @@ pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
                     number: String::new(),
                     filled: 0.,
                     used_up: false,
-                    tip: match row.unread.is_empty() {
-                        false => format!("{} · {NOT_READ}", row.label),
-                        true => row.label.clone(),
+                    tip: match (&row.sign_in, row.unread.is_empty()) {
+                        (Some(way), _) if !way.needed.is_empty() => {
+                            format!("{} · {}", row.label, way.needed.to_lowercase())
+                        }
+                        (_, false) => format!("{} · {NOT_READ}", row.label),
+                        (_, true) => row.label.clone(),
                     },
                     as_of: row.as_of.clone(),
                 };
@@ -337,7 +545,7 @@ fn ring_arc(filled: f32, radius: f32) -> Option<(f32, f32)> {
 }
 
 /// What a window's row says beside its bar: of its pace (`pace 40%`,
-/// `over pace`, `used up`), of its reset (`resets 14:30`, or `until 14:30`
+/// `over pace of 40%`, `used up`), of its reset (`resets 14:30`, or `until 14:30`
 /// while it is used up), and whether it is a warning. Each is empty where
 /// the provider does not say.
 pub(crate) fn window_note(window: &WindowRow) -> (String, String, bool) {
@@ -346,9 +554,9 @@ pub(crate) fn window_note(window: &WindowRow) -> (String, String, bool) {
         return ("used up".to_string(), window.reset.clone(), true);
     }
     let pace = match (window.over(), window.target) {
-        (true, _) => "over pace".to_string(),
-        (false, Some(target)) => format!("pace {target}%"),
-        (false, None) => String::new(),
+        (true, Some(target)) => format!("over pace of {target}%"),
+        (_, Some(target)) => format!("pace {target}%"),
+        (_, None) => String::new(),
     };
     let reset = match window.reset.is_empty() {
         true => String::new(),
@@ -535,14 +743,64 @@ impl Footplate {
         self.usage_open && self.rail_told().is_some()
     }
 
+    /// Has the yard ask the providers how far they are used, where what they
+    /// last said has aged: the store the rings are drawn from is written as a
+    /// share moves and not as it is read. Not for a window behind another.
+    pub(crate) fn sync_usage(&mut self, cx: &mut Context<Self>) {
+        let told = self.model.as_ref().is_some_and(Model::limits_told);
+        if !self.front || self.down.is_some() || self.first_run.is_some() || !told {
+            self.usage_again = None;
+            return;
+        }
+        let age = match self.usage_shown() {
+            true => FRESH_OPEN,
+            false => FRESH_RINGS,
+        };
+        if (self.model.as_ref()).is_some_and(|m| m.limits_older_than(age)) {
+            self.change(cx, Model::ask_limits);
+        }
+        // A window that nothing else draws again comes back here by itself.
+        if self.usage_again.as_ref().is_none_or(|(of, _)| *of != age) {
+            let again = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(age).await;
+                this.update(cx, |this, cx| {
+                    this.usage_again = None;
+                    cx.notify();
+                })
+                .ok();
+            });
+            self.usage_again = Some((age, again));
+        }
+    }
+
+    /// The panel's Sign In: the yard files its card of `step`, which opens in
+    /// Decide and leads the login from there.
+    pub(super) fn sign_in_from_usage(
+        &mut self,
+        kind: &str,
+        step: ProviderStep,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.model.as_ref()).is_none_or(|m| m.provider_step_out().is_some()) {
+            return;
+        }
+        self.next_provider_act();
+        self.usage_asked = Some(kind.to_string());
+        self.change(cx, |m| m.provider_step(kind, step));
+        cx.notify();
+    }
+
     /// The open yard's providers for the rings at the rail's foot: none in
-    /// the first run, nor where no window of any of them has a percent.
+    /// the first run, nor where no window of any of them has a percent and
+    /// none is to be signed in to.
     fn rail_told(&self) -> Option<Vec<UsageOf>> {
         let model = self.model.as_ref().filter(|_| self.first_run.is_none())?;
         let now = chrono::Local::now();
-        let rows = usage_rows(model.provider_status()?, model.providers(), &now);
+        let (status, cards) = (model.provider_status()?, model.step_cards());
+        let rows = usage_rows(status, model.providers(), &cards, &now);
         let told = |row: &UsageOf| {
             (row.windows.iter()).any(|window| window.used_up || window.percent.is_some())
+                || (row.sign_in.iter()).any(|way| !way.needed.is_empty())
         };
         rows.iter().any(told).then_some(rows)
     }
@@ -626,6 +884,7 @@ impl Footplate {
             .py(px(RAIL_FILL_Y))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.usage_open = !this.usage_open;
+                this.usage_asked = None;
                 cx.notify();
             }))
             .child(fill);
@@ -673,13 +932,17 @@ impl Footplate {
                 this.usage_open = false;
                 cx.notify();
             }));
+        // Wider than the words by what a plain button stands out of them, so
+        // that its ground under the pointer is whole.
         let mut blocks = div()
             .id("blocks")
             .min_h_0()
+            .mx_neg_2()
+            .px_2()
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_3();
+            .gap_4();
         for (at, row) in rows.iter().enumerate() {
             let mut windows = div().flex().flex_col().gap_2().min_w_0();
             // The windows every model draws from, then each model's own
@@ -748,18 +1011,17 @@ impl Footplate {
                                     .child(row.account.clone())
                                     .tooltip(tip_words(plan).build())
                             }))
-                            .children((!row.login.is_empty()).then(|| {
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .overflow_hidden()
-                                    .text_size(rems(TYPE_META))
-                                    .text_color(palette.faint)
-                                    .child(row.login.clone())
-                            }))
                             .child(div().flex_1())
                             .children((!row.as_of.is_empty()).then(|| faint(row.as_of.clone()))),
                     )
+                    .child(self.usage_login(at, row, palette, cx))
+                    .children(self.usage_refused(row).map(|why| {
+                        div()
+                            .debug_selector(move || format!("usage refused {at}"))
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.warn)
+                            .child(why)
+                    }))
                     .children((!row.unread.is_empty()).then(|| {
                         // The yard's own words of the failure, whole.
                         div()
@@ -772,20 +1034,116 @@ impl Footplate {
             );
         }
         let providers = in_row(button_bezel("usage providers", "Open Providers"));
-        let panel = panel
-            .child(blocks)
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .child(providers.on_click(cx.listener(|this, _, window, cx| {
-                        this.usage_open = false;
-                        this.open_providers(window, cx);
-                    }))),
-            );
+        let read = self.model.as_ref().and_then(|m| match m.limits_asking() {
+            true => Some("Updating\u{2026}".to_string()),
+            false => m.limits_notice().map(capital),
+        });
+        let panel = panel.child(blocks).child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .debug_selector(|| "usage read".to_string())
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .children(read),
+                )
+                .child(providers.on_click(cx.listener(|this, _, window, cx| {
+                    this.usage_open = false;
+                    this.open_providers(window, cx);
+                }))),
+        );
         let hang = self.panel_spots.hang_beside(RAIL_SPOT, EDIT_TALL);
         popped(panel, "usage panel", hang, palette, cx)
+    }
+
+    /// Why the yard refused the sign-in asked for from `row`'s card.
+    fn usage_refused(&self, row: &UsageOf) -> Option<String> {
+        let way = row.sign_in.as_ref()?;
+        (self.usage_asked.as_ref()).filter(|asked| **asked == way.kind)?;
+        let why = self.model.as_ref()?.provider_step_refused(&way.kind)?;
+        Some(capital(why))
+    }
+
+    /// A card's second line: whose login it is and who works on it, or that
+    /// it is to be signed in to, and at its end the way to sign in, quiet
+    /// while the login works. Where the yard's card of it waits already, that
+    /// opens.
+    fn usage_login(
+        &self,
+        at: usize,
+        row: &UsageOf,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let needed = row.sign_in.as_ref().map_or("", |way| way.needed);
+        let mut said = match needed {
+            "" => capital(&row.login),
+            needed => needed.to_string(),
+        };
+        if !row.users.is_empty() {
+            let more = row.users.len().saturating_sub(NAMED);
+            let named = row.users[..row.users.len() - more].join(", ");
+            said = format!("{said} · {named}");
+            if more > 0 {
+                said = format!("{said} and {more} more");
+            }
+        }
+        let words = div()
+            .id(("usage login", at))
+            .debug_selector(move || format!("usage login {at}"))
+            .flex_1()
+            .min_w_0()
+            .text_size(rems(TYPE_META))
+            .text_color(match needed {
+                "" => palette.faint,
+                _ => palette.text,
+            })
+            .child(said)
+            .when(row.users.len() > NAMED, |el| {
+                el.tooltip(tip_words(row.users.join(", ")).build())
+            });
+        let act = row.sign_in.clone().map(|way| {
+            let selector = format!("usage sign in {at}");
+            if let Some((bead, ask)) = way.card {
+                return in_row(button_bezel(selector, OPEN_IN_DECIDE)).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.usage_open = false;
+                        this.open_card(bead.clone(), ask, cx);
+                    },
+                ));
+            }
+            let words = match way.step {
+                ProviderStep::SignIn => "Sign In\u{2026}",
+                _ => "Sign In Again\u{2026}",
+            };
+            // A plain one's words end where the numbers under it do.
+            let quiet = way.needed.is_empty() && row.unread.is_empty();
+            let button = match quiet {
+                true => button_plain(selector, words).mr_neg_2(),
+                false => button_bezel(selector, words),
+            };
+            let out = (self.model.as_ref()).is_none_or(|m| m.provider_step_out().is_some());
+            in_row(button)
+                .disabled(out || self.down.is_some())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.sign_in_from_usage(&way.kind, way.step, cx)
+                }))
+        });
+        // As high with a button as without, so that every card is spaced alike.
+        div()
+            .min_h(rems(CONTROL_ROW_H / 16.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(words)
+            .children(act)
     }
 
     /// Opens the Yard view on its Providers page.
@@ -802,7 +1160,7 @@ impl Footplate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{LimitWindow, ProviderLimits};
+    use crate::api::{LimitWindow, ProviderUse};
 
     #[test]
     fn a_plan_is_tagged_by_the_kind_of_account_it_is() {
@@ -877,6 +1235,123 @@ mod tests {
         assert!(ring_radius(METERS - 1) > RAIL_RING / 2.);
     }
 
+    /// Every card says whose login it is and who works on it, and two of one
+    /// account are one. The yard's own login alone is signed in to from here,
+    /// and a provider that is not signed in has a card with no window.
+    #[test]
+    fn every_card_says_the_same_things() {
+        let now = chrono::Utc::now();
+        let limits = |provider: &str, login: &str, used: f64, groups: &[&str]| ProviderLimits {
+            provider: provider.into(),
+            login: login.into(),
+            plan: "Max".into(),
+            groups: groups.iter().map(|g| g.to_string()).collect(),
+            windows: vec![
+                LimitWindow {
+                    label: "weekly".into(),
+                    used_percent: Some(used),
+                    target_percent: Some(44.),
+                    ..Default::default()
+                },
+                LimitWindow {
+                    label: "Weekly Fable".into(),
+                    model: "Fable".into(),
+                    used_percent: Some(3.),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let used = |name: &str, provider: &str| ProviderUse {
+            name: name.into(),
+            provider: provider.into(),
+            ..Default::default()
+        };
+        let kind = |kind: &str, signed_in: &str, groups: &[&str]| ProviderKind {
+            kind: kind.into(),
+            provider: format!("{kind}'s maker"),
+            in_use: true,
+            installed: Some(true),
+            ways: vec!["Subscription".into()],
+            signed_in: signed_in.into(),
+            groups: groups.iter().map(|name| used(name, kind)).collect(),
+            ..Default::default()
+        };
+        let mut providers = Providers {
+            kinds: vec![
+                kind("claude", "Subscription", &["builders", "reviewers"]),
+                kind("kimi", "", &["testers"]),
+            ],
+            ..Default::default()
+        };
+        providers.kinds[0].crew = vec![used("yardmaster", "claude")];
+        let mut status = ProviderStatus {
+            limits: vec![
+                limits("claude", "ambient", 61., &[]),
+                limits("claude", "env:4f1c", 18., &["reviewers"]),
+            ],
+            ..Default::default()
+        };
+        let rows = usage_rows(&status, Some(&providers), &[], &now);
+        let said: Vec<_> = (rows.iter())
+            .map(|row| {
+                (
+                    row.label.as_str(),
+                    row.login.as_str(),
+                    row.users.join(", "),
+                    row.sign_in.as_ref().map(|way| (way.step, way.needed)),
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (
+                    "claude the yard's login",
+                    "the yard's login",
+                    "builders, yardmaster".to_string(),
+                    Some((ProviderStep::SignInAgain, ""))
+                ),
+                (
+                    "claude (reviewers)",
+                    "a group's own login",
+                    "reviewers".to_string(),
+                    None
+                ),
+                (
+                    "kimi's maker",
+                    "the yard's login",
+                    "testers".to_string(),
+                    Some((ProviderStep::SignIn, "Not signed in"))
+                ),
+            ]
+        );
+        assert_eq!(rows[0].windows[0].label, "Weekly");
+        assert_eq!(
+            (
+                rows[0].models[1].as_str(),
+                rows[0].windows[1].label.as_str()
+            ),
+            ("Fable", "Weekly")
+        );
+
+        // The same account behind both: one card, for all who work on it.
+        status.limits[1] = limits("claude", "env:4f1c", 61., &["reviewers"]);
+        let rows = usage_rows(&status, Some(&providers), &[], &now);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].label, "claude");
+        assert_eq!(rows[0].users, ["builders", "yardmaster", "reviewers"]);
+        assert!(rows[0].sign_in.is_some());
+
+        // A sign-in that was lost says so at its card.
+        status.signed_out = vec![crate::api::SignedOutKind {
+            kind: "claude".into(),
+            ..Default::default()
+        }];
+        let rows = usage_rows(&status, Some(&providers), &[], &now);
+        assert_eq!(rows[0].sign_in.as_ref().unwrap().needed, "Sign-in lost");
+    }
+
     #[test]
     fn the_providers_used_furthest_have_a_ring() {
         let now = chrono::Utc::now();
@@ -904,7 +1379,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let rows = usage_rows(&status, None, &now);
+        let rows = usage_rows(&status, None, &[], &now);
         // A provider with nothing to show has no row.
         assert_eq!(rows.len(), 2);
         assert_eq!(
@@ -920,9 +1395,10 @@ mod tests {
             (0.62, "claude · 5h 62%")
         );
         assert!(!meters[0].used_up && meters[1].filled == 0.12);
+        // Whose login it is stands on every card, one of a provider or two.
         assert_eq!(
             (rows[0].name.as_str(), rows[0].login.as_str()),
-            ("claude", "")
+            ("claude", "the yard's login")
         );
 
         // What the provider does not say is left out of a window's note.
@@ -935,13 +1411,13 @@ mod tests {
         paced.resets_at = (now + chrono::TimeDelta::days(40)).to_rfc3339();
         let (pace, reset, warn) = window_note(&window_row(&paced, &now));
         assert!(
-            !warn && pace == "over pace" && reset.starts_with("resets "),
+            !warn && pace == "over pace of 50%" && reset.starts_with("resets "),
             "{reset}"
         );
         // The rings say it under the pointer, where a fill says no pace.
         let mut fast = status.clone();
         fast.limits[0].windows[0] = paced.clone();
-        let (meters, _) = usage_meters(&usage_rows(&fast, None, &now));
+        let (meters, _) = usage_meters(&usage_rows(&fast, None, &[], &now));
         assert_eq!(
             meters[0].tip,
             format!("claude · 5h 62%, over pace, {reset}")
@@ -952,11 +1428,11 @@ mod tests {
 
         // A window that counts for one model stands under the model, its
         // label without it, and can be the provider's furthest.
-        let mut fable = window("Weekly", Some(88.));
+        let mut fable = window("weekly Fable", Some(88.));
         fable.model = "Fable".into();
         let mut with_model = status.clone();
         with_model.limits[0].windows.push(fable);
-        let rows = usage_rows(&with_model, None, &now);
+        let rows = usage_rows(&with_model, None, &[], &now);
         assert_eq!(rows[0].models, ["", "", "Fable"]);
         assert_eq!(rows[0].windows[2].label, "Weekly");
         let (meters, _) = usage_meters(&rows);
@@ -970,7 +1446,7 @@ mod tests {
         status.limits[1].windows[0].used_percent = Some(100.);
         status.limits[1].windows[0].resets_at = (now + chrono::TimeDelta::minutes(30)).to_rfc3339();
         status.limits[2].unknown = "exit status 1".into();
-        let rows = usage_rows(&status, None, &now);
+        let rows = usage_rows(&status, None, &[], &now);
         assert!(rows[2].unread == "exit status 1" && rows[2].windows.is_empty());
         let (pace, reset, warn) = window_note(&rows[1].windows[0]);
         assert!(
@@ -997,7 +1473,7 @@ mod tests {
         with_machine
             .limits
             .push(limits("machine", "", vec![window("disk", Some(96.))]));
-        let rows = usage_rows(&with_machine, None, &now);
+        let rows = usage_rows(&with_machine, None, &[], &now);
         assert!(rows.iter().all(|row| row.word != "machine"));
         assert_eq!(rows.len(), 3);
 
@@ -1005,7 +1481,7 @@ mod tests {
         status
             .limits
             .push(limits("claude", "env:abc", vec![window("5h", Some(5.))]));
-        let rows = usage_rows(&status, None, &now);
+        let rows = usage_rows(&status, None, &[], &now);
         assert_ne!(rows[0].label, rows[3].label);
         assert_eq!(rows[0].name, rows[3].name);
         assert_ne!(rows[0].login, rows[3].login);
@@ -1022,7 +1498,7 @@ mod tests {
         assert!(meters[0].tip.ends_with("5h 62%") && meters[2].tip.ends_with("5h 5%"));
         status.limits[1].windows[0].used_percent = Some(2.);
         status.limits[2] = limits("grok", "ambient", vec![window("5h", Some(30.))]);
-        let (meters, _) = usage_meters(&usage_rows(&status, None, &now));
+        let (meters, _) = usage_meters(&usage_rows(&status, None, &[], &now));
         let of: Vec<usize> = meters.iter().map(|m| m.row).collect();
         assert_eq!(of, [0, 3, 2]);
         assert_eq!(usage_meters(&[]), (vec![], 0));

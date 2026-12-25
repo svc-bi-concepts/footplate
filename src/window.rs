@@ -799,6 +799,12 @@ pub struct Footplate {
     build_undo: Option<model::Undo>,
     /// Whether the usage panel floats from the rings at the rail's foot.
     usage_open: bool,
+    /// The harness kind whose sign-in the open usage panel asked the yard
+    /// for: its card opens in Decide, and a refusal is said at the provider.
+    usage_asked: Option<String>,
+    /// Has the window drawn again once the providers' numbers have aged so
+    /// much (`sync_usage`).
+    usage_again: Option<(Duration, Task<()>)>,
     /// The "+" held in the fill the pointer gives it, which a screenshot
     /// state sets, since a shot has no pointer: its place on the track.
     build_hot: Option<usize>,
@@ -1795,7 +1801,8 @@ impl Footplate {
         // and the system tells of the rest.
         cx.observe_window_activation(window, |this, window, cx| {
             this.front = window.is_window_active();
-            if this.home_open || this.panel.plugin.is_some() {
+            // In front, what has aged behind another is asked for again.
+            if this.front || this.home_open || this.panel.plugin.is_some() {
                 cx.notify();
             }
         })
@@ -1987,6 +1994,8 @@ impl Footplate {
             build_undo: None,
             build_new_line: None,
             usage_open: false,
+            usage_asked: None,
+            usage_again: None,
             build_hot: None,
             stage_edit: None,
             repo_opening: None,
@@ -2404,6 +2413,7 @@ impl Render for Footplate {
         self.sync_telemetry(cx);
         // The first frame starts the look for a newer footplate.
         self.sync_updates(cx);
+        self.sync_usage(cx);
         self.sync_stop_let_go();
         self.reconcile_scroll(window, cx);
         self.sync_inline_fields(window, cx);

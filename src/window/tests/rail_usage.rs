@@ -329,3 +329,160 @@ fn the_panel_grows_with_the_text(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(wide(cx) > usual * 1.4);
 }
+
+/// What a card's lines say, as they are drawn.
+fn cards(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Vec<usage::UsageOf> {
+    view.read_with(cx, |v, _| {
+        let m = v.model.as_ref().unwrap();
+        let now = chrono::Local::now();
+        usage::usage_rows(
+            m.provider_status().unwrap(),
+            m.providers(),
+            &m.step_cards(),
+            &now,
+        )
+    })
+}
+
+/// The store's numbers are the ones the panel opens on, and the provider's
+/// own take their place: it is asked as the panel opens, and not again while
+/// what it said is new.
+#[gpui::test]
+fn the_panel_shows_what_the_providers_say_now(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(&yard, &[("claude", 47)]);
+    let now = chrono::Utc::now().to_rfc3339();
+    yard.answer(
+        "Limits",
+        &json!({"result": {"limits": [{"provider": "claude", "limits": {
+            "source": "aiquokka", "asked_at": now, "plan": "Max",
+            "windows": [{"label": "5h", "used_percent": 61, "target_percent": 44,
+                         "resets_at": in_minutes(120)}]}}]}})
+        .to_string(),
+    );
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    // Not while the window is behind another.
+    wait(cx, "the rings", |cx| drawn(cx, RINGS));
+    assert!(yard.asked("Limits").is_empty());
+    cx.update(|window, _| window.activate_window());
+    wait(cx, "the provider's own", |cx| {
+        cards(&view, cx)
+            .first()
+            .is_some_and(|row| row.windows[0].percent == Some(61))
+    });
+    assert_eq!(yard.asked("Limits"), [json!({})]);
+    click_on(cx, RINGS);
+    wait(cx, "the panel", |cx| drawn(cx, "usage login 0"));
+    assert_eq!(yard.asked("Limits").len(), 1);
+    assert_eq!(cards(&view, cx)[0].as_of, "as of now");
+}
+
+/// A card signs the yard in to its provider: the press has the yard file its
+/// card, which opens in Decide, and the panel is gone. A refusal stands at
+/// the card, in the yard's words.
+#[gpui::test]
+fn a_card_signs_in_to_its_provider(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(&yard, &[("claude", 47)]);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    wait(cx, "the rings", |cx| {
+        drawn(cx, RINGS)
+            && view.read_with(cx, |v, _| v.model.as_ref().unwrap().providers().is_some())
+    });
+    click_on(cx, RINGS);
+    wait(cx, "the button", |cx| drawn(cx, "usage sign in 0"));
+    yard.answer_once_status(
+        "ProviderStep",
+        200,
+        r#"{"error": {"code": "error", "message": "Claude Code has no login way here"}}"#,
+    );
+    click_on(cx, "usage sign in 0");
+    wait(cx, "the refusal", |cx| drawn(cx, "usage refused 0"));
+    assert!(drawn(cx, "usage panel"));
+    assert_eq!(
+        yard.asked("ProviderStep"),
+        [json!({"kind": "claude", "step": "sign_in", "actor": "jo", "weighed": false})]
+    );
+
+    yard.file_step("claude", "yard-providers", 100);
+    yard.answer("UserAsks", &journal_asks(&[99, 100]));
+    click_on(cx, "usage sign in 0");
+    let current = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().current_ask())
+    };
+    wait(cx, "the card open in Decide", |cx| {
+        current(cx) == Some(("yard-providers".into(), 100))
+    });
+    assert!(!drawn(cx, "usage panel"));
+    // It was not asked for from the Providers page, which leads back there.
+    assert_eq!(view.read_with(cx, |v, _| v.filed_from.clone()), None);
+
+    // While the card waits, the provider's button opens it.
+    click_on(cx, "rail chat");
+    click_on(cx, RINGS);
+    wait(cx, "the button", |cx| drawn(cx, "usage sign in 0"));
+    assert!(cards(&view, cx)[0].sign_in.as_ref().unwrap().card.is_some());
+    click_on(cx, "usage sign in 0");
+    assert!(!drawn(cx, "usage panel"));
+    assert_eq!(current(cx), Some(("yard-providers".into(), 100)));
+    assert_eq!(yard.asked("ProviderStep").len(), 2);
+}
+
+/// A sign-in that is asked for, with the panel shut before the yard has filed
+/// its card, opens nothing over what the person went on to.
+#[gpui::test]
+fn a_sign_in_that_was_left_opens_nothing(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(&yard, &[("claude", 47)]);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    wait(cx, "the rings", |cx| drawn(cx, RINGS));
+    click_on(cx, RINGS);
+    wait(cx, "the button", |cx| drawn(cx, "usage sign in 0"));
+    yard.file_step("claude", "yard-providers", 100);
+    yard.answer("UserAsks", &journal_asks(&[100]));
+    let before = view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned());
+    // Left before the yard has answered.
+    view.update(cx, |v, cx| {
+        v.sign_in_from_usage("claude", ProviderStep::SignIn, cx);
+        v.usage_open = false;
+        cx.notify();
+    });
+    wait(cx, "the step answered", |cx| {
+        view.read_with(cx, |v, _| {
+            let m = v.model.as_ref().unwrap();
+            m.provider_step_out().is_none() && !m.step_cards().is_empty()
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
+        before
+    );
+}
+
+/// A provider the agents use that is not signed in has a card and rings,
+/// though it told of no usage.
+#[gpui::test]
+fn a_provider_that_is_not_signed_in_has_a_card(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(&yard, &[]);
+    yard.answer(
+        "Providers",
+        &steps_answer(json!({})).replace(r#""signed_in":"#, r#""was_signed_in":"#),
+    );
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    wait(cx, "the rings", |cx| drawn(cx, RINGS));
+    assert!(ui::key_tip_given(RINGS).unwrap().contains("not signed in"));
+    click_on(cx, RINGS);
+    wait(cx, "the button", |cx| drawn(cx, "usage sign in 0"));
+    let rows = cards(&view, cx);
+    assert_eq!(
+        (rows[0].name.as_str(), rows[0].windows.len()),
+        ("Anthropic", 0)
+    );
+    let way = rows[0].sign_in.as_ref().unwrap();
+    assert_eq!(
+        (way.step, way.needed),
+        (ProviderStep::SignIn, "Not signed in")
+    );
+}

@@ -2691,6 +2691,14 @@ pub enum Effect {
     /// `generation` keeps an older answer from replacing the one most
     /// recently asked for.
     ProviderStatus { generation: u64 },
+    /// `Limits`, for the yard's own login and then for each of `groups`
+    /// under its own; answered to [`Model::limits_read`]. The yard asks the
+    /// providers themselves, for up to 30 seconds. `generation` keeps an older
+    /// answer from replacing the one most recently asked for.
+    Limits {
+        generation: u64,
+        groups: Vec<String>,
+    },
     /// `Groups`; answered to [`Model::groups_read`] or
     /// [`Model::groups_failed`]. The yard answers from its store, so this is
     /// cheap: it is made wherever `Providers` is, and again on the events
@@ -3556,6 +3564,19 @@ pub struct Model {
     /// An event that changes the answer came while a read was out: one more
     /// is made when that read is back.
     provider_status_wanted: bool,
+    /// What the providers themselves last said, by `Limits`, laid over each
+    /// status that is read ([`lay_limits`]); empty where the yard has no such
+    /// call.
+    fresh_limits: Vec<api::ProviderLimits>,
+    /// When `Limits` was last asked, and why the whole read failed.
+    limits_asked: Option<Instant>,
+    limits_notice: Option<String>,
+    limits_generation: u64,
+    /// The newest read is out and its answer has not come.
+    limits_asking: bool,
+    /// The yard has no `Limits` call: one from before it. The status alone is
+    /// shown, and nothing more is asked until the yard is read whole.
+    limits_unserved: bool,
     /// The yard's groups as `Groups` last answered, for the Agents view's
     /// Agent groups entry and the groups' words on its Routing entry.
     groups: Listed<Group>,
@@ -4352,7 +4373,9 @@ impl Model {
             m.provider_status = self.provider_status.clone();
             m.provider_status_notice = self.provider_status_notice.clone();
             m.provider_status_unserved = self.provider_status_unserved;
+            m.fresh_limits = self.fresh_limits.clone();
         }
+        m.limits_generation = self.limits_generation;
         m.groups = self.groups.carried(m.is_operator());
         m.routes = self.routes.carried(m.is_operator());
         m.providers_generation = self.providers_generation;
@@ -7342,9 +7365,10 @@ impl Model {
     /// since; the view is not offered while `Providers` is refused, so its
     /// opening never asks then. Each `Providers` answer runs the yard's
     /// agents for up to 20 seconds, so only the window's becoming the
-    /// operator's, the yard's being read whole, the view's opening and the
-    /// Try Again of a row whose models could not be listed ask it, and no
-    /// event, clock or refresh does; the status is cheap and is asked again on
+    /// operator's, the yard's being read whole, the view's opening, the
+    /// Try Again of a row whose models could not be listed and a sign-in that
+    /// was made ask it, and no other event, clock or refresh does; the status
+    /// is cheap and is asked again on
     /// events ([`Model::status_changed`]).
     pub fn ask_providers(&mut self) -> Vec<Effect> {
         if !self.is_operator() {
@@ -7455,6 +7479,8 @@ impl Model {
         if self.provider_status_generation != generation {
             return Vec::new();
         }
+        let mut status = status;
+        lay_limits(&mut status, &self.fresh_limits);
         self.provider_status = Some(status);
         self.provider_status_notice = None;
         self.provider_status_unserved = false;
@@ -7825,13 +7851,180 @@ impl Model {
     }
 
     /// Ask its limits again: the status read once more, where the window is
-    /// the operator's and the yard serves it. The status is what the yard's
-    /// store holds, so this asks the store and runs no agent.
+    /// the operator's and the yard serves it, and the providers themselves.
     pub fn ask_limits_again(&mut self) -> Vec<Effect> {
         if !self.is_operator() || self.provider_status_unserved {
             return Vec::new();
         }
-        self.ask_provider_status()
+        let mut effects = self.ask_provider_status();
+        effects.extend(self.ask_limits());
+        effects
+    }
+
+    /// The call for how far the providers are used now, where the window is
+    /// the operator's, the yard has told of some and none is out: the store
+    /// holds what the daemon last told, which can be a day old. A provider
+    /// that the store has under a group's own login is asked under it too,
+    /// once for each env file the provider's groups carry.
+    pub fn ask_limits(&mut self) -> Vec<Effect> {
+        if !self.is_operator() || self.limits_asking || self.limits_unserved || !self.limits_told()
+        {
+            return Vec::new();
+        }
+        self.limits_generation = self.limits_generation.wrapping_add(1);
+        self.limits_asking = true;
+        self.limits_asked = Some(Instant::now());
+        vec![Effect::Limits {
+            generation: self.limits_generation,
+            groups: (self.own_logins().into_iter())
+                .filter_map(|(_, groups)| groups.into_iter().next())
+                .collect(),
+        }]
+    }
+
+    /// Whether the providers were not asked for `age`, or never, and can be
+    /// now: once the groups are read, which say whose logins there are.
+    pub fn limits_older_than(&self, age: Duration) -> bool {
+        self.limits_told()
+            && !self.groups.asking
+            && !self.limits_asking
+            && !self.limits_unserved
+            && self.limits_asked.is_none_or(|asked| asked.elapsed() >= age)
+    }
+
+    /// Whether the yard has told of any provider's usage: one with no source
+    /// that reads it has nothing to ask.
+    pub fn limits_told(&self) -> bool {
+        (self.provider_status.as_ref()).is_some_and(|status| !status.limits.is_empty())
+    }
+
+    /// Whether the providers are being asked now.
+    pub fn limits_asking(&self) -> bool {
+        self.limits_asking
+    }
+
+    /// Why the last read of them failed as a whole, in the window's words.
+    pub fn limits_notice(&self) -> Option<&str> {
+        self.limits_notice.as_deref()
+    }
+
+    /// The env files that groups of agents carry, each as its provider's word
+    /// and the groups with it: of the providers alone that the yard's store
+    /// has an answer of under a login that is not its own.
+    fn own_logins(&self) -> Vec<(String, Vec<String>)> {
+        let (Some(status), Some(groups)) = (&self.provider_status, self.groups()) else {
+            return Vec::new();
+        };
+        let mut found: Vec<(&str, &str, Vec<String>)> = Vec::new();
+        for group in groups.iter().filter(|g| !g.config.env_file.is_empty()) {
+            let Some(word) = self.group_burns(group, status) else {
+                continue;
+            };
+            let own = |l: &api::ProviderLimits| l.provider == word && l.login != AMBIENT;
+            if !status.limits.iter().any(own) {
+                continue;
+            }
+            let file = group.config.env_file.as_str();
+            match (found.iter_mut()).find(|(known, at, _)| (*known, *at) == (word, file)) {
+                Some((.., named)) => named.push(group.name.clone()),
+                None => found.push((word, file, vec![group.name.clone()])),
+            }
+        }
+        (found.into_iter())
+            .map(|(word, _, named)| (word.to_string(), named))
+            .collect()
+    }
+
+    /// The word of the provider `group` burns: its own, as the providers'
+    /// read has it, or its kind's.
+    fn group_burns<'a>(&'a self, group: &Group, status: &'a ProviderStatus) -> Option<&'a str> {
+        let used = (self.providers.iter())
+            .flat_map(|providers| &providers.kinds)
+            .flat_map(|kind| &kind.groups)
+            .find(|used| used.name == group.name)
+            .map(|used| used.provider.as_str());
+        let kind = (status.kinds.iter())
+            .find(|kind| kind.kind == group.config.kind)
+            .map(|kind| kind.provider.as_str());
+        [used, kind].into_iter().flatten().find(|w| !w.is_empty())
+    }
+
+    /// The providers as they answered at `now`, laid over the status that is
+    /// shown. A yard from before the call has the status alone. A read that
+    /// failed as a whole says why, and what was read before stands.
+    pub fn limits_read(
+        &mut self,
+        generation: u64,
+        read: Result<Vec<api::LimitsEntry>, api::Error>,
+        now: DateTime<Utc>,
+    ) -> Vec<Effect> {
+        if self.limits_generation != generation {
+            return Vec::new();
+        }
+        self.limits_asking = false;
+        self.limits_notice = None;
+        let entries = match read {
+            Ok(entries) => entries,
+            Err(err) if line_too_old(&err) => {
+                self.limits_unserved = true;
+                return Vec::new();
+            }
+            Err(err) => {
+                self.limits_notice = Some(format!("usage could not be read: {err}"));
+                return Vec::new();
+            }
+        };
+        let own = self.own_logins();
+        let before = std::mem::take(&mut self.fresh_limits);
+        self.fresh_limits = entries
+            .into_iter()
+            .filter_map(|entry| {
+                let (provider, groups) = match entry.group.is_empty() {
+                    true => (entry.provider, Vec::new()),
+                    false => own
+                        .iter()
+                        .find(|(_, of)| of.contains(&entry.group))?
+                        .clone(),
+                };
+                let login = match groups.is_empty() {
+                    true => AMBIENT.to_string(),
+                    false => format!("env:{}", groups[0]),
+                };
+                let Some(report) = entry.limits else {
+                    // What it said before stands, with why it says no more.
+                    let held = before
+                        .iter()
+                        .find(|l| l.provider == provider && l.login == login);
+                    return Some(api::ProviderLimits {
+                        provider,
+                        login,
+                        unknown: entry.limits_unknown,
+                        groups,
+                        ..held.cloned().unwrap_or_else(|| api::ProviderLimits {
+                            at: now.to_rfc3339(),
+                            ..Default::default()
+                        })
+                    });
+                };
+                Some(api::ProviderLimits {
+                    source: report.source,
+                    provider,
+                    login,
+                    at: match report.asked_at.is_empty() {
+                        true => now.to_rfc3339(),
+                        false => report.asked_at,
+                    },
+                    plan: report.plan,
+                    windows: report.windows,
+                    unknown: entry.limits_unknown,
+                    groups,
+                })
+            })
+            .collect();
+        if let Some(status) = self.provider_status.as_mut() {
+            lay_limits(status, &self.fresh_limits);
+        }
+        Vec::new()
     }
 
     /// The yard's answer to a step. Off, on and remove act at once and say
@@ -13022,6 +13215,12 @@ impl Model {
                 self.provider_status_generation = self.provider_status_generation.wrapping_add(1);
                 self.provider_status_asking = false;
                 self.provider_status_wanted = false;
+                self.fresh_limits.clear();
+                self.limits_asked = None;
+                self.limits_notice = None;
+                self.limits_generation = self.limits_generation.wrapping_add(1);
+                self.limits_asking = false;
+                self.limits_unserved = false;
                 self.groups.forget();
                 self.routes.forget();
                 self.provider_cards.clear();
@@ -13079,7 +13278,16 @@ impl Model {
             // login screen is `session_harness_error` of the reason
             // `not_logged_in`; its other reasons change nothing here.
             "limits_read" | "group_set" | "group_removed" | "group_renamed" | "login_led" => {
-                self.status_changed()
+                // A sign-in was made: the list says of each kind whether it
+                // is signed in, and the provider how far the login is used.
+                match e.kind == "login_led" && e.text("step").starts_with("logged_in") {
+                    true => {
+                        let mut effects = self.ask_providers();
+                        effects.extend(self.ask_limits());
+                        effects
+                    }
+                    false => self.status_changed(),
+                }
             }
             "session_harness_error" if e.text("reason") == "not_logged_in" => self.status_changed(),
             _ => Vec::new(),
@@ -14862,6 +15070,67 @@ pub fn screen_over_the_link(err: &api::Error) -> bool {
 /// hosted yard by its edge, and a yard from before it served the call down
 /// the link refuses it there.
 pub const SCREEN_ON_THE_YARD: &str = "The screen is read on the yard's machine";
+
+/// The login a provider is read under on the yard's machine, as the yard
+/// names it; any other is a group's own.
+pub const AMBIENT: &str = "ambient";
+
+/// Lays what the providers themselves said (`fresh`) over what the yard's
+/// store holds of them, each over the answer under the same login unless the
+/// daemon told a later one. The store names a group's own login by a digest,
+/// which no answer carries, so a provider's fresh answers for its groups take
+/// the place of all it held of them. One that failed takes nothing away: the
+/// last numbers stand as of when they were told, beside why there are no
+/// newer ones.
+fn lay_limits(status: &mut ProviderStatus, fresh: &[api::ProviderLimits]) {
+    let time = |at: &str| DateTime::parse_from_rfc3339(at).ok();
+    let mut words: Vec<(&str, bool)> = Vec::new();
+    for limits in fresh {
+        let of = (limits.provider.as_str(), limits.login == AMBIENT);
+        if !words.contains(&of) {
+            words.push(of);
+        }
+    }
+    for (word, ambient) in words {
+        let of = |l: &api::ProviderLimits| l.provider == word && (l.login == AMBIENT) == ambient;
+        let told: Vec<_> = status.limits.iter().filter(|l| of(l)).cloned().collect();
+        let last = |rows: &[api::ProviderLimits]| rows.iter().filter_map(|l| time(&l.at)).max();
+        let asked: Vec<_> = fresh.iter().filter(|l| of(l)).cloned().collect();
+        if last(&told) > last(&asked) {
+            // Whose login it is stays known.
+            if let ([_], [named]) = (&told[..], &asked[..])
+                && let Some(held) = status.limits.iter_mut().find(|l| of(l))
+            {
+                held.groups = named.groups.clone();
+            }
+            continue;
+        }
+        // A failure alone, under a login the yard never told of, is no news.
+        if told.is_empty() && asked.iter().all(|l| l.windows.is_empty()) {
+            continue;
+        }
+        let asked = asked.into_iter().map(|new| {
+            let held = (told.iter())
+                .find(|old| old.login == new.login)
+                .or(told.first().filter(|_| told.len() == 1));
+            match held {
+                Some(held) if new.windows.is_empty() && !new.unknown.is_empty() => {
+                    api::ProviderLimits {
+                        unknown: new.unknown,
+                        groups: new.groups,
+                        ..held.clone()
+                    }
+                }
+                _ => new,
+            }
+        });
+        let at = (status.limits.iter().position(of))
+            .or_else(|| Some(status.limits.iter().rposition(|l| l.provider == word)? + 1))
+            .unwrap_or(status.limits.len());
+        status.limits.retain(|l| !of(l));
+        status.limits.splice(at..at, asked);
+    }
+}
 
 /// Whether the yard has no Line call: one from before it, which says it
 /// has no such method. That is no error: the drawer and Build say the
@@ -28946,6 +29215,196 @@ mod tests {
             },
         );
         assert_eq!(m.providers_needing(&now).len(), 2);
+    }
+
+    /// What the providers themselves say stands over what the yard's store
+    /// holds of the same login, until the daemon tells a later answer. One
+    /// that fails takes no number away.
+    #[test]
+    fn what_a_provider_says_now_stands_over_what_the_store_holds() {
+        let at = |hour: u32| format!("2026-12-25T{hour:02}:00:00Z");
+        let window = |used: f64| {
+            vec![api::LimitWindow {
+                label: "Weekly".into(),
+                used_percent: Some(used),
+                ..Default::default()
+            }]
+        };
+        let row = |login: &str, hour: u32, used: f64| api::ProviderLimits {
+            provider: "claude".into(),
+            login: login.into(),
+            at: at(hour),
+            plan: "Max".into(),
+            windows: window(used),
+            ..Default::default()
+        };
+        let status = |hour: u32| ProviderStatus {
+            limits: vec![row(AMBIENT, hour, 47.), row("env:4f1c", hour, 12.)],
+            ..Default::default()
+        };
+        let group = |name: &str, env: &str| Group {
+            name: name.into(),
+            runner: "herdr".into(),
+            config: api::GroupConfig {
+                kind: "claude".into(),
+                env_file: env.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let said = |hour: u32, used: f64| {
+            Some(api::LimitsReport {
+                asked_at: at(hour),
+                plan: "Max".into(),
+                windows: window(used),
+                ..Default::default()
+            })
+        };
+        let entry = |group: &str, limits: Option<api::LimitsReport>| api::LimitsEntry {
+            provider: match group {
+                "" => "claude".into(),
+                _ => String::new(),
+            },
+            group: group.into(),
+            limits_unknown: match limits {
+                Some(_) => String::new(),
+                None => "timed out".into(),
+            },
+            limits,
+        };
+        // Each row as its login's kind, its percent, its groups and why it
+        // was not read.
+        let rows = |m: &Model| -> Vec<(bool, f64, Vec<String>, String)> {
+            (m.provider_status().unwrap().limits.iter())
+                .map(|l| {
+                    (
+                        l.login == AMBIENT,
+                        l.windows[0].used_percent.unwrap(),
+                        l.groups.clone(),
+                        l.unknown.clone(),
+                    )
+                })
+                .collect()
+        };
+        let now: DateTime<Utc> = at(12).parse().unwrap();
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+
+        // Nobody else's window asks, nor one whose yard told of nothing yet.
+        let (mut other, _) = Model::new(yard(&[]), Mode::Chat, None);
+        assert!(other.ask_limits().is_empty() && !other.limits_older_than(Duration::ZERO));
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        assert!(m.ask_limits().is_empty() && !m.limits_older_than(Duration::ZERO));
+
+        m.ask_providers();
+        let mut store = status(1);
+        store.kinds = vec![api::LimitsKind {
+            kind: "claude".into(),
+            provider: "claude".into(),
+            ..Default::default()
+        }];
+        m.provider_status_read(1, store.clone());
+        m.groups.ask();
+        let generation = m.groups.generation;
+        assert!(
+            !m.limits_older_than(Duration::ZERO),
+            "whose logins there are"
+        );
+        m.groups_read(
+            generation,
+            vec![
+                group("builders", ""),
+                group("reviewers", "/y/own.env"),
+                group("testers", "/y/own.env"),
+            ],
+        );
+        assert!(m.limits_older_than(Duration::from_secs(600)));
+
+        // One env file is asked once, whoever has it, and nothing is asked
+        // twice while it is out.
+        assert_eq!(
+            m.ask_limits(),
+            [Effect::Limits {
+                generation: 1,
+                groups: vec!["reviewers".into()]
+            }]
+        );
+        assert!(m.limits_asking() && m.ask_limits().is_empty());
+        let own = || vec!["reviewers".to_string(), "testers".to_string()];
+        m.limits_read(
+            1,
+            Ok(vec![
+                entry("", said(12, 61.)),
+                entry("reviewers", said(12, 18.)),
+            ]),
+            now,
+        );
+        let fresh = vec![
+            (true, 61., vec![], String::new()),
+            (false, 18., own(), String::new()),
+        ];
+        assert_eq!(rows(&m), fresh);
+        assert!(!m.limits_older_than(Duration::from_secs(60)));
+
+        // The store read again, as yesterday's as before.
+        m.provider_status_read(m.provider_status_generation, store.clone());
+        assert_eq!(rows(&m), fresh);
+
+        // One that fails keeps what it said, over the store as well.
+        m.ask_limits();
+        m.limits_read(
+            2,
+            Ok(vec![entry("", None), entry("reviewers", said(13, 19.))]),
+            now,
+        );
+        let failed = vec![
+            (true, 61., vec![], "timed out".to_string()),
+            (false, 19., own(), String::new()),
+        ];
+        assert_eq!(rows(&m), failed);
+        m.provider_status_read(m.provider_status_generation, store.clone());
+        assert_eq!(rows(&m), failed);
+
+        // A whole read that fails says why; an older answer says nothing.
+        m.ask_limits();
+        let refused = |message: &str| api::Error::Refused {
+            code: "error".into(),
+            message: message.into(),
+        };
+        m.limits_read(2, Ok(Vec::new()), now);
+        assert!(m.limits_asking());
+        m.limits_read(3, Err(refused("the yard is busy")), now);
+        assert!(m.limits_notice().unwrap().contains("the yard is busy"));
+        assert_eq!(rows(&m), failed);
+
+        // What the daemon told since is newer.
+        m.provider_status_read(m.provider_status_generation, status(14));
+        assert_eq!(
+            rows(&m),
+            [
+                (true, 47., vec![], String::new()),
+                (false, 12., own(), String::new())
+            ]
+        );
+
+        // A sign-in that was made has both asked again.
+        let effects = m.event(&event(
+            30,
+            "login_led",
+            "yard",
+            json!({"step": "logged_in"}),
+        ));
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::Providers { .. }))
+        );
+        assert!(effects.iter().any(|e| matches!(e, Effect::Limits { .. })));
+
+        // A yard from before the call is asked once.
+        m.limits_read(4, Err(refused("no such method Limits")), now);
+        assert!(m.ask_limits().is_empty() && !m.limits_older_than(Duration::ZERO));
+        assert_eq!(m.limits_notice(), None);
     }
 
     /// The status of the providers is the operator's, asked with the list
