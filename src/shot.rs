@@ -277,6 +277,7 @@ pub const STATES: &[&str] = &[
     "build-rename-refused",
     "build-line-failed",
     "build-worker",
+    "build-worker-new",
     "build-group",
     "build-far",
     "build-command",
@@ -317,6 +318,7 @@ pub const STATES: &[&str] = &[
     "agents-providers",
     "agents-groups",
     "agents-groups-menu",
+    "agents-groups-new",
     "agents-groups-failed",
     "agents-groups-saved",
     "agents-groups-edit",
@@ -1727,6 +1729,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-providers"
             | "agents-groups"
             | "agents-groups-menu"
+            | "agents-groups-new"
             | "agents-groups-failed"
             | "agents-groups-saved"
             | "agents-groups-edit"
@@ -3495,7 +3498,7 @@ fn populate(yard: &Yard, state: &str) {
                     .unwrap()
                     .push(json!({"name":"approvers","runner":"manual","members":["jo"]}));
             }
-            if matches!(state, "build-group" | "build-far") {
+            if matches!(state, "build-group" | "build-far" | "build-worker-new") {
                 yard.answer("Providers", &providers_ledger_shot());
             }
             yard.answer("Groups", &groups.to_string());
@@ -3723,6 +3726,7 @@ fn populate(yard: &Yard, state: &str) {
         | "build-rename"
         | "build-rename-line"
         | "build-worker"
+        | "build-worker-new"
         | "build-group"
         | "build-far"
         | "build-command"
@@ -3769,6 +3773,7 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-providers"
         | "agents-groups"
         | "agents-groups-menu"
+        | "agents-groups-new"
         | "agents-groups-failed"
         | "agents-groups-saved"
         | "agents-groups-edit"
@@ -3962,6 +3967,7 @@ fn populate(yard: &Yard, state: &str) {
                 }
                 "agents-groups"
                 | "agents-groups-menu"
+                | "agents-groups-new"
                 | "agents-groups-failed"
                 | "agents-groups-saved"
                 | "agents-groups-edit"
@@ -6706,6 +6712,13 @@ fn populate(yard: &Yard, state: &str) {
                 }
                 served
             }
+            // No other depot follows the line, whose own stage would hold the
+            // Save.
+            "build-worker-new" => {
+                let mut served = served;
+                served["result"]["depots"][1]["flows"][0]["name"] = json!("other");
+                served
+            }
             _ if named == "lines-away" => with_away_bead(yard, with_quiet_flows(served)),
             "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
             // Nothing holds approved's new name before the yard refuses it:
@@ -6995,6 +7008,7 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-rename-refused"
             | "build-line-failed"
             | "build-worker"
+            | "build-worker-new"
             | "build-group"
             | "build-far"
             | "build-command"
@@ -7275,6 +7289,7 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
             | "build-rename"
             | "build-rename-line"
             | "build-worker"
+            | "build-worker-new"
             | "build-group"
             | "build-far"
             | "build-command"
@@ -9048,6 +9063,7 @@ mod tests {
                 | "agents-providers"
                 | "agents-groups"
                 | "agents-groups-menu"
+                | "agents-groups-new"
                 | "agents-groups-failed"
                 | "agents-groups-saved"
                 | "agents-groups-edit"
@@ -9654,6 +9670,7 @@ mod tests {
                 | "build-rename-refused"
                 | "build-line-failed"
                 | "build-worker"
+                | "build-worker-new"
                 | "build-group"
                 | "build-far"
                 | "build-command"

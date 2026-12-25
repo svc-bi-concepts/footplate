@@ -1,6 +1,8 @@
 //! Insert one stage. Only the final flow write can send beads into it.
 use super::*;
-use crate::api::{Client, Group, Route};
+use crate::api::{Client, Group, Providers, Route};
+use crate::window::agents::harness_words;
+use crate::window::new_agents::NewAgents;
 use gpui::DismissEvent;
 use gpui_kit::component::checkbox::Checkbox;
 
@@ -18,12 +20,18 @@ pub(crate) struct BuildPlus {
 
 pub(crate) struct WorkerFields {
     pub(crate) group: Entity<InputState>,
+    /// The name a new group was offered, which its field follows until
+    /// another is typed: it goes by the stage and by who works it.
+    suggested: String,
+    /// New Group… was chosen: the name has the keys at the next frame, all of
+    /// it picked, so that a letter puts another in its place.
+    to_name: bool,
     pub(crate) worker: String,
     pub(super) worker_list: Picker,
     people: bool,
     members: Vec<String>,
-    like: String,
-    templates: Picker,
+    /// How a new group of agents runs.
+    agents: NewAgents,
     /// The runner the Type row asked for: the list holds that kind's groups
     /// alone, and New group… makes one of it. `None` lists every kind.
     pub(crate) kind: Option<&'static str>,
@@ -91,24 +99,68 @@ pub(super) fn command_group_options(cmd: &str) -> Result<Vec<String>, String> {
     ])
 }
 
-/// A group in Who works it, by its name and what works it in the words of the
-/// panel's Type row.
-fn worker_choice(g: &Group) -> Option<Choice> {
-    let name = &g.name;
-    let words = match g.runner.as_str() {
-        "herdr" => format!("{name} (agents)"),
-        "manual" => format!(
-            "{name}: {} (person)",
-            if g.members.is_empty() {
-                "anyone".into()
-            } else {
-                g.members.join(", ")
-            }
-        ),
-        "exec" => format!("{name} (command)"),
+/// What a group that works a stage runs in: agents, people and commands, in
+/// the order they are listed.
+const RUNNERS: [&str; 3] = ["herdr", "manual", "exec"];
+
+/// A group in the list of who can work a stage: its name, and beside it what
+/// it is told from the others by, which it is found by too: what its agents
+/// run on, who its people are, or that it is a command.
+fn worker_choice(g: &Group, providers: Option<&Providers>) -> Option<Choice> {
+    let note = match g.runner.as_str() {
+        "herdr" if g.limit == 0 => "Paused".to_string(),
+        "herdr" if !g.config.model.is_empty() => g.config.model.clone(),
+        // A yard that names no harness for them has only that they are agents.
+        "herdr" => match harness_words(g, providers) {
+            words if words == g.runner => "Agents".to_string(),
+            words => words,
+        },
+        "manual" if g.members.is_empty() => "Anyone".to_string(),
+        "manual" => g.members.join(", "),
+        "exec" => "Command".to_string(),
         _ => return None,
     };
-    Some(Choice::new(name.clone(), words, format!("worker {name}")))
+    let row = format!("worker {}", g.name);
+    Some(Choice::new(g.name.clone(), g.name.clone(), row).note(note))
+}
+
+/// `runner` where a group of it can work a stage.
+pub(super) fn known_runner(runner: &str) -> Option<&'static str> {
+    RUNNERS.into_iter().find(|known| *known == runner)
+}
+
+/// The groups that can work a stage, by kind: agents, people, then commands,
+/// each in the yard's order.
+fn worker_choices(m: &Model, kind: Option<&str>) -> Vec<Choice> {
+    let groups = m.groups().unwrap_or_default();
+    (RUNNERS.iter())
+        .filter(|runner| kind.is_none_or(|kind| kind == **runner))
+        .flat_map(|runner| groups.iter().filter(move |g| g.runner == *runner))
+        .filter_map(|g| worker_choice(g, m.providers()))
+        .collect()
+}
+
+/// The name offered for a new group that works `stage`, which no group has.
+fn free_name(stage: &str, runner: &str, groups: &[Group]) -> String {
+    let who = match runner {
+        "manual" => "people",
+        "exec" => "command",
+        _ => "agents",
+    };
+    let name = match check_name(stage).is_ok() {
+        true => format!("{stage}-{who}"),
+        false => return String::new(),
+    };
+    let more = (2..).map(|n| format!("{name}-{n}"));
+    (std::iter::once(name.clone()).chain(more))
+        .find(|name| !groups.iter().any(|g| g.name == *name))
+        .unwrap_or_default()
+}
+
+/// The settings of the new group in the form that stands.
+pub(super) fn agents_at(this: &mut Footplate) -> Option<(&mut NewAgents, &mut Option<String>)> {
+    let fields = this.worker_fields_mut()?;
+    Some((&mut fields.agents, &mut fields.said))
 }
 
 fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {
@@ -116,8 +168,7 @@ fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
         search,
         |this, value, _, cx| {
             if let Some(p) = this.worker_fields_mut() {
-                p.worker = value;
-                p.said = None;
+                p.choose(value);
                 cx.notify();
                 this.build_foot_to = true;
                 this.build_worker_alone(cx);
@@ -140,22 +191,7 @@ fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
     picker
 }
 
-fn template_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {
-    Picker::new(
-        search,
-        |this, value, _, cx| {
-            if let Some(p) = this.worker_fields_mut() {
-                p.like = value;
-                p.said = None;
-                cx.notify();
-            }
-        },
-        w,
-        cx,
-    )
-}
-
-pub(super) fn check_name(name: &str) -> Result<(), String> {
+pub(in crate::window) fn check_name(name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err(String::new());
     }
@@ -165,37 +201,6 @@ pub(super) fn check_name(name: &str) -> Result<(), String> {
         return Err("A name has letters, digits and dashes only.".into());
     }
     Ok(())
-}
-
-/// `group add`'s flags for a new AI group like the herdr group `like`:
-/// its kind, model and prompt, one session at a time. Refused where the
-/// group has arguments, which `group add` takes on the command line alone
-/// and which can hold tokens, and which dropping can change permissions.
-pub(super) fn ai_group_options(groups: &[Group], like: &str) -> Result<Vec<String>, String> {
-    let template = groups
-        .iter()
-        .find(|g| g.runner == "herdr" && g.name == like)
-        .ok_or("Choose an agent group.")?;
-    if template.config.has_args() {
-        return Err("Build can’t safely copy this group’s arguments. Choose another group.".into());
-    }
-    let c = &template.config;
-    let mut options = vec![
-        "--runner".into(),
-        "herdr".into(),
-        "--limit".into(),
-        "1".into(),
-    ];
-    for (key, value) in [
-        ("kind", &c.kind),
-        ("model", &c.model),
-        ("prompt", &c.prompt),
-    ] {
-        if !value.is_empty() {
-            options.extend(["--set".into(), format!("{key}={value}")]);
-        }
-    }
-    Ok(options)
 }
 
 /// `group add`'s flags for a new people group of `members`, each a user of
@@ -280,17 +285,25 @@ impl WorkerFields {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Footplate>) -> Self {
         Self {
             group: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. approvers")),
+            suggested: String::new(),
+            to_name: false,
             worker: String::new(),
             worker_list: worker_picker(false, window, cx),
             people: false,
             members: vec![],
-            like: String::new(),
-            templates: template_picker(false, window, cx),
+            agents: NewAgents::new(agents_at, window, cx),
             kind: None,
             cmd: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. make check")),
             sending: false,
             said: None,
         }
+    }
+
+    /// Someone is chosen to work the stage: a group, or a new one.
+    fn choose(&mut self, worker: String) {
+        self.to_name = worker == NEW;
+        self.worker = worker;
+        self.said = None;
     }
 
     /// The Select of who works it, off while the form is with the yard or
@@ -323,12 +336,13 @@ impl WorkerFields {
         match self.new_runner() {
             "manual" => people_group_options(&self.members, m.user_names()),
             "exec" => command_group_options(&self.cmd.read(cx).value()),
-            _ => ai_group_options(m.groups().unwrap_or_default(), &self.like),
+            _ if self.agents.asking(m) => Err("Reading what its agents may do…".into()),
+            _ => Ok(self.agents.now(m).options()),
         }
     }
 
     pub(super) fn list_open(&self, cx: &App) -> bool {
-        self.worker_list.is_open(cx) || self.templates.is_open(cx)
+        self.worker_list.is_open(cx) || self.agents.list_open(cx)
     }
 
     pub(super) fn validate(&self, m: &Model, group: &str, cx: &App) -> Result<(), String> {
@@ -348,7 +362,7 @@ impl WorkerFields {
             }
         } else if !groups
             .iter()
-            .any(|g| g.name == group && worker_choice(g).is_some())
+            .any(|g| g.name == group && worker_choice(g, None).is_some())
         {
             return Err("Choose who works it.".into());
         }
@@ -360,7 +374,12 @@ impl WorkerFields {
 
     /// The words for `group`, the one chosen or the new one, for a yard whose
     /// yardmaster is asked for it.
-    pub(super) fn asked<'a>(&'a self, group: &'a str, cx: &App) -> model::WorkerAsked<'a> {
+    pub(super) fn asked<'a>(
+        &'a self,
+        m: &Model,
+        group: &'a str,
+        cx: &App,
+    ) -> model::WorkerAsked<'a> {
         match self.new_runner() {
             _ if self.worker != NEW => model::WorkerAsked::Group(group),
             "manual" => model::WorkerAsked::People {
@@ -371,10 +390,7 @@ impl WorkerFields {
                 group,
                 cmd: self.cmd.read(cx).value().trim().to_string(),
             },
-            _ => model::WorkerAsked::Agents {
-                group,
-                like: &self.like,
-            },
+            _ => self.agents.now(m).asked(group),
         }
     }
 
@@ -385,67 +401,83 @@ impl WorkerFields {
         }
     }
 
+    /// Gives the Selects what they offer and what stands in them. A new group
+    /// is offered a name for `stage`, and the settings of the group `like`,
+    /// which works it now.
     pub(super) fn sync(
         &mut self,
         m: &Model,
         chosen: String,
+        (stage, like): (&str, &str),
         w: &mut Window,
         cx: &mut Context<Footplate>,
     ) {
-        let groups = m.groups().unwrap_or_default();
-        let mut choices: Vec<_> = groups
-            .iter()
-            .filter(|g| self.kind.is_none_or(|kind| g.runner == kind))
-            .filter_map(worker_choice)
-            .collect();
+        let mut choices = worker_choices(m, self.kind);
         choices.push(Choice::new(NEW, NEW, "worker new"));
         self.worker_list
             .sync(choices, &chosen, worker_picker, w, cx);
-        let ai = groups
-            .iter()
-            .filter(|g| g.runner == "herdr")
-            .map(|g| {
-                let detail = format!("{} {}", g.config.kind, g.config.model);
-                Choice::new(
-                    g.name.clone(),
-                    format!("{} ({})", g.name, detail.trim()),
-                    format!("works like {}", g.name),
-                )
-            })
-            .collect();
-        self.templates.sync(ai, &self.like, template_picker, w, cx);
+        if self.worker != NEW {
+            return;
+        }
+        let groups = m.groups().unwrap_or_default();
+        if self.group.read(cx).value().as_str() == self.suggested && !self.sending {
+            let name = free_name(stage, self.new_runner(), groups);
+            if name != self.suggested {
+                self.suggested = name.clone();
+                self.group.update(cx, |f, cx| f.set_value(name, w, cx));
+                // Another name offered where the keys are is picked as the
+                // first was.
+                self.to_name |= self.group.focus_handle(cx).is_focused(w);
+            }
+        }
+        if std::mem::take(&mut self.to_name) {
+            w.focus(&self.group.focus_handle(cx), cx);
+            self.group.update(cx, |f, cx| {
+                let all = f.value().len();
+                f.set_selected_range(0..all, cx)
+            });
+        }
+        if self.new_runner() == "herdr" {
+            self.agents.sync(m, like, w, cx);
+        }
     }
 
+    /// Whether a new group is chosen, whose settings stand under the Select.
+    pub(super) fn is_new(&self) -> bool {
+        self.worker == NEW
+    }
+
+    /// The button that makes a new group, beside the Select: its last row
+    /// does the same. None once one is being made.
+    pub(super) fn new_button(&self, held: bool, cx: &mut Context<Footplate>) -> Option<Button> {
+        (!self.is_new()).then(|| {
+            ui::button_bezel("build worker new", NEW)
+                .disabled(self.sending || held)
+                .on_click(cx.listener(|this, _, _, cx| this.build_new_group(cx)))
+        })
+    }
+
+    /// What a new group needs, as rows of the form's facts: its name, whether
+    /// agents or people work it where the Type row does not say so, and what
+    /// that kind takes. None while a group that is there is chosen.
     pub(super) fn new_group(
         &self,
-        mut block: Div,
         m: &Model,
         palette: Palette,
         cx: &mut Context<Footplate>,
-    ) -> Div {
-        let label = |text: &'static str| {
+    ) -> Option<Div> {
+        if !self.is_new() {
+            return None;
+        }
+        let row = |label: &'static str, value: AnyElement| fact(label, value, palette);
+        let field = |at: &'static str, input: &Entity<InputState>| {
             div()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(text)
+                .debug_selector(move || at.to_string())
+                .child(kit_input(input).disabled(self.sending))
+                .into_any_element()
         };
-        let column = |title| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(label(title))
-        };
-        if self.worker == NEW && self.kind.is_some() {
-            // The Type row chose the kind: the name, and what that kind needs.
-            block = block.child(
-                column("Group name")
-                    .debug_selector(|| "build group name".into())
-                    .child(kit_input(&self.group).disabled(self.sending)),
-            );
-        } else if self.worker == NEW {
+        let mut rows = vec![row("Group name", field("build group name", &self.group))];
+        if self.kind.is_none() {
             let (ai, people) = match self.people {
                 true => ("build type AI off", "build type People on"),
                 false => ("build type AI on", "build type People off"),
@@ -465,26 +497,11 @@ impl WorkerFields {
                     }
                 }),
             );
-            block = block.child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child(
-                        column("Group name")
-                            .debug_selector(|| "build group name".into())
-                            .child(kit_input(&self.group).disabled(self.sending)),
-                    )
-                    .child(column("Type").child(div().flex().child(types))),
-            );
+            rows.push(row("Type", div().flex().child(types).into_any_element()));
         }
-        if self.worker == NEW {
-            if self.new_runner() == "exec" {
-                block = block.child(label("Command")).child(
-                    div()
-                        .debug_selector(|| "build group command".into())
-                        .child(kit_input(&self.cmd).disabled(self.sending)),
-                );
-            } else if self.new_runner() == "manual" {
+        match self.new_runner() {
+            "exec" => rows.push(row("Command", field("build group command", &self.cmd))),
+            "manual" => {
                 let mut who = div().flex().flex_wrap().gap_x_4().gap_y_2();
                 for user in m.user_names() {
                     let u = user.clone();
@@ -509,16 +526,18 @@ impl WorkerFields {
                             })),
                     );
                 }
-                block = block.child(label("Who")).child(who);
-            } else {
-                block = block.child(label("Works like")).child(
-                    kit_select(&self.templates)
-                        .placeholder("Choose an agent group")
-                        .disabled(self.sending),
-                );
+                rows.push(row("Who", who.into_any_element()));
             }
+            _ => rows.extend(self.agents.rows(m, self.sending, row, palette, cx)),
         }
-        block
+        Some(
+            div()
+                .key_context(keys::FORM_CONTEXT)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(rows),
+        )
     }
 }
 
@@ -692,13 +711,21 @@ impl Footplate {
             .filter(|_| self.worker_chosen() && self.station_form_shown(StationForm::Worker))
             .map(|edit| &edit.fields)
             .filter(|fields| fields.worker == NEW)?;
+        // The name it was offered is nobody's typing.
         [
-            (&fields.group, true),
-            (&fields.cmd, fields.new_runner() == "exec"),
+            (&fields.group, fields.suggested.as_str(), true),
+            (&fields.cmd, "", fields.new_runner() == "exec"),
         ]
         .into_iter()
-        .find(|(field, drawn)| *drawn && !field.read(cx).value().is_empty())
-        .map(|(field, _)| field.clone())
+        .find(|(field, over, drawn)| {
+            let text = field.read(cx).value();
+            *drawn && !text.is_empty() && text.as_str() != *over
+        })
+        .map(|(field, ..)| field.clone())
+        .or_else(|| {
+            let chosen = fields.new_runner() == "herdr" && fields.agents.changed();
+            chosen.then(|| fields.group.clone())
+        })
     }
 
     /// Gives the keys back to `field` of the form that stands in the panel,
@@ -723,6 +750,20 @@ impl Footplate {
         };
         self.build_keys_back(&field, window, cx);
         true
+    }
+
+    /// New Group…, beside the Select: as its last row does. What is typed in
+    /// another form of the panel keeps its place, and has the keys.
+    pub(super) fn build_new_group(&mut self, cx: &mut Context<Self>) {
+        if self.line_filing {
+            return;
+        }
+        if let Some(p) = self.worker_fields_mut() {
+            p.choose(NEW.into());
+        }
+        self.build_foot_to = true;
+        self.build_worker_alone(cx);
+        cx.notify();
     }
 
     /// Another worker is chosen: the command's editor and the name's shut,
@@ -764,7 +805,9 @@ impl Footplate {
         } else {
             p.chosen(m, cx)
         };
-        p.fields.sync(m, chosen, w, cx);
+        let stage = p.field.read(cx).value().to_string();
+        p.fields.sync(m, chosen, (&stage, ""), w, cx);
+        self.read_permissions(agents_at, cx);
     }
 
     pub(super) fn build_press_plus(
@@ -889,7 +932,7 @@ impl Footplate {
                 stage: &stage,
                 after: &p.after,
                 before: &p.before,
-                worker: p.fields.asked(&group, cx),
+                worker: p.fields.asked(m, &group, cx),
             };
             return self.ask_for_line(asked, cx);
         }
@@ -1064,21 +1107,6 @@ impl Footplate {
             .filter(|p| p.depot == depot && p.flow == flow.name && p.flow_type == flow.flow_type)?;
         let m = self.model.as_ref()?;
         let says = p.result_line(m, cx);
-        let label = |text: &'static str| {
-            div()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(text)
-        };
-        let column = |title| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(label(title))
-        };
         let mut block = div()
             .debug_selector(|| "build naming".into())
             .key_context(keys::FORM_CONTEXT)
@@ -1096,18 +1124,33 @@ impl Footplate {
             .child(
                 div()
                     .flex()
-                    .gap_3()
-                    .child(
-                        column("Name")
+                    .flex_col()
+                    .gap_2()
+                    .child(fact(
+                        "Name",
+                        div()
                             .debug_selector(|| "build naming field".into())
                             .child(kit_input(&p.field).disabled(p.fields.sending)),
-                    )
-                    .child(
-                        column("Who works it")
-                            .child(p.fields.worker_select("Choose a group", false)),
-                    ),
+                        palette,
+                    ))
+                    .child(fact(
+                        "Group",
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .debug_selector(|| "build naming worker".into())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(p.fields.worker_select("Choose a group", false)),
+                            )
+                            .children(p.fields.new_button(false, cx)),
+                        palette,
+                    ))
+                    .children(p.fields.new_group(m, palette, cx)),
             );
-        block = p.fields.new_group(block, m, palette, cx);
         let result = p.validate(m, flow, cx);
         let add = (result.is_ok() && !self.line_held() && !self.reconnecting())
             .then(|| cx.listener(|this, _, _, cx| this.build_add_plus(cx)));
@@ -1176,18 +1219,18 @@ impl Footplate {
             p.result_line(m, cx),
             "Beads that finish review will go to approve, then to approved. people works it."
         );
-        let groups = m.groups().unwrap();
+        let rows: Vec<_> = (worker_choices(m, None).iter())
+            .map(|row| format!("{}: {}", row.words, row.note.as_deref().unwrap_or_default()))
+            .collect();
         assert_eq!(
-            worker_choice(&groups[0]).unwrap().words.as_str(),
-            "checkers (agents)"
-        );
-        assert_eq!(
-            worker_choice(&groups[1]).unwrap().words.as_str(),
-            "people: jo (person)"
-        );
-        assert_eq!(
-            worker_choice(&groups[2]).unwrap().words.as_str(),
-            "checks (command)"
+            rows[..],
+            [
+                "checkers: gpt",
+                "with-flags: Agents",
+                "with-string: Agents",
+                "people: jo",
+                "checks: Command"
+            ]
         );
         assert_eq!(p.prepare(m, flow, cx).unwrap().depots, ["yardr"]);
         p.field.update(cx, |f, cx| f.set_value("run", w, cx));
@@ -1220,7 +1263,14 @@ impl Footplate {
             ["--runner", "manual", "--members", "jo"]
         );
         p.fields.people = false;
-        p.fields.like = "checkers".into();
+        // What another group's agents are started with may hold a token: none
+        // of it is taken over.
+        for like in ["with-flags", "with-string"] {
+            p.fields.agents.sync(m, like, w, cx);
+            let options = p.prepare(m, flow, cx).unwrap().options.unwrap();
+            assert!(!options.iter().any(|word| word.contains("args")));
+        }
+        p.fields.agents.sync(m, "checkers", w, cx);
         assert_eq!(
             p.prepare(m, flow, cx).unwrap().options.unwrap(),
             [
@@ -1252,15 +1302,6 @@ impl Footplate {
             p.prepare(m, flow, cx)
                 .and_then(|add| add.apply(&cli, &client).map_err(|refused| refused.why))
         };
-        for template in ["with-flags", "with-string"] {
-            p.fields.like = template.into();
-            assert_eq!(
-                run(p).unwrap_err(),
-                "Build can’t safely copy this group’s arguments. Choose another group."
-            );
-            assert!(standin::calls(&program).is_empty());
-        }
-        p.fields.like = "checkers".into();
         standin::answers(&program, "group-add", 1, &json!({"error":"group refused"}));
         assert_eq!(run(p).unwrap_err(), "group refused");
 

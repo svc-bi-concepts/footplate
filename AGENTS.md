@@ -410,9 +410,12 @@ The window, its state and the yard:
       naming what stays. It reads the flow before the first of these, and
       again before `set_flow` where one was made. Its undo restores the flow
       before it removes the routes this Add made (`AddedStation::route_ids`);
-      the group stays. A group made like another is refused before any write
-      where that one has arguments (`ai_group_options`): they may hold tokens
-      and must never reach `group add` on the command line.
+      the group stays. The Group list is `worker_choices` (agents, people,
+      commands, each with its note, `worker_choice`), and New Group… beside it
+      asks for a group in rows that are filled in (`WorkerFields`, its name by
+      `free_name`, its agents by `new_agents.rs`). Another group's arguments
+      are never taken over: they may hold tokens and must never reach `group
+      add` on the command line.
     - `src/window/build/command.rs`: a script stage's command changed from
       its panel (`BuildCmd`, held by `model::build_cmd_held`). Save writes
       the group's `cmd` (`setup::Yardr::set_command`, since
@@ -648,6 +651,24 @@ The window, its state and the yard:
     yard took (`Model::taken`) offers Change… (`Model::open_change`), or on a
     closed bead `model::DEFAULT_STANDS`; a refused pick on an ask with a
     default reads it again (`Model::write_refused`).
+  - `src/window/new_agents.rs`: how the agents of a group that is to be made
+    run (`NewAgents`): harness, model, # Agents, permissions and prompt, as
+    rows that Build's forms and the Agent Groups page's dialog share (`rows`,
+    `At` says whose they are), begun at a group's that is there or the first
+    harness that is ready, and read as what `group add` is told (`Wanted`,
+    `options`). The permissions are the harness's own, by `yardr harness show`
+    (`Footplate::read_permissions`, `setup::permissions`: the unattended one
+    first), since `group add` adds none by itself and a group with none stops
+    at every prompt; a yard at an address is not asked.
+  - `src/window/new_group.rs`: New Group… of the Agent Groups page, as the
+    kit's `Dialog` (`GroupForm`, stood by `sync_dialogs` in `agents.rs`, its
+    keys by `sync_new_group`): a name over `new_agents.rs`'s rows. It is made
+    by `depot_cli`, the switch's yardr as the operator, so for a yard of this
+    machine alone (`makes_groups`); a yard at an address has Ask Yardmaster…
+    in its place, with `model::GROUP_WANTED` in the line. A name a group has
+    is refused before `group add`, which would put the new one in its place
+    whole (`make_group`); what yardr refuses stands in the form, or in the
+    toast once it was shut (`group_made`).
   - `src/window/depot.rs`: the settings of the depot open in Lines, read and
     never written, as a panel beside its page (`depot_drawer`, `toggle_depot`,
     Alt+D). What it is registered as is `setup::Yardr::depot_now`'s, so for
@@ -1790,7 +1811,8 @@ Setup, release and tests:
   that puts `~/.local/bin` on a terminal's PATH, which it appends to the
   shell's startup file on the person's yes alone (`Reach`, `startup_file`:
   plain functions, tested with no screen). `Up::not_started` is the one place
-  that says what a start did not start.
+  that says what a start did not start, and `permissions` what a harness's
+  agents may do unasked, from `yardr harness show`.
 - `src/shot.rs` (debug builds only): scripted states against a fake yard for
   screenshots (`STATES`), named by `FOOTPLATE_SHOT`, and the switches that
   draw any of them another way (`Switches`); the voice state stands a session
@@ -1898,7 +1920,8 @@ Setup, release and tests:
   install `scripts/shot-yardr.sh` as the local yardr. Its writes call only the
   shot window's fake socket (`src/fake.rs`: `shot_flow_set`, which updates
   Line and emits flow_set for Delete and Undo, and `shot_depot` for `yardr
-  depot`), and its `bead show` answers for the one bead of `lines-away`. Linux
+  depot`), its `bead show` answers for the one bead of `lines-away`, and its `harness
+  show` says what a new group's agents may do. Linux
   shots are taken by `scripts/shot-linux.sh` (capped at 4 CPUs
   and `CARGO_BUILD_JOBS=4`, overridden with `SHOT_CPUS`, so other builds can
   run beside it; `SHOT_IMAGE` names another Debian image than `debian:13`,

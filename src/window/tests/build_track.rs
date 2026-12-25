@@ -352,12 +352,12 @@ fn a_form_s_buttons_come_in_view_as_it_opens_and_grows(cx: &mut TestAppContext) 
     cx.run_until_parked();
     let offset = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.decision.offset().y);
     assert_eq!(offset(cx), px(0.));
-    // Who works it stands beside the name.
-    let name = bounds_of(cx, "build naming field");
-    let who = gpui::point(name.right() + px(40.), name.bottom() - px(12.));
-    cx.simulate_click(who, gpui::Modifiers::default());
+    click_on(cx, "build naming worker");
     wait(cx, "the list", |cx| drawn(cx, "worker new"));
     click_on(cx, "worker new");
+    wait(cx, "what its agents may do", |cx| {
+        drawn(cx, "new agents permission note")
+    });
     within(cx, "build naming add");
     assert!(offset(cx) < px(0.));
     click_on(cx, "build naming cancel");
@@ -425,7 +425,7 @@ fn the_flow_s_picker_holds_its_name() {
 /// stand-in yardr at `program` answers, with the yard's groups and its route
 /// for review read.
 #[cfg(unix)]
-fn on_review<'a>(
+pub(super) fn on_review<'a>(
     yard: &Yard,
     program: &std::path::Path,
     cx: &'a mut TestAppContext,
@@ -458,7 +458,7 @@ fn on_review<'a>(
 /// The yard's groups: one of agents, one that runs a command, and `more`
 /// people's groups of jo's.
 #[cfg(unix)]
-fn groups_with(more: &[&str]) -> String {
+pub(super) fn groups_with(more: &[&str]) -> String {
     let mut groups = vec![
         json!({"name": "reviewers", "runner": "herdr", "limit": 1,
                "config": {"kind": "claude", "model": "opus"}}),
@@ -739,21 +739,28 @@ fn a_refused_stage_keeps_its_form_and_the_group_it_made(cx: &mut TestAppContext)
     click_on(cx, "build plus 1");
     wait(cx, "the form", |cx| drawn(cx, "build naming field"));
     cx.simulate_input("approve");
-    let worker = bounds_of(cx, "build naming field");
-    cx.simulate_click(
-        gpui::point(worker.right() + px(60.), worker.bottom() - px(10.)),
-        gpui::Modifiers::default(),
-    );
-    wait(cx, "who can work it", |cx| drawn(cx, "worker new"));
-    click_on(cx, "worker new");
+    // New Group… stands beside the list. Its name is offered, goes by who
+    // works it, and has the keys: what is typed takes its place.
+    click_on(cx, "build worker new");
+    let offered = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let form = v.build_plus.as_ref().unwrap();
+            form.fields.group.read(cx).value().to_string()
+        })
+    };
+    wait(cx, "the name", |cx| offered(cx) == "approve-agents");
+    assert!(!drawn(cx, "build worker new"));
     click_on(cx, "build type People off");
+    wait(cx, "the people's name", |cx| {
+        offered(cx) == "approve-people"
+    });
+    cx.simulate_input("approvers-two");
     click_on(cx, "build member jo off");
-    click_on(cx, "build group name");
+    assert_eq!(offered(cx), "approvers-two");
     view.update_in(cx, |v, window, cx| {
         let group = v.build_plus.as_ref().unwrap().fields.group.clone();
         window.focus(&group.focus_handle(cx), cx);
     });
-    cx.simulate_input("approvers-two");
     standin::answers(&program, "group-add", 0, &json!({}));
     standin::answers(&program, "route-add", 1, &json!({"error": "no such depot"}));
     yard.answer("Groups", &groups_with(&["approvers-two"]));
@@ -1643,10 +1650,6 @@ fn a_worker_half_written_waits_while_build_is_out_of_view(cx: &mut TestAppContex
         wait(cx, "the list", |cx| drawn(cx, "worker new"));
         click_on(cx, "worker new");
         wait(cx, "the fields", |cx| drawn(cx, "build group name"));
-        view.update_in(cx, |v, window, cx| {
-            let name = v.build_worker.as_ref().unwrap().fields.group.clone();
-            window.focus(&name.focus_handle(cx), cx);
-        });
         cx.simulate_input("checkers");
     };
     let written = |cx: &mut VisualTestContext| {
@@ -1670,7 +1673,7 @@ fn a_worker_half_written_waits_while_build_is_out_of_view(cx: &mut TestAppContex
     assert_eq!(written(cx).as_deref(), Some("checkers"));
 
     // A list left open there has no key of Decide's.
-    click_on(cx, "build type exec off");
+    click_on(cx, "build worker");
     wait(cx, "the list", |cx| drawn(cx, "worker new"));
     to_decisions(&view, cx);
     assert!(!cx.update(|window, cx| view.read(cx).build_field_focused(window, cx)));

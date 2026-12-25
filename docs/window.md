@@ -986,6 +986,7 @@ table says so.
 | `g`, `cmd+r`, `cmd+backspace`, on a row of [Providers](#providers) | shows its groups; reads the limits again; removes its sign-in, once it has asked |
 | `up`, `down`, `g`, `cmd+backspace`, `n`, on [Routing](#routing) | the route before, after; shows its group; deletes it; makes a new one |
 | `n`, on [Teammates](#teammates) | opens Invite… |
+| `n`, on [Agent Groups](#agent-groups) | opens New Group… |
 | `n`, in [Lines](#lines) | opens Add Depot…, but not in Build |
 | `alt+y`, `alt+s`, `alt+f`, in [Build](#build) | opens or shuts the yardmaster's conversation; says where the line comes from, or compares its two sources; edits the flow's file, where a repository holds it |
 | `esc`, in [Build](#build) | shuts what was opened last, then leads back to the list |
@@ -1486,19 +1487,33 @@ between connected stages of a store flow, which is one the yard itself keeps:
 your own, or one that an installed line (a pack) brought. Installing that line
 again leaves a flow you changed as it is. Press it to open **New stage between
 review and merged**, for example. Enter a name using letters, digits and
-dashes, starting with a letter or digit. **Who works it** lists the yard's
-groups, each with what it is: `(agents)`, `(command)`, or its members and
-`(person)`. A route left by a deleted stage selects its group when you reuse
-the name. You can also pick a ready-made stage to fill the name and an
-available group.
+dashes, starting with a letter or digit. **Group** lists the yard's groups:
+agents, then people, then commands, each with what tells it from the others
+beside its name: the model its agents run on (or the harness, or `Paused`),
+who its people are, or `Command`. In a long list you type to find one, by its
+name or by those words. A route left by a deleted stage selects its group when
+you reuse the name. You can also pick a ready-made stage to fill the name and
+an available group.
 
-**New Group…** offers two types. For **Agents**, choose a group under **Works
-like** to copy its harness, model and prompt. The new group starts with a
-limit of one. Build can't safely copy extra arguments because they could
-expose secrets on the command line. To keep those arguments, select the
-existing group under **Who works it**. For **People**, pick at least one user
-under **Who**. A group name must be free. If another group already works the
-stage, the form names it.
+**New Group…** stands beside that list. Everything a new group needs is
+filled in, so Enter is enough:
+
+- **Name**: offered after the stage (`review-agents`), and selected, so that
+  what you type takes its place. It must be free.
+- **Type**: **Agents** or **People**. For **People**, pick at least one user
+  under **Who**.
+- **Harness**, **Model** and **Prompt**: those of the group that works the
+  stage now, or the first harness that is ready. The prompt can be any other
+  group's, or none.
+- **# Agents**: one, to begin with.
+- **Permissions**: what its agents may do without asking, as `yardr harness
+  show` lists it for the harness, with a line that says what it means. It
+  begins at the one yardr itself starts unwatched agents with. **Asks Each
+  Time** stops at every question until someone answers in the session.
+
+What another group's agents are started with beyond these is not taken over,
+since it could hold a secret, which would then stand on the command line. If
+another group already works the stage, the form names it.
 
 The last line shows where beads will go. **Cancel** or Esc leaves the yard
 alone. **Add** or Enter applies the change immediately. Every move from review
@@ -1566,7 +1581,7 @@ The panel of the picked stage names it, with where it stands on the line
 
 If you're the operator, pick **Group** on a store
 flow to change a stage's worker. Choose an AI group, people or a script, or
-use **New Group…** as you would when adding a stage. Esc lets go of a pick
+press **New Group…** beside the list, as you would when adding a stage. Esc lets go of a pick
 that is not saved. **Save**, or Enter in a new group's field, changes the
 first group on the stage's routes in every depot using this flow. The filters,
 conditions and fallback groups stay in place. A yard default stays as it was
@@ -1706,11 +1721,12 @@ back: …`).
 
 Where the stage's worker can be changed, **Type** is a way into **Group**. A
 press on another type opens the list with that kind's groups alone (agents,
-commands or people); **New Group…** there makes a group of that kind, asking
-for its name and what it needs: the agent group it works like, the people in
-it, or its command. **Save** then changes the worker as the list always does.
-Closing the list with nothing picked, or Esc, puts the stage back as it was. A
-press on the stage's own type lists every kind again.
+commands or people); **New Group…** then makes a group of that kind, with what
+it needs: how its agents run, the people in it, or its command. While a new
+group stands there, **Type** says what it will be, and a press changes that.
+**Save** then changes the worker as the list always does. Closing the list with
+nothing picked, or Esc, puts the stage back as it was. A press on the stage's
+own type lists every kind again.
 
 **Discuss** beside the stage file's Edit… opens the yardmaster's conversation
 as Ask Yardmaster does and puts a line in its composer that names the stage, its
@@ -2215,6 +2231,15 @@ the row says `Still paused` or `Still running` in red, and what the yard said
 stands at the switch, with the sign-in or install the harness needs where that
 is the reason. A press whose answer was lost says `May not have changed`, and
 the groups are read again.
+
+**New Group…** (`n`), in the head and in the **Yard** menu, makes one: a name,
+and the rows [Build's](#build) has for a group of agents, filled in, with no
+prompt until you pick one. It takes beads once a stage is given to it, in Build
+or on [Routing](#routing). A name another group has is refused, since yardr
+would put the new one in its place. It is made by the `yardr` of the yard's
+home, so on the yard's own machine alone. For a yard at an address the button
+is **Ask Yardmaster…**, which puts the request in its line for you to finish
+and send.
 
 **Edit…** (Enter, a double click, or the ⋯ menu) floats a panel under the row:
 

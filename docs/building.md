@@ -897,7 +897,8 @@ another name for approved asked for in the yardmaster's line beside it, unsent),
 the yard's refusal of it under the field), `build-line-failed` (that panel
 once the line was read again and refused: what stood stays, under the yard's
 words with Try Again) and `build-worker` (that panel with the list of who can
-work the stage open, New Group… at its foot), `build-group` (that panel with
+work the stage open), `build-worker-new` (that panel with New Group… pressed:
+the new group's rows, filled in), `build-group` (that panel with
 another model and one more agent picked for its group, not saved: what else
 the group works stands over Save), `build-command` (the same line
 with merged picked, which a script works: its command whole),
@@ -964,7 +965,8 @@ entry, a table of eleven agent groups: each row with its harness, model and
 prompt, its ⋯ and its switch, four paused with quiet words and the switch off,
 and the head's `11 groups, 4 paused`; `SHOT_SIZE=624x800` shoots it with each
 row in lines), `agents-groups-menu` (that page with reviewers' ⋯ menu open
-over the row under it), `agents-groups-failed` (that page with kimi-builders'
+over the row under it), `agents-groups-new` (New Group… over that page, with a
+name typed and the rest filled in), `agents-groups-failed` (that page with kimi-builders'
 resume refused: the red triangle, Still paused under its name, and the popover
 at its switch, `kimi-builders went back to paused`, the yard's `Kimi is not
 signed in on this machine.` and the step that signs it in),
@@ -1446,6 +1448,7 @@ The files a change starts from. `AGENTS.md` says what every file holds.
 | `src/window/place.rs` | where the window opens and the frame it comes back to, as plain functions over the displays |
 | `src/window/feedback.rs` | the Feedback form over the window: its fields, and the send, off the window's thread |
 | `src/window/agents.rs` | the operator's pages in the Yard view (the Agents view of the code): Agent Groups and Routing, the rows, menus and popovers the view's pages share, and a group's switch and Edit panel |
+| `src/window/new_group.rs`, `src/window/new_agents.rs` | New Group… of the Agent Groups page, and the rows that say how a new group's agents run, which Build's forms share |
 | `src/window/access.rs`, `src/window/invite.rs` | People & Access in the Yard view: Teammates with its Invite form, Grants and Pair a Phone |
 | `src/window/edge.rs` | Reach This Yard From Anywhere in the Yard view: the `yardr edge connect` it runs, the code and the keys |
 | `src/window/yard.rs` | the Yard view's list, which entries it has and which one shows, and its pages of settings: Agents & You, Connection, Telemetry and Start at Login |

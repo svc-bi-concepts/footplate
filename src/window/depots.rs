@@ -22,6 +22,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, IconName};
 
 pub(crate) use form::DepotForm;
+pub(super) use form::harnesses;
 
 use super::access::{cell, columns, heads, laid, row_room, said};
 use super::agents::{
@@ -598,22 +599,31 @@ impl Footplate {
     }
 
     /// The yardmaster's conversation, where the yard has one.
-    fn yardmaster_line(&self) -> Option<model::Selected> {
+    pub(crate) fn yardmaster_line(&self) -> Option<model::Selected> {
         let model = self.model.as_ref()?;
         (model.crew_context_offered(model::YARDMASTER))
             .then(|| model::Selected::Conversation(model::YARDMASTER.to_string()))
     }
 
+    fn ask_for_depot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_yardmaster_for(model::DEPOT_WANTED, window, cx);
+    }
+
     /// Ask Yardmaster…: its conversation opens with the words of the request
     /// in the line, for the person to finish and send.
-    fn ask_for_depot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn ask_yardmaster_for(
+        &mut self,
+        wanted: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(line) = self.yardmaster_line() else {
             return;
         };
         self.next_act();
         self.select(line, window, cx);
         let typed = self.line.read(cx).value().to_string();
-        let words = model::build_discuss_line(&typed, model::DEPOT_WANTED);
+        let words = model::build_discuss_line(&typed, wanted);
         self.set_line_in_window(words, Some(window), cx);
         window.focus(&self.line.focus_handle(cx), cx);
     }

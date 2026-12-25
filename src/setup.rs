@@ -185,6 +185,55 @@ pub fn group_setting(key: &str, value: &str) -> String {
     }
 }
 
+/// One of the ways a harness lets its agents act: its name and what it means,
+/// in the words of the harness's file, and the arguments that say so.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Permission {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub description: String,
+    /// What the yard starts its own crew with, whom nobody watches either.
+    #[serde(skip)]
+    pub unattended: bool,
+}
+
+/// The permissions in a harness's `flags`, the unattended ones first. A file
+/// that names those and lists no permission of the same arguments has one of
+/// its own for them.
+fn permissions(flags: &Value) -> Vec<Permission> {
+    let mut listed: Vec<Permission> = (flags["permissions"].as_array().into_iter())
+        .flatten()
+        .filter_map(|listed| serde_json::from_value(listed.clone()).ok())
+        .filter(|listed: &Permission| !listed.label.is_empty() && !listed.args.is_empty())
+        .collect();
+    let unattended: Vec<String> =
+        serde_json::from_value(flags["unattended"].clone()).unwrap_or_default();
+    if unattended.is_empty() {
+        return listed;
+    }
+    let mut first = match listed.iter().position(|one| one.args == unattended) {
+        Some(at) => listed.remove(at),
+        None => Permission {
+            label: "unattended".into(),
+            description: format!("starts with {}", unattended.join(" ")),
+            args: unattended,
+            ..Permission::default()
+        },
+    };
+    first.unattended = true;
+    listed.insert(0, first);
+    listed
+}
+
+/// The `args` setting of a group whose agents start with `args`: a JSON
+/// array, which yardr keeps as one.
+pub fn args_setting(args: &[String]) -> String {
+    format!("args={}", Value::from(args))
+}
+
 /// The name the yard gives the file of a group's prompt: the group's, in the
 /// letters every file system takes, and the digest of the text.
 fn prompt_file(group: &str, digest: &str) -> String {
@@ -352,6 +401,16 @@ impl Yardr {
         });
         let beside = String::from_utf8_lossy(&beside).into_owned();
         Ok((status.code().unwrap_or(-1), text, beside))
+    }
+
+    /// How much a harness's agents may do with nobody there to ask, as its
+    /// file in the yard lists it, the unattended one first where it names one.
+    /// `group add` gives a group none of them by itself.
+    pub fn harness_permissions(&self, kind: &str) -> Result<Vec<Permission>, String> {
+        let shown = self
+            .run(&["harness", "show"], &[kind])?
+            .done("harness show")?;
+        Ok(permissions(&shown["flags"]))
     }
 
     pub fn add_group(&self, name: &str, options: &[String]) -> Result<(), String> {
@@ -2859,6 +2918,49 @@ mod tests {
     /// after it from its data: the directories the login shell found a
     /// program in and those a program is fetched to, after the PATH
     /// footplate has. Doctor is asked again with it, and never a shell.
+    /// What a new group of agents may be started with is what the harness's
+    /// file lists, with the one an unwatched agent needs first: also where
+    /// the file has no word for it, and not where it names none.
+    #[test]
+    fn a_harness_s_permissions_have_the_unattended_one_first() {
+        let read = |flags: Value| -> Vec<(String, Vec<String>, bool)> {
+            (permissions(&flags).into_iter())
+                .map(|one| (one.label, one.args, one.unattended))
+                .collect()
+        };
+        let one = |label: &str, args: &[&str], unattended: bool| {
+            let args = args.iter().map(|arg| arg.to_string()).collect();
+            (label.to_string(), args, unattended)
+        };
+        let listed = json!([
+            {"label": "plan", "args": ["--mode", "plan"], "description": "Reads only"},
+            {"label": "auto", "args": ["--mode", "auto"], "description": "Edits by itself"},
+        ]);
+        assert_eq!(
+            read(json!({"unattended": ["--mode", "auto"], "permissions": listed})),
+            [
+                one("auto", &["--mode", "auto"], true),
+                one("plan", &["--mode", "plan"], false)
+            ]
+        );
+        assert_eq!(
+            read(json!({"unattended": ["--allow-all"]})),
+            [one("unattended", &["--allow-all"], true)]
+        );
+        assert_eq!(
+            read(json!({"permissions": listed})),
+            [
+                one("plan", &["--mode", "plan"], false),
+                one("auto", &["--mode", "auto"], false)
+            ]
+        );
+        assert_eq!(read(json!({})), []);
+        assert_eq!(
+            args_setting(&["--mode".into(), "a \"b\"".into()]),
+            r#"args=["--mode","a \"b\""]"#
+        );
+    }
+
     #[test]
     fn the_path_of_what_is_started_is_built_from_doctor_s_data() {
         let dir = tempfile::tempdir().unwrap();

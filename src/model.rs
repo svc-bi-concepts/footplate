@@ -1864,7 +1864,10 @@ pub enum WorkerAsked<'a> {
     Group(&'a str),
     Agents {
         group: &'a str,
-        like: &'a str,
+        harness: String,
+        model: String,
+        limit: i64,
+        prompt: String,
     },
     People {
         group: &'a str,
@@ -1881,7 +1884,23 @@ impl WorkerAsked<'_> {
     fn words(&self, what: &str) -> String {
         let (group, made) = match self {
             WorkerAsked::Group(group) => return format!("have {group} work {what}"),
-            WorkerAsked::Agents { group, like } => (group, format!("agents set up like {like}")),
+            WorkerAsked::Agents {
+                group,
+                harness,
+                model,
+                limit,
+                prompt,
+            } => {
+                let mut made = format!("{harness} agents").trim_start().to_string();
+                if !model.is_empty() {
+                    made.push_str(&format!(" on {model}"));
+                }
+                made.push_str(&format!(", {limit} at once"));
+                if !prompt.is_empty() {
+                    made.push_str(&format!(", with the prompt {prompt}"));
+                }
+                (group, made)
+            }
             WorkerAsked::People { group, members } => {
                 let members: Vec<&str> = members.iter().map(String::as_str).collect();
                 (group, build_names(&members))
@@ -15466,6 +15485,9 @@ pub fn stage_drafts(mail: &str) -> Vec<StageDraft> {
 /// finish.
 pub const DEPOT_WANTED: &str = "Please add a depot to this yard. Clone it from: ";
 
+/// The same for a new agent group.
+pub const GROUP_WANTED: &str = "Please make a new agent group in this yard. Call it: ";
+
 /// The yardmaster's line with `words` put in it: in place of nothing, after
 /// what was typed, or left as it is where they stand in it already.
 pub fn build_discuss_line(typed: &str, words: &str) -> String {
@@ -26369,9 +26391,23 @@ mod tests {
             (
                 WorkerAsked::Agents {
                     group: "seniors",
-                    like: "builders",
+                    harness: "Codex".to_string(),
+                    model: "gpt-6".to_string(),
+                    limit: 2,
+                    prompt: "roles/senior.md".to_string(),
                 },
-                "make a new group seniors (agents set up like builders) and have it work it.",
+                "make a new group seniors (Codex agents on gpt-6, 2 at once, with the prompt \
+                 roles/senior.md) and have it work it.",
+            ),
+            (
+                WorkerAsked::Agents {
+                    group: "seniors",
+                    harness: String::new(),
+                    model: String::new(),
+                    limit: 1,
+                    prompt: String::new(),
+                },
+                "make a new group seniors (agents, 1 at once) and have it work it.",
             ),
             (
                 WorkerAsked::People {

@@ -325,10 +325,19 @@ impl WorkerEdit {
     /// The groups that can work the stage, as the panel's Group row has
     /// them. The Select is off where it is `held`: while a write is with the
     /// yard, or by another form of the panel, which the line under it names.
-    pub(super) fn picker(&self, held: bool) -> Div {
+    pub(super) fn picker(&self, held: bool, cx: &mut Context<Footplate>) -> Div {
         div()
-            .debug_selector(|| "build worker".into())
-            .child(self.fields.worker_select(self.placeholder(), held))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .debug_selector(|| "build worker".into())
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.fields.worker_select(self.placeholder(), held)),
+            )
+            .children(self.fields.new_button(held, cx))
     }
 
     fn prepare(&self, m: &Model, cx: &App) -> Result<ChangeWorker, String> {
@@ -402,6 +411,13 @@ impl Footplate {
         let Some(edit) = self.build_worker.as_mut() else {
             return;
         };
+        if edit.fields.worker == add::NEW {
+            // The group that is being made is of that kind now.
+            edit.fields.kind = Some(runner);
+            edit.fields.said = None;
+            self.build_foot_to = true;
+            return cx.notify();
+        }
         edit.fields.worker.clear();
         edit.fields.kind = (!own).then_some(runner);
         if !own {
@@ -460,7 +476,17 @@ impl Footplate {
             } else {
                 &edit.fields.worker
             };
-            edit.fields.sync(m, chosen.clone(), w, cx);
+            let (chosen, stage) = (chosen.clone(), edit.pick.stage.clone());
+            // The panel's Type row says what a new group is, so the group's
+            // own rows ask for no type again.
+            let own = (m.groups().unwrap_or_default().iter())
+                .find(|g| g.name == edit.current)
+                .and_then(|g| add::known_runner(&g.runner));
+            match edit.fields.worker == add::NEW {
+                true => edit.fields.kind = edit.fields.kind.or(own).or(Some("herdr")),
+                false => drop(edit.fields.kind.take_if(|kind| own == Some(*kind))),
+            }
+            edit.fields.sync(m, chosen, (&stage, &edit.current), w, cx);
             let works = (m.groups().unwrap_or_default().iter()).find(|g| g.name == edit.current);
             if let Some(group) = works {
                 edit.runs.sync(group, m.providers(), w, cx);
@@ -470,6 +496,7 @@ impl Footplate {
                 edit.fields.worker_list.open_later(w, cx);
             }
         }
+        self.read_permissions(add::agents_at, cx);
     }
 
     pub(super) fn worker_actions(
@@ -482,16 +509,7 @@ impl Footplate {
             return None;
         }
         let m = self.model.as_ref()?;
-        let mut block = edit.fields.new_group(
-            div()
-                .key_context(keys::FORM_CONTEXT)
-                .flex()
-                .flex_col()
-                .gap_2(),
-            m,
-            palette,
-            cx,
-        );
+        let mut block = div().flex().flex_col().gap_2();
         let result = edit.prepare(m, cx);
         let disabled = result.is_err() || self.line_held() || self.reconnecting();
         let sending = edit.fields.sending;
@@ -593,7 +611,7 @@ impl Footplate {
             let asked = model::LineAsked::StageWorked {
                 line: &change.pick.flow,
                 stage: &change.pick.stage,
-                worker: edit.fields.asked(&change.group, cx),
+                worker: edit.fields.asked(m, &change.group, cx),
             };
             return self.ask_for_line(asked, cx);
         }
@@ -660,11 +678,12 @@ impl Footplate {
 
 #[cfg(debug_assertions)]
 impl Footplate {
-    /// Poses `build-rename`, `build-rename-line`, `build-far`, `build-worker`
-    /// and `build-group`: the panel on yardr's review with its name being
-    /// typed over, or its line's name over the track, on a yard at an address
-    /// whose yardmaster is asked for another name, with the list of who can
-    /// work it open, or with its group's settings changed and not saved.
+    /// Poses `build-rename`, `build-rename-line`, `build-far`, `build-worker`,
+    /// `build-worker-new` and `build-group`: the panel on yardr's review with
+    /// its name being typed over, or its line's name over the track, on a yard
+    /// at an address whose yardmaster is asked for another name, with the list
+    /// of who can work it open, with New Group… pressed, or with its group's
+    /// settings changed and not saved.
     pub(crate) fn shot_build_panel(
         &mut self,
         shot: &str,
@@ -712,6 +731,9 @@ impl Footplate {
             return;
         }
         self.sync_worker(window, cx);
+        if shot == "build-worker-new" {
+            return self.build_new_group(cx);
+        }
         let lists = shot == "build-worker";
         // The yardr that may change it is known a moment later than the line.
         cx.spawn(async move |view, cx| {

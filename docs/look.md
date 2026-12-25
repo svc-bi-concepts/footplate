@@ -780,10 +780,12 @@ role, quiet, or in `warn` why it is held, Cancel and Save, the filled button,
 off where it is held. A refusal stands between the field and that row.
 
 What a "+" asks has the panel's place: `New stage
-between <stage> and <stage>` in the section role, a Name, Who works it (the groups there are, and
-New Group… at the end), and Cancel and Add, off with its reason over it where
-it is held. A new group asks whether agents or people work it and, for agents,
-which group it works like. What the yard refuses stands in the form, over its
+between <stage> and <stage>` in the section role, a Name, a Group (a Select of
+the groups there are, with New Group…, a bezel, beside it), each with its label
+at its left, and Cancel and Add, off with its reason over it where it is held.
+A new group's rows stand under them, filled in: its name, its type and, for
+agents, harness, model, # Agents, permissions and prompt. They are the same
+rows in the panel and in New Group… of Agent Groups. What the yard refuses stands in the form, over its
 buttons, with what was typed. Under them stand the stages of the yard's lines,
 a press on one of which fills in its name and its group. Add writes the stage
 at once. While it stands the stages of the track take no press.
