@@ -794,7 +794,7 @@ impl Footplate {
                 .map(|(place, stage)| {
                     self.depot_stage(
                         model,
-                        (depot, line),
+                        depot,
                         stage,
                         (place, count, first),
                         layout,
@@ -860,7 +860,7 @@ impl Footplate {
     fn depot_stage(
         &self,
         model: &Model,
-        (depot, line): (&str, &LineRows<'_>),
+        depot: &str,
         row: &StageRow<'_>,
         (place, count, first_line): (usize, usize, bool),
         layout: RouteLayout,
