@@ -422,8 +422,8 @@ own, with a token of its own.
 
 **Switching.** A click on the yard's name at the head of the list, or `cmd+y`
 (`ctrl+y` on Linux), opens the switcher: a row for each yard with its name,
-the number of what waits there where anything does (the mail and the
-questions, not the beads to move), a check on the open one and the key that
+the number of what waits there where anything does (the mail and the beads
+that [ask you something](window.md#decide), not the beads to move), a check on the open one and the key that
 opens it. Under the pointer the number says what it counts and names the beads
 to move (`1 decision · 3 to move · 2 mail`). The second line says how the yard
 is reached (`Not paired` where this device has no token of it), or why it is

@@ -1101,15 +1101,25 @@ pub fn decide_live(cards: &[DecideCard]) -> usize {
         .count()
 }
 
-/// The count line under the column's "Waits for you": the asks that need
-/// an answer, and how many of them are `new` where any are (`3 to answer`,
-/// `3 to answer, 1 new`), or `none`. An ask the yard will take the default
-/// of needs none, and one that ran out takes none.
+/// What the head of the column's "Waiting for You" says under the pointer:
+/// the asks that need an answer, and how many of them are `new` where any are
+/// (`3 to answer`, `3 to answer, 1 new`), or `none`. The head counts beads, as
+/// every number that calls the person does ([`Model::decisions_count`]), so
+/// where one has several asks the words say why more rows stand under it
+/// (`2 beads with 3 questions`). An ask the yard will take the default of
+/// needs none, and one that ran out takes none.
 pub fn decide_line(cards: &[DecideCard], new: usize) -> String {
-    match (decide_waits(cards), new) {
-        (0, _) => "none".to_string(),
-        (n, 0) => format!("{n} to answer"),
-        (n, new) => format!("{n} to answer, {new} new"),
+    let waits = &cards[..decide_waits(cards)];
+    let beads: HashSet<&str> = waits.iter().map(|card| card.bead.as_str()).collect();
+    let line = match (beads.len(), waits.len()) {
+        (_, 0) => return "none".to_string(),
+        (beads, asks) if beads == asks => format!("{asks} to answer"),
+        (1, asks) => format!("1 bead with {asks} questions"),
+        (beads, asks) => format!("{beads} beads with {asks} questions"),
+    };
+    match new {
+        0 => line,
+        new => format!("{line}, {new} new"),
     }
 }
 
@@ -5161,9 +5171,11 @@ impl Model {
         }
     }
 
-    /// How many beads have open asks that wait on the person: the
-    /// Decisions head's count, the Decide tile's badge, the dock's and the
-    /// tray's. An ask the yard will take the default of is no wait.
+    /// How many beads have open asks that wait on the person: the one count
+    /// behind every number that calls them (the head of Decide's "Waiting for
+    /// You", the Decide tile, the switcher, All Yards, the dock's and the
+    /// tray's). A bead with several asks is one. An ask the yard will take the
+    /// default of is no wait, and neither is one that ran out.
     pub fn decisions_count(&self) -> usize {
         self.waits()
             .map(|ask| ask.bead.as_str())

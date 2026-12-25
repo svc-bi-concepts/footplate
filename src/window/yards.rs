@@ -2307,7 +2307,8 @@ impl Footplate {
         let count = match (why, counts) {
             (None, Some(counts)) if counts.waiting() > 0 => {
                 let (number, words) = counts.switcher();
-                tipped_row(count, &format!("switch count {name}"), tip_words(words)).child(number)
+                let id = format!("switch count {name}");
+                tipped_row(count, &id, tip_words(words)).child(text_measured(&id, number))
             }
             _ => count,
         };

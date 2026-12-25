@@ -1243,7 +1243,7 @@ impl Footplate {
                     .id(SharedString::from(id.clone()))
                     .flex_none()
                     .text_color(p.text_accent)
-                    .child(number);
+                    .child(text_measured(&id, number));
                 tipped_row(count, &id, tip_words(words))
             });
         let head = div()
@@ -2787,7 +2787,7 @@ impl Footplate {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.text_accent)
-                    .child(words)
+                    .child(text_measured("waits banner decide", words))
             }))
             .when(both, |el| {
                 el.child(div().text_color(palette.faint).child("\u{b7}"))
