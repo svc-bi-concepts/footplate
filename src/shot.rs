@@ -57,6 +57,7 @@ pub const STATES: &[&str] = &[
     "yardmaster",
     "crew",
     "rail-usage",
+    "rail-usage-kept",
     "crew-empty",
     "crew-none",
     "thread",
@@ -339,6 +340,8 @@ pub const STATES: &[&str] = &[
     "agents-models-earlier",
     "agents-needs",
     "agents-ledger",
+    "agents-usage",
+    "agents-usage-kept",
     "agents-fresh",
     "agents-unstaged",
     "agents-menu",
@@ -997,7 +1000,9 @@ fn usage_status_shot(third: bool) -> String {
 /// The usage panel's yard: Anthropic under the yard's login and under the
 /// reviewers' own, OpenAI, and Moonshot, which is not signed in and tells of
 /// nothing. The store holds yesterday's numbers; the providers say today's.
-fn usage_panel_shot(yard: &Yard) {
+/// With `kept` they said it three hours ago, and Anthropic's read under the
+/// yard's login has failed since, the others' not.
+fn usage_panel_shot(yard: &Yard, kept: bool) {
     let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
     let mut providers: serde_json::Value = serde_json::from_str(&providers_ledger_shot()).unwrap();
     for kind in providers["result"]["kinds"].as_array_mut().unwrap() {
@@ -1044,14 +1049,27 @@ fn usage_panel_shot(yard: &Yard) {
         told("codex", "ambient", "prolite", codex(29))
     ]);
     yard.answer("ProviderStatus", &status.to_string());
-    let now = |plan: &str, windows: serde_json::Value| json!({"source": "aiquokka", "asked_at": at(0), "plan": plan, "windows": windows});
-    yard.answer(
-        "Limits",
-        &json!({"result": {"limits": [
-            {"provider": "claude", "limits": now(max, claude(61, 8, 60 * 99))},
+    let said = |asked: i64, plan: &str, windows: serde_json::Value| json!({"source": "aiquokka", "asked_at": at(asked), "plan": plan, "windows": windows});
+    let now = |plan: &str, windows: serde_json::Value| said(0, plan, windows);
+    let whole = |claude: serde_json::Value| {
+        json!({"result": {"limits": [
+            claude,
             {"provider": "codex", "limits": now("prolite", codex(35))},
             {"provider": "kimi", "limits_unknown": "source aiquokka: not logged in"}]}})
-        .to_string(),
+        .to_string()
+    };
+    if kept {
+        let earlier = said(-180, max, claude(53, 8, 60 * 99));
+        let earlier = json!({"provider": "claude", "limits": earlier});
+        yard.answer_once_status("Limits", 200, &whole(earlier));
+    }
+    yard.answer(
+        "Limits",
+        &whole(match kept {
+            true => json!({"provider": "claude", "limits_unknown":
+                "source aiquokka: limits command aiquokka claude --json: exit status 1; its stderr ended: 429 Too Many Requests"}),
+            false => json!({"provider": "claude", "limits": now(max, claude(61, 8, 60 * 99))}),
+        }),
     );
     yard.answer_for(
         "Limits",
@@ -3279,7 +3297,8 @@ fn populate(yard: &Yard, state: &str) {
         // The shared pieces, drawn beside a list that is full.
         "pieces" => "crew",
         // The crew's yard, with the panel of the providers' usage open.
-        "rail-usage" => "crew",
+        // The page over the same yard, and both with a read that failed.
+        "rail-usage" | "rail-usage-kept" | "agents-usage" | "agents-usage-kept" => "crew",
         // Build over the same line, with what a refusal or a failed read
         // leaves on it.
         "build-rename-refused" => "build-rename",
@@ -3330,8 +3349,8 @@ fn populate(yard: &Yard, state: &str) {
         yard.answer("Providers", &providers_ledger_shot());
         yard.answer("ProviderStatus", &usage_status_shot(true));
     }
-    if asked == "rail-usage" {
-        usage_panel_shot(yard);
+    if asked.starts_with("rail-usage") || asked.starts_with("agents-usage") {
+        usage_panel_shot(yard, asked.ends_with("-kept"));
     }
     yard.answer(
         "Settings",
@@ -10142,7 +10161,8 @@ mod tests {
                     assert!(loaded.crew.is_empty(), "{state}");
                     assert!(loaded.peers.is_empty(), "{state}");
                 }
-                "crew" | "pieces" | "rail-usage" => {
+                "crew" | "pieces" | "rail-usage" | "rail-usage-kept" | "agents-usage"
+                | "agents-usage-kept" => {
                     // The sidebar's groups full: three crew with their
                     // states, three of the linked yard, two people, three
                     // unread notices, one open ask, and one of jo's beads

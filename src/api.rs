@@ -1473,6 +1473,22 @@ pub struct ProviderLimits {
     /// group a fresh read was made for ([`Client::limits`]).
     #[serde(skip)]
     pub groups: Vec<String>,
+    /// Whether `at` is when the provider itself was asked, and not when the
+    /// daemon's answer last changed: only then is it the age of the numbers.
+    #[serde(skip)]
+    pub asked: bool,
+    /// When a newer read of this login failed, whose numbers are kept from
+    /// before it; empty where the last read is the one that is shown.
+    #[serde(skip)]
+    pub failed_at: String,
+}
+
+impl ProviderLimits {
+    /// Whether these are the numbers of an earlier read, kept since a newer
+    /// one failed.
+    pub fn is_kept(&self) -> bool {
+        !self.failed_at.is_empty() && !self.windows.is_empty()
+    }
 }
 
 /// One entry of `Limits`: a provider as its source answers now, and not as
@@ -1499,6 +1515,8 @@ pub struct LimitsReport {
     #[serde(default)]
     pub source: String,
     /// When the source was asked: every read of one minute shares an answer.
+    /// The report names no account: whose it is, is the login it was asked
+    /// under and no more.
     #[serde(default)]
     pub asked_at: String,
     #[serde(default)]

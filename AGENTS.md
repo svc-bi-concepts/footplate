@@ -972,6 +972,9 @@ The window, its state and the yard:
     one line for those it cannot (`idle_line`). `ledger_layout` says whether a
     row stands on one line or stacks. A need no provider's row shows is a row
     of its own.
+    `usage_cell` has a block for each login of a provider that has several
+    (`login_named`), and under its windows how old they are once they are
+    (`is_old`, `old_line`).
 
     What a row's acts reach is `band_acts` (`BandActs`), which the drawing,
     the menu and the keys share. The switch turns a kind off or on at once,
@@ -1210,7 +1213,9 @@ The window, its state and the yard:
     (`usage_rows`), which all say the same things: logo (`provider_logo`,
     `assets/providers/`), plan, age, whose login it is and who works on it
     (`users_of`), and its windows, their bars drawn as the rings are, and a
-    link to the Providers page. Two answers that say the same are one card, and
+    link to the Providers page. Each login has a card, since the yard
+    names no account behind it; one whose newer read failed keeps its numbers
+    (`ProviderLimits::is_kept`, drawn by `kept_ink`), and
     a provider in use that is not signed in has one with no window. The yard's
     own login is signed in to from its card (`sign_in_of`,
     `sign_in_from_usage`): the yard files the step's card, which `step_card_in`

@@ -16,7 +16,7 @@
 
 use std::fmt::Display;
 
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use gpui::{
     AnyElement, Context, Div, Entity, MouseButton, Rgba, SharedString, Stateful, div, prelude::*,
     px, relative, rems,
@@ -32,7 +32,7 @@ use super::agents::{
 use super::keys::{Row, row};
 use super::metrics::{PANE_SIDE, TABLE_MAX, ledger_fits};
 use super::ui::{self, status_mark, text_measured};
-use super::words::{lamp_color, lamp_shape};
+use super::words::{capital, lamp_color, lamp_shape};
 use super::yard::YardEntry;
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
@@ -51,6 +51,18 @@ pub(crate) const ASKING: &str = "Asking the yard";
 /// What a provider's block says where the source could not read its usage:
 /// the source's own words stand behind the pointer.
 const USAGE_NOT_READ: &str = "Usage not read";
+
+/// How long after a provider was asked its numbers stand with no word of
+/// their age: they are asked for every ten minutes while the window is in
+/// front, and an answer can take half a minute.
+const FRESH: TimeDelta = TimeDelta::minutes(15);
+
+/// How strong a kept number's bar or ring is drawn, and those of a yard that
+/// is away.
+const KEPT_FAINT: f32 = 0.45;
+
+/// What stands before the yard's words of why kept numbers are not newer.
+pub(crate) const NEWER_FAILED: &str = "newer read failed";
 
 /// What a provider's usage says where the yard has its answers and none
 /// tells of a window: the source read it, and the provider knows of no limit.
@@ -539,6 +551,27 @@ pub(crate) fn login_words(login: &str) -> &str {
     }
 }
 
+/// Whose login `limits` is, for a provider that has several: a group's own by
+/// the groups it is known to be of, and of several that are known by their
+/// digest alone, by its first letters, which is all that tells them apart. It
+/// names no account: the yard tells of none.
+pub(crate) fn login_named(limits: &ProviderLimits, all: &[&ProviderLimits]) -> String {
+    let words = login_words(&limits.login);
+    if !limits.groups.is_empty() {
+        return format!("{words} ({})", limits.groups.join(", "));
+    }
+    let same = |other: &&&ProviderLimits| {
+        other.provider == limits.provider
+            && other.groups.is_empty()
+            && login_words(&other.login) == words
+    };
+    let digest = limits.login.strip_prefix("env:").unwrap_or_default();
+    match digest.is_empty() || all.iter().filter(same).count() < 2 {
+        true => words.to_string(),
+        false => format!("{words} {}", digest.chars().take(4).collect::<String>()),
+    }
+}
+
 /// Whether a row's answers, of which it has some, tell of no limit: none
 /// failed and none has a window the usage column would draw. Its source
 /// read the provider, and the provider knows of no limit.
@@ -713,18 +746,61 @@ fn with_model(label: &str, model: &str) -> String {
     }
 }
 
-/// The meta words at the right of a provider's head line: when the yard
-/// last told of its windows. That is `at`, when the answer last changed, which for a provider
-/// that stays quiet is long ago and is not when it was last read, so it says
-/// "as of" and not "read".
-pub(crate) fn as_of_line<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
+/// How old a login's numbers are, in a few words: `as of 5m ago` where the
+/// provider was asked for them, and `changed 5m ago` where the daemon told
+/// them, since its answer's time is when it last changed: long ago for a
+/// provider that stays quiet, and no sign that they are old. Nothing where
+/// there are no numbers.
+pub(crate) fn age_line<Tz: TimeZone>(limits: &ProviderLimits, now: &DateTime<Tz>) -> String
 where
     Tz::Offset: Display,
 {
-    match ago(at, now).as_str() {
-        "" => String::new(),
-        told => format!("as of {told}"),
+    match (limits.windows.is_empty(), ago(&limits.at, now).as_str()) {
+        (true, _) | (_, "") => String::new(),
+        (_, told) if limits.asked => format!("as of {told}"),
+        (_, told) => format!("changed {told}"),
     }
+}
+
+/// Whether a login's numbers are to say how old they are wherever they stand:
+/// they were kept since a newer read failed, or the provider was asked for
+/// them longer ago than it is asked again ([`FRESH`]). What the daemon told
+/// is not old for its time alone.
+pub(crate) fn is_old<Tz: TimeZone>(limits: &ProviderLimits, now: &DateTime<Tz>) -> bool {
+    let asked = || DateTime::parse_from_rfc3339(&limits.at).ok();
+    limits.is_kept()
+        || limits.asked && asked().is_some_and(|at| now.clone().signed_duration_since(at) > FRESH)
+}
+
+/// The line under a login's windows on the page, once they are old
+/// ([`is_old`]): their age, and for kept ones why the newer read failed, in
+/// the yard's words, of this login or, as `failed` has them, of the whole
+/// read.
+fn old_line<Tz: TimeZone>(
+    limits: &ProviderLimits,
+    failed: Option<&str>,
+    now: &DateTime<Tz>,
+) -> Option<String>
+where
+    Tz::Offset: Display,
+{
+    if !is_old(limits, now) {
+        return None;
+    }
+    let age = age_line(limits, now);
+    if !limits.is_kept() {
+        return Some(capital(&age));
+    }
+    let why = match limits.unknown.is_empty() {
+        true => failed.unwrap_or_default(),
+        false => &limits.unknown,
+    };
+    let said = ["Kept", &age, NEWER_FAILED];
+    let said: Vec<&str> = said.into_iter().filter(|part| !part.is_empty()).collect();
+    Some(match why.is_empty() {
+        true => said.join(", "),
+        false => format!("{}: {why}", said.join(", ")),
+    })
 }
 
 /// What a cause says under the name of the row it stands in, which names
@@ -912,9 +988,11 @@ pub(crate) const OVER_PACE: &str = "over pace";
 /// label over a grey bar of how far it is used with a tick in the ink where
 /// the yard would have it by now, and the percent after it; the reset is
 /// under the pointer ([`window_tip`]). The bar is never coloured, used up or
-/// over its pace: the band's lamp says so.
+/// over its pace: the band's lamp says so. One that was `kept` is drawn
+/// fainter, its amount too.
 fn window_line(
     shown: &WindowRow,
+    kept: bool,
     selector: String,
     layout: LedgerLayout,
     mono: Option<&SharedString>,
@@ -937,7 +1015,7 @@ fn window_line(
                     .debug_selector(move || fill_selector.clone())
                     .h_full()
                     .rounded(px(BAR_HIGH / 2.))
-                    .bg(palette.faint)
+                    .bg(kept_ink(palette.faint, kept))
                     .w(relative(shown.filled())),
             )
             .children(shown.target.map(|target| {
@@ -975,6 +1053,7 @@ fn window_line(
                     .whitespace_nowrap()
                     .text_size(rems(TYPE_CODE))
                     .line_height(rems(VALUE_LINE))
+                    .when(kept, |el| el.text_color(palette.faint))
                     // `used up` is words, and narrower in the window's face.
                     .when_some(mono.filter(|_| !shown.used_up).cloned(), |el, mono| {
                         el.font_family(mono)
@@ -982,6 +1061,14 @@ fn window_line(
                     .child(shown.amount()),
             ),
         )
+}
+
+/// `ink` as it is drawn for a number that was `kept`.
+pub(crate) fn kept_ink(ink: Rgba, kept: bool) -> Rgba {
+    Rgba {
+        a: if kept { KEPT_FAINT } else { ink.a },
+        ..ink
+    }
 }
 
 /// A field's small caption, over its value (the frame's `cap`).
@@ -1232,25 +1319,31 @@ enum Extra {
 }
 
 impl<'a> Ledger<'a> {
-    /// The plan beside the name: the first answer's that names one.
+    /// The plan beside the name: the answers' that name one, where it is one
+    /// plan. Of several logins with a plan each, each says its own.
     fn plan(&self) -> Option<&'a str> {
-        self.limits
-            .iter()
-            .map(|row| row.plan.as_str())
-            .find(|plan| !plan.is_empty())
+        let mut plans = (self.limits.iter().map(|row| row.plan.as_str())).filter(|p| !p.is_empty());
+        let first = plans.next()?;
+        plans.all(|plan| plan == first).then_some(first)
     }
 
-    /// When the yard last told of the provider, for the name's tooltip, and
-    /// nothing where it has no answer.
+    /// How old the provider's numbers are, for the name's tooltip: of each
+    /// login by its name where it has several, and nothing where it has no
+    /// answer.
     fn told<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> String
     where
         Tz::Offset: Display,
     {
-        self.limits
-            .iter()
-            .map(|row| as_of_line(&row.at, now))
-            .find(|told| !told.is_empty())
-            .unwrap_or_default()
+        let several = self.limits.len() > 1;
+        let told = self.limits.iter().filter_map(|row| {
+            let age = age_line(row, now);
+            match (age.is_empty(), several) {
+                (true, _) => None,
+                (false, true) => Some(format!("{} {age}", login_named(row, &self.limits))),
+                (false, false) => Some(age),
+            }
+        });
+        told.collect::<Vec<_>>().join(", ")
     }
 
     /// Whether a window of the band is used past its pace.
@@ -1754,13 +1847,16 @@ struct Offer<'a> {
     needs: Vec<&'a Need<'a>>,
 }
 
-/// A row's usage: each window of each answer, a login's name before its
-/// windows' labels where the row has several answers (in words, never the
-/// hash of a key), and where it has no window to draw, why: the source could
+/// A row's usage: the windows of its answer and, once they are old, how old
+/// ([`old_line`]). Where the provider was read under several logins each has a
+/// block of its own under its name and plan, so that no percent of one stands
+/// for another. An answer with no window to draw says why: the source could
 /// not read it (its words under the pointer), the answers tell of no window,
 /// or no source reads it. Windows past the cell's three wrap under them.
+/// `failed` is why the last read of all of them failed, where it did.
 fn usage_cell<Tz: TimeZone>(
     row: &Ledger<'_>,
+    failed: Option<&str>,
     layout: LedgerLayout,
     now: &DateTime<Tz>,
     mono: Option<&SharedString>,
@@ -1769,85 +1865,111 @@ fn usage_cell<Tz: TimeZone>(
 where
     Tz::Offset: Display,
 {
-    let mut windows: Vec<Stateful<Div>> = Vec::new();
-    let mut said: Vec<(String, String, Option<String>)> = Vec::new();
-    let logins = row.limits.len() > 1;
+    // A quiet line, with what `tip` has under the pointer.
+    let line = |selector: String, words: String, tip: Option<String>| {
+        let words = text_measured(&format!("{selector} words"), words);
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .min_w_0()
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child(words)
+            .when_some(tip, |el, tip| {
+                el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            })
+    };
+    let several = row.limits.len() > 1;
+    let mut blocks: Vec<Div> = Vec::new();
     for (at, limits) in row.limits.iter().enumerate() {
         let word = limits.provider.clone();
         let named = |what: &str| format!("providers {what} {word} {at}");
-        // A failed read: the person's words, and the source's whole behind
-        // the pointer, as they came. They are not read for a cause.
-        if !limits.unknown.is_empty() {
-            said.push((
-                named("unknown"),
-                USAGE_NOT_READ.to_string(),
-                Some(limits.unknown.clone()),
-            ));
-        }
+        let mut windows: Vec<Stateful<Div>> = Vec::new();
         for (n, window) in limits.windows.iter().enumerate() {
-            let mut shown = window_row(window, now);
+            let shown = window_row(window, now);
             if shown.label.is_empty() && shown.percent.is_none() && shown.reset.is_empty() {
                 continue;
             }
-            if logins {
-                shown.label = format!("{} {}", login_words(&limits.login), shown.label);
-            }
             windows.push(window_line(
                 &shown,
+                limits.is_kept(),
                 format!("{} {n}", named("window")),
                 layout,
                 mono,
                 palette,
             ));
         }
+        let mut block = div().min_w_0().flex().flex_col().gap_1();
+        if several {
+            let mut whose = capital(&login_named(limits, &row.limits));
+            let plan = super::usage::account_tag(&limits.plan);
+            if !plan.is_empty() {
+                whose = format!("{whose} \u{b7} {plan}");
+            }
+            let words = text_measured(&format!("{} words", named("login")), whose.clone());
+            let selector = named("login");
+            block = block.child(
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .min_w_0()
+                    .truncate()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.text)
+                    .child(words)
+                    .tooltip(move |window, cx| Tooltip::new(whose.clone()).build(window, cx)),
+            );
+        }
+        // A failed read with no number to keep: the person's words, and the
+        // source's whole behind the pointer, as they came.
+        let unread = (windows.is_empty() && !limits.unknown.is_empty()).then(|| {
+            line(
+                named("unknown"),
+                USAGE_NOT_READ.to_string(),
+                Some(limits.unknown.clone()),
+            )
+        });
+        let old = (!windows.is_empty())
+            .then(|| old_line(limits, failed, now))
+            .flatten()
+            .map(|words| line(named("age"), words, None));
+        let none = (several && no_limits_known(&[limits], now))
+            .then(|| line(named("no limits"), NO_LIMITS.to_string(), None));
+        blocks.push(
+            block
+                .when(!windows.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x_2()
+                            .gap_y_1()
+                            .children(windows),
+                    )
+                })
+                .children(unread)
+                .children(old)
+                .children(none),
+        );
     }
-    if no_limits_known(&row.limits, now) {
-        said.push((
-            format!("providers no limits {}", row.head),
-            NO_LIMITS.to_string(),
-            None,
-        ));
+    let mut said = Vec::new();
+    if !several && no_limits_known(&row.limits, now) {
+        let selector = format!("providers no limits {}", row.head);
+        said.push(line(selector, NO_LIMITS.to_string(), None));
     }
     if row.limits.is_empty() {
         for kind in &row.unread {
-            said.push((
-                format!("providers usage {}", kind.kind),
-                no_usage_line(kind),
-                None,
-            ));
+            let selector = format!("providers usage {}", kind.kind);
+            said.push(line(selector, no_usage_line(kind), None));
         }
     }
     usage_room(layout)
         .flex()
         .flex_col()
-        .gap_1()
-        .when(!windows.is_empty(), |el| {
-            el.child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .flex_wrap()
-                    .gap_x_2()
-                    .gap_y_1()
-                    .children(windows),
-            )
-        })
-        .children(said.into_iter().map(|(selector, words, tip)| {
-            let words = text_measured(&format!("{selector} words"), words);
-            let line = div()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
-                .min_w_0()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(words);
-            match tip {
-                Some(tip) => {
-                    line.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                }
-                None => line,
-            }
-        }))
+        .map(|el| if several { el.gap_3() } else { el.gap_1() })
+        .children(blocks)
+        .children(said)
 }
 
 /// The room of the usage column: its width on one line, and what the line
@@ -2497,8 +2619,9 @@ pub(crate) fn providers_available(
             // another's heads, and no empty cell where it is stacked.
             let mut cells = Vec::new();
             if headed || !row.limits.is_empty() || !row.unread.is_empty() {
-                cells
-                    .push(usage_cell(row, layout, &now, mono.as_ref(), palette).into_any_element());
+                let failed = model.limits_failed();
+                let usage = usage_cell(row, failed, layout, &now, mono.as_ref(), palette);
+                cells.push(usage.into_any_element());
             }
             if headed || row.block.is_some() {
                 cells.push(harness_cell(row, layout, palette).into_any_element());
@@ -3757,14 +3880,24 @@ mod tests {
             "monthly premium"
         );
 
-        // When the yard last told: how long ago, for a quiet provider as for
-        // a busy one, and nothing for a time it cannot read.
-        assert_eq!(as_of_line("2026-10-08T11:55:00Z", &now), "as of 5m ago");
-        assert_eq!(as_of_line("2026-10-08T11:59:40Z", &now), "as of now");
-        assert_eq!(as_of_line("2026-10-08T07:00:00Z", &now), "as of 5h ago");
-        assert_eq!(as_of_line("2026-10-05T12:00:00Z", &now), "as of 3d ago");
-        assert_eq!(as_of_line("", &now), "");
-        assert_eq!(as_of_line("long ago", &now), "");
+        // How old the numbers are: as of an ask, or since the daemon's answer
+        // changed, and nothing for a time it cannot read or no number at all.
+        let mut told = self::row("claude", "ambient");
+        told.windows = vec![window("5h", Some(34.), "")];
+        for (at, asked, words) in [
+            ("2026-10-08T11:55:00Z", true, "as of 5m ago"),
+            ("2026-10-08T11:59:40Z", true, "as of now"),
+            ("2026-10-08T07:00:00Z", false, "changed 5h ago"),
+            ("2026-10-05T12:00:00Z", false, "changed 3d ago"),
+            ("", true, ""),
+            ("long ago", false, ""),
+        ] {
+            (told.at, told.asked) = (at.into(), asked);
+            assert_eq!(age_line(&told, &now), words, "{at}");
+        }
+        told.at = "2026-10-08T11:55:00Z".into();
+        told.windows.clear();
+        assert_eq!(age_line(&told, &now), "");
     }
 
     /// Each cause says its own words under the name of its row: a sign-in
@@ -4044,6 +4177,7 @@ mod tests {
         assert_eq!(unread.told(&now), "");
         let mut told = row("claude", "ambient");
         told.at = "2026-10-08T11:55:00Z".into();
+        told.windows = vec![window("5h", Some(34.), "")];
         let read = Ledger {
             head: "Anthropic",
             block: None,
@@ -4052,8 +4186,76 @@ mod tests {
             unread: Vec::new(),
             extras: Vec::new(),
         };
-        assert_eq!(read.told(&now), as_of_line(&told.at, &now));
-        assert!(!read.told(&now).is_empty());
+        assert_eq!(read.told(&now), "changed 5m ago");
+    }
+
+    /// A row says how old its numbers are once they are: asked for longer ago
+    /// than they are asked for again, or kept since a newer read failed, with
+    /// why. What the daemon told is not old for its time.
+    #[test]
+    fn numbers_say_how_old_they_are_once_they_are_not_fresh() {
+        let now = noon();
+        let mut told = row("claude", "ambient");
+        told.windows = vec![window("5h", Some(53.), "")];
+        for (at, asked, failed_at, unknown, whole, line) in [
+            ("11:50", true, "", "", None, None),
+            ("09:00", true, "", "", None, Some("As of 3h ago")),
+            ("09:00", false, "", "", None, None),
+            (
+                "09:00",
+                true,
+                "11:59",
+                "timed out",
+                None,
+                Some("Kept, as of 3h ago, newer read failed: timed out"),
+            ),
+            (
+                "09:00",
+                false,
+                "11:59",
+                "timed out",
+                None,
+                Some("Kept, changed 3h ago, newer read failed: timed out"),
+            ),
+            (
+                "11:50",
+                true,
+                "11:59",
+                "",
+                Some("the yard is busy"),
+                Some("Kept, as of 10m ago, newer read failed: the yard is busy"),
+            ),
+        ] {
+            let time = |clock: &str| match clock.is_empty() {
+                true => String::new(),
+                false => format!("2026-10-08T{clock}:00Z"),
+            };
+            (told.at, told.asked, told.failed_at) = (time(at), asked, time(failed_at));
+            told.unknown = unknown.into();
+            assert_eq!(old_line(&told, whole, &now).as_deref(), line, "{at}");
+            assert_eq!(is_old(&told, &now), line.is_some(), "{at}");
+        }
+    }
+
+    /// The logins of one provider are told apart: by the groups they are known
+    /// to be of, and two that are known by a digest alone by its first letters.
+    #[test]
+    fn two_logins_of_a_provider_never_have_one_name() {
+        let ambient = row("claude", "ambient");
+        let (one, two) = (row("claude", "env:9b1e4f0c"), row("claude", "env:4f1c77aa"));
+        let mut named = row("claude", "env:reviewers");
+        named.groups = vec!["reviewers".into(), "testers".into()];
+        let all = [&ambient, &one, &two, &named];
+        assert_eq!(
+            all.map(|limits| login_named(limits, &all)),
+            [
+                "the yard's login",
+                "a group's own login 9b1e",
+                "a group's own login 4f1c",
+                "a group's own login (reviewers, testers)",
+            ]
+        );
+        assert_eq!(login_named(&one, &[&ambient, &one]), "a group's own login");
     }
 
     /// A login is named in words: the machine's own, a group's own key

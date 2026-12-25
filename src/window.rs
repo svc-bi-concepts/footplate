@@ -28443,18 +28443,19 @@ yardr.dev
         // is the provider's, shown once: a second would be drawn as `1`.
         assert!(!drawn(cx, "providers window claude 1 0"));
 
-        // OpenAI's band: two logins, the failed one saying so under
-        // "Limits" in a few words, the other's windows named by its login,
-        // and the plan the one answer names.
+        // OpenAI's band: two logins, each under its own name, the failed one
+        // saying so in a few words and the other with its windows, and the
+        // plan the one answer names.
         let (openai, unread, codex_five) = (
             bounds_of(cx, "providers block OpenAI"),
             bounds_of(cx, "providers unknown codex 0"),
             bounds_of(cx, "providers window codex 1 0"),
         );
         assert!(
-            openai.top() <= codex_five.top()
-                && codex_five.bottom() <= unread.top() + px(1.)
-                && unread.bottom() <= openai.bottom(),
+            openai.top() <= unread.top()
+                && unread.bottom() <= bounds_of(cx, "providers login codex 1").top()
+                && bounds_of(cx, "providers login codex 1").bottom() <= codex_five.top()
+                && codex_five.bottom() <= openai.bottom(),
             "the answers are not in their band: {unread:?} {codex_five:?} in {openai:?}"
         );
         assert!(
@@ -28462,6 +28463,7 @@ yardr.dev
             "the failed read is more than a line: {unread:?}"
         );
         assert!(drawn(cx, "providers plan OpenAI"));
+        assert!(!drawn(cx, "providers login claude 0"), "it has one login");
         assert!(row.bottom() <= openai.top() + px(1.));
         // Where every row has an answer, no line says what no source reads,
         // and where each tells of a window or of a failed read, none says

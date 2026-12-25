@@ -567,7 +567,10 @@ switcher's search and orders), `pieces` (every shared piece of
 `src/window/ui.rs` in each of its states, beside that list), `crew` (chat with
 the sidebar's groups full: crew working and stopped, a linked yard's people,
 this yard's people, and unread notices), `rail-usage` (that chat with the
-usage panel open from the three rings at the rail's foot), `crew-empty` (the
+usage panel open from the three rings at the rail's foot), `rail-usage-kept`
+(that panel once Anthropic's read failed: the yard's login with the numbers of
+three hours ago, kept, beside the reviewers' own login and OpenAI read just
+now), `crew-empty` (the
 yardmaster's conversation before a word is said in it), `crew-none` (a yard
 with nobody to write to), `thread` (a long wrapped thread from alternating
 senders, the newest mail holding the whole-text Markdown sample, above one
@@ -1016,6 +1019,9 @@ this yard stood on 2 Dec 2026: Anthropic read under the machine's login and a
 group's own, each named in words before its windows, OpenAI under one,
 Moonshot's answer telling of no limit, and Google's Antigravity, which no
 source reads, its fourteen models listed under the pointer on its harness),
+`agents-usage` and `agents-usage-kept` (that entry over the yard of
+`rail-usage`, and of `rail-usage-kept`: Anthropic's two logins, each with its
+own numbers and, where they are kept, their age and why),
 `agents-fresh` (the view for a yard that runs nothing: on Providers, Claude
 Code installed and not signed in, with Sign In…, and Codex not installed, with
 Install…, under "Not in Use"; the kinds the yard cannot bring in on the line

@@ -26,9 +26,19 @@ ring. A press opens the panel beside them, where every provider says the same
 things in the same places: its plan and how new its numbers are, whose login
 it is with the groups and crew that work on it, and every window with its bar,
 its pace and its reset, a model's own windows under the model's name. A
-provider read under two logins has a card for each, or one where both say the
-same. The providers are asked anew as the panel opens and while it stands, and
-every ten minutes for the rings.
+provider read under two logins has a card for each, also where both say the
+same: the yard tells whose login it read, its own or a group's, and not which
+account is behind it. The providers are asked anew as the panel opens and while
+it stands, and every ten minutes for the rings.
+
+`as of 5m ago` on a card is when the provider was asked for its numbers.
+`changed 5m ago` stands where only the yard's own record is known: that is when
+the numbers last changed, which can be long ago for a provider that is not
+used, and does not make them old. Where a newer read fails the card keeps the
+numbers it had, with their age, and says `Kept, newer read failed` with the
+yard's words for why; its bars, its percents and its ring are drawn fainter,
+and the ring says `kept` under the pointer. The next read that answers takes
+their place.
 
 **Sign In Again…** on a card, or **Sign In…** where the yard is not signed in
 to a provider your agents use, has the yard file its card, which opens in
@@ -2220,6 +2230,15 @@ is one row.
   `over pace`. The reset is under the pointer (`weekly: resets 4 Dec 01:53`).
   Where there is no window it says why: `Usage not read`, `No limits known`,
   or `No source of this yard reads Muse Code's limits`.
+- A provider that was read under several logins has a block for each, under its
+  name and its plan: `The yard's login`, or `A group's own login (reviewers)`
+  with the groups that work on it. Where the yard has told of several and not
+  whose they are, the first letters of the yard's key for each tell them apart.
+- Numbers that are not new say so under their bars: `As of 3h ago` once the
+  provider was asked more than a quarter of an hour ago, and `Kept, as of 3h
+  ago, newer read failed: …` with the yard's words where they stand only
+  because a newer read failed, drawn fainter then. Numbers known from the yard's record alone say when they last changed
+  under the pointer on the provider's name.
 - **Harness** names the programs that reach the provider, with their models
   under the pointer.
 - **Used By** counts the groups, and those paused.

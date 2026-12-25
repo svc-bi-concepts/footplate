@@ -3568,9 +3568,9 @@ pub struct Model {
     /// status that is read ([`lay_limits`]); empty where the yard has no such
     /// call.
     fresh_limits: Vec<api::ProviderLimits>,
-    /// When `Limits` was last asked, and why the whole read failed.
+    /// When `Limits` was last asked, and when the whole read failed and why.
     limits_asked: Option<Instant>,
-    limits_notice: Option<String>,
+    limits_failed: Option<(DateTime<Utc>, String)>,
     limits_generation: u64,
     /// The newest read is out and its answer has not come.
     limits_asking: bool,
@@ -4374,6 +4374,7 @@ impl Model {
             m.provider_status_notice = self.provider_status_notice.clone();
             m.provider_status_unserved = self.provider_status_unserved;
             m.fresh_limits = self.fresh_limits.clone();
+            m.limits_failed = self.limits_failed.clone();
         }
         m.limits_generation = self.limits_generation;
         m.groups = self.groups.carried(m.is_operator());
@@ -7482,6 +7483,7 @@ impl Model {
         let mut status = status;
         lay_limits(&mut status, &self.fresh_limits);
         self.provider_status = Some(status);
+        self.keep_limits();
         self.provider_status_notice = None;
         self.provider_status_unserved = false;
         self.provider_status_asking = false;
@@ -7903,9 +7905,22 @@ impl Model {
         self.limits_asking
     }
 
-    /// Why the last read of them failed as a whole, in the window's words.
-    pub fn limits_notice(&self) -> Option<&str> {
-        self.limits_notice.as_deref()
+    /// Why the last read of them failed as a whole, in the yard's words.
+    pub fn limits_failed(&self) -> Option<&str> {
+        self.limits_failed.as_ref().map(|(_, why)| why.as_str())
+    }
+
+    /// Marks the numbers that a read which failed as a whole would have
+    /// replaced as kept: all but what the daemon told since.
+    fn keep_limits(&mut self) {
+        let (Some((at, _)), Some(status)) = (&self.limits_failed, &mut self.provider_status) else {
+            return;
+        };
+        for limits in &mut status.limits {
+            if limits_time(&limits.at).is_none_or(|told| told <= *at) {
+                limits.failed_at = at.to_rfc3339();
+            }
+        }
     }
 
     /// The env files that groups of agents carry, each as its provider's word
@@ -7962,7 +7977,13 @@ impl Model {
             return Vec::new();
         }
         self.limits_asking = false;
-        self.limits_notice = None;
+        self.limits_failed = None;
+        // What a whole read that failed marked is judged anew.
+        for limits in (self.provider_status.iter_mut()).flat_map(|status| &mut status.limits) {
+            if limits.unknown.is_empty() {
+                limits.failed_at.clear();
+            }
+        }
         let entries = match read {
             Ok(entries) => entries,
             Err(err) if line_too_old(&err) => {
@@ -7970,7 +7991,8 @@ impl Model {
                 return Vec::new();
             }
             Err(err) => {
-                self.limits_notice = Some(format!("usage could not be read: {err}"));
+                self.limits_failed = Some((now, err.to_string()));
+                self.keep_limits();
                 return Vec::new();
             }
         };
@@ -7998,7 +8020,11 @@ impl Model {
                     return Some(api::ProviderLimits {
                         provider,
                         login,
-                        unknown: entry.limits_unknown,
+                        unknown: match entry.limits_unknown.is_empty() {
+                            true => "the yard did not say why".to_string(),
+                            false => entry.limits_unknown,
+                        },
+                        failed_at: now.to_rfc3339(),
                         groups,
                         ..held.cloned().unwrap_or_else(|| api::ProviderLimits {
                             at: now.to_rfc3339(),
@@ -8018,6 +8044,8 @@ impl Model {
                     windows: report.windows,
                     unknown: entry.limits_unknown,
                     groups,
+                    asked: true,
+                    failed_at: String::new(),
                 })
             })
             .collect();
@@ -13217,7 +13245,7 @@ impl Model {
                 self.provider_status_wanted = false;
                 self.fresh_limits.clear();
                 self.limits_asked = None;
-                self.limits_notice = None;
+                self.limits_failed = None;
                 self.limits_generation = self.limits_generation.wrapping_add(1);
                 self.limits_asking = false;
                 self.limits_unserved = false;
@@ -15076,14 +15104,14 @@ pub const SCREEN_ON_THE_YARD: &str = "The screen is read on the yard's machine";
 pub const AMBIENT: &str = "ambient";
 
 /// Lays what the providers themselves said (`fresh`) over what the yard's
-/// store holds of them, each over the answer under the same login unless the
-/// daemon told a later one. The store names a group's own login by a digest,
-/// which no answer carries, so a provider's fresh answers for its groups take
-/// the place of all it held of them. One that failed takes nothing away: the
-/// last numbers stand as of when they were told, beside why there are no
-/// newer ones.
+/// store holds of them, login by login, each over the answer under the same
+/// login unless the daemon told a later one. The store names a group's own
+/// login by a digest, which no answer carries: it is known for the group's
+/// where the provider has one such login alone, and is no login's of several.
+/// One that failed takes nothing away: the last numbers of its own login stand
+/// as of when they were told, beside why there are no newer ones, and never
+/// those of another login.
 fn lay_limits(status: &mut ProviderStatus, fresh: &[api::ProviderLimits]) {
-    let time = |at: &str| DateTime::parse_from_rfc3339(at).ok();
     let mut words: Vec<(&str, bool)> = Vec::new();
     for limits in fresh {
         let of = (limits.provider.as_str(), limits.login == AMBIENT);
@@ -15094,41 +15122,82 @@ fn lay_limits(status: &mut ProviderStatus, fresh: &[api::ProviderLimits]) {
     for (word, ambient) in words {
         let of = |l: &api::ProviderLimits| l.provider == word && (l.login == AMBIENT) == ambient;
         let told: Vec<_> = status.limits.iter().filter(|l| of(l)).cloned().collect();
-        let last = |rows: &[api::ProviderLimits]| rows.iter().filter_map(|l| time(&l.at)).max();
-        let asked: Vec<_> = fresh.iter().filter(|l| of(l)).cloned().collect();
-        if last(&told) > last(&asked) {
-            // Whose login it is stays known.
-            if let ([_], [named]) = (&told[..], &asked[..])
-                && let Some(held) = status.limits.iter_mut().find(|l| of(l))
-            {
-                held.groups = named.groups.clone();
-            }
-            continue;
-        }
+        let asked: Vec<_> = fresh.iter().filter(|l| of(l)).collect();
         // A failure alone, under a login the yard never told of, is no news.
         if told.is_empty() && asked.iter().all(|l| l.windows.is_empty()) {
             continue;
         }
-        let asked = asked.into_iter().map(|new| {
-            let held = (told.iter())
-                .find(|old| old.login == new.login)
-                .or(told.first().filter(|_| told.len() == 1));
-            match held {
-                Some(held) if new.windows.is_empty() && !new.unknown.is_empty() => {
-                    api::ProviderLimits {
-                        unknown: new.unknown,
-                        groups: new.groups,
-                        ..held.clone()
-                    }
-                }
-                _ => new,
-            }
-        });
+        let alone = told.len() == 1 && asked.len() == 1;
+        let held = |new: &api::ProviderLimits| {
+            (told.iter().position(|old| old.login == new.login)).or(alone.then_some(0))
+        };
+        let mut left: Vec<usize> = (0..told.len()).collect();
+        left.retain(|at| !asked.iter().any(|new| held(new) == Some(*at)));
+        // Of several logins nobody can say which digest is whose. What was
+        // asked names its groups, so it stands, unless all the daemon told is
+        // newer than all of it.
+        let oldest = left.iter().map(|&at| limits_time(&told[at].at)).min();
+        if oldest.is_some_and(|told| asked.iter().all(|new| told > last_tried(new))) {
+            continue;
+        }
+        let mut rows: Vec<_> = (asked.iter())
+            .map(|new| match held(new) {
+                Some(at) => over_held(new, &told[at]),
+                None => (*new).clone(),
+            })
+            .collect();
+        // The numbers of one that failed may be among those nobody can place.
+        if asked.iter().any(|new| !new.unknown.is_empty()) {
+            rows.extend(left.into_iter().map(|at| told[at].clone()));
+        }
         let at = (status.limits.iter().position(of))
             .or_else(|| Some(status.limits.iter().rposition(|l| l.provider == word)? + 1))
             .unwrap_or(status.limits.len());
         status.limits.retain(|l| !of(l));
-        status.limits.splice(at..at, asked);
+        status.limits.splice(at..at, rows);
+    }
+}
+
+/// When a provider's answer was told, none for a time that cannot be read,
+/// which is before any other.
+fn limits_time(at: &str) -> Option<DateTime<chrono::FixedOffset>> {
+    DateTime::parse_from_rfc3339(at).ok()
+}
+
+/// When a login was last asked: when that failed, where the numbers are kept.
+fn last_tried(limits: &api::ProviderLimits) -> Option<DateTime<chrono::FixedOffset>> {
+    limits_time(&limits.at).max(limits_time(&limits.failed_at))
+}
+
+/// One login's answer: what it `new`ly said over what is `held` of it.
+fn over_held(new: &api::ProviderLimits, held: &api::ProviderLimits) -> api::ProviderLimits {
+    let numbers = |limits: &api::ProviderLimits| !limits.windows.is_empty();
+    let failed = |limits: &api::ProviderLimits| !limits.unknown.is_empty();
+    let newest = match limits_time(&held.at) > last_tried(new) {
+        true => held,
+        false => new,
+    };
+    if !failed(newest) {
+        // Whose login it is stays known, whoever told of it last.
+        return api::ProviderLimits {
+            groups: new.groups.clone(),
+            ..newest.clone()
+        };
+    }
+    // The last numbers there are, by whichever of the two had them later.
+    let last = match (numbers(new), numbers(held)) {
+        (true, true) if limits_time(&held.at) > limits_time(&new.at) => held,
+        (false, true) => held,
+        _ => new,
+    };
+    api::ProviderLimits {
+        unknown: newest.unknown.clone(),
+        failed_at: match newest.failed_at.is_empty() {
+            true => newest.at.clone(),
+            false => newest.failed_at.clone(),
+        },
+        groups: new.groups.clone(),
+        ..last.clone()
     }
 }
 
@@ -29373,12 +29442,22 @@ mod tests {
         };
         m.limits_read(2, Ok(Vec::new()), now);
         assert!(m.limits_asking());
-        m.limits_read(3, Err(refused("the yard is busy")), now);
-        assert!(m.limits_notice().unwrap().contains("the yard is busy"));
+        m.limits_read(3, Err(refused("the yard is busy")), at(13).parse().unwrap());
+        assert!(m.limits_failed().unwrap().contains("the yard is busy"));
         assert_eq!(rows(&m), failed);
+        // All it would have replaced is kept, also as the store is read again,
+        // and what is asked for next is judged by its own answer.
+        let kept = |m: &Model| -> Vec<bool> {
+            let limits = &m.provider_status().unwrap().limits;
+            limits.iter().map(api::ProviderLimits::is_kept).collect()
+        };
+        assert_eq!(kept(&m), [true, true]);
+        m.provider_status_read(m.provider_status_generation, store.clone());
+        assert_eq!((rows(&m), kept(&m)), (failed, vec![true, true]));
 
         // What the daemon told since is newer.
         m.provider_status_read(m.provider_status_generation, status(14));
+        assert_eq!(kept(&m), [false, false]);
         assert_eq!(
             rows(&m),
             [
@@ -29404,7 +29483,143 @@ mod tests {
         // A yard from before the call is asked once.
         m.limits_read(4, Err(refused("no such method Limits")), now);
         assert!(m.ask_limits().is_empty() && !m.limits_older_than(Duration::ZERO));
-        assert_eq!(m.limits_notice(), None);
+        assert_eq!(m.limits_failed(), None);
+    }
+
+    /// Numbers stay with the login they were read under. The newer reading of
+    /// a login takes the place of the older, also where it says less; a read
+    /// that failed keeps the login's last numbers, whoever told them; and no
+    /// failed login is given another's.
+    #[test]
+    fn a_login_has_its_own_last_numbers_and_no_other_s() {
+        let at = |hour: u32| format!("2026-12-25T{hour:02}:00:00Z");
+        // A login's answer at `hour`: its percent, or why there is none.
+        let row = |login: &str, hour: u32, said: Result<f64, &str>| api::ProviderLimits {
+            provider: "claude".into(),
+            login: login.into(),
+            at: at(hour),
+            windows: (said.iter())
+                .map(|used| api::LimitWindow {
+                    label: "Weekly".into(),
+                    used_percent: Some(*used),
+                    ..Default::default()
+                })
+                .collect(),
+            unknown: said.err().unwrap_or_default().into(),
+            ..Default::default()
+        };
+        let asked = |login: &str, hour: u32, used: f64| api::ProviderLimits {
+            asked: true,
+            ..row(login, hour, Ok(used))
+        };
+        let failed = |held: api::ProviderLimits, hour: u32| api::ProviderLimits {
+            unknown: "timed out".into(),
+            failed_at: at(hour),
+            ..held
+        };
+        // Each row that comes of it: its login, its percent, whether that is
+        // of an ask, whether it was kept, and why.
+        type Said = (String, Option<f64>, bool, bool, String);
+        let laid = |told: Vec<api::ProviderLimits>, fresh: &[api::ProviderLimits]| -> Vec<Said> {
+            let mut status = ProviderStatus {
+                limits: told,
+                ..Default::default()
+            };
+            lay_limits(&mut status, fresh);
+            (status.limits.into_iter())
+                .map(|l| {
+                    let used = l.windows.first().and_then(|w| w.used_percent);
+                    let kept = l.is_kept();
+                    (l.login, used, l.asked, kept, l.unknown)
+                })
+                .collect()
+        };
+        let said = |login: &str, used: Option<f64>, asked: bool, why: &str| -> Said {
+            let kept = used.is_some() && !why.is_empty();
+            (login.into(), used, asked, kept, why.into())
+        };
+        let none = || row(AMBIENT, 12, Err("timed out"));
+
+        for (what, told, fresh, stands) in [
+            (
+                "the same login fell from 53 to 1",
+                vec![asked(AMBIENT, 9, 53.)],
+                vec![asked(AMBIENT, 12, 1.)],
+                vec![said(AMBIENT, Some(1.), true, "")],
+            ),
+            (
+                "and from what the store has of it",
+                vec![row(AMBIENT, 9, Ok(53.))],
+                vec![asked(AMBIENT, 12, 1.)],
+                vec![said(AMBIENT, Some(1.), true, "")],
+            ),
+            (
+                "a failure keeps what the store has",
+                vec![row(AMBIENT, 9, Ok(53.))],
+                vec![failed(none(), 12)],
+                vec![said(AMBIENT, Some(53.), false, "timed out")],
+            ),
+            (
+                "or what the provider said, whichever is later",
+                vec![row(AMBIENT, 9, Ok(53.))],
+                vec![failed(asked(AMBIENT, 10, 57.), 12)],
+                vec![said(AMBIENT, Some(57.), true, "timed out")],
+            ),
+            (
+                "the store told between the two: its number, and the failure",
+                vec![row(AMBIENT, 11, Ok(58.))],
+                vec![failed(asked(AMBIENT, 10, 57.), 12)],
+                vec![said(AMBIENT, Some(58.), false, "timed out")],
+            ),
+            (
+                "the store told after the failure",
+                vec![row(AMBIENT, 13, Ok(58.))],
+                vec![failed(asked(AMBIENT, 10, 57.), 12)],
+                vec![said(AMBIENT, Some(58.), false, "")],
+            ),
+            (
+                "the daemon's own read is the one that failed",
+                vec![row(AMBIENT, 13, Err("not logged in"))],
+                vec![asked(AMBIENT, 12, 57.)],
+                vec![said(AMBIENT, Some(57.), true, "not logged in")],
+            ),
+            (
+                "one login fails beside another that does not",
+                vec![row(AMBIENT, 9, Ok(53.)), row("env:4f1c", 9, Ok(12.))],
+                vec![failed(none(), 12), asked("env:reviewers", 12, 18.)],
+                vec![
+                    said(AMBIENT, Some(53.), false, "timed out"),
+                    said("env:reviewers", Some(18.), true, ""),
+                ],
+            ),
+            (
+                "one digest is not known for either of two that failed",
+                vec![row("env:4f1c", 9, Ok(12.))],
+                vec![
+                    failed(row("env:reviewers", 12, Err("timed out")), 12),
+                    failed(row("env:testers", 12, Err("timed out")), 12),
+                ],
+                vec![
+                    said("env:reviewers", None, false, "timed out"),
+                    said("env:testers", None, false, "timed out"),
+                    said("env:4f1c", Some(12.), false, ""),
+                ],
+            ),
+            (
+                "of two digests one is newer: the ones that are named stand",
+                vec![row("env:4f1c", 13, Ok(12.)), row("env:9b1e", 9, Ok(40.))],
+                vec![
+                    asked("env:reviewers", 12, 18.),
+                    asked("env:testers", 12, 41.),
+                ],
+                vec![
+                    said("env:reviewers", Some(18.), true, ""),
+                    said("env:testers", Some(41.), true, ""),
+                ],
+            ),
+        ] {
+            assert_eq!(laid(told, &fresh), stands, "{what}");
+        }
     }
 
     /// The status of the providers is the operator's, asked with the list
