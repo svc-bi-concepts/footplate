@@ -5189,21 +5189,16 @@ impl Model {
     }
 
     /// How long until what the window says of a general card's time changes:
-    /// the next minute of the one that ends first. None where none has time
-    /// left.
+    /// the next minute of the one that ends first. None where every one is
+    /// taken as run out ([`Model::run_outs`]): one that ended since that was
+    /// last asked still waits to be, or nothing would take note of it.
     pub fn next_run_out(&self, now: DateTime<Utc>) -> Option<std::time::Duration> {
         (self.run_ends())
-            .map(|(_, _, ends)| (ends - now).num_milliseconds())
-            .filter(|left| *left > 0)
-            // One past the full minute, where the words are the next ones,
-            // and to the end itself in the last.
-            .map(|left| {
-                if left < 60_000 {
-                    left
-                } else {
-                    left % 60_000 + 1
-                }
-            })
+            .filter(|(bead, ask, _)| !self.ran_out(bead, *ask))
+            .map(|(_, _, ends)| (ends - now).num_milliseconds().max(0))
+            // One past the full minute, where the words are the next ones, and
+            // past the end, since what is less than a millisecond is cut off.
+            .map(|left| left % 60_000 + 1)
             .min()
             .map(|wait| std::time::Duration::from_millis(wait as u64))
     }
@@ -34568,6 +34563,11 @@ mod tests {
         let next = m.next_run_out(now).unwrap();
         assert!(next <= std::time::Duration::from_millis(60_001), "{next:?}");
         let later = now + chrono::Duration::minutes(41);
+        // An end that no one took note of yet is still to come, also where it
+        // passed between the two, or is a part of a millisecond away.
+        let soon = Some(std::time::Duration::from_millis(1));
+        let end = now + chrono::Duration::minutes(41) - chrono::Duration::microseconds(300);
+        assert_eq!((m.next_run_out(end), m.next_run_out(later)), (soon, soon));
         assert!(m.run_outs(later) && !m.run_outs(later));
         assert_eq!((m.decisions_count(), m.next_run_out(later)), (0, None));
         assert!(m.approving("yardr-new", 5).is_none());
