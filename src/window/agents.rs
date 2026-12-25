@@ -13,17 +13,17 @@
 //! one the keys act on. "Agent Groups" has a row for each group the yard's
 //! `Groups` call answers that an agent runs in (runner `herdr`), in the
 //! store's order, with its ⋯ and its switch at the end, then a short
-//! "Crew" section from `Providers`. "Routing" has the yard defaults of
-//! `Routes` (the routes with no depot) that name an agent group, by stage in
-//! the order `Flows` serves its stages: the stages are rows under the entry
-//! in the list column, and the page is the one picked, each route a row
-//! whose links are read left to right, each saying what the yard says it
-//! would do with a bead now (`Routes`' `now`), and the head says who takes a
-//! plain task. The rules are plain functions of the reads, tested with no
-//! screen.
+//! "Crew" section from `Providers`. "Routing" has the yard-wide routes of
+//! `Routes` (the ones with no depot), by stage in the order `Flows` serves
+//! its stages: the stages are rows under the entry in the list column, over
+//! the depots, whose pages are [`super::routing`]'s, and the page is the one
+//! picked, each route a row whose links are read left to right, each saying
+//! what the yard says it would do with a bead now (`Routes`' `now`), and the
+//! head says who takes a plain task. The rules are plain functions of the
+//! reads, tested with no screen.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
 
@@ -59,6 +59,7 @@ use super::providers::{
     ledger_layout, meta_line, provider_bar_keys, provider_menu_entries, providers_available, quiet,
     when,
 };
+use super::routing::{RoutingAt, group_is, set_aside_words, whose_words};
 use super::ui::{
     self, Choice, Picker, Tip, input as kit_input, promise_row, select as kit_select, tip_of,
     tip_words, tipped_row, yard_glyph,
@@ -69,7 +70,7 @@ use super::{FocusNext, FocusPrevious, Footplate};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
-use crate::model::{self, Mode, Model, Need, Notice, NoticeAct, StepCard, Undo};
+use crate::model::{self, Model, Need, Notice, NoticeAct, StepCard, Undo};
 use crate::select::{self, Tooltip};
 use crate::settings::Section;
 use crate::theme::{
@@ -84,22 +85,6 @@ const PAUSED: &str = "Paused";
 
 /// What the Agent Groups page says of a yard with no agent group.
 const NO_GROUPS: &str = "This yard has no agent groups yet.";
-
-/// What the Routing entry says of a yard with no default route.
-const NO_ROUTES: &str = "This yard has no default routes yet.";
-
-/// What the Routing entry says of a yard whose routes are all its lines'
-/// own, up to the word that opens Lines: how many there are.
-pub(crate) fn in_lines_words(own: LineRoutes) -> String {
-    format!(
-        "No yard-wide routes. Each line has its own: {} in {}. Open a line under",
-        counted(own.routes, "route", "routes"),
-        counted(own.lines, "line", "lines"),
-    )
-}
-
-/// The rest of that sentence, after the word that opens Lines.
-const IN_LINES_END: &str = "to see who works each station.";
 
 /// The heading over the crew members, who run a harness and are no group's.
 const CREW: &str = "Crew";
@@ -118,7 +103,7 @@ pub(crate) const AGENT_RUNNER: &str = "herdr";
 pub(crate) const BAND_END: f32 = (DOTS + END_GAP + SWITCH_WIDE) / 16.;
 
 /// A band's ⋯ room, in pixels, and the gap between it and the switch.
-const DOTS: f32 = 28.;
+pub(crate) const DOTS: f32 = 28.;
 pub(crate) const END_GAP: f32 = 10.;
 
 /// A band's switch width, in pixels: the kit's small `Switch` (28 by 16).
@@ -230,40 +215,6 @@ pub(crate) fn groups_count(groups: usize, paused: usize) -> Option<String> {
     joined(all, (paused > 0).then(|| format!("{paused} paused")))
 }
 
-/// The line under the Routing entry's name: the yard's own routes, the ones
-/// every depot without its own follows; or, where the lines have them all
-/// (`own`), how many those are. None where it has none.
-pub(crate) fn routes_count(routes: usize, own: Option<LineRoutes>) -> Option<String> {
-    match (routes, own) {
-        (0, own) => own.map(|own| format!("none yard-wide \u{b7} {} in lines", own.routes)),
-        (routes, _) => Some(counted(routes, "default route", "default routes")),
-    }
-}
-
-/// The routes of a yard that has them on its lines alone: how many, and on
-/// how many lines.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LineRoutes {
-    routes: usize,
-    lines: usize,
-}
-
-/// The lines' own routes among `routes`, a line being the depot a route
-/// names; none where the yard has a yard-wide route, whoever it goes to, or
-/// no route at all.
-pub(crate) fn line_routes(routes: &[Route]) -> Option<LineRoutes> {
-    if routes.is_empty() || routes.iter().any(Route::is_default) {
-        return None;
-    }
-    let lines: BTreeSet<&str> = (routes.iter())
-        .filter_map(|route| route.depot.as_deref())
-        .collect();
-    Some(LineRoutes {
-        routes: routes.len(),
-        lines: lines.len(),
-    })
-}
-
 /// Two parts of a count line in one, where there are two.
 fn joined(first: Option<String>, second: Option<String>) -> Option<String> {
     match (first, second) {
@@ -340,7 +291,7 @@ pub(crate) fn group_command(name: &str) -> String {
 /// A name of the yard's as a word of a command pasted into a shell: as it
 /// is where it has nothing but letters, digits and `._-` (and does not
 /// begin with `-`, so it is never taken as a flag), else single-quoted.
-fn shell_word(name: &str) -> String {
+pub(crate) fn shell_word(name: &str) -> String {
     let plain = !name.is_empty()
         && !name.starts_with('-')
         && name
@@ -774,6 +725,14 @@ pub(crate) fn prompt_words(path: &str) -> String {
     }
 }
 
+/// An agent group's model, or that its harness's default is.
+pub(crate) fn group_model(group: &Group) -> &str {
+    match group.config.model.as_str() {
+        "" => DEFAULT_MODEL,
+        model => model,
+    }
+}
+
 /// A group's fields as its band reads them, each a label and the value under
 /// it: the harness; a herdr group's model and prompt, a manual group's
 /// members. A script or a peer has its runner alone. How many sessions it
@@ -783,13 +742,7 @@ pub(crate) fn group_fields(group: &Group, providers: Option<&Providers>) -> Vec<
     let herdr = group.runner == "herdr";
     let mut fields = vec![Field::new("Harness", harness_words(group, providers))];
     if herdr {
-        fields.push(Field::new(
-            "Model",
-            match group.config.model.is_empty() {
-                true => DEFAULT_MODEL.to_string(),
-                false => group.config.model.clone(),
-            },
-        ));
+        fields.push(Field::new("Model", group_model(group)));
         fields.push(Field {
             label: "Prompt",
             value: prompt_words(&group.config.prompt),
@@ -805,20 +758,6 @@ pub(crate) fn group_fields(group: &Group, providers: Option<&Providers>) -> Vec<
 /// lists and counts.
 pub(crate) fn agent_group(group: &Group) -> bool {
     group.runner == AGENT_RUNNER
-}
-
-/// Whether a route is one the Routing entry lists: a link of it names an
-/// agent group. A name the yard's groups do not have, or groups not read
-/// yet, count as an agent's, so that a route is left out only where every
-/// group it names is known to be a script's, a person's or a peer's.
-pub(crate) fn agent_route(route: &Route, groups: &[Group]) -> bool {
-    route.links().any(|(name, _)| {
-        name != WAIT
-            && groups
-                .iter()
-                .find(|group| group.name == name)
-                .is_none_or(agent_group)
-    })
 }
 
 /// A crew member's fields: its harness and the model it asks for.
@@ -871,50 +810,12 @@ pub(crate) fn by_stage<'a>(
     stages
 }
 
-/// The routes the Routing entry lists, by stage ([`by_stage`]): the yard's
-/// defaults that name an agent group ([`agent_route`]).
+/// The yard-wide routes, by stage ([`by_stage`]), whoever they go to.
 pub(crate) fn routed(model: &Model) -> Vec<(&str, Vec<&Route>)> {
-    let groups = model.groups().unwrap_or_default();
     by_stage(
-        (model.routes().unwrap_or_default())
-            .iter()
-            .filter(|route| agent_route(route, groups)),
+        model.routes().unwrap_or_default(),
         &stage_order(model.depots()),
     )
-}
-
-/// The Routing entry's sentence where the lines have the routes, with
-/// "Lines" the link that leaves the view for them, as the rail's tile does.
-/// Each word is a piece of its own, so that the sentence wraps round the
-/// link as prose does, at any width.
-fn in_lines(own: LineRoutes, cx: &mut Context<Footplate>) -> Div {
-    let words = |text: &str| {
-        text.split_whitespace()
-            .map(str::to_string)
-            .collect::<Vec<_>>()
-    };
-    div()
-        .debug_selector(|| "agents routes in lines".to_string())
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .justify_center()
-        .items_baseline()
-        .gap_x_1()
-        .children(words(&in_lines_words(own)))
-        .child(
-            ui::kit_link(
-                "agents routes lines open".to_string(),
-                Mode::Timetable.label(),
-            )
-            .text_size(rems(TYPE_BODY))
-            // In a text a link is underlined at rest too.
-            .text_decoration_1()
-            .on_click(
-                cx.listener(|this, _, window, cx| this.set_mode(Mode::Timetable, window, cx)),
-            ),
-        )
-        .children(words(IN_LINES_END))
 }
 
 /// The stage the Routing entry shows: the one picked, where the routes
@@ -949,6 +850,28 @@ pub(crate) fn agent_counts(groups: &[Group], status: Option<&ProviderStatus>) ->
 /// that takes `any` originator says nothing of it either, since every bead
 /// it could see is one.
 pub(crate) fn filters_words(route: &Route) -> String {
+    let mut parts = asks_words(route);
+    if let Some(who) = (route.originator.as_deref()).filter(|who| !who.is_empty() && *who != "any")
+    {
+        parts.push(format!("originator {who}"));
+    }
+    match parts.is_empty() {
+        true => ANY_BEAD.to_string(),
+        false => parts.join(" \u{b7} "),
+    }
+}
+
+/// What a route takes but for whose beads, which its row says beside it: a
+/// plain task where it asks for nothing.
+pub(crate) fn takes_what(route: &Route) -> String {
+    match asks_words(route) {
+        parts if parts.is_empty() => PLAIN.to_string(),
+        parts => parts.join(" \u{b7} "),
+    }
+}
+
+/// What a route asks of a bead itself: its type, its labels, its priority.
+fn asks_words(route: &Route) -> Vec<String> {
     let mut parts = Vec::new();
     if let Some(bead_type) = route.bead_type.as_deref().filter(|word| !word.is_empty()) {
         parts.push(format!("type {bead_type}"));
@@ -970,14 +893,7 @@ pub(crate) fn filters_words(route: &Route) -> String {
         Some(urgent) => parts.push(format!("P0-P{urgent} beads")),
         None => {}
     }
-    if let Some(who) = (route.originator.as_deref()).filter(|who| !who.is_empty() && *who != "any")
-    {
-        parts.push(format!("originator {who}"));
-    }
-    match parts.is_empty() {
-        true => ANY_BEAD.to_string(),
-        false => parts.join(" \u{b7} "),
-    }
+    parts
 }
 
 /// One link of a route as its band draws it: the group, the condition it is
@@ -1016,11 +932,16 @@ where
                 group,
                 when,
                 state: match (route.now.is_empty(), judged) {
+                    // The yard judges a template by its own name, which is
+                    // no group: that says nothing of the depots'.
                     (true, _) => LinkState::Unread,
+                    _ if by_template(group) => LinkState::Unread,
                     (false, None) => LinkState::Quiet,
                     (false, Some(link)) => link_state(link, at),
                 },
-                why: judged.map_or("", |link| link.why.as_str()),
+                why: judged
+                    .filter(|_| !by_template(group))
+                    .map_or("", |link| link.why.as_str()),
             }
         })
         .collect()
@@ -1134,11 +1055,14 @@ pub(crate) fn link_tip(when: &str, why: &str) -> Option<(String, String)> {
 /// The yard's words of a route that sets no filter ([`filters_words`]).
 const ANY_BEAD: &str = "any bead";
 
+/// A bead that no filter has an eye for, as every page of Routing says it.
+pub(crate) const PLAIN: &str = "a plain task";
+
 /// What a route takes as its band says it: the yard's words, with a route
 /// that sets nothing read as the drawing reads it.
 pub(crate) fn takes_words(route: &Route) -> String {
     match filters_words(route) {
-        words if words == ANY_BEAD => "a plain task".to_string(),
+        words if words == ANY_BEAD => PLAIN.to_string(),
         words => words,
     }
 }
@@ -1149,23 +1073,32 @@ pub(crate) fn takes_words(route: &Route) -> String {
 pub(crate) enum PlainTask {
     /// The group of the link that takes it.
     Takes(String),
+    /// The route names each depot's own group by a template, which the yard
+    /// says nothing of.
+    ByDepot,
     /// The chain ends at a link the yard cannot judge.
     NotKnown,
     /// The chain ends at its `wait`, or runs out with none taking.
     Waits,
-    /// No route of the stage sets no filter.
+    /// No route of the stage takes one of the operator's.
     NoRoute,
 }
 
 impl PlainTask {
     /// The words of the page's head, and of the stage's row under the
-    /// pointer.
-    pub fn words(&self) -> String {
+    /// pointer. `everyones` says that the route takes every person's and not
+    /// the operator's alone.
+    pub fn words(&self, everyones: bool) -> String {
+        let whose = match everyones {
+            true => "everyone's plain tasks",
+            false => "the operator's plain tasks",
+        };
         match self {
-            PlainTask::Takes(group) => format!("a plain task goes to {group}"),
-            PlainTask::NotKnown => "who takes a plain task is not known".to_string(),
-            PlainTask::Waits => "a plain task waits".to_string(),
-            PlainTask::NoRoute => "no route takes a plain task".to_string(),
+            PlainTask::Takes(group) => format!("{whose} go to {group}"),
+            PlainTask::ByDepot => format!("{whose} go to each depot's own group"),
+            PlainTask::NotKnown => format!("who takes {whose} is not known"),
+            PlainTask::Waits => format!("{whose} wait"),
+            PlainTask::NoRoute => "no route takes the operator's plain tasks".to_string(),
         }
     }
 
@@ -1176,38 +1109,62 @@ impl PlainTask {
         match self {
             PlainTask::Takes(_) => Lamp::Ok,
             PlainTask::Waits => Lamp::Next,
-            PlainTask::NotKnown | PlainTask::NoRoute => Lamp::Off,
+            PlainTask::ByDepot | PlainTask::NotKnown | PlainTask::NoRoute => Lamp::Off,
         }
     }
 }
 
-/// Who takes a plain task among a stage's `routes`, in the order the yard
-/// tries them: the first route that sets no filter, as the yard picks it,
-/// and what its `now` ends at. None where the yard says nothing of now (one
-/// from before `now`), so that the head says nothing of it.
-pub(crate) fn plain_task(routes: &[&Route]) -> Option<PlainTask> {
+/// Whether a route names a group by a template that each depot fills in with
+/// its own name.
+pub(crate) fn by_template(group: &str) -> bool {
+    group.contains("{depot}")
+}
+
+/// Whether a route takes a plain task of `operator`'s, as the yard judges who
+/// works a stage: a bead of type task at P2 with no label. A route that names
+/// the operator takes theirs as one that names nobody does.
+fn takes_plain(route: &Route, operator: &str) -> bool {
+    fn word(word: &Option<String>) -> &str {
+        word.as_deref().unwrap_or_default()
+    }
+    let who = word(&route.originator);
+    ["", "task"].contains(&word(&route.bead_type))
+        && word(&route.label).is_empty()
+        && route.and_labels.is_empty()
+        && route.bead_priority.is_none_or(|urgent| urgent >= 2)
+        && (["", "any"].contains(&who) || who == operator)
+}
+
+/// Who takes a plain task of the operator's among a stage's `routes`, in the
+/// order the yard tries them, and whether that route takes everyone's: the
+/// first route that takes one ([`takes_plain`]), and what its `now` ends at.
+/// None where the yard says nothing of now (one from before `now`), so that
+/// the head says nothing of it.
+pub(crate) fn plain_task(routes: &[&Route], operator: &str) -> Option<(PlainTask, bool)> {
     if routes.iter().all(|route| route.now.is_empty()) {
         return None;
     }
-    let Some(route) = routes.iter().find(|route| filters_words(route) == ANY_BEAD) else {
-        return Some(PlainTask::NoRoute);
+    let Some(route) = routes.iter().find(|route| takes_plain(route, operator)) else {
+        return Some((PlainTask::NoRoute, false));
     };
-    if let Some(link) = route.now.iter().find(|link| link.state == "takes") {
-        return Some(PlainTask::Takes(link.group.clone()));
-    }
-    match route.now.last().map(|link| link.state.as_str()) {
-        None => None,
-        Some("waits" | "held" | "paused" | "used_up") => Some(PlainTask::Waits),
-        Some(_) => Some(PlainTask::NotKnown),
-    }
+    let everyones = route.originator.as_deref() == Some("any");
+    let answer = match route.now.iter().find(|link| link.state == "takes") {
+        Some(link) if by_template(&link.group) => PlainTask::ByDepot,
+        Some(link) => PlainTask::Takes(link.group.clone()),
+        None => match route.now.last()?.state.as_str() {
+            "waits" | "held" | "paused" | "used_up" => PlainTask::Waits,
+            _ => PlainTask::NotKnown,
+        },
+    };
+    Some((answer, everyones))
 }
 
 /// The quiet words of the Routing page's head: how many routes the stage
 /// has, and who takes a plain task in it now where the yard says.
-pub(crate) fn stage_words(routes: &[&Route]) -> String {
+pub(crate) fn stage_words(routes: &[&Route], operator: &str) -> String {
     let count = counted(routes.len(), "route", "routes");
-    match plain_task(routes) {
-        Some(answer) => format!("{count}, {}", answer.words()),
+    match plain_task(routes, operator) {
+        Some((answer, everyones)) => format!("{count}, {}", answer.words(everyones)),
         None => count,
     }
 }
@@ -1415,7 +1372,7 @@ fn group_layout(pane: f32, rem: f32, line: bool, longest: usize) -> GroupLayout 
 
 /// About how wide a char of a name is, as a share of its size: more than the
 /// window's face needs for the lower case and dashes names are in.
-const NAME_CHAR: f32 = 0.6;
+pub(crate) const NAME_CHAR: f32 = 0.6;
 
 /// The room at a row's sides, as [`ui::group_row`] has it, in pixels.
 const ROW_SIDE: f32 = 16.;
@@ -1763,7 +1720,7 @@ impl Footplate {
     /// The keys act on the row `name` of the page that was come to, which
     /// comes in view; not where an Edit panel waited on that page, which has
     /// the keys and whose own row does.
-    fn arrive_at(&mut self, name: Option<String>) {
+    pub(crate) fn arrive_at(&mut self, name: Option<String>) {
         if !self.group_panel_shown() && !self.route_panel_shown() {
             self.agents_group_scroll_to = name.clone();
             self.agents_band = name;
@@ -1894,7 +1851,10 @@ impl Footplate {
             YardEntry::Providers => (self.provider_band_acts().into_iter())
                 .map(|band| band.key)
                 .collect(),
-            YardEntry::Routing => self.route_ids(),
+            YardEntry::Routing => match self.depot_routed() {
+                Some(_) => self.stage_keys(),
+                None => self.route_ids(),
+            },
             YardEntry::Depots => self.depot_names(),
             YardEntry::AgentsYou
             | YardEntry::Teammates
@@ -1910,13 +1870,11 @@ impl Footplate {
     /// The routes of the stage the Routing entry shows, by id, in the
     /// page's order: the bands its keys walk.
     pub(crate) fn route_ids(&self) -> Vec<String> {
-        let Some(model) = self.model.as_ref() else {
+        let (Some(model), Some(shown)) = (self.model.as_ref(), self.routing_stage()) else {
             return Vec::new();
         };
-        let stages = routed(model);
-        let shown = shown_stage(&stages, self.agents_stage.as_deref());
-        (stages.iter())
-            .find(|(stage, _)| Some(*stage) == shown)
+        (routed(model).into_iter())
+            .find(|(stage, _)| *stage == shown)
             .map(|(_, routes)| routes.iter().map(|route| route.id.clone()).collect())
             .unwrap_or_default()
     }
@@ -1927,13 +1885,7 @@ impl Footplate {
         if self.yard_entry() != YardEntry::Routing {
             return None;
         }
-        let id = self.acted_band()?;
-        let model = self.model.as_ref()?;
-        let stages = routed(model);
-        let shown = shown_stage(&stages, self.agents_stage.as_deref())?;
-        let (stage, routes) = stages.iter().find(|(stage, _)| *stage == shown)?;
-        let route = routes.iter().find(|route| route.id == id)?;
-        Some(((*route).clone(), stage.to_string()))
+        self.shown_route(&self.acted_band()?)
     }
 
     /// ↑ and ↓ on Routing and on Depots: the row before or after the one
@@ -1949,11 +1901,6 @@ impl Footplate {
         // Its row comes in view as it is walked to.
         self.agents_group_scroll_to = self.agents_band.clone();
         cx.notify();
-    }
-
-    /// Whether the arrows walk the Routing entry's routes: it shows.
-    pub(crate) fn routes_walked(&self) -> bool {
-        self.agents_shown() && self.yard_entry() == YardEntry::Routing
     }
 
     /// A route's ⋯ menu stands open, or shuts again: one at a time, with
@@ -2007,9 +1954,32 @@ impl Footplate {
             cx.notify();
             return;
         }
-        self.agents_entry = step(&self.yard_entries(), self.yard_entry(), by.signum());
+        // Routing's list has pages of its own, each walked before the next
+        // entry.
+        let places = match self.yard_entry() {
+            YardEntry::Routing => self.routing_places(),
+            _ => Vec::new(),
+        };
+        let next = (self.routing_at())
+            .and_then(|at| places.iter().position(|place| *place == at))
+            .and_then(|at| at.checked_add_signed(by.signum()))
+            .and_then(|at| places.get(at));
+        match next {
+            Some(next) => self.show_routing(next.clone(), cx),
+            None => {
+                self.agents_entry = step(&self.yard_entries(), self.yard_entry(), by.signum());
+                if self.yard_entry() == YardEntry::Routing
+                    && let Some(place) = match (by < 0, self.routing_places()) {
+                        (false, places) => places.first().cloned(),
+                        (true, places) => places.last().cloned(),
+                    }
+                {
+                    self.show_routing(place, cx);
+                }
+                self.leave_page(cx);
+            }
+        }
         self.agents_row_to = true;
-        self.leave_page(cx);
         let names = self.walked_names(self.yard_entry());
         self.arrive_at(match by < 0 {
             false => names.first().cloned(),
@@ -2029,7 +1999,7 @@ impl Footplate {
                     .and_then(|key| key.strip_prefix("group "))
                     .map(str::to_string),
                 YardEntry::Routing => (self.providers_menu.as_deref())
-                    .and_then(|key| key.strip_prefix("route "))
+                    .and_then(|key| key.strip_prefix("route ").or(key.strip_prefix("stage ")))
                     .map(str::to_string),
                 _ => self.providers_menu.clone(),
             })
@@ -2083,6 +2053,11 @@ impl Footplate {
                 if let Some((route, _)) = self.acted_route() {
                     let group = route_group(&route, &self.agent_group_names()).to_string();
                     self.show_group(&group, cx);
+                } else if let Some(group) = self
+                    .acted_stage()
+                    .and_then(|stage| self.stage_group(&stage))
+                {
+                    self.show_group(&group, cx);
                 }
             }
             YardEntry::Groups
@@ -2109,6 +2084,9 @@ impl Footplate {
         match self.yard_entry() {
             YardEntry::Providers => self.toggle_providers_menu(&name, cx),
             YardEntry::Groups => self.toggle_group_menu(&name, cx),
+            YardEntry::Routing if self.depot_routed().is_some() => {
+                self.toggle_stage_menu(&name, cx)
+            }
             YardEntry::Routing => self.toggle_route_menu(&name, cx),
             YardEntry::Depots => self.toggle_depot_menu(&name, cx),
             YardEntry::AgentsYou
@@ -2172,6 +2150,10 @@ impl Footplate {
             && let Some((_, stage)) = self.acted_route()
         {
             self.copy_route_command(&stage, cx);
+            return true;
+        }
+        if self.agents_shown() && self.acted_stage().is_some() {
+            self.copy_depot_command(cx);
             return true;
         }
         match self
@@ -2804,7 +2786,6 @@ impl Footplate {
         let needing = model.map_or(0, |model| model.providers_needing(&now).len());
         let dot = marked(live, needing);
         let status = model.and_then(Model::provider_status);
-        let stages = model.map(routed).unwrap_or_default();
         let count = |entry: YardEntry| -> Option<String> {
             match entry {
                 YardEntry::AgentsYou => return self.agents_you_words(),
@@ -2821,10 +2802,7 @@ impl Footplate {
                     let (agents, paused) = agent_counts(groups, status);
                     groups_count(agents, paused)
                 }),
-                YardEntry::Routing => model.routes().and_then(|routes| {
-                    let listed = stages.iter().map(|(_, routes)| routes.len()).sum();
-                    routes_count(listed, line_routes(routes))
-                }),
+                YardEntry::Routing => super::routing::routing_words(model),
                 YardEntry::Teammates
                 | YardEntry::Grants
                 | YardEntry::PairPhone
@@ -2841,7 +2819,7 @@ impl Footplate {
         let pairing = self.phone_pairing().is_some();
         let shown = self.yard_entry();
         // Of an entry and the row chosen under it, that row alone is filled.
-        let staged = shown == YardEntry::Routing && !stages.is_empty();
+        let staged = shown == YardEntry::Routing && self.routing_at().is_some();
         let operator = model.is_some_and(Model::is_operator);
         let mut rows: Vec<AnyElement> = Vec::new();
         // The filled row, chosen by a key or from another place, comes in
@@ -2922,16 +2900,12 @@ impl Footplate {
                         .children(in_view)
                         .into_any_element(),
                 );
-                if entry == YardEntry::Routing && staged {
-                    let shown = shown_stage(&stages, self.agents_stage.as_deref());
-                    for (stage, routes) in &stages {
-                        let shown = Some(*stage) == shown;
-                        rows.push(
-                            self.stage_row(stage, routes, shown, palette, cx)
-                                .children(to_row(shown, false))
-                                .into_any_element(),
-                        );
-                    }
+                if entry == YardEntry::Routing
+                    && staged
+                    && let Some(model) = model
+                {
+                    let in_view = || to_row(true, false).map(IntoElement::into_any_element);
+                    rows.extend(self.routing_rows(model, in_view, palette, cx));
                 }
             }
         }
@@ -2954,7 +2928,7 @@ impl Footplate {
     /// which the row says in words under the pointer, the stage's name as the
     /// flows have it, and how many routes it has; filled where it is the
     /// stage shown, and a press shows it.
-    fn stage_row(
+    pub(crate) fn stage_row(
         &self,
         stage: &str,
         routes: &[&Route],
@@ -2965,21 +2939,20 @@ impl Footplate {
         let id = format!("agents stage {stage}");
         let count_selector = format!("{id} count");
         let lamp_selector = format!("{id} lamp");
-        let answer = plain_task(routes);
+        let answer = plain_task(routes, self.model.as_ref().map_or("", Model::operator));
         let picked = stage.to_string();
         let row = row_shell(id.clone(), shown, palette);
         let row = match &answer {
-            Some(answer) => tipped_row(row, &id, tip_words(capital(&answer.words()))),
+            Some((answer, everyones)) => {
+                tipped_row(row, &id, tip_words(capital(&answer.words(*everyones))))
+            }
             None => row,
         };
         row.pl(px(STAGE_INDENT))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.agents_stage = Some(picked.clone());
-                // A menu or the walk stands on a row of the stage left.
-                this.leave_page(cx);
-                cx.notify();
+                this.show_routing(RoutingAt::Wide(picked.clone()), cx)
             }))
-            .children(answer.map(|answer| {
+            .children(answer.map(|(answer, _)| {
                 let state = answer.lamp();
                 let selector = format!("{lamp_selector} {state:?}");
                 lamp(state, palette).debug_selector(move || selector.clone())
@@ -3031,6 +3004,9 @@ impl Footplate {
         // Agents & you's page and Connection's are no read of the yard: they
         // stand with no model, as while the yard is away, and have no counts
         // and no keys.
+        if entry == YardEntry::Routing {
+            return self.talk_routing(model, !narrow, palette, cx);
+        }
         let model = match (entry, model) {
             (
                 YardEntry::AgentsYou
@@ -3072,21 +3048,6 @@ impl Footplate {
                 1 => head.quiet("1 needs you"),
                 n => head.quiet(format!("{n} need you")),
             };
-        }
-        // On Routing the head stands at the stage shown, whose way there is
-        // its crumb, with how many routes it has and who takes a plain task
-        // in it now.
-        if entry == YardEntry::Routing {
-            let stages = routed(model);
-            let shown = shown_stage(&stages, self.agents_stage.as_deref());
-            if let Some((stage, routes)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) {
-                head = ui::pane_head("agents", "", palette)
-                    .lead(stage_crumbs(entry.title(), stage, palette))
-                    .quiet(stage_words(routes));
-                if model.is_operator() {
-                    head = head.trail(self.new_route_button(palette, cx));
-                }
-            }
         }
         if entry == YardEntry::Groups
             && let Some(button) = self.new_group_button("agents new group", cx)
@@ -3166,9 +3127,9 @@ impl Footplate {
                 let layout = group_layout(pane, rem, !narrow, names.max().unwrap_or(0));
                 self.groups_page(body, model, layout, palette, cx)
             }
-            YardEntry::Routing => self.routing_page(body, model, !narrow, palette, cx),
             YardEntry::Depots => self.depots_page(body, model, (pane, rem), palette, cx),
-            YardEntry::AgentsYou
+            YardEntry::Routing
+            | YardEntry::AgentsYou
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
@@ -3194,15 +3155,12 @@ impl Footplate {
                 let keys = provider_bar_keys(&acts, self.acted_band().as_deref(), MAC);
                 (!keys.is_empty()).then(|| key_bar(&keys, palette))
             }
-            YardEntry::Routing => (!self.walked_names(YardEntry::Routing).is_empty()
-                || self.route_panel_shown()
-                || self.agents_route_saved.is_some())
-            .then(|| key_bar(&self.route_bar_keys(cx), palette)),
             YardEntry::Depots => {
                 let keys = self.depot_bar_keys();
                 (!keys.is_empty()).then(|| key_bar(&keys, palette))
             }
-            YardEntry::AgentsYou
+            YardEntry::Routing
+            | YardEntry::AgentsYou
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
@@ -3210,6 +3168,62 @@ impl Footplate {
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => None,
+        };
+        let foot = foot.map(|foot| self.foot_clear(foot));
+        self.pane_frame(head, body, foot)
+    }
+
+    /// Routing's pane: a stage of the yard-wide routes or a depot, under a
+    /// head that says where it stands and what is there, or why there is
+    /// neither (`routing_state`).
+    fn talk_routing(
+        &self,
+        model: Option<&Model>,
+        line: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let entry = YardEntry::Routing;
+        let at = self.routing_at();
+        let mut head = ui::pane_head("agents", entry.title(), palette);
+        if let Some(model) = model {
+            match &at {
+                Some(RoutingAt::Wide(stage)) => {
+                    let stages = routed(model);
+                    let routes = stages.iter().find(|(name, _)| name == stage);
+                    head = ui::pane_head("agents", "", palette)
+                        .lead(crumbs(&[entry.title(), "Yard-Wide", stage], palette))
+                        .quiet(stage_words(
+                            routes.map_or(&[], |(_, routes)| routes),
+                            model.operator(),
+                        ));
+                    if model.is_operator() {
+                        head = head.trail(self.new_route_button(palette, cx));
+                    }
+                }
+                Some(RoutingAt::Depot(depot)) => head = self.routed_head(model, depot, palette),
+                None => {}
+            }
+        }
+        let (body, listed) = self.routing_state(self.pane_body(entry), model, palette, cx);
+        let body = match (model.filter(|_| listed), &at) {
+            (Some(model), Some(RoutingAt::Depot(depot))) => {
+                self.depot_page(body, model, depot, line, palette, cx)
+            }
+            (Some(model), Some(RoutingAt::Wide(_))) => {
+                self.routing_page(body, model, line, palette, cx)
+            }
+            _ => body,
+        };
+        let keyed = !self.walked_names(entry).is_empty()
+            || self.route_panel_shown()
+            || self.agents_route_saved.is_some();
+        let foot = match (self.hints(), model) {
+            (true, _) => keyed.then(|| key_bar(&self.route_bar_keys(cx), palette)),
+            (false, Some(model)) => self
+                .undo_promise(entry, model)
+                .map(|words| undo_foot(words, palette)),
+            (false, None) => None,
         };
         let foot = foot.map(|foot| self.foot_clear(foot));
         self.pane_frame(head, body, foot)
@@ -4846,15 +4860,12 @@ impl Footplate {
                     return Some((format!("agents group {name} edit"), entries));
                 }
                 YardEntry::Routing => {
-                    let id = key.strip_prefix("route ")?;
-                    let model = self.model.as_ref()?;
-                    let stages = routed(model);
-                    let shown = shown_stage(&stages, self.agents_stage.as_deref())?;
-                    let (stage, rows) = stages.iter().find(|(s, _)| *s == shown)?;
-                    if !rows.iter().any(|route| route.id == id) {
-                        return None;
+                    if let Some(stage) = key.strip_prefix("stage ") {
+                        let entries = self.stage_menu(stage)?;
+                        return Some((format!("routing stage {stage} edit"), entries));
                     }
-                    let stage = (*stage).to_string();
+                    let id = key.strip_prefix("route ")?;
+                    let (_, stage) = self.shown_route(id)?;
                     let route_id = id.to_string();
                     let entries = route_menu_items()
                         .into_iter()
@@ -4868,19 +4879,11 @@ impl Footplate {
                                 disabled: false,
                                 act: Box::new(move |this, window, cx| match word {
                                     "group" => {
-                                        let group = this.model.as_ref().and_then(|model| {
-                                            let stages = routed(model);
-                                            let shown =
-                                                shown_stage(&stages, this.agents_stage.as_deref())?;
-                                            let (_, rows) =
-                                                stages.iter().find(|(s, _)| *s == shown)?;
-                                            let route =
-                                                rows.iter().find(|route| route.id == route_id)?;
-                                            Some(
-                                                route_group(route, &this.agent_group_names())
-                                                    .to_string(),
-                                            )
-                                        });
+                                        let group =
+                                            this.shown_route(&route_id).map(|(route, _)| {
+                                                let agents = this.agent_group_names();
+                                                route_group(&route, &agents).to_string()
+                                            });
                                         if let Some(group) = group {
                                             this.show_group(&group, cx);
                                         }
@@ -5225,7 +5228,7 @@ pub(crate) fn why_panel(
 
 /// Where a stage's row under "Routing" starts its mark, in pixels inside the
 /// row: its name stands clear of the entry's it is under.
-const STAGE_INDENT: f32 = 24.;
+pub(crate) const STAGE_INDENT: f32 = 24.;
 
 /// What a route's number stands in, and its "Takes" column at the least and
 /// at the most, in rems: the column is as wide as the stage's longest words
@@ -5246,45 +5249,95 @@ pub(crate) fn takes_column(longest: usize) -> f32 {
     (longest as f32 * NAME_CHAR * TYPE_LABEL).clamp(TAKES_LEAST, TAKES_MOST)
 }
 
-/// The head of the Routing page at a stage: `Routing › new`.
-fn stage_crumbs(page: &'static str, stage: &str, palette: Palette) -> Div {
+/// How much sooner a crumb before the last gives way than the last.
+const CRUMB_SHRINK: f32 = 1000.;
+
+/// Where a page of Routing stands: `Routing › Yard-Wide › new`, the last of
+/// `parts` the page itself, before which the others give way in a narrow
+/// pane.
+pub(crate) fn crumbs(parts: &[&str], palette: Palette) -> Div {
+    let last = parts.len().saturating_sub(1);
     div()
         .min_w_0()
         .flex()
         .items_center()
         .gap_2()
         .text_size(rems(TYPE_TITLE))
-        .child(
-            div()
-                .debug_selector(|| "agents title".to_string())
-                .flex_none()
-                .text_color(palette.faint)
-                .child(page),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(rems(TYPE_BODY))
-                .text_color(palette.faint)
-                .child("\u{203a}"),
-        )
-        .child(
-            div()
-                .debug_selector(|| "agents head stage".to_string())
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(stage.to_string()),
-        )
+        .children(parts.iter().enumerate().flat_map(|(at, part)| {
+            let mark = (at > 0).then(|| {
+                div()
+                    .flex_none()
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.faint)
+                    .child("\u{203a}")
+            });
+            let selector = match at {
+                0 => "agents title".to_string(),
+                at if at == last => "agents head stage".to_string(),
+                at => format!("agents head part {at}"),
+            };
+            let part = div()
+                .debug_selector(move || selector.clone())
+                .child(part.to_string())
+                .map(|el| match at == last {
+                    true => el.min_w_0().truncate().font_weight(FontWeight::SEMIBOLD),
+                    false => el
+                        .min_w_0()
+                        .flex_shrink(CRUMB_SHRINK)
+                        .truncate()
+                        .text_color(palette.faint),
+                });
+            mark.into_iter().chain([part])
+        }))
 }
 
-/// One link of a route's row: its mark, its group and the line of what the
-/// yard says it would do now under it; a link past the last one the yard
-/// judges stands quiet with neither. Under the pointer, its condition and the
-/// yard's why.
-fn route_link(selector: String, rung: &Rung<'_>, palette: Palette) -> Stateful<Div> {
+/// One link of a route: its mark, its group under `name` with the condition
+/// it is taken under, and under it what the yard says it would do now and
+/// what the group `is`. A link past the last one the yard judges stands quiet
+/// and says nothing of now. Under the pointer, its condition and the yard's
+/// why.
+pub(crate) fn link_mark(
+    selector: String,
+    name: &str,
+    rung: &Rung<'_>,
+    is: Option<&str>,
+    palette: Palette,
+) -> Stateful<Div> {
     let state_selector = format!("{selector} state");
+    let named = format!("{selector} name: {name}");
+    let when_selector = format!("{selector} when: {}", rung.when);
     let tip = link_tip(rung.when, rung.why);
+    let state = rung.state.words().map(|words| {
+        let says = format!("{state_selector}: {words}");
+        div()
+            .debug_selector(move || state_selector.clone())
+            // What it is goes on after a dot, which ends this one, so that no
+            // line begins with it.
+            .child(
+                div()
+                    .debug_selector(move || says.clone())
+                    .child(match is.is_some() {
+                        true => format!("{words} \u{b7}"),
+                        false => words,
+                    }),
+            )
+            .text_color(match rung.state {
+                LinkState::UsedUp(_) => palette.warn,
+                _ => palette.faint,
+            })
+    });
+    let is = is.map(|is| {
+        let says = format!("{selector} is: {is}");
+        // Beside the state it goes on the line, alone it begins it.
+        let words = match state.is_some() {
+            true => is.to_string(),
+            false => capital(is),
+        };
+        div()
+            .debug_selector(move || says.clone())
+            .text_color(palette.faint)
+            .child(words)
+    });
     div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
@@ -5300,27 +5353,52 @@ fn route_link(selector: String, rung: &Rung<'_>, palette: Palette) -> Stateful<D
                 .flex_col()
                 .child(
                     div()
-                        .truncate()
-                        .text_size(rems(TYPE_LABEL))
+                        // A condition with no room beside the name goes under
+                        // it, whole.
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_baseline()
+                        .gap_x_2()
                         .line_height(rems(1.25))
-                        .text_color(match rung.state {
-                            LinkState::Quiet => palette.faint,
-                            _ => palette.text,
-                        })
-                        .child(rung.group.to_string()),
+                        .child(
+                            div()
+                                .debug_selector(move || named.clone())
+                                .max_w_full()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(rems(TYPE_LABEL))
+                                .text_color(match rung.state {
+                                    LinkState::Quiet => palette.faint,
+                                    _ => palette.text,
+                                })
+                                .child(name.to_string()),
+                        )
+                        .when(!rung.when.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .debug_selector(move || when_selector.clone())
+                                    .max_w_full()
+                                    .min_w_0()
+                                    .text_size(rems(TYPE_META))
+                                    .line_height(rems(1.))
+                                    .text_color(palette.faint)
+                                    // It breaks where one comparison ends.
+                                    .child(format!("while {}", rung.when.replace(',', ", "))),
+                            )
+                        }),
                 )
-                .children(rung.state.words().map(|words| {
-                    let says = format!("{state_selector}: {words}");
+                .child(
                     div()
-                        .debug_selector(move || state_selector.clone())
-                        .child(div().debug_selector(move || says.clone()).child(words))
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_1()
                         .text_size(rems(TYPE_META))
                         .line_height(rems(1.))
-                        .text_color(match rung.state {
-                            LinkState::UsedUp(_) => palette.warn,
-                            _ => palette.faint,
-                        })
-                })),
+                        .children(state)
+                        .children(is),
+                ),
         )
         .when_some(tip, |el, (condition, now)| {
             el.tooltip(move |window, cx| {
@@ -5354,7 +5432,7 @@ fn route_link(selector: String, rung: &Rung<'_>, palette: Palette) -> Stateful<D
 
 /// How the rows of the Routing page stand in a pane.
 #[derive(Clone, Copy)]
-enum RouteLayout {
+pub(crate) enum RouteLayout {
     /// One line: what the route takes in this width, in rems, then its links,
     /// under heads said once.
     Line(f32),
@@ -5380,6 +5458,15 @@ impl Footplate {
         let selector = format!("agents route {id}");
         let key = route_menu_key(&id);
         let rungs = ladder(route, &chrono::Local::now());
+        let model = self.model.as_ref();
+        let is = |group: &str| match by_template(group) {
+            true => Some("each depot's own group".to_string()),
+            false => group_is(
+                group,
+                model.and_then(Model::groups),
+                model.and_then(Model::providers),
+            ),
+        };
         let links = div()
             .debug_selector({
                 let selector = format!("{selector} links");
@@ -5407,7 +5494,13 @@ impl Footplate {
                                 .child("\u{203a}"),
                         )
                     })
-                    .child(route_link(format!("{selector} link {at}"), rung, palette))
+                    .child(link_mark(
+                        format!("{selector} link {at}"),
+                        rung.group,
+                        rung,
+                        is(rung.group).as_deref(),
+                        palette,
+                    ))
             }));
         // The ⋯ stands selected while its menu, its row's panel or its
         // popover does under it.
@@ -5444,7 +5537,30 @@ impl Footplate {
             .text_size(rems(TYPE_META))
             .text_color(palette.faint)
             .child((place + 1).to_string());
-        let words = takes_words(route);
+        let words = takes_what(route);
+        let fault = self.route_fault(&id);
+        // Whose beads it takes stands under what it takes, and where a depot
+        // has a route of its own in its place. What did not go stands where
+        // the first does, so that the row is no higher for it.
+        let whose = [
+            (fault.is_none()).then(|| ("whose", capital(&whose_words(route)))),
+            model
+                .and_then(Model::routes)
+                .and_then(|routes| set_aside_words(route, routes))
+                .map(|words| ("aside", words)),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|(name, words)| {
+            let selector = format!("{selector} {name}: {words}");
+            div()
+                .debug_selector(move || selector.clone())
+                .text_size(rems(TYPE_META))
+                .line_height(rems(1.125))
+                .text_color(palette.faint)
+                .child(words)
+        });
+        let under = div().min_w_0().flex().flex_col().children(whose);
         let one = matches!(layout, RouteLayout::Line(_));
         let value = div()
             .debug_selector({
@@ -5461,7 +5577,7 @@ impl Footplate {
             });
         // The last act on it that did not go, which the popover at its ⋯
         // says whole.
-        let failed = self.route_fault(&id).map(|words| {
+        let failed = fault.map(|words| {
             let selector = format!("{selector} under");
             div()
                 .debug_selector(move || selector)
@@ -5470,11 +5586,15 @@ impl Footplate {
                 .items_center()
                 .gap(px(LINK_MARK_GAP))
                 .text_size(rems(TYPE_META))
-                .line_height(rems(1.))
+                .line_height(rems(1.125))
                 .text_color(palette.warn)
                 .child(lamp(Lamp::Failed, palette))
                 .child(words)
         });
+        let (beside, below) = match layout {
+            RouteLayout::Line(_) => (Some(under), None),
+            RouteLayout::Two => (None, Some(under)),
+        };
         let takes = div()
             .id(SharedString::from(format!("{selector} takes")))
             .debug_selector({
@@ -5496,6 +5616,7 @@ impl Footplate {
                 ),
             })
             .child(value)
+            .children(beside)
             .children(failed)
             .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx));
         let walked = self.agents_band.as_deref() == Some(id.as_str());
@@ -5527,6 +5648,7 @@ impl Footplate {
                             .child(takes)
                             .child(end),
                     )
+                    .children(below)
                     .child(links),
             ),
         };
@@ -5562,53 +5684,21 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Footplate>,
     ) -> Stateful<Div> {
-        let mut body = read_lines(
-            body,
-            "agents asking",
-            model::ROUTES_TOO_OLD,
-            Read {
-                out: model.routes_asking(),
-                read: model.routes().is_some(),
-                notice: model.routes_notice(),
-                unserved: model.routes_unserved(),
-            },
-            palette,
-            10.,
-        );
         let stages = routed(model);
-        let shown = shown_stage(&stages, self.agents_stage.as_deref());
+        let shown = self.routing_stage();
         let rows = (stages.iter())
-            .find(|(stage, _)| Some(*stage) == shown)
+            .find(|(stage, _)| Some(*stage) == shown.as_deref())
             .map(|(_, rows)| rows.as_slice())
             .unwrap_or_default();
         let ids: Vec<String> = rows.iter().map(|route| route.id.clone()).collect();
-        body = body.children(self.route_failed_line(&ids, palette));
-        if rows.is_empty() {
-            let Some(routes) = model.routes() else {
-                return body;
-            };
-            let glyph = ui::track_glyph_at(32., palette.faint).into_any_element();
-            return body.child(match line_routes(routes) {
-                Some(own) => ui::empty_state_with(
-                    "agents routes none",
-                    glyph,
-                    "No Default Routes",
-                    in_lines(own, cx).into_any_element(),
-                    None,
-                    palette,
-                ),
-                None => ui::empty_state(
-                    "agents routes none",
-                    glyph,
-                    "No Routes",
-                    NO_ROUTES,
-                    None,
-                    palette,
-                ),
-            });
-        }
+        let body = body.children(self.route_failed_line(&ids, palette));
         let longest = (rows.iter())
-            .map(|route| takes_words(route).chars().count())
+            .map(|route| {
+                takes_what(route)
+                    .chars()
+                    .count()
+                    .max(whose_words(route).chars().count())
+            })
             .max()
             .unwrap_or(0);
         let layout = match line {
@@ -5812,35 +5902,9 @@ mod tests {
         assert_eq!(words(providers_count(0, 1)), "1 needs you");
         assert_eq!(words(groups_count(1, 0)), "1 group");
         assert_eq!(words(groups_count(12, 2)), "12 groups, 2 paused");
-        assert_eq!(words(routes_count(1, None)), "1 default route");
-        assert_eq!(words(routes_count(13, None)), "13 default routes");
-        // The lines' own routes alone: how many, and on how many lines.
-        let own = |id: &str, depot: &str| Route {
-            depot: Some(depot.into()),
-            ..route(id, "new", "builders")
-        };
-        let mut routes = vec![own("r-1", "web"), own("r-2", "web"), own("r-3", "api")];
-        let lines = line_routes(&routes).unwrap();
-        assert_eq!(
-            words(routes_count(0, Some(lines))),
-            "none yard-wide \u{b7} 3 in lines"
-        );
-        assert_eq!(
-            in_lines_words(lines),
-            "No yard-wide routes. Each line has its own: 3 routes in 2 lines. Open a line under"
-        );
-        assert_eq!(
-            in_lines_words(line_routes(&routes[..1]).unwrap()),
-            "No yard-wide routes. Each line has its own: 1 route in 1 line. Open a line under"
-        );
-        // One yard-wide route, whoever it goes to, and none at all.
-        routes.push(route("r-4", "new", "builders"));
-        assert_eq!(line_routes(&routes), None);
-        assert_eq!(line_routes(&[]), None);
         // Nothing to count is not said: the entry's page says it.
         assert_eq!(providers_count(0, 0), None);
         assert_eq!(groups_count(0, 0), None);
-        assert_eq!(routes_count(0, None), None);
     }
 
     /// An agent group is paused by its limit of 0 alone, remembered or not
@@ -6378,33 +6442,6 @@ mod tests {
         assert_eq!(RowState::of(true, true), RowState::Walked);
     }
 
-    /// The Routing entry lists a route where a link of it names an agent
-    /// group, or a group the yard's groups do not have: one whose every
-    /// group is a script's or a person's is not the agents' to read, and a
-    /// `wait` names no group.
-    #[test]
-    fn a_route_is_listed_where_a_link_names_an_agent_group() {
-        let groups = vec![
-            herdr("builders", "claude", "", "", 2),
-            group("line-script", "exec", 1),
-            group("elders", "manual", 1),
-        ];
-        let chain = |first: &str, others: &[&str]| Route {
-            otherwise: others.iter().map(|name| link(name, "")).collect(),
-            ..route("r", "new", first)
-        };
-        assert!(agent_route(&chain("builders", &[]), &groups));
-        assert!(agent_route(&chain("elders", &["builders"]), &groups));
-        assert!(!agent_route(&chain("line-script", &[]), &groups));
-        assert!(!agent_route(
-            &chain("elders", &["line-script", WAIT]),
-            &groups
-        ));
-        // A group not read, or not yet: it may be an agent's.
-        assert!(agent_route(&chain("ghost", &[]), &groups));
-        assert!(agent_route(&chain("line-script", &[]), &[]));
-    }
-
     /// Each state the yard says reads in the drawing's words with its lamp:
     /// a dot where it takes, a fault's where it is used up (with the reset in
     /// local time), a ring where it is held, paused or not known; a state
@@ -6532,10 +6569,10 @@ mod tests {
         assert_eq!(link_tip("", ""), None);
     }
 
-    /// Who takes a plain task: the first route of the stage that sets no
-    /// filter, by its `now`: the group of the link that takes, not known
-    /// where it ends at a link the yard cannot judge, waits where it ends at
-    /// its wait or runs out; no route where none sets no filter, and nothing
+    /// Who takes a plain task: the first route of the stage that takes one of
+    /// the operator's, by its `now`: the group of the link that takes, not
+    /// known where it ends at a link the yard cannot judge, waits where it ends at
+    /// its wait or runs out; no route where none takes one, and nothing
     /// where the yard says nothing of now.
     #[test]
     fn the_head_says_who_takes_a_plain_task_from_the_plain_route_s_now() {
@@ -6559,41 +6596,95 @@ mod tests {
             now("muse-builders", "paused", ""),
             now(WAIT, "waits", ""),
         ]);
-        assert_eq!(plain_task(&[&urgent, &waits]), Some(PlainTask::Waits));
-        assert_eq!(PlainTask::Waits.words(), "a plain task waits");
+        assert_eq!(
+            plain_task(&[&urgent, &waits], "jo"),
+            Some((PlainTask::Waits, false))
+        );
+        assert_eq!(
+            PlainTask::Waits.words(false),
+            "the operator's plain tasks wait"
+        );
         assert_eq!(PlainTask::Waits.lamp(), Lamp::Next);
         // A chain that runs out with none taking waits too.
         let ran_out = plain(vec![held.clone(), now("muse-builders", "paused", "")]);
-        assert_eq!(plain_task(&[&ran_out]), Some(PlainTask::Waits));
+        assert_eq!(
+            plain_task(&[&ran_out], "jo"),
+            Some((PlainTask::Waits, false))
+        );
         let takes = plain(vec![now("builders", "takes", "")]);
-        let answer = plain_task(&[&urgent, &takes]).unwrap();
+        let (answer, everyones) = plain_task(&[&urgent, &takes], "jo").unwrap();
         assert_eq!(answer, PlainTask::Takes("builders".into()));
-        assert_eq!(answer.words(), "a plain task goes to builders");
+        assert_eq!(
+            answer.words(everyones),
+            "the operator's plain tasks go to builders"
+        );
         assert_eq!(answer.lamp(), Lamp::Ok);
         let unknown = plain(vec![now(
             "builders",
             "unknown",
             "the limits of builders were not known",
         )]);
-        let answer = plain_task(&[&unknown]).unwrap();
+        let (answer, everyones) = plain_task(&[&unknown], "jo").unwrap();
         assert_eq!(
-            (answer.words().as_str(), answer.lamp()),
-            ("who takes a plain task is not known", Lamp::Off)
+            (answer.words(everyones).as_str(), answer.lamp()),
+            (
+                "who takes the operator's plain tasks is not known",
+                Lamp::Off
+            )
         );
         // The first plain route is the one the yard picks.
         assert_eq!(
-            plain_task(&[&takes, &waits]),
-            Some(PlainTask::Takes("builders".into()))
+            plain_task(&[&takes, &waits], "jo"),
+            Some((PlainTask::Takes("builders".into()), false))
         );
-        let answer = plain_task(&[&urgent]).unwrap();
+        let (answer, everyones) = plain_task(&[&urgent], "jo").unwrap();
         assert_eq!(
-            (answer.words().as_str(), answer.lamp()),
-            ("no route takes a plain task", Lamp::Off)
+            (answer.words(everyones).as_str(), answer.lamp()),
+            ("no route takes the operator's plain tasks", Lamp::Off)
         );
         // A yard from before `now`: no answer at all.
         let old = route("r-old", "new", "builders");
-        assert_eq!(plain_task(&[&old]), None);
-        assert_eq!(plain_task(&[]), None);
+        assert_eq!(plain_task(&[&old], "jo"), None);
+        // A route of every person's says so; one of another's alone takes none
+        // of the operator's; and what the yard says of a template, which is no
+        // group, is no verdict.
+        let of = |who: &str, group: &str| Route {
+            originator: Some(who.into()),
+            now: vec![now(group, "takes", "")],
+            ..route("r-of", "new", group)
+        };
+        assert_eq!(
+            stage_words(&[&of("any", "builders")], "jo"),
+            "1 route, everyone's plain tasks go to builders"
+        );
+        assert_eq!(
+            stage_words(&[&of("sam", "builders")], "jo"),
+            "1 route, no route takes the operator's plain tasks"
+        );
+        let template = of("any", "{depot}-builders");
+        assert_eq!(
+            stage_words(&[&template], "jo"),
+            "1 route, everyone's plain tasks go to each depot's own group"
+        );
+        assert_eq!(ladder(&template, &Utc::now())[0].state, LinkState::Unread);
+        // One that names the operator takes theirs, and one for tasks or for P2
+        // takes a plain task as well; the yard says so of each.
+        assert_eq!(
+            stage_words(&[&of("jo", "builders")], "jo"),
+            "1 route, the operator's plain tasks go to builders"
+        );
+        let of_type = |bead_type: &str, urgent: i64| Route {
+            bead_type: Some(bead_type.into()),
+            bead_priority: Some(urgent),
+            ..of("any", "builders")
+        };
+        let taken = Some((PlainTask::Takes("builders".into()), true));
+        assert_eq!(plain_task(&[&of_type("task", 2)], "jo"), taken);
+        for other in [of_type("bug", 2), of_type("task", 1)] {
+            let none = Some((PlainTask::NoRoute, false));
+            assert_eq!(plain_task(&[&other], "jo"), none);
+        }
+        assert_eq!(plain_task(&[], "jo"), None);
     }
 
     /// A menu at the pointer keeps its point while it is the one open, and

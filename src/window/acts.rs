@@ -302,6 +302,8 @@ impl Footplate {
             Id::YardNewRoute => {
                 !self.covered()
                     && !self.route_panel_shown()
+                    // A new route is of a stage that has a yard-wide one.
+                    && model.is_some_and(|m| m.routes().is_none() || !super::agents::routed(m).is_empty())
                     && self.can_in(Id::OpenRouting, "", window, cx)
             }
             Id::YardNewDepot => {
@@ -311,7 +313,12 @@ impl Footplate {
             Id::BandEdit => self.band_edits(),
             Id::BandShowGroups => match self.yard_entry() {
                 YardEntry::Providers => self.bands_have_keys() && self.acted_band().is_some(),
-                YardEntry::Routing => self.bands_have_keys() && self.acted_route().is_some(),
+                YardEntry::Routing => {
+                    self.bands_have_keys()
+                        && (self.acted_route().is_some()
+                            || (self.acted_stage())
+                                .is_some_and(|stage| self.stage_group(&stage).is_some()))
+                }
                 _ => false,
             },
             Id::AskLimits => self.bands_have_keys() && self.yard_entry() == YardEntry::Providers,
@@ -462,6 +469,7 @@ impl Footplate {
                 if !self.routes_walked() {
                     self.open_entry(YardEntry::Routing, window, cx);
                 }
+                self.routing_depot = None;
                 self.new_route(window, cx);
             }
             Id::YardNewDepot => {
@@ -722,7 +730,7 @@ impl Footplate {
         self.bands_have_keys()
             && match self.yard_entry() {
                 YardEntry::Groups => self.acted_band().is_some(),
-                YardEntry::Routing => self.acted_route().is_some(),
+                YardEntry::Routing => self.acted_route().is_some() || self.acted_stage().is_some(),
                 YardEntry::Depots => self.acted_depot().is_some(),
                 _ => false,
             }
@@ -904,6 +912,7 @@ impl Footplate {
             voice: self.voice.is_some(),
             flow_view: self.flow_in_view(),
             routing: self.routes_walked(),
+            routing_depot: self.routes_walked() && self.depot_routed().is_some(),
             depots: self.depots_shown(),
             card_whole: self.card_in_view().is_some_and(whole),
             card_ran_out: (self.card_in_view()).is_some_and(|(bead, ask)| self.ran_out(&bead, ask)),

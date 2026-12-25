@@ -2726,6 +2726,12 @@ pub enum Effect {
     /// `Routes`; answered to [`Model::routes_read`] or
     /// [`Model::routes_failed`], asked as `Groups` is.
     Routes { generation: u64 },
+    /// `Line` of one depot for the Routing page, which shows who works its
+    /// stages; answered to [`Model::routing_line_read`] or
+    /// [`Model::routing_line_failed`]. The answer carries every prompt and
+    /// stage file whole, so it is asked for the depot the page shows alone,
+    /// and not again until something moved it ([`Model::read_routing_line`]).
+    RoutingLine { depot: String, generation: u64 },
     /// `ProviderStep` of `kind`: the card of `step`, filed on the yard's
     /// providers journal or the one that stands for it; answered to
     /// [`Model::provider_step_read`]. Made by a press on a Providers row's
@@ -3398,6 +3404,30 @@ impl<T: Clone> Listed<T> {
     }
 }
 
+/// A depot's line as the Routing page reads it.
+#[derive(Debug, Clone, Default)]
+struct RoutingLine {
+    flows: Listed<LineFlow>,
+    /// [`Model::routing_moved`] as it was asked.
+    at: u64,
+}
+
+/// A line's flows with the routes of their stages alone: the texts, of which
+/// a line carries many, are the editors' to read.
+fn routes_alone(line: Line) -> Vec<LineFlow> {
+    let mut flows = line.flows;
+    for flow in &mut flows {
+        flow.repository_stages.clear();
+        for stage in &mut flow.stages {
+            stage.stage_file = None;
+            for group in stage.route.iter_mut().flat_map(|route| &mut route.chain) {
+                group.prompt = None;
+            }
+        }
+    }
+    flows
+}
+
 /// The move a bead's pick was made of.
 #[derive(Debug, Clone)]
 struct PickedMove {
@@ -3598,9 +3628,14 @@ pub struct Model {
     /// The yard's groups as `Groups` last answered, for the Agents view's
     /// Agent groups entry and the groups' words on its Routing entry.
     groups: Listed<Group>,
-    /// The yard's routes as `Routes` last answered, of which the Routing
-    /// entry draws the yard defaults.
+    /// The yard's routes as `Routes` last answered.
     routes: Listed<api::Route>,
+    /// What the Routing page read of its depots' lines, by depot: each flow
+    /// with its stages and who works them, without the texts.
+    routing_lines: HashMap<String, RoutingLine>,
+    /// Counts what may have changed a line's stages or their routes: a line
+    /// read before the last of it is read again once its depot shows.
+    routing_moved: u64,
     /// The cards `ProviderStep` answered in this run, by the kind and the
     /// step's word: an open ask carries no context, so which card stands
     /// for which step is known from these and from the asks of a bead read
@@ -4400,6 +4435,14 @@ impl Model {
         m.limits_generation = self.limits_generation;
         m.groups = self.groups.carried(m.is_operator());
         m.routes = self.routes.carried(m.is_operator());
+        // The lines may have changed while the yard was away.
+        m.routing_moved = self.routing_moved + 1;
+        m.routing_lines = (self.routing_lines.iter())
+            .map(|(depot, line)| {
+                let flows = line.flows.carried(m.is_operator());
+                (depot.clone(), RoutingLine { flows, at: line.at })
+            })
+            .collect();
         m.providers_generation = self.providers_generation;
         m.provider_status_generation = self.provider_status_generation;
         // A code card's code is not carried: the yard that was lost may hold
@@ -4787,6 +4830,11 @@ impl Model {
     /// offers them to no one.
     pub fn is_operator(&self) -> bool {
         !self.operator.is_empty() && self.me == self.operator
+    }
+
+    /// The yard's operator by name; empty where the yard names none.
+    pub fn operator(&self) -> &str {
+        &self.operator
     }
 
     /// Whether the conversation's head offers the member's context: the
@@ -7618,6 +7666,7 @@ impl Model {
     /// ([`Model::groups_changed`]).
     pub fn ask_agents(&mut self) -> Vec<Effect> {
         let mut effects = self.ask_providers();
+        self.routing_moved += 1;
         if self.is_operator() {
             effects.push(Effect::Groups {
                 generation: self.groups.ask(),
@@ -7695,6 +7744,83 @@ impl Model {
             .map(|generation| Effect::Routes { generation })
             .into_iter()
             .collect()
+    }
+
+    /// Whether the Routing page has `depot`'s line to read: it was not asked
+    /// for since something moved it, and no read of it is out, whose answer
+    /// is waited for first so that a burst of events costs two reads. A yard
+    /// that said it has no such call is asked once more after each such
+    /// change, as the routes are when the view opens.
+    pub fn routing_line_wanted(&self, depot: &str) -> bool {
+        self.is_operator()
+            && (self.routing_lines.get(depot))
+                .is_none_or(|line| !line.flows.asking && line.at != self.routing_moved)
+    }
+
+    /// Reads `depot`'s line for the Routing page, where it is wanted.
+    pub fn read_routing_line(&mut self, depot: &str) -> Vec<Effect> {
+        if !self.routing_line_wanted(depot) {
+            return Vec::new();
+        }
+        let line = self.routing_lines.entry(depot.to_string()).or_default();
+        line.at = self.routing_moved;
+        vec![Effect::RoutingLine {
+            depot: depot.to_string(),
+            generation: line.flows.ask(),
+        }]
+    }
+
+    /// Try Again on the Routing page: the groups and the routes, and the line
+    /// it shows with them, whose read follows ([`Model::routing_line_wanted`]).
+    pub fn ask_routing(&mut self) -> Vec<Effect> {
+        if !self.is_operator() {
+            return Vec::new();
+        }
+        self.routing_moved += 1;
+        vec![
+            Effect::Groups {
+                generation: self.groups.ask(),
+            },
+            Effect::Routes {
+                generation: self.routes.ask(),
+            },
+        ]
+    }
+
+    /// The line as read for the Routing page.
+    pub fn routing_line_read(&mut self, depot: &str, generation: u64, line: Line) {
+        if let Some(read) = self.routing_lines.get_mut(depot) {
+            read.flows.read(generation, routes_alone(line));
+        }
+    }
+
+    /// That line could not be read, as the groups could not.
+    pub fn routing_line_failed(&mut self, depot: &str, generation: u64, err: &api::Error) {
+        if let Some(read) = self.routing_lines.get_mut(depot) {
+            read.flows.failed(generation, "line", err);
+        }
+    }
+
+    /// The flows of `depot` with who works each stage, as `Line` last said
+    /// for the Routing page; none before an answer, and from a yard with no
+    /// such call.
+    pub fn routing_line(&self, depot: &str) -> Option<&[LineFlow]> {
+        self.routing_lines.get(depot)?.flows.rows.as_deref()
+    }
+
+    /// Why the last read of that line failed, in the window's words.
+    pub fn routing_line_notice(&self, depot: &str) -> Option<&str> {
+        self.routing_lines.get(depot)?.flows.notice.as_deref()
+    }
+
+    /// Whether a read of that line is out.
+    pub fn routing_line_asking(&self, depot: &str) -> bool {
+        (self.routing_lines.get(depot)).is_some_and(|line| line.flows.asking)
+    }
+
+    /// Whether the yard has no `Line` call.
+    pub fn routing_line_unserved(&self, depot: &str) -> bool {
+        (self.routing_lines.get(depot)).is_some_and(|line| line.flows.unserved)
     }
 
     /// A pull of an agent group's switch: `on` resumes it with the limit
@@ -13345,6 +13471,10 @@ impl Model {
                 self.limits_unserved = false;
                 self.groups.forget();
                 self.routes.forget();
+                for line in self.routing_lines.values_mut() {
+                    line.flows.forget();
+                }
+                self.routing_moved += 1;
                 self.provider_cards.clear();
                 self.provider_step_out = None;
                 self.provider_step_refused.clear();
@@ -13424,6 +13554,26 @@ impl Model {
         // The groups and routes the Agents view draws move with the events
         // that set, remove or rename a group and add, set or remove a route.
         effects.extend(self.groups_changed(e.kind.as_str()));
+        // So do the lines its Routing page reads, and with the flows and the
+        // depots. The page asks again for the one it shows.
+        if matches!(
+            e.kind.as_str(),
+            "group_set"
+                | "group_removed"
+                | "group_renamed"
+                | "route_added"
+                | "route_set"
+                | "route_removed"
+                | "flow_set"
+                | "flow_removed"
+                | "flow_pointer_set"
+                | "flow_pointer_cleared"
+                | "depot_updated"
+                | "depot_removed"
+        ) || e.kind == "setting_changed" && e.text("key") == "operator"
+        {
+            self.routing_moved += 1;
+        }
         // A bead shown is read again on every event whose bead it is: the
         // card's options, recommendation and state may have changed.
         if !e.bead.is_empty() && self.beads.contains_key(&e.bead) {
@@ -30154,6 +30304,93 @@ mod tests {
         );
         assert_eq!(m.provider_step_out(), None);
         assert_eq!(m.provider_step_refused("claude"), None);
+    }
+
+    /// A depot's line is read for the Routing page once, and again once an
+    /// event of the yard's groups, routes, flows or depots may have changed
+    /// it: a burst while a read is out asks once more, an older answer says
+    /// nothing, and a read that fails leaves what was read. It goes over a
+    /// yard lost and found, and is nobody's but the operator's.
+    #[test]
+    fn a_depot_s_line_is_read_for_routing_as_it_may_have_changed() {
+        fn asked(effects: &[Effect]) -> Vec<u64> {
+            (effects.iter())
+                .filter_map(|effect| match effect {
+                    Effect::RoutingLine { depot, generation } if depot == "web" => {
+                        Some(*generation)
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+        let line = |name: &str| api::Line {
+            flows: vec![api::LineFlow {
+                name: name.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let named = |m: &Model| m.routing_line("web").map(|flows| flows[0].name.clone());
+        let mut state = yard(&[]);
+        let (mut other, _) = Model::new(state.clone(), Mode::Chat, None);
+        assert!(!other.routing_line_wanted("web"));
+        assert!(other.read_routing_line("web").is_empty() && other.ask_routing().is_empty());
+
+        state.operator = "jo".into();
+        let (mut m, _) = Model::new(state.clone(), Mode::Chat, None);
+        let first = asked(&m.read_routing_line("web"));
+        assert_eq!(first.len(), 1);
+        assert!(m.routing_line_asking("web") && m.read_routing_line("web").is_empty());
+        m.routing_line_read("web", first[0], line("one"));
+        assert_eq!(named(&m).as_deref(), Some("one"));
+        assert!(!m.routing_line_wanted("web") && m.routing_line_wanted("api"));
+
+        for (seq, kind) in [
+            (21, "group_set"),
+            (22, "route_set"),
+            (23, "flow_set"),
+            (24, "depot_updated"),
+        ] {
+            m.event(&event(seq, kind, "yard", json!({})));
+            let again = asked(&m.read_routing_line("web"));
+            assert_eq!(again.len(), 1, "{kind}");
+            m.routing_line_read("web", again[0], line(kind));
+            assert_eq!(named(&m).as_deref(), Some(kind));
+        }
+        m.event(&event(25, "bead_updated", "yard", json!({})));
+        assert!(!m.routing_line_wanted("web"));
+
+        // Moved while a read is out: once more after it, and the older
+        // answer, come late, is not taken for the newer one.
+        m.event(&event(26, "route_set", "yard", json!({})));
+        let out = asked(&m.read_routing_line("web"));
+        m.event(&event(27, "route_set", "yard", json!({})));
+        assert!(!m.routing_line_wanted("web"));
+        m.routing_line_read("web", out[0], line("two"));
+        let next = asked(&m.read_routing_line("web"));
+        m.routing_line_read("web", out[0], line("late"));
+        assert_eq!(named(&m).as_deref(), Some("two"));
+        let refused = |message: &str| api::Error::Refused {
+            code: "error".into(),
+            message: message.into(),
+        };
+        m.routing_line_failed("web", next[0], &refused("the store is locked"));
+        assert_eq!(named(&m).as_deref(), Some("two"));
+        assert!(
+            m.routing_line_notice("web")
+                .unwrap()
+                .contains("the store is locked")
+        );
+        assert!(!m.routing_line_asking("web") && !m.routing_line_wanted("web"));
+
+        // Try Again, and a yard found again.
+        m.ask_routing();
+        assert!(m.routing_line_wanted("web"));
+        let (mut found, _) = m.resumed(state, Mode::Chat);
+        assert_eq!(named(&found).as_deref(), Some("two"));
+        let again = asked(&found.read_routing_line("web"));
+        found.routing_line_failed("web", again[0], &refused("no such method Line"));
+        assert!(found.routing_line_unserved("web"));
     }
 
     /// The groups and the routes are the operator's, asked wherever the

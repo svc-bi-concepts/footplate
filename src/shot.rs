@@ -337,6 +337,10 @@ pub const STATES: &[&str] = &[
     "agents-prompt",
     "agents-routing",
     "agents-routing-lines",
+    "agents-routing-both",
+    "agents-routing-stage",
+    "agents-routing-failed",
+    "agents-routing-none",
     "agents-routing-new",
     "agents-routing-edit",
     "agents-routing-edit-pick",
@@ -1565,17 +1569,126 @@ fn routes_shot() -> String {
     .to_string()
 }
 
-/// What the yard answers `Routes` in `agents-routing-lines`: 71 routes, each
-/// one of six depots' own, and no yard default.
-fn line_routes_shot() -> String {
-    let depots = ["yardr", "footplate", "web", "signalbox", "docs", "design"];
-    let routes: Vec<serde_json::Value> = (0..71)
-        .map(|n| {
-            json!({"id": format!("r-{n}"), "stage": "new", "depot": depots[n % depots.len()],
-                "group": "builders"})
-        })
-        .collect();
-    json!({"result": routes}).to_string()
+/// The yards of the `agents-routing-lines`, `-both`, `-stage`, `-failed` and
+/// `-none` shots: eight depots, one of them with two lines, whose routes are
+/// 70 of their own; with `wide` beside them three yard-wide ones to people at
+/// three stages and, at one, one for every depot's builders; or none at all.
+fn routed_shot(yard: &crate::fake::Yard, state: &str) {
+    const LINE: &[&str] = &[
+        "backlog", "decide", "new", "review", "eyes", "approved", "land", "merged!",
+    ];
+    const FIX: &[&str] = &["new", "review", "land", "merged!"];
+    type Lines = &'static [(&'static str, &'static str, &'static [&'static str])];
+    const ONE: Lines = &[("default", "", LINE)];
+    const TWO: Lines = &[("default", "", LINE), ("quick-fix", "bug", FIX)];
+    let depots: [(&str, Lines); 8] = [
+        ("footplate", TWO),
+        ("yardr", ONE),
+        ("signalbox", ONE),
+        ("yardr-design", ONE),
+        ("web", ONE),
+        ("docs", ONE),
+        ("fahrplan-exports", ONE),
+        ("tools", ONE),
+    ];
+    let group = |name: &str, kind: &str, model: &str, limit: u32| {
+        json!({"name": name, "runner": "herdr", "limit": limit,
+            "config": {"kind": kind, "model": model}})
+    };
+    let groups = json!([
+        group("builders", "claude", "claude-opus-5-5", 3),
+        group("codex-builders", "codex", "gpt-5.5", 2),
+        group("reviewers", "claude", "", 2),
+        group("muse-eyes", "muse", "", 0),
+        {"name": "elders", "runner": "manual", "limit": 1, "config": {}, "members": ["jo", "sam"]},
+        {"name": "jo", "runner": "manual", "limit": 1, "config": {}, "members": ["jo"]},
+        {"name": "lander", "runner": "exec", "limit": 1, "config": {}},
+        {"name": "north", "runner": "peer", "limit": 1, "config": {"peer": "north"}}]);
+    let takes = |group: &str| json!([{"group": group, "state": "takes"}]);
+    let held = "Claude's Weekly window is 91% used, the route asks under 80";
+    let mut routes: Vec<serde_json::Value> = Vec::new();
+    if matches!(state, "agents-routing-both" | "agents-routing-stage") {
+        for (id, stage, group) in [("backlog", "backlog", "elders"), ("decide", "decide", "jo")] {
+            routes.push(
+                json!({"id": format!("w-{id}"), "stage": stage, "originator": "any",
+                "group": group, "now": takes(group)}),
+            );
+        }
+        routes.push(json!({"id": "w-p0", "stage": "new", "bead_priority": 0,
+            "originator": "any", "group": "elders", "now": takes("elders")}));
+        routes.push(json!({"id": "w-new", "stage": "new", "group": "elders",
+            "now": takes("elders")}));
+    }
+    // Nine of each depot's own but the last two, which have eight.
+    for (at, (depot, _)) in depots.iter().enumerate() {
+        let mut own = |stage: &str, id: &str, more: serde_json::Value| {
+            let mut route = json!({"id": format!("{depot}-{id}"), "stage": stage, "depot": depot});
+            for (key, value) in more.as_object().unwrap() {
+                route[key] = value.clone();
+            }
+            if route["now"].is_null() {
+                route["now"] = takes(route["group"].as_str().unwrap());
+            }
+            routes.push(route);
+        };
+        own(
+            "new",
+            "docs",
+            json!({"label": "docs", "group": "codex-builders"}),
+        );
+        if at < 6 {
+            own("new", "sam", json!({"originator": "sam", "group": "north"}));
+        }
+        own(
+            "new",
+            "new",
+            json!({"group": "builders", "when": "Weekly<80",
+            "else": [{"name": "codex-builders", "when": "5h<90"}, {"name": "wait"}],
+            "now": [{"group": "builders", "state": "held", "why": held},
+                    {"group": "codex-builders", "state": "takes"}]}),
+        );
+        own(
+            "review",
+            "review",
+            json!({"originator": "any", "group": "reviewers"}),
+        );
+        own(
+            "eyes",
+            "eyes",
+            json!({"originator": "any", "group": "muse-eyes",
+            "now": [{"group": "muse-eyes", "state": "paused"}]}),
+        );
+        own(
+            "land",
+            "land",
+            json!({"originator": "any", "group": "lander"}),
+        );
+        own(
+            "review",
+            "security",
+            json!({"label": "security", "originator": "any",
+            "group": "elders"}),
+        );
+        own(
+            "approved",
+            "sam-ok",
+            json!({"originator": "sam", "group": "elders"}),
+        );
+        own(
+            "land",
+            "hotfix",
+            json!({"bead_priority": 0, "originator": "any",
+            "group": "lander"}),
+        );
+    }
+    match state {
+        "agents-routing-none" => yard.routed(&groups, &depots, &json!([])),
+        _ => yard.routed(&groups, &depots, &json!(routes)),
+    }
+    if state == "agents-routing-failed" {
+        let locked = json!({"error": {"code": "error", "message": "the store is locked: another yardr writes to it"}});
+        yard.answer_for("Line", "depot", "footplate", &locked.to_string());
+    }
 }
 
 /// The machine's conditions of the frame's routes, as the yard keeps them.
@@ -1843,6 +1956,10 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-prompt"
             | "agents-routing"
             | "agents-routing-lines"
+            | "agents-routing-both"
+            | "agents-routing-stage"
+            | "agents-routing-failed"
+            | "agents-routing-none"
             | "agents-routing-new"
             | "agents-routing-edit"
             | "agents-routing-edit-pick"
@@ -3934,6 +4051,10 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-prompt"
         | "agents-routing"
         | "agents-routing-lines"
+        | "agents-routing-both"
+        | "agents-routing-stage"
+        | "agents-routing-failed"
+        | "agents-routing-none"
         | "agents-routing-new"
         | "agents-routing-edit"
         | "agents-routing-edit-pick"
@@ -4134,10 +4255,11 @@ fn populate(yard: &Yard, state: &str) {
                         yard.answer_for("Line", "depot", depot, &group_prompts_line(depot));
                     }
                 }
-                "agents-routing-lines" => {
-                    yard.answer("Groups", &groups_shot());
-                    yard.answer("Routes", &line_routes_shot());
-                }
+                "agents-routing-lines"
+                | "agents-routing-both"
+                | "agents-routing-stage"
+                | "agents-routing-failed"
+                | "agents-routing-none" => routed_shot(yard, state),
                 "agents-routing-new"
                 | "agents-routing-edit"
                 | "agents-routing-edit-pick"
@@ -9231,6 +9353,10 @@ mod tests {
                 | "agents-prompt"
                 | "agents-routing"
                 | "agents-routing-lines"
+                | "agents-routing-both"
+                | "agents-routing-stage"
+                | "agents-routing-failed"
+                | "agents-routing-none"
                 | "agents-routing-new"
                 | "agents-routing-edit"
                 | "agents-routing-edit-pick"

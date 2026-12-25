@@ -472,6 +472,8 @@ pub(crate) struct Bar {
     pub flow_view: Option<FlowView>,
     /// The Yard view shows Routing: its rows name a route.
     pub routing: bool,
+    /// Routing shows a depot, whose rows open their stage in Lines.
+    pub routing_depot: bool,
     /// The Yard view shows its depots.
     pub depots: bool,
     /// The open card shows the whole bead.
@@ -498,6 +500,7 @@ impl Bar {
             voice: false,
             flow_view: None,
             routing: false,
+            routing_depot: false,
             depots: false,
             card_whole: false,
             card_ran_out: false,
@@ -519,6 +522,7 @@ pub(crate) fn title(id: Id, bar: &Bar) -> SharedString {
         Id::ToggleSidebar => bar.sidebar_hidden.then_some("Show Sidebar"),
         Id::ToggleContext => bar.context_shown.then_some("Hide Context"),
         Id::ToggleFullScreen => bar.fullscreen.then_some("Exit Full Screen"),
+        Id::BandEdit => bar.routing_depot.then_some("Open Stage"),
         Id::BandShowGroups => bar.routing.then_some("Show Group"),
         Id::RemoveSignIn if bar.depots => Some("Remove Depot…"),
         Id::RemoveSignIn => bar.routing.then_some("Delete Route…"),

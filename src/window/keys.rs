@@ -419,7 +419,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ("space", "turn the row's switch on or off"),
             (
                 "enter",
-                "edit an agent group, a route's links or a depot, or save the edit",
+                "edit an agent group, a route's links or a depot, save the edit, or open a depot's stage",
             ),
             (
                 "secondary-z",
@@ -430,7 +430,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
                 "a new group, on Agent Groups, route, on Routing, or depot, on Depots",
             ),
             (".", "open the row's menu"),
-            ("g", "a provider's groups, a route's group"),
+            ("g", "a provider's groups, a route's or a stage's group"),
             ("secondary-r", "ask the providers' limits again"),
             (
                 "secondary-backspace",

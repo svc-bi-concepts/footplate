@@ -1407,8 +1407,8 @@ impl Footplate {
         self.agents_reset(cx);
         self.telemetry_reset();
         // The Yard view stands on, at this yard's entries and none of its
-        // rows.
-        self.leave_page(cx);
+        // rows, but for a stage of Routing's that this yard has too.
+        self.leave_yards_page(cx);
         self.agents_row_to = self.agents_open;
         self.refresh_switch(cx);
     }
@@ -1435,8 +1435,8 @@ impl Footplate {
         self.agents_reset(cx);
         self.telemetry_reset();
         // The Yard view stands on, at this yard's entries and none of its
-        // rows.
-        self.leave_page(cx);
+        // rows, but for a stage of Routing's that this yard has too.
+        self.leave_yards_page(cx);
         self.agents_row_to = self.agents_open;
         self.refresh_switch(cx);
     }
@@ -2752,9 +2752,26 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::StartAtLogin;
                         }
-                        Ok("agents-routing" | "agents-routing-lines") => {
+                        Ok("agents-routing") => {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::Routing;
+                        }
+                        // The depots' pages, and one stage with its routes
+                        // open, as presses would leave them.
+                        Ok(
+                            state @ ("agents-routing-lines"
+                            | "agents-routing-both"
+                            | "agents-routing-stage"
+                            | "agents-routing-failed"
+                            | "agents-routing-none"),
+                        ) => {
+                            self.agents_open = true;
+                            self.agents_entry = YardEntry::Routing;
+                            self.routing_depot = Some("footplate".to_string());
+                            if state == "agents-routing-stage" {
+                                let at = ("footplate".to_string(), "/new".to_string());
+                                self.routing_opened.insert(at);
+                            }
                         }
                         // The Routing frame: stage new, the third band's
                         // ⋯ open, as a press would leave it.
@@ -5526,6 +5543,25 @@ impl Footplate {
                     })
                     .detach();
                 }
+                // Made as Routing shows a depot, and again where its line or
+                // its routes changed.
+                Effect::RoutingLine { depot, generation } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let depot = depot.clone();
+                        move |client, _| client.line(&depot)
+                    },
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| {
+                            match answered {
+                                Ok(line) => m.routing_line_read(&depot, generation, line),
+                                Err(err) => m.routing_line_failed(&depot, generation, &err),
+                            }
+                            Vec::new()
+                        })
+                    },
+                ),
                 // Made when the drawer or Build stands on a depot anew,
                 // and again after a save, or where a flow changed.
                 Effect::Line { depot, generation } => {
@@ -6472,6 +6508,8 @@ pub(crate) struct LeaveState {
     pub drawer: bool,
     /// The context drawer.
     pub context: bool,
+    /// The context drawer was opened from Routing.
+    pub from_routing: bool,
     /// A card of the open conversation, or a field of it.
     pub in_inline_card: bool,
     /// The line editor, with no text being typed in it nor a menu open.
@@ -6563,6 +6601,8 @@ pub(crate) enum LeaveStep {
     BeadFull,
     DepotPanel,
     Drawer,
+    /// The drawer of a stage that was opened from Routing, for that.
+    ToRouting,
     Context,
     InlineCard,
     /// The line editor, for the flow's list.
@@ -6691,6 +6731,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.drawer => LeaveStep::Drawer,
         // Esc shuts the context drawer, as it shuts the bead drawer
         // above it: one right-side panel stands at a time.
+        _ if state.context && state.from_routing => LeaveStep::ToRouting,
         _ if state.context => LeaveStep::Context,
         _ if state.in_inline_card => LeaveStep::InlineCard,
         // Fields, menus and forms own Esc first: with none, it leaves the
@@ -6839,6 +6880,7 @@ impl Footplate {
             depot_panel: self.depot_panel.is_some(),
             drawer: self.drawer.is_some(),
             context: self.context.is_some(),
+            from_routing: self.leads_to_routing(),
             in_inline_card: self.inline_focused(window, cx).is_some(),
             line_edit: building
                 && !hidden
@@ -6968,6 +7010,7 @@ impl Footplate {
                 self.drawer = None;
                 cx.notify();
             }
+            LeaveStep::ToRouting => self.back_to_routing(window, cx),
             LeaveStep::Context => self.shut_context(cx),
             // From a field of the card to the card, and from the card to
             // the line, or to the window over a bead's page.

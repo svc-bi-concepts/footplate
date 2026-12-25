@@ -992,17 +992,21 @@ over the panel's lower lines and foot, which stand where they stood),
 `agents-prompt` (that page with builders' prompt open in its editor over the
 pane, Discuss at its head, and the yardmaster's conversation where the list
 was), `agents-routing` (the same view on its Routing entry: the stages of the
-yard's default routes under the entry in the list column, `new`, `review`,
-`draft` and `review-security`, each with its count, and the page of `new`,
-each route a numbered row with its links left to right, from a yard that says
-nothing of now, so no mark, no state line and no answer in the head; the route
-of the depot `web`'s own and the two to a person's group or a script alone are
-not drawn), `agents-routing-lines` (that entry on a yard whose 71 routes are
-all its six depots' own: no stage under it, and the page that says so with its
-`Lines` link), `agents-routing-new` (stage new's ten routes with what the yard
+yard-wide routes under the entry in the list column, each with its count, then
+the depots, and the page of `new`, each route a numbered row with its links
+left to right, from a yard that says nothing of now, so no mark, no state line
+and no answer in the head), `agents-routing-lines` (that entry on a yard whose
+70 routes are all its eight depots' own, the page of `footplate` with its two
+lines, two stages of them with no route), `agents-routing-both` (that yard with
+four yard-wide routes as well, three of them to people), `agents-routing-stage`
+(that page with the routes of stage new opened under it, the depot's own in
+front of a yard-wide one; `SHOT_SIZE=640x760` shoots it with each stage in
+lines), `agents-routing-failed` (the page of `footplate` where its line could
+not be read: the yard's words, Try Again and the routes with no verdict),
+`agents-routing-none` (a yard with no route at all), `agents-routing-new` (stage new's ten routes with what the yard
 says each link would do now, the label routes held on the machine's load at
-82%, the difficulty routes on Claude's Weekly window, the head's `10 routes, a
-plain task waits`, and the third row's ⋯ menu open; a mark on each stage of
+82%, the difficulty routes on Claude's Weekly window, the head's `10 routes, the
+operator's plain tasks wait`, and the third row's ⋯ menu open; a mark on each stage of
 the column), `agents-routing-add` (that page with the New Route panel open
 under its button, nothing chosen yet), `agents-routing-edit` (that page with
 the seventh row's Edit Links… panel open under its ⋯, its three links as read

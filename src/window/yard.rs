@@ -265,6 +265,9 @@ pub(crate) struct Facts {
     pub operator: bool,
     pub pairing: bool,
     pub edge: bool,
+    /// Routing was picked, and this window is not told the routes, or not
+    /// yet: it stays, and its page says which.
+    pub routing_kept: bool,
 }
 
 /// The entries the window lists, in the list's order: each where at least
@@ -276,9 +279,10 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
             // Each page is drawn from the yard's answers to the operator,
             // and stands as last seen while the yard reconnects, so that a
             // moment's loss takes no form away.
-            YardEntry::Providers | YardEntry::Groups | YardEntry::Routing => {
-                facts.held && facts.providers
-            }
+            YardEntry::Providers | YardEntry::Groups => facts.held && facts.providers,
+            // Picked, it stands on as another yard is shown that is still
+            // asked, or that does not tell this person.
+            YardEntry::Routing => facts.held && (facts.providers || facts.routing_kept),
             // Agents & you is read through the yardr of the yard's home,
             // which needs no answer from the yard, or says in a sentence
             // where it is changed; the web view and the run base are drawn
@@ -543,6 +547,7 @@ impl Footplate {
             operator: self.model.as_ref().is_some_and(Model::is_operator),
             pairing: self.model.as_ref().is_some_and(Model::pair_offered),
             edge: self.model.as_ref().is_some_and(Model::edge_offered),
+            routing_kept: self.agents_entry == YardEntry::Routing,
         })
     }
 
@@ -1472,6 +1477,7 @@ mod tests {
             operator: false,
             pairing: false,
             edge: false,
+            routing_kept: false,
         };
         let near = |held, providers, telemetry| Facts {
             login: true,
@@ -1489,6 +1495,14 @@ mod tests {
         // it lists the same: Agents & you says where its settings are
         // changed.
         assert_eq!(listed(facts(true, false, false)), [AgentsYou, Connection]);
+        // Routing stays where it was picked, and its page says why it has
+        // nothing; not while the yard is away.
+        let kept = |held| Facts {
+            routing_kept: true,
+            ..facts(held, false, false)
+        };
+        assert_eq!(listed(kept(true)), [Routing, AgentsYou, Connection]);
+        assert_eq!(listed(kept(false)), [AgentsYou, Connection]);
         // A hosted yard serves the telemetry calls to no request down the
         // link, and Providers all the same.
         assert_eq!(

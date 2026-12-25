@@ -309,6 +309,8 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         first_run,
         context,
         history,
+        // Where that drawer was opened from.
+        from_routing: _,
         // Where the panel or the editor above is, and what is typed in it.
         agents_you: _,
         prompt_typed: _,
@@ -1519,7 +1521,7 @@ fn a_panel_that_waits_holds_no_key_of_the_page_in_view(cx: &mut TestAppContext) 
     assert_eq!(over(&view, cx), Some(Layer::Yard));
     cx.simulate_keystrokes("down");
     let walked = view.read_with(cx, |v, _| v.agents_band.clone());
-    assert_eq!(walked.as_deref(), Some("r-6"));
+    assert_eq!(walked.as_deref(), Some("r-4"));
     assert!(cx.update(|window, cx| view.read(cx).can(Id::BandEdit, window, cx)));
 
     click_on(cx, "agents stage new");

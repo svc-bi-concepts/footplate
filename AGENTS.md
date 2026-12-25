@@ -141,15 +141,16 @@ The window, its state and the yard:
     harness kind's levels as yardr's harness files list them, which the yard
     does not send.
 
-    "Routing" (`routing_page`) is one stage's yard defaults: the routes of
-    `Model::routes` with no depot that name an agent group (`agent_route`,
+    "Routing" (`talk_routing`) is one of two pages. That of a depot is
+    `routing.rs`'s. `routing_page` is one stage's yard-wide routes: those of
+    `Model::routes` with no depot, whatever group they name (`routed`,
     `by_stage`, in the order of `stage_order`). A route is a row whose links
-    say what the yard would do with a bead now (`route_band`, `route_link`,
+    say what the yard would do with a bead now (`route_band`, `link_mark`,
     `link_state` over the route's `now`, unread from a yard before it), and
-    the head says who takes a plain task (`plain_task`). Where every route is
-    a depot's own (`line_routes`) the page and the entry's count say so
-    (`in_lines`, whose "Lines" is `set_mode`). Its edits are
-    `route_edit.rs`'s.
+    the head says who takes a plain task, and whether everyone's or the
+    operator's alone (`plain_task`). A group named by a template
+    (`by_template`) is each depot's own, of which the yard says nothing here.
+    Its edits are `route_edit.rs`'s.
 
     The floats: a ⋯ (`dots_control`) and a right press (`menu_on_right_press`)
     open the same kit `PopupMenu` from one list of `MenuEntry`
@@ -1017,6 +1018,26 @@ The window, its state and the yard:
     as a group's does (`let_route_edit_go`). The chain read and written
     (`chain_of`, `route_of`), the calls and the undo are plain functions,
     tested with no screen; the shot poses are `shot_route_edit`.
+  - `src/window/routing.rs`: Routing by depot, line and stage, which writes
+    nothing. `RoutingAt` is what is picked in the list under the entry
+    (`routing_rows`), a yard-wide stage or a depot; `routing_words` and
+    `depot_words` are the counts, one wording for the entry and the heads. A
+    depot's page (`depot_page`) is a table for each of its lines
+    (`depot_lines`), a row for each stage (`depot_stage`, a `StageRow` whose
+    key is `<type>/<stage>`). What serves a stage is `Served`, read from the
+    depot's `Line` by route id and never matched here: the order, the links
+    and what they would do now are `Routes`', and where `Line` has not
+    answered `Served::Unread` gives no verdict. The model reads that `Line`
+    for the depot that shows alone, since it carries every prompt
+    (`Model::read_routing_line`, asked by `sync_routing` where
+    `routing_line_wanted`; an event that may have changed it counts
+    `routing_moved` on, and `routes_alone` lets go of the texts).
+    `routing_state` says why there are no rows, each state its own way. A
+    press on a stage opens it in Lines (`open_routed_stage`), and
+    `FromRouting` is the way back (`back_to_routing`), by the button in the
+    drawer's head (`routing_back`) or Esc (`LeaveStep::ToRouting`). The depot
+    and the stage walked to stand as another yard is shown
+    (`leave_yards_page`).
   - `src/window/screen.rs`: one session's screen over the window, drawn like
     the terminal (monospace, dark, the styling as printed) from the
     `SessionScreen` answer, which `src/ansi.rs` parses. The open and every
@@ -1879,7 +1900,9 @@ Setup, release and tests:
   reference, not to the module that uses it, and able to resolve the audio
   otherwise than it was asked). `Yard::start()` is the
   socket's on unix and the TCP one's on Windows. A test's scripted `Line`
-  answer is the yard's flows, stage files and prompts: where no answer to
+  answer is the yard's flows, stage files and prompts (`Yard::routed` makes the
+  `Line` of each depot, `Flows`, `Groups` and `Routes` of one set of routes, as
+  the yard works out who serves a stage): where no answer to
   `PutStageFile` or `PutPrompt` is scripted the yard writes
   to them (`weighed`, the digest it was read at, a repository flow refused or
   a prompt no card can carry, the prior text shifted or the prior file named,
