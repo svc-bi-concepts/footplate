@@ -1513,6 +1513,7 @@ impl Footplate {
     /// settings shut. While it shows the window holds the keys, and esc
     /// goes back.
     pub(crate) fn toggle_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         self.shut_menu();
         let opening = !self.agents_shown();
         if opening && !self.yard_open() {
@@ -4091,13 +4092,14 @@ impl Footplate {
     }
 
     /// At the start of each frame: keeps the kit's modal `Dialog` in sync with
-    /// footplate's own `about` and `feedback` state.
+    /// footplate's own `about`, `feedback` and `search` state.
     pub(crate) fn sync_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Bare test windows without the kit's Root have no dialog layer.
         if window.root::<gpui_kit::base::Root>().flatten().is_none() {
             return;
         }
-        let want = self.about.is_some() || self.feedback.is_some();
+        self.sync_search(window, cx);
+        let want = self.about.is_some() || self.feedback.is_some() || self.search.is_some();
         let open = window.has_active_dialog(cx);
         if want && !open {
             let weak = cx.entity().downgrade();
@@ -4110,7 +4112,11 @@ impl Footplate {
                         .filter(|form| !form.sent)
                         .map(|form| form.message.focus_handle(cx))
                 })
-                .flatten();
+                .flatten()
+                .or_else(|| {
+                    let search = self.search.as_ref()?;
+                    Some(search.state.read(cx).focus_handle(cx))
+                });
             window.open_dialog(cx, move |dialog, window, cx| {
                 let Some(view) = weak.upgrade() else {
                     return dialog;
@@ -4121,6 +4127,8 @@ impl Footplate {
                     this.about_dialog(dialog, about, weak.clone(), palette, window)
                 } else if let Some(form) = this.feedback.as_ref() {
                     this.feedback_dialog(dialog, form, weak.clone(), palette, window, cx)
+                } else if let Some(search) = this.search.as_ref() {
+                    this.search_dialog(dialog, search, weak.clone(), palette, window, cx)
                 } else {
                     dialog
                 }

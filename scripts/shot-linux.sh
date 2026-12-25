@@ -219,7 +219,9 @@
 # `about-missing` (that card with no yardr on the machine), `feedback` (the
 # Feedback form open over the yardmaster's conversation, with a message
 # typed, against a capture of this machine's that stands in for
-# PostHog), `reactions` (the
+# PostHog), `search`, `search-none` and `search-old` (the search box over
+# that conversation: things of all four kinds found, nothing found, and a
+# yard from before the call), `reactions` (the
 # conversation with the parties' reactions under three mails),
 # `reactions-hover` (that
 # conversation with the bar of reactions to tap floating over one mail),

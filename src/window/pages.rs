@@ -879,6 +879,7 @@ impl Footplate {
     /// as; one sheet stands at a time, so the settings and the Yard view
     /// shut.
     pub(crate) fn toggle_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         self.shut_menu();
         let opening = !self.pages_shown();
         if opening && (self.model.is_none() || self.down.is_some()) {
@@ -1336,6 +1337,7 @@ impl Footplate {
             || self.show_keys
             || self.about.is_some()
             || self.feedback.is_some()
+            || self.search.is_some()
             || self.providers_menu.is_some()
             || self.open_menu.is_some()
             || self.pages.choosing

@@ -58,6 +58,7 @@ mod renderer;
 mod repo;
 mod route_edit;
 mod screen;
+mod search;
 mod shellcards;
 mod stagefile;
 mod state;
@@ -133,6 +134,7 @@ actions!(
         UsualSize,
         NextLook,
         SwitchYards,
+        SearchYard,
         AddYard,
         Yard1,
         Yard2,
@@ -383,6 +385,7 @@ pub fn bind_keys(cx: &mut App) {
     // The switcher and a yard by its place in the list, from anywhere:
     // with the modifier, since a plain digit is a card's pick.
     cx.bind_keys([
+        key("secondary-k", SearchYard, None, cx),
         key("secondary-y", SwitchYards, None, cx),
         key("secondary-1", Yard1, None, cx),
         key("secondary-2", Yard2, None, cx),
@@ -693,6 +696,8 @@ pub struct Footplate {
     about: Option<About>,
     /// The Feedback form stands over the window, with what is typed in it.
     feedback: Option<Feedback>,
+    /// The search box stands over the window, with the words typed in it.
+    search: Option<search::Search>,
     /// The rail's mode icon the pointer stands on, if any: its glyph
     /// brightens, as quiet text does.
     rail_hover: Option<views::View>,
@@ -1354,6 +1359,8 @@ impl Footplate {
         // So are the switcher's: another yard is opened from wherever the
         // focus is, and from a yard that is away.
         Self::on_app_action::<SwitchYards>(window, cx, Self::toggle_switcher);
+        // So is the search box's.
+        Self::on_app_action::<SearchYard>(window, cx, Self::toggle_search);
         // Enter for the away screen's details likewise answers from
         // wherever the focus is, but unlike those it never stops the key:
         // the fields and the line take Enter beside it, after it.
@@ -1564,6 +1571,7 @@ impl Footplate {
             show_keys: false,
             about: None,
             feedback: None,
+            search: None,
             rail_hover: None,
             panel: Default::default(),
             installed: crate::plugins::installed(),
@@ -1922,6 +1930,8 @@ impl Render for Footplate {
             // Nor with the Feedback form over it, whose fields take any
             // letter a card's keys are.
             _ if self.feedback.is_some() => CONTEXT,
+            // Nor with the search box over it, whose words are any.
+            _ if self.search.is_some() => CONTEXT,
             // Nor with Build's depot list open, whose search input takes
             // letters when a yard has many depots.
             _ if self.build_depot_open(cx) => CONTEXT,
@@ -27008,6 +27018,7 @@ yardr.dev
         };
         let window = [
             format!("{SECONDARY}+[ · {SECONDARY}+]"),
+            format!("{SECONDARY}+k"),
             format!("{SECONDARY}+y"),
             format!("{SECONDARY}+1–9"),
             format!("{SECONDARY}+,"),
@@ -28514,6 +28525,468 @@ yardr.dev
         })
     }
 
+    /// What `Search` answers: `beads` by id, title and status, and the other
+    /// kinds by name, a line with its depot.
+    fn found(
+        beads: &[(&str, &str, &str)],
+        depots: &[&str],
+        lines: &[(&str, &str)],
+        crew: &[&str],
+    ) -> Value {
+        let names = |names: &[&str]| names.iter().map(|n| json!({"name": n})).collect::<Vec<_>>();
+        json!({"result": {
+            "beads": beads.iter().map(|(id, title, status)| json!({
+                "id": id, "title": title, "depot": "yardr", "stage": "new",
+                "type": "task", "status": status})).collect::<Vec<_>>(),
+            "depots": names(depots),
+            "lines": lines.iter().map(|(name, depot)| json!({"name": name, "depot": depot}))
+                .collect::<Vec<_>>(),
+            "crew": names(crew),
+            "more": 0, "cut": false}})
+    }
+
+    /// Whether the search box stands: in the view and on the screen alike.
+    fn searching(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+        let drawn = drawn(cx, "search box");
+        assert_eq!(view.read_with(cx, |v, _| v.search.is_some()), drawn);
+        drawn
+    }
+
+    /// The words stand still long enough for the yard to be asked.
+    fn search_paused(cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(search::SEARCH_PAUSE);
+        cx.run_until_parked();
+    }
+
+    /// The box opens by its key and the magnifier from wherever the focus is,
+    /// and each of the ways to shut it gives the focus back and changes
+    /// nothing. One dialog stands at a time.
+    #[gpui::test]
+    fn the_search_box_opens_from_anywhere_and_gives_the_focus_back(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Pages", r#"{"result": []}"#);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        let row = open_row(&view, cx);
+        assert!(line_focused(&view, cx));
+        for shut in ["escape", "secondary-k", "outside", "right under"] {
+            cx.simulate_keystrokes("secondary-k");
+            assert!(searching(&view, cx), "{shut}");
+            // The words are the box's: none is the line's behind it, and one
+            // esc is enough with words typed.
+            cx.simulate_input("zulu");
+            assert_eq!(
+                view.read_with(cx, |v, cx| v
+                    .search
+                    .as_ref()
+                    .unwrap()
+                    .state
+                    .read(cx)
+                    .query(cx)),
+                "zulu"
+            );
+            match shut {
+                "outside" => {
+                    let at = bounds_of(cx, "rail").bottom_right() + gpui::point(px(20.), px(-4.));
+                    cx.simulate_click(at, gpui::Modifiers::default());
+                }
+                // The box ends where what it holds does, with no row in it.
+                "right under" => {
+                    let at =
+                        bounds_of(cx, "search box").bottom_left() + gpui::point(px(20.), px(6.));
+                    cx.simulate_click(at, gpui::Modifiers::default());
+                }
+                keys => cx.simulate_keystrokes(keys),
+            }
+            assert!(!searching(&view, cx), "{shut}");
+            assert!(line_focused(&view, cx), "{shut}");
+            assert_eq!(view.read_with(cx, |v, cx| v.line.read(cx).value()), "");
+            assert_eq!(open_row(&view, cx), row);
+        }
+        // The magnifier does as the key does.
+        click_on(cx, "search tile");
+        assert!(searching(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!searching(&view, cx));
+
+        // From the settings and the Pages sheet, which stand when it shuts.
+        for (keys, sheet) in [("secondary-,", "settings"), ("secondary-shift-p", "pages")] {
+            cx.simulate_keystrokes(keys);
+            for by in ["key", "magnifier"] {
+                match by {
+                    "key" => cx.simulate_keystrokes("secondary-k"),
+                    _ => click_on(cx, "search tile"),
+                }
+                assert!(searching(&view, cx), "{sheet} {by}");
+                cx.simulate_keystrokes("escape");
+                assert!(!searching(&view, cx), "{sheet} {by}");
+            }
+            view.read_with(cx, |v, _| {
+                assert_eq!(v.settings_open, sheet == "settings");
+                assert_eq!(v.pages_shown(), sheet == "pages");
+            });
+            // A sheet's own key over the box shuts the box, and then does
+            // what it does.
+            cx.simulate_keystrokes("secondary-k");
+            cx.simulate_keystrokes(keys);
+            assert!(!searching(&view, cx), "{sheet}");
+            assert!(!view.read_with(cx, |v, _| v.sheet_open()), "{sheet}");
+        }
+
+        // The About card stands already: the key does nothing.
+        view.update_in(cx, |v, window, cx| v.show_about(window, cx));
+        assert!(drawn(cx, "about close"));
+        cx.simulate_keystrokes("secondary-k");
+        assert!(!searching(&view, cx));
+        assert!(drawn(cx, "about close"));
+    }
+
+    /// The yard is asked once the words stand still, once, and an answer to
+    /// an older ask changes nothing. No words have no rows and ask nothing.
+    #[gpui::test]
+    fn the_search_box_asks_once_the_words_stand_still(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "Search",
+            &found(&[("yd-alpha", "Alpha moves first", "open")], &[], &[], &[]).to_string(),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_keystrokes("secondary-k");
+        cx.simulate_keystrokes("a l p h a");
+        cx.run_until_parked();
+        assert!(yard.asked("Search").is_empty());
+        search_paused(cx);
+        wait(cx, "the bead found", |cx| drawn(cx, "search bead yd-alpha"));
+        assert_eq!(
+            yard.asked("Search"),
+            [json!({"words": "alpha", "full": false, "all": false, "viewer": "jo"})]
+        );
+
+        // More is typed: the rows stay, and the answer to the ask before is
+        // dropped when it comes.
+        let old = view.read_with(cx, |v, _| v.search.as_ref().unwrap().asked);
+        cx.simulate_input("x");
+        assert!(drawn(cx, "search bead yd-alpha"));
+        let late = api::Found {
+            crew: vec![api::FoundName {
+                name: "assembly".into(),
+            }],
+            ..Default::default()
+        };
+        view.update(cx, |v, cx| v.search_answered(old, Ok(late), cx));
+        assert!(!drawn(cx, "search crew assembly"));
+        assert!(drawn(cx, "search bead yd-alpha"));
+
+        cx.simulate_keystrokes("backspace backspace backspace backspace backspace backspace");
+        search_paused(cx);
+        assert!(!drawn(cx, "search bead yd-alpha"));
+        assert!(!drawn(cx, "search further"));
+        assert_eq!(yard.asked("Search").len(), 1);
+    }
+
+    /// Enter before the answer opens the first row of the new answer, never
+    /// one of the older words' rows, and a key typed meanwhile takes it back.
+    #[gpui::test]
+    fn enter_ahead_of_the_answer_opens_what_the_new_words_find(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Bead", &bead_zulu());
+        let one = |id: &str| found(&[(id, "A bead", "open")], &[], &[], &[]).to_string();
+        yard.answer_for("Search", "words", "yd", &one("yd-alpha"));
+        yard.answer_for("Search", "words", "yd-z", &one("yd-zulu"));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_keystrokes("secondary-k");
+        cx.simulate_input("yd");
+        search_paused(cx);
+        wait(cx, "the first words' bead", |cx| {
+            drawn(cx, "search bead yd-alpha")
+        });
+
+        // Taken back by a key: nothing opens, and what is typed is asked.
+        view.update(cx, |v, cx| {
+            v.search_typed("yd-z", cx);
+            assert!(v.search_enter(cx));
+            v.search_typed("yd", cx);
+        });
+        search_paused(cx);
+        wait(cx, "the words asked again", |_| {
+            yard.asked("Search").len() == 3
+        });
+        cx.run_until_parked();
+        assert!(searching(&view, cx));
+        assert_eq!(view.read_with(cx, |v, _| v.drawer.clone()), None);
+
+        // The clock stands still: Enter asks at once.
+        cx.simulate_input("-z");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the new words' bead", |cx| {
+            view.read_with(cx, |v, _| v.drawer.is_some())
+        });
+        assert_eq!(
+            view.read_with(cx, |v, _| v.drawer.clone()),
+            Some("yd-zulu".into())
+        );
+        assert!(!searching(&view, cx));
+        // An answer with nothing in it leaves the box, and looks no further
+        // by itself.
+        yard.answer_for("Search", "words", "none", r#"{"result": {}}"#);
+        cx.simulate_keystrokes("secondary-k");
+        cx.simulate_input("none");
+        let asked = yard.asked("Search").len();
+        cx.simulate_keystrokes("enter");
+        wait(cx, "nothing found", |cx| drawn(cx, "search further"));
+        assert!(searching(&view, cx));
+        assert_eq!(yard.asked("Search").len(), asked + 1);
+    }
+
+    /// Each kind opens the place it has, from Work and from under a sheet;
+    /// a line of a folded quiet depot too. What this window has no place for
+    /// keeps the box, which says so.
+    #[gpui::test]
+    fn what_the_search_finds_opens_in_its_place(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Arrivals", &arrivals_board());
+        let mut flows: Value = serde_json::from_str(&flows_quiet()).unwrap();
+        let flow = |name: &str, flow_type: &str| json!({"name": name, "type": flow_type, "source": "store", "stages": []});
+        flows["result"]["depots"].as_array_mut().unwrap().push(
+            json!({"name": "signalbox", "kind": "git", "travelling": 0, "elsewhere": [],
+                   "flows": [flow("default", ""), flow("twice", "bug"), flow("twice", "task")]}),
+        );
+        yard.answer("Flows", &flows.to_string());
+        yard.answer("Bead", &bead_zulu());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        let line = |line: (&str, &str)| found(&[], &[], &[line], &[]);
+        let depot = |name: &str| found(&[], &[name], &[], &[]);
+        let places = [
+            (
+                found(&[("yd-zulu", "Zulu's late turn", "open")], &[], &[], &[]),
+                "search bead yd-zulu",
+                None,
+            ),
+            (
+                depot("yardr"),
+                "search depot yardr",
+                Some(Selected::Line("yardr".into())),
+            ),
+            (
+                line(("default", "signalbox")),
+                "search line signalbox default",
+                Some(Selected::Flow(
+                    "signalbox".into(),
+                    "default".into(),
+                    "".into(),
+                )),
+            ),
+            // Two bead types have a flow of the name: the depot opens.
+            (
+                line(("twice", "signalbox")),
+                "search line signalbox twice",
+                Some(Selected::Line("signalbox".into())),
+            ),
+            (
+                found(&[], &[], &[], &["assembly"]),
+                "search crew assembly",
+                Some(Selected::Conversation("assembly".into())),
+            ),
+        ];
+        for from in ["work", "settings"] {
+            for (n, (answer, row, place)) in places.iter().enumerate() {
+                yard.answer("Search", &answer.to_string());
+                view.update(cx, |v, cx| {
+                    v.shut_sheets();
+                    v.drawer = None;
+                    v.home_open = from == "work";
+                    v.settings_open = from == "settings";
+                    if v.model.as_ref().unwrap().quiet_expanded() {
+                        v.toggle_quiet(cx);
+                    }
+                });
+                cx.simulate_keystrokes("secondary-k");
+                cx.simulate_input("words");
+                search_paused(cx);
+                wait(cx, row, |cx| drawn(cx, row));
+                // By Enter and by a press in turn.
+                match n % 2 {
+                    0 => cx.simulate_keystrokes("enter"),
+                    _ => click_on(cx, row),
+                }
+                assert!(!searching(&view, cx), "{from} {row}");
+                view.read_with(cx, |v, _| {
+                    assert!(!v.sheet_open(), "{from} {row}");
+                    match place {
+                        None => {
+                            assert_eq!(v.drawer.as_deref(), Some("yd-zulu"), "{from}");
+                            assert_eq!(v.home_open, from == "work");
+                        }
+                        Some(place) => {
+                            assert_eq!(v.model.as_ref().unwrap().selected(), Some(place));
+                            assert!(!v.home_open && v.drawer.is_none(), "{from} {row}");
+                        }
+                    }
+                });
+                // The line has the keys where a conversation opened alone.
+                assert_eq!(
+                    line_focused(&view, cx),
+                    matches!(place, Some(Selected::Conversation(_))),
+                    "{from} {row}"
+                );
+            }
+        }
+
+        let row = open_row(&view, cx);
+        yard.answer("Search", &depot("elsewhere").to_string());
+        cx.simulate_keystrokes("secondary-k");
+        cx.simulate_input("else");
+        search_paused(cx);
+        wait(cx, "the depot", |cx| drawn(cx, "search depot elsewhere"));
+        assert!(!drawn(cx, "search said"));
+        cx.simulate_keystrokes("enter");
+        assert!(searching(&view, cx));
+        assert!(drawn(cx, "search said"));
+        assert_eq!(open_row(&view, cx), row);
+    }
+
+    /// The last row looks inside the beads, and then inside every one, and is
+    /// gone after that; typing goes back to the quick search.
+    #[gpui::test]
+    fn the_search_looks_further_by_its_last_row(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Search", r#"{"result": {}}"#);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_keystrokes("secondary-k");
+        cx.simulate_input("tide");
+        search_paused(cx);
+        wait(cx, "the row that looks further", |cx| {
+            drawn(cx, "search further")
+        });
+        assert!(drawn(cx, "search said"));
+
+        // Nothing was found, so Enter looks further by itself.
+        let asks = |yard: &Yard| {
+            yard.asked("Search")
+                .iter()
+                .map(|args| (args["full"] == json!(true), args["all"] == json!(true)))
+                .collect::<Vec<_>>()
+        };
+        yard.answer(
+            "Search",
+            &found(&[("yd-zulu", "Zulu's late turn", "closed")], &[], &[], &[]).to_string(),
+        );
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the bead found inside", |cx| {
+            drawn(cx, "search bead yd-zulu")
+        });
+        assert_eq!(asks(&yard), [(false, false), (true, false)]);
+        click_on(cx, "search further");
+        wait(cx, "every bead looked at", |cx| {
+            !drawn(cx, "search further")
+        });
+        assert_eq!(asks(&yard), [(false, false), (true, false), (true, true)]);
+        assert!(drawn(cx, "search bead yd-zulu"));
+
+        cx.simulate_input("s");
+        search_paused(cx);
+        wait(cx, "the quick search again", |cx| {
+            drawn(cx, "search further")
+        });
+        assert_eq!(asks(&yard).last(), Some(&(false, false)));
+        assert!(searching(&view, cx));
+    }
+
+    /// A yard from before the call is asked once while the box stands, and
+    /// again by the next one.
+    #[gpui::test]
+    fn a_yard_too_old_to_search_is_asked_once_by_a_box(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        for asked in 1..=2 {
+            cx.simulate_keystrokes("secondary-k");
+            assert!(!drawn(cx, "search said"));
+            for words in ["zulu", "s", "x"] {
+                cx.simulate_input(words);
+                search_paused(cx);
+                wait(cx, "that the yard is too old", |cx| {
+                    drawn(cx, "search said")
+                });
+            }
+            cx.simulate_keystrokes("enter");
+            assert!(searching(&view, cx));
+            assert_eq!(yard.asked("Search").len(), asked);
+            cx.simulate_keystrokes("escape");
+        }
+    }
+
+    /// The yard goes away under the box and comes back: the words and the
+    /// rows stand, the box says so, and it asks once more by itself. Unix's
+    /// alone: the yard starts again at its socket.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn the_search_box_stands_while_the_yard_is_away_and_asks_again(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let yard = Yard::start();
+        let socket = yard.socket().to_path_buf();
+        let answer = found(&[("yd-alpha", "Alpha moves first", "open")], &[], &[], &[]);
+        a_yard_of_jo(&yard);
+        yard.answer("Search", &answer.to_string());
+        let file = dir.path().join("footplate/settings.json");
+        Settings::default().write(&file).unwrap();
+        let env = env_on(&yard, &file);
+        cx.update(|cx| {
+            crate::theme::kit_ensure(cx);
+            cx.set_reduce_motion(true);
+            bind_keys(cx);
+        });
+        let mut built = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                Footplate::watching(
+                    env,
+                    "jo".into(),
+                    Some(file),
+                    session::WATCH,
+                    Duration::from_millis(20),
+                    window,
+                    cx,
+                )
+            });
+            built = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let view = built.unwrap();
+        wait(cx, "the conversation", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        cx.simulate_keystrokes("secondary-k");
+        cx.simulate_input("alpha");
+        search_paused(cx);
+        wait(cx, "the bead found", |cx| drawn(cx, "search bead yd-alpha"));
+        assert!(!drawn(cx, "search said"));
+
+        yard.stop();
+        wait(cx, "that the yard is away", |cx| {
+            view.read_with(cx, |v, _| v.reconnecting())
+        });
+        assert!(searching(&view, cx));
+        assert!(drawn(cx, "search said"));
+        assert!(drawn(cx, "search bead yd-alpha"));
+
+        let yard = Yard::start_at(&socket);
+        a_yard_of_jo(&yard);
+        yard.answer("Search", &answer.to_string());
+        wait(cx, "the search asked again", |_| {
+            yard.asked("Search").len() == 1
+        });
+        assert_eq!(yard.asked("Search")[0]["words"], json!("alpha"));
+        wait(cx, "nothing said any more", |cx| !drawn(cx, "search said"));
+        assert!(searching(&view, cx));
+        assert!(drawn(cx, "search bead yd-alpha"));
+        assert_eq!(yard.asked("Search").len(), 1);
+    }
+
     /// With the yard serving `Providers`, the foot of the rail holds the
     /// Yard item directly above the gear, Pages above the Yard, and Feedback,
     /// where it is offered, above Pages: each a label and no glyph, and all inside the narrowest window
@@ -28557,6 +29030,18 @@ yardr.dev
             "the Yard is not right above the gear: {providers:?} {gear_alone:?}"
         );
         let yard_alone = providers;
+        // The magnifier has its place at the head, whole, over the modes.
+        let (chip, search, home) = (
+            bounds_of(cx, "yard chip"),
+            bounds_of(cx, "search tile"),
+            bounds_of(cx, "rail home"),
+        );
+        assert!(
+            chip.bottom() < search.top()
+                && search.bottom() < home.top()
+                && search.size.height >= px(32.),
+            "the head is out of order: {chip:?} {search:?} {home:?}"
+        );
         assert!(
             gear_alone.bottom() <= px(WINDOW_MIN_H),
             "the gear is {gear_alone:?}: under the window's foot"
@@ -38673,6 +39158,7 @@ yardr.dev
         let mut tops = Vec::new();
         for target in [
             "yard chip",
+            "search tile",
             "rail chat",
             "rail decisions",
             "rail timetable",
@@ -38680,6 +39166,11 @@ yardr.dev
         ] {
             let at = bounds_of(cx, target);
             match target {
+                "search tile" => assert!(
+                    (at.size.width - px(52.)).abs() < px(1.)
+                        && at.bottom() <= bounds_of(cx, "rail home").top(),
+                    "{target} is {at:?}, not over Work"
+                ),
                 "yard chip" => assert!(
                     (at.size.width - px(40.)).abs() < px(1.)
                         && (at.size.height - px(40.)).abs() < px(1.),

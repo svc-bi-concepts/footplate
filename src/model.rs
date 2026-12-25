@@ -9961,6 +9961,12 @@ impl Model {
             || self.order().contains(sel)
     }
 
+    /// Whether `sel` has a place here to open in: a row, or one the folded
+    /// Quiet depots hides, which the window unfolds as it opens it.
+    pub fn has_place(&self, sel: &Selected) -> bool {
+        self.has_row(sel) || self.in_quiet_depot(sel)
+    }
+
     /// Opens a row of a list: a bead, one dealt with, the grants, a
     /// conversation, the yard row, a timetable row, or one travelling bead
     /// from the board, a flow, Elsewhere or No line, which has no row of
@@ -13735,6 +13741,14 @@ pub fn follows_line(follows: &api::FollowsRan) -> String {
         refused if refused.is_empty() => format!("{ran}; {waits}"),
         refused => format!("{ran}; {waits}: {refused}"),
     }
+}
+
+/// Whether the yard has no Search call: one from before it, which says it
+/// has no such method. That is no error: the search box says so in one quiet
+/// line and asks no more while it stands. Its words are read here, as below,
+/// and when they change this is shown as any refusal.
+pub fn search_too_old(err: &api::Error) -> bool {
+    matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
 }
 
 /// Whether the yard has no approval call for this window: one from before

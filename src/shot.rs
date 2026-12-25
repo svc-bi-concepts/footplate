@@ -406,6 +406,9 @@ pub const STATES: &[&str] = &[
     "about",
     "about-missing",
     "feedback",
+    "search",
+    "search-none",
+    "search-old",
     "agents",
     "agents-pane",
     "agents-providers",
@@ -2780,6 +2783,41 @@ pub(crate) fn view_refused() -> bool {
     )
 }
 
+/// What the search shot's yard finds of "notes": beads open and closed, one
+/// with a title too long for its row, a depot, a line and a crew member,
+/// and more beads than it answers.
+fn search_found() -> String {
+    let bead = |id: &str, title: &str, depot: &str, stage: &str, status: &str| {
+        json!({"id": id, "title": title, "depot": depot, "stage": stage,
+               "type": "task", "status": status})
+    };
+    json!({"result": {
+        "beads": [
+            bead("yd-notes", "Publish the release notes", "yardr", "review", "open"),
+            bead("yd-winter", "Proof the winter notes against the printed timetable, \
+                  the fares table and the list of stations closed for the works",
+                 "notes", "proof", "open"),
+            bead("footplate-n0te", "A bead's notes lose their pictures", "footplate", "new", "open"),
+            bead("yd-autumn", "Proof the autumn notes", "notes", "published", "closed"),
+        ],
+        "depots": [{"name": "notes"}],
+        "lines": [{"name": "default", "depot": "notes"}],
+        "crew": [{"name": "notetaker"}],
+        "more": 7, "cut": false,
+    }})
+    .to_string()
+}
+
+/// What the search shots type in the box: words of all four kinds, words
+/// nothing has, and words a yard from before the call refuses.
+pub(crate) fn search_words() -> Option<&'static str> {
+    match std::env::var("FOOTPLATE_SHOT").as_deref() {
+        Ok("search" | "search-old") => Some("notes"),
+        Ok("search-none") => Some("funicular"),
+        _ => None,
+    }
+}
+
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
 fn populate(yard: &Yard, state: &str) {
@@ -3247,6 +3285,9 @@ fn populate(yard: &Yard, state: &str) {
         | "about"
         | "about-missing"
         | "feedback"
+        | "search"
+        | "search-none"
+        | "search-old"
         | "agents"
         | "agents-pane"
         | "agents-providers"
@@ -3322,6 +3363,14 @@ fn populate(yard: &Yard, state: &str) {
             // stands under the mail.
             if state == "notice" {
                 yard.answer_nothing("Flows");
+            }
+            // The search shots' answers. The old yard is given none, and
+            // says it has no such method.
+            if state == "search" {
+                yard.answer("Search", &search_found());
+            }
+            if state == "search-none" {
+                yard.answer("Search", r#"{"result": {}}"#);
             }
             // The captured pane the screen shot opens with.
             if state == "screen" {
@@ -8306,6 +8355,9 @@ mod tests {
                 | "about"
                 | "about-missing"
                 | "feedback"
+                | "search"
+                | "search-none"
+                | "search-old"
                 | "agents"
                 | "agents-pane"
                 | "agents-providers"

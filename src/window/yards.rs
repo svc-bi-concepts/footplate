@@ -95,6 +95,7 @@ impl Footplate {
     /// yard that is away has the list as any other: it is how the person
     /// leaves it.
     pub(crate) fn toggle_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         cx.notify();
         if self.switching.take().is_some() {
             let conversation = self.model.as_ref().and_then(|m| m.selected_conversation());
@@ -140,6 +141,7 @@ impl Footplate {
     /// Opens the yard at place `n` of the settings' list, counted from
     /// nought: the switcher's row, and its key from anywhere.
     pub(crate) fn switch_nth(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         if let Some(name) = self.settings.yards.get(n).map(|yard| yard.name.clone()) {
             self.switch_to(&name, window, cx);
         }

@@ -514,6 +514,10 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             format!("{SECONDARY}+[ · {SECONDARY}+]"),
             "the modes back, forth".into(),
         ),
+        (
+            format!("{SECONDARY}+k"),
+            "searches beads, depots, lines and crew".into(),
+        ),
         (format!("{SECONDARY}+y"), "lists the yards".into()),
         (
             format!("{SECONDARY}+1–9"),

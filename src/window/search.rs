@@ -1,0 +1,806 @@
+//! The search box over the window: words typed, and the beads, depots, lines
+//! and crew members of the open yard they are found in, each opened in the
+//! place it has. The box is the kit's `Command` in its `Dialog`, so the
+//! field, the list and the arrows are the kit's; the yard does the finding
+//! (`Search`), asked once the words stand still. The words are kept nowhere
+//! and in no log: they go with the box.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, Context, Entity, EntityId, FocusHandle, Focusable as _, MouseButton,
+    SharedString, WeakEntity, Window, div, prelude::*, px, rems,
+};
+use gpui_kit::assets::IconName;
+use gpui_kit::base::Root;
+use gpui_kit::base::actions::{Cancel, Confirm};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IndexPath, Sizable as _, WindowExt as _,
+    command::{Command, CommandGroup, CommandItem, CommandState},
+    dialog::Dialog,
+    tooltip::Tooltip,
+};
+
+use super::Footplate;
+use super::keys::SECONDARY;
+use super::metrics::RAIL_TILE;
+use crate::api::{self, Found, FoundBead, FoundLine};
+use crate::model::{self, Model, Selected};
+use crate::select;
+use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
+
+/// How long the words stand still before the yard is asked.
+pub(crate) const SEARCH_PAUSE: Duration = Duration::from_millis(150);
+
+/// The box's width, and the most its list takes of the window's height.
+const SEARCH_WIDE: f32 = 40.;
+const LIST_MOST: f32 = 26.;
+const LIST_SHARE: f32 = 0.6;
+
+const PLACEHOLDER: &str = "Search beads, depots, lines and crew";
+const AWAY: &str = "The yard is away. It is asked again when it is back.";
+const TOO_OLD: &str = "This yard's yardr is too old to search.";
+const SLOW: &str = "The yard did not answer in time.";
+const NO_PLACE: &str = "This window has no place for it.";
+const NOTHING: &str = "Nothing found.";
+const CUT: &str = "The search stopped early: other words may find more.";
+
+/// How far the yard looks: at what a bead is called and where it stands;
+/// inside the beads that are open or closed of late as well; inside every
+/// one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Depth {
+    Quick,
+    Inside,
+    Every,
+}
+
+impl Depth {
+    /// What looking further asks, and the words of the row that does.
+    fn further(self) -> Option<(Depth, &'static str)> {
+        match self {
+            Depth::Quick => Some((Depth::Inside, "Search inside beads")),
+            Depth::Inside => Some((Depth::Every, "Search inside older closed beads too")),
+            Depth::Every => None,
+        }
+    }
+}
+
+/// One row of the list: what it opens, or the last one, which looks further.
+#[derive(Debug, Clone, PartialEq)]
+enum Row {
+    Bead(FoundBead),
+    Depot(String),
+    Line(FoundLine),
+    Crew(String),
+    Further(Depth, &'static str),
+}
+
+/// The answer that is on screen, with the words and the depth it is of.
+struct Shown {
+    words: String,
+    depth: Depth,
+    found: Found,
+}
+
+/// One ask of the yard: the box it is of, since the next box counts from
+/// nought again, and its count in it.
+pub(super) type Ask = (EntityId, u64);
+
+/// The box while it stands open.
+pub(crate) struct Search {
+    pub(crate) state: Entity<CommandState>,
+    /// Where the focus was, which has it again unless a result opens.
+    back: Option<FocusHandle>,
+    /// The words in the field, and how far they are looked for.
+    words: String,
+    depth: Depth,
+    /// The newest ask: an answer to an older one is dropped.
+    pub(super) asked: Ask,
+    /// The newest ask waits for the words to stand still.
+    due: bool,
+    /// The newest ask is with the yard.
+    out: bool,
+    /// Enter came before the answer: its first row opens when it is in.
+    enter: bool,
+    shown: Option<Shown>,
+    /// A refusal in the yard's words, or that a row has no place here.
+    said: Option<String>,
+    /// The yard has no such call: it is asked no more by this box.
+    too_old: bool,
+}
+
+impl Search {
+    fn new(state: Entity<CommandState>, back: Option<FocusHandle>) -> Self {
+        Search {
+            asked: (state.entity_id(), 0),
+            state,
+            back,
+            words: String::new(),
+            depth: Depth::Quick,
+            due: false,
+            out: false,
+            enter: false,
+            shown: None,
+            said: None,
+            too_old: false,
+        }
+    }
+
+    /// Whether the rows on screen, if any, are those of other words than the
+    /// field's.
+    fn stale(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_none_or(|shown| shown.words != self.words)
+    }
+
+    /// The next ask, of what the field holds.
+    fn next_ask(&mut self, depth: Depth) -> Ask {
+        self.asked.1 += 1;
+        self.depth = depth;
+        self.due = true;
+        self.out = false;
+        self.enter = false;
+        self.said = None;
+        self.asked
+    }
+
+    fn groups(&self) -> Vec<(Option<&'static str>, Vec<Row>)> {
+        self.shown
+            .as_ref()
+            .map(|shown| groups(&shown.found, shown.depth))
+            .unwrap_or_default()
+    }
+
+    /// The quiet lines under the rows.
+    fn lines(&self, away: bool) -> Vec<String> {
+        let mut lines = Vec::new();
+        if away {
+            lines.push(AWAY.to_string());
+        } else if self.too_old {
+            lines.push(TOO_OLD.to_string());
+        } else {
+            lines.extend(self.said.clone());
+        }
+        if let Some(shown) = &self.shown {
+            lines.extend(found_lines(&shown.found));
+        }
+        lines
+    }
+}
+
+/// The rows of an answer under their heads, best first, with no head for a
+/// kind nothing was found of, and the row that looks further last.
+fn groups(found: &Found, depth: Depth) -> Vec<(Option<&'static str>, Vec<Row>)> {
+    let names = |names: &[api::FoundName], row: fn(String) -> Row| {
+        names.iter().map(|n| row(n.name.clone())).collect()
+    };
+    let beads = found.beads.iter().cloned().map(Row::Bead).collect();
+    let lines = found.lines.iter().cloned().map(Row::Line).collect();
+    let mut groups: Vec<(Option<&'static str>, Vec<Row>)> = vec![
+        (Some("Beads"), beads),
+        (Some("Depots"), names(&found.depots, Row::Depot)),
+        (Some("Lines"), lines),
+        (Some("Crew"), names(&found.crew, Row::Crew)),
+    ];
+    if let Some((depth, words)) = depth.further() {
+        groups.push((None, vec![Row::Further(depth, words)]));
+    }
+    groups.retain(|(_, rows)| !rows.is_empty());
+    groups
+}
+
+/// What is said of an answer beside its rows: that it has none, how many
+/// more beads match, and that the yard stopped before it had read them all.
+fn found_lines(found: &Found) -> Vec<String> {
+    let mut lines = Vec::new();
+    if found.beads.is_empty()
+        && found.depots.is_empty()
+        && found.lines.is_empty()
+        && found.crew.is_empty()
+    {
+        lines.push(NOTHING.to_string());
+    }
+    match found.more {
+        0 => {}
+        1 => lines.push("1 more bead matches.".to_string()),
+        more => lines.push(format!("{more} more beads match.")),
+    }
+    if found.cut {
+        lines.push(CUT.to_string());
+    }
+    lines
+}
+
+/// Where a word stands that only a look inside the bead found.
+fn inside(bead: &FoundBead) -> Option<&'static str> {
+    match bead.inside.as_str() {
+        "text" => Some("in the text"),
+        "note" => Some("in a note"),
+        _ => None,
+    }
+}
+
+/// The row a found line opens: the depot's flow of that name, or the depot
+/// where it has none of the name, or several of different bead types.
+fn line_row(model: &Model, line: &FoundLine) -> Selected {
+    let mut named = model
+        .depot(&line.depot)
+        .into_iter()
+        .flat_map(|depot| depot.flows.iter().filter(|flow| flow.name == line.name));
+    match (named.next(), named.next()) {
+        (Some(flow), None) => Selected::Flow(
+            line.depot.clone(),
+            flow.name.clone(),
+            flow.flow_type.clone(),
+        ),
+        _ => Selected::Line(line.depot.clone()),
+    }
+}
+
+/// Shuts the kit's dialog now, not at the next frame: closing it hands the
+/// focus back, which must come before the focus of what opens. A window
+/// with no kit `Root` has none.
+fn close_dialog(window: &mut Window, cx: &mut App) {
+    if window.root::<Root>().flatten().is_some() && window.has_active_dialog(cx) {
+        window.close_dialog(cx);
+    }
+}
+
+impl Footplate {
+    /// The magnifier and its key: opens the box, or shuts it. Not over the
+    /// About card or the Feedback form, since one dialog stands at a time
+    /// and the form may hold words, and not with no yard to ask.
+    pub(crate) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.is_some() {
+            return self.shut_search(window, cx);
+        }
+        if self.model.is_none() || self.about.is_some() || self.feedback.is_some() {
+            return;
+        }
+        let back = window.focused(cx);
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        self.switching = None;
+        self.search = Some(Search::new(state, back));
+        cx.notify();
+    }
+
+    /// Shuts the box, and the focus goes back where it was. Nothing else
+    /// changes. Shutting none shuts nothing.
+    pub(crate) fn shut_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(search) = self.search.take() else {
+            return;
+        };
+        close_dialog(window, cx);
+        window.focus(&search.back.unwrap_or_else(|| self.focus.clone()), cx);
+        cx.notify();
+    }
+
+    fn search_away(&self) -> bool {
+        self.down.is_some() && !self.answers_under_adding()
+    }
+
+    /// The words in the field changed: the quick search is asked once they
+    /// stand still, and the rows on screen stay until it answers. No words
+    /// ask nothing and have no rows.
+    pub(super) fn search_typed(&mut self, typed: &str, cx: &mut Context<Self>) {
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        // A key typed takes an Enter ahead of the answer back.
+        search.enter = false;
+        let words = typed.trim();
+        if words == search.words {
+            return;
+        }
+        search.words = words.to_string();
+        let asked = search.next_ask(Depth::Quick);
+        cx.notify();
+        if search.words.is_empty() {
+            search.due = false;
+            search.shown = None;
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEARCH_PAUSE).await;
+            this.update(cx, |this, cx| this.send_search(asked, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Asks the yard what the ask `asked` stands for, if it is the newest
+    /// and did not go yet. A yard that is away is asked when it is back.
+    fn send_search(&mut self, asked: Ask, cx: &mut Context<Self>) {
+        let away = self.search_away();
+        let Some(search) = (self.search.as_mut()).filter(|s| s.asked == asked && s.due) else {
+            return;
+        };
+        search.due = false;
+        cx.notify();
+        if away || search.too_old {
+            search.enter = false;
+            return;
+        }
+        search.out = true;
+        let (words, depth) = (search.words.clone(), search.depth);
+        self.ask(
+            cx,
+            move |client, me| {
+                client.search(&words, depth != Depth::Quick, depth == Depth::Every, me)
+            },
+            move |this, answered, cx| this.search_answered(asked, answered, cx),
+        );
+    }
+
+    pub(super) fn search_answered(
+        &mut self,
+        asked: Ask,
+        answered: api::Result<Found>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(search) = self.search.as_mut().filter(|s| s.asked == asked) else {
+            return;
+        };
+        search.out = false;
+        let enter = std::mem::take(&mut search.enter);
+        cx.notify();
+        match answered {
+            Ok(found) => {
+                search.shown = Some(Shown {
+                    words: search.words.clone(),
+                    depth: search.depth,
+                    found,
+                })
+            }
+            Err(err) if model::search_too_old(&err) => {
+                search.too_old = true;
+                search.shown = None;
+            }
+            // Its own words say that it is tried again, which this is not.
+            Err(api::Error::Slow { .. }) => search.said = Some(SLOW.to_string()),
+            Err(err) => search.said = Some(err.to_string()),
+        }
+        let first = search
+            .groups()
+            .into_iter()
+            .flat_map(|(_, rows)| rows)
+            .next();
+        if enter
+            && !search.stale()
+            && let Some(row) = first
+        {
+            // Enter opens what was found: it was not pressed on the row that
+            // looks further, which the person had not seen.
+            if matches!(row, Row::Further(..)) {
+                return;
+            }
+            let (this, handle) = (cx.weak_entity(), self.handle);
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| this.open_found(row, window, cx))
+                });
+            });
+        }
+    }
+
+    /// The yard answers again: what the box holds is asked once more.
+    pub(crate) fn search_again(&mut self, cx: &mut Context<Self>) {
+        let Some(search) = self.search.as_mut().filter(|s| !s.words.is_empty()) else {
+            return;
+        };
+        let asked = search.next_ask(search.depth);
+        self.send_search(asked, cx);
+    }
+
+    /// Enter, ahead of the kit's list: whether it is taken here. Rows of
+    /// other words than the field's are not to open, so the yard is asked at
+    /// once and the first row of its answer opens.
+    pub(super) fn search_enter(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(search) = self.search.as_mut().filter(|s| s.stale()) else {
+            return false;
+        };
+        if search.words.is_empty() || search.too_old {
+            return true;
+        }
+        let asked = match search.due || search.out {
+            true => search.asked,
+            false => search.next_ask(search.depth),
+        };
+        search.enter = true;
+        self.send_search(asked, cx);
+        true
+    }
+
+    /// A row was picked, by Enter or a press.
+    fn search_picked(&mut self, at: IndexPath, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        let row = (search.groups().get(at.section)).and_then(|(_, rows)| rows.get(at.row).cloned());
+        match row {
+            Some(Row::Further(depth, _)) => {
+                // Pressed again while the first press is with the yard.
+                if search.out && search.depth == depth {
+                    return;
+                }
+                let asked = search.next_ask(depth);
+                // The answer's first row is the one chosen, not whatever
+                // comes to stand where this row did.
+                search.state.clone().update(cx, |state, cx| {
+                    state.set_selected_index(Some(IndexPath::default()), window, cx)
+                });
+                self.send_search(asked, cx);
+            }
+            Some(row) => self.open_found(row, window, cx),
+            None => {}
+        }
+    }
+
+    /// Shuts the box and opens what was found in the place it has, from
+    /// under whatever stands over that place. One this window has no place
+    /// for leaves the box open and says so.
+    fn open_found(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(model), Some(search)) = (self.model.as_ref(), self.search.as_mut()) else {
+            return;
+        };
+        let place = match &row {
+            Row::Bead(_) => None,
+            Row::Depot(name) => Some(Selected::Line(name.clone())),
+            Row::Line(line) => Some(line_row(model, line)),
+            Row::Crew(name) => Some(Selected::Conversation(name.clone())),
+            Row::Further(..) => return,
+        };
+        if place.as_ref().is_some_and(|sel| !model.has_place(sel)) {
+            search.said = Some(NO_PLACE.to_string());
+            cx.notify();
+            return;
+        }
+        self.search = None;
+        close_dialog(window, cx);
+        // What opens takes the focus where it has a use for it, and the
+        // window has it else: not what had it before the box.
+        window.focus(&self.focus, cx);
+        self.shut_sheets();
+        self.image_open = None;
+        match (row, place) {
+            (Row::Bead(bead), _) => self.open_bead(bead.id, window, cx),
+            (_, Some(sel)) => {
+                self.home_open = false;
+                self.drawer = None;
+                self.bead_full = false;
+                self.panel.leave();
+                self.select(sel, window, cx);
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// The magnifier on the rail, under the yard's chip: dim and inert where
+    /// the modes are.
+    pub(crate) fn search_tile(
+        &self,
+        palette: Palette,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let live = self.model.is_some();
+        let tip = match live {
+            true => format!("Search ({SECONDARY}+k)"),
+            false => "the yard is away".to_string(),
+        };
+        div()
+            .id("search")
+            .debug_selector(|| "search tile".to_string())
+            .flex_none()
+            .w(px(RAIL_TILE))
+            .rounded_md()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(!compact, |el| el.mt_2().h(px(32.)))
+            .when(compact, |el| el.mt(px(1.)).h(px(32.)))
+            .when(live, |el| {
+                el.cursor_pointer()
+                    .hover(|style| style.bg(palette.hover))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
+            })
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .child(
+                Icon::new(IconName::Search)
+                    .small()
+                    .text_color(palette.faint)
+                    .when(!live, |icon| icon.opacity(0.5)),
+            )
+    }
+
+    /// The box as the kit's Dialog, near the window's top.
+    pub(crate) fn search_dialog(
+        &self,
+        dialog: Dialog,
+        search: &Search,
+        weak: WeakEntity<Self>,
+        palette: Palette,
+        window: &Window,
+        cx: &App,
+    ) -> Dialog {
+        let rem = window.rem_size();
+        let most = (rem * LIST_MOST).min(window.viewport_size().height * LIST_SHARE);
+        let (state, mono) = (search.state.clone(), select::mono(cx));
+        let field = state.read(cx).focus_handle(cx);
+        let corner = cx.theme().radius_lg;
+        let groups = search.groups();
+        // The field's own rule is the one over them where no row stands.
+        let ruled = !groups.is_empty();
+        let lines: Rc<[String]> = search.lines(self.search_away()).into();
+        let close = weak.clone();
+        dialog
+            .w(rem * SEARCH_WIDE)
+            // As high as what it holds: the kit's least height is more than
+            // the field alone, and its own ground would show under it.
+            .min_h_0()
+            .p_0()
+            .close_button(false)
+            .overlay_closable(true)
+            .keyboard(true)
+            .on_ok(|_, _, _| false)
+            .on_close(move |_, window, cx| {
+                let _ = close.update(cx, |this, cx| this.shut_search(window, cx));
+            })
+            .content(move |content, _, _| {
+                let (typed, picked) = (weak.clone(), weak.clone());
+                let (cancel, enter) = (weak.clone(), weak.clone());
+                let (lines, field) = (lines.clone(), field.clone());
+                let command = groups.iter().fold(
+                    Command::new(&state)
+                        .filterable(false)
+                        .bordered(false)
+                        // Its ground is square else, and shows at the
+                        // dialog's round corners.
+                        .rounded(corner)
+                        .large()
+                        .placeholder(PLACEHOLDER)
+                        .max_h(most)
+                        .empty(|_, _, _| div())
+                        .on_query(move |words, _, cx| {
+                            let _ = typed.update(cx, |this, cx| this.search_typed(words, cx));
+                        })
+                        .on_confirm(move |at, window, cx| {
+                            let _ =
+                                picked.update(cx, |this, cx| this.search_picked(at, window, cx));
+                        })
+                        .footer(move |_, _, _| said(&lines, ruled, palette)),
+                    |command, (head, rows)| {
+                        let group = match head {
+                            Some(head) => CommandGroup::new().label(*head),
+                            None => CommandGroup::new(),
+                        };
+                        command.group(group.items(rows.iter().cloned().map(|row| {
+                            let mono = mono.clone();
+                            CommandItem::new()
+                                .label(label(&row))
+                                .child(move |_, _| drawn_row(&row, mono.clone(), palette))
+                        })))
+                    },
+                );
+                content.child(
+                    div()
+                        .debug_selector(|| "search box".to_string())
+                        // A press on a row or a head gives the kit's frame
+                        // the keys: the field has them back, to type on.
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.focus(&field, cx)
+                        })
+                        // Ahead of the kit's list, whose first Esc clears the
+                        // words. Its actions and not the keys: a binding runs
+                        // before a key listener does.
+                        .capture_action(move |_: &Cancel, window, cx| {
+                            cx.stop_propagation();
+                            let _ = cancel.update(cx, |this, cx| this.shut_search(window, cx));
+                        })
+                        .capture_action(move |_: &Confirm, _, cx| {
+                            if enter
+                                .update(cx, |this, cx| this.search_enter(cx))
+                                .unwrap_or_default()
+                            {
+                                cx.stop_propagation();
+                            }
+                        })
+                        .child(command),
+                )
+            })
+    }
+
+    /// At the start of each frame: the field's spinner turns while an ask is
+    /// with the yard.
+    pub(crate) fn sync_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(search) = &self.search
+            && search.state.read(cx).is_loading() != search.out
+        {
+            let out = search.out;
+            search
+                .state
+                .update(cx, |state, cx| state.set_loading(out, window, cx));
+        }
+    }
+
+    /// The debug build's search shots: the box open with words typed.
+    #[cfg(all(debug_assertions, unix))]
+    pub(crate) fn shot_search(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_search(window, cx);
+        if let Some(state) = self.search.as_ref().map(|search| search.state.clone()) {
+            state.update(cx, |state, cx| {
+                state.set_query(words.to_string(), window, cx)
+            });
+            self.search_typed(words, cx);
+        }
+    }
+}
+
+/// What a row is called to a screen reader.
+fn label(row: &Row) -> String {
+    match row {
+        Row::Bead(bead) => format!("{} {}", bead.id, bead.title),
+        Row::Line(line) => format!("{} {}", line.name, line.depot),
+        Row::Depot(name) | Row::Crew(name) => name.clone(),
+        Row::Further(_, words) => words.to_string(),
+    }
+}
+
+/// A row's own: its name, cut at its end, and what tells it from another of
+/// the name after it, quiet. A closed bead is quieter than an open one.
+fn drawn_row(row: &Row, mono: Option<SharedString>, palette: Palette) -> AnyElement {
+    let quiet = |words: String| {
+        div()
+            .flex_none()
+            .whitespace_nowrap()
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child(words)
+    };
+    let name = |words: String, color| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .truncate()
+            .text_size(rems(TYPE_LABEL))
+            .text_color(color)
+            .child(words)
+    };
+    let line = |selector: String| {
+        div()
+            .debug_selector(move || selector.clone())
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+    };
+    match row {
+        Row::Bead(bead) => {
+            let color = match bead.status == "closed" {
+                true => palette.faint,
+                false => palette.text,
+            };
+            line(format!("search bead {}", bead.id))
+                .child(
+                    quiet(bead.id.clone())
+                        .text_size(rems(TYPE_CODE))
+                        .when_some(mono, |el, mono| el.font_family(mono)),
+                )
+                .child(name(bead.title.clone(), color))
+                .children(inside(bead).map(|words| quiet(words.to_string())))
+                .children((!bead.depot.is_empty()).then(|| quiet(bead.depot.clone())))
+                .child(quiet(bead.stage.clone()))
+        }
+        Row::Depot(depot) => {
+            line(format!("search depot {depot}")).child(name(depot.clone(), palette.text))
+        }
+        Row::Line(found) => line(format!("search line {} {}", found.depot, found.name))
+            .child(name(found.name.clone(), palette.text))
+            .child(quiet(found.depot.clone())),
+        Row::Crew(crew) => {
+            line(format!("search crew {crew}")).child(name(crew.clone(), palette.text))
+        }
+        Row::Further(_, words) => {
+            line("search further".to_string()).child(name(words.to_string(), palette.text))
+        }
+    }
+    .into_any_element()
+}
+
+/// The quiet lines at the box's foot, or nothing where there are none.
+fn said(lines: &[String], ruled: bool, palette: Palette) -> AnyElement {
+    if lines.is_empty() {
+        return div().into_any_element();
+    }
+    div()
+        .debug_selector(|| "search said".to_string())
+        .px_3()
+        .py_2()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .when(ruled, |el| el.border_t_1().border_color(palette.line))
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .children(lines.iter().cloned())
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rows stand by kind, best first, with no head for a kind nothing
+    /// was found of; the row that looks further is last, until every bead
+    /// was looked inside.
+    #[test]
+    fn the_rows_stand_by_kind_and_the_last_looks_further() {
+        let name = |name: &str| api::FoundName { name: name.into() };
+        let found = Found {
+            beads: vec![FoundBead {
+                id: "yd-1".into(),
+                ..Default::default()
+            }],
+            crew: vec![name("assembly")],
+            ..Default::default()
+        };
+        let heads = |found: &Found, depth| {
+            groups(found, depth)
+                .iter()
+                .map(|(head, rows)| (*head, rows.iter().map(label).collect::<Vec<_>>().join("|")))
+                .collect::<Vec<_>>()
+        };
+        let further = |words: &str| (None, words.to_string());
+        let kinds = [
+            (Some("Beads"), "yd-1 ".to_string()),
+            (Some("Crew"), "assembly".to_string()),
+        ];
+        for (depth, last) in [
+            (Depth::Quick, Some("Search inside beads")),
+            (Depth::Inside, Some("Search inside older closed beads too")),
+            (Depth::Every, None),
+        ] {
+            let last: Vec<_> = last.map(further).into_iter().collect();
+            assert_eq!(
+                heads(&found, depth),
+                [kinds.to_vec(), last.clone()].concat()
+            );
+            assert_eq!(heads(&Found::default(), depth), last);
+        }
+    }
+
+    #[test]
+    fn the_quiet_lines_say_what_the_rows_do_not() {
+        let said = |beads: usize, more, cut| {
+            found_lines(&Found {
+                beads: vec![FoundBead::default(); beads],
+                more,
+                cut,
+                ..Default::default()
+            })
+        };
+        assert_eq!(said(0, 0, false), [NOTHING]);
+        assert_eq!(said(0, 0, true), [NOTHING, CUT]);
+        assert!(said(3, 0, false).is_empty());
+        assert_eq!(said(3, 1, false), ["1 more bead matches."]);
+        assert_eq!(said(3, 12, true), ["12 more beads match.", CUT]);
+    }
+
+    #[test]
+    fn a_bead_says_where_its_word_stands() {
+        for (place, words) in [
+            ("text", Some("in the text")),
+            ("note", Some("in a note")),
+            ("", None),
+        ] {
+            let bead: FoundBead =
+                serde_json::from_value(serde_json::json!({"id": "yd-1", "in": place})).unwrap();
+            assert_eq!(inside(&bead), words);
+        }
+    }
+}

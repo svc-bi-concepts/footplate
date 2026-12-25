@@ -2971,6 +2971,59 @@ pub struct BeadNote {
     pub on: Option<PageAt>,
 }
 
+/// What `Search` found the words in, best first, at most so many of each
+/// kind: `more` beads matched beyond those here. `cut` is a read of the
+/// bodies and notes that the yard ended before it had read every bead.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Found {
+    #[serde(default, deserialize_with = "or_default")]
+    pub beads: Vec<FoundBead>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub depots: Vec<FoundName>,
+    /// The flows that govern a depot: an operator's alone.
+    #[serde(default, deserialize_with = "or_default")]
+    pub lines: Vec<FoundLine>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub crew: Vec<FoundName>,
+    #[serde(default)]
+    pub more: u64,
+    #[serde(default)]
+    pub cut: bool,
+}
+
+/// A bead a search found. `inside` is where a word stands that only the
+/// full read found, `text` for the body and `note` for a note, and empty
+/// where the rest of the bead has every word.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct FoundBead {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub depot: String,
+    #[serde(default)]
+    pub stage: String,
+    /// `open` or `closed`.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default, rename = "in")]
+    pub inside: String,
+}
+
+/// A depot or a crew member a search found.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct FoundName {
+    pub name: String,
+}
+
+/// A flow a search found, and the depot it governs.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct FoundLine {
+    pub name: String,
+    #[serde(default)]
+    pub depot: String,
+}
+
 /// A published page as `Pages` lists it: the page bead's handle and title,
 /// who it is for, its current version and when and by whom that was
 /// published, whether it is shared with the yard's users, and its host at
@@ -6305,6 +6358,18 @@ impl Client {
         self.answer("Bead", json!({ "bead": bead }))
     }
 
+    /// The beads, depots, lines and crew members that every one of `words`
+    /// is found in, as `viewer` may read them. With `full` the bodies and
+    /// notes are looked through too, of the open beads and those closed of
+    /// late, and with `all` beside it of every bead. The yard keeps the
+    /// words in no log, and neither does this.
+    pub fn search(&self, words: &str, full: bool, all: bool, viewer: &str) -> Result<Found> {
+        self.answer(
+            "Search",
+            json!({ "words": words, "full": full, "all": all, "viewer": viewer }),
+        )
+    }
+
     /// The published pages `viewer` may read, newest publication first, as
     /// the yard lists them. Over the network, through the edge too, the yard
     /// serves the device's own user and refuses a `viewer` that names
@@ -7361,6 +7426,7 @@ const READS: &[&str] = &[
     "Bead",
     "Conversation",
     "Pages",
+    "Search",
 ];
 
 /// Whether the call `method` only reads.

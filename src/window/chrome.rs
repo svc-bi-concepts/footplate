@@ -1201,6 +1201,8 @@ impl Footplate {
         // next may have a session of the same name.
         self.screen_open = None;
         self.switching = None;
+        // What was found, and the words, are of the yard that is left.
+        self.search = None;
         self.away_details = false;
         self.images.clear();
         // An answer that comes after the yard is left is dropped (`ask`), so
@@ -2261,6 +2263,20 @@ impl Footplate {
                 self.schedule_return(cx);
                 // What arrived while the yard was away.
                 self.news(cx);
+                // The search box stood through it, and asks once more.
+                self.search_again(cx);
+                // The search shots open the box with words typed, once the
+                // yard is read, as a person does. A debug build's alone, as
+                // above, and a unix one's.
+                #[cfg(all(debug_assertions, unix))]
+                if fresh && let Some(words) = crate::shot::search_words() {
+                    let (handle, entity) = (self.handle, cx.entity());
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            entity.update(cx, |this, cx| this.shot_search(words, window, cx))
+                        });
+                    });
+                }
                 // The voice shot taps the Voice button once the yard is
                 // read, as a person does: the session stands in the open
                 // conversation, and the stand-in's socket says the words
@@ -5586,6 +5602,7 @@ impl Footplate {
     /// again. While they show, the window holds the keys: nothing typed
     /// goes to a line that is not in view.
     pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         self.shut_menu();
         self.settings_open = !self.settings_open;
         // One sheet stands at a time.
@@ -5948,10 +5965,11 @@ impl Footplate {
     /// window's thread; the card stands meanwhile, saying so. One that
     /// stands already is left as it is. The window keeps the focus it had,
     /// as under the cheatsheet, and esc shuts it.
-    pub(crate) fn show_about(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.about.is_some() {
             return;
         }
+        self.shut_search(window, cx);
         self.about = Some(About { seen: None });
         cx.notify();
         let machine = self.means.machine.clone();
@@ -7773,7 +7791,10 @@ impl Footplate {
             .flex()
             .flex_col()
             .items_center()
+            // The compact rail gives one step of its foot padding to the
+            // 32px search target and still leaves a four-pixel edge.
             .pb_2()
+            .when(compact, |rail| rail.pb_1())
             .bg(palette.side)
             .when(!banded, |rail| {
                 rail.pt_2().border_r_1().border_color(palette.line)
@@ -7817,7 +7838,9 @@ impl Footplate {
                 .id("yard chip")
                 .debug_selector(|| "yard chip".to_string())
                 .size(px(40.))
-                .when(banded, |chip| chip.mt_2())
+                // The magnifier under it takes this room at the least height.
+                .when(banded && !compact, |chip| chip.mt_2())
+                .when(banded && compact, |chip| chip.mt(px(1.)))
                 .rounded_md()
                 .bg(yard_color(&self.yard, palette.dark))
                 .text_color(yard_ink(&self.yard, palette.dark))
@@ -7849,6 +7872,7 @@ impl Footplate {
                     )
                 }),
         );
+        rail = rail.child(self.search_tile(palette, compact, cx));
         let mut tiles = div()
             .id("rail modes")
             .flex_1()
@@ -7871,7 +7895,7 @@ impl Footplate {
                 .items_center()
                 .justify_center()
                 .when(!compact, |el| el.py_1().gap_1().mt_2())
-                .when(compact, |el| el.mt(px(2.)).gap(px(1.)))
+                .when(compact, |el| el.mt(px(1.)).gap(px(1.)))
                 .cursor_pointer()
                 .when(active, |e| e.bg(palette.open))
                 .hover(|s| s.bg(palette.open))
@@ -7894,7 +7918,7 @@ impl Footplate {
                 .child(
                     div()
                         .text_size(px(RAIL_LABEL))
-                        .when(compact, |el| el.line_height(px(13.)))
+                        .when(compact, |el| el.line_height(px(12.)))
                         .text_color(if active { palette.text } else { palette.faint })
                         .child("Work"),
                 ),
@@ -7970,7 +7994,7 @@ impl Footplate {
                             .when(n == 0, |el| el.mt_2())
                             .when(n > 0, |el| el.mt_1())
                     })
-                    .when(compact, |el| el.mt(px(2.)).gap(px(1.)))
+                    .when(compact, |el| el.mt(px(1.)).gap(px(1.)))
                     .when(open, |el| el.bg(palette.open))
                     .when(live, |el| {
                         let entity = cx.entity();
@@ -8004,7 +8028,7 @@ impl Footplate {
                             .text_center()
                             .whitespace_nowrap()
                             .text_size(px(RAIL_LABEL))
-                            .when(compact, |el| el.line_height(px(13.)))
+                            .when(compact, |el| el.line_height(px(12.)))
                             .text_color(color)
                             .child(m.label().to_owned()),
                     )

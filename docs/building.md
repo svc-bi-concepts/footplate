@@ -834,7 +834,11 @@ three of seven titles, and one of two depots with its rules),
 naming footplate's version and the yardr's, with its path), `about-missing`
 (that card with no yardr on the machine), `feedback` (the Feedback form open over
 the yardmaster's conversation, with a message typed, against a capture of
-this machine's that stands in for PostHog), `agents` (the yardmaster's
+this machine's that stands in for PostHog), `search` (the search box open over
+the yardmaster's conversation, with "notes" typed and beads, a depot, a line
+and a crew member found), `search-none` (that box with nothing found and the
+row that looks inside beads), `search-old` (that box over a yard from before
+the call), `agents` (the yardmaster's
 conversation with the rail's foot as an operator's window has it: Yard
 right above the gear, under Feedback's place, with its dot, since the yard says Claude
 Code's sign-in was lost and Codex's 5h window used up; `SHOT_SIZE=624x389`
@@ -1339,6 +1343,7 @@ options have no icon, so the program sees to it when it starts
 | `src/window/firstrun.rs` | "set up a yard here": the steps of the first run, drawn where the yard will be |
 | `src/window/edge.rs` | "Use it from your phone", setup's last step: connecting the yard to its edge, the phone's app and the pairing |
 | `src/window/feedback.rs` | the Feedback form over the window: its entry at the rail's foot, its fields, and the send, off the window's thread |
+| `src/window/search.rs` | the search box over the window and the magnifier that opens it: when the yard is asked, what stands in the box, and where each thing found opens |
 | `src/window/agents.rs` | the Yard tile and the operator's pages in the view (the Agents view of the code): Providers, Agent groups and Routing, their shared bands and menus, the group limit switch and route edits |
 | `src/window/yard.rs` | the Yard view's head, listing rule and entry choice, and the Connection pages moved from Settings: the open yard's web view and run base, kept in this machine's settings |
 | `src/window/providers.rs` | the Providers page of the Agents view, read, with a row's steps asked of the yard: drawn from what the yard's `Providers` call says of its harness kinds, who runs each with the provider it burns, and the models its agent lists, and from what its `ProviderStatus` call says of each provider's plan and usage windows, its paused groups and its lost sign-ins, as plain functions and the bands that draw them |

@@ -239,9 +239,11 @@ scale above.
   window, without moving anything underneath; menus take focus when they
   open so ↑↓ and ⏎ walk their items. The kit does not show shortcut hints
   for these press-handler items.
-- **The About card and the Feedback form are the kit's Dialog.** Each is
-  modal, takes focus while open and restores it on close, and shuts on
-  Esc, its Close or Cancel button, or a click on the backdrop.
+- **The About card, the Feedback form and the search box are the kit's
+  Dialog.** Each is modal, takes focus while open and restores it on close,
+  and shuts on Esc, its Close or Cancel button, or a click on the backdrop.
+  The search box is the kit's Command inside it, with no button and no list
+  of footplate's own; what it opens takes the focus, so it restores none.
 - **Filled, bordered and quiet buttons are the kit's Button, with key chips as
   the kit's Kbd, and inline link words and `? all keys` are the kit's Link.**
   The one filled primary button of a card, dialog, editor, first-run step,

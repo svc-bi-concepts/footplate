@@ -786,6 +786,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `?`, on a card, the yard row, Lines or the switcher; a click on "? all keys" where a view shows it (the composer does not) | opens the cheatsheet of the open view's keys; `esc` closes it |
 | a click on an option, on "decide this one" | chooses it; makes the ask current |
 | `cmd+[` · `cmd+]` (`ctrl` on Linux) | the modes back, forth |
+| `cmd+k` (`ctrl+k` on Linux and Windows), a click on the magnifier at the rail's head | opens [the search box](#searching-the-yard) over the window, from anywhere; the key again, `esc` or a click outside shuts it |
 | `cmd+y` (`ctrl+y` on Linux), a click on the line under your name | lists the yards under the head: the arrows move, Enter opens the yard they are on, `esc` or a click outside the list leaves |
 | `cmd+1`–`cmd+9` (`ctrl` on Linux) | opens the yard at that place in the list, from anywhere |
 | `cmd+,` (`ctrl+,` on Linux), a click on "settings" | opens the settings on the last section you chose. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "settings" goes back |
@@ -798,6 +799,34 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
 | `cmd+q` (`ctrl+q` on Linux) | quits. On macOS closing the window hides footplate while the menu bar item is on, and quits while it is off; under sway or i3 closing keeps the window in the scratchpad while the tray's item is on and a tray draws it, and quits else; on any other Linux desktop closing quits too ([Closing the window](#closing-the-window)) |
+
+## Searching the yard
+
+`cmd+k` (`ctrl+k` on Linux and Windows), or the magnifier between the yard's
+chip and Work on the rail, opens a box over whatever the window shows. Type
+some words, and once they stand still for 150 ms the yard is asked for what
+every one of them is found in: beads (by id, title, label, flow, assignee,
+stage or depot), depots, lines and crew members, each under its head, best
+first. A bead's row has its id, its title, its depot and its stage, and a
+closed bead's is quieter. A quiet line says how many more beads match than
+the box shows. What was found stays while the next answer is on its way.
+
+The arrows move and Enter opens; so does a click. A bead opens in the drawer
+over what was open, a depot and a line open in Lines, a crew member in Crew,
+and the box and any sheet over the window shut. Two bead types can have a
+line of one name in a depot; the depot opens then. Enter before the answer
+has come opens the first thing the words find, once they have found it. What
+this window has no place for leaves the box open, which says so.
+
+The last row looks further: "Search inside beads" reads the bodies and notes
+of the open beads and those closed of late, and then "Search inside older
+closed beads too" reads every one. A bead found that way says whether the
+word stood in the text or in a note. Typing goes back to the quick search.
+
+Esc, the key again or a click outside shuts the box, and the focus goes back
+to where it was. While the yard is away the box keeps your words and what was
+found, and asks again when the yard is back. A yard whose yardr is older than
+the search says so in the box. The words you type are kept nowhere.
 
 ## A depot's line
 

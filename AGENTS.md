@@ -763,6 +763,22 @@ The window, its state and the yard:
     after keeps the reader's place. A screen wider than the pane scrolls
     sideways: the lines are a `flex_none` item of a flex scroll, so gpui
     measures their width.
+  - `src/window/search.rs`: the search box (`Footplate::search`, a `Search`;
+    `SearchYard` on `secondary-k`, an application action, and the rail's
+    `search_tile`): the kit's `Command` in its `Dialog`, drawn by
+    `search_dialog` through `agents.rs`'s `sync_dialogs`, its rows and lines
+    told to it by `sync_search` at each frame. The yard is asked by
+    `Client::search` `SEARCH_PAUSE` after the words last changed
+    (`search_typed`, `send_search`), or at once by Enter (`search_enter`,
+    which opens the first row of that answer); an `Ask` names the box and its
+    count, so that an older answer, or one to a box shut since, is dropped
+    (`search_answered`). `Depth` is how far it looks, by the last row
+    (`Row::Further`). `open_found` shuts the box and the sheets and opens a
+    row's place, where `Model::has_place` says this window has one.
+    `search_again` asks once more when the yard is back. The kit's `Cancel`
+    and `Confirm` are taken by `capture_action`, ahead of the Command's own.
+    What is typed goes in no log. The rows and lines are plain functions
+    (`groups`, `found_lines`), tested with no screen.
   - `src/window/shellcards.rs`: the yard's three switches under the Yard
     view's Agents & you, Shell cards, General cards and Upgrade notices, each
     a row of `model::YARD_SWITCHES` (`YardSwitch`: its key, name, sentence,
