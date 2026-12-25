@@ -758,6 +758,7 @@ impl Yard {
                 "new",
                 row("sh-asks", "Print the catalogue", none()),
             ),
+            ("it-ship", "new", row("sh-cap", "Fold the flyers", none())),
             (
                 "it-ship",
                 "land",
@@ -833,6 +834,19 @@ impl Yard {
                 "unrouted",
                 "sh-route",
                 json!({"stage": "review-security", "reason": "no route for stage \"review-security\" type \"task\""}),
+            ),
+            // A route came for this one while the yard was paused.
+            (
+                14,
+                "unrouted",
+                "sh-cap",
+                json!({"stage": "new", "reason": "no route for stage \"new\" type \"release\""}),
+            ),
+            (
+                15,
+                "capped",
+                "sh-cap",
+                json!({"stage": "new", "reason": "max_sessions is 0 (paused); the bead starts when the setting is raised (yardr settings set max_sessions <n>)"}),
             ),
         ] {
             let event = json!({"seq": seq, "at": since, "kind": kind, "bead": bead, "data": data});

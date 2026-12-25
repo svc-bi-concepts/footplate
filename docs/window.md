@@ -912,6 +912,9 @@ the sidebar and on its page, where the yard tells it:
 - `group reviewers is paused`, or `waits for group reviewers` where the yard
   could not start it there and does not say how the group stands
 - `waits for a seat, starts by itself`: the group's agents are all taken
+- `the yard is paused`: it starts nothing until its operator lets it
+- `waits for a session to end, starts by itself`: the yard runs as many
+  sessions as it may, over all its groups
 - `waits for the machine, starts by itself` and `waits for a usage limit until
   16:07, starts by itself`: a condition of its route is not met
 - `waits for its route’s condition, starts by itself` where the yard tells this

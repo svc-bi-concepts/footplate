@@ -194,9 +194,8 @@ pub(crate) fn stands_still(
         return None;
     }
     let paused = stage.limit == Some(0) && !stage.group.is_empty();
-    // A pause of the one group it waited for came after the wait was told.
     let told = (model.wait_of(&bead.bead, &stage.stage))
-        .filter(|wait| !paused || wait.groups.iter().any(|group| *group != stage.group));
+        .filter(|wait| !paused || wait.outlasts_pause(&stage.group));
     if let Some(wait) = told {
         let now = chrono::Local::now();
         let ahead = chrono::DateTime::parse_from_rfc3339(&wait.resets_at)

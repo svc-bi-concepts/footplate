@@ -35,7 +35,7 @@ fn on_shop<'a>(
         wait(cx, "what the events told", |cx| {
             view.read_with(cx, |v, _| {
                 let model = v.model.as_ref().unwrap();
-                model.wait_of("sh-route", "review-security").is_some()
+                model.wait_of("sh-cap", "new").is_some()
             })
         });
     }
@@ -151,6 +151,8 @@ fn a_bead_that_stands_still_says_why(cx: &mut TestAppContext) {
     open(&view, flow("it-ship", "release"), cx);
     let asks = row_says(cx, "sh-asks");
     assert!(asks.contains("waits for your answer"), "{asks}");
+    let cap = row_says(cx, "sh-cap");
+    assert!(cap.ends_with("the yard is paused"), "{cap}");
     let quiet = row_says(cx, "sh-quiet");
     assert!(!quiet.contains("wait"), "{quiet}");
     assert_eq!(writes(&yard), Vec::<String>::new());

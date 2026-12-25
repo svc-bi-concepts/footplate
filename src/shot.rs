@@ -11072,7 +11072,7 @@ mod tests {
                     let flows = &loaded.flows.depots[0].flows;
                     assert_eq!(flows[0].name, "starter.default", "{state}");
                     let told = yard.client().waits_told(0, 20).unwrap();
-                    assert_eq!(told.len(), 3, "{state}");
+                    assert_eq!(told.len(), 5, "{state}");
                 }
                 "waiting" | "waiting-end" | "lines-waiting" | "lines-waiting-end"
                 | "lines-panel" | "lines-panel-moving" | "lines-panel-turn"

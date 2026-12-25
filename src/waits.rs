@@ -22,6 +22,10 @@ pub enum Cause {
     /// Its route's groups could not start it: full, paused, or their runtime
     /// or model is out. Which it is now, the groups say.
     Group,
+    /// The yard is paused: it starts nothing until its operator lets it.
+    YardPaused,
+    /// The yard runs as many sessions as it may, over all its groups.
+    YardFull,
     /// A route's condition on how far a provider is used.
     Usage,
     /// A route's condition on how busy the yard's machine is.
@@ -58,7 +62,7 @@ pub fn tells(kind: &str) -> bool {
 fn waits(kind: &str) -> bool {
     matches!(
         kind,
-        "unrouted" | "group_wait" | "quota_wait" | "limits_wait"
+        "unrouted" | "capped" | "group_wait" | "quota_wait" | "limits_wait"
     )
 }
 
@@ -89,6 +93,17 @@ impl Waits {
 }
 
 impl Wait {
+    /// Whether it is still what the bead waits for where the `group` of its
+    /// stage is paused now. A pause of the one group it waited for came after
+    /// the wait was told; no group is waited for where no route takes the
+    /// bead, or where the yard itself starts nothing.
+    pub fn outlasts_pause(&self, group: &str) -> bool {
+        match self.cause {
+            Cause::NoRoute | Cause::YardPaused | Cause::YardFull => true,
+            _ => self.groups.iter().any(|of| of != group),
+        }
+    }
+
     fn of(event: &Event) -> Wait {
         let list = |field: &str| -> Vec<(String, String)> {
             let text = |of: &Value, field: &str| {
@@ -104,6 +119,11 @@ impl Wait {
             "unrouted" => (Cause::NoRoute, Vec::new()),
             "group_wait" => (Cause::Group, list("groups")),
             "limits_wait" => (Cause::Limits, Vec::new()),
+            // Its one field that tells the two apart is the reason's words.
+            "capped" => match event.text("reason").contains("(paused)") {
+                true => (Cause::YardPaused, Vec::new()),
+                false => (Cause::YardFull, Vec::new()),
+            },
             _ => {
                 let cause = match event.text("cause") {
                     "quota" => Cause::Usage,
@@ -159,6 +179,8 @@ pub fn paused_words(group: &str) -> String {
 pub fn words(wait: &Wait, seats: impl Fn(&str) -> Option<Seats>, reset: &str) -> String {
     match wait.cause {
         Cause::NoRoute => "no route takes it".to_string(),
+        Cause::YardPaused => "the yard is paused".to_string(),
+        Cause::YardFull => format!("waits for a session to end, {BY_ITSELF}"),
         Cause::Machine => format!("waits for the machine, {BY_ITSELF}"),
         Cause::Condition => format!("waits for its route’s condition, {BY_ITSELF}"),
         Cause::Limits => format!("waits for the usage limits to be read, {BY_ITSELF}"),
@@ -249,6 +271,41 @@ mod tests {
             said(event(1, "unrouted", json!({"reason": reason})), None, ""),
             ("no route takes it".into(), reason.into())
         );
+    }
+
+    /// The yard's own limit, whose pause nobody but its operator ends. It is
+    /// logged after a route was found or a condition met, so the older wait is
+    /// over.
+    #[test]
+    fn a_paused_yard_and_a_full_one_are_two_reasons() {
+        let paused = "max_sessions is 0 (paused); the bead starts when the setting is raised";
+        let full = "the yard runs as many sessions as max_sessions (1) allows";
+        for (reason, words) in [
+            (paused, "the yard is paused"),
+            (full, "waits for a session to end, starts by itself"),
+        ] {
+            let capped = event(2, "capped", json!({"stage": "gate", "reason": reason}));
+            let mut waits = Waits::default();
+            waits.hear(&event(1, "unrouted", json!({"stage": "gate"})));
+            waits.hear(&capped);
+            assert_eq!(waits.at("a-1", "gate").unwrap().why, reason);
+            assert_eq!(said(capped, None, "").0, words);
+        }
+    }
+
+    #[test]
+    fn a_pause_of_the_group_hides_no_wait_that_is_not_for_it() {
+        let outlasts =
+            |kind: &str, data: Value| Wait::of(&event(1, kind, data)).outlasts_pause("builders");
+        assert!(outlasts("unrouted", json!({})));
+        assert!(outlasts(
+            "capped",
+            json!({"reason": "max_sessions is 0 (paused)"})
+        ));
+        let passed = |group: &str| json!({"cause": "machine", "passed": [{"group": group}]});
+        assert!(!outlasts("quota_wait", passed("builders")));
+        assert!(outlasts("quota_wait", passed("spares")));
+        assert!(!outlasts("limits_wait", json!({})));
     }
 
     /// The wait was logged once, and what the group is now may be another.
