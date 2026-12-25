@@ -103,6 +103,8 @@ pub(crate) fn notice_ink(notice: &model::Notice, palette: Palette) -> Rgba {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VoicePick {
     Voice,
+    /// Made by the `settings-voice-microphone` shot alone, which is unix only.
+    #[cfg_attr(not(unix), allow(dead_code))]
     Microphone,
 }
 
