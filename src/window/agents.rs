@@ -4934,6 +4934,9 @@ impl Footplate {
                 super::yards::yard_card_entries(listed, self.pair_label(listed)),
             ));
         }
+        if let Some(entries) = self.triage_menu(key) {
+            return Some((key.to_string(), entries));
+        }
         if let Some(card) = self.decide_menu_card() {
             // It hangs from the ⋯ on the open card's quiet line, or stands at
             // the pointer over a row, which has none.
@@ -5066,6 +5069,7 @@ impl Footplate {
             Layer::DepotForm,
             Layer::NewGroup,
             Layer::Assign,
+            Layer::Triage,
         ]) {
             self.show_keys = false;
         }
@@ -5075,6 +5079,7 @@ impl Footplate {
             self.sync_depot_form(window, cx);
             self.sync_new_group(window, cx);
             self.sync_assign(window, cx);
+            self.sync_triage_form(window, cx);
             return;
         }
         let want = self.about.is_some()
@@ -5082,7 +5087,8 @@ impl Footplate {
             || in_dialog(self.adding.as_ref())
             || self.depots.form.is_some()
             || self.new_group.is_some()
-            || self.assign.is_some();
+            || self.assign.is_some()
+            || self.triage.form.is_some();
         let open = window.has_active_dialog(cx);
         if want && !open {
             let weak = cx.entity().downgrade();
@@ -5122,6 +5128,8 @@ impl Footplate {
                     })
                 } else if let Some(form) = this.assign.as_ref() {
                     this.assign_dialog(dialog, form, weak.clone(), palette, window, cx)
+                } else if let Some(form) = this.triage.form.as_ref() {
+                    this.triage_dialog(dialog, form, weak.clone(), palette, window, cx)
                 } else {
                     dialog
                 }
@@ -5144,6 +5152,7 @@ impl Footplate {
         self.sync_depot_form(window, cx);
         self.sync_new_group(window, cx);
         self.sync_assign(window, cx);
+        self.sync_triage_form(window, cx);
     }
 }
 

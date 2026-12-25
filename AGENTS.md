@@ -1170,6 +1170,22 @@ The window, its state and the yard:
     `Counts`), how the open yard stands and what mends it (`SwitchState`,
     `Status`, `Fix`), and what the switch and the settings are asking
     (`Removal`), doing or let go of (`StopLetGo`).
+  - `src/window/triage.rs`: what can be done with a bead from All Yards: its
+    row's menu (`triage_row`, `triage_menu`), by a right press, its ⋯ or `.`
+    on the walked row (`step_all_yards`), and the one form behind the entries
+    with … (`TriageForm`, `stand_triage`, the kit's `Dialog`, stood by
+    `sync_dialogs`). An `Item` is a yard's name and a bead, and every call goes
+    by that yard's following (`session_of`, `ask_in`), never the open yard's.
+    What is offered and what is not, with why, are plain functions
+    (`offered`, `held_back`) over how the bead stands (`Standing`) and what the
+    yard said as the menu opened (`Said`, read by `read_offer`: `BeadMoves`,
+    `OwnBeads`, `Bead`). yardr has no call for a client that lifts a hold,
+    requeues or closes another's bead: those are mail to the yardmaster
+    (`Ask::mails`), and the window says no more than that it asked
+    (`asked_words`, until `triage_heard` or another `Stood`). `make` makes a
+    call once; one that got no answer is looked for in the yard and never
+    repeated. A bead has one call out at a time (`Triage::out`). The filter of
+    All Yards is `Triage::filter`.
   - `src/window/ui.rs`: the pieces every view is drawn with, so that a head, a
     row or a button is one thing: `pane_head`, `group` with `group_row`,
     `setting_row` with `setting_note` (what a control costs or consents to:

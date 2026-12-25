@@ -11,8 +11,9 @@
 #
 # Each yard has a home of its own in one fresh folder: a folder as its depot,
 # one flow, a group of people and three beads. No daemon is started and the
-# crew is empty, so no agent runs, and there is no peer, no edge and no
-# listener. Everything of theirs runs under env -i, with a stand-in for each
+# crew is empty but for the yardmaster of the two whose beads are asked about,
+# who is mailed and never started, so no agent runs, and there is no peer, no
+# edge and no listener. Everything of theirs runs under env -i, with a stand-in for each
 # program that could ask a provider and a proxy that is not there, and every
 # call of yardr is given --home. What the run made is taken away as it ends.
 #
@@ -68,7 +69,7 @@ fi
 case "$bin" in /*) ;; *) bin=$PWD/$bin ;; esac
 
 root=$(mktemp -d "$under/fp-live.XXXXXX")
-homes="moved edited raced first second"
+homes="moved edited raced first second near there"
 
 # Everything that touches the throwaway yards goes through this: nothing of
 # the caller's environment, and a home that is the run's own.
@@ -152,7 +153,7 @@ echo 'Review it.' > "$root/review.md"
 # before a flow of the same name. Chained, since set -e does not hold in an if.
 make_yard() {
     in_yard "$1" init --operator "$operator" --harness claude &&
-    in_yard "$1" crew rm yardmaster &&
+    case "$1" in near | there) ;; *) in_yard "$1" crew rm yardmaster ;; esac &&
     in_yard "$1" depot add rows "$root/depot-$1" --kind dir &&
     in_yard "$1" flow set works -f "$root/works.flow" &&
     in_yard "$1" flow set-stage works review -f "$root/review.md" &&
@@ -181,11 +182,12 @@ apart FOOTPLATE_REAL_YARDR="$yardr" FOOTPLATE_LIVE_YARDS="$root" \
 cat "$root/run.log"
 [ "$status" = 0 ] || fail "the window's tests failed"
 # A filter that matches nothing passes.
-grep -q '^test result: ok\. 4 passed' "$root/run.log" || fail "not all four tests ran"
+grep -q '^test result: ok\. 5 passed' "$root/run.log" || fail "not all five tests ran"
 # `yardr status` and `yardr doctor` ask which version there is and which agents
-# run. Anything else would be a call to a harness.
+# run, and a yard with a yardmaster which options its harness knows. Anything
+# else would be a call to a harness.
 if [ -e "$root/asked" ] &&
-    grep -v -x -e 'claude --version' -e 'codex --version' \
+    grep -v -x -e 'claude --version' -e 'claude --help' -e 'codex --version' \
         -e 'herdr --version' -e 'herdr agent list' "$root/asked" >&2; then
     fail "a yard called an agent's program"
 fi

@@ -3955,6 +3955,10 @@ impl Footplate {
         if let Some(at) = self.switching {
             return self.step_switcher(at, by, cx);
         }
+        // In All Yards they walk its beads.
+        if self.all_yards_shown() {
+            return self.step_all_yards(by, cx);
+        }
         // On the Yard view's Routing the arrows walk the stage's routes, and
         // on Depots its depots.
         if self.routes_walked() || self.depots_shown() {

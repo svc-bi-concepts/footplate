@@ -39,6 +39,8 @@ pub(crate) enum Layer {
     NewGroup,
     /// What is asked for beads with no flow, in its dialog.
     Assign,
+    /// What is asked or done about a bead of All Yards, in its dialog.
+    Triage,
     /// A session's screen.
     Screen,
     /// A ⋯ menu, or one at the pointer.
@@ -116,7 +118,7 @@ impl Layer {
 impl Footplate {
     /// Each layer and whether it stands, the nearest to the person first: the
     /// order Esc leaves them in (`leave_step`).
-    pub(crate) fn layers_standing(&self) -> [(Layer, bool); 39] {
+    pub(crate) fn layers_standing(&self) -> [(Layer, bool); 40] {
         let yard = self.agents_shown() && !self.settings_open;
         let on = |entry| yard && self.yard_entry() == entry;
         let away = self.down.is_some() && !self.reconnecting();
@@ -139,6 +141,7 @@ impl Footplate {
             (Layer::DepotForm, self.depots.form.is_some()),
             (Layer::NewGroup, self.new_group.is_some()),
             (Layer::Assign, self.assign.is_some()),
+            (Layer::Triage, self.triage.form.is_some()),
             (Layer::Screen, self.screen_open.is_some()),
             (
                 Layer::Menu,
@@ -264,6 +267,7 @@ impl Footplate {
             | Layer::DepotForm
             | Layer::NewGroup
             | Layer::Assign
+            | Layer::Triage
             | Layer::Screen
             | Layer::Menu
             | Layer::Image

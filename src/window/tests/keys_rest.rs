@@ -56,6 +56,7 @@ fn under(layer: Layer) -> Under {
         | Layer::DepotForm
         | Layer::NewGroup
         | Layer::Assign
+        | Layer::Triage
         | Layer::Screen
         | Layer::Menu
         | Layer::Image
@@ -99,9 +100,12 @@ fn own(layer: Layer) -> &'static [&'static str] {
         Layer::Switcher => &["ChoiceUp", "ChoiceDown", "enter", "Decide"],
         Layer::GoTo => &["up", "down", "enter", "tab", "shift-tab"],
         // Its button, or another line of the field that has the keys.
-        Layer::Feedback | Layer::Adding | Layer::DepotForm | Layer::NewGroup | Layer::Assign => {
-            &["enter", "secondary-enter"]
-        }
+        Layer::Feedback
+        | Layer::Adding
+        | Layer::DepotForm
+        | Layer::NewGroup
+        | Layer::Assign
+        | Layer::Triage => &["enter", "secondary-enter"],
         // A form's Save, and a question's button.
         Layer::GroupEdit | Layer::RouteEdit | Layer::RouteDelete | Layer::DepotRemoval => {
             &["enter", "EditGroup"]
@@ -273,6 +277,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         depot_form,
         new_group,
         assign,
+        triage,
         screen,
         picture_menu,
         image,
@@ -352,6 +357,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         (Layer::DepotForm, depot_form),
         (Layer::NewGroup, new_group),
         (Layer::Assign, assign),
+        (Layer::Triage, triage),
         (Layer::Screen, screen),
         (Layer::Menu, menu || card_menu || picture_menu),
         (Layer::Image, image),
@@ -592,6 +598,21 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
         }
         Layer::Assign => {
             view.update_in(cx, |v, window, cx| v.stand_assign(Vec::new(), window, cx));
+        }
+        // The form asks nothing of what is under it: it stands for a bead of
+        // the yard's flows.
+        Layer::Triage => {
+            let bead = view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                model.under_way()[0].0.bead.clone()
+            });
+            view.update_in(cx, |v, window, cx| {
+                let item = crate::window::triage::Item {
+                    yard: v.yard.clone(),
+                    bead,
+                };
+                v.stand_triage(item, crate::window::triage::Ask::Next, window, cx);
+            });
         }
         Layer::Screen => view.update_in(cx, |v, window, cx| {
             v.open_screen("s-1".into(), window, cx);
