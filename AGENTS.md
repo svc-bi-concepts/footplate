@@ -2039,10 +2039,14 @@ Setup, release and tests:
   full run, and the last two also for changes that skip cargo: the one for the
   view flow or its scripts, the other for the shot scripts or their tests.
   Ignored tests needing the net or a real yardr say so where
-  they are defined. A test probes no port of its machine that it did not open
-  itself: the usual web view and sandbox origin are not asked in a test
-  (`rail::reaches`), since the person's own may answer there, and Windows
-  refuses a connection to a closed port only after two seconds, on the test's
+  they are defined. `scripts/live-yard.sh` runs the ones of
+  `src/window/tests/live_yard.rs`: the real window against a real yardr in
+  throwaway yards the script makes (a bead moved, a line edited and taken back,
+  someone else's change, two yards). Each yardr call there has its `--home`,
+  and its operator `live-yard` is a name no real yard has. A test probes no
+  port of its machine that it did not open itself: the usual web view and
+  sandbox origin are not asked in a test (`rail::reaches`), since the person's
+  own may answer there, and Windows refuses a connection to a closed port only after two seconds, on the test's
   own thread. A view a test needs it stands up (`view_up`). One that is down
   it stands up as well (`view_down`): a listener that lets every connection go
   with no answer, which holds its port until `view_serve` has it answer there,
