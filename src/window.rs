@@ -80,6 +80,7 @@ mod shellcards;
 mod shortcuts;
 mod stagefile;
 mod state;
+mod triage;
 mod ui;
 mod updates;
 mod usage;
@@ -624,6 +625,8 @@ pub struct Footplate {
     /// Whether its shot has opened it.
     #[cfg(debug_assertions)]
     assign_posed: bool,
+    /// What is done with a bead from All Yards.
+    triage: triage::Triage,
     /// Of a yard at an address: who it says this device is.
     said: Option<api::Me>,
     line: Entity<TextareaState>,
@@ -1929,6 +1932,7 @@ impl Footplate {
             assign_back: None,
             #[cfg(debug_assertions)]
             assign_posed: false,
+            triage: triage::Triage::default(),
             said: None,
             line,
             conversation: ScrollHandle::new(),
@@ -2392,6 +2396,10 @@ impl Render for Footplate {
         self.sync_away(cx);
         self.sync_home_picker(window, cx);
         self.sync_lines_picker(window, cx);
+        // What a bead of All Yards is offered is read before its menu is built.
+        #[cfg(debug_assertions)]
+        self.shot_triage(window, cx);
+        self.sync_triage(cx);
         self.sync_menus(window, cx);
         self.sync_dialogs(window, cx);
         // A connect to the edge ends with its pane, however that was left.
@@ -2485,7 +2493,12 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &Pick7, _, cx| this.pick(7, cx)))
             .on_action(cx.listener(|this, _: &Pick8, _, cx| this.pick(8, cx)))
             .on_action(cx.listener(|this, _: &Pick9, _, cx| this.pick(9, cx)))
-            .on_action(cx.listener(|this, _: &OpenMenu, _, cx| this.open_decide_menu(cx)))
+            .on_action(
+                cx.listener(|this, _: &OpenMenu, _, cx| match this.all_yards_shown() {
+                    true => this.open_walked_menu(cx),
+                    false => this.open_decide_menu(cx),
+                }),
+            )
             .on_action(cx.listener(|this, _: &TakeBack, window, cx| this.take_back(window, cx)))
             .on_action(cx.listener(|this, _: &ChoiceUp, _, cx| this.choice(-1, cx)))
             .on_action(cx.listener(|this, _: &ChoiceDown, _, cx| this.choice(1, cx)))
@@ -2498,6 +2511,7 @@ impl Render for Footplate {
                     None if this.card().is_none() && this.waits_focus.is_focused(window) => {
                         this.set_mode(Mode::Decisions, window, cx)
                     }
+                    None if this.all_yards_shown() => this.open_walked_item(window, cx),
                     None => this.decide(window, cx),
                 }),
             )
@@ -2812,6 +2826,7 @@ mod tests {
     mod seams;
     mod settings_pane;
     mod stage_drafts;
+    mod triage;
     mod unlock_ends;
     mod window_behind;
     mod yard_tables;

@@ -551,3 +551,120 @@ fn live_an_act_reaches_the_yard_that_shows_alone(cx: &mut TestAppContext) {
     assert_eq!(first.stages("works"), ["new", "sort", "check", "merged"]);
     assert_eq!(second.whole(), renamed);
 }
+
+/// Waits until All Yards of the open window has the row of `bead`.
+fn in_all_yards(view: &Entity<Footplate>, rows: &[(&str, &str)], cx: &mut VisualTestContext) {
+    view.update_in(cx, |v, window, cx| {
+        v.set_mode(Mode::Timetable, window, cx);
+        v.select(Selected::AllYards, window, cx);
+    });
+    for (yard, bead) in rows {
+        wait(cx, bead, |cx| {
+            drawn(cx, &format!("all yards bead {yard} {bead}"))
+        });
+    }
+}
+
+/// Opens the menu of a bead of All Yards and picks `entry` once it is offered.
+fn triage(yard: &Live, bead: &str, entry: &str, cx: &mut VisualTestContext) {
+    right_click_on(cx, &format!("all yards bead {} {bead}", yard.name));
+    let entry = format!("all yards menu {entry}");
+    wait(cx, &entry, |cx| drawn(cx, &entry));
+    click_on(cx, &entry);
+    assert!(drawn(cx, "triage form"));
+}
+
+/// Sends the form and waits until it has shut.
+fn triage_sent(cx: &mut VisualTestContext) {
+    click_on(cx, "triage send");
+    wait(cx, "the form's end", |cx| {
+        if drawn(cx, "triage said") {
+            panic!("{}", crate::window::ui::measured_text("triage said").0);
+        }
+        !drawn(cx, "triage form")
+    });
+}
+
+/// From All Yards with one yard open, the beads of the other are discussed,
+/// asked about, moved and withdrawn, each in its own yard: the open one reads
+/// as it did. A held bead stays held, and only the mail has arrived.
+#[gpui::test]
+#[ignore = "needs two throwaway yards: scripts/live-yard.sh runs it"]
+fn live_the_beads_of_all_yards_are_triaged_in_their_own_yard(cx: &mut TestAppContext) {
+    let (open, other) = (Live::named("near"), Live::named("there"));
+    let dir = tempfile::tempdir().unwrap();
+    let held = "works-late";
+    other.yardr(&["bead", "hold", held]);
+    let (view, cx) = on_yards(&[&open, &other], dir.path(), cx);
+    let rows = [
+        ("near", "works-sort"),
+        ("there", "works-sort"),
+        ("there", held),
+    ];
+    in_all_yards(&view, &rows, cx);
+    let untouched = open.whole();
+    let mail = |yard: &Live| {
+        let mail = Client::new(yard.socket())
+            .conversation_page(OPERATOR, "yardmaster", 30, 0)
+            .unwrap();
+        (mail.letters.iter())
+            .map(|mail| mail.text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(mail(&other), Vec::<String>::new());
+
+    triage(&other, "works-sort", "discuss", cx);
+    cx.simulate_input("How far is it?");
+    triage_sent(cx);
+    triage(&other, "works-sort", "next", cx);
+    triage_sent(cx);
+    let sent = mail(&other);
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|text| text.contains("works-sort")));
+    assert!(sent.iter().any(|text| text.ends_with("How far is it?")));
+
+    let before = other.bead(held);
+    triage(&other, held, "resume", cx);
+    cx.simulate_input("The file came.");
+    triage_sent(cx);
+    assert_eq!(mail(&other).len(), 3);
+    assert_eq!(other.bead(held), before, "it stays held");
+    assert!(!before["hold"].is_null(), "{before}");
+    let says = view.read_with(cx, |v, _| {
+        let model = v.held["there"].model.as_ref().unwrap();
+        let spot = model.bead_spot(held).unwrap();
+        v.asked_words("there", spot.bead, spot.stage)
+    });
+    assert_eq!(says.as_deref(), Some("Asked just now"));
+
+    // An offered move, with its note.
+    triage(&other, "works-sort", "move 1", cx);
+    cx.simulate_input("Sorted.");
+    triage_sent(cx);
+    wait(cx, "the bead at review", |_| {
+        other.stage_of("works-sort") == "review"
+    });
+
+    // The operator's own request is withdrawn: closed, with the reason.
+    triage(&other, "works-sort", "withdraw", cx);
+    click_on(cx, "triage send");
+    assert!(drawn(cx, "triage form"), "it wants a reason");
+    cx.simulate_input("Not needed any more.");
+    triage_sent(cx);
+    let closed = other.bead("works-sort");
+    assert_eq!(closed["status"], json!("closed"));
+    assert!(
+        closed.to_string().contains("Not needed any more."),
+        "{closed}"
+    );
+    wait(cx, "the row gone", |cx| {
+        // A burst's last read of the flows waits by the window's clock.
+        cx.executor().advance_clock(crate::model::READ_INTERVAL);
+        !drawn(cx, "all yards bead there works-sort")
+    });
+
+    assert_eq!(mail(&other).len(), 3, "neither was mail");
+    assert_eq!(mail(&open), Vec::<String>::new());
+    assert_eq!(open.whole(), untouched);
+    assert_eq!(open_yard(&view, cx), "near");
+}

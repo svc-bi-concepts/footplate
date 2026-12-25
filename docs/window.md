@@ -862,9 +862,46 @@ title, the id, the stage, who has it or what it waits for, and its yard again
 at the row's end. The backlogs are left out, as in All Depots. A yard whose
 beads can't be shown says why in one line: `Not read yet`, or that it is not
 reached and why, or what it answered. A press on a bead switches to its yard
-and opens it there; the list itself changes nothing. It stays open when you
-switch yards. When you restart Footplate with All Yards selected, it opens
-the list again.
+and opens it there. It stays open when you switch yards. When you restart
+Footplate with All Yards selected, it opens the list again.
+
+**All Statuses** at its head keeps the beads of one status over all the yards,
+as in All Depots, whose own pick it leaves as it is. A yard with none of them
+is left out then, but not one whose beads can't be shown.
+
+A bead's menu opens by a right press on its row, by the **⋯** at the row's
+end, or by `.` on the row the arrows are on (`↑` and `↓` walk the rows,
+`Enter` opens the bead). Whatever it does goes to the bead's own yard,
+whichever yard is open, and leaves All Yards open, but for **Open** and
+**Answer…**, which lead to the bead and to its question's card in Decide:
+
+- **Open** and **Copy ID**
+- **Discuss with Yardmaster…** and **Ask for Next Step…**: a mail to the
+  yardmaster of the bead's yard that begins with the bead (its yard, id,
+  title, stage and what it waits for). You type the first; the second has a
+  text to send or change.
+- the moves the yard offers you there, each with a line for its note, or
+  **Answer…** where a question on it waits for you. Many moves of one kind are
+  one entry, **Move To…**
+- **Ask to Resume…** for a held bead and **Ask to Requeue…** for one that
+  makes no progress, each with a ready text and room for a reason
+- **Withdraw…** for a bead you filed yourself, else **Ask to Close…**. Both
+  want a reason. Withdraw closes the bead at once: its form says so, and only
+  its button does it, not `Enter`.
+
+Under them stands what can't be done now and why, in the yard's words: held
+and by whom, blocked by which bead, a question that waits on somebody else,
+who works it, at another yard, or that you are not the yard's operator or its
+yardr is too old. Where the yard gives no cause, the line says only that it
+offers you no move.
+
+**Ask…** is always a mail. The yardmaster decides by the yard's rules, and
+Footplate never says that the bead was resumed, requeued or closed: its row
+says `Asked just now`, and later how long ago, until the bead changes. A bead
+that is at another yard of your list is asked about there. A refusal stands in
+the form with what you typed. Where the yard gives no answer nothing is sent
+again: the bead, or the conversation, is read again, and the form says what
+came of it.
 
 The **+** at the head of **Depots**, or `n`, adds a depot by the dialog of the
 Yard view's [Depots](#depots) page and opens the new one here, where **New

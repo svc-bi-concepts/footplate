@@ -534,7 +534,11 @@ beads in transit of all of them. Its pane has a head for each yard, its mark
 (`yard_mark`) and its name with the switcher's waiting number, over rows of the
 stage drawer's shape: the bead's mark, title and age, then its id, stage and
 who has it, and at the end its yard's mark and name. A yard with none to show
-has one faint line in their place.
+has one faint line in their place. A row ends in its ⋯, which is always
+drawn, and the row the arrows are on has the accent's bar at its left. The
+menu has what acts first and, under a separator, a line that is off for each
+thing that can't be done, with why. The status menu stands in the head as in
+All Depots.
 
 All Depots is the first row under the Depots head, with the number of beads
 in transit; Arrivals stands under it. Each depot is one line: its mark, its

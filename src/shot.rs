@@ -214,6 +214,13 @@ pub const STATES: &[&str] = &[
     "switcher-shut",
     "switcher-many",
     "lines-all-yards",
+    "lines-all-yards-menu-working",
+    "lines-all-yards-menu-held",
+    "lines-all-yards-menu-waiting",
+    "lines-all-yards-menu-blocked",
+    "lines-all-yards-ask",
+    "lines-all-yards-withdraw",
+    "lines-all-yards-filter",
     "switcher-member",
     "member-pair",
     "refs",
@@ -385,6 +392,13 @@ pub const OWN_SETTINGS: &[&str] = &[
     "switcher-shut",
     "switcher-many",
     "lines-all-yards",
+    "lines-all-yards-menu-working",
+    "lines-all-yards-menu-held",
+    "lines-all-yards-menu-waiting",
+    "lines-all-yards-menu-blocked",
+    "lines-all-yards-ask",
+    "lines-all-yards-withdraw",
+    "lines-all-yards-filter",
     "switcher-member",
     "member-pair",
     "lines-away",
@@ -423,6 +437,7 @@ fn own_settings(state: &str) -> Option<OwnSettings> {
         | "yard-shell-cards-far-on" => Some(OwnSettings::Far),
         "switcher" | "switcher-shut" | "switcher-many" | "decide-next" | "lines-away"
         | "lines-all-yards" => Some(OwnSettings::Switcher),
+        state if state.starts_with("lines-all-yards-") => Some(OwnSettings::Switcher),
         "demo" => Some(OwnSettings::Demo),
         "switcher-member" => Some(OwnSettings::Member),
         "member-pair" => Some(OwnSettings::MemberPair),
@@ -2190,11 +2205,16 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
             opens_here();
         }
         // Beads of their own in both, for All Yards over them.
-        if state == "lines-all-yards" {
+        if state.starts_with("lines-all-yards") {
             for (yard, of) in [(&adventuretime, 0), (&plantime, 2)] {
                 let (_, _, mail, asks, minutes, beads) = &DEMO_YARDS[of];
                 demo_yard(yard, *mail, *asks, *minutes, beads);
             }
+        }
+        if state.starts_with("lines-all-yards-") {
+            triage_shot(&plantime);
+            adventuretime.answer("OwnBeads", r#"{"result": []}"#);
+            adventuretime.answer("BeadMoves", r#"{"result": null}"#);
         }
         shot.extra = vec![
             std::sync::Arc::new(adventuretime),
@@ -2711,6 +2731,33 @@ fn demo_yard(
         &json!({"result": {"travelling": beads.len(),
                            "depots": [{"name": "work", "flows": [flow]}]}})
         .to_string(),
+    );
+}
+
+/// The beads of plantime in the `lines-all-yards-…` shots: one held, one
+/// blocked, which the person filed, and one that is worked.
+fn triage_shot(yard: &Yard) {
+    let at = (chrono::Utc::now() - chrono::Duration::hours(26)).to_rfc3339();
+    let row = |bead: &str, title: &str, remark: &str, worker: &str| {
+        json!({"bead": bead, "title": title, "remark": remark, "worker": worker,
+               "working": !worker.is_empty(), "entered_stage_at": at})
+    };
+    let stages = json!([
+        {"stage": "build", "beads": [
+            row("bo-14", "Match the invoices", "blocked by bo-12", ""),
+            row("bo-15", "Report for the board", "", "books-build-2")]},
+        {"stage": "review", "beads": [
+            row("bo-12", "Close the month", "held by yardmaster", "")]}]);
+    let flow = json!({"name": "default", "type": "", "stages": stages});
+    yard.answer(
+        "Flows",
+        &json!({"result": {"travelling": 3, "depots": [{"name": "books", "flows": [flow]}]}})
+            .to_string(),
+    );
+    yard.answer("BeadMoves", r#"{"result": null}"#);
+    yard.answer(
+        "OwnBeads",
+        r#"{"result": [{"id": "bo-14", "created_by": "jo"}]}"#,
     );
 }
 
@@ -3862,6 +3909,13 @@ fn populate(yard: &Yard, state: &str) {
         | "switcher-shut"
         | "switcher-many"
         | "lines-all-yards"
+        | "lines-all-yards-menu-working"
+        | "lines-all-yards-menu-held"
+        | "lines-all-yards-menu-waiting"
+        | "lines-all-yards-menu-blocked"
+        | "lines-all-yards-ask"
+        | "lines-all-yards-withdraw"
+        | "lines-all-yards-filter"
         | "switcher-member"
         | "member-pair"
         | "about"
@@ -9152,6 +9206,13 @@ mod tests {
                 | "switcher-shut"
                 | "switcher-many"
                 | "lines-all-yards"
+                | "lines-all-yards-menu-working"
+                | "lines-all-yards-menu-held"
+                | "lines-all-yards-menu-waiting"
+                | "lines-all-yards-menu-blocked"
+                | "lines-all-yards-ask"
+                | "lines-all-yards-withdraw"
+                | "lines-all-yards-filter"
                 | "switcher-member"
                 | "member-pair"
                 | "about"

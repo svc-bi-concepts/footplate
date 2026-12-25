@@ -586,6 +586,9 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ("?", "show these shortcuts"),
         ],
         KeysView::Timetable => vec![
+            ("up · down", "in All Yards, next, previous bead"),
+            ("enter", "in All Yards, open the bead"),
+            (".", "in All Yards, open the bead's menu"),
             ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
             ("n", "add a depot, on the yard's machine"),

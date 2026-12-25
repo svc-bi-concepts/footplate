@@ -794,6 +794,12 @@ outside it shuts it: the scripts drive no pointer, so the state asks the
 window for what the click asks), `switcher-many` (that list over sixteen
 yards, with its field and what they stand by), `lines-all-yards` (All Yards over
 four yards: two with beads of their own, this machine's, and one away),
+`lines-all-yards-menu-working`, `lines-all-yards-menu-held`,
+`lines-all-yards-menu-waiting`, `lines-all-yards-menu-blocked` (that list with
+the menu of a bead that is worked, held, asks you or is blocked),
+`lines-all-yards-ask` (Ask to Resume with a reason typed),
+`lines-all-yards-withdraw` (the Withdraw form), `lines-all-yards-filter` (the
+list with the held beads alone),
 `switcher-member` (that list over an own and
 a member hosted yard, the member marked with its operator's handle),
 `member-pair` (the settings' yards, with the Pair This Device dialog open for
@@ -1531,14 +1537,15 @@ on Linux and on a Mac, which the gate does not run:
 
     scripts/live-yard.sh
 
-It builds the tests, makes five throwaway yards in one new folder under `/tmp`,
+It builds the tests, makes seven throwaway yards in one new folder under `/tmp`,
 runs `src/window/tests/live_yard.rs` against them and takes them away, in
 about ten seconds once built. The window there is the real one on gpui's test
 platform, so nothing shows on the screen. It moves a bead, renames a stage and a
 line, adds and deletes a stage and takes each back, tries an edit over someone
-else's change, and switches between two yards with the same line; after each
-act the yard's own yardr is asked what stands. No agent, daemon, peer or edge
-is in it. It needs `python3`, and takes the yardr on the PATH, or the one
+else's change, switches between two yards with the same line, and asks about,
+moves and withdraws the beads of one yard from All Yards with another open;
+after each act the yard's own yardr is asked what stands. No agent, daemon,
+peer or edge is in it. It needs `python3`, and takes the yardr on the PATH, or the one
 `FOOTPLATE_REAL_YARDR` names by its whole path; `LIVE_YARD_BIN` names a test
 binary that is built already. Your own yard's open beads and flows are read
 before and after, and never written; the script refuses to make a yard inside

@@ -192,6 +192,7 @@ impl Footplate {
             Layer::DepotForm,
             Layer::NewGroup,
             Layer::Assign,
+            Layer::Triage,
         ])
     }
 

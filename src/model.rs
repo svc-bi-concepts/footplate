@@ -1068,6 +1068,14 @@ impl DecideCard {
     }
 }
 
+/// A travelling bead and where it stands ([`Model::bead_spot`]).
+pub struct BeadSpot<'a> {
+    pub bead: &'a FlowBead,
+    pub stage: Option<&'a FlowStage>,
+    pub depot: &'a str,
+    pub flow: &'a str,
+}
+
 /// A bead of the yard as the switcher finds it: its id, its words, and what
 /// else tells it (its depot, its stage, what the yard remarks of it, and the
 /// one and the group that work it).
@@ -8330,6 +8338,14 @@ impl Model {
         self.yards_told
     }
 
+    /// The yard that has a bead sent there, by the name its link has here,
+    /// which the groups say to the operator alone.
+    pub fn away_yard(&self, bead: &api::FlowBead) -> Option<&str> {
+        let mut groups = self.groups().into_iter().flatten();
+        let sends = groups.find(|group| bead.is_away() && group.name == bead.group)?;
+        Some(sends.config.peer.as_str()).filter(|yard| !yard.is_empty())
+    }
+
     /// Where a bead is that another yard has: "At it-hetzner", by the name its
     /// link has here, which the groups say to the operator alone. None for a
     /// bead that is here.
@@ -8337,10 +8353,7 @@ impl Model {
         if !bead.is_away() {
             return None;
         }
-        let mut groups = self.groups().into_iter().flatten();
-        let sends = groups.find(|group| group.name == bead.group);
-        let yard = sends.map(|group| group.config.peer.as_str());
-        Some(match yard.filter(|yard| !yard.is_empty()) {
+        Some(match self.away_yard(bead) {
             Some(yard) => format!("At {yard}"),
             None => "At another yard".to_string(),
         })
@@ -8732,6 +8745,19 @@ impl Model {
             .iter()
             .find(|b| b.bead == bead)
             .map(|found| (found, None))
+    }
+
+    /// A travelling bead with where it stands: its depot and its flow, empty
+    /// where it has none, and its stage in that flow.
+    pub fn bead_spot(&self, bead: &str) -> Option<BeadSpot<'_>> {
+        let (depot, flow) = *self.bead_places().get(bead)?;
+        let (found, stage) = (self.transit_stages()).find(|(at, _)| at.bead == bead)?;
+        Some(BeadSpot {
+            bead: found,
+            stage,
+            depot: depot.unwrap_or_default(),
+            flow: flow.map_or("", |(name, _)| name),
+        })
     }
 
     /// The session whose screen opens for the bead: the one working it.
