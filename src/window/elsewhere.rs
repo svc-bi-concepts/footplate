@@ -121,10 +121,10 @@ pub(crate) fn stop_time(at: &str, now: &DateTime<Local>) -> String {
 
 impl Footplate {
     /// The other yards of the list whose asks wait for the person, each with
-    /// on how many beads, from the one after the open yard on and round the list's end,
-    /// so that going from one to the next comes by them all. Each is followed
-    /// all along, so nothing is asked of it. One that is not reached is left
-    /// out: nothing there can be answered now.
+    /// how many beads they are of, from the one after the open yard on and
+    /// round the list's end, so that going from one to the next comes by them
+    /// all. Each is followed all along, so nothing is asked of it. One that is
+    /// not reached is left out: nothing there can be answered now.
     pub(crate) fn waits_elsewhere(&self) -> Vec<(String, usize)> {
         if self.env.yard.is_some() {
             return Vec::new();
