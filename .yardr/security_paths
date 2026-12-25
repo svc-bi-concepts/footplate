@@ -28,6 +28,7 @@ src/plugins.rs
 src/release.rs
 src/setup.rs
 src/notify.rs
+src/update.rs
 # Data sent to a Lines view, the child process and the frames it supplies.
 src/window/line_view.rs
 src/window/renderer.rs
