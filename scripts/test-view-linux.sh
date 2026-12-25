@@ -103,6 +103,11 @@ if args["--key"] == "signalbox-key":
     assert Path(args["--from"]).read_bytes() == b"Signalbox"
     assert message["screen"] == [5, 4, 1.5]
     frame.update(view="signalbox", size=[7 if case == "size" else 8, 6])
+    # BGRA as sent. Blue counts the pixels, unless the frame is blank, and
+    # so does the alpha, which is no colour.
+    w, h = frame["size"]
+    Path(args["--frame"]).write_bytes(
+        b"".join(bytes((7 if case == "blank" else i, 100, 200, i)) for i in range(w * h)))
 else:
     data = Path(args["--from"]).read_bytes()
     magic, n, s, i = struct.unpack("<8sIII", data[:20])
@@ -133,7 +138,8 @@ else:
                  userns=0 if case == ("gpu-userns" if gpu else "cpu-userns") else errno.ENOSPC,
                  outside=0 if gpu and case == "outside" else errno.ENOENT,
                  device=0 if gpu and case != "device" else errno.ENOENT,
-                 render=0 if gpu and case != "gpu" else errno.ENOENT)
+                 render=0 if gpu and case != "gpu" else errno.ENOENT,
+                 vulkan="software llvmpipe")
     frame.update(view=entry["view"]["id"], size=[1, 1], probe=probe)
 if case == "stage":
     stage.mkdir()
@@ -165,6 +171,29 @@ grep -Fq 'bubblewrap 1.0' good/report.md
 grep -Fq 'renderD128' good/report.md
 grep -Fq 'cpu fork — allowed' good/report.md
 grep -Fq 'gpu fork — EPERM' good/report.md
+grep -Fq 'Vulkan devices in the cage — software llvmpipe' good/report.md
+grep -Fq 'Signalbox picture — signalbox.png' good/report.md
+# The picture is the frame: its size and its colours, turned from BGRA.
+python3 -I - good/signalbox.png <<'EOF'
+import struct
+import sys
+import zlib
+data = open(sys.argv[1], "rb").read()
+assert data[:8] == b"\x89PNG\r\n\x1a\n"
+chunks, at = {}, 8
+while at < len(data):
+    size, kind = struct.unpack(">I4s", data[at:at + 8])
+    body = data[at + 8:at + 8 + size]
+    assert struct.unpack(">I", data[at + 8 + size:at + 12 + size])[0] == zlib.crc32(kind + body)
+    chunks[kind] = body
+    at += 12 + size
+assert list(chunks) == [b"IHDR", b"IDAT", b"IEND"]
+assert struct.unpack(">2I5B", chunks[b"IHDR"]) == (8, 6, 8, 2, 0, 0, 0)
+assert zlib.decompress(chunks[b"IDAT"]) == b"".join(
+    b"\0" + b"".join(bytes((200, 100, y * 8 + x)) for x in range(8)) for y in range(6))
+EOF
+check_proof blank 1 'FAIL Signalbox picture'
+test -f blank/signalbox.png
 check_proof cpu-shell 1 'FAIL cpu exec /bin/sh'
 grep -Fq 'gpu exec /bin/sh — ENOENT' cpu-shell/report.md
 grep -Fq 'Signalbox frame' cpu-shell/report.md

@@ -1414,8 +1414,11 @@ Platform surface:
   `plugins::proof_install` to store and launch with the supplied key.
   `scripts/proof-view-linux.sh` signs `scripts/view-cage-linux.c` for
   both profiles, checks a Signalbox frame, the missing-bubblewrap refusal
-  (debug builds only) and stage cleanup. `scripts/test-view-linux.sh`
-  drives the script with stand-ins in the gate.
+  (debug builds only) and stage cleanup. It saves that frame, whose pixels
+  `--frame <path>` (Linux only) writes, as `signalbox.png` and fails one of
+  one colour (the row "Signalbox picture"), and names the Vulkan devices
+  the GPU cage offers (the row "Vulkan devices in the cage").
+  `scripts/test-view-linux.sh` drives the script with stand-ins in the gate.
 - `src/cage_proof.rs` (debug builds on a Mac and Windows, every Linux
   build): the page cage's proof, on a Mac and Windows
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from

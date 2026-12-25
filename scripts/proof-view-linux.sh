@@ -13,6 +13,10 @@ python3, minisign, XDG_RUNTIME_DIR and an accessible /dev/dri/renderD node.
 Supply the test-signed linux-x86_64 Signalbox .fpview and its test.pub,
 one lines-v1 request at the pane's size and a new output directory.
 Run as the desktop user. No yard, network beyond loopback or root needed.
+<out> gets report.md, verdict.txt and signalbox.png, the Signalbox frame.
+The row "Signalbox picture" fails a frame of one colour. The row "Vulkan
+devices in the cage" names what a GPU view can draw on: where all are
+software, the frame was drawn in software.
 USAGE
     exit 2
 fi
@@ -32,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 
 scripts, binary, signalbox, public, request, out = map(Path, sys.argv[1:])
 out.mkdir(parents=True)
@@ -86,7 +91,7 @@ def launch(work, name, package, key, message):
     result = subprocess.run(
         [binary.absolute(), "--view-install", "--key", key.read_text().splitlines()[1],
          "--from", package, "--store", store, "--expand", "each",
-         "--request", message, "--launches", "1"],
+         "--request", message, "--launches", "1", "--frame", work / (name + ".bgra")],
         env=env, capture_output=True, text=True, timeout=120)
     lines = result.stdout.splitlines()
     prefix = "launch 1: "
@@ -105,6 +110,25 @@ def launch(work, name, package, key, message):
         raise ValueError(f"expected {expected} lines-v1")
     row(name + " install", ", ".join(lines[:-1]))
     return frame
+
+
+def picture(pixels, width, height):
+    # The pixels are BGRA as sent. Colour alone counts: a blank frame is
+    # blank whatever its alpha.
+    rgb = bytearray(width * height * 3)
+    for to, at in enumerate((2, 1, 0)):
+        rgb[to::3] = pixels[at::4]
+    # Each PNG row starts with its filter's byte, here none.
+    rows = b"".join(b"\0" + rgb[y:y + width * 3] for y in range(0, len(rgb), width * 3))
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data +
+                struct.pack(">I", zlib.crc32(kind + data)))
+
+    (out / "signalbox.png").write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return rgb != rgb[:3] * (width * height)
 
 
 def probe(profile, frame):
@@ -127,6 +151,8 @@ def probe(profile, frame):
         success = "allowed" if name in ("fork", "shell", "userns") else "open"
         detail = success if code == 0 else errno.errorcode.get(code, f"unexpected result {code}")
         row(f"{profile} {label}", detail, type(code) is int and (expected is None or code in expected))
+    if profile == "gpu":
+        row("Vulkan devices in the cage", frame["probe"]["vulkan"])
 
 
 def run(work, listener):
@@ -198,6 +224,9 @@ def run(work, listener):
     row(step, f"{width}x{height} ({width * height * 4} BGRA bytes), requested {size[0]}x{size[1]}, "
         f"launch to first frame {elapsed:.1f} ms",
         frame["size"] == size and frame["id"] == asked["id"] and math.isfinite(elapsed) and elapsed >= 0)
+    step = "Signalbox picture"
+    drawn = picture((work / "signalbox.bgra").read_bytes(), width, height)
+    row(step, "signalbox.png" if drawn else "signalbox.png is one colour", drawn)
     step = "missing bubblewrap"
     launch(work, "missing", work / "cpu.fpview", key, message)
     step = "stage cleanup"
