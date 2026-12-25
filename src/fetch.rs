@@ -334,10 +334,10 @@ impl Machine {
     }
 
     /// Runs each login service's install from `program` on each yard
-    /// with one: the daemon's, the web view's, and the BDP server's,
-    /// whose units name the yardr that installed them. Doctor widens the
-    /// PATH first: a unit keeps the PATH it was installed with. Where one
-    /// fails, how many were done before it, and why.
+    /// with one: the daemon's and the web view's, whose units name the
+    /// yardr that installed them. Doctor widens the PATH first: a unit
+    /// keeps the PATH it was installed with. Where one fails, how many
+    /// were done before it, and why.
     fn reinstalled(&self, program: &Path) -> Result<usize, (usize, String)> {
         let mut done = 0;
         for home in &self.yards {
@@ -356,13 +356,6 @@ impl Machine {
                     }
                     if status.web_service().installed {
                         yardr.web_install().map_err(|why| (done, why))?;
-                        done += 1;
-                    }
-                    // `status` says nothing of the BDP server's service,
-                    // so it is asked itself.
-                    let bdp = yardr.bdp_status().map_err(|why| (done, why))?;
-                    if bdp.service.installed {
-                        yardr.bdp_install().map_err(|why| (done, why))?;
                         done += 1;
                     }
                 }
@@ -1521,15 +1514,6 @@ mod tests {
         })
     }
 
-    /// What `bdp status` answers: whether the BDP server's login service
-    /// is installed.
-    fn bdp_answer(installed: bool) -> serde_json::Value {
-        serde_json::json!({
-            "running": false,
-            "service": {"supported": true, "installed": installed},
-        })
-    }
-
     /// The whole order: each step is found while the ones before it are
     /// there no longer, the last of them is the installer, and nothing up
     /// to it fetches or writes anything.
@@ -1809,7 +1793,7 @@ mod tests {
     /// old one goes.
     #[test]
     fn the_kept_yardr_moves_with_its_login_service() {
-        for (daemon, web, bdp) in [(true, true, true), (false, false, true)] {
+        for (daemon, web) in [(true, true), (true, false), (false, true)] {
             let stage = Stage::new();
             let kept = stage.kept(0, &with_services(daemon, web));
             fs::write(
@@ -1817,8 +1801,7 @@ mod tests {
                 kept.display().to_string(),
             )
             .unwrap();
-            standin::answers(&stage.local(), "bdp-status", 0, &bdp_answer(bdp));
-            for part in ["daemon", "web", "bdp"] {
+            for part in ["daemon", "web"] {
                 standin::answers(
                     &stage.local(),
                     &format!("{part}-install"),
@@ -1837,7 +1820,7 @@ mod tests {
             assert!(!kept.exists() && !stage.at("own").join(VERSION_FILE).exists());
             let calls = fs::read_to_string(stage.at("home/.local/bin/calls")).unwrap();
             let mut installs = Vec::new();
-            for (part, installed) in [("daemon", daemon), ("web", web), ("bdp", bdp)] {
+            for (part, installed) in [("daemon", daemon), ("web", web)] {
                 let at = calls
                     .lines()
                     .position(|line| line.starts_with(&format!("ARGS [{part}] [install]")));
@@ -1876,7 +1859,6 @@ mod tests {
         ] {
             let stage = Stage::new();
             let kept = stage.kept(status, &answer);
-            standin::answers(&stage.local(), "bdp-status", 0, &bdp_answer(false));
             assert_eq!(stage.machine().yardr(), Ok((stage.local(), None)));
             assert!(!kept.exists() && !stage.at("own").join(VERSION_FILE).exists());
             let calls = fs::read_to_string(stage.at("home/.local/bin/calls")).unwrap();
@@ -1955,7 +1937,6 @@ mod tests {
         // old one, so both stay.
         let stage = Stage::new();
         let kept = stage.kept(0, &with_services(true, false));
-        standin::answers(&stage.local(), "bdp-status", 0, &bdp_answer(false));
         standin::answers(
             &stage.local(),
             "daemon-install.1",
@@ -1979,7 +1960,6 @@ mod tests {
         // executable in place and reaches the person in the same note.
         let stage = Stage::new();
         let kept = stage.kept(0, &with_services(false, false));
-        standin::answers(&stage.local(), "bdp-status", 0, &bdp_answer(false));
         let marker = kept.with_file_name(VERSION_FILE);
         fs::remove_file(&marker).unwrap();
         fs::create_dir(&marker).unwrap();

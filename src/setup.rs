@@ -261,9 +261,9 @@ impl Yardr {
     }
 
     /// Starts what does not run, and installs the login services: herdr's
-    /// server's and the daemon's, with the web view's and the BDP
-    /// server's where their settings name an address. One that is
-    /// installed already is found, not installed again.
+    /// server's and the daemon's, with the web view's where its setting
+    /// names an address. One that is installed already is found, not
+    /// installed again.
     pub fn up_login(&self) -> Result<Up, String> {
         let ran = self.run(&["up", "--login"], &[])?;
         if let Some(error) = ran.error() {
@@ -334,26 +334,6 @@ impl Yardr {
         self.run(&["web", "install"], &[])?
             .done("web install")
             .map(|_| ())
-    }
-
-    /// Installs the BDP server's login service, or writes it anew: its
-    /// file names the yardr that runs this. The address is the yard's
-    /// own: its setting's, where it names one.
-    pub fn bdp_install(&self) -> Result<(), String> {
-        self.run(&["bdp", "install"], &[])?
-            .done("bdp install")
-            .map(|_| ())
-    }
-
-    /// What of the BDP server runs, and what of it starts at login.
-    /// `status` carries no BDP service, so its server is asked itself.
-    pub fn bdp_status(&self) -> Result<BdpStatus, String> {
-        let ran = self.run(&["bdp", "status"], &[])?;
-        if let Some(error) = ran.error() {
-            return Err(error);
-        }
-        serde_json::from_value(ran.json)
-            .map_err(|err| format!("yardr bdp status answered what footplate cannot read ({err})."))
     }
 
     /// Read one registration using the same home as the local yard switch.
@@ -1272,7 +1252,7 @@ struct WebRuns {
 }
 
 /// A login service as yardr reports one: the daemon's, the web view's,
-/// the BDP server's, or herdr's server's.
+/// or herdr's server's.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Service {
     /// The system has a service manager yardr writes to.
@@ -1323,16 +1303,6 @@ impl Status {
         self.daemon_service().installed
             && (self.herdr_service().installed || !self.herdr_service().foreign.is_empty())
     }
-}
-
-/// `yardr bdp status --json`: whether the BDP server runs, and its login
-/// service.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct BdpStatus {
-    #[serde(default)]
-    pub running: bool,
-    #[serde(default)]
-    pub service: Service,
 }
 
 /// What `status` came to instead of the yard: the home holds no yard, or
@@ -1456,7 +1426,7 @@ impl Agent {
 /// found or left.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct LoginUnit {
-    /// herdr, daemon, web, bdp.
+    /// herdr, daemon, web.
     #[serde(default)]
     pub part: String,
     /// What this run did: installed, found or left. Empty with an error.
@@ -1482,7 +1452,6 @@ impl LoginUnit {
             "herdr" => "herdr's server",
             "daemon" => "daemon",
             "web" => "web view",
-            "bdp" => "BDP server",
             part => part,
         };
         if let Some(error) = self.error.as_deref() {
