@@ -1387,9 +1387,9 @@ Platform surface:
   The host waits for the status pipe and checks the child's sandbox before
   giving it the request. `scripts/test-view-cage-mac.py` drives both profiles
   with `scripts/view-cage-mac.c` and the GPU profile with Signalbox.
-- `src/plugins.rs` checks the signed catalog, `FPLVIEW1` envelope,
-  platform, checksum and paths, and stages a Lines view before replacing
-  its package. Only debug builds can use a demo key. Launching is separate
+- `src/plugins.rs` checks the signed catalog (its signature by
+  `src/release.rs`), `FPLVIEW1` envelope, platform, checksum and paths, and
+  stages a Lines view before replacing its package. Launching is separate
   from installing. On Linux `Plugin::launch` calls `Plugin::command` to
   check the package again and unpack it for this launch. `linux::command`
   builds the bubblewrap arguments from the manifest, stage and device
@@ -1512,6 +1512,10 @@ Setup, release and tests:
   an older footplate kept, and runs yardr's installer from yardr.dev; fetches
   `yardr doctor`-named programs by checksum; and asks the yardr its version,
   for the About card.
+- `src/release.rs`: yardr's release key, and the check of a minisign
+  signature against it, which `src/plugins.rs` holds a view's catalog to.
+  Only debug builds can use a demo key. The words of a refusal are the
+  caller's.
 - `src/update.rs`: whether a newer footplate is out: the version yardr.dev's
   `latest.json` names, held to a release's form (`named`, `newer`), when to
   ask again (`due`), and what a check reaches outside with (`Checks`, in

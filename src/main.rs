@@ -53,6 +53,7 @@ mod plugins;
 mod netns;
 mod notify;
 mod pake;
+mod release;
 mod save;
 mod select;
 mod session;
