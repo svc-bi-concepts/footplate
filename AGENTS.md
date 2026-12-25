@@ -1214,8 +1214,11 @@ The window, its state and the yard:
     a provider in use that is not signed in has one with no window. The yard's
     own login is signed in to from its card (`sign_in_of`,
     `sign_in_from_usage`): the yard files the step's card, which `step_card_in`
-    opens in Decide while the panel stands. The rows, rings and notes are plain
-    functions.
+    opens in Decide while the panel stands, also one that was put aside, for
+    which the whole queue is read (`Model::seek_provider_card`). A login the
+    yard led that failed is a notice (`Model::sign_in_failed`), and what is said
+    of a command that failed is its end (`model::why_failed`). The rows, rings
+    and notes are plain functions.
   - `src/window/views.rs`: the rail's views (`View`, `plugin_rail`: the
     enabled Lines views among them), and the round the brackets step
     (`next_stop`), in which Work stands first and the Pages last. What the

@@ -4559,6 +4559,9 @@ impl Footplate {
         }
         self.schedule_return_in(session, cx);
         self.step_card_in(session, cx);
+        if open && !history {
+            self.change_in(session, cx, Model::seek_provider_card);
+        }
         self.invite_card_in(session, cx);
         if history {
             self.open_wanted_in(session, stamp, cx);
@@ -4591,6 +4594,20 @@ impl Footplate {
             // It opens as the yard files it, whatever is pressed then.
             self.card_shows(cx);
             self.filed_from = view.then_some(model::Show::Providers);
+            return;
+        }
+        // The one that stands may have been put aside: it opens from there.
+        if let Some((bead, ask)) = model.provider_card_aside() {
+            self.usage_open = false;
+            let (view, handle) = (cx.entity().downgrade(), self.handle);
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    view.update(cx, |this, cx| {
+                        this.open_answer(bead, ask, window, cx);
+                        this.card_shows(cx);
+                    })
+                });
+            });
         }
     }
 
