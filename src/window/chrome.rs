@@ -2427,6 +2427,24 @@ impl Footplate {
                         });
                         effects.extend(model.open_context("footplate", "default", "task", "new"));
                     }
+                    // A stage's beads, each with why it stands still.
+                    #[cfg(debug_assertions)]
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("names-stage") {
+                        self.context = Some(super::context::ContextOpen {
+                            subject: crate::model::ContextSubject::Stage {
+                                depot: "shop".into(),
+                                flow: "starter.default".into(),
+                                flow_type: "".into(),
+                                stage: "new".into(),
+                            },
+                            tab: super::context::ContextTab::Beads,
+                            served_open: false,
+                            stage_whole: false,
+                            prompt_whole: false,
+                            role_whole: false,
+                        });
+                        effects.extend(model.open_context("shop", "starter.default", "", "new"));
+                    }
                     // The stage file's shots open the drawer on the pack's
                     // flow at new, on its Stage tab, over the depot's page;
                     // the review's opens the editor over it once the line
@@ -2774,6 +2792,11 @@ impl Footplate {
                                 let at = ("footplate".to_string(), "/new".to_string());
                                 self.routing_opened.insert(at);
                             }
+                        }
+                        Ok("names-routing") => {
+                            self.agents_open = true;
+                            self.agents_entry = YardEntry::Routing;
+                            self.routing_depot = Some("shop".to_string());
                         }
                         // The Routing frame: stage new, the third band's
                         // ⋯ open, as a press would leave it.
@@ -10555,6 +10578,11 @@ fn shot_selected() -> Option<Selected> {
         | Ok("lines-served") => return Some(Selected::Arrivals),
         Ok(state) if state.starts_with("lines-all-yards") => {
             return Some(Selected::AllYards);
+        }
+        Ok("names-all-yards") => return Some(Selected::AllYards),
+        Ok("names-flow" | "names-stage") => {
+            let flow = "starter.default".into();
+            return Some(Selected::Flow("shop".into(), flow, "".into()));
         }
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),

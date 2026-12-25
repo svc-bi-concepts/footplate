@@ -529,6 +529,13 @@ and a harness are found, and off until then with Check Again beside it.
 
 ## Lines
 
+A stage and a flow are shown by their plain names (`src/names.rs`,
+[the table](window.md#names)), in Title Case, with the id as a tooltip's quiet
+line; the id itself stands in every field, copied command and piece of Build.
+Why a bead stands still ends its quiet line, in `faint` as any wait and in the
+accent only where it waits on the reader. It is never a colour of failure, and
+one that ends by itself says so.
+
 With several yards All Yards is the first row, over the Depots head, with the
 beads in transit of all of them. Its pane has a head for each yard, its mark
 (`yard_mark`) and its name with the switcher's waiting number, over rows of the

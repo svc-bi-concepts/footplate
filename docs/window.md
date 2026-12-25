@@ -109,7 +109,8 @@ Change`). On a Mac the Dock icon's menu lists the yards.
 it: the rail's, each open question put to you, the conversations, the flows,
 the other yards, and the pages of Yard and of the settings. A few letters of a
 name leave the rows that match, the arrows or `tab` walk them, and Enter or a
-press goes there. On a question it opens the card and answers nothing, and an
+press goes there. A flow is found by [its name](#names) and by its id. On a
+question it opens the card and answers nothing, and an
 Enter still held down there answers nothing either: a key that did one thing
 does no other until you let it go. `esc`, the key again or a press outside
 leaves everything as it was.
@@ -854,6 +855,76 @@ on a depot opens its page, which has a track for each of its flows. **No
 Flow** holds the beads that travel with no flow, and **Quiet Depots** and an
 open depot's **Quiet Lines** fold what holds nothing.
 
+#### Names
+
+Stages and flows read by plain names wherever they are only shown. The names
+are Footplate's own and nothing in the yard is renamed: the id is under the
+pointer (`In yardr: new`).
+
+| Stage | Reads |
+|---|---|
+| `backlog`, `intake` | Backlog |
+| `new`, `open`, `make` | Build |
+| `review` | Review |
+| `review-security` | Security Review |
+| `clear`, `in-pr`, `pick` | Approve |
+| `approved`, `land` | Merge, or Approve where a person works the stage |
+| `merge` | Resolve Conflict |
+| `decide` | Question |
+| `push` | Hand Back |
+| `returned` | Handed Back |
+| `merged`, `closed` | Done |
+
+| Flow | Reads |
+|---|---|
+| `starter.default` | Code Change |
+| `starter.train` | Large Code Change |
+| `footplate.intake` | Work for Another Yard |
+| `footplate.short` | Footplate Change |
+| `it-ship` | Code Change with Release |
+| `dir.default` | Document Change |
+| `dir.train` | Large Document Change |
+| `prospect.deliverable` | Client Deliverable |
+| `incident` | Incident |
+| `home` | Home Tasks |
+
+Any other name is shown as it is. `new` reads Build only where agents or a
+script work it and a review comes after it in the same line. Two stages of one
+line that would read the same keep their ids beside the name: `Approve
+(clear)`, `Approve (approved)`. A yard-wide stage of [Routing](#routing) has a
+name where all lines give it the same one. Where a stage's line is not known,
+as at another yard, `new`, `approved` and `land` keep their ids.
+
+The id stands as it is wherever you type, edit or send one: in
+[Build](#build), the forms for a route and a stage file, the moves the yard
+offers, a mail about a bead, and in every command and id that is copied. Go to…
+and the switcher's search find both the name and the id.
+
+#### Why a bead stands still
+
+A bead that nobody works says why, in its row, in All Yards, on its card, in
+the sidebar and on its page, where the yard tells it:
+
+- `held by yardmaster`, `blocked by yd-4f2a`, `waits for jo`, as the yard
+  remarks it
+- `waits for your answer`: a question on it is put to you
+- `no route takes it`: no rule of the yard takes a bead like it at its stage
+- `group reviewers is paused`, or `waits for group reviewers` where the yard
+  could not start it there and does not say how the group stands
+- `waits for a seat, starts by itself`: the group's agents are all taken
+- `waits for the machine, starts by itself` and `waits for a usage limit until
+  16:07, starts by itself`: a condition of its route is not met
+- `waits for its route’s condition, starts by itself` where the yard tells this
+  device no more than that, and `waits for the usage limits to be read, starts
+  by itself`
+
+`starts by itself` means just that: nobody has to do anything. What exactly is
+not met stands in the yard's words under the pointer, and in full in the sidebar
+and on the bead's page (`Machine's load window is 91% used, the route asks
+under 80`). Where the yard gives no reason, as an older yardr does, the row
+gives none. A question put to somebody else at a stage that agents work is one
+the yard does not tell in its lines: the bead's own page shows it.
+
 <a id="all-yards"></a>
 **All Yards** lists the beads under way in every yard of the switcher, in the
 order of the settings' list. Each yard has its name and its colour with how
@@ -891,7 +962,8 @@ whichever yard is open, and leaves All Yards open, but for **Open** and
 
 Under them stands what can't be done now and why, in the yard's words: held
 and by whom, blocked by which bead, a question that waits on somebody else,
-who works it, at another yard, or that you are not the yard's operator or its
+who works it, at another yard, [what it waits for](#why-a-bead-stands-still),
+or that you are not the yard's operator or its
 yardr is too old. Where the yard gives no cause, the line says only that it
 offers you no move.
 

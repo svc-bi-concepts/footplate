@@ -2830,6 +2830,7 @@ mod tests {
     mod people;
     mod pieces;
     mod place;
+    mod plain_names;
     mod providers_page;
     mod rail_frame;
     mod rail_usage;

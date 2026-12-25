@@ -3560,7 +3560,7 @@ impl Footplate {
                     .max_w(relative(0.5))
                     .truncate()
                     .overflow_hidden()
-                    .child(stage_name),
+                    .child(text_measured(&format!("{id} name"), stage_name)),
             )
             .child(count_chip(count, palette).flex_none().debug_selector({
                 let key = format!("flow group count {} {} {count}", flow.name, stage.stage);
@@ -3664,7 +3664,11 @@ impl Footplate {
                         Some(waits)
                     }
                     None if you => Some((remark.as_str(), true)),
-                    None if parts.is_empty() && !remark.is_empty() => {
+                    // Why it stands still, in the yard's words. That it is late
+                    // is no reason, and is said where nothing else is.
+                    None if !remark.is_empty()
+                        && (parts.is_empty() || !bead.working && !model::is_late(&remark)) =>
+                    {
                         Some((remark.as_str(), false))
                     }
                     waits => waits,

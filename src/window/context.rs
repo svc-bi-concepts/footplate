@@ -964,7 +964,7 @@ impl Footplate {
                             .truncate()
                             .text_size(rems(TYPE_TITLE))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(shown.clone()),
+                            .child(super::ui::text_measured("context head", shown.clone())),
                         "context stage name".to_string(),
                         &shown,
                         stage,
