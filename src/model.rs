@@ -14833,7 +14833,9 @@ impl ReviewPart {
 }
 
 /// The bead that carries `save` where the yard cannot save it: its title,
-/// and the flow and each text whole, for a builder to put in force.
+/// and the flow and each text whole, for a builder to put in force. The title
+/// is plain text. The body is Markdown that a builder reads as instructions,
+/// so each name the yard gave is a code span there.
 pub fn flow_save_bead(save: &FlowSave, flow: &LineFlow) -> (String, String) {
     let place = place_words(&save.depot, &save.bead_type);
     let stages: Vec<&str> = save.files.iter().map(|file| file.stage.as_str()).collect();
@@ -14844,12 +14846,18 @@ pub fn flow_save_bead(save: &FlowSave, flow: &LineFlow) -> (String, String) {
             build_names(&stages)
         ),
     };
+    let depot = markdown_code_span(&save.depot);
+    let kind = match save.bead_type.as_str() {
+        "" => String::new(),
+        kind => markdown_code_span(kind),
+    };
     let mut body = format!(
-        "Put the change below in force for {place}. Its flow was {}, from {}, when the change was written: compare it with what stands now and keep what changed since.",
-        flow.name,
+        "Put the change below in force for {}. Its flow was {}, from {}, when the change was written: compare it with what stands now and keep what changed since.",
+        place_words(&depot, &kind),
+        markdown_code_span(&flow.name),
         match flow.source.as_str() {
-            DRAFT_SOURCE => "the depot's own",
-            source => source,
+            DRAFT_SOURCE => "the depot's own".to_string(),
+            source => markdown_code_span(source),
         }
     );
     if let Some(flow) = &save.flow {
@@ -14862,7 +14870,7 @@ pub fn flow_save_bead(save: &FlowSave, flow: &LineFlow) -> (String, String) {
     for file in &save.files {
         body.push_str(&format!(
             "\n\nThe instructions of the stage {}, whole:\n\n{}",
-            file.stage,
+            markdown_code_span(&file.stage),
             markdown_block(&file.text)
         ));
     }
@@ -18479,6 +18487,47 @@ mod tests {
             "{body}"
         );
         assert!(!body.contains("memo` [click](https://example.test)\nnext"));
+    }
+
+    #[test]
+    fn a_flow_save_bead_keeps_yard_names_as_markdown_data() {
+        let [depot, kind, name, source, stage] = ["depot", "kind", "flow", "source", "stage"]
+            .map(|word| format!("{word}` [click](https://example.test)"));
+        let mut save = FlowSave {
+            depot: depot.clone(),
+            bead_type: kind.clone(),
+            read: "1".into(),
+            flow: None,
+            files: vec![FlowText {
+                stage: stage.clone(),
+                text: "Start here.\n".into(),
+                read: "2".into(),
+            }],
+        };
+        let mut flow = LineFlow {
+            name: name.clone(),
+            source: source.clone(),
+            ..LineFlow::default()
+        };
+        let [depot, kind, name, source, stage] =
+            [depot, kind, name, source, stage].map(|value| markdown_code_span(&value));
+        let (_, body) = flow_save_bead(&save, &flow);
+        let opening = format!(
+            "Put the change below in force for {kind} beads in {depot}. Its flow was {name}, from {source}, when"
+        );
+        assert!(body.starts_with(&opening), "{body}");
+        let over_text = format!("The instructions of the stage {stage}, whole:");
+        assert!(body.contains(&over_text), "{body}");
+
+        // A draft's source is in footplate's own words, and the depot's own
+        // flow, which has no type, is for the depot alone.
+        save.bead_type.clear();
+        flow.source = DRAFT_SOURCE.into();
+        let (_, body) = flow_save_bead(&save, &flow);
+        let opening = format!(
+            "Put the change below in force for {depot}. Its flow was {name}, from the depot's own, when"
+        );
+        assert!(body.starts_with(&opening), "{body}");
     }
 
     #[test]
