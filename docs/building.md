@@ -510,13 +510,7 @@ Save, and the MP4 with Play),
 them), `mail` (a mail with
 a page and an image), `image` (that mail's image open full size over
 the window, with its Save beside the ×), `image-menu` (that mail's picture
-with the menu a right-click on it opens), `mail-refused` (that mail, its
-page alone, on a yard whose web view answers the edge's login, which no
-browser opening it carries the token for: the page's row says the web view
-is behind a login, with no Open), `mail-edge` (that mail, its page alone, on
-a far yard whose web view is the browser's address at the edge,
-`https://my.yardr.dev/y/mac/`: the page's row carries Open, and nothing
-is asked of the edge), `run` (an
+with the menu a right-click on it opens), `run` (an
 open card of a run ask: the forged one of the run card's test, whose
 question forges the yard's lines, and which carries two files), `run-texts`
 (that card with its tap open, each file under its name), `frame` (a short-command run ask

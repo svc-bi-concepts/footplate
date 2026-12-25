@@ -2611,7 +2611,7 @@ impl Footplate {
                             .when(n.read, |el| el.text_color(palette.faint))
                             .child(n.text),
                     )
-                    // A hook delivery's files, as a mail's are drawn.
+                    // A hook delivery's files, as a note's are drawn.
                     .children(n.files.iter().map(|file| {
                         div()
                             .pl_4()

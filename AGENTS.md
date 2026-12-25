@@ -277,10 +277,14 @@ The window, its state and the yard:
     the save itself (`save_picture`), which `src/save.rs` writes off the
     window's thread; a page's or a file's row has Save in every state of the
     web view (`save_file`, the bytes asked of the yard by `Client::blob`), and
-    an MP4's has Play (`play_film`: the same save, then `Means::open` on the
-    copy, kept by hash in `Footplate::films` as a `rail.rs` `Film`, and only
-    under a name `save::is_mp4` takes). The thread's mail is gpui's `list` (`Footplate::mail`,
-    a `ListState`), whose items are the line above the oldest mail and then
+    an MP4's has Play (`open_file`: the same save, then `Means::open` on the
+    copy, kept by hash in `Footplate::copies` as a `rail.rs` `SavedCopy`, and
+    only under a name `save::is_mp4` takes). A mail's files are `mail_file`'s
+    rows, which ask nothing of the web view, since it serves a mail's file only
+    to a browser signed in as the person: Open there is `open_file` too, for a
+    type and a name `save::opens` takes together and bytes `save::holds` finds
+    to be of that type, and a page or any other file has Save alone. The
+    thread's mail is gpui's `list` (`Footplate::mail`, a `ListState`), whose items are the line above the oldest mail and then
     the conversation's rows (a day's break, a head, a body: `MailRows`),
     made by `mail_item` for the rows in view alone: what a frame costs does
     not grow with the mail the window holds, which typing in a long
@@ -1179,7 +1183,8 @@ Text and drawing helpers:
   the name it goes under (the file's own, held to the yard's rule for names
   that `src/draft.rs` keeps and, on Windows, to what that system keeps a file
   under: no device's name, `:` or `< > " | ? *`, else its hash and format),
-  and the write, which creates each file or fails, so that no file is
+  which of a mail's files the system may be asked to open (`OPENED`, `opens`,
+  `holds`), and the write, which creates each file or fails, so that no file is
   overwritten and no link followed, and numbers a taken name (`name (2).png`:
   a file, a folder or a link to one stands there). The folder is
   `Means::downloads`; under test it is none, so a test never writes the

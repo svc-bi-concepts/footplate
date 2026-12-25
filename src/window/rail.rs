@@ -28,15 +28,19 @@ pub(crate) enum Picture {
     },
 }
 
-/// What became of a mail's or a note's film, by its hash, once Play or Save
-/// was pressed on its row.
+/// What became of a file that Play or Open hands to the system, by its hash,
+/// once one of them or Save was pressed on its row.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Film {
+pub(crate) enum SavedCopy {
     /// The yard is asked for it, or it is being written.
     Fetching,
-    /// Where it was written, under a name the system may be asked to play
-    /// (`save::is_mp4`).
+    /// Where it was written, under a name the system may be asked to open
+    /// (`save::is_mp4` for a film, `save::opens` for a mail's file).
     Saved(PathBuf),
+    /// Where it was written, but not to be opened: its bytes are not of its
+    /// type (`save::holds`). Kept so that a second press says so again and
+    /// writes no second copy.
+    NotOpened(PathBuf),
 }
 
 impl Picture {

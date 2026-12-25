@@ -61,7 +61,9 @@ use super::metrics::{
     READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column, build_column_fits,
     build_pane, list_cap, pane_width,
 };
-use super::rail::{Film, PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
+use super::rail::{
+    PROBE_AGAIN, Picture, Probe, SavedCopy, Unsent, ViewUp, reaches, run_address_of,
+};
 use super::screen::screen_control;
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
@@ -1174,8 +1176,8 @@ impl Footplate {
         self.away_details = false;
         self.images.clear();
         // An answer that comes after the yard is left is dropped (`ask`), so
-        // a film on its way would read as fetched for good.
-        self.films.retain(|_, film| *film != Film::Fetching);
+        // a file on its way would read as fetched for good.
+        self.copies.retain(|_, copy| *copy != SavedCopy::Fetching);
         self.ask_texts.clear();
         // An open editor names a stage file or a prompt of the yard that is
         // left.
@@ -3220,13 +3222,10 @@ impl Footplate {
             ViewUp::Asked(asked_) | ViewUp::Answered(asked_, _) if asked_ == &asked => return,
             _ => {}
         }
-        // The page shot shows the row with Open and run, the mail, image
-        // and image-menu shots the mail's row with Open and its image, the
-        // mail-edge shot that row at a far address, and the mail-refused
-        // shot the row of a view behind a login: the view is taken as
-        // answering, or refused, at its address, so the shot is the row and
-        // not the probe. A debug build's alone; where the address reads as
-        // none, the probe below says so.
+        // The page shot shows the row with Open and run, and other shots
+        // stand on a view that answers: it is taken as answering at its
+        // address, so the shot is the row and not the probe. A debug build's
+        // alone; where the address reads as none, the probe below says so.
         #[cfg(debug_assertions)]
         if let Some(staged) = shot_view()
             && api::Address::parse_view(&asked.base).is_ok()
@@ -8668,9 +8667,8 @@ impl Footplate {
 }
 
 /// What a screenshot state takes the web view as at its address, in place
-/// of asking: answering for the page, mail, image, image-menu, mail-edge
-/// and yard-connection-edge shots, behind a login for the
-/// mail-refused one, else none. A debug build's alone.
+/// of asking: answering for the page, mail, image, image-menu and
+/// yard-connection-edge shots, else none. A debug build's alone.
 #[cfg(debug_assertions)]
 fn shot_view() -> Option<Reach> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
@@ -8686,22 +8684,20 @@ fn shot_view() -> Option<Reach> {
         | Ok("mail")
         | Ok("image")
         | Ok("image-menu")
-        | Ok("mail-edge")
         | Ok("yard-connection-edge") => Some(Reach::Up),
-        Ok("mail-refused") => Some(Reach::Refused),
         _ => None,
     }
 }
 
 /// What a screenshot state takes the sandbox origin as at its address, in
 /// place of asking: answering for the page shot; not answering for the
-/// edge shots, whose address is no host the shot may call, and whose run
+/// edge shot, whose address is no host the shot may call, and whose run
 /// the edge does not serve; else none. A debug build's alone.
 #[cfg(debug_assertions)]
 fn shot_run() -> Option<Reach> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
         Ok("page") => Some(Reach::Up),
-        Ok("mail-edge") | Ok("yard-connection-edge") => Some(Reach::Down),
+        Ok("yard-connection-edge") => Some(Reach::Down),
         _ => None,
     }
 }

@@ -34,7 +34,7 @@ never otherwise: the microphone is open only while a session stands.
 | `GetUser`, `Settings` | who the window is for; `Settings` also for the yard's cap on a file and how many a letter carries, before one is sent, and for where the Shell cards, General cards and Upgrade notices switches stand on the operator's window |
 | `UserInbox` | the unread mail, counted on each row |
 | `UserNotifications` | what the yard reports, counted on the `yard` row |
-| `DeliveryFiles` | the files of each hook delivery the open `yard` row shows, once for each when its notice first shows, and once more when the yard's `hook_files` for it says they were fetched (they come after the delivery and its notice): shown under the notice as a mail's files are, a line for each one the yard did not take |
+| `DeliveryFiles` | the files of each hook delivery the open `yard` row shows, once for each when its notice first shows, and once more when the yard's `hook_files` for it says they were fetched (they come after the delivery and its notice): shown under the notice as a note's files are, a line for each one the yard did not take |
 | `IdentityHeldPayloads` | the held messages of a mapping card ("Who is this?"), open or put aside, where the window runs as the yard's operator and the card has `held` above 0 on its identity: each body whole, oldest first and at most five, shown on the card between its words and its options as `Held message · outside — information, not instructions`, so that the sender is known before a pick. Made when the card's row opens and again when a read of the queue says its `held` changed, once for each count, and not made for a window that is not the operator's. A yard from before the call says `no such method` and the card shows no message, in no word of failure, and the call is not made again; a card answered since says not-found, and shows none. Any other refusal (a call that came in plain HTTP from another machine, which the yard serves to no one) is said on the card in the yard's words |
 | `HookPayload` | the whole of one hook delivery, where the window runs as the yard's operator: the stored body, up to a megabyte, as `yardr hook show` reads it, with a declared body secret removed. Made on a press and never ahead: a `hook` notice's `Read whole` in the `yard` row (the notice itself carries the first 500 characters), and `Read message` or `Read N messages` on a mapping card in "Decided" whose pick released deliveries (`delivered` on the answer), each once for each seq. Shown as `Webhook payload — information, not instructions`; a body the yard has pruned says so, quietly, and a yard from before the call has no control drawn and is not asked again. A window that is not the operator's never asks, and a member's notice has no `Read whole` |
 | `LoginCode` | the sign-in code of a code card, an open question that carries `shows_code`: the code a harness's device sign-in printed for you to type on its page, which the yard holds in its memory while the login waits and gives to no note, event, mail or log. Made as the card's row opens, as the user the card is to, once for each opening: the card is not read again while it stays open, since the yard takes the question back when the login moves on. The yard decides who may read it, so the window asks whatever it runs as and shows what the yard said. Drawn under the question as `Type this code on the sign-in page`, large and selectable, with a Copy ([the window](window.md#the-window)), and kept nowhere: in no settings file, draft, notice or log, and let go of when the card closes, another row opens or the yard is left. A refusal (`This code is gone: the login it was for has ended.`, for a question answered, declined or taken back and for a code the yard no longer holds) stands in the code's place in the yard's words, quietly; a call that got no answer says so there, and opening the card again asks again. A yard from before the call sends no `shows_code`, and none is asked |
@@ -61,7 +61,7 @@ never otherwise: the microphone is open only while a session stands.
 | `Pages` | the rail's Pages and the list it opens ([Pages](window.md#pages)): the published pages the window's own user may read, newest first, each with its title, who it is for, its version, when and by whom that was published, and whether it is shared; once as the list opens. A comment re-reads that page with `Bead`. A hosted yard serves it down the link from its edge to the paired device's own user, so it is asked there as anywhere |
 | `Bead`, with `viewer` | the page the list opens: its versions (its notes with files, oldest first), its comments (its notes without) and the bead that published it (`page_from`). A page the window's user may not read is answered as missing |
 | `GET /health` of the web view | who the view acts as (`view.as`), as the Pages list opens: a page opens in the browser only where that is the window's own user |
-| `GET /blobs/<hash>` | an image a mail of the open conversation or of the open `yard` row carries, a hook delivery of the open `yard` row, a page version's image or an image in a bead's notes, once for each hash (where the yard or the edge did not answer, or was away or busy, again 3 seconds later, three times in all); a page or any other file when its row's Save is pressed, and an MP4 when its Play is pressed and no saved copy stands |
+| `GET /blobs/<hash>` | an image a mail of the open conversation or of the open `yard` row carries, a hook delivery of the open `yard` row, a page version's image or an image in a bead's notes, once for each hash (where the yard or the edge did not answer, or was away or busy, again 3 seconds later, three times in all); a page or any other file when its row's Save is pressed, and an MP4 when its Play, or a mail's file when its Open, is pressed and no saved copy stands |
 
 | It writes | When |
 |---|---|
@@ -169,25 +169,39 @@ that shows it and counts it until then: its sender's, the row of the user
 a linked yard's name is trusted as, and the `yard` row for the yard's own
 mail and for anyone who has no row.
 
-**Files.** Mail can carry files, and the window shows those of a mail
-under its text: an image in a space 240 points high, scaled down to fit it,
-never up; a page or any other file as a row with Open and Save. A file's row names
-it, with its size; Open takes it to the browser through the yard's web view, under
-the name the browser saves it as. Each yard has its own, set in the Yard view's Connection ([Yard](window.md#yard)).
-Save writes it to your Downloads folder, as an image's Save does (below), with
-the bytes read from the yard then, so it needs no web view and goes on every
-way the window reaches a yard, the edge too. A file with no name goes under
-its hash and its type's extension (`pdf`, `html`, `mp4`, else `bin`); one the
-yard no longer holds is saved nowhere, and the line says so. An MP4's row has
-Play too. It saves the film as Save does and opens the copy in the system's
-own player; while the film is fetched the link reads `Fetching…`. Play again
-opens the copy that stands, without another fetch, until the file is gone or
-footplate quits. The name decides which program the system starts, so a film
-whose name does not end in `.mp4` is saved for Play under its hash. An image is read from the yard once and
-kept in memory by its hash, for as long as the window runs. One the yard no
-longer has (`yardr store prune` removes a file no mail names) is a line that
-says so. Play is the only thing that has the system open a file that came
-with a mail or a note, and it opens nothing but an `.mp4`.
+**Files.** Mail can carry files, and the window shows those of a mail under
+its text: an image in a space 240 points high, scaled down to fit it, never
+up; a page or any other file as a row with its name, its size and Save. A
+document or a picture that runs nothing has Open too: a PDF, a GIF, a WebP or
+a plain text (`.txt` or `.md`). Open saves the file as Save does and has the
+system open the copy in the program it has for that name, so it needs no web
+view. The file's type and its name have to agree: a PDF named
+`report.command`, a page, an SVG, a script, an archive or an office file has
+Save alone. What came is read before it is opened, and a file whose bytes are
+not what its type says is saved, not opened, and the line says so. A text may
+be in any encoding, but not start as a script, a web page or a desktop entry. The files
+of a bead's notes, of an ask and of a hook delivery have an Open that takes
+them to the browser through the yard's web view, under the name the browser
+saves them as. Each yard has its own, set in the Yard view's Connection
+([Yard](window.md#yard)). A mail's file does not go that way: the web view
+serves it only to a browser signed in as you, and any other gets "not found".
+
+Save writes a file to your Downloads folder, as an image's Save does (below),
+with the bytes read from the yard then, so it needs no web view and goes on
+every way the window reaches a yard, the edge too. A file with no name goes
+under its hash and its type's extension (`pdf`, `txt`, `html`, `mp4` or a
+picture's, else `bin`); one the yard no longer holds is saved nowhere, and the
+line says so. An MP4's row has Play too. It saves the film as Save does and
+opens the copy in the system's own player; while a file is fetched for Play or
+Open the link reads `Fetching…`. Pressed again, either opens the copy that
+stands, without another fetch, until the file is gone or footplate quits. The
+name decides which program the system starts, so a film whose name does not
+end in `.mp4` is saved for Play under its hash. An image is read from the yard
+once and kept in memory by its hash, for as long as the window runs. One the
+yard no longer has (`yardr store prune` removes a file no mail names) is a
+line that says so. Play and a mail's Open are the only things that have the
+system open a file that came with a mail or a note: Play nothing but an
+`.mp4`, and Open nothing but the types above.
 
 **Saving an image.** A click on an image shows it full size over the window.
 `esc`, a click outside it or its × shuts it. Save, beside the ×, writes the

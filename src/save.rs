@@ -49,7 +49,10 @@ pub fn extension(mime: &str) -> &'static str {
     match mime {
         "image/png" => "png",
         "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
         "application/pdf" => "pdf",
+        "text/plain" => "txt",
         "text/html" => "html",
         "video/mp4" => "mp4",
         _ if mime.starts_with("image/") => "img",
@@ -64,6 +67,98 @@ pub fn extension(mime: &str) -> &'static str {
 pub fn is_mp4(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+}
+
+/// The types of a mail's file that the system may be asked to open, each
+/// with the endings it is opened under: documents and pictures that a program
+/// shows and the system does not run. A PDF can carry a script, which is its
+/// reader's to hold back. A PNG and a JPEG are not here, since the window
+/// draws them itself. A page, an SVG, an archive and an office file are left
+/// out on purpose, since what they carry runs with more freedom.
+const OPENED: [(&str, &[&str]); 4] = [
+    ("application/pdf", &["pdf"]),
+    ("image/gif", &["gif"]),
+    ("image/webp", &["webp"]),
+    ("text/plain", &["txt", "md"]),
+];
+
+/// Whether a file of the type `mime`, saved under `name`, is one the system
+/// may be asked to open: the type is one of `OPENED` and the name ends as that
+/// type does, in any case. Both are asked, since the name is the sender's
+/// word and picks the program the system starts, and the type alone would open
+/// a PDF sent as `report.command` under that name.
+pub fn opens(mime: &str, name: &str) -> bool {
+    let mime = mime.split(';').next().unwrap_or_default().trim();
+    let ext = Path::new(name).extension().unwrap_or_default();
+    OPENED.iter().any(|(kind, endings)| {
+        *kind == mime
+            && endings
+                .iter()
+                .any(|ending| ext.eq_ignore_ascii_case(ending))
+    })
+}
+
+/// Whether `bytes` are what the type `mime` of `OPENED` says, read from the
+/// bytes themselves: some systems pick the program by what a file holds and
+/// not by its name, and the type is only what the yard passed on. A text is in
+/// any encoding, since an old one is a text all the same, has no NUL, which
+/// what is no text has, and does not start as a script, as a page or a drawing
+/// or as a desktop entry does (`starts_as_text`).
+pub fn holds(mime: &str, bytes: &[u8]) -> bool {
+    match mime.split(';').next().unwrap_or_default().trim() {
+        "application/pdf" => bytes.starts_with(b"%PDF-"),
+        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+        "text/plain" => {
+            let text = text_of(bytes);
+            !text.contains('\0') && starts_as_text(&text)
+        }
+        _ => false,
+    }
+}
+
+/// `bytes` read as a text: UTF-16 where they begin with its mark, as Windows
+/// writes it, else UTF-8 with a mark for each byte that is none.
+fn text_of(bytes: &[u8]) -> String {
+    let units = |read: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| read(*pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xff, 0xfe, ..] => units(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => units(u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// Whether `text` starts as none of what a system runs or a browser draws: a
+/// script, a desktop entry, a page or a drawing. A `<` alone is none of them:
+/// a quoted mail begins with an address in angle brackets.
+fn starts_as_text(text: &str) -> bool {
+    let start: String = text
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .chars()
+        .take(20)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    ![
+        "#!",
+        "[desktop entry]",
+        "<!",
+        "<?",
+        "<html",
+        "<head",
+        "<body",
+        "<script",
+        "<svg",
+    ]
+    .iter()
+    .any(|head| start.starts_with(head))
 }
 
 /// The name the picture `hash` is saved under: the name its file was sent
@@ -264,6 +359,97 @@ mod tests {
         }
     }
 
+    /// Only a type of the list under an ending of that type is opened: the
+    /// type alone and the name alone are each the sender's to choose.
+    #[test]
+    fn a_mail_s_file_opens_by_its_type_and_its_name_together() {
+        for (mime, name, opens_it) in [
+            ("application/pdf", "report.pdf", true),
+            ("application/pdf", "Report.PDF", true),
+            ("application/pdf; version=1.7", "report.pdf", true),
+            ("image/gif", "fence.gif", true),
+            ("image/webp", "fence.webp", true),
+            ("text/plain; charset=utf-8", "notes.txt", true),
+            ("text/plain; charset=utf-8", "notes.md", true),
+            // A safe type under a name that starts something else.
+            ("application/pdf", "report.command", false),
+            ("application/pdf", "report.pdf.exe", false),
+            ("application/pdf", "report.png", false),
+            ("application/pdf", "report", false),
+            ("application/pdf", ".pdf", false),
+            ("application/pdf", "report.pdf.", false),
+            ("text/plain; charset=utf-8", "run.sh", false),
+            ("text/plain; charset=utf-8", "run.bat", false),
+            ("text/plain; charset=utf-8", "app.desktop", false),
+            ("text/plain; charset=utf-8", "page.html", false),
+            ("text/plain; charset=utf-8", "drawing.svg", false),
+            ("text/plain; charset=utf-8", "sheet.csv", false),
+            // A type that is not listed, under its own name or a safe one.
+            ("text/html; charset=utf-8", "page.html", false),
+            ("text/html; charset=utf-8", "page.pdf", false),
+            ("text/html; charset=utf-8", "page.txt", false),
+            ("image/svg+xml", "drawing.svg", false),
+            ("image/svg+xml", "drawing.png", false),
+            ("application/zip", "sheet.xlsm", false),
+            ("application/zip", "files.zip", false),
+            ("application/zip", "report.pdf", false),
+            ("application/octet-stream", "report.pdf", false),
+            ("video/mp4", "film.mp4", false),
+            ("", "report.pdf", false),
+        ] {
+            assert_eq!(opens(mime, name), opens_it, "{mime:?} {name:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_opened_only_where_its_bytes_are_its_type_s() {
+        for (mime, bytes, held) in [
+            ("application/pdf", &b"%PDF-1.7\n"[..], true),
+            ("application/pdf", b"#!/bin/sh\n%PDF-1.7", false),
+            ("application/pdf", b"MZ\x90", false),
+            ("application/pdf", b"", false),
+            ("image/gif", b"GIF89a..", true),
+            ("image/gif", b"GIF", false),
+            ("image/webp", b"RIFF\x04\0\0\0WEBPVP8 ", true),
+            ("image/webp", b"RIFF\x04\0\0\0WAVEfmt ", false),
+            (
+                "text/plain; charset=utf-8",
+                "Fence, na\u{ef}ve\r\n\t1 < 2\n".as_bytes(),
+                true,
+            ),
+            ("text/plain; charset=utf-8", b"# Notes\n", true),
+            ("text/plain; charset=utf-8", b"#!/bin/sh\n", false),
+            ("text/plain; charset=utf-8", b"\n <script>", false),
+            ("text/plain; charset=utf-8", b"\xef\xbb\xbf<svg>", false),
+            (
+                "text/plain; charset=utf-8",
+                b"[Desktop Entry]\nExec=x",
+                false,
+            ),
+            ("text/plain; charset=utf-8", b"a\0b", false),
+            ("text/plain; charset=utf-8", b"\n<!DOCTYPE html>", false),
+            ("text/plain; charset=utf-8", b"<HTML>", false),
+            // A log with colours, a text of an older encoding, a quoted mail
+            // and what Windows writes as Unicode are texts.
+            ("text/plain; charset=utf-8", b"\x1b[32mok\x1b[0m\n", true),
+            ("text/plain; charset=utf-8", b"caf\xe9\n", true),
+            (
+                "text/plain; charset=utf-8",
+                b"<jo@example.net> wrote:\n",
+                true,
+            ),
+            ("text/plain; charset=utf-16le", b"\xff\xfea\0b\0", true),
+            ("text/plain; charset=utf-16be", b"\xfe\xff\0a\0b", true),
+            ("text/plain; charset=utf-16le", b"\xff\xfe#\0!\0", false),
+            ("text/plain; charset=utf-16le", b"\xff\xfea\0\0\0", false),
+            // A type the list has not holds nothing to open.
+            ("text/html; charset=utf-8", b"<p>", false),
+            ("application/zip", b"PK\x03\x04", false),
+        ] {
+            assert_eq!(holds(mime, bytes), held, "{mime:?} {bytes:?}");
+        }
+    }
+
     #[test]
     fn a_picture_goes_under_its_file_s_name_or_its_hash() {
         let hash = "ab".repeat(32);
@@ -358,7 +544,10 @@ mod tests {
         // The extension is the format's.
         assert_eq!(extension("image/png"), "png");
         assert_eq!(extension("image/jpeg"), "jpg");
-        assert_eq!(extension("image/gif"), "img");
+        assert_eq!(extension("image/gif"), "gif");
+        assert_eq!(extension("image/webp"), "webp");
+        assert_eq!(extension("image/tiff"), "img");
+        assert_eq!(extension("text/plain; charset=utf-8"), "txt");
         assert_eq!(extension("application/pdf"), "pdf");
         assert_eq!(extension("text/html; charset=utf-8"), "html");
         assert_eq!(extension("video/mp4"), "mp4");

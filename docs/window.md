@@ -1742,9 +1742,9 @@ which refuses one it does not take in its own words. Neither address takes a
 query: one with the edge's old query is refused with the path the yard is at
 now. A yard on this machine that sits behind the edge has a web view that
 answers 401 without the edge's token, which a browser opening its own
-address cannot carry: its page and file rows say the web view is behind a
-login, and offer no Open, until that browser address is saved. A far host's
-login is the browser's own to pass, and its rows offer Open. Of the one yard
+address cannot carry: the page and file rows of its beads say the web view is
+behind a login, and offer no Open, until that browser address is saved. A far
+host's login is the browser's own to pass, and its rows offer Open. Of the one yard
 `FOOTPLATE_YARD` names nothing is kept, and each row says so. The page's keys
 are its fields': a letter typed there is text.
 

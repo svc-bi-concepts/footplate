@@ -39,7 +39,7 @@ use super::metrics::{
     RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
-use super::rail::{AskText, Film, ImageOpen, Picture, PictureMenu, Unsent, post};
+use super::rail::{AskText, ImageOpen, Picture, PictureMenu, SavedCopy, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
 use super::ui::{kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea};
@@ -63,6 +63,20 @@ use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
 /// else: Play and Save stand on the row of no other.
 fn names_a_blob(hash: &str) -> bool {
     !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Why Open saved a mail's file and did not open it: the bytes that came are
+/// not of the type the yard named (`save::holds`).
+const NOT_ITS_TYPE: &str = "not opened: what it holds is not what its type says";
+
+/// What the window says of a file saved at `path`.
+fn saved_to(path: &Path) -> String {
+    format!("saved to {}", path.display())
+}
+
+/// What the window says of a file saved at `path` that Open does not open.
+fn not_opened(path: &Path) -> String {
+    format!("{}, {NOT_ITS_TYPE}", saved_to(path))
 }
 
 /// How long the person's own mail takes to rise in as it is sent, in
@@ -1727,12 +1741,14 @@ impl Footplate {
     /// with or without a web view; they are written off the window's
     /// thread. What came of it is the window's notice.
     ///
-    /// With `play` the file is a film, and the system's player opens it once
-    /// it is written. The name picks the program the system starts, so one
-    /// that does not end in `.mp4` gives way to the hash. A film's fetch and
-    /// where it went are kept in `films`, but not those of a Save under
-    /// another ending, which Play could not open.
-    pub(crate) fn save_file(&mut self, file: &BlobRef, play: bool, cx: &mut Context<Self>) {
+    /// With `open` the system opens the file once it is written: a film in
+    /// its player, or a mail's document or picture (`save::opens`), and that
+    /// one only where its bytes are what its type says. The name picks the
+    /// program the system starts, so a film's that does not end in `.mp4`
+    /// gives way to the hash. The fetch of a file that may be opened and where
+    /// it went are kept in `copies`, but not those of a Save under another
+    /// ending, or of other bytes, which Play and Open must not open.
+    pub(crate) fn save_file(&mut self, file: &BlobRef, open: bool, cx: &mut Context<Self>) {
         let Some(dir) = self.means.downloads.clone() else {
             return self.notice(
                 "not saved: this machine names no Downloads folder".to_string(),
@@ -1741,13 +1757,18 @@ impl Footplate {
         };
         let ext = save::extension(&file.kind);
         let mut name = save::file_name(&file.name, &file.hash, ext);
-        if play && !save::is_mp4(Path::new(&name)) {
+        let film = model::is_film(file);
+        if open && film && !save::is_mp4(Path::new(&name)) {
             name = save::file_name("", &file.hash, ext);
         }
-        let film =
-            (model::is_film(file) && save::is_mp4(Path::new(&name))).then(|| file.hash.clone());
-        if let Some(hash) = &film {
-            self.films.insert(hash.clone(), Film::Fetching);
+        let opens = match film {
+            true => save::is_mp4(Path::new(&name)),
+            false => save::opens(&file.kind, &name),
+        };
+        let copy = opens.then(|| file.hash.clone());
+        let kind = file.kind.clone();
+        if let Some(hash) = &copy {
+            self.copies.insert(hash.clone(), SavedCopy::Fetching);
             cx.notify();
         }
         self.ask(
@@ -1760,10 +1781,11 @@ impl Footplate {
                 let bytes = match answer {
                     Ok(Some(bytes)) => bytes,
                     Ok(None) => {
-                        return this.not_saved(film, "the yard no longer holds this file", cx);
+                        return this.not_saved(copy, "the yard no longer holds this file", cx);
                     }
-                    Err(err) => return this.not_saved(film, err, cx),
+                    Err(err) => return this.not_saved(copy, err, cx),
                 };
+                let held = film || save::holds(&kind, &bytes);
                 cx.spawn(async move |this, cx| {
                     let saved = cx
                         .background_executor()
@@ -1774,15 +1796,25 @@ impl Footplate {
                         .await;
                     this.update(cx, |this, cx| match saved {
                         Ok(path) => {
-                            this.done(format!("saved to {}", path.display()), cx);
-                            if let Some(hash) = film {
-                                if play {
-                                    this.open_film(&path, cx);
+                            if !held {
+                                match open {
+                                    true => this.notice(not_opened(&path), cx),
+                                    false => this.done(saved_to(&path), cx),
                                 }
-                                this.films.insert(hash, Film::Saved(path));
+                                if let Some(hash) = copy {
+                                    this.copies.insert(hash, SavedCopy::NotOpened(path));
+                                }
+                                return;
+                            }
+                            this.done(saved_to(&path), cx);
+                            if let Some(hash) = copy {
+                                if open {
+                                    this.open_copy(&path, cx);
+                                }
+                                this.copies.insert(hash, SavedCopy::Saved(path));
                             }
                         }
-                        Err(err) => this.not_saved(film, err, cx),
+                        Err(err) => this.not_saved(copy, err, cx),
                     })
                     .ok();
                 })
@@ -1791,31 +1823,40 @@ impl Footplate {
         );
     }
 
-    /// Says why a file was not saved, and has a film's row offer Play again.
+    /// Says why a file was not saved, and has its row offer Play or Open again.
     fn not_saved(
         &mut self,
-        film: Option<String>,
+        copy: Option<String>,
         why: impl std::fmt::Display,
         cx: &mut Context<Self>,
     ) {
-        if let Some(hash) = film {
-            self.films.remove(&hash);
-        }
+        self.forget_copy(copy);
         self.notice(format!("not saved: {why}"), cx);
     }
 
-    /// Plays a film: the copy that was saved of it, while a file stands
-    /// there, else one saved now. A press while it is fetched does nothing.
-    fn play_film(&mut self, file: &BlobRef, cx: &mut Context<Self>) {
-        match self.films.get(&file.hash) {
-            Some(Film::Fetching) => {}
-            Some(Film::Saved(path)) if path.is_file() => self.open_film(path, cx),
+    /// Drops what `copies` holds of the file `copy`, where it is one that Play
+    /// or Open could open.
+    fn forget_copy(&mut self, copy: Option<String>) {
+        if let Some(hash) = copy {
+            self.copies.remove(&hash);
+        }
+    }
+
+    /// Opens a film or a mail's file: the copy that was saved of it, while a
+    /// file stands there, else one saved now. A press while it is fetched
+    /// does nothing.
+    fn open_file(&mut self, file: &BlobRef, cx: &mut Context<Self>) {
+        match self.copies.get(&file.hash) {
+            Some(SavedCopy::Fetching) => {}
+            Some(SavedCopy::Saved(path)) if path.is_file() => self.open_copy(path, cx),
+            Some(SavedCopy::NotOpened(path)) if path.is_file() => self.notice(not_opened(path), cx),
             _ => self.save_file(file, true, cx),
         }
     }
 
-    /// Hands the film at `path` to the system, which opens it in its player.
-    fn open_film(&self, path: &Path, cx: &mut App) {
+    /// Hands the saved copy at `path` to the system, which opens it in the
+    /// program it has for its name.
+    fn open_copy(&self, path: &Path, cx: &mut App) {
         (self.means.open)(&file_url(&path.to_string_lossy(), cfg!(windows)), cx);
     }
 
@@ -1827,11 +1868,46 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        if !model::is_film(file) || !names_a_blob(&file.hash) {
+        if !model::is_film(file) {
             return None;
         }
-        let id = format!("file play {}", file.hash);
-        if self.films.get(&file.hash) == Some(&Film::Fetching) {
+        self.copy_link("play", "Play", file, palette, cx)
+    }
+
+    /// Open on the row of a mail's file, where the type and the name together
+    /// say that it is a document or a picture that runs nothing
+    /// (`save::opens`); none on any other, which has Save alone. The name is
+    /// the one the file is saved under, so a path the sender put in it is gone
+    /// before it is judged.
+    fn open_link(
+        &self,
+        file: &BlobRef,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let name = save::file_name(&file.name, &file.hash, save::extension(&file.kind));
+        if !save::opens(&file.kind, &name) {
+            return None;
+        }
+        self.copy_link("open", "Open", file, palette, cx)
+    }
+
+    /// The link `word` that has the system open a saved copy of `file`, or
+    /// that it is being fetched; none for a hash that is no hex, which names
+    /// no file of the yard's.
+    fn copy_link(
+        &self,
+        what: &str,
+        word: &'static str,
+        file: &BlobRef,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !names_a_blob(&file.hash) {
+            return None;
+        }
+        let id = format!("file {what} {}", file.hash);
+        if self.copies.get(&file.hash) == Some(&SavedCopy::Fetching) {
             return Some(
                 kit_link(id, "Fetching…")
                     .text_sm()
@@ -1841,9 +1917,9 @@ impl Footplate {
         }
         let file = file.clone();
         Some(
-            kit_link(id, "Play")
+            kit_link(id, word)
                 .text_sm()
-                .on_click(cx.listener(move |this, _, _, cx| this.play_film(&file, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.open_file(&file, cx))),
         )
     }
 
@@ -1883,13 +1959,53 @@ impl Footplate {
         }
     }
 
-    /// A file of a mail or of a note: an image, a page's row, a file's
-    /// row, or the line that says why there is none. A click on the image
-    /// shows it full size over the window, from the bytes the window
-    /// holds; `note` says it is a note's, whose page carries run beside
-    /// Open. Where `quiet`, a page's or a file's row keeps its label
-    /// without the web view sentence, which the note says once under
-    /// its files.
+    /// A file of a mail, which draws an image and the line that says why there
+    /// is none as a note's are drawn (`picture`), and a page or any other file
+    /// as a row with its size, Play where it is a film, Open where the system
+    /// may be asked to open it (`open_link`), and Save. No web view is in it:
+    /// the view serves a mail's file to nobody but the person it acts as, in a
+    /// browser signed in to it, and this window cannot tell whether the browser
+    /// is, so an address of the view could answer "not found".
+    pub(crate) fn mail_file(
+        &self,
+        file: &BlobRef,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        if !file.not_taken.is_empty() || model::is_image(file) {
+            return self
+                .picture(file, false, false, palette, cx)
+                .into_any_element();
+        }
+        let what = match model::is_page(file) {
+            true => "page",
+            false => "file",
+        };
+        let label = match file.name.is_empty() {
+            false => format!("{}, {}", file.name, model::size(file.bytes)),
+            true => format!("{what}, {}", model::size(file.bytes)),
+        };
+        let hash = file.hash.clone();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .debug_selector(move || format!("{what} row {hash}"))
+            .child(div().text_color(palette.faint).child(label))
+            .children(self.play_link(file, palette, cx))
+            .children(self.open_link(file, palette, cx))
+            .children(self.save_link(what, file, cx))
+            .into_any_element()
+    }
+
+    /// A file of a note, an ask or a hook delivery: an image, a page's row,
+    /// a file's row, or the line that says why there is none. A click on the
+    /// image shows it full size over the window, from the bytes the window
+    /// holds; `note` says its page carries run beside Open. Where `quiet`, a
+    /// page's or a file's row keeps its label without the web view sentence,
+    /// which the note says once under its files.
     pub(crate) fn picture(
         &self,
         file: &BlobRef,
@@ -1981,7 +2097,7 @@ impl Footplate {
         }
     }
 
-    /// A page of a mail or of a note: a row with its size, and Open
+    /// A page of a note: a row with its size, and Open
     /// in the browser, through the yard's web view, with run beside it
     /// for a note's, through the run base, and Save, which takes the
     /// bytes from the yard and so stands whatever the view says, but
@@ -1991,8 +2107,7 @@ impl Footplate {
     /// opening nowhere; where it answers a login the browser cannot pass
     /// the row says it is behind one, and that the yard's browser address
     /// is what to save; where the sandbox origin does not answer the row
-    /// says so beside Open. A mail's page is the row without run, since
-    /// the sandbox origin serves no mail's bytes, and that stays. Where
+    /// says so beside Open. Without `note` the row has no run. Where
     /// `quiet`, the row keeps its label (and run) without the view
     /// sentence, which the note says once under its files.
     pub(crate) fn page_row(
@@ -2083,8 +2198,6 @@ impl Footplate {
                             .on_click(move |_, _, cx| (open)(&url, cx)),
                     )
                     .children(save);
-                // No run for a mail's page: the sandbox origin
-                // serves no mail's bytes, and that stays.
                 if !note {
                     return row.into_any_element();
                 }
@@ -2157,7 +2270,7 @@ impl Footplate {
         }
     }
 
-    /// A file of a mail or of a note, neither an image nor a page: a row
+    /// A file of a note, neither an image nor a page: a row
     /// with its name and its size, Play where it is a film, Open in the
     /// browser, through the yard's web view, under the name the browser
     /// saves it as, and Save. Play and Save take the bytes from the yard and
@@ -2553,11 +2666,12 @@ impl Footplate {
                     ),
                 ))
             })
-            .children(entry.files.iter().map(|file| {
-                div()
-                    .pt_1()
-                    .child(self.picture(file, false, false, palette, cx))
-            }));
+            .children(
+                entry
+                    .files
+                    .iter()
+                    .map(|file| div().pt_1().child(self.mail_file(file, palette, cx))),
+            );
         // The person's own in a bubble at the right; another's as it is.
         let letter = match mine {
             true => div().w_full().flex().flex_col().items_end().child(
@@ -3571,7 +3685,7 @@ impl Footplate {
 
     /// One arrival's bead whole: the newest crew member's note in one
     /// line, its body, and its notes newest last, each with its author and
-    /// time, a note's files as a mail's.
+    /// time, and a note's files.
     pub(crate) fn bead_body(
         &self,
         bead_key: u64,
@@ -3639,8 +3753,8 @@ impl Footplate {
                         note.text.clone(),
                         &self.selection,
                     ));
-                // A note's files as a mail's: no run beside a page here,
-                // as on a card. Where more than one of them opens through
+                // A note's files, with no run beside a page here, which
+                // a card has. Where more than one of them opens through
                 // a view that is unset or not reached, the rows keep
                 // their label without the sentence, which stands once
                 // under them.

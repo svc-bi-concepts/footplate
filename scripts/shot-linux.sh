@@ -34,11 +34,7 @@
 # them), `mail` (a mail with
 # a page and an image), `image` (that mail's image open full size over
 # the window), `image-menu` (that mail's picture with the menu a right-click
-# on it opens, where the pointer stood), `mail-refused` (that mail, its page
-# alone, on a yard whose web view answers the edge's login: the row says it is
-# behind one, with no Open), `mail-edge` (that mail, its page alone, on a far
-# yard whose web view is the browser's address at the edge: the row carries
-# Open), `run` (an
+# on it opens, where the pointer stood), `run` (an
 # open card of a run ask), `run-texts` (that card with the files it carries
 # open under its tap), `decide-blocked` (Decide open on its card with the
 # yardmaster at a prompt in its pane: the list's top names it, with Screen),

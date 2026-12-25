@@ -81,7 +81,7 @@ use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 use yard::YardEntry;
 // The window's floor, which main.rs sets as the window's minimum.
 pub(crate) use metrics::{RADIUS_CARD, RADIUS_CONTROL, WINDOW_MIN, WINDOW_MIN_H};
-use rail::{AskText, Film, ImageOpen, Picture, PictureMenu, ViewUp};
+use rail::{AskText, ImageOpen, Picture, PictureMenu, SavedCopy, ViewUp};
 use screen::ScreenOpen;
 use state::{
     About, Adding, Anchor, ApprovalPairing, Away, EdgeConnecting, Held, MailSeen, OperatorBusy,
@@ -538,9 +538,10 @@ pub struct Footplate {
     /// a few times where its fetch fails for a reason that passes
     /// ([`Footplate::fetch_picture`]).
     images: HashMap<String, Picture>,
-    /// The films fetched or saved from a mail's or a note's row, by hash: a
-    /// second Play opens the copy that stands.
-    films: HashMap<String, Film>,
+    /// The files that Play or Open hands to the system, fetched or saved from
+    /// a mail's or a note's row, by hash: a second press opens the copy that
+    /// stands.
+    copies: HashMap<String, SavedCopy>,
     /// The texts of the open cards' asks, by hash: each asked for once.
     ask_texts: HashMap<String, AskText>,
     /// The image shown full size over the window, while one is: a click
@@ -1497,7 +1498,7 @@ impl Footplate {
             rows: ScrollHandle::new(),
             selection,
             images: HashMap::new(),
-            films: HashMap::new(),
+            copies: HashMap::new(),
             ask_texts: HashMap::new(),
             image_open: None,
             picture_menu: None,
@@ -11347,8 +11348,11 @@ yardr.dev
         });
     }
 
+    /// A mail's page is no file the system may be asked to open, and the web
+    /// view serves it only to a browser signed in as the person: its row has
+    /// Save alone, whatever the view answers, and says nothing of the view.
     #[gpui::test]
-    fn a_mail_s_page_opens_in_the_browser_through_the_web_view(cx: &mut TestAppContext) {
+    fn a_mail_s_page_has_save_alone_whatever_the_web_view_says(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         // The mail carries a page, which the yard is never asked for.
@@ -11363,54 +11367,163 @@ yardr.dev
             .to_string(),
         );
         let (view, cx) = opened(&yard, &["Like this?"], cx);
-        // The view answers the edge's login, which no browser opening this
-        // address carries the token for: the row says it is behind one,
-        // and has no Open.
-        set_view(&view, cx, &view_refused());
-        wait(cx, "the web view refused", |cx| {
-            view_answered(&view, cx) == Some(Reach::Refused)
-        });
-        assert!(drawn(cx, &format!("page row {page}")));
-        assert!(drawn(cx, &format!("page refused {page}")));
-        assert!(!drawn(cx, &format!("page open {page}")));
-        // The view answers at its address: the row carries Open, with no
-        // run, and the yard is asked for none of the page's bytes.
-        let base = view_up();
-        set_view(&view, cx, &base);
-        wait(cx, "the web view", |cx| {
-            view_answered(&view, cx) == Some(Reach::Up)
-        });
-        assert!(drawn(cx, &format!("page row {page}")));
-        assert!(drawn(cx, &format!("page open {page}")));
-        assert!(!drawn(cx, &format!("page run {page}")));
+        for (base, reach) in [
+            (view_refused(), Reach::Refused),
+            (view_down(), Reach::Down),
+            (view_up(), Reach::Up),
+        ] {
+            set_view(&view, cx, &base);
+            wait(cx, "the web view", |cx| {
+                view_answered(&view, cx) == Some(reach)
+            });
+            assert!(drawn(cx, &format!("page row {page}")));
+            assert!(drawn(cx, &format!("page save {page}")));
+            for link in [
+                "page open",
+                "file open",
+                "page run",
+                "page refused",
+                "page start",
+            ] {
+                assert!(!drawn(cx, &format!("{link} {page}")), "{link}, {reach:?}");
+            }
+        }
         assert_eq!(yard.blobs_asked(), Vec::<String>::new());
         assert_eq!(picture(&view, cx, &page), "");
-        // Open hands the view's page to the browser.
-        let opened = opened_pages(&view, cx);
-        click_on(cx, &format!("page open {page}"));
-        cx.run_until_parked();
-        assert_eq!(opened.borrow().as_slice(), [format!("{base}/blobs/{page}")]);
     }
 
+    /// Open on a mail's file saves it as Save does and hands the copy to the
+    /// system, with no address of the web view: for a document or a picture
+    /// whose type, name and bytes all say so, and for nothing else.
     #[gpui::test]
-    fn a_mail_s_file_opens_under_its_name_through_the_web_view(cx: &mut TestAppContext) {
+    fn a_mail_s_file_opens_from_the_copy_it_saved(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        // The mail carries two files, one with a name and one without,
-        // which the yard is never asked for.
-        let report = "cd".repeat(32);
-        let bare = "ef".repeat(32);
+        let hash = |pair: &str| pair.repeat(32);
+        let (report, bare, notes, pathed) = (hash("c1"), hash("c2"), hash("c3"), hash("c4"));
+        let (command, script, drawing, archive) = (hash("d1"), hash("d2"), hash("d3"), hash("d4"));
+        let liar = hash("e1");
+        yard.blob(&report, b"%PDF-1.7 figures");
+        yard.blob(&bare, b"%PDF-1.7 bare");
+        yard.blob(&notes, b"# Notes\n");
+        yard.blob(&pathed, b"GIF89a");
+        yard.blob(&liar, b"#!/bin/sh\n");
+        let text = "text/plain; charset=utf-8";
         yard.answer(
             "Conversation",
             &json!({"result": [
                 {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
                  "text": "Like these?", "read": false,
-                 "files": [{"hash": report, "type": "application/pdf", "bytes": 900, "name": "figures 2026.pdf"},
-                           {"hash": bare, "type": "application/octet-stream", "bytes": 12}]}
+                 "files": [
+                    {"hash": report, "type": "application/pdf", "bytes": 16, "name": "figures 2026.pdf"},
+                    {"hash": bare, "type": "application/pdf", "bytes": 13},
+                    {"hash": notes, "type": text, "bytes": 8, "name": "notes.md"},
+                    {"hash": pathed, "type": "image/gif", "bytes": 6, "name": "../../fence.gif"},
+                    {"hash": command, "type": "application/pdf", "bytes": 9, "name": "figures.command"},
+                    {"hash": script, "type": text, "bytes": 9, "name": "run.sh"},
+                    {"hash": drawing, "type": text, "bytes": 9, "name": "drawing.svg"},
+                    {"hash": archive, "type": "application/zip", "bytes": 9, "name": "sheet.xlsm"},
+                    {"hash": liar, "type": "application/pdf", "bytes": 10, "name": "plan.pdf"},
+                 ]}
             ]})
             .to_string(),
         );
         let (view, cx) = opened(&yard, &["Like these?"], cx);
+        // A web view that answers changes nothing: no row asks it for a file.
+        set_view(&view, cx, &view_up());
+        wait(cx, "the web view", |cx| {
+            view_answered(&view, cx) == Some(Reach::Up)
+        });
+        for hash in [&report, &bare, &notes, &pathed, &liar] {
+            assert!(drawn(cx, &format!("file open {hash}")));
+            assert!(drawn(cx, &format!("file save {hash}")));
+        }
+        for hash in [&command, &script, &drawing, &archive] {
+            assert!(!drawn(cx, &format!("file open {hash}")));
+            assert!(drawn(cx, &format!("file save {hash}")));
+        }
+        assert_eq!(yard.blobs_asked(), Vec::<String>::new());
+
+        // A file of the same name stands in the folder, and is not touched.
+        let dir = tempfile::tempdir().unwrap();
+        let downloads = dir.path().join("Downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let mine = downloads.join("figures 2026.pdf");
+        std::fs::write(&mine, b"mine").unwrap();
+        view.update(cx, |v, _| v.means.downloads = Some(downloads.clone()));
+        let opened = opened_pages(&view, cx);
+        let mut count = 0;
+        let mut open = |cx: &mut VisualTestContext, hash: &str, path: &std::path::Path| {
+            click_on(cx, &format!("file open {hash}"));
+            count += 1;
+            wait(cx, "the file opened", |_| opened.borrow().len() == count);
+            assert_eq!(
+                opened.borrow().last().unwrap(),
+                &file_url(&path.to_string_lossy(), cfg!(windows))
+            );
+        };
+        let saved = downloads.join("figures 2026 (2).pdf");
+        open(cx, &report, &saved);
+        assert_eq!(std::fs::read(&saved).unwrap(), b"%PDF-1.7 figures");
+        assert_eq!(std::fs::read(&mine).unwrap(), b"mine");
+        assert_eq!(notice(&view, cx), format!("saved to {}", saved.display()));
+        // Another press opens the copy that stands, with no second fetch.
+        open(cx, &report, &saved);
+        assert_eq!(yard.blobs_asked(), std::slice::from_ref(&report));
+        // One with no name, or with a path in it, goes under its hash.
+        open(cx, &bare, &downloads.join(format!("{bare}.pdf")));
+        open(cx, &notes, &downloads.join("notes.md"));
+        open(cx, &pathed, &downloads.join(format!("{pathed}.gif")));
+
+        // Bytes that are not what the type says are saved and not opened, and
+        // neither is the copy that Save wrote of them: Open says so again, and
+        // neither asks for the file again nor writes another copy.
+        for (press, name) in [
+            ("open", "plan.pdf"),
+            ("open", "plan.pdf"),
+            ("save", "plan (2).pdf"),
+            ("open", "plan (2).pdf"),
+        ] {
+            view.update(cx, |v, cx| v.done(String::new(), cx));
+            click_on(cx, &format!("file {press} {liar}"));
+            let path = downloads.join(name);
+            wait(cx, "the file that is no PDF saved", |cx| {
+                notice(&view, cx).starts_with(&format!("saved to {}", path.display()))
+            });
+            assert_eq!(
+                notice(&view, cx)
+                    .ends_with(", not opened: what it holds is not what its type says"),
+                press == "open"
+            );
+        }
+        cx.run_until_parked();
+        assert!(!downloads.join("plan (3).pdf").exists());
+        let fetched = yard.blobs_asked().iter().filter(|h| **h == liar).count();
+        assert_eq!(fetched, 2);
+        assert_eq!(opened.borrow().len(), 5);
+    }
+
+    /// A note's file opens through the web view, which serves it to anyone,
+    /// and says on its row why it cannot where the view does not open it.
+    #[gpui::test]
+    fn a_note_s_file_opens_under_its_name_through_the_web_view(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        // Two notes with a file each, one with a name and one without, which
+        // the yard is never asked for.
+        let report = "cd".repeat(32);
+        let bare = "ef".repeat(32);
+        let (view, cx) = note_pages_view(
+            &yard,
+            &[
+                (&[], &[(report.as_str(), "figures 2026.pdf")]),
+                (&[], &[(bare.as_str(), "")]),
+            ],
+            cx,
+        );
+        view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("e");
+        assert!(expanded_of(&view, cx, "bead-a", 3));
         // The view answers the edge's login: each row says it is behind
         // one, and has no Open.
         set_view(&view, cx, &view_refused());
@@ -11461,21 +11574,21 @@ yardr.dev
         );
     }
 
-    /// Two yards with different web views each open a file at their own
-    /// address: Open goes by the shown yard's. A change of views alone
-    /// follows no yard anew.
+    /// Two yards each have a web view of their own, and a mail's file is taken
+    /// from the yard that is shown. A change of views alone follows no yard
+    /// anew.
     #[gpui::test]
-    fn two_yards_with_different_web_views_each_open_a_file_at_their_own_address(
-        cx: &mut TestAppContext,
-    ) {
+    fn two_yards_each_have_their_own_web_view_and_open_their_own_files(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let near = Yard::start();
         a_yard_of_jo(&near);
         let second = Yard::start();
         a_second_yard_of_jo(&second);
-        // Each yard's mail carries a file, which neither yard is asked for.
+        // Each yard's mail carries a file.
         let here = "cd".repeat(32);
         let away = "ef".repeat(32);
+        near.blob(&here, b"%PDF-1.7 here");
+        second.blob(&away, b"%PDF-1.7 away");
         near.answer(
             "Conversation",
             &json!({"result": [
@@ -11513,51 +11626,62 @@ yardr.dev
         wait(cx, "the web view", |cx| {
             view_answered(&view, cx) == Some(Reach::Up)
         });
-        assert!(drawn(cx, &format!("file open {here}")));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.view_base()),
+            Some(base_here.clone())
+        );
+        let downloads = dir.path().join("Downloads");
+        view.update(cx, |v, _| v.means.downloads = Some(downloads.clone()));
+        let url = |name: &str| {
+            let path = downloads.join(name);
+            file_url(&path.to_string_lossy(), cfg!(windows))
+        };
         let opened = opened_pages(&view, cx);
         click_on(cx, &format!("file open {here}"));
-        cx.run_until_parked();
-        assert_eq!(
-            opened.borrow().as_slice(),
-            [format!("{base_here}/blobs/{here}/figures.pdf")]
-        );
+        wait(cx, "the file here opened", |_| !opened.borrow().is_empty());
+        assert_eq!(opened.borrow().as_slice(), [url("figures.pdf")]);
         // A film on its way as the yard is left is forgotten, since its
         // answer is dropped; one that was saved still plays from its copy.
         view.update(cx, |v, _| {
-            v.films.insert(here.clone(), Film::Fetching);
-            v.films.insert(away.clone(), Film::Saved("film.mp4".into()));
+            v.copies.insert(here.clone(), SavedCopy::Fetching);
+            v.copies
+                .insert(away.clone(), SavedCopy::Saved("film.mp4".into()));
         });
-        // The other yard, switched to, opens its file at its own address,
-        // as it stands: setting the views opened no yard anew.
+        // The other yard, switched to, has its own view and opens its own
+        // file: setting the views opened no yard anew.
         cx.simulate_keystrokes("secondary-2");
         wait(cx, "the second home's conversation", |cx| {
             texts(&view, cx) == ["From the second home."]
         });
         view.read_with(cx, |v, _| {
-            assert_eq!(v.films.get(&here), None);
-            assert_eq!(v.films.get(&away), Some(&Film::Saved("film.mp4".into())));
+            assert_eq!(v.copies.get(&here), None);
+            assert_eq!(
+                v.copies.get(&away),
+                Some(&SavedCopy::Saved("film.mp4".into()))
+            );
         });
         wait(cx, "the second home's view", |cx| {
             view_answered(&view, cx) == Some(Reach::Up)
         });
         assert_eq!(second.streams_asked().len(), 1);
-        assert!(drawn(cx, &format!("file open {away}")));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.view_base()),
+            Some(base_away.clone())
+        );
         click_on(cx, &format!("file open {away}"));
-        cx.run_until_parked();
+        wait(cx, "the file there opened", |_| opened.borrow().len() == 2);
         assert_eq!(
             opened.borrow().as_slice(),
-            [
-                format!("{base_here}/blobs/{here}/figures.pdf"),
-                format!("{base_away}/blobs/{away}")
-            ]
+            [url("figures.pdf"), url(&format!("{away}.pdf"))]
         );
+        assert_eq!(near.blobs_asked(), [here]);
+        assert_eq!(second.blobs_asked(), [away]);
     }
 
-    /// A paired yard with no web view set says so on its files' rows,
-    /// with the way to set it, and probes nowhere for one: never the
-    /// laptop's own loopback.
+    /// A paired yard with no web view set probes nowhere for one, never the
+    /// laptop's own loopback, and its mail's files open and save without it.
     #[gpui::test]
-    fn a_paired_yard_with_no_view_set_shows_it_and_probes_nowhere(cx: &mut TestAppContext) {
+    fn a_paired_yard_with_no_view_set_probes_nowhere_and_saves_its_files(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let far = Yard::start_tcp();
         a_far_yard_of_jo(&far);
@@ -11613,12 +11737,12 @@ yardr.dev
                 .to_string()),
             ""
         );
-        // The file's row says the view is not set, with the way to set
-        // it, and no probe went anywhere for one.
+        // The file's row has Open with no view, says nothing of one, and no
+        // probe went anywhere for one.
         cx.run_until_parked();
         assert!(drawn(cx, &format!("file row {report}")));
-        assert!(drawn(cx, &format!("file unset {report}")));
-        assert!(!drawn(cx, &format!("file open {report}")));
+        assert!(!drawn(cx, &format!("file unset {report}")));
+        assert!(drawn(cx, &format!("file open {report}")));
         assert!(!drawn(cx, &format!("file start {report}")));
         view.read_with(cx, |v, _| {
             assert_eq!(v.view_base(), None);
@@ -11629,7 +11753,7 @@ yardr.dev
         // bytes from the yard into the Downloads folder.
         assert!(drawn(cx, &format!("file save {report}")));
         assert!(drawn(cx, &format!("file save {bare}")));
-        assert!(drawn(cx, &format!("page unset {page}")));
+        assert!(!drawn(cx, &format!("page unset {page}")));
         assert!(drawn(cx, &format!("page save {page}")));
         // With no Downloads folder named, nothing is asked or written.
         view.update(cx, |v, _| v.means.downloads = None);
@@ -13782,15 +13906,17 @@ yardr.dev
             opened.borrow().last().unwrap().clone()
         };
         let films = |view: &Entity<Footplate>, cx: &mut VisualTestContext, hash: &str| {
-            view.read_with(cx, |v, _| match v.films.get(hash) {
-                Some(Film::Fetching) => "fetching".to_string(),
-                Some(Film::Saved(path)) => path.display().to_string(),
+            view.read_with(cx, |v, _| match v.copies.get(hash) {
+                Some(SavedCopy::Fetching) => "fetching".to_string(),
+                Some(SavedCopy::Saved(path) | SavedCopy::NotOpened(path)) => {
+                    path.display().to_string()
+                }
                 None => String::new(),
             })
         };
         // While it is fetched its row says so, and a press asks for nothing.
         view.update(cx, |v, cx| {
-            v.films.insert(film.clone(), Film::Fetching);
+            v.copies.insert(film.clone(), SavedCopy::Fetching);
             cx.notify();
         });
         let play = format!("file play {film}");
@@ -13798,7 +13924,7 @@ yardr.dev
         assert_eq!(measured_text(&play).0, "Fetching…");
         assert_eq!(far.blobs_asked(), Vec::<String>::new());
         view.update(cx, |v, cx| {
-            v.films.clear();
+            v.copies.clear();
             cx.notify();
         });
         // A press writes the yard's bytes and opens exactly that file.

@@ -172,16 +172,14 @@ use crate::yard::Env;
 /// settings open over a running yard, each state on its section;
 /// the page's card stands expanded at
 /// its end, with the web view taken as answering, so the row carries Open
-/// and run. The mail's conversation opens on the mail, with the web view
-/// taken as answering, so the row carries Open; a click on its image
+/// and run. The mail's conversation opens on the mail, whose page has Save
+/// alone; a click on its image
 /// opens it over the window, and the image state serves the same mail
-/// with it open. The mail-refused state serves that mail with the web view
-/// taken as behind a login; the mail-edge state serves it from a far yard,
-/// whose settings the state writes itself with the edge's browser address as
-/// its web view, taken as answering, with no sandbox origin to ask (the
-/// edge serves none, and the shot calls no host); the
-/// yard-connection-edge state opens the Yard view of that far yard on its
-/// Connection. The
+/// with it open. The yard-connection-edge state opens the Yard view on the
+/// Connection of a far yard, whose settings the state writes itself with the
+/// edge's browser address as its web view, taken as answering, with no
+/// sandbox origin to ask (the edge serves none, and the shot calls no host).
+/// The
 /// undelivered conversation opens on the row the shot names,
 /// with the hour's line under the mail. The answered yard serves the
 /// yardmaster's conversation, as the running ones do; the window opens
@@ -284,8 +282,6 @@ pub const STATES: &[&str] = &[
     "mail",
     "image",
     "image-menu",
-    "mail-refused",
-    "mail-edge",
     "refusal",
     "undelivered",
     "answered",
@@ -454,7 +450,6 @@ pub const OWN_SETTINGS: &[&str] = &[
     "yard-shell-cards-far-on",
     "page-unset",
     "page-unset-many",
-    "mail-edge",
     "signedout",
     "away",
     "switcher",
@@ -485,7 +480,6 @@ fn own_settings(state: &str) -> Option<OwnSettings> {
         "away" => Some(OwnSettings::Away),
         "page-unset"
         | "page-unset-many"
-        | "mail-edge"
         | "yard-connection-edge"
         | "yard-shell-cards-far"
         | "yard-shell-cards-far-confirm"
@@ -2164,7 +2158,7 @@ fn keep_away_settings(file: &Path, address: &str, look: crate::theme::Look) {
         });
 }
 
-/// The settings the `page-unset`, `page-unset-many`, `mail-edge` and
+/// The settings the `page-unset`, `page-unset-many` and
 /// `yard-connection-edge` shots open: the yard far at its address, with
 /// its device token in a file beside them, as the away shot keeps them, and
 /// the yard knows the device, so the window opens on the yard. The edge
@@ -4443,27 +4437,19 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
         }
-        "mail" | "image" | "image-menu" | "mail-refused" | "mail-edge" => {
+        "mail" | "image" | "image-menu" => {
             // The yardmaster's mail carries a page and an image, as the
             // bead's note does in the page state: the yard holds the
-            // image, and the page is never asked for, since Open takes
-            // it to the browser, with no run. The image state serves
-            // the same mail, and the window opens its image over it; the
-            // image-menu state opens the menu of the image in the thread;
-            // the mail-refused and mail-edge states serve it where the web
-            // view is behind a login, and where it is the edge's address,
-            // with the page alone: the row is what they show, and the
-            // mockup's own drawn Open would stand beside it.
-            let picture = !matches!(state, "mail-refused" | "mail-edge");
-            let mut files = vec![
-                json!({"hash": MAIL_PAGE_HASH, "type": "text/html; charset=utf-8",
-                       "bytes": 18000}),
-            ];
-            if picture {
-                yard.blob(IMAGE_HASH, IMAGE);
-                files.push(json!({"hash": IMAGE_HASH, "type": "image/png",
-                                  "bytes": IMAGE.len()}));
-            }
+            // image, and the page is never asked for until its Save is
+            // pressed. The image state serves the same mail, and the window
+            // opens its image over it; the image-menu state opens the menu
+            // of the image in the thread.
+            yard.blob(IMAGE_HASH, IMAGE);
+            let files = json!([
+                {"hash": MAIL_PAGE_HASH, "type": "text/html; charset=utf-8",
+                 "bytes": 18000},
+                {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len()},
+            ]);
             yard.answer(
                 "UserInbox",
                 &json!({"result": {"mail": [
@@ -9305,23 +9291,17 @@ mod tests {
                     let assembly = client.conversation("jo", "assembly", 0).unwrap();
                     assert_eq!(assembly.len(), 3, "{state}");
                 }
-                "mail" | "image" | "image-menu" | "mail-refused" | "mail-edge" => {
+                "mail" | "image" | "image-menu" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     // The mail carries the page and the image; the yard
-                    // holds the image, and the page is named only. The
-                    // refused and edge states carry the page alone.
+                    // holds the image, and the page is named only.
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 1, "{state}");
                     assert!(crate::model::is_page(&letters[0].files[0]), "{state}");
-                    if matches!(*state, "mail-refused" | "mail-edge") {
-                        assert_eq!(letters[0].files.len(), 1, "{state}");
-                        assert!(yard.client().blob(IMAGE_HASH).unwrap().is_none(), "{state}");
-                    } else {
-                        let image = yard.client().blob(IMAGE_HASH).unwrap().unwrap();
-                        assert_eq!(image.len(), IMAGE.len(), "{state}");
-                        assert_eq!(letters[0].files.len(), 2, "{state}");
-                        assert!(!crate::model::is_page(&letters[0].files[1]), "{state}");
-                    }
+                    let image = yard.client().blob(IMAGE_HASH).unwrap().unwrap();
+                    assert_eq!(image.len(), IMAGE.len(), "{state}");
+                    assert_eq!(letters[0].files.len(), 2, "{state}");
+                    assert!(!crate::model::is_page(&letters[0].files[1]), "{state}");
                 }
                 "reactions" | "reactions-hover" | "reactions-zoom" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
@@ -9994,11 +9974,7 @@ mod tests {
 
             // The far yard of the page-unset and edge shots: its web view
             // is unset, or the browser's address at the edge.
-            for (state, view) in [
-                ("page-unset", ""),
-                ("mail-edge", EDGE_VIEW),
-                ("yard-connection-edge", EDGE_VIEW),
-            ] {
+            for (state, view) in [("page-unset", ""), ("yard-connection-edge", EDGE_VIEW)] {
                 let far = tempfile::tempdir().unwrap();
                 let file = far.path().join("settings.json");
                 keep_far_settings(&file, "https://yard.example.net", look, state);
