@@ -263,7 +263,9 @@ cancelled attaches nothing.
 
 Where the window runs as the yard's operator, a crew member's conversation
 carries a Screen button (the terminal's mark and the word, as the Context
-button beside it is drawn) at the right of its header, and a bead a session
+button beside it is drawn) at the right of its header. Where the pane is too
+narrow for the name and the header's controls on one line, the controls go
+to a line of their own under it, at the right edge. A bead a session
 works carries Screen where the window says so (its row of the arrivals, its
 details). Either opens what that session's pane shows over the window
 (`SessionScreen`), as the terminal draws it, with Refresh, and `esc` to

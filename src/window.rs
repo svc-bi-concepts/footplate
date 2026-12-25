@@ -4802,6 +4802,94 @@ mod tests {
         // The yardmaster idles in jo's yard: the header says so beside
         // the name.
         assert!(drawn(cx, "conversation state"));
+        // In the narrowest window the header's buttons take a line of their
+        // own at its right edge, whole inside the pane's gutter, whose edge
+        // the composer's frame stands on, and clear of the state's words.
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        for text in [settings::TEXT_MIN, settings::TEXT, settings::TEXT_MAX] {
+            view.update(cx, |v, cx| {
+                let set = Settings {
+                    text,
+                    ..v.settings.clone()
+                };
+                v.set(set, cx)
+            });
+            head_controls_stand_whole(
+                cx,
+                &format!("at {text} px"),
+                &["talk context yardmaster", "talk screen yardmaster"],
+            );
+        }
+        // At the window's usual width they share the name's line.
+        view.update(cx, |v, cx| {
+            let set = Settings {
+                text: settings::TEXT,
+                ..v.settings.clone()
+            };
+            v.set(set, cx)
+        });
+        cx.simulate_resize(gpui::size(px(960.), px(640.)));
+        let state = bounds_of(cx, "conversation state");
+        let context = bounds_now(cx, "talk context yardmaster");
+        let screen = bounds_now(cx, "talk screen yardmaster");
+        assert_eq!(context.top(), screen.top());
+        assert!(
+            context.top() <= state.center().y && state.center().y <= context.bottom(),
+            "the state {state:?} is not on the buttons' line {context:?}"
+        );
+        assert!(state.right() < context.left() && context.right() < screen.left());
+        assert_eq!(screen.right(), bounds_now(cx, "composer").right());
+        // A name too long for the line gives way to the state's words, which
+        // stand whole beside what is left of it.
+        let long = "the-keeper-of-the-north-shed-and-its-turntable";
+        yard.answer(
+            "Crew",
+            &json!({"result": [
+                {"name": "yardmaster", "enabled": true, "state": "running", "status": "idle"},
+                {"name": long, "enabled": true, "state": "failed"}]})
+            .to_string(),
+        );
+        let (view, cx) = opened(&yard, &["the grant is ready", "the grant is not ready"], cx);
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Conversation(long.into()), window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        let (screen, context) = (
+            format!("talk screen {long}"),
+            format!("talk context {long}"),
+        );
+        head_controls_stand_whole(cx, "under a long name", &[&context, &screen]);
+        let state = bounds_now(cx, "conversation state");
+        let gutter = bounds_now(cx, "composer");
+        assert!(
+            state.right() <= gutter.right() + px(0.5) && state.size.height < px(30.),
+            "the state {state:?} is cut or wrapped in the pane {gutter:?}"
+        );
+    }
+
+    /// Asserts that each of the conversation header's `controls` is whole
+    /// inside the pane's gutters, which are the composer's edges in a pane
+    /// narrower than the reading width, and overlaps none of the state's
+    /// words; and that the last ends at the right gutter.
+    fn head_controls_stand_whole(cx: &mut VisualTestContext, when: &str, controls: &[&str]) {
+        let state = bounds_of(cx, "conversation state");
+        let gutter = bounds_now(cx, "composer");
+        for control in controls {
+            let at = bounds_now(cx, control);
+            assert!(
+                gutter.left() <= at.left() && at.right() <= gutter.right() + px(0.5),
+                "{when} {control} {at:?} runs out of the pane {gutter:?}"
+            );
+            assert!(
+                !at.intersects(&state),
+                "{when} {control} {at:?} stands over the state {state:?}"
+            );
+        }
+        let last = bounds_now(cx, controls.last().unwrap());
+        assert!(
+            (last.right() - gutter.right()).abs() < px(1.),
+            "{when} {last:?} is not at the pane's right gutter {gutter:?}"
+        );
     }
 
     /// A crew member whose session sits at its harness's login screen is
@@ -18745,6 +18833,19 @@ yardr.dev
             view.read_with(cx, |v, _| v.voice.as_ref().unwrap().meter.clone()),
             "0 min · $0.00"
         );
+        // In the narrowest window the meter pushes neither button out.
+        let window = cx.update(|window, _| window.viewport_size());
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        head_controls_stand_whole(
+            cx,
+            "beside the meter",
+            &[
+                "voice meter",
+                "talk context yardmaster",
+                "talk screen yardmaster",
+            ],
+        );
+        cx.simulate_resize(window);
 
         // The person speaks: the caption shows their words as they come.
         // The model delegates, and the request goes to the yard as their

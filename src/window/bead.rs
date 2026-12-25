@@ -3074,19 +3074,27 @@ impl Footplate {
             .border_color(palette.line)
             .flex()
             .flex_col()
+            // Where the pane is too narrow for the name and the controls on
+            // one line, the controls take a second, at the right edge.
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .child(
                         div()
+                            .max_w_full()
                             .flex()
                             .items_baseline()
                             .gap_2()
+                            // A name too long for the line is cut, and the
+                            // state's words beside it never are.
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(with.to_string()),
                             )
@@ -3096,14 +3104,19 @@ impl Footplate {
                             .children(model.crew_state(with).map(|state| {
                                 div()
                                     .debug_selector(|| "conversation state".to_string())
+                                    .flex_none()
                                     .text_color(palette.faint)
                                     .child(format!("· {state}"))
                             })),
                     )
                     .child(
                         div()
+                            .ml_auto()
+                            .max_w_full()
                             .flex()
+                            .flex_wrap()
                             .items_center()
+                            .justify_end()
                             .gap_2()
                             // A voice session's minutes and cost, quiet.
                             .children(self.voice_meter(palette))
