@@ -8734,8 +8734,8 @@ fn shot_section() -> Option<Section> {
 /// The row a screenshot state opens on instead of the yard's own: the
 /// refused mail's conversation for the undelivered shot, the open card
 /// for the plain, plain-select, page, run, run-texts, frame, teammates,
-/// weighty-mapping, secret, secret-harness, secret-harness-empty, code-card
-/// and pair-ask shots (the refused shot's with its refusal), the decided
+/// weighty-mapping, secret, secret-harness, secret-harness-empty, code-card,
+/// code-card-address and pair-ask shots (the refused shot's with its refusal), the decided
 /// pairing card for the pair-qr and pair-ended shots, the board for the arrivals
 /// and departures shots, one arrival's bead for the arrival shot, yardr's line
 /// for the flow shot, the first parked bead's card for the waiting shots,
@@ -8801,6 +8801,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("secret-harness")
         | Ok("secret-harness-empty")
         | Ok("code-card")
+        | Ok("code-card-address")
         | Ok("pair-ask") => {
             return Some(Selected::Decision("bead-s".into()));
         }

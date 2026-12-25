@@ -51198,6 +51198,11 @@ yardr.dev
     /// searched for in everything the window keeps.
     const SIGN_IN_CODE: &str = "ABCD-1234";
 
+    /// A link's address as a code card shows one: 85 characters with no space
+    /// to wrap at, made up for the test.
+    const LINK_ADDRESS: &str =
+        "https://yard.example.net/shared/page/4f2a9c81d7e65b30a1c8f94e2d7b6053c9e8a1f47b2d6e0c";
+
     /// The code card `ask` on bead-s as the queue lists it: the yard asks the
     /// person to sign in, and its words name the page and never the code.
     fn queued_code(ask: u64) -> Value {
@@ -51243,7 +51248,9 @@ yardr.dev
     /// the mono face and selectable, under its question and the page its
     /// context names and over its one option, with a Copy that copies it;
     /// one the yard no longer holds draws the yard's line in the code's
-    /// place. Each card is asked once, as the person it is to. The code is in
+    /// place, and an address too long for a line of the narrowest window wraps
+    /// whole beside its Copy. Each card is asked once, as the person it is to.
+    /// The code is in
     /// no file, setting, draft or field the window keeps, and when the card
     /// is answered it is gone from the window, and so is a selection over
     /// it.
@@ -51255,13 +51262,14 @@ yardr.dev
         a_yard_of_jo(&yard);
         yard.answer(
             "UserAsks",
-            &json!({"result": {"open": [queued_code(7), queued_code(8)], "decided": []}})
+            &json!({"result": {"open": [queued_code(7), queued_code(8), queued_code(9)], "decided": []}})
                 .to_string(),
         );
-        yard.answer("Bead", &bead_code(&[7, 8]));
+        yard.answer("Bead", &bead_code(&[7, 8, 9]));
         yard.answer("AnswerAsk", "{}");
         yard.code(7, SIGN_IN_CODE);
         yard.lose_code(8);
+        yard.code(9, LINK_ADDRESS);
         let at = env_on(&yard, &file);
         let (view, cx) = opened_on_the_ask(at, &file, cx);
         wait(cx, "the code", |cx| drawn(cx, "code bead-s 7 code"));
@@ -51284,6 +51292,7 @@ yardr.dev
             [
                 json!({"bead": "bead-s", "ask": 7, "actor": "jo"}),
                 json!({"bead": "bead-s", "ask": 8, "actor": "jo"}),
+                json!({"bead": "bead-s", "ask": 9, "actor": "jo"}),
             ]
         );
         // What stands on each: the code the yard gave, and the line it
@@ -51327,6 +51336,43 @@ yardr.dev
         wait(cx, "the other card", |cx| drawn(cx, "code bead-s 8 head"));
         assert!(!drawn(cx, "code bead-s 8 code"));
         assert!(!drawn(cx, "code copy bead-s 8"));
+
+        // An address with no space in it, at the window's narrowest: it wraps
+        // inside the card, all of it there to select, and its Copy stands
+        // beside it inside the card too.
+        assert_eq!(LINK_ADDRESS.len(), 85);
+        let window = cx.update(|window, _| window.viewport_size());
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(800.)));
+        view.update(cx, |v, cx| v.select_ask("bead-s".into(), 9, cx));
+        wait(cx, "the address", |cx| drawn(cx, "code bead-s 9 code"));
+        let block = bounds_of(cx, "code bead-s 9");
+        let address = bounds_of(cx, "code bead-s 9 code");
+        let copy = bounds_of(cx, "code copy bead-s 9");
+        assert!(block.right() <= px(WINDOW_MIN), "{block:?}");
+        assert!(
+            block.left() <= address.left()
+                && address.right() <= copy.left()
+                && copy.right() <= block.right(),
+            "{block:?} {address:?} {copy:?}"
+        );
+        // Every letter of it is drawn: it stands on as many lines as its
+        // letters need, each as wide as one of the short code's.
+        let letter = said.size.width / SIGN_IN_CODE.len() as f32;
+        let a_line = (address.size.width / letter).floor();
+        let lines = (LINK_ADDRESS.len() as f32 / a_line).ceil();
+        assert!(
+            address.size.height >= said.size.height * lines,
+            "{lines} lines: {address:?} {said:?}"
+        );
+        drag(
+            cx,
+            address.origin + gpui::point(px(1.), px(1.)),
+            address.bottom_right() - gpui::point(px(1.), px(1.)),
+        );
+        assert_eq!(selected(&view, cx).as_deref(), Some(LINK_ADDRESS));
+        click_on(cx, "code copy bead-s 9");
+        assert_eq!(clipboard(cx).as_deref(), Some(LINK_ADDRESS));
+        cx.simulate_resize(window);
         view.update(cx, |v, cx| v.select_ask("bead-s".into(), 7, cx));
 
         // Copy puts the code on the clipboard, and nothing else does.
@@ -51354,7 +51400,7 @@ yardr.dev
         // of it. Nothing asked the yard again, and nothing was written.
         yard.answer(
             "UserAsks",
-            &json!({"result": {"open": [queued_code(8)], "decided": [{
+            &json!({"result": {"open": [queued_code(8), queued_code(9)], "decided": [{
                 "bead": "bead-s", "bead_title": "Sign in to Codex", "ask": 7,
                 "question": "Sign in to Codex and type the code this card shows",
                 "asker": "yard", "since": "2026-10-10T10:00:00Z",
@@ -51375,7 +51421,7 @@ yardr.dev
         assert_eq!(selected(&view, cx), None);
         assert!(code_of(&view, cx, 8).is_some());
         cx.run_until_parked();
-        assert_eq!(yard.asked("LoginCode").len(), 2);
+        assert_eq!(yard.asked("LoginCode").len(), 3);
         nowhere(&view, cx, "answered");
     }
 

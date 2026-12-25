@@ -545,27 +545,27 @@ before the calls shows no message and says nothing of it; a yard that refuses
 them (a call that came in plain HTTP from another machine) is said on the card
 in its own words.
 
-**A code card** is the yard's ask for a harness's device sign-in (Codex's
-ChatGPT sign-in is the first): the page to sign in on stands in its context,
-a link as any other, and the code to type there stands under its question,
-over its option. The code is in no field of the ask: the yard holds it in
-memory while the login waits, and the window asks for it as the card's row
-opens, once for each opening of the row, as the person the card is to
-(`LoginCode`). The card says `Type this code on the sign-in page`, then shows
-the code in the mono face at the size of the question, selectable, with `Copy`
-beside it, which puts it on the clipboard. The ask's one option, `Done`, is
-picked and answered as any option is, once the code is typed. The code is
-drawn and kept nowhere: in no settings file, draft, notice or log, and it is
-let go of, with whatever was selected of it, when the question is answered,
-put aside, declined or taken back, when another row is opened and when the
-yard is left. It is not read again while the card stays open, since the yard
-takes the question back when the login moves on; opening the card again asks
-again. Where the yard no longer holds the code (the login ended, or the card
-was answered elsewhere) its one line, `This code is gone: the login it was
-for has ended.`, stands where the code would, quietly, with no `Copy`; a call
+**A code card** is an ask that carries `shows_code`. It can show a harness's
+device sign-in code, with the page to sign in on in its context, or a link's
+address to share; the question and context say what the value is for. The
+yard holds the value in memory while the ask waits, and the window asks for it
+as the card's row opens, once for each opening of the row, as the person the
+card is to (`LoginCode`); it is not a field of the ask. The card says
+`Only you are shown this. Copy it now.` and shows the value in the mono face
+at the size of the question, selectable, with `Copy` beside it, which puts
+it on the clipboard. A value
+too long for the card wraps inside it, with every letter drawn; an address is
+plain text there, not a link. The ask's one option, `Done`, is picked and
+answered as any option is. The value is drawn and kept nowhere: in no
+settings file, draft, notice or log, and it is let go of, with whatever was
+selected of it, when the question is answered, put aside, declined or taken
+back, when another row is opened and when the yard is left. It is not read
+again while the card stays open; opening it again asks again. Where the yard
+no longer holds the value, its one line stands where the value would,
+quietly, with no `Copy`; a call
 that got no answer says so there and is made again when the card is opened
 again. While the yard is asked, a quiet line says so. Every window asks, since
-the yard says who may read the code and why not. A yard from before the
+the yard says who may read the value and why not. A yard from before the
 card sends no `shows_code`, and its asks are drawn as before.
 
 **A secret ask** asks for a credential of a source

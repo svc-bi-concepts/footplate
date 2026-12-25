@@ -101,7 +101,8 @@ use crate::yard::Env;
 /// refusal of its answer, the card of a harness key's ask, which says where
 /// the value goes in the harness's words, an open card of a code card, a
 /// harness's device sign-in, with the code the yard holds drawn large under
-/// its question and the page to sign in on above it, the switcher's list open over four yards, one
+/// its question and the page to sign in on above it, that card with a link's
+/// address in the code's place, the switcher's list open over four yards, one
 /// of them away, that list shut a second after it drew, as a click
 /// outside it shuts it, that list over an own and a member hosted yard,
 /// the member marked, the settings' yards with a member yard's pair this
@@ -319,6 +320,7 @@ pub const STATES: &[&str] = &[
     "secret-harness",
     "secret-harness-empty",
     "code-card",
+    "code-card-address",
     "switcher",
     "switcher-shut",
     "switcher-member",
@@ -4577,12 +4579,14 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer("Bead", &bead_secret(unconcealed, harness));
         }
-        "code-card" => {
+        "code-card" | "code-card-address" => {
             // An open card of a code card, a harness's device sign-in: the
             // page to sign in on is in its context, as any link is drawn,
             // and the code is the yard's to serve to jo, which the card
             // reads as its row opens and draws large under the question.
-            // The code is made up for the picture.
+            // The code is made up for the picture, and so is the link's
+            // address that stands in its place in the other state.
+            let address = state == "code-card-address";
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
@@ -4593,10 +4597,10 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer(
                 "UserAsks",
-                &json!({"result": {"open": [queued_code()], "decided": []}}).to_string(),
+                &json!({"result": {"open": [queued_code(address)], "decided": []}}).to_string(),
             );
-            yard.answer("Bead", &bead_code());
-            yard.code(7, SHOT_CODE);
+            yard.answer("Bead", &bead_code(address));
+            yard.code(7, if address { SHOT_ADDRESS } else { SHOT_CODE });
         }
         "decisions" | "decisions-filtered" | "decisions-more" => {
             // One open ask with a question that wraps, and a history of
@@ -7610,25 +7614,50 @@ fn secret_asked(harness: bool) -> SecretAsked {
 /// picture, and no login's.
 const SHOT_CODE: &str = "ABCD-1234";
 
+/// The link's address the yard of the `code-card-address` shot serves in the
+/// code's place: 85 characters with no space, made up for the picture.
+const SHOT_ADDRESS: &str =
+    "https://yard.example.net/shared/page/4f2a9c81d7e65b30a1c8f94e2d7b6053c9e8a1f47b2d6e0c";
+
+/// What the code card asks: its bead's title, its question, its context line
+/// and what its one option does. They never name the code or the address.
+fn code_asked(address: bool) -> [&'static str; 4] {
+    match address {
+        true => [
+            "Share the release notes",
+            "Copy the link to the page this card shows",
+            "Whoever has the link can read the page.",
+            "the card is done with",
+        ],
+        false => [
+            "Sign in to Codex",
+            "Sign in to Codex and type the code this card shows",
+            "Sign in on this page: https://auth.openai.com/codex/device",
+            "the yard goes on with the sign-in",
+        ],
+    }
+}
+
 /// The code card as the queue lists it: the yard asks jo to sign in to
-/// Codex, and its words name the page and never the code.
-fn queued_code() -> serde_json::Value {
+/// Codex, or to copy a link's address.
+fn queued_code(address: bool) -> serde_json::Value {
+    let [title, question, ..] = code_asked(address);
     json!({
-        "bead": "bead-s", "bead_title": "Sign in to Codex", "topic": "", "ask": 7,
-        "question": "Sign in to Codex and type the code this card shows",
+        "bead": "bead-s", "bead_title": title, "topic": "", "ask": 7,
+        "question": question,
         "asker": "yard", "since": "2026-10-10T10:00:00Z", "shows_code": true
     })
 }
 
-/// The bead of the code card: the page in its context, and Done its one
-/// option.
-fn bead_code() -> String {
-    json!({"result": {"id": "bead-s", "title": "Sign in to Codex", "body": "The body.",
+/// The bead of the code card: its line of context, and Done its one option.
+fn bead_code(address: bool) -> String {
+    let [title, question, context, done] = code_asked(address);
+    json!({"result": {"id": "bead-s", "title": title, "body": "The body.",
         "stage": "new", "labels": [], "notes": [], "asks": [
         {"ask": 7, "to": "jo", "asker": "yard", "since": "2026-10-10T10:00:00Z",
-         "question": "Sign in to Codex and type the code this card shows",
-         "context": ["Sign in on this page: https://auth.openai.com/codex/device"],
-         "options": [{"label": "Done", "consequence": "the yard goes on with the sign-in"}],
+         "question": question,
+         "context": [context],
+         "options": [{"label": "Done", "consequence": done}],
          "state": "open"}]}})
     .to_string()
 }
@@ -9076,9 +9105,13 @@ mod tests {
                     assert_eq!(bead.asks[0].options.len(), 4, "{state}");
                     assert!(bead.asks[1].identity.is_none(), "{state}");
                 }
-                "code-card" => {
-                    // The code card that shows a code, whose code the yard
-                    // serves to the card it is of, as jo.
+                "code-card" | "code-card-address" => {
+                    // The code card that shows a code or a link's address,
+                    // which the yard serves to the card it is of, as jo.
+                    let shown = match *state {
+                        "code-card" => SHOT_CODE,
+                        _ => SHOT_ADDRESS,
+                    };
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
                     assert!(loaded.asks.open[0].shows_code, "{state}");
                     let bead = yard.client().bead("bead-s").unwrap();
@@ -9087,7 +9120,7 @@ mod tests {
                     assert_eq!(bead.asks[0].options[0].label, "Done", "{state}");
                     assert_eq!(
                         yard.client().login_code("bead-s", 7, "jo").unwrap(),
-                        SHOT_CODE,
+                        shown,
                         "{state}"
                     );
                 }

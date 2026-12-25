@@ -264,8 +264,8 @@ The window, its state and the yard:
     lines; the operator's window alone asks for either, and `outside_lines`
     says what stands where a read is on its way, is gone or was refused.
     A code card (an open ask with `shows_code`, a harness's device sign-in)
-    draws `code_lines` between its context and its options: what to do with
-    the code, then the code in the mono face at the question's size, drawn
+    draws `code_lines` between its context and its options: `CODE_HEAD` over
+    the code or address, which wraps, in the mono face at the question's size, drawn
     from `Model::login_code` as the frame is built and kept nowhere else
     (`Copy` reads it again when pressed), or the yard's one line, quiet,
     where it has none.

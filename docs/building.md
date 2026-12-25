@@ -689,6 +689,8 @@ what it takes, naming the harness the key is of),
 `code-card` (an open card of a harness's device sign-in: the page to sign
 in on in its context, the code the yard holds drawn large under its
 question with Copy beside it, and its one option, Done),
+`code-card-address` (that card with a link's address of 85 characters in the
+code's place, which wraps beside its Copy),
 `switcher` (the switcher's
 list open over four yards, one of them away), `switcher-shut` (that
 list, shut a second after

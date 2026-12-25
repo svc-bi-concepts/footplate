@@ -245,9 +245,9 @@ pub(crate) const PAYLOAD_GONE: &str = "body pruned or unavailable";
 pub(crate) const HELD_READING: &str = "Reading the held message.";
 pub(crate) const PAYLOAD_READING: &str = "Reading the message.";
 
-/// What a code card says over its sign-in code: what to do with it. The page
-/// is the card's own context line, a link as any is drawn.
-pub(crate) const CODE_HEAD: &str = "Type this code on the sign-in page";
+/// What a code card says over its value, whatever that is, a sign-in code or
+/// a link's address: what it is for is the question's and the context's to say.
+pub(crate) const CODE_HEAD: &str = "Only you are shown this. Copy it now.";
 
 /// What stands in the code's place while the yard is asked, and what the
 /// control that copies it says.

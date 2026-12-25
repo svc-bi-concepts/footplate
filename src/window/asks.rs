@@ -5390,8 +5390,8 @@ impl Footplate {
     }
 
     /// A code card's sign-in code, as the model holds it while the card is
-    /// open: what to do with it, then the code large in the mono face,
-    /// selectable, with `Copy` beside it. Where the yard has none to give
+    /// open: whose it is, then the code large in the mono face, selectable,
+    /// with `Copy` beside it. Where the yard has none to give
     /// (the login ended, the card answered since) the yard's own line stands
     /// in the code's place, quiet, and so does the window's where no answer
     /// came; while the read is on its way a quiet line says so. The code is
@@ -5414,13 +5414,17 @@ impl Footplate {
         };
         let place = match self.model.as_ref().and_then(|m| m.login_code(bead, ask)) {
             Some(model::Code::Read(code)) => {
-                let said = self.mono_words(
-                    format!("code {bead} {ask} code"),
-                    select::key((bead, ask, "sign-in code", code.as_str())),
-                    code.clone(),
-                    TYPE_QUESTION,
-                    cx,
-                );
+                let said = self
+                    .mono_words(
+                        format!("code {bead} {ask} code"),
+                        select::key((bead, ask, "sign-in code", code.as_str())),
+                        code.clone(),
+                        TYPE_QUESTION,
+                        cx,
+                    )
+                    // An address wider than the card wraps in it, rather than
+                    // push `Copy` out.
+                    .min_w_0();
                 let at = bead.to_string();
                 // Centred on the code's line: the text element has no
                 // baseline of its own for the row to align the control to.
@@ -5471,7 +5475,7 @@ impl Footplate {
     }
 
     /// A press on a code card's `Copy`: the code the model holds now goes
-    /// to the clipboard, for the person to paste where the sign-in page asks.
+    /// to the clipboard, for the person to paste where it is wanted.
     pub(crate) fn copy_code(&mut self, bead: &str, ask: u64, cx: &mut Context<Self>) {
         let Some(code) = self
             .model
