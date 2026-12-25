@@ -109,6 +109,11 @@ and the frame stay in pixels.
 - A thread picture stands in a 156 by 96 frame (`THREAD_PIC_W`,
   `THREAD_PIC_H`), the control's radius, the strong border, the side
   ground, the image scaled inside it.
+- A mail's pictures stand as square tiles 144 a side (`PICTURE_TILE`),
+  three to a row at the window's usual width, 8 between, on the side
+  ground (the window's, in the person's own bubble) with the control's
+  radius; each picture whole and centred inside, 6 in from the edge,
+  never larger than its own size.
 - An ask's file side by side with others (a context picture or text, an
   option's tile) takes its share of the card and no less than 200
   (`ASK_TILE_MIN`); a picture stands in a frame 160 high (`ASK_PIC_H`)

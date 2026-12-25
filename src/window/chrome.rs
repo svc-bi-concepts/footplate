@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Action, AnyElement, App, ClipboardItem, Context, Div, Focusable, FontWeight, ListOffset,
@@ -623,6 +623,31 @@ impl Footplate {
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("reactions-zoom") {
             this.react_hover = Some((15, super::state::Piece::Body));
+        }
+        // The letters-sent shot sends two letters itself, some seconds in,
+        // so that a film of the window has the motion of each. A debug
+        // build's alone, as above.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("letters-sent") {
+            cx.spawn_in(window, async move |this, cx| {
+                for (wait, text) in [
+                    (
+                        5000,
+                        "Land the edit too, and tell me when both are on main.",
+                    ),
+                    (1500, "And close the bead."),
+                ] {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(wait))
+                        .await;
+                    this.update_in(cx, |this, window, cx| {
+                        this.set_line_in_window(text.into(), Some(window), cx);
+                        this.send(window, cx);
+                    })
+                    .ok();
+                }
+            })
+            .detach();
         }
         this
     }
@@ -2754,6 +2779,74 @@ impl Footplate {
         }
     }
 
+    /// Reads what the foot of the open conversation says of its crew member,
+    /// where the yard answers, and keeps the view for it: the line takes its
+    /// room in the last row, so a view that stood at the newest stands there
+    /// again in the same frame, and one scrolled up is not moved.
+    fn sync_crew_line(&mut self, cx: &mut Context<Self>) {
+        let line = self
+            .model
+            .as_ref()
+            .filter(|_| self.down.is_none())
+            .and_then(Model::crew_line);
+        let changed = line != self.crew_line;
+        if changed {
+            self.crew_line = line;
+            self.crew_working_since = self
+                .crew_line
+                .as_ref()
+                .is_some_and(|(_, state)| *state == model::CrewLine::Working)
+                .then(Instant::now);
+        }
+
+        let working = self
+            .crew_line
+            .as_ref()
+            .is_some_and(|(_, state)| *state == model::CrewLine::Working);
+        if working && self.crew_clock.is_none() {
+            self.crew_clock = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let still_working = this.update(cx, |this, cx| {
+                        if this
+                            .crew_line
+                            .as_ref()
+                            .is_some_and(|(_, state)| *state == model::CrewLine::Working)
+                        {
+                            let items = this.mail.item_count();
+                            if items > 0 {
+                                this.mail.remeasure_items(items - 1..items);
+                            }
+                            cx.notify();
+                            true
+                        } else {
+                            this.crew_clock = None;
+                            false
+                        }
+                    });
+                    if !matches!(still_working, Ok(true)) {
+                        break;
+                    }
+                }
+            }));
+        } else if !working {
+            self.crew_clock = None;
+        }
+
+        if !changed {
+            return;
+        }
+        let items = self.mail.item_count();
+        if !self.mail_open() || items == 0 {
+            return;
+        }
+        let follow = self.at_bottom() && self.anchor.is_none();
+        self.mail.remeasure_items(items - 1..items);
+        if follow {
+            self.mail_to_newest();
+        }
+    }
+
     /// The window keeps what it knows of the scroll beyond the model's
     /// changes: the list is told what the mail is, the wheel moves it, and
     /// the layout applies a jump to the newest. What the window keeps of it
@@ -2764,6 +2857,7 @@ impl Footplate {
         // view goes back up by what it stood under the top.
         let settled = self.settle.take();
         self.sync_mail(window);
+        self.sync_crew_line(cx);
         if let Some(off) = settled {
             self.mail.scroll_by(px(0.) - off);
         }

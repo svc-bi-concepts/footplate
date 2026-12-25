@@ -283,7 +283,14 @@ The window, its state and the yard:
     rows, which ask nothing of the web view, since it serves a mail's file only
     to a browser signed in as the person: Open there is `open_file` too, for a
     type and a name `save::opens` takes together and bytes `save::holds` finds
-    to be of that type, and a page or any other file has Save alone. The
+    to be of that type, and a page or any other file has Save alone. A mail's
+    pictures are `picture_tile`'s, equal squares in one wrapping row
+    (`mail_files`); a note's and an ask's are `picture`'s. The person's own
+    letter grows from the composer into its place as it is sent (`rise`, by
+    position and opacity, on `Entry::rising`), and `crew_line`, at the end of
+    the last row, says `Working` with the seconds since footplate first saw
+    that status, or that the member is blocked (`Model::crew_line`;
+    `sync_crew_line` in `chrome.rs` keeps the view at the foot for it). The
     thread's mail is gpui's `list` (`Footplate::mail`, a `ListState`), whose items are the line above the oldest mail and then
     the conversation's rows (a day's break, a head, a body: `MailRows`),
     made by `mail_item` for the rows in view alone: what a frame costs does

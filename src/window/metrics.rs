@@ -7,10 +7,23 @@ use gpui::{Div, Pixels, div, prelude::*, px, rems};
 use super::providers;
 use crate::titlebar;
 
-/// How high an image of a mail stands in the conversation, whatever its own
-/// size: the room is there before the image is, so nothing moves under the
-/// reader when it comes.
+/// How high an image of a note or an ask stands, whatever its own size: the
+/// room is there before the image is, so nothing moves under the reader when
+/// it comes.
 pub(crate) const IMAGE_HEIGHT: f32 = 240.;
+
+/// The most of the thread's column the person's own bubble takes: a long
+/// letter wraps there, and what is left at its side still tells whose it is.
+pub(crate) const BUBBLE_SHARE: f32 = 0.88;
+
+/// The side of the square tile each picture of a mail stands in, whatever its
+/// own shape, and so before the picture is there: three to a row at the
+/// window's usual width.
+pub(crate) const PICTURE_TILE: f32 = 144.;
+
+/// The room between a tile's edge and its picture, each side, so that the
+/// tile's rounded corners cut nothing of a picture that fills it.
+pub(crate) const PICTURE_TILE_PAD: f32 = 6.;
 
 /// The margin an image open over the window leaves out, each side, in
 /// rems: what its fit is short of the window by.

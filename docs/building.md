@@ -921,7 +921,15 @@ frame),
 the parties' reactions under three mails), `reactions-hover` (that
 conversation with the row of actions under one mail: Copy, the thumb up
 and down, its time), `reactions-zoom`
-(that row with the pointer on a thumb), `reply` (the conversation
+(that row with the pointer on a thumb), `letters` (a long letter of the
+person's and a short one), `letters-working` and `letters-blocked` (that
+conversation with the yardmaster at work and blocked, as the line at its
+foot says; working includes elapsed seconds), `letters-pictures` (letters
+with one picture, three of mixed shapes and seven; shoot it at
+`SHOT_SIZE=960x1100`), `letters-picture-failed` (the same, with one picture
+unavailable), `letters-sent` (that
+conversation as the window sends two letters itself, five seconds in and a
+second and a half later, for a film of their motion), `reply` (the conversation
 with replies among its mails, each quoting the mail it answers where
 that is not the one just above), `notice` (the
 conversation with the notice a flows view that did not answer

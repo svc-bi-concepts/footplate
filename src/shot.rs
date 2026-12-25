@@ -116,6 +116,9 @@ use crate::yard::Env;
 /// and the
 /// yardmaster's conversation with the parties' reactions under three
 /// mails, with the bar of reactions to tap floating over one of them, the
+/// yardmaster's conversation with a long and a short letter of jo's, that
+/// with the yardmaster at work and blocked, that with pictures in its letters
+/// and that with two letters the window sends itself, the
 /// yardmaster's conversation with replies among its mails, each head saying
 /// which mail it answers, the
 /// yardmaster's conversation with the notice a flows view that did not
@@ -430,6 +433,12 @@ pub const STATES: &[&str] = &[
     "reactions",
     "reactions-hover",
     "reactions-zoom",
+    "letters",
+    "letters-working",
+    "letters-blocked",
+    "letters-pictures",
+    "letters-picture-failed",
+    "letters-sent",
     "reply",
     "notice",
     "drawer",
@@ -543,6 +552,94 @@ fn shot_layout(look: u8) -> Vec<u8> {
             }
         }
     }
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut out, image::ImageFormat::Png)
+        .expect("a picture in memory writes");
+    out.into_inner()
+}
+
+/// The letters of the `letters` states: see their arm of [`populate`]. The
+/// yard is given the pictures they name.
+fn shot_letters(yard: &Yard, state: &str) -> Vec<Value> {
+    let letter = |seq: u64, from: &str, text: &str, files: Vec<Value>| {
+        let to = if from == "jo" { "yardmaster" } else { "jo" };
+        json!({"seq": seq, "at": format!("2026-10-13T09:{seq}:00Z"), "from": from, "to": to,
+               "text": text, "files": files, "read": true})
+    };
+    if !matches!(state, "letters-pictures" | "letters-picture-failed") {
+        return vec![
+            letter(
+                12,
+                "yardmaster",
+                "The second source is merged to main. Shall I land the draft's edit too?",
+                vec![],
+            ),
+            letter(
+                13,
+                "jo",
+                "Yes, but wait for the gate first: the last two landings came back red on a test that only fails under load, and I would rather have one slow landing than a third round. If it is red again, file the test as its own bead and tell me which one it was.",
+                vec![],
+            ),
+            letter(14, "yardmaster", "It is green. Landing it now.", vec![]),
+            letter(15, "jo", "Thanks", vec![]),
+        ];
+    }
+    let picture = |at: u32, width: u32, height: u32| {
+        let bytes = shot_shape(at, width, height);
+        let hash = format!("{at:02x}").repeat(32);
+        if !(state == "letters-picture-failed" && at == 6) {
+            yard.blob(&hash, &bytes);
+        }
+        json!({"hash": hash, "type": "image/png", "bytes": bytes.len(), "name": format!("{at}.png")})
+    };
+    vec![
+        letter(
+            12,
+            "yardmaster",
+            "The list, before.",
+            vec![picture(1, 640, 400)],
+        ),
+        letter(
+            13,
+            "jo",
+            "A wide one, a tall one and a tiny one.",
+            vec![
+                picture(2, 1200, 120),
+                picture(3, 200, 900),
+                picture(4, 32, 32),
+            ],
+        ),
+        letter(
+            14,
+            "yardmaster",
+            "Every screen of the run.",
+            vec![
+                picture(5, 640, 400),
+                picture(6, 400, 640),
+                picture(7, 500, 500),
+                picture(8, 900, 300),
+                picture(9, 320, 200),
+                picture(10, 120, 700),
+                picture(11, 800, 600),
+            ],
+        ),
+    ]
+}
+
+/// A picture of the size given for the `letters-pictures` state: a frame in
+/// ink along its whole edge, so that a crop would show, over a ground that
+/// goes by `at`.
+fn shot_shape(at: u32, width: u32, height: u32) -> Vec<u8> {
+    let grounds = [[222, 208, 180], [176, 200, 214], [196, 212, 184]];
+    let ground = image::Rgb(grounds[at as usize % grounds.len()]);
+    let edge = (width.min(height) / 16).max(2);
+    let picture = image::RgbImage::from_fn(width, height, |x, y| {
+        match x < edge || y < edge || x >= width - edge || y >= height - edge {
+            true => image::Rgb([60, 58, 54]),
+            false => ground,
+        }
+    });
     let mut out = std::io::Cursor::new(Vec::new());
     picture
         .write_to(&mut out, image::ImageFormat::Png)
@@ -2023,6 +2120,30 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             );
             std::thread::sleep(std::time::Duration::from_millis(300));
             yard.stop();
+        });
+    }
+    if state == "letters-sent" {
+        // Each letter the window sends is held for a moment, put in the
+        // conversation and taken, as a yard on this machine does within the
+        // letter's motion.
+        let yard = shot.yard.clone();
+        yard.hold_calls("Mail");
+        std::thread::spawn(move || {
+            let mut letters = shot_letters(&yard, "letters-sent");
+            for seq in 16..18 {
+                while yard.calls_held("Mail") == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                let text = yard.asked("Mail").last().unwrap()["text"].clone();
+                letters.push(json!({"seq": seq, "at": chrono::Utc::now().to_rfc3339(),
+                                    "from": "jo", "to": "yardmaster", "text": text, "read": false}));
+                yard.converse("yardmaster", letters.clone());
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                yard.release_calls("Mail");
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                yard.hold_calls("Mail");
+            }
+            yard.release_calls("Mail");
         });
     }
     let mut env = env;
@@ -4454,6 +4575,40 @@ fn populate(yard: &Yard, state: &str) {
                 ]})
                 .to_string(),
             );
+            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+        }
+        "letters"
+        | "letters-working"
+        | "letters-blocked"
+        | "letters-pictures"
+        | "letters-picture-failed"
+        | "letters-sent" => {
+            // The yardmaster's conversation with a long letter of jo's and a
+            // short one, so the shot shows how far a bubble goes before it
+            // wraps; the same with the yardmaster at work, and blocked, which
+            // the line at the foot says; and letters with one picture, three
+            // of mixed shapes and more than fit a row, with a missing picture
+            // in `letters-picture-failed`. In the sent state the window writes
+            // two letters itself (`chrome.rs`),
+            // and the yard takes each as a yard does.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            let status = match state {
+                "letters-working" => "working",
+                "letters-blocked" => "blocked",
+                _ => "idle",
+            };
+            yard.answer(
+                "Crew",
+                &json!({"result": [
+                    {"name": "assembly", "enabled": true, "state": "stopped"},
+                    {"name": "yardmaster", "enabled": true, "state": "running", "status": status},
+                ]})
+                .to_string(),
+            );
+            yard.converse("yardmaster", shot_letters(yard, state));
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
         }
         "reply" => {
@@ -9395,6 +9550,45 @@ mod tests {
                     assert_eq!(letters[1].reactions.len(), 2, "{state}");
                     assert!(letters[2].reactions.is_empty(), "{state}");
                     assert_eq!(letters[3].reactions.len(), 1, "{state}");
+                }
+                "letters"
+                | "letters-working"
+                | "letters-blocked"
+                | "letters-pictures"
+                | "letters-picture-failed"
+                | "letters-sent" => {
+                    assert!(loaded.asks.open.is_empty(), "{state}");
+                    let status = &loaded.crew[1].status;
+                    let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
+                    if *state == "letters-pictures" {
+                        // One picture, three and seven, which the yard holds.
+                        let files: Vec<usize> = letters.iter().map(|l| l.files.len()).collect();
+                        assert_eq!(files, [1, 3, 7], "{state}");
+                        for file in letters.iter().flat_map(|l| &l.files) {
+                            let bytes = yard.client().blob(&file.hash).unwrap().unwrap();
+                            assert_eq!(bytes.len() as u64, file.bytes, "{state}");
+                        }
+                    } else if *state == "letters-picture-failed" {
+                        assert_eq!(letters[0].files.len(), 1, "{state}");
+                        assert_eq!(letters[1].files.len(), 3, "{state}");
+                        assert_eq!(letters[2].files.len(), 7, "{state}");
+                        let missing = format!("{:02x}", 6).repeat(32);
+                        assert!(
+                            yard.client().blob(&missing).unwrap().is_none(),
+                            "{state}: failed picture has bytes"
+                        );
+                    } else {
+                        // A long letter of jo's and a short one.
+                        assert_eq!(letters.len(), 4, "{state}");
+                        assert!(letters[1].text.len() > 200, "{state}");
+                        assert_eq!(letters[3].text, "Thanks", "{state}");
+                    }
+                    let says = match *state {
+                        "letters-working" => "working",
+                        "letters-blocked" => "blocked",
+                        _ => "idle",
+                    };
+                    assert_eq!(status, says, "{state}");
                 }
                 "reply" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");

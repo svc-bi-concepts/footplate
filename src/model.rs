@@ -375,6 +375,14 @@ pub fn state_of(member: &CrewMember) -> &'static str {
 /// name.
 pub const AT_A_PROMPT: &str = "waits at a prompt in its pane";
 
+/// What the foot of a crew member's conversation says of their session
+/// ([`Model::crew_line`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrewLine {
+    Working,
+    Blocked,
+}
+
 /// A crew member's state for the dot beside their name in the list: what
 /// runs, what rests, what waits, what stopped, what failed. A session at
 /// its harness's login screen waits, for a person.
@@ -479,7 +487,18 @@ pub struct Entry {
     /// The yard's mail that has just taken a pending mail's place: drawn
     /// settling from faint to solid, once.
     pub settled: bool,
+    /// The seq the person's mail was sent under, while it has only just been
+    /// sent ([`SETTLE_MS`]): what its motion goes by. The yard's own mail that
+    /// takes the pending one's place within that motion ([`RISE_MS`]) has it
+    /// too, and goes on with it; one that comes later settles
+    /// ([`Entry::settled`]) and does not move.
+    pub rising: Option<u64>,
 }
+
+/// How long the person's own mail takes to grow out of the composer into its
+/// place as it is sent, in milliseconds: the design's middle duration
+/// (`--dur-med`), a nod to the press and no more.
+pub const RISE_MS: u64 = 180;
 
 /// How long a mail that took a pending mail's place counts as just settled,
 /// in milliseconds: room for the frame that draws it to start its fade.
@@ -495,11 +514,29 @@ pub fn is_pending(seq: u64) -> bool {
     seq >= PENDING_SEQ
 }
 
+/// A mail of the person's own that took a pending mail's place.
+#[derive(Debug, Clone, Copy)]
+struct Settled {
+    at: Instant,
+    /// The pending mail's seq, and when that was sent.
+    was: u64,
+    sent: Instant,
+}
+
+impl Settled {
+    /// Whether it came while the pending mail was still on its way up.
+    fn rising(&self) -> bool {
+        self.at.duration_since(self.sent) < Duration::from_millis(RISE_MS)
+    }
+}
+
 /// A mail of the person's on its way ([`Model::pending_mail`]).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 struct Pending {
     /// The row it was written in, and the conversation it stands in.
     row: String,
+    /// When it was sent.
+    at: Instant,
     /// Whether the yard took it: the next read of the conversation has it.
     taken: bool,
 }
@@ -2681,7 +2718,7 @@ pub struct Model {
     /// The mails of the person's own that took a pending mail's place, by
     /// seq, with when: drawn settling from faint to solid for a moment
     /// ([`Entry::settled`]), and never again.
-    settled: HashMap<u64, std::time::Instant>,
+    settled: HashMap<u64, Settled>,
     loaded: HashSet<String>,
     /// The conversations held from before the yard was lost, by name, with
     /// the seq each is read again after ([`Model::keep_read`]): what is held
@@ -9639,8 +9676,20 @@ impl Model {
             settled: self
                 .settled
                 .get(&l.seq)
-                .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(SETTLE_MS)),
+                .is_some_and(|s| !s.rising() && self.just(s.at)),
+            rising: match self.pending.get(&l.seq) {
+                Some(pending) => self.just(pending.at).then_some(l.seq),
+                None => self
+                    .settled
+                    .get(&l.seq)
+                    .and_then(|s| (s.rising() && self.just(s.sent)).then_some(s.was)),
+            },
         }
+    }
+
+    /// Whether `at` is no longer ago than [`SETTLE_MS`].
+    fn just(&self, at: Instant) -> bool {
+        self.now().duration_since(at) < Duration::from_millis(SETTLE_MS)
     }
 
     /// The first words of the mail `seq` among the conversations `names`,
@@ -9664,21 +9713,22 @@ impl Model {
         })
     }
 
-    /// Who the person waits on in the open conversation: the crew member it
-    /// is with, while their session works and the last mail in it is the
-    /// person's own, read and not answered yet. Their session may work on
-    /// something else: the window says it works, not that it answers.
-    pub fn working_on_reply(&self) -> Option<String> {
+    /// What the open conversation's foot says of the crew member it is with,
+    /// and their name: that their session works, or that it is blocked. Their
+    /// session may work on something else than an answer: the window says it
+    /// works, not that it answers. None for a member that rests, stopped or
+    /// sits at a login screen, for a status the yard does not say, and for
+    /// anyone who is none of this yard's crew.
+    pub fn crew_line(&self) -> Option<(String, CrewLine)> {
         let Some(Selected::Conversation(name)) = self.thread() else {
             return None;
         };
-        let member = self.member(&name)?;
-        if state_of(member) != "working" {
-            return None;
-        }
-        let sel = Selected::Conversation(name.clone());
-        let last = self.letters(&sel).into_iter().max_by_key(|l| l.seq)?;
-        (self.own(&last.from, &sel) && last.read && !is_pending(last.seq)).then_some(name)
+        let line = match state_of(self.member(&name)?) {
+            "working" => CrewLine::Working,
+            "blocked" => CrewLine::Blocked,
+            _ => return None,
+        };
+        Some((name, line))
     }
 
     /// The hash of every image shown, each once: the open conversation's
@@ -9827,7 +9877,7 @@ impl Model {
         let member = self.member(name);
         match member.map(state_of) {
             Some("idle") => format!("sent; {name} is idle"),
-            Some("working") => format!("sent; {name} is working and reads mail when idle"),
+            Some("working") => "sent; reads mail when idle".to_string(),
             Some("blocked") => format!("{name} {AT_A_PROMPT} and cannot read mail"),
             // Where the yard leads the login, the person answers it at the
             // asks: footplate's Decisions.
@@ -10164,8 +10214,9 @@ impl Model {
     }
 
     /// The call for the conversation with `name`: what came after the last
-    /// mail the window has of it, or its newest page when the yard was not
-    /// asked for it before.
+    /// mail the window has of it from the yard, or its newest page when the
+    /// yard was not asked for it before. A pending mail stands last under a
+    /// seq past any of the yard's, after which the yard has nothing.
     fn read(&self, name: &str) -> Effect {
         if let Some(after) = self.stale_mail.get(name) {
             return Effect::Read {
@@ -10176,7 +10227,7 @@ impl Model {
         match self.convo.get(name) {
             Some(c) if self.loaded.contains(name) => Effect::Read {
                 name: name.to_string(),
-                after: c.last().map_or(0, |l| l.seq),
+                after: c.iter().rfind(|l| !is_pending(l.seq)).map_or(0, |l| l.seq),
             },
             _ => Effect::Page {
                 name: name.to_string(),
@@ -11590,8 +11641,12 @@ impl Model {
                 // The person's own mail, come from the yard: the pending mail
                 // of the same words in that conversation is it, and it settles
                 // in its place.
-                if theirs && self.settle_pending(name, |held| held.text.trim() == text) {
-                    self.settled.insert(seq, std::time::Instant::now());
+                if theirs
+                    && let Some((was, sent)) =
+                        self.settle_pending(name, |held| held.text.trim() == text)
+                {
+                    let at = self.now();
+                    self.settled.insert(seq, Settled { at, was, sent });
                 }
             }
         }
@@ -11617,6 +11672,7 @@ impl Model {
             seq,
             Pending {
                 row: row.to_string(),
+                at: self.now(),
                 taken: false,
             },
         );
@@ -11647,7 +11703,12 @@ impl Model {
 
     /// Takes the first pending mail of a conversation `name` stands in for
     /// that `matches` from the conversation: the yard's mail is its place.
-    fn settle_pending(&mut self, name: &str, matches: impl Fn(&Letter) -> bool) -> bool {
+    /// Answers the seq it stood under and when it was sent.
+    fn settle_pending(
+        &mut self,
+        name: &str,
+        matches: impl Fn(&Letter) -> bool,
+    ) -> Option<(u64, Instant)> {
         let rows: Vec<(u64, String)> = self
             .pending
             .iter()
@@ -11668,12 +11729,10 @@ impl Model {
                 found = Some((seq, row));
             }
         }
-        let Some((seq, row)) = found else {
-            return false;
-        };
-        self.pending.remove(&seq);
+        let (seq, row) = found?;
+        let sent = self.pending.remove(&seq)?.at;
         self.drop_pending(&row, seq);
-        true
+        Some((seq, sent))
     }
 
     /// Takes the pending mail `seq` out of the conversation of `row`.
@@ -20300,7 +20359,7 @@ mod tests {
         assert_eq!(entries[1].standing, None);
         assert_eq!(
             entries[2].standing.as_deref(),
-            Some("sent; yardmaster is working and reads mail when idle")
+            Some("sent; reads mail when idle")
         );
     }
 
@@ -20643,6 +20702,34 @@ mod tests {
         assert_eq!(m.crew_state("jo"), None);
         assert_eq!(m.crew_state("clerk@north"), None);
         assert_eq!(m.crew_state("nobody"), None);
+    }
+
+    /// The foot of a conversation says that the crew member it is with works
+    /// or is blocked, from the status the yard serves alone: no other state
+    /// says a line, and neither does a conversation with a person.
+    #[test]
+    fn a_conversation_s_foot_says_a_crew_member_works_or_is_blocked() {
+        let line = |state: &str, status: &str, login: bool, with: &str| {
+            let mut yard = yard(&[]);
+            let mut at = member("yardmaster", state, status);
+            at.login_screen = login;
+            yard.crew = vec![at];
+            let (mut m, _) = Model::new(yard, Mode::Chat, None);
+            m.select(Selected::Conversation(with.into()));
+            m.crew_line()
+        };
+        let of = |state, status| line(state, status, false, "yardmaster");
+        let says = |line| Some(("yardmaster".to_string(), line));
+        assert_eq!(of("running", "working"), says(CrewLine::Working));
+        assert_eq!(of("running", "blocked"), says(CrewLine::Blocked));
+        for status in ["idle", "unknown", ""] {
+            assert_eq!(of("running", status), None, "{status:?}");
+        }
+        assert_eq!(of("stopped", "working"), None);
+        assert_eq!(of("failed", "working"), None);
+        assert_eq!(line("running", "working", true, "yardmaster"), None);
+        assert_eq!(line("running", "working", false, "jo"), None);
+        assert_eq!(line("running", "working", false, "clerk@north"), None);
     }
 
     #[test]
@@ -23813,6 +23900,7 @@ mod tests {
     #[test]
     fn a_sent_mail_stands_pending_until_the_yard_s_own_takes_its_place() {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        let at = hold_clock(&mut m);
         m.select(Selected::Conversation("yardmaster".into()));
         let _ = m.conversation("yardmaster", vec![letter(5, "yardmaster", "jo", "Ready.")]);
         let pending = m.pending_mail("yardmaster", "yardmaster", "Land it.");
@@ -23837,9 +23925,19 @@ mod tests {
         let rows = m.mail_rows().unwrap();
         let last = m.entry(&rows, 1, &m.entry_context());
         assert_eq!(last.standing.as_deref(), Some("sending…"));
+        // It has just been sent, and what was there has not.
+        assert_eq!(last.rising, Some(pending));
+        assert_eq!(m.entry(&rows, 0, &m.entry_context()).rising, None);
         // The stream tells of the yard's mail: it takes the pending's place.
-        let effects = m.pending_taken(pending);
-        assert!(!effects.is_empty());
+        // The read that follows the yard's yes asks for what came after the
+        // yard's own last mail, so that it has this one.
+        assert_eq!(
+            m.pending_taken(pending),
+            [Effect::Read {
+                name: "yardmaster".into(),
+                after: 5
+            }]
+        );
         let _ = m.conversation(
             "yardmaster",
             vec![letter(6, "jo", "yardmaster", "Land it.")],
@@ -23851,23 +23949,47 @@ mod tests {
                 ("Land it.".to_string(), false)
             ]
         );
-        // The yard's mail that took its place has just settled; the mail
-        // that was there has not.
+        // The yard's mail took its place within its motion, which goes on
+        // under the seq it was sent under: it settles by no fade of its own.
+        // The mail that was there does neither.
         let rows = m.mail_rows().unwrap();
         let ctx = m.entry_context();
-        assert!(m.entry(&rows, 1, &ctx).settled);
+        assert_eq!(m.entry(&rows, 1, &ctx).rising, Some(pending));
+        assert!(!m.entry(&rows, 1, &ctx).settled);
         assert!(!m.entry(&rows, 0, &ctx).settled);
+        *at.lock().unwrap() += Duration::from_millis(SETTLE_MS);
+        assert_eq!(m.entry(&rows, 1, &ctx).rising, None);
+        // The same words read from the yard with nothing sent do not move,
+        // and neither does a letter of another's that arrives.
+        let _ = m.conversation(
+            "yardmaster",
+            vec![
+                letter(7, "jo", "yardmaster", "Land it."),
+                letter(8, "yardmaster", "jo", "Landed."),
+            ],
+        );
+        let rows = m.mail_rows().unwrap();
+        assert_eq!(m.entry(&rows, 2, &ctx).rising, None);
+        assert_eq!(m.entry(&rows, 3, &ctx).rising, None);
+        // One the yard takes after its motion settles, and does not move.
+        let slow = m.pending_mail("yardmaster", "yardmaster", "Slowly.");
+        *at.lock().unwrap() += Duration::from_millis(RISE_MS);
+        let _ = m.pending_taken(slow);
+        let _ = m.conversation("yardmaster", vec![letter(9, "jo", "yardmaster", "Slowly.")]);
+        let rows = m.mail_rows().unwrap();
+        assert!(m.entry(&rows, 4, &ctx).settled);
+        assert_eq!(m.entry(&rows, 4, &ctx).rising, None);
         // A refusal takes it away.
         let refused = m.pending_mail("yardmaster", "yardmaster", "Hold it.");
         m.pending_refused(refused);
-        assert_eq!(texts(&m).len(), 2);
+        assert_eq!(texts(&m).len(), 5);
         // Taken, and come back in other words (a long text in parts): the
         // read after it settles it all the same.
         let long = m.pending_mail("yardmaster", "yardmaster", "A long one.");
         let _ = m.pending_taken(long);
         let _ = m.conversation(
             "yardmaster",
-            vec![letter(7, "jo", "yardmaster", "(1/2) A long")],
+            vec![letter(10, "jo", "yardmaster", "(1/2) A long")],
         );
         assert!(texts(&m).iter().all(|(_, pending)| !pending));
     }

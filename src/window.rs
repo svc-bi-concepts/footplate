@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyWindowHandle, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, Image,
@@ -483,6 +483,15 @@ pub struct Footplate {
     /// last told they are is `mail_seen`.
     mail: ListState,
     mail_seen: RefCell<Option<MailSeen>>,
+    /// What the foot of the open conversation said of its crew member in
+    /// the last frame, and their name: see [`Footplate::sync_crew_line`].
+    crew_line: Option<(String, model::CrewLine)>,
+    /// When the open crew member first showed `working` in this window.
+    crew_working_since: Option<Instant>,
+    /// Wakes the window once a second while the open crew member works, so
+    /// the elapsed time at the thread's foot can advance. Dropping it stops
+    /// the clock when that line goes away.
+    crew_clock: Option<Task<()>>,
     /// How many items the list has asked for since the window opened: what
     /// a test reads to hold that a frame makes the rows in view and no more.
     #[cfg(test)]
@@ -1480,6 +1489,9 @@ impl Footplate {
             conversation: ScrollHandle::new(),
             mail: ListState::new(0, ListAlignment::Top, gpui::px(MAIL_OVERDRAW)),
             mail_seen: RefCell::new(None),
+            crew_line: None,
+            crew_working_since: None,
+            crew_clock: None,
             #[cfg(test)]
             mail_items_made: Cell::new(0),
             new_below: 0,
@@ -2333,7 +2345,7 @@ mod tests {
     use super::bead::{Button, ROWS_BEFORE_MAIL};
     use super::keys::{KeysView, SECONDARY, keys_for};
     use super::metrics::{
-        BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_HEIGHT, IMAGE_MARGIN, RAIL, drawer_fits,
+        BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_MARGIN, PICTURE_TILE, RAIL, drawer_fits,
     };
     use super::panel::{panel_stage_name, waits_head};
     use super::rail::{PROBE_AGAIN, post, post_note, run_address_of};
@@ -12237,6 +12249,101 @@ yardr.dev
         assert_eq!(attached(&view, cx), []);
     }
 
+    /// The pictures of one letter stand as equal square tiles whatever their
+    /// shapes, in rows that wrap inside the letter, before their bytes are
+    /// there and after, with the letter's other files under them: another's
+    /// letter and the person's own alike.
+    #[gpui::test]
+    fn a_letter_s_pictures_stand_as_equal_tiles_that_wrap(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let shapes = [(900, 60), (60, 900), (12, 12), (640, 480)];
+        // Each letter's pictures, the last of which the yard does not have,
+        // with a page among them.
+        let hashes = |letter: &str| -> Vec<String> {
+            (0..=shapes.len())
+                .map(|i| format!("{letter}{i}").repeat(32))
+                .collect()
+        };
+        let page = |letter: &str| format!("{letter}f").repeat(32);
+        let files = |letter: &str| {
+            let mut files: Vec<_> = hashes(letter)
+                .iter()
+                .map(|hash| json!({"hash": hash, "type": "image/png", "bytes": 900}))
+                .collect();
+            files.insert(
+                1,
+                json!({"hash": page(letter), "type": "text/html", "bytes": 900}),
+            );
+            files
+        };
+        for letter in ["a", "b"] {
+            for (hash, (w, h)) in hashes(letter).iter().zip(shapes) {
+                yard.blob(hash, &big_png(w, h));
+            }
+        }
+        yard.answer(
+            "Conversation",
+            &json!({"result": [
+                {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
+                 "text": "Five of them.", "read": true, "files": files("a")},
+                {"seq": 13, "at": "2026-10-08T09:31:00Z", "from": "jo", "to": "yardmaster",
+                 "text": "Mine.", "read": true, "files": files("b")},
+            ]})
+            .to_string(),
+        );
+        let (view, cx) = opened(&yard, &["Five of them.", "Mine."], cx);
+        cx.simulate_resize(gpui::size(px(960.), px(1400.)));
+        for letter in ["a", "b"] {
+            let hashes = hashes(letter);
+            let here = &hashes[..shapes.len()];
+            wait(cx, "the pictures of the letter", |cx| {
+                here.iter().all(|hash| picture(&view, cx, hash) == "here")
+            });
+            let list = view.read_with(cx, |v, _| v.mail.viewport_bounds());
+            let tiles: Vec<_> = here
+                .iter()
+                .map(|hash| bounds_of(cx, &format!("image open {hash}")))
+                .collect();
+            for tile in &tiles {
+                assert_eq!(
+                    tile.size,
+                    gpui::size(px(PICTURE_TILE), px(PICTURE_TILE)),
+                    "{tiles:?}"
+                );
+                assert!(tile.left() >= list.left() && tile.right() <= list.right());
+            }
+            // They stand side by side, and wrap to a second row.
+            assert_eq!(tiles[0].top(), tiles[1].top(), "{tiles:?}");
+            assert!(tiles[3].top() >= tiles[0].bottom(), "{tiles:?}");
+            let row = bounds_of(cx, &format!("page row {}", page(letter)));
+            assert!(row.top() >= tiles[3].bottom(), "{row:?} over {tiles:?}");
+            if letter == "b" {
+                let bubble = bounds_of(cx, "bubble 13");
+                assert!(bubble.left() <= tiles[0].left() && bubble.right() >= tiles[1].right());
+                assert!(bubble.bottom() >= row.bottom(), "{row:?} in {bubble:?}");
+            }
+            if letter == "a" {
+                let missing = hashes[4].clone();
+                view.update(cx, |v, cx| {
+                    v.images.insert(
+                        missing.clone(),
+                        Picture::Not {
+                            why: "picture unavailable".into(),
+                            again: None,
+                        },
+                    );
+                    cx.notify();
+                });
+                assert_eq!(
+                    bounds_of(cx, &format!("image open {missing}")).size,
+                    gpui::size(px(PICTURE_TILE), px(PICTURE_TILE)),
+                    "a failed picture keeps its tile"
+                );
+            }
+        }
+    }
+
     #[gpui::test]
     fn a_mail_s_image_opens_full_size_over_the_window(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -12266,7 +12373,7 @@ yardr.dev
         let downloads = home.path().join("Downloads");
         view.update(cx, |v, _| v.means.downloads = Some(downloads.clone()));
         // A click opens it over the window: the overlay, the image, and
-        // the ×, over the thumbnail, which stays 240 points high.
+        // the ×, over the thumbnail, which stays the square tile it is.
         assert!(!drawn(cx, "image overlay"));
         click_on(cx, &format!("image open {image}"));
         assert!(drawn(cx, "image overlay"));
@@ -12276,7 +12383,7 @@ yardr.dev
         let over = bounds_of(cx, "image overlay");
         let shown = bounds_of(cx, &format!("image shown {image}"));
         let thumb = bounds_of(cx, &format!("image open {image}"));
-        assert!((thumb.size.height - px(IMAGE_HEIGHT)).abs() < px(1.));
+        assert_eq!(thumb.size, gpui::size(px(PICTURE_TILE), px(PICTURE_TILE)));
         // The window's size minus a margin, with the image's shape kept:
         // 4:3, within the margin on every side, one side binding, and
         // centred.
@@ -13222,6 +13329,156 @@ yardr.dev
         view.read_with(cx, |v, _| {
             v.model.as_ref().and_then(|m| m.crew_state("yardmaster"))
         })
+    }
+
+    /// A letter is in the thread, at its foot, in the frame after it is sent,
+    /// with the line empty for the next: its motion holds up neither, moves
+    /// none of the letters over it, and is the same letter's when several are
+    /// sent at once.
+    #[gpui::test]
+    fn a_sent_letter_is_in_the_thread_at_once(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Mail", "{}");
+        let full = ["A long enough letter to make the conversation scroll."; 30];
+        mails(&yard, &full);
+        let (view, cx) = opened(&yard, &full, cx);
+        // As it is with the motion: the test's clock stands still, so each
+        // frame below is the first of it.
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        for (sent, text) in ["Land it.", "And then the next."].into_iter().enumerate() {
+            view.update_in(cx, |v, window, cx| {
+                v.set_line_in_window(text.into(), Some(window), cx);
+                v.send(window, cx);
+                assert_eq!(v.line.read(cx).value(), "");
+            });
+            let pending = model::PENDING_SEQ + 1 + sent as u64;
+            assert!(drawn_untick(cx, &format!("bubble {pending}")));
+            view.read_with(cx, |v, _| {
+                let entries = v.model.as_ref().unwrap().entries();
+                assert_eq!(entries.last().unwrap().text, text);
+                assert!(v.at_bottom(), "the view left the foot");
+            });
+            // Its room is there from the first frame, right under the
+            // letters before it.
+            let row = cx.debug_bounds("composer").unwrap();
+            let last = cx
+                .debug_bounds(Box::leak(format!("actions {}", 41).into_boxed_str()))
+                .unwrap();
+            assert!(last.bottom() < row.top() - px(40.), "{last:?} at {row:?}");
+        }
+        cx.run_until_parked();
+        assert_eq!(yard.asked("Mail").len(), 2);
+
+        // The bubble's ground grows out from the composer's side, and goes on
+        // from where it is when the yard's own letter takes the place in the
+        // midst of it: it does not start again. No call is made of this one,
+        // since the clock's turn would have its answer in.
+        let ground = |cx: &mut VisualTestContext, seq: u64| {
+            assert!(drawn_untick(cx, &format!("ground {seq}")), "{seq}");
+            cx.debug_bounds(Box::leak(format!("ground {seq}").into_boxed_str()))
+                .unwrap()
+        };
+        let pending = view.update(cx, |v, _| {
+            let model = v.model.as_mut().unwrap();
+            model.pending_mail("yardmaster", "yardmaster", "One more.")
+        });
+        let small = ground(cx, pending);
+        cx.executor().advance_clock(Duration::from_millis(100));
+        let grown = ground(cx, pending);
+        assert!(grown.size.width > small.size.width, "{small:?} {grown:?}");
+        assert_eq!(grown.right(), small.right());
+        view.update(cx, |v, _| {
+            let letter = serde_json::from_value(json!({"seq": 99, "from": "jo",
+                "to": "yardmaster", "text": "One more.", "at": "2026-10-08T09:31:00Z"}))
+            .unwrap();
+            let model = v.model.as_mut().unwrap();
+            let _ = model.conversation("yardmaster", vec![letter]);
+        });
+        let taken = ground(cx, 99);
+        assert!(taken.size.width >= grown.size.width, "{grown:?} {taken:?}");
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+    }
+
+    /// The foot of a crew member's conversation follows what the yard says
+    /// their session does: a line under the last letter while it works or is
+    /// blocked, and none otherwise. A view at the newest stays there as the
+    /// line comes and goes, one scrolled up does not move, and a letter that
+    /// arrives stands over the line.
+    #[gpui::test]
+    fn a_conversation_s_foot_follows_what_the_crew_member_does(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let full = ["A long enough letter to make the conversation scroll."; 30];
+        mails(&yard, &full);
+        let (view, cx) = opened(&yard, &full, cx);
+        // The line under the letter `seq`, whole inside the mail's view.
+        let under = |cx: &mut VisualTestContext, line: &str, seq: u64| {
+            let (line, letter) = (
+                bounds_of(cx, line),
+                bounds_of(cx, &format!("actions {seq}")),
+            );
+            let mail = view.read_with(cx, |v, _| v.mail.viewport_bounds());
+            assert!(line.top() >= letter.bottom(), "{line:?} over {letter:?}");
+            assert!(line.bottom() <= mail.bottom(), "{line:?} past {mail:?}");
+        };
+        // The yardmaster idles: nothing stands under the last letter.
+        assert!(!drawn(cx, "crew working"));
+        assert!(!drawn(cx, "crew blocked"));
+        let rest = bounds_of(cx, "actions 41");
+        for (seq, status, line) in [
+            (61, "working", "crew working"),
+            (62, "blocked", "crew blocked"),
+        ] {
+            crew_status(&yard, seq, status);
+            wait(cx, "the line at the foot", |cx| drawn(cx, line));
+            assert!(at_bottom(&view, cx), "{status} moved the view");
+            under(cx, line, 41);
+            if status == "working" {
+                let words = measured_text("crew working words").0;
+                assert!(
+                    words.starts_with("Working ") && words.ends_with('s'),
+                    "{words}"
+                );
+                assert!(!words.contains("yardmaster"), "{words}");
+                view.update(cx, |v, cx| {
+                    v.crew_working_since = Some(Instant::now() - Duration::from_secs(7));
+                    cx.notify();
+                });
+                assert_eq!(measured_text("crew working words").0, "Working 7s");
+            }
+        }
+        assert!(!drawn(cx, "crew working"));
+        // It goes with the status, and gives its room back.
+        crew_status(&yard, 63, "idle");
+        wait(cx, "no line at the foot", |cx| !drawn(cx, "crew blocked"));
+        assert!(at_bottom(&view, cx));
+        assert_eq!(bounds_of(cx, "actions 41"), rest);
+        crew_status(&yard, 64, "working");
+        wait(cx, "the line again", |cx| drawn(cx, "crew working"));
+        yard.emit(
+            &json!({"seq": 65, "kind": "mail", "actor": "yardmaster",
+                "at": "2026-10-08T09:31:00Z",
+                "data": {"to": "jo", "to_user": true, "text": "Landed."}})
+            .to_string(),
+        );
+        wait(cx, "the letter over the line", |cx| drawn(cx, "actions 65"));
+        assert!(at_bottom(&view, cx));
+        under(cx, "crew working", 65);
+        // Scrolled up, the view stays where it is as the line goes and comes.
+        scroll_up(&view, cx);
+        let place = offset_of(&view, cx);
+        crew_status(&yard, 66, "unknown");
+        wait(cx, "no line for an unknown status", |cx| {
+            yardmaster_state(&view, cx) == Some("running") && !drawn(cx, "crew working")
+        });
+        assert_eq!(offset_of(&view, cx), place);
+        crew_status(&yard, 67, "blocked");
+        wait(cx, "the member blocked", |cx| {
+            yardmaster_state(&view, cx) == Some("blocked")
+        });
+        assert_eq!(offset_of(&view, cx), place);
+        assert!(!at_bottom(&view, cx));
     }
 
     /// A crew member that waits at a prompt in its pane is named at the top
@@ -36182,23 +36439,26 @@ yardr.dev
     /// The conversation reads as a column in turns: with one other in it no
     /// mail has a head, a separator breaks over each day, and at 1920 pixels
     /// the mail stands in the 880 column, centred in the pane: another's
-    /// words across it, the person's own in a bubble at its right, no wider
-    /// than three quarters of it, with the composer under it in the same
+    /// words across it, the person's own in a bubble at its right, as wide as
+    /// its words up to most of it, with the composer under it in the same
     /// column.
     #[gpui::test]
     fn the_conversation_reads_as_a_column_in_turns_with_day_separators(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
+        let long = "A letter long enough to wrap in any column. ".repeat(12);
+        let long = long.trim();
         yard.answer(
             "Conversation",
             &json!({"result": [
                 {"seq": 12, "at": "2026-10-13T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "one", "read": true},
                 {"seq": 13, "at": "2026-10-13T09:33:00Z", "from": "yardmaster", "to": "jo", "text": "two\n\nmore", "read": true},
                 {"seq": 14, "at": "2026-10-14T08:05:00Z", "from": "jo", "to": "yardmaster", "text": "three", "read": true},
+                {"seq": 15, "at": "2026-10-14T08:06:00Z", "from": "jo", "to": "yardmaster", "text": long, "read": true},
             ]})
             .to_string(),
         );
-        let (view, cx) = opened(&yard, &["one", "two\n\nmore", "three"], cx);
+        let (view, cx) = opened(&yard, &["one", "two\n\nmore", "three", long], cx);
         // One other writes here: no mail has a head; the conversation's
         // own names them.
         let entries = view.read_with(cx, |v, _| v.model.as_ref().unwrap().entries());
@@ -36264,16 +36524,35 @@ yardr.dev
                 "mail {seq} stands off the column's right: {text:?}"
             );
         }
-        // The person's own stands in a bubble at the column's right, no
-        // wider than three quarters of it, its words inside.
+        // The person's own stands in a bubble at the column's right, as wide
+        // as its words, which stand inside.
         let (bubble, text) = (bounds_of(cx, "bubble 14"), bounds_of(cx, "text 14"));
         let column = bounds_of(cx, "text 12");
         assert!(
             (bubble.right() - column.right()).abs() <= px(1.),
             "the bubble stands off the column's right: {bubble:?} {column:?}"
         );
-        assert!(bubble.size.width <= column.size.width * 0.76, "{bubble:?}");
+        assert!(bubble.size.width <= column.size.width * 0.2, "{bubble:?}");
         assert!(bubble.contains(&text.center()), "{text:?} in {bubble:?}");
+        // A long one takes its share of the column before its words wrap,
+        // in a wide window and at the narrowest one, and none are cut off.
+        let share = |cx: &mut VisualTestContext| {
+            let (bubble, text) = (bounds_of(cx, "bubble 15"), bounds_of(cx, "text 15"));
+            let column = bounds_of(cx, "actions 15");
+            assert!(
+                near(bubble.right(), column.right()),
+                "{bubble:?} {column:?}"
+            );
+            assert!(text.left() >= bubble.left() && text.right() <= bubble.right());
+            assert!(text.bottom() <= bubble.bottom(), "{text:?} in {bubble:?}");
+            bubble.size.width / column.size.width
+        };
+        let wide = share(cx);
+        assert!((0.85..=0.9).contains(&wide), "{wide} of the column");
+        cx.simulate_resize(gpui::size(px(624.), px(1080.)));
+        let narrow = share(cx);
+        assert!((0.8..=0.9).contains(&narrow), "{narrow} of the column");
+        cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
         // The composer stands in the same column: capped at 880 and
         // centred in the pane as the mail is, so its edges meet the
         // column's.

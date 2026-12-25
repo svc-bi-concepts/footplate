@@ -217,21 +217,26 @@ the top and the newest in view, an arrow at its bottom right back to the
 newest when scrolled up. It reads in turns and by day: a separator names
 each day, and no mail says its time until the pointer is on it, when the
 time shows beside it. Your own mail stands as a bubble at the column's
-right, on a soft ground, no wider than three quarters of it; another's
+right, on a soft ground, as wide as its words and at most 88% of it; another's
 stands as plain text across the column. A turn (another sender, or a new
 day) stands apart from the one before. Where one other writes in the row the
 conversation's head names them and no mail has a head; where several do,
-each turn of theirs is headed by the sender's name. What you write shows at
-once, faint and breathing (`sending…`), until the yard's own mail takes its
+each turn of theirs is headed by the sender's name. A mail's pictures stand together as square tiles of one size, each
+picture whole inside its tile, with the mail's other files under them. What you write grows
+out of the composer into its place at once (it stands there without the motion
+where the system asks for reduced motion), faint and breathing (`sending…`), until the yard's own mail takes its
 place; one the yard refused goes, and its words come back to the line. While
-the crew member's session works, with your last mail read and not answered
-yet, a quiet breathing line under the mail says so (`mayor is working`): it
-works, which may or may not be on the answer. Under your last mail alone a
-line says where it stands (`read`, `sent; yardmaster is idle`, `queued for north:
+the crew member's session works, a quiet line at the foot of the mail says so,
+with three moving dots, `Working` and the seconds since footplate first saw that
+status: it works, which may or may not be on your answer. While it is blocked a
+still line says that instead, in the colour of its dot in the list (`mayor is
+blocked`). No other state has a line, and the dots hold still where the system
+asks for reduced motion. Under your last mail alone a line says where it stands
+(`read`, `sent; reads mail when idle`, `sent; yardmaster is idle`, `queued for north:
 …`, or the yard's words for a crew member at its harness's login screen: it
 cannot read mail, and where the yard leads the login it waits for the
 operator at the asks) and the line to write in; the notices, oldest first, with a hook
-delivery's files under its notice as a mail's are (its images, a page or file as a row,
+delivery's files under its notice (its images, a page or file as a row,
 a line for one the yard did not take): they come after the notice, and show when the yard
 says it has them, with the row left open; the operator's window also has `Read whole` under
 a hook delivery's notice, which shows the delivery whole where the notice carries only its first

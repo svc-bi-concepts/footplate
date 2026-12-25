@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, ClipboardEntry, ClipboardItem, Context,
-    Div, Focusable, FontWeight, Image, ImageFormat, MouseButton, MouseDownEvent, ObjectFit,
-    PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, Task, WeakEntity, Window,
-    anchored, deferred, div, ease_out_quint, img, list, prelude::*, pulsating_between, px,
-    relative, rems, rgba, white,
+    Div, Element, Focusable, FontWeight, Image, ImageFormat, MouseButton, MouseDownEvent,
+    ObjectFit, PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, Stateful, Task,
+    WeakEntity, Window, anchored, deferred, div, ease_out_quint, img, list, prelude::*,
+    pulsating_between, px, relative, rems, rgba, white,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
@@ -35,14 +35,17 @@ use super::asks::file_url;
 use super::expanded_text_key;
 use super::firstrun::Clock;
 use super::metrics::{
-    ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER, PAGE_GUTTER,
-    RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, drawer_fits,
+    ATTACHMENT, BUBBLE_SHARE, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER,
+    PAGE_GUTTER, PICTURE_TILE, PICTURE_TILE_PAD, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH,
+    ROW_LAMP, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{AskText, ImageOpen, Picture, PictureMenu, SavedCopy, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
-use super::ui::{kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea};
+use super::ui::{
+    kit_link, send_held, set_textarea_value_at_end, text_measured, textarea as kit_textarea,
+};
 use super::words::{ask_words, bead_back_name, bead_sub, remark_color, worker_words};
 use super::{ChoiceDown, ChoiceUp, Footplate, Next, PageDown, PageUp, Previous};
 #[cfg(not(target_os = "macos"))]
@@ -50,14 +53,19 @@ use super::{JumpNewest, JumpOldest};
 use crate::api::{self, Address, BlobRef, Event, Reach};
 use crate::draft::{self, Attachment, Found};
 use crate::model::{
-    self, ArrivalDetail, AskPreview, Entry, EntryContext, Kind, MailPart, MailRows, Model, News,
-    Outcome, Selected, Target, Top,
+    self, ArrivalDetail, AskPreview, CrewLine, Dot, Entry, EntryContext, Kind, MailPart, MailRows,
+    Model, News, Outcome, Selected, Target, Top,
 };
 use crate::save;
 use crate::select;
 use crate::session;
-use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
+use crate::theme::{Palette, TYPE_LABEL, TYPE_META, crew_dot};
 use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
+
+/// What stands in a picture's place while its bytes are on their way.
+fn picture_coming(file: &BlobRef) -> String {
+    format!("image, {}…", model::size(file.bytes))
+}
 
 /// Whether `hash` is one a file of the yard's goes under, hex and nothing
 /// else: Play and Save stand on the row of no other.
@@ -79,13 +87,38 @@ fn not_opened(path: &Path) -> String {
     format!("{}, {NOT_ITS_TYPE}", saved_to(path))
 }
 
-/// How long the person's own mail takes to rise in as it is sent, in
-/// milliseconds: quick, a nod to the press and no more.
-const RISE_MS: u64 = 120;
+/// How far under its place a letter starts as it is sent, in pixels: about
+/// what stands between its bubble's foot and the composer's edge, where the
+/// mail's view ends and cuts it off.
+const RISE_FROM: f32 = 64.;
+
+/// The part of its width and of its height a letter's bubble has yet to grow
+/// as it starts, off its left and its top.
+const RISE_SMALL: (f32, f32) = (0.6, 0.4);
+
+/// The motion of a letter as it is sent, eased out. Each part of the letter
+/// that moves takes it under an id of its own, and all start in the frame
+/// that first draws the letter.
+fn rise() -> Animation {
+    Animation::new(Duration::from_millis(model::RISE_MS)).with_easing(ease_out_quint())
+}
 
 /// How long the yard's mail takes to settle from faint to solid where it
 /// takes a pending one's place, in milliseconds.
 const SETTLE_FADE_MS: u64 = 150;
+
+/// How strong dot `dot` of the three that say a crew member works stands at
+/// `at` of their round, which goes from 0 to 1: each swells and fades once in
+/// the first part of the round, one after another, and rests for what is left.
+/// At 0, where reduced motion holds them, the three rest alike.
+fn working_dot(at: f32, dot: usize) -> f32 {
+    const REST: f32 = 0.4;
+    let along = (at - dot as f32 * 0.2) / 0.5;
+    match (0. ..=1.).contains(&along) {
+        true => REST + (1. - REST) * (along * std::f32::consts::PI).sin(),
+        false => REST,
+    }
+}
 
 /// How often an image is asked for at the most while its fetch fails for a
 /// reason that passes. After the last its line stays until the yard is read
@@ -1959,20 +1992,20 @@ impl Footplate {
         }
     }
 
-    /// A file of a mail, which draws an image and the line that says why there
-    /// is none as a note's are drawn (`picture`), and a page or any other file
-    /// as a row with its size, Play where it is a film, Open where the system
+    /// A file of a mail that is no picture ([`Footplate::picture_tile`] draws
+    /// those): the line that says why the yard did not take it, as a note's is
+    /// drawn (`picture`), and a page or any other file as a row with its size, Play where it is a film, Open where the system
     /// may be asked to open it (`open_link`), and Save. No web view is in it:
     /// the view serves a mail's file to nobody but the person it acts as, in a
     /// browser signed in to it, and this window cannot tell whether the browser
     /// is, so an address of the view could answer "not found".
-    pub(crate) fn mail_file(
+    fn mail_file(
         &self,
         file: &BlobRef,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        if !file.not_taken.is_empty() || model::is_image(file) {
+        if !file.not_taken.is_empty() {
             return self
                 .picture(file, false, false, palette, cx)
                 .into_any_element();
@@ -2038,63 +2071,146 @@ impl Footplate {
                     .with_fallback(move || {
                         line("an image footplate cannot draw".to_string()).into_any_element()
                     });
-                // A click shows it full size over the window, from the
-                // bytes the window holds: no second fetch, and no
-                // browser. The press takes no focus: the window holds
-                // the keys once it shows, and the focus goes back where
-                // the click found it when it shuts. A right press opens
-                // the menu that saves it, and takes no focus either; it
-                // is no click, so it opens nothing full size.
-                let hash = file.hash.clone();
-                let bytes = file.bytes;
-                let name = file.name.clone();
-                shown
-                    .id(SharedString::from(format!("image open {hash}")))
-                    .debug_selector({
-                        let hash = hash.clone();
-                        move || format!("image open {hash}")
-                    })
-                    .cursor_pointer()
-                    .tooltip(|window, cx| Tooltip::new("Open").build(window, cx))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_mouse_down(MouseButton::Right, {
-                        let (hash, name) = (hash.clone(), name.clone());
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            window.prevent_default();
-                            this.open_picture_menu(hash.clone(), name.clone(), event.position, cx)
-                        })
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_image(hash.clone(), bytes, name.clone(), window, cx)
-                    }))
-                    .into_any_element()
+                self.opens_picture(shown, file, cx).into_any_element()
             }
             Some(Picture::Not { why, .. }) => line(why.clone()).into_any_element(),
-            // The bytes are not there yet: a click opens the overlay all
-            // the same, with this line, and the image shows when they
-            // come.
-            Some(Picture::Asked) | None => {
-                let hash = file.hash.clone();
-                let bytes = file.bytes;
-                let name = file.name.clone();
-                let text = format!("image, {}…", model::size(file.bytes));
-                div()
-                    .h(px(IMAGE_HEIGHT))
-                    .id(SharedString::from(format!("image open {hash}")))
-                    .debug_selector({
-                        let hash = hash.clone();
-                        move || format!("image open {hash}")
-                    })
-                    .cursor_pointer()
-                    .tooltip(|window, cx| Tooltip::new("Open").build(window, cx))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_image(hash.clone(), bytes, name.clone(), window, cx)
-                    }))
-                    .child(line(text))
-                    .into_any_element()
-            }
+            Some(Picture::Asked) | None => self
+                .opens_picture(
+                    div().h(px(IMAGE_HEIGHT)).child(line(picture_coming(file))),
+                    file,
+                    cx,
+                )
+                .into_any_element(),
         }
+    }
+
+    /// The presses of a picture small in the window, on `el`, which draws it
+    /// or says that it is on its way. A click shows it full size over the
+    /// window, from the bytes the window holds: no second fetch, and no
+    /// browser. While the bytes are not there yet a click opens the overlay
+    /// all the same, with a line in the picture's place, and the picture shows
+    /// when they come. The press takes no focus: the window holds the keys once
+    /// it shows, and the focus goes back where the click found it when it
+    /// shuts. A right press on a picture that is here opens the menu that
+    /// saves it, and takes no focus either; it is no click, so it opens
+    /// nothing full size.
+    fn opens_picture<E: Element + InteractiveElement + Styled>(
+        &self,
+        el: E,
+        file: &BlobRef,
+        cx: &mut Context<Self>,
+    ) -> Stateful<E> {
+        let (hash, bytes, name) = (file.hash.clone(), file.bytes, file.name.clone());
+        let here = matches!(self.images.get(&file.hash), Some(Picture::Here(_)));
+        el.id(SharedString::from(format!("image open {hash}")))
+            .debug_selector({
+                let hash = hash.clone();
+                move || format!("image open {hash}")
+            })
+            .cursor_pointer()
+            .tooltip(|window, cx| Tooltip::new("Open").build(window, cx))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .when(here, |el| {
+                let (hash, name) = (hash.clone(), name.clone());
+                el.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        this.open_picture_menu(hash.clone(), name.clone(), event.position, cx)
+                    }),
+                )
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_image(hash.clone(), bytes, name.clone(), window, cx)
+            }))
+    }
+
+    /// A picture of a mail, in a square tile of the one size: whole inside it,
+    /// never cropped nor stretched nor larger than its own size, on the side
+    /// ground, or the window's in the person's own bubble (`mine`), whose own
+    /// ground the side one is in the light look. The tile stands before its
+    /// picture does, and where footplate cannot draw it. One the yard did not
+    /// give has its line in the tile's place.
+    fn picture_tile(
+        &self,
+        file: &BlobRef,
+        mine: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let said = move |text: String| {
+            div()
+                .text_xs()
+                .text_center()
+                .text_color(palette.faint)
+                .child(text)
+        };
+        let tile = div()
+            .flex_none()
+            .size(px(PICTURE_TILE))
+            .p(px(PICTURE_TILE_PAD))
+            .rounded(px(RADIUS_CONTROL))
+            .bg(match mine {
+                true => palette.ground,
+                false => palette.side,
+            })
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center();
+        let tile = match self.images.get(&file.hash) {
+            Some(Picture::Not { why, .. }) => tile.child(said(why.clone())),
+            Some(Picture::Here(image)) => tile.child(
+                img(image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::ScaleDown)
+                    .with_fallback(move || {
+                        said("an image footplate cannot draw".to_string()).into_any_element()
+                    }),
+            ),
+            Some(Picture::Asked) | None => tile.child(said(picture_coming(file))),
+        };
+        self.opens_picture(tile, file, cx).into_any_element()
+    }
+
+    /// The files of a mail: its pictures first, as a row of tiles that wraps
+    /// where the letter has no room for one more, then each other file, and
+    /// each picture the yard did not take, on a line of its own.
+    fn mail_files(
+        &self,
+        files: &[BlobRef],
+        mine: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (pictures, others): (Vec<&BlobRef>, Vec<&BlobRef>) = files
+            .iter()
+            .partition(|file| file.not_taken.is_empty() && model::is_image(file));
+        let mut out = Vec::new();
+        if !pictures.is_empty() {
+            let tiles: Vec<AnyElement> = pictures
+                .into_iter()
+                .map(|file| self.picture_tile(file, mine, palette, cx))
+                .collect();
+            out.push(
+                div()
+                    .pt_1()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(tiles)
+                    .into_any_element(),
+            );
+        }
+        for file in others {
+            out.push(
+                div()
+                    .pt_1()
+                    .child(self.mail_file(file, palette, cx))
+                    .into_any_element(),
+            );
+        }
+        out
     }
 
     /// A page of a note: a row with its size, and Open
@@ -2666,23 +2782,27 @@ impl Footplate {
                     ),
                 ))
             })
-            .children(
-                entry
-                    .files
-                    .iter()
-                    .map(|file| div().pt_1().child(self.mail_file(file, palette, cx))),
-            );
+            .children(self.mail_files(&entry.files, mine, palette, cx));
         // The person's own in a bubble at the right; another's as it is.
         let letter = match mine {
             true => div().w_full().flex().flex_col().items_end().child(
                 div()
                     .debug_selector(|| format!("bubble {seq}"))
-                    .max_w(relative(0.75))
+                    .max_w(relative(BUBBLE_SHARE))
+                    .relative()
                     .px_4()
                     .py_2()
-                    .rounded(px(RADIUS_CARD + 6.))
-                    .bg(palette.hover)
-                    .child(words),
+                    .child(self.bubble_ground(seq, entry.rising, palette))
+                    .child(match entry.rising {
+                        // The words come once the ground is about there, so
+                        // that none stands outside it.
+                        Some(sent) => words
+                            .with_animation(("rise words", sent), rise(), |el, done| {
+                                el.opacity(((done - 0.9) * 10.).max(0.))
+                            })
+                            .into_any_element(),
+                        None => words.into_any_element(),
+                    }),
             ),
             false => div().w_full().child(words),
         };
@@ -2691,8 +2811,10 @@ impl Footplate {
             .iter()
             .map(|ask| self.inline_ask(seq, ask, palette, cx))
             .collect();
+        // Under the seq it was sent under while it is on its way up, as the
+        // breath and the motion below are, so that they go on.
         let body = div()
-            .id(("body", seq))
+            .id(("body", entry.rising.unwrap_or(seq)))
             .relative()
             .w_full()
             .flex()
@@ -2717,39 +2839,79 @@ impl Footplate {
                 )
             })
             .child(actions)
-            // A mail on its way rises in, quickly, then breathes, faint,
-            // until the yard's own takes its place, which settles from faint
-            // to solid. Nothing else moves: only what the person just did.
-            .map(|el| match (entry.pending, entry.settled) {
-                (true, _) => div()
-                    .w_full()
-                    .relative()
-                    .child(
-                        el.with_animation(
+            // A mail on its way breathes, faint, until the yard's own takes
+            // its place, which settles from faint to solid. One that comes
+            // while the letter is on its way up fades in under the breath's
+            // own id, over what is left of the motion: gpui keeps an
+            // animation's start by the ids it stands under, so another id
+            // here would have the bubble grow a second time.
+            .map(|el| {
+                let fade =
+                    |ms| Animation::new(Duration::from_millis(ms)).with_easing(ease_out_quint());
+                let settled = |done: f32| 0.5 + 0.5 * done;
+                match (entry.pending, entry.rising, entry.settled) {
+                    (true, _, _) => el
+                        .with_animation(
                             ("pending", seq),
                             Animation::new(Duration::from_millis(1600))
                                 .repeat()
                                 .with_easing(pulsating_between(0.35, 0.65)),
                             |el, opacity| el.opacity(opacity),
-                        ),
-                    )
-                    .with_animation(
-                        ("rise", seq),
-                        Animation::new(Duration::from_millis(RISE_MS))
-                            .with_easing(ease_out_quint()),
-                        |el, done| el.top(px(8. * (1. - done))).opacity(done),
-                    )
-                    .into_any_element(),
-                (false, true) => el
-                    .with_animation(
-                        ("settle", seq),
-                        Animation::new(Duration::from_millis(SETTLE_FADE_MS))
-                            .with_easing(ease_out_quint()),
-                        |el, done| el.opacity(0.5 + 0.5 * done),
-                    )
-                    .into_any_element(),
-                (false, false) => el.into_any_element(),
+                        )
+                        .into_any_element(),
+                    (false, Some(sent), _) => el
+                        .with_animation(("pending", sent), fade(model::RISE_MS), move |el, done| {
+                            el.opacity(settled(done))
+                        })
+                        .into_any_element(),
+                    (false, None, true) => el
+                        .with_animation(("settle", seq), fade(SETTLE_FADE_MS), move |el, done| {
+                            el.opacity(settled(done))
+                        })
+                        .into_any_element(),
+                    (false, None, false) => el.into_any_element(),
+                }
             })
+            // As it is sent it comes up from the composer into its place,
+            // once, whichever of the two stands there by then: only what the
+            // person just did moves. Its room is there from the first frame,
+            // so nothing else does. The wrap stays while the mail is on its
+            // way, under the one id, so that its breath is not begun again.
+            .map(|el| {
+                let wrap = div().w_full().relative();
+                match entry.rising {
+                    Some(sent) => wrap
+                        .child(el)
+                        .with_animation(("rise", sent), rise(), |el, done| {
+                            el.top(px(RISE_FROM * (1. - done))).opacity(done)
+                        })
+                        .into_any_element(),
+                    None if entry.pending => wrap.id(("rise", seq)).child(el).into_any_element(),
+                    None => el,
+                }
+            })
+    }
+
+    /// The ground of the person's bubble, under its words: the whole of the
+    /// bubble, or, as the letter is sent (`rising`), a small part at its
+    /// bottom right, by the composer, that grows to it.
+    fn bubble_ground(&self, seq: u64, rising: Option<u64>, palette: Palette) -> AnyElement {
+        let ground = div()
+            .debug_selector(|| format!("ground {seq}"))
+            .absolute()
+            .inset_0()
+            .rounded(px(RADIUS_CARD + 6.))
+            .bg(palette.hover);
+        match rising {
+            Some(sent) => ground
+                .with_animation(("rise ground", sent), rise(), |el, done| {
+                    let (left, top) = RISE_SMALL;
+                    el.left(relative(left * (1. - done)))
+                        .top(relative(top * (1. - done)))
+                })
+                .into_any_element(),
+            None => ground.into_any_element(),
+        }
     }
 
     /// The row under a letter: its room always kept, so that nothing moves
@@ -2760,7 +2922,10 @@ impl Footplate {
     /// written. The person's own letter has Copy and its time alone, at its
     /// bubble's right; one on its way has its time alone. With the pointer
     /// elsewhere the row keeps what was said of the letter: the thumb the
-    /// person gave, and the others' reactions as quiet words.
+    /// person gave, and the others' reactions as quiet words. The icons are as
+    /// quiet as the time beside them until the pointer is on one, which the
+    /// kit's ghost button brings up to the text's colour; a thumb given keeps
+    /// that colour, on the kit's chosen ground.
     fn letter_actions(
         &self,
         entry: &Entry,
@@ -2803,12 +2968,14 @@ impl Footplate {
         let reacts = !entry.mine && self.reacting(seq);
         let thumb =
             |emoji: &'static str, icon: IconName, tip: &'static str, cx: &mut Context<Self>| {
+                let chosen = given.as_deref() == Some(emoji);
                 KitButton::new(SharedString::from(format!("react {seq} {emoji}")))
                     .debug_selector(move || format!("react {seq} {emoji}"))
                     .icon(icon)
                     .ghost()
                     .xsmall()
-                    .selected(given.as_deref() == Some(emoji))
+                    .when(!chosen, |el| el.text_color(palette.faint))
+                    .selected(chosen)
                     .tooltip(tip)
                     .on_click(cx.listener(move |this, _, _, cx| this.react(seq, emoji, cx)))
             };
@@ -2828,6 +2995,7 @@ impl Footplate {
                 .icon(IconName::Copy)
                 .ghost()
                 .xsmall()
+                .text_color(palette.faint)
                 .tooltip("Copy")
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
@@ -3047,9 +3215,72 @@ impl Footplate {
             }
         };
         item.when(ix == 0, |el| el.pt_4())
-            .when(last, |el| el.pb_4())
             .child(row)
+            .when(last, |el| el.pb_4().children(self.crew_line(palette)))
             .into_any_element()
+    }
+
+    /// The line at the foot of a crew member's conversation, under its last
+    /// letter: three quiet dots that move beside `Working` and the seconds
+    /// since footplate first saw the status, or a still dot of the list's
+    /// colour beside the member's name and `blocked`. Nothing for any other
+    /// state. The dots move by their opacity alone, and a few times a second:
+    /// a member may work for hours, and each step draws the window. gpui holds
+    /// them still where the system asks for less motion.
+    fn crew_line(&self, palette: Palette) -> Option<Div> {
+        let (name, line) = self.crew_line.as_ref()?;
+        let row = div()
+            .pt_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .whitespace_nowrap();
+        let row = match line {
+            CrewLine::Working => {
+                let seconds = self
+                    .crew_working_since
+                    .map_or(0, |since| since.elapsed().as_secs());
+                row.debug_selector(|| "crew working".to_string())
+                    .text_color(palette.faint)
+                    .child(
+                        div().flex().items_center().gap_1().with_animation(
+                            "crew working",
+                            Animation::new(Duration::from_millis(1200))
+                                .repeat()
+                                .with_max_fps(12.),
+                            move |el, at| {
+                                el.children((0..3).map(|dot| {
+                                    div()
+                                        .size(px(4.))
+                                        .rounded_full()
+                                        .bg(palette.faint)
+                                        .opacity(working_dot(at, dot))
+                                }))
+                            },
+                        ),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "crew working words".to_string())
+                            .child(text_measured(
+                                "crew working words",
+                                format!("Working {seconds}s"),
+                            )),
+                    )
+            }
+            CrewLine::Blocked => row
+                .debug_selector(|| "crew blocked".to_string())
+                .text_color(palette.text_accent)
+                .child(
+                    div()
+                        .size(px(ROW_LAMP))
+                        .rounded_full()
+                        .bg(crew_dot(Dot::Blocked, palette)),
+                )
+                .child(format!("{name} is blocked")),
+        };
+        Some(reading_column(row.into_any_element()))
     }
 
     pub(crate) fn talk_conversation(
@@ -3193,6 +3424,7 @@ impl Footplate {
                         })
                         .into_any_element(),
                 ))
+                .children(self.crew_line(palette))
                 .into_any_element(),
             Some(rows) => {
                 let ctx = Rc::new(model.entry_context());
@@ -3236,29 +3468,6 @@ impl Footplate {
             Thread::Pane => self.reconnect_strip(palette),
             Thread::Column => None,
         };
-        // While the crew member works with the person's last mail read and
-        // unanswered, a quiet line says so under the mail, breathing: it
-        // works, which may or may not be on the answer.
-        let working = model.working_on_reply().map(|name| {
-            reading_column(
-                div()
-                    .debug_selector(|| "working".to_string())
-                    .pt_1()
-                    .pb_2()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(format!("{name} is working"))
-                    .with_animation(
-                        "working",
-                        Animation::new(Duration::from_millis(1800))
-                            .repeat()
-                            .with_easing(pulsating_between(0.4, 1.)),
-                        |el, opacity| el.opacity(opacity),
-                    )
-                    .into_any_element(),
-            )
-            .px(rems(PAGE_GUTTER))
-        });
         pane.key_context(super::keys::THREAD_CONTEXT)
             .on_action(cx.listener(|this, _: &super::NextInline, window, cx| {
                 this.step_inline(false, window, cx)
@@ -3270,7 +3479,6 @@ impl Footplate {
             .child(head)
             .children(self.voice_caption(palette))
             .child(mail)
-            .children(working)
             .child(
                 // The composer stands in the reading column with the mail
                 // above it: centred, no wider than the mail, its edges
