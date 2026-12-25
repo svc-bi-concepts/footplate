@@ -1180,11 +1180,9 @@ pub(crate) fn route_group<'a>(route: &'a Route, agents: &[String]) -> &'a str {
         .unwrap_or(&route.group)
 }
 
-/// The command a route's Copy Command puts on the clipboard: the stage's
-/// routes as the yard lists them.
-pub(crate) fn route_command(stage: &str) -> String {
-    format!("yardr route list --stage {}", shell_word(stage))
-}
+/// The command a yard-wide route's Copy Command puts on the clipboard: every
+/// route as the yard lists them, since `route list` narrows by a depot alone.
+pub(crate) const ROUTES_COMMAND: &str = "yardr route list";
 
 /// The key a route's ⋯ menu is kept open by, among the Agents view's
 /// menus.
@@ -1915,11 +1913,10 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Copy Command on a route: `yardr route list --stage <stage>` on the
-    /// clipboard.
-    pub(crate) fn copy_route_command(&mut self, stage: &str, cx: &mut Context<Self>) {
+    /// Copy Command on a yard-wide route: [`ROUTES_COMMAND`] on the clipboard.
+    pub(crate) fn copy_route_command(&mut self, cx: &mut Context<Self>) {
         self.next_act();
-        cx.write_to_clipboard(ClipboardItem::new_string(route_command(stage)));
+        cx.write_to_clipboard(ClipboardItem::new_string(ROUTES_COMMAND.to_string()));
         cx.notify();
     }
 
@@ -2146,10 +2143,8 @@ impl Footplate {
         if !matches!(self.layer_over(), Some(Layer::Yard | Layer::Menu)) {
             return false;
         }
-        if self.agents_shown()
-            && let Some((_, stage)) = self.acted_route()
-        {
-            self.copy_route_command(&stage, cx);
+        if self.agents_shown() && self.acted_route().is_some() {
+            self.copy_route_command(cx);
             return true;
         }
         if self.agents_shown() && self.acted_stage().is_some() {
@@ -4865,12 +4860,12 @@ impl Footplate {
                         return Some((format!("routing stage {stage} edit"), entries));
                     }
                     let id = key.strip_prefix("route ")?;
-                    let (_, stage) = self.shown_route(id)?;
+                    self.shown_route(id)?;
                     let route_id = id.to_string();
                     let entries = route_menu_items()
                         .into_iter()
                         .map(|(word, label, _, separated)| {
-                            let (stage, route_id) = (stage.clone(), route_id.clone());
+                            let route_id = route_id.clone();
                             MenuEntry {
                                 selector: format!("agents route {id} menu {word}"),
                                 label: label.to_string(),
@@ -4890,7 +4885,7 @@ impl Footplate {
                                     }
                                     "edit" => this.edit_route(&route_id, window, cx),
                                     "delete" => this.confirm_delete_route(&route_id, cx),
-                                    _ => this.copy_route_command(&stage, cx),
+                                    _ => this.copy_route_command(cx),
                                 }),
                             }
                         })
@@ -6716,10 +6711,9 @@ mod tests {
     }
 
     /// A route's menu opens Agent groups at the first of its groups that
-    /// band draws, and copies the stage's routes as the yard lists them,
-    /// the stage quoted for a shell where it needs it.
+    /// band draws, and copies the yard's list of its routes.
     #[test]
-    fn a_route_s_menu_shows_its_group_and_copies_its_stage_s_list() {
+    fn a_route_s_menu_shows_its_group_and_copies_the_yard_s_list() {
         let agents = vec!["builders".to_string(), "muse-builders".to_string()];
         let chain = Route {
             otherwise: vec![link("builders", ""), link("muse-builders", "")],
@@ -6727,11 +6721,8 @@ mod tests {
         };
         assert_eq!(route_group(&chain, &agents), "builders");
         assert_eq!(route_group(&route("r-2", "new", "ghost"), &agents), "ghost");
-        assert_eq!(route_command("new"), "yardr route list --stage new");
-        assert_eq!(
-            route_command("it's new"),
-            "yardr route list --stage 'it'\\''s new'"
-        );
+        // yardr has no `--stage` there, and refuses a flag it does not know.
+        assert_eq!(ROUTES_COMMAND, "yardr route list");
         assert_eq!(
             route_menu_items().map(|(word, label, _, separated)| (word, label, separated)),
             [

@@ -30626,11 +30626,11 @@ yardr.dev
         assert!(drawn(cx, "agents route r-3 menu group"));
         assert!(drawn(cx, "agents route r-3 menu copy"));
         assert_eq!(bounds_of(cx, "agents route r-4"), under);
-        // Copy copies the stage's routes as the yard lists them.
+        // Copy copies the command that lists the yard's routes.
         cx.simulate_keystrokes("secondary-c");
         assert_eq!(
             cx.read_from_clipboard().and_then(|item| item.text()),
-            Some("yardr route list --stage new".to_string())
+            Some("yardr route list".to_string())
         );
         // G opens Agent groups at the walked route's group.
         cx.simulate_keystrokes("down down down down");

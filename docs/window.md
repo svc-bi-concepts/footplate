@@ -2444,9 +2444,9 @@ tries them. **Takes** is what each takes (`P0 beads`, `Label claude`, `Type
 task`, or `A plain task`) and whose beads. **Goes To** is as above. The mark in
 the list, and the head in words, say what becomes of a plain task there: it is
 taken (green), waits, or cannot be told. Under the pointer stand a group's
-condition as typed and the yard's reason. Here the ⋯ menu also has **Edit
-Links…** (Enter, or a double click) and, in red, **Delete Route…**
-(`cmd+backspace`).
+condition as typed and the yard's reason. Here **Copy Command** copies `yardr
+route list`, and the ⋯ menu also has **Edit Links…** (Enter, or a double click)
+and, in red, **Delete Route…** (`cmd+backspace`).
 
 - **Edit Links…** floats a panel with a line for each group: **First** and
   **Then**, the group, its condition (`Always` where it has none) and × to
