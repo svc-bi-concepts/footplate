@@ -345,7 +345,10 @@ a line for words; the Answer button with ask-about-this, Put aside and Decline
 beside it. The recommended option stands preselected, marked with its why
 under its own row, and the Answer button names it (`Answer: 1 · Move them
 now ↵`); Enter answers what the button says. A number key or the arrows
-choose another option instead. Words with no option chosen and none
+choose another option instead. An option may need words with its pick, as
+"Answer" on a question does: until there are some, here or on a card in a
+conversation, the button takes no click and says `needs words`, and Enter
+sends nothing and says where to write them. Words with no option chosen and none
 recommended go as a plain note, and the ask stays open; a file dropped on
 the card is attached to the note, and goes with the words. An ask with no
 options says "words wanted", and Enter sends the words as the answer. `x`

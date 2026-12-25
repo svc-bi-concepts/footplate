@@ -8816,6 +8816,7 @@ fn shot_selected() -> Option<Selected> {
         Ok("decide-aside") => return Some(Selected::Decided("bead-p".into(), 21)),
         Ok("decide-aside-decline") => return Some(Selected::Decided("bead-p".into(), 22)),
         Ok("decide-aside-gone") => return Some(Selected::Decided("bead-p".into(), 21)),
+        Ok("decide-words") => return Some(Selected::Decision("yardr-n8ta".into())),
         Ok("decide-default") => return Some(Selected::Decision("footplate-q2rd".into())),
         Ok("decide-default-taken") | Ok("decide-default-change") => {
             return Some(Selected::Decided("signalbox-cw5t".into(), 9));

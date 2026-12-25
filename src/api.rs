@@ -2806,6 +2806,10 @@ pub struct AskOption {
     /// between; none on `You decide`, and on an ask with no files.
     #[serde(default)]
     pub file: Option<BlobRef>,
+    /// The pick needs words with it, as a [`Move`] may need a note; false
+    /// from a yard that does not say.
+    #[serde(default)]
+    pub note_required: bool,
 }
 
 /// One bead an ask is about, a step away from the card.

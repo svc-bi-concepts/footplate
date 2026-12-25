@@ -544,6 +544,8 @@ Change), `decide-default-change` (that card with Change open on its pick),
 `decide-files` (an ask with a before and an after over three options with
 a picture each, as tiles; `SHOT_SIZE=624x800` stacks them),
 `decide-files-texts` (two drafts of a text side by side),
+`decide-words` (a question whose recommended pick needs words: its Answer
+button disabled, saying `needs words`),
 `teammates` (an open card of a
 teammate invite), `teammates-list` (the teammates view open on its row:
 every user with their role, a paired, an invited and an unmapped one),
@@ -711,7 +713,8 @@ inline several-pick ask with checkboxes), `inline-ask-answered` (three
 letters naming an answered, a taken-by-default and a taken-back ask
 showing their states inline with no live pick), `inline-ask-folded` (a
 six-option inline ask folded past four options behind a link into
-Decide), `decisions` (the decisions list with one
+Decide), `inline-ask-words` (the card of `decide-words` under a letter),
+`decisions` (the decisions list with one
 open ask and the 156-item history open: day groups and a folded
 look-alike row, its first page of fifty and a row for the rest),
 `decisions-filtered` (that history with `docs` in its filter),

@@ -1451,6 +1451,9 @@ pub struct CardOption {
     /// The file the option stands for, drawn inside its lever under its
     /// label; none on `you decide`, and on an ask with no files.
     pub file: Option<BlobRef>,
+    /// The pick is not sent until there are words with it
+    /// ([`Model::words_wanted`]).
+    pub note_required: bool,
 }
 
 /// One note of the bead's body, as the expanded card and the arrival's
@@ -7622,6 +7625,22 @@ impl Model {
             });
         }
         (!words.is_empty()).then_some(AnswerAction::Note { words })
+    }
+
+    /// The label of the option Enter would send for the ask
+    /// ([`Model::answer_action`]), where its pick needs words and `words`
+    /// holds none: nothing is sent then, and the button says so. `None`
+    /// where the answer may go.
+    pub fn words_wanted(&self, bead: &str, ask: u64, words: &str) -> Option<String> {
+        let Some(AnswerAction::Answer { option, words }) = self.answer_action(bead, ask, words)
+        else {
+            return None;
+        };
+        card_options(self.bead_ask(bead, ask)?)
+            .into_iter()
+            .find(|o| o.number == option)
+            .filter(|o| o.note_required && words.is_empty())
+            .map(|o| o.label)
     }
 
     /// A pick is answered: the ask moves to "Decided" at once, and a later
@@ -17725,6 +17744,7 @@ fn card_options(ask: &BeadAsk) -> Vec<CardOption> {
             label: plain(&o.label),
             consequence: plain(&o.consequence),
             file: o.file.clone(),
+            note_required: o.note_required,
         })
         .collect()
 }
@@ -20887,11 +20907,13 @@ mod tests {
                         label: "A".into(),
                         consequence: "a".into(),
                         file: Some(txt.clone()),
+                        note_required: false,
                     },
                     crate::api::AskOption {
                         label: "B".into(),
                         consequence: "b".into(),
                         file: None,
+                        note_required: false,
                     },
                 ],
                 state: "open".into(),
@@ -33804,6 +33826,7 @@ mod tests {
             label: label.into(),
             consequence: consequence.into(),
             file: None,
+            note_required: false,
         }
     }
 
@@ -34361,6 +34384,7 @@ mod tests {
             label: label.into(),
             consequence: String::new(),
             file: kind.map(|kind| ask_ref(&blob_hash('f'), kind)),
+            note_required: false,
         };
         let png = Some("image/png");
         let text = Some(ASK_TEXT_TYPE);

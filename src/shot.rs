@@ -223,6 +223,7 @@ pub const STATES: &[&str] = &[
     "decide-default-change",
     "decide-files",
     "decide-files-texts",
+    "decide-words",
     "teammates",
     "teammates-list",
     "teammates-invite",
@@ -332,6 +333,7 @@ pub const STATES: &[&str] = &[
     "inline-ask-several",
     "inline-ask-answered",
     "inline-ask-folded",
+    "inline-ask-words",
     "decisions",
     "decisions-filtered",
     "decisions-more",
@@ -4090,12 +4092,16 @@ fn populate(yard: &Yard, state: &str) {
         | "inline-ask-pictures"
         | "inline-ask-several"
         | "inline-ask-answered"
-        | "inline-ask-folded" => {
+        | "inline-ask-folded"
+        | "inline-ask-words"
+        | "decide-words" => {
             // Cards in the conversation with the yardmaster, named or put here:
             // plain option ask (with recommendation and default line), picture
             // tiles ask, several-pick checkboxes ask, settled/answered asks
             // (answered, taken by default, taken back), and a long 6-option ask
-            // folded past 4 options.
+            // folded past 4 options. `inline-ask-words` is a question whose
+            // recommended pick waits for words, and `decide-words` that
+            // card in Decide.
             let at =
                 |mins: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(mins)).to_rfc3339();
             yard.answer(
@@ -4199,6 +4205,47 @@ fn populate(yard: &Yard, state: &str) {
                                 ],
                                 "recommend": 1, "why": "the dry run passed with no broken links",
                                 "default": [2], "default_at": default_at,
+                                "state": "open"}]}})
+                        .to_string(),
+                    );
+                }
+                "inline-ask-words" | "decide-words" => {
+                    yard.answer(
+                        "Conversation",
+                        &json!({"result": [
+                            {"seq": 12, "at": at(-25), "from": "yardmaster", "to": "jo",
+                             "text": "The builder is stopped on the release notes and asks which name they use (ask 43).",
+                             "read": true},
+                        ]})
+                        .to_string(),
+                    );
+                    yard.answer("Waiting", r#"{"result": []}"#);
+                    yard.answer(
+                        "UserAsks",
+                        &json!({"result": {"open": [
+                            {"bead": "yardr-n8ta", "bead_title": "Write the release notes",
+                             "ask": 43, "question": "Which name do the notes use for the linked yard?",
+                             "asker": "yardmaster", "since": at(-24)},
+                        ], "decided": []}})
+                        .to_string(),
+                    );
+                    yard.answer_for(
+                        "Bead",
+                        "bead",
+                        "yardr-n8ta",
+                        &json!({"result": {"id": "yardr-n8ta", "title": "Write the release notes",
+                            "body": "", "stage": "decide", "labels": [], "notes": [],
+                            "asks": [{"ask": 43, "to": "jo", "asker": "yardmaster",
+                                "since": at(-24),
+                                "question": "Which name do the notes use for the linked yard?",
+                                "context": ["The bead names no yard, and the docs use two names."],
+                                "options": [
+                                    {"label": "Answer", "consequence": "the builder goes on with your words",
+                                     "note_required": true},
+                                    {"label": "Back to backlog", "consequence": "the bead is shaped again"},
+                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
+                                ],
+                                "recommend": 1, "why": "only you know the name",
                                 "state": "open"}]}})
                         .to_string(),
                     );
@@ -8844,6 +8891,7 @@ mod tests {
                             label: o.label.clone(),
                             consequence: String::new(),
                             file: o.file.clone(),
+                            note_required: o.note_required,
                         })
                         .collect();
                     let layout = model::option_layout(&options);
@@ -9381,7 +9429,9 @@ mod tests {
                 | "inline-ask-pictures"
                 | "inline-ask-several"
                 | "inline-ask-answered"
-                | "inline-ask-folded" => {
+                | "inline-ask-folded"
+                | "inline-ask-words"
+                | "decide-words" => {
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert!(!letters.is_empty(), "{state}");
                     if *state == "inline-ask-answered" {
@@ -9398,6 +9448,10 @@ mod tests {
                             }
                             "inline-ask-put" => {
                                 assert!(letters.iter().all(|l| !l.text.contains("ask")))
+                            }
+                            "inline-ask-words" | "decide-words" => {
+                                assert!(bead.asks[0].options[0].note_required, "{state}");
+                                assert!(!bead.asks[0].options[1].note_required, "{state}");
                             }
                             _ => assert!(!bead.asks[0].options.is_empty(), "{state}"),
                         }

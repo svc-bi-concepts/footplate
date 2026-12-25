@@ -152,6 +152,25 @@ pub(crate) fn answer_label(number: u64, label: &str) -> String {
     format!("Answer: {number} · {label}")
 }
 
+/// The small words on the button of a pick that needs words, while there
+/// are none.
+pub(crate) const NEEDS_WORDS: &str = "needs words";
+
+/// What Enter says of such a pick. `place` is where the card's words go:
+/// `in the line` in Decide, `on the card` in a conversation.
+pub(crate) fn words_wanted(label: &str, place: &str) -> String {
+    format!("{label} {NEEDS_WORDS}: write them {place} (i)")
+}
+
+/// `NEEDS_WORDS` as the button carries it, as a parked bead's move carries
+/// that it needs a note.
+pub(crate) fn needs_words(id: String) -> Div {
+    div()
+        .debug_selector(move || id)
+        .text_size(rems(TYPE_META))
+        .child(NEEDS_WORDS)
+}
+
 /// What the button of an ask that takes several reads: the numbers of the
 /// boxes ticked, in card order (`Answer: 1, 3`), as the web card's does.
 /// None ticked is `Answer` alone, which the button then takes no click

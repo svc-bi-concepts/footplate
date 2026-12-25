@@ -33,10 +33,10 @@ use super::ask::{
     answer_label, approval, approval_words, approve_button, approve_move_label, ask_file_name,
     ask_line, card_head, decided_keys, description_line, fenced, fold_head, fold_label,
     follow_head, give_label, give_unlock_label, inline_fold_label, is_device_pair_run, lever_plate,
-    lever_words, move_button, pair_door, read_label, recommended_line, run_keys, run_runs,
-    run_texts, secret_goes, secret_keys, send_button, several_label, show_button, teammate_email,
-    teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
-    typeback_mismatch, words_send,
+    lever_words, move_button, needs_words, pair_door, read_label, recommended_line, run_keys,
+    run_runs, run_texts, secret_goes, secret_keys, send_button, several_label, show_button,
+    teammate_email, teammate_kind, teammate_of, teammate_role, teammate_user, texts_label,
+    typeback_line, typeback_mismatch, words_send, words_wanted,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -1925,6 +1925,14 @@ impl Footplate {
                 },
             };
         }
+        // A pick that needs words waits for them, and stays picked.
+        if let Some(label) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.words_wanted(&bead, ask, &words))
+        {
+            return self.notice(words_wanted(&label, "in the line"), cx);
+        }
         match action {
             // Option 0 is the words that answer an ask with no options:
             // no pick.
@@ -2726,6 +2734,9 @@ impl Footplate {
             .and_then(|card| card.words.as_ref())
             .map(|field| field.read(cx).value().to_string())
             .unwrap_or_default();
+        if let Some(label) = model.words_wanted(&bead, ask, &words) {
+            return self.notice(words_wanted(&label, "on the card"), cx);
+        }
         let (picks, words) = match model.answer_action(&bead, ask, &words) {
             Some(AnswerAction::Answer { option, words }) => {
                 (if option == 0 { vec![] } else { vec![option] }, words)
@@ -4843,14 +4854,23 @@ impl Footplate {
         let held = self.reconnecting();
         let waiting = self.write_sending(&bead_id, ask_seq).is_some();
         let inline = place == CardPlace::Inline;
-        let line_empty = if inline {
+        let words = if inline {
             self.inline_cards
                 .get(&(bead_id.clone(), ask_seq))
                 .and_then(|card| card.words.as_ref())
-                .is_none_or(|f| f.read(cx).value().trim().is_empty())
+                .map(|f| f.read(cx).value().trim().to_string())
+                .unwrap_or_default()
         } else {
-            self.line.read(cx).value().is_empty()
+            self.line.read(cx).value().to_string()
         };
+        let line_empty = words.is_empty();
+        // The pick the button sends needs words and there are none: the
+        // button says so and takes no click, as Enter sends nothing.
+        let wants = self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.words_wanted(&bead_id, ask_seq, &words).is_some());
+        let wanting = format!("{prefix}needs words {bead_id} {ask_seq}");
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
         let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
         let sends = !matches!(approval, Approval::Nowhere);
@@ -4930,7 +4950,7 @@ impl Footplate {
                     )
                 })
             };
-            let enabled = enabled && sends && !held && !waiting;
+            let enabled = enabled && sends && !held && !waiting && !wants;
             let bead = bead_id.clone();
             let click = enabled.then(|| {
                 cx.listener(move |this, _, _, cx| {
@@ -4958,7 +4978,11 @@ impl Footplate {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(move_button(id, label, key.into(), true, click).small())
+                .child(
+                    move_button(id, label, key.into(), true, click)
+                        .small()
+                        .when(wants, |el| el.child(needs_words(wanting))),
+                )
                 .child(
                     hint("F6", "card")
                         .debug_selector(|| format!("inline keys {bead_id} {ask_seq}")),
@@ -5052,9 +5076,12 @@ impl Footplate {
                 .items_center()
                 .gap_2()
                 .when_some(answer, |el, (id, text, enabled)| {
-                    let click = (enabled && !held && !waiting)
+                    let click = (enabled && !held && !waiting && !wants)
                         .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-                    el.child(move_button(id, text, "↵".to_string(), true, click))
+                    el.child(
+                        move_button(id, text, "↵".to_string(), true, click)
+                            .when(wants, |el| el.child(needs_words(wanting))),
+                    )
                 })
                 .when_some(give, |el, (id, text, enabled)| {
                     el.child(send_button(id, text, enabled && !held && !waiting, cx))
@@ -6495,8 +6522,18 @@ impl Footplate {
             // yard.
             let waiting = self.write_sending(bead, ask).is_some();
             let sendable = send.is_some() || (detail.run.is_some() && approving && sends);
+            // Nor while the pick needs words and the line holds none.
+            let wants = self.model.as_ref().is_some_and(|m| {
+                m.words_wanted(bead, ask, &self.line.read(cx).value())
+                    .is_some()
+            });
             body = body.when_some(send, |body, (id, text, enabled)| {
-                body.child(send_button(id, text, enabled && !held && !waiting, cx))
+                body.child(
+                    send_button(id, text, enabled && !held && !waiting && !wants, cx)
+                        .when(wants, |el| {
+                            el.child(needs_words(format!("needs words {bead} {ask}")))
+                        }),
+                )
             });
             body = body.when(held && sendable, |body| body.child(send_held(palette)));
             // Answering early, it can be declined as an open card can: the

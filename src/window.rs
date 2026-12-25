@@ -2622,6 +2622,7 @@ mod tests {
                     label: format!("option {n}"),
                     consequence: "it happens".to_string(),
                     file: None,
+                    note_required: false,
                 })
                 .collect(),
             recommend,
@@ -6361,6 +6362,21 @@ mod tests {
                 .to_string(),
             );
         }
+        // The push's recommended pick needs words.
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-push",
+            &json!({"result": {"id": "bead-push", "title": "bead-push",
+                "body": "", "stage": "decide", "labels": [], "notes": [],
+                "asks": [{"ask": 23, "to": "jo", "asker": "yardmaster",
+                    "since": "2026-10-10T10:00:00Z", "question": "q",
+                    "options": [
+                        {"label": "Yes", "consequence": "does it"},
+                        {"label": "No", "consequence": "skips it", "note_required": true},
+                    ], "recommend": 2, "state": "open"}]}})
+            .to_string(),
+        );
         let letters = [
             "Open: ask 21, ask 22, ask 26, ask 24, ask 25, ask 23, ask 27. Settled: ask 31, ask 32, ask 33.",
         ];
@@ -6462,8 +6478,32 @@ mod tests {
         wait(cx, "follow-on pick", |cx| drawn(cx, "refused bead-fol 26"));
         cx.simulate_keystrokes("f6");
         focused(cx, "bead-push", 23);
+        // The recommended pick needs words: with none, or only spaces, its
+        // button says so and takes no click, and Enter says why.
+        let sent = yard.asked("AnswerAsk").len();
+        let wanted = "No needs words: write them on the card (i)";
+        assert!(drawn(cx, "needs words bead-push 23"));
+        click_on(cx, "send bead-push 23");
+        assert_ne!(notice(&view, cx), wanted);
+        cx.update(|window, cx| {
+            let focus = view.read(cx).inline_cards[&("bead-push".into(), 23)]
+                .focus
+                .clone();
+            window.focus(&focus, cx);
+        });
+        focused(cx, "bead-push", 23);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(notice(&view, cx), wanted);
+        view.update(cx, |v, cx| v.notice(String::new(), cx));
         cx.simulate_keystrokes("2 i");
+        cx.simulate_input("  ");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(notice(&view, cx), wanted);
+        assert!(drawn(cx, "needs words bead-push 23"));
+        assert_eq!(chosen_of(&view, cx, "bead-push", 23), 2);
+        assert_eq!(yard.asked("AnswerAsk").len(), sent);
         cx.simulate_input("The push was checked.");
+        assert!(!drawn(cx, "needs words bead-push 23"));
         cx.simulate_keystrokes("enter");
         wait(cx, "push pick", |cx| drawn(cx, "refused bead-push 23"));
         cx.simulate_keystrokes("f6 f6");
@@ -15102,8 +15142,11 @@ yardr.dev
         assert!(!drawn(cx, "send bead-d 13"));
         assert!(!drawn(cx, "decline bead-d 13"));
 
-        // Opened again, the bead's read has it put aside: it answers early.
-        yard.answer("Bead", &bead_decided());
+        // Opened again, the bead's read has it put aside: it answers early,
+        // and its recommended pick needs words.
+        let mut aside: Value = serde_json::from_str(&bead_decided()).unwrap();
+        aside["result"]["asks"][2]["options"][0]["note_required"] = json!(true);
+        yard.answer("Bead", &aside.to_string());
         let reads = yard.asked("Bead").len();
         open_decided(&view, cx, "bead-d", 13);
         wait(cx, "the bead read afresh", |_| {
@@ -15123,6 +15166,11 @@ yardr.dev
         assert!(drawn(cx, "send bead-d 13"));
         assert!(drawn(cx, "decline bead-d 13"));
         assert!(!drawn(cx, "no longer aside bead-d 13"));
+        assert!(drawn(cx, "needs words bead-d 13"));
+        click_on(cx, "send bead-d 13");
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx), "");
+        assert!(yard.asked("AnswerAsk").is_empty());
 
         // `d` with no words asks for them, on this card, as on an open one.
         cx.simulate_keystrokes("escape");
@@ -16120,7 +16168,7 @@ yardr.dev
 
     fn bead_buttons() -> String {
         let options = json!([
-            {"label": "Close it", "consequence": "PR #3 closes"},
+            {"label": "Close it", "consequence": "PR #3 closes", "note_required": true},
             {"label": "Leave it", "consequence": "it stays open"},
             {"label": "You decide", "consequence": "leave it to yardmaster"}
         ]);
@@ -16189,9 +16237,31 @@ yardr.dev
         assert!(drawn(cx, "decline bead-a 3"));
         assert_eq!(chosen_of(&view, cx, "bead-a", 3), 0);
 
+        // The recommended pick needs words: with none, or only spaces, its
+        // button says so and takes no click, and Enter says why.
+        let wanted = "Close it needs words: write them in the line (i)";
+        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
+        for spaces in ["", "  "] {
+            cx.simulate_input(spaces);
+            assert_eq!(typed(&view, cx), spaces);
+            assert!(drawn(cx, "needs words bead-a 3"));
+            view.update(cx, |v, cx| v.notice(String::new(), cx));
+            click_on(cx, "send bead-a 3");
+            cx.run_until_parked();
+            assert_eq!(notice(&view, cx), "");
+            cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+            assert_eq!(notice(&view, cx), wanted);
+        }
+        assert_eq!(yard.asked("AnswerAsk"), Vec::<Value>::new());
+        cx.simulate_keystrokes("backspace backspace");
+        assert_eq!(typed(&view, cx), "");
+
         // A click on an option's line chooses it, as its number key does.
         click_on(cx, "pick bead-a 3 2");
         assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+        assert!(!drawn(cx, "needs words bead-a 3"));
 
         // The button says what it sends; a click sends the pick with the
         // words, exactly as Enter does. The click takes the focus, so the
@@ -16247,9 +16317,10 @@ yardr.dev
         cx.run_until_parked();
         view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));
         assert_eq!(chosen_of(&view, cx, "bead-a", 3), 0);
-        assert!(drawn(cx, "send bead-a 3"));
+        assert!(drawn(cx, "needs words bead-a 3"));
         cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
         cx.simulate_input("tonight");
+        assert!(!drawn(cx, "needs words bead-a 3"));
         click_on(cx, "send bead-a 3");
         wait(cx, "the recommendation with words", |_| {
             yard.asked("AnswerAsk").last()
