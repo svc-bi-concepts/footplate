@@ -1827,6 +1827,9 @@ impl Render for Footplate {
         // Whether the yardmaster's column has the room is the window's to
         // say, before what it changes is laid out.
         self.sync_room(window, cx);
+        // Likewise whether something stands in the open row's place, which
+        // the room is read for: Build's column is not covered where it is.
+        self.sync_covered(cx);
         // The kit's controls are told what their pages hold before they draw.
         self.sync_group_fields(window, cx);
         self.sync_route_fields(window, cx);
@@ -34029,6 +34032,18 @@ yardr.dev
                 mail["text"] == "Thanks." && mail["on"] == "Build · yardr · default"
             })
         });
+        // A session's screen opened from the column stands where the flow's
+        // pane was, and the column stays beside it: what arrives there is
+        // drawn, so it is marked read.
+        yard.answer("SessionScreen", r#"{"result": {"screen": "hi"}}"#);
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the screen", |cx| drawn(cx, "screen pane yardmaster"));
+        assert!(drawn(cx, "build column"));
+        yard.emit(&mail_event(23, "yardmaster", "Shall I go on?"));
+        wait(cx, "the mail beside the screen marked read", |_| {
+            yard.asked("AckUserInbox").last() == Some(&json!({"name": "jo", "through": 23}))
+        });
+        click_on(cx, "screen close");
         let reads = yard.asked("Conversation").len();
         // Tab steps the rows of a list, and none is drawn: Build stays.
         cx.simulate_keystrokes("tab");
@@ -39950,6 +39965,159 @@ yardr.dev
         view.read_with(cx, |v, _| v.model.as_ref().unwrap().unread(from))
     }
 
+    /// Mail for the open conversation is not marked read while something
+    /// else stands where the conversation would: the Work page, a bead in
+    /// full, the settings or a session's screen. It counts on its row until
+    /// the conversation shows again, and is marked read then.
+    #[gpui::test]
+    fn mail_under_a_cover_is_marked_read_once_the_conversation_shows(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("SessionScreen", r#"{"result": {"screen": "hi"}}"#);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        let acked = |through: u64| Some(json!({"name": "jo", "through": through}));
+        wait(cx, "the first mail acknowledged", |_| {
+            yard.asked("AckUserInbox").last() == acked(12).as_ref()
+        });
+        // Mail `seq` arrives under `cover`: it counts, and the yard is told
+        // nothing of it until `back` shows the conversation.
+        let mut read = 12;
+        let mut under = |cx: &mut VisualTestContext,
+                         seq: u64,
+                         cover: &str,
+                         back: &dyn Fn(&mut VisualTestContext)| {
+            yard.emit(&mail_event(seq, "yardmaster", "Under it."));
+            wait(cx, cover, |cx| unread_of(&view, cx, "yardmaster") == 1);
+            assert_eq!(
+                yard.asked("AckUserInbox").last(),
+                acked(read).as_ref(),
+                "{cover}"
+            );
+            back(cx);
+            wait(cx, cover, |cx| {
+                unread_of(&view, cx, "yardmaster") == 0
+                    && yard.asked("AckUserInbox").last() == acked(seq).as_ref()
+            });
+            read = seq;
+        };
+
+        click_on(cx, "rail home");
+        assert!(drawn(cx, "work page"));
+        under(cx, 21, "the Work page", &|cx| click_on(cx, "rail chat"));
+
+        // The render draws a bead in full over the row. A drawer beside the
+        // conversation covers nothing.
+        view.update(cx, |v, cx| {
+            v.drawer = Some("yd-zulu".into());
+            v.bead_full = true;
+            cx.notify();
+        });
+        assert!(drawn(cx, "expanded bead"));
+        under(cx, 22, "a bead in full", &|cx| {
+            cx.simulate_keystrokes("escape");
+            assert_eq!(drawer_of(&view, cx).as_deref(), Some("yd-zulu"));
+        });
+        cx.simulate_keystrokes("escape");
+
+        cx.simulate_keystrokes("secondary-,");
+        assert!(settings_open(&view, cx));
+        under(cx, 23, "the settings", &|cx| {
+            cx.simulate_keystrokes("secondary-,")
+        });
+
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the screen", |cx| drawn(cx, "screen pane yardmaster"));
+        under(cx, 24, "a session's screen", &|cx| {
+            click_on(cx, "screen close")
+        });
+    }
+
+    /// Showing the conversation while the yard is reconnected to asks the
+    /// yard for nothing, which would fail and say so: what was seen is
+    /// acknowledged when the yard is read again.
+    #[gpui::test]
+    fn mail_shown_while_the_yard_is_away_is_marked_read_when_it_is_back(cx: &mut TestAppContext) {
+        use crate::fake::{Router, SESSION};
+
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        let far = Yard::start_tcp();
+        a_yard_of_jo(&far);
+        let edge = Router::start(&far, SESSION);
+        let (view, cx) = hosted_at(dir.path(), &near, &edge, cx);
+        wait(cx, "the conversation", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        let acked = |through: u64| Some(json!({"name": "jo", "through": through}));
+        wait(cx, "the first mail acknowledged", |_| {
+            far.asked("AckUserInbox").last() == acked(12).as_ref()
+        });
+        click_on(cx, "rail home");
+        far.emit(&mail_event(21, "yardmaster", "Under it."));
+        wait(cx, "the mail", |cx| unread_of(&view, cx, "yardmaster") == 1);
+        // The yard is read again after the loss with the mail unread still.
+        far.answer(
+            "UserInbox",
+            r#"{"result": {"mail": [{"seq": 21, "from": "yardmaster", "to": "jo", "text": "Under it.", "read": false}], "unread": 1, "last": 21, "from": ["yardmaster"]}}"#,
+        );
+        lose_and_find(&edge, &far, false, &view, cx, &|cx, away| {
+            if away {
+                click_on(cx, "rail chat");
+                assert_eq!(notice(&view, cx), "");
+            }
+        });
+        wait(cx, "the mail marked read", |_| {
+            far.asked("AckUserInbox").last() == acked(21).as_ref()
+        });
+        assert_eq!(notice(&view, cx), "");
+    }
+
+    /// A held yard shown while the Work page covers its row has the row
+    /// opened under it: what arrived while it was held is not marked read
+    /// until the conversation shows.
+    #[gpui::test]
+    fn a_yard_switched_to_under_the_work_page_marks_nothing_read(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        a_yard_of_jo(&near);
+        let second = Yard::start();
+        a_second_yard_of_jo(&second);
+        let told = Told::new();
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+        let acked = |through: u64| Some(json!({"name": "jo", "through": through}));
+        // The second home is shown once, so that its conversation is read,
+        // and left for this machine's Work page.
+        cx.simulate_keystrokes("secondary-2");
+        wait(cx, "the second home's mail marked read", |_| {
+            second.asked("AckUserInbox").last() == acked(12).as_ref()
+        });
+        cx.simulate_keystrokes("secondary-1");
+        wait(cx, "back on this machine", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        click_on(cx, "rail home");
+        // The assembly's mail there is read elsewhere, so that nothing holds
+        // back what comes next.
+        second.emit(r#"{"seq": 21, "kind": "mail_read", "actor": "jo", "data": {"reader": "jo", "through": 13}, "at": "2026-10-08T09:30:30Z"}"#);
+        second.emit(&mail_event(22, "yardmaster", "Still there?"));
+        wait(cx, "the mail in the second home's yard", |cx| {
+            view.read_with(cx, |v, _| {
+                let held = v.held.get("second home").and_then(|h| h.model.as_ref());
+                held.is_some_and(|model| model.unread("yardmaster") == 1)
+            })
+        });
+        cx.simulate_keystrokes("secondary-2");
+        wait(cx, "the second home's yard", |cx| {
+            open_yard(&view, cx) == "second home" && drawn(cx, "work page")
+        });
+        assert_eq!(unread_of(&view, cx, "yardmaster"), 1);
+        assert_eq!(second.asked("AckUserInbox").last(), acked(12).as_ref());
+        click_on(cx, "rail chat");
+        wait(cx, "the mail marked read", |_| {
+            second.asked("AckUserInbox").last() == acked(22).as_ref()
+        });
+    }
+
     #[gpui::test]
     fn the_system_tells_of_what_arrives_where_the_window_does_not_show_it(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -40169,6 +40337,24 @@ yardr.dev
         assert_eq!(
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
             Some(Selected::Conversation("assembly".into()))
+        );
+
+        // In front with the Work page where that conversation would be, its
+        // mail is told of and counts on its row.
+        click_on(cx, "rail home");
+        assert!(view.read_with(cx, |v, _| v.front));
+        let seen = unread_of(&view, cx, "assembly");
+        yard.emit(&mail_event(40, "assembly", "Are you there?"));
+        wait(cx, "the mail under the Work page", |cx| {
+            unread_of(&view, cx, "assembly") == seen + 1
+        });
+        assert_eq!(
+            told.shown(cx),
+            [(
+                "assembly".to_string(),
+                "Are you there?".to_string(),
+                Selected::Conversation("assembly".into())
+            )]
         );
 
         // Kept on, the next start asks the system at once.

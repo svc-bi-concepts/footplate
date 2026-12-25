@@ -329,9 +329,11 @@ the top says `Loading older mail…` until the conversation starts there.
 Where unread mail is older than those fifty, opening reads the pages back
 to the oldest of it and no further, so that the count on the row does not
 stay for mail the reader cannot see from the newest. Nothing is marked read
-until it is shown, and a conversation that is not open keeps its count. A
-yard built before `Conversation` had pages answers the whole conversation
-at once.
+until it is shown: a conversation that is not open keeps its count, and so
+does the open one while something else stands where it would (the Work page,
+the settings, the Yard view, Pages, a session's screen, a bead in full),
+until it shows again. A yard built before `Conversation` had pages answers
+the whole conversation at once.
 
 A card from a crew member stands in their conversation at the time they
 asked, even when there is no mail. If a mail names the card (`ask 48` or
@@ -2595,7 +2597,8 @@ What you get:
   "mac: 1 from assembly; plantime: 1 from assembly, 1 decision").
 - Nothing while the window is in front and shows the row it belongs to:
   you read it there. In front on another conversation or another yard,
-  behind another window, or with the settings open, you are told.
+  behind another window, or with the settings, the Work page or anything
+  else standing where the row would be, you are told.
 - Nothing for what you wrote yourself, and nothing for what was already
   unread or open when the window started. What arrived while the yard was
   away is told of when it is back.

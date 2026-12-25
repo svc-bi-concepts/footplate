@@ -794,7 +794,7 @@ impl Footplate {
         // A voice session in the conversation is directed to the cards the
         // other side asks.
         self.voice_asked(&news);
-        let in_view = self.front && !self.covered();
+        let in_view = self.front && !self.row_covered();
         let yard = self.yard.clone();
         self.tell(&yard, news, in_view, cx);
     }
@@ -1267,17 +1267,20 @@ impl Footplate {
     pub(crate) fn arrive(&mut self, cx: &mut Context<Self>) {
         let mode = self.mode();
         let kept = self.places.get(&self.yard).cloned().unwrap_or_default();
+        let covered = self.row_covered();
         let Some(model) = self.model.as_mut() else {
             return;
         };
-        let effects = model.back_to(
+        // Before the row opens, which marks what it shows.
+        let mut effects = model.set_covered(covered);
+        effects.extend(model.back_to(
             mode,
             kept.row(mode),
             kept.decided_expanded,
             kept.quiet_expanded,
             false,
             kept.flow_view,
-        );
+        ));
         model.expand(&kept.expanded);
         model.show_texts(&kept.texts);
         model.show_expanded_landings(&kept.expanded_landings);
@@ -1549,6 +1552,7 @@ impl Footplate {
                         kept.quiet_expanded,
                         false,
                         kept.flow_view,
+                        self.row_covered(),
                     ),
                 };
                 // As of a held yard: the history is read whole, in the
@@ -8323,6 +8327,42 @@ impl Footplate {
         let room = build_column_fits(window.viewport_size().width, f32::from(window.rem_size()));
         if self.model.as_ref().is_some_and(|m| m.room() != room) {
             self.change(cx, |m| m.set_room(room));
+        }
+    }
+
+    /// Whether something else is drawn where the open row's conversation
+    /// would stand, so that nothing of the row is shown and none of its mail
+    /// is marked read: a sheet, the Work page, a bead in full, a plugin's
+    /// view, a session's screen, the question before stopping or the first
+    /// run. The last three keep the list column beside them, which in Build
+    /// is the yardmaster's conversation: they do not cover while that stands.
+    /// One function, so that a new cover is added in one place.
+    pub(crate) fn row_covered(&self) -> bool {
+        // These take the list column's place as well.
+        if self.sheet_open()
+            || self.home_open
+            || (self.bead_full && self.inspected_bead().is_some())
+            || matches!(self.rail_view(), View::Plugin(_))
+        {
+            return true;
+        }
+        (self.screen_open.is_some() || self.switch_question.is_some() || self.first_run.is_some())
+            && !self.model.as_ref().is_some_and(Model::beside)
+    }
+
+    /// The window says whether something stands in the open row's place,
+    /// whenever it draws, so that the model marks nothing read that the
+    /// window does not show.
+    pub(crate) fn sync_covered(&mut self, cx: &mut Context<Self>) {
+        let covered = self.row_covered();
+        if self.model.as_ref().is_some_and(|m| m.covered() != covered) {
+            // A yard that is away is asked for nothing: what was seen is
+            // acknowledged when it is read again.
+            let away = self.down.is_some();
+            self.change(cx, |m| {
+                let effects = m.set_covered(covered);
+                if away { Vec::new() } else { effects }
+            });
         }
     }
 

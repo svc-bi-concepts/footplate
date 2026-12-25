@@ -747,7 +747,8 @@ The window, its state and the yard:
     `leave`), which gives the focus back, and by whatever chooses another row
     or view (`shut_sheets`, `sheet_changed` and the steps of a list set
     `screen_open` to none). `covered` is `sheet_open` or an open screen: what
-    asks whether the row's pane is in view asks it. The yard's stream is
+    asks whether the row's pane is in view asks it (whether the row's mail
+    is marked read asks `row_covered`). The yard's stream is
     asked for first (`ask_screen`, `Client::screen_stream`): a thread reads it
     (`follow`) into a bounded channel, `Live` holds it and ends it when
     dropped, `src/grid.rs` keeps its cells, and `Pace` says when its lines
@@ -990,7 +991,11 @@ The window, its state and the yard:
   the yardmaster's while Build is open and the window has the room for the
   column beside it (`Model::thread`, `beside`, `set_room`): one conversation
   shown in either place, so its mail is read, marked read and written to as
-  the open row's is. It is laid out as `MailRows` from its
+  the open row's is. None of it is seen or marked read while the window says
+  something stands in its place (`Model::set_covered`, told at each frame by
+  `Footplate::sync_covered` from `Footplate::row_covered` in
+  `src/window/chrome.rs`, where a new cover is added). It is laid out as
+  `MailRows` from its
   letters alone (`Model::mail_rows`, asked again only when `Model::mail_key`
   says a mail was put in), and each mail's `Entry` is made when its row is in
   view (`Model::entry`), since it depends on the crew's state, the beads and

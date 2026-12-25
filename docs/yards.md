@@ -164,7 +164,9 @@ sent the mail again without it: the mail goes either way.
 
 **Unread** is the yard's, so `yardr chat`, `yardr inbox` and the window
 agree. Opening a conversation marks its mail read, and so does mail that
-arrives in the open one. A user's mail has one position for all senders, so
+arrives in the open one, save while something else stands where it would,
+such as the settings, the Work page or a bead in full: it keeps its count
+until it shows again. A user's mail has one position for all senders, so
 mail of a conversation you have not opened holds back what came after it:
 nothing is marked read that the window did not show. Every mail has a row
 that shows it and counts it until then: its sender's, the row of the user

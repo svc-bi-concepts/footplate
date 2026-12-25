@@ -2793,6 +2793,9 @@ pub struct Model {
     /// in Build, which the window says ([`Model::set_room`]): the width is
     /// its to know, and the model follows it as [`Model::beside`].
     room: bool,
+    /// Whether something else is drawn where the open row's conversation
+    /// would stand, which the window says ([`Model::set_covered`]).
+    covered: bool,
     /// Opening the editor alone must not read Yardmaster mail.
     build_chat: bool,
     /// The depot whose line Build last asked for while it stood on a flow
@@ -2966,13 +2969,16 @@ impl Model {
             false,
             false,
             FlowView::default(),
+            false,
         )
     }
 
     /// The model of a state read when returning to a yard. The folded
     /// "Decided" list and the quiet lines must be open before `selected`
     /// is checked, since their rows do not exist in the order while
-    /// folded.
+    /// folded. `covered` is what the window shows as it is made
+    /// ([`Model::set_covered`]): opening the row marks nothing under it.
+    #[allow(clippy::too_many_arguments)]
     pub fn new_returning(
         state: State,
         mode: Mode,
@@ -2981,6 +2987,7 @@ impl Model {
         quiet_expanded: bool,
         departures: bool,
         flow_view: FlowView,
+        covered: bool,
     ) -> (Model, Vec<Effect>) {
         let mut m = Self::of(
             state,
@@ -2990,6 +2997,7 @@ impl Model {
             flow_view,
         );
         m.mode = mode;
+        m.covered = covered;
         let row = m.row_in(mode, selected);
         m.open_on(row)
     }
@@ -3209,6 +3217,9 @@ impl Model {
                     m.keep_read(self);
                 }
                 m.mode = mode;
+                // What covered the row covers it still: opening it below
+                // marks nothing before the window has drawn a frame.
+                m.covered = self.covered;
                 // A card of the history stands while the history holds its
                 // ask, however its list is narrowed or paged, as it does
                 // while the yard answers.
@@ -3754,8 +3765,12 @@ impl Model {
     }
 
     /// Whether the window shows the mail `from` sent: in the open row, or
-    /// in the yardmaster's conversation beside the line.
+    /// in the yardmaster's conversation beside the line, and nothing stands
+    /// in its place ([`Model::set_covered`]).
     fn shows(&self, from: &str) -> bool {
+        if self.covered {
+            return false;
+        }
         match self.selected.as_ref() {
             Some(Selected::Conversation(name)) => self.row_of(from) == Some(name.as_str()),
             Some(Selected::Yard) => self.row_of(from).is_none(),
@@ -4899,6 +4914,29 @@ impl Model {
         }
         self.room = room;
         self.open_beside()
+    }
+
+    /// Whether the window said something stands in the open row's place.
+    pub fn covered(&self) -> bool {
+        self.covered
+    }
+
+    /// The window says whether something else is drawn where the open row's
+    /// conversation would stand. Nothing that arrives under it is seen or
+    /// marked read. As it goes, what the row shows is seen and marked, and
+    /// the older pages of its unread mail are asked for, as opening it does.
+    pub fn set_covered(&mut self, covered: bool) -> Vec<Effect> {
+        if self.covered == covered {
+            return Vec::new();
+        }
+        self.covered = covered;
+        if covered {
+            return Vec::new();
+        }
+        self.see();
+        let mut effects = self.ack();
+        effects.extend(self.read_back());
+        effects
     }
 
     /// The row whose mail the window shows: the open row where it is a
@@ -18973,6 +19011,7 @@ mod tests {
             false,
             false,
             FlowView::List,
+            false,
         );
         // No open decision to fall back to: the mode opens on nothing,
         // and not on a dealt with, as before that list was kept.
@@ -19627,6 +19666,60 @@ mod tests {
         );
     }
 
+    /// What the window says stands in the open row's place
+    /// ([`Model::set_covered`]) is not shown: its mail is not seen or marked
+    /// read, so it counts, until the row shows again.
+    #[test]
+    fn mail_that_arrives_under_a_cover_counts_until_the_row_shows_again() {
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        m.conversation("yardmaster", vec![]);
+        assert_eq!(m.set_covered(true), []);
+        assert!(m.covered());
+        assert_eq!(m.set_covered(true), []);
+        assert_eq!(m.event(&mail_to_jo(21, "yardmaster")), []);
+        assert_eq!(m.unread("yardmaster"), 1);
+        // Told of as mail that is not shown.
+        assert!(!m.take_news()[0].open);
+        assert_eq!(m.set_covered(false), [Effect::Ack { through: 21 }]);
+        assert_eq!(m.unread("yardmaster"), 0);
+        assert_eq!(m.set_covered(false), []);
+        m.acked(21);
+
+        // The yard row likewise.
+        m.select(Selected::Yard);
+        m.conversation("yard", vec![]);
+        assert_eq!(m.set_covered(true), []);
+        assert_eq!(m.event(&mail_to_jo(22, "yard")), []);
+        assert_eq!(m.yard_unread(), 1);
+        assert_eq!(m.set_covered(false), [Effect::Ack { through: 22 }]);
+        assert_eq!(m.yard_unread(), 0);
+
+        // Unread mail older than the pages read is asked for once the row
+        // shows, not under a cover.
+        let (mut m, _) = Model::new(yard(&[(8, "yardmaster")]), Mode::Chat, None);
+        assert_eq!(m.set_covered(true), []);
+        assert_eq!(
+            m.page("yardmaster", 0, letters(51..=100, "yardmaster"), true),
+            []
+        );
+        assert_eq!(m.set_covered(false), [page("yardmaster", 51)]);
+
+        // A model made under a cover marks nothing as its first page is in.
+        let (mut m, _) = Model::new_returning(
+            yard(&[(6, "yardmaster")]),
+            Mode::Chat,
+            None,
+            false,
+            false,
+            false,
+            FlowView::default(),
+            true,
+        );
+        assert_eq!(m.page("yardmaster", 0, vec![], false), []);
+        assert_eq!(m.unread("yardmaster"), 1);
+        assert_eq!(m.set_covered(false), [Effect::Ack { through: 6 }]);
+    }
+
     #[test]
     fn mail_to_someone_else_or_to_a_crew_member_of_the_user_s_name_is_not_the_user_s() {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
@@ -20138,6 +20231,29 @@ mod tests {
             ..Bead::default()
         });
         assert_eq!(m.read_bead("yd-shed"), []);
+    }
+
+    /// A model found again under a cover marks nothing, neither as it opens
+    /// the row nor as the reread of its conversation answers.
+    #[test]
+    fn a_yard_found_again_under_a_cover_marks_nothing_read() {
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        m.conversation("yardmaster", vec![letter(12, "yardmaster", "jo", "first")]);
+        assert_eq!(m.set_covered(true), []);
+        let (mut m, effects) = m.resumed(yard(&[(13, "yardmaster")]), Mode::Chat);
+        assert!(m.covered());
+        assert_eq!(effects, [read("yardmaster", 11)]);
+        let effects = m.conversation(
+            "yardmaster",
+            vec![
+                letter(12, "yardmaster", "jo", "first"),
+                letter(13, "yardmaster", "jo", "meanwhile"),
+            ],
+        );
+        assert_eq!(effects, []);
+        assert_eq!(m.unread("yardmaster"), 1);
+        assert_eq!(m.set_covered(false), [Effect::Ack { through: 13 }]);
+        assert_eq!(m.unread("yardmaster"), 0);
     }
 
     /// A list the yard failed to read on the way back stands as it was, with
@@ -23075,6 +23191,7 @@ mod tests {
             true,
             false,
             FlowView::List,
+            false,
         );
         assert_eq!(model.selected(), Some(&Selected::Line("footplate".into())));
         let (model, _) = Model::new_returning(
@@ -23085,6 +23202,7 @@ mod tests {
             false,
             false,
             FlowView::List,
+            false,
         );
         assert_eq!(model.selected(), Some(&Selected::Arrivals));
     }
@@ -23108,6 +23226,7 @@ mod tests {
             false,
             true,
             FlowView::List,
+            false,
         );
         assert!(model.departures());
         let (back, _) = model.resumed(yard(&[]), Mode::Timetable);
@@ -23125,6 +23244,7 @@ mod tests {
                 false,
                 false,
                 view,
+                false,
             );
             assert_eq!(model.flow_view(), view);
             let (mut m, _) = Model::new(yard(&[]), Mode::Timetable, None);
@@ -32617,6 +32737,7 @@ mod tests {
             false,
             false,
             FlowView::List,
+            false,
         );
         assert_eq!(m.selected(), Some(&card));
         assert!(m.seed().is_empty());
