@@ -15468,6 +15468,11 @@ fn over_held(new: &api::ProviderLimits, held: &api::ProviderLimits) -> api::Prov
             false => newest.failed_at.clone(),
         },
         groups: new.groups.clone(),
+        // A read that failed names no plan, so the one told before stands.
+        plan: match last.plan.is_empty() {
+            true => held.plan.clone(),
+            false => last.plan.clone(),
+        },
         ..last.clone()
     }
 }
@@ -29846,6 +29851,24 @@ mod tests {
                 [(AMBIENT, at(9), true), ("env:reviewers", at(last), false)]
             );
         }
+
+        // One the yard knows a plan of and no numbers keeps the plan where a
+        // newer read fails, which names none.
+        let planned = api::ProviderLimits {
+            plan: "max".into(),
+            unknown: String::new(),
+            ..never(9)
+        };
+        let mut status = ProviderStatus {
+            limits: vec![planned],
+            ..Default::default()
+        };
+        lay_limits(&mut status, &[failed(never(12), 12)]);
+        let left = &status.limits[0];
+        assert_eq!(
+            (left.plan.as_str(), left.unknown.as_str(), &left.at),
+            ("max", "timed out", &at(12))
+        );
 
         for (what, told, fresh, stands) in [
             (
