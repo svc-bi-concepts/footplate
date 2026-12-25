@@ -14,6 +14,9 @@ fn limits(provider: &str, percent: u32) -> Value {
                      "resets_at": in_minutes(120)}]})
 }
 
+/// A failed read as the yard words it, whose end alone is said in view.
+const REFUSED: &str = "source aiquokka: limits command aiquokka claude --json: exit status 1; its stderr ended: 429 Too Many Requests";
+
 /// jo's yard, which tells how far each of `used` is used.
 fn a_yard_that_tells(yard: &Yard, used: &[(&str, u32)]) {
     a_yard_of_jo(yard);
@@ -204,7 +207,7 @@ fn a_yard_that_is_away_keeps_its_last_rings(cx: &mut TestAppContext) {
     };
     let live = tip(cx);
     assert!(
-        live.contains("5h 45%, resets ") && !live.contains("as of"),
+        live.contains("5h 45%, resets ") && !live.contains("changed"),
         "{live}"
     );
     let at = bounds_of(cx, RINGS);
@@ -214,7 +217,7 @@ fn a_yard_that_is_away_keeps_its_last_rings(cx: &mut TestAppContext) {
     });
     assert_eq!(bounds_of(cx, RINGS), at);
     let away = tip(cx);
-    assert!(away.contains("as of 5m ago"), "{away}");
+    assert!(away.contains("changed 5m ago"), "{away}");
     // The rest is in the panel, which it still opens.
     click_on(cx, RINGS);
     wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
@@ -374,7 +377,198 @@ fn the_panel_shows_what_the_providers_say_now(cx: &mut TestAppContext) {
     click_on(cx, RINGS);
     wait(cx, "the panel", |cx| drawn(cx, "usage login 0"));
     assert_eq!(yard.asked("Limits").len(), 1);
-    assert_eq!(cards(&view, cx)[0].as_of, "as of now");
+    assert_eq!(cards(&view, cx)[0].age, "as of now");
+}
+
+/// A login whose newer read failed keeps its numbers, and says so with why, in
+/// the panel and on the page, beside another login of the provider that was
+/// read. The next read that answers takes their place, also where it says less.
+#[gpui::test]
+fn a_kept_number_says_so_until_a_newer_one_is_read(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(&yard, &[("claude", 47)]);
+    let own = |used: u32| {
+        let mut own = limits("claude", used);
+        own["login"] = json!("env:4f1c");
+        own
+    };
+    let yesterday = |mut told: Value| {
+        told["at"] = json!(in_minutes(-60 * 24));
+        told
+    };
+    yard.answer(
+        "ProviderStatus",
+        &status_answer(
+            json!([yesterday(limits("claude", 47)), yesterday(own(12))]),
+            json!([{"kind": "claude", "source": "aiquokka", "provider": "claude",
+                    "unknown": ""}]),
+            json!([]),
+            json!([]),
+        ),
+    );
+    yard.answer(
+        "Groups",
+        &json!({"result": [{"name": "reviewers", "runner": "herdr", "limit": 1,
+            "config": {"kind": "claude", "env_file": "/y/own.env"}}]})
+        .to_string(),
+    );
+    let said = |minutes: i64, used: u32| {
+        json!({"source": "aiquokka", "asked_at": in_minutes(minutes), "plan": "Max",
+               "windows": [{"label": "5h", "used_percent": used}]})
+    };
+    let whole = |claude: Value| {
+        let mut entry = json!({"provider": "claude"});
+        entry
+            .as_object_mut()
+            .unwrap()
+            .extend(claude.as_object().unwrap().clone());
+        json!({"result": {"limits": [entry]}}).to_string()
+    };
+    yard.answer("Limits", &whole(json!({"limits": said(-180, 53)})));
+    yard.answer_for(
+        "Limits",
+        "group",
+        "reviewers",
+        &json!({"result": {"limits": [{"group": "reviewers", "limits": said(0, 18)}]}}).to_string(),
+    );
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    wait(cx, "the rings", |cx| drawn(cx, RINGS));
+    cx.update(|window, _| window.activate_window());
+    let shows = |cx: &mut VisualTestContext, used: u32, kept: bool| {
+        wait(cx, "the yard's login", |cx| {
+            let rows = cards(&view, cx);
+            rows.len() == 2
+                && (rows[0].windows[0].percent, rows[0].kept) == (Some(used), kept)
+                && (rows[1].windows[0].percent, rows[1].kept) == (Some(18), false)
+        })
+    };
+    let again = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| v.ask_limits_again(cx));
+        cx.run_until_parked();
+    };
+    shows(cx, 53, false);
+
+    yard.answer("Limits", &whole(json!({"limits_unknown": REFUSED})));
+    again(cx);
+    shows(cx, 53, true);
+    click_on(cx, RINGS);
+    wait(cx, "the panel", |cx| drawn(cx, "usage unread 0"));
+    assert_eq!(
+        measured_text("usage unread 0 words").0,
+        "Kept, newer read failed: 429 Too Many Requests"
+    );
+    // The yard's words stand whole under the pointer.
+    assert_eq!(
+        ui::key_tip_given("usage unread 0").as_deref(),
+        Some(REFUSED)
+    );
+    assert!(drawn(cx, "usage age 0") && !drawn(cx, "usage unread 1"));
+    assert_eq!(cards(&view, cx)[0].age, "as of 3h ago");
+    let tip = ui::key_tip_given(RINGS).unwrap();
+    assert!(tip.contains("5h 53%, kept, as of 3h ago"), "{tip}");
+
+    // On the page each login has its own block, its name first.
+    click_on(cx, "usage providers");
+    wait(cx, "the page", |cx| drawn(cx, "providers age claude 0"));
+    let words = |of: &str| measured_text(&format!("providers {of} words")).0;
+    assert_eq!(words("login claude 0"), "The yard's login · Max");
+    assert_eq!(
+        words("login claude 1"),
+        "A group's own login (reviewers) · Max"
+    );
+    assert_eq!(
+        words("age claude 0"),
+        "Kept, as of 3h ago, newer read failed: 429 Too Many Requests"
+    );
+    assert_eq!(
+        ui::key_tip_given("providers age claude 0").as_deref(),
+        Some(REFUSED)
+    );
+    assert!(!drawn(cx, "providers age claude 1") && !drawn(cx, "providers unknown claude 0"));
+    let order = [
+        "login claude 0",
+        "window claude 0 0",
+        "age claude 0",
+        "login claude 1",
+        "window claude 1 0",
+    ]
+    .map(|of| bounds_of(cx, &format!("providers {of}")));
+    for pair in order.windows(2) {
+        assert!(pair[0].bottom() <= pair[1].top(), "{order:?}");
+    }
+
+    yard.answer("Limits", &whole(json!({"limits": said(0, 1)})));
+    again(cx);
+    shows(cx, 1, false);
+    wait(cx, "no word of its age", |cx| {
+        !drawn(cx, "providers age claude 0")
+    });
+}
+
+/// A login that never answered stands beside one whose numbers were kept: it
+/// says that it was not read and why, and has neither a number nor an age of
+/// the other's.
+#[gpui::test]
+fn a_login_that_never_answered_stands_beside_a_kept_one(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(&yard, &[("claude", 53)]);
+    let mut never = limits("claude", 0);
+    never["login"] = json!("env:4f1c");
+    never["windows"] = json!([]);
+    never["unknown"] = json!("timed out");
+    yard.answer(
+        "ProviderStatus",
+        &status_answer(
+            json!([limits("claude", 53), never]),
+            json!([]),
+            json!([]),
+            json!([]),
+        ),
+    );
+    yard.answer(
+        "Groups",
+        &json!({"result": [{"name": "reviewers", "runner": "herdr", "limit": 1,
+            "config": {"kind": "claude", "env_file": "/y/own.env"}}]})
+        .to_string(),
+    );
+    let refused = |of: Value| json!({"result": {"limits": [of]}}).to_string();
+    yard.answer(
+        "Limits",
+        &refused(json!({"provider": "claude", "limits_unknown": REFUSED})),
+    );
+    yard.answer_for(
+        "Limits",
+        "group",
+        "reviewers",
+        &refused(json!({"group": "reviewers", "limits_unknown": "timed out after 20s"})),
+    );
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    wait(cx, "the rings", |cx| drawn(cx, RINGS));
+    cx.update(|window, _| window.activate_window());
+    click_on(cx, RINGS);
+    wait(cx, "both reads", |cx| {
+        let rows = cards(&view, cx);
+        rows.len() == 2 && rows[0].kept && rows[1].unread == "timed out after 20s"
+    });
+    let rows = cards(&view, cx);
+    assert_eq!(rows[0].windows[0].percent, Some(53));
+    assert!(rows[1].windows.is_empty() && !rows[1].kept && rows[1].age.is_empty());
+    assert_eq!(
+        [0, 1].map(|at| measured_text(&format!("usage unread {at} words")).0),
+        [
+            "Kept, newer read failed: 429 Too Many Requests",
+            "Usage not read: timed out after 20s",
+        ]
+    );
+    assert!(drawn(cx, "usage window 0 0") && !drawn(cx, "usage window 1 0"));
+
+    click_on(cx, "usage providers");
+    wait(cx, "the page", |cx| drawn(cx, "providers age claude 0"));
+    assert!(drawn(cx, "providers unknown claude 1") && !drawn(cx, "providers age claude 1"));
+    assert_eq!(
+        ui::key_tip_given("providers unknown claude 1").as_deref(),
+        Some("timed out after 20s")
+    );
 }
 
 /// A card signs the yard in to its provider: the press has the yard file its

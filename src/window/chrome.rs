@@ -971,7 +971,7 @@ impl Footplate {
         }
         // The usage panel hangs from the rail once the rings stand there.
         #[cfg(debug_assertions)]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("rail-usage") {
+        if let Ok("rail-usage" | "rail-usage-kept") = std::env::var("FOOTPLATE_SHOT").as_deref() {
             this.usage_open = true;
         }
         // The About shots open with the card standing over the yardmaster's
@@ -2553,6 +2553,8 @@ impl Footplate {
                             | "agents-models-unknown"
                             | "agents-models-earlier"
                             | "agents-ledger"
+                            | "agents-usage"
+                            | "agents-usage-kept"
                             | "agents-fresh"
                             | "agents-unstaged",
                         ) => self.agents_open = true,

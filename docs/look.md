@@ -66,7 +66,10 @@ pointer the tip has a row for each from the outermost in, which begins with
 that place (`Outer: `, `Middle: `, `Inner: `). A place keeps its provider: the
 first three of the yard's order have their own, and one that comes in from
 after them takes that of the one it leaves out (`usage_meters`). A window that
-is used up is in `warn`, and its ring is closed.
+is used up is in `warn`, and its ring is closed. Numbers that are kept since a
+newer read failed have their ring and their bars at 45% of that colour, as the
+rings of a yard that is away are, and their percent in `faint`; the words beside
+them say `kept` and how old they are.
 
 `hover` is a row's ground under the pointer, in the colour of `line`, and the
 ground of nothing at rest. A Mac shows nothing on a row under the pointer, so
