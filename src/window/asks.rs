@@ -26,17 +26,17 @@ use super::Expanded;
 use super::Footplate;
 use super::agents::{dots_control, kit_hang, menu_frame};
 use super::ask::{
-    ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY, CODE_HEAD,
-    CODE_READING, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind, PICK_SEVERAL,
-    RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, WRITE_ANSWER,
-    answer_act, answer_label, approval, approval_words, approve_act, ask_file_name, ask_line,
-    asked_line, card_act, card_plain, decided_keys, decline_tip, description_line, enter_label,
-    fenced, fold_head, fold_label, follow_head, from_words, give_label, give_unlock_label,
-    inline_fold_label, is_device_pair_run, lever_plate, options_label, pair_door, pins_aside,
-    read_label, recommended_line, run_keys, run_promises, run_runs, run_texts, secret_goes,
-    secret_keys, secret_promises, several_label, show_button, teammate_email, teammate_kind,
-    teammate_of, teammate_role, teammate_user, texts_label, typeback_line, typeback_mismatch,
-    words_send,
+    ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_AGAIN_WORDS, ASK_TEXT_CUT, Approval, CHANGE_WORDS,
+    CODE_COPY, CODE_HEAD, CODE_READING, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS,
+    OutsideKind, PICK_SEVERAL, RAN_OUT_LINE, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS,
+    TEAMMATE_CORRECTION, Teammate, WRITE_ANSWER, answer_act, answer_label, approval,
+    approval_words, approve_act, ask_again_act, ask_file_name, ask_line, asked_line, card_act,
+    card_plain, decided_keys, decline_tip, description_line, enter_label, fenced, fold_head,
+    fold_label, follow_head, from_words, give_label, give_unlock_label, inline_fold_label,
+    is_device_pair_run, lever_plate, options_label, pair_door, pins_aside, read_label,
+    recommended_line, run_keys, run_promises, run_runs, run_texts, secret_goes, secret_keys,
+    secret_promises, several_label, show_button, teammate_email, teammate_kind, teammate_of,
+    teammate_role, teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::chrome::fault_line;
@@ -954,6 +954,69 @@ impl Footplate {
         }
     }
 
+    /// Whether the open yard's ask is a general card that ran out
+    /// ([`Model::ran_out`]).
+    pub(crate) fn ran_out(&self, bead: &str, ask: u64) -> bool {
+        (self.model.as_ref()).is_some_and(|m| m.ran_out(bead, ask))
+    }
+
+    /// Waits until what is said of a general card's time changes: its next
+    /// minute, and its end, which arrives with no event. One timer stands for
+    /// the open yard and every held one, since a card that ran out in either
+    /// counts no more; a queue read since replaces it.
+    fn schedule_run_outs(&mut self, cx: &mut Context<Self>) {
+        self.run_out_generation += 1;
+        let generation = self.run_out_generation;
+        let now = chrono::Utc::now();
+        let held = self.held.values().filter_map(|held| held.model.as_ref());
+        let next = (self.model.iter().chain(held))
+            .filter_map(|m| m.next_run_out(now))
+            .min();
+        let Some(wait) = next else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                if this.run_out_generation == generation {
+                    this.run_outs_at(chrono::Utc::now(), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// It is `now`: each general card whose hour is over by then, in every
+    /// yard that is followed, approves nothing any more. An unlock that was
+    /// asked for one goes with it, and the open card takes no key for a
+    /// moment, so that the press that meant to approve it asks for nothing.
+    pub(crate) fn run_outs_at(
+        &mut self,
+        now: chrono::DateTime<chrono::Utc>,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.open_ask();
+        let ran_out =
+            |this: &Self| (open.as_ref()).is_some_and(|(bead, ask)| this.ran_out(bead, *ask));
+        let before = ran_out(self);
+        let sessions: Vec<u64> = std::iter::once(self.session)
+            .chain(self.held.values().map(|held| held.session))
+            .collect();
+        for session in sessions {
+            if (self.model_in(session)).is_some_and(|m| m.run_outs(now)) {
+                self.change_in(session, cx, |_| Vec::new());
+            }
+        }
+        if !before && ran_out(self) {
+            self.card_shows(cx);
+        }
+        self.drop_changed_unlocks(cx);
+        self.schedule_run_outs(cx);
+        // The minutes left are drawn anew.
+        cx.notify();
+    }
+
     /// Reads the open yard's queue again when its next put-aside ask comes
     /// back ([`Footplate::schedule_return_in`]).
     pub(crate) fn schedule_return(&mut self, cx: &mut Context<Self>) {
@@ -973,6 +1036,8 @@ impl Footplate {
     /// beads are read with it: an ask that is back takes its bead out of
     /// them, and tells no event of its own.
     pub(crate) fn schedule_return_in(&mut self, session: u64, cx: &mut Context<Self>) {
+        // The queue was read, or changed here: so may what runs out next.
+        self.schedule_run_outs(cx);
         let held = self.held.values_mut().find(|h| h.session == session);
         let (model, asked, read) = match held {
             _ if session == self.session => (
@@ -1283,8 +1348,11 @@ impl Footplate {
 
     /// How the ask's card approves: straight to the yard, through the
     /// system unlock first, after the ask's number is typed back, or
-    /// nowhere from this window.
+    /// nowhere from this window. One that ran out approves nowhere at all.
     pub(crate) fn card_approval(&self, bead: &str, ask: u64) -> Approval {
+        if self.ran_out(bead, ask) {
+            return Approval::Nowhere;
+        }
         let weighty = self
             .model
             .as_ref()
@@ -1598,6 +1666,13 @@ impl Footplate {
                         false => ASK_GONE,
                     };
                     self.notice_in(session, why.to_string(), cx);
+                }
+            } else if model.ran_out(of.0, of.1) {
+                self.let_unlock_go(session, of, false, cx);
+                // Its card says so where it is in view.
+                if session != self.session || !self.shows_card(&at) {
+                    let says = format!("ask {} on {}: {RAN_OUT_LINE}", at.1, at.0);
+                    self.notice_in(session, says, cx);
                 }
             } else if pressed.about.changed(&now) {
                 // A value that was typed for this very name is back in its
@@ -1987,6 +2062,9 @@ impl Footplate {
         if self.card_held() || self.no_longer_aside(&bead, ask) || self.declines(&bead, ask) {
             return;
         }
+        if self.ran_out(&bead, ask) {
+            return self.ask_again(bead, ask, cx);
+        }
         // Not a command nobody has seen: its key shows it, as the button in
         // the approval's place does.
         if !self.show_unread((&bead, ask), false, cx) {
@@ -2112,6 +2190,7 @@ impl Footplate {
     fn turned_from(&mut self, session: u64, bead: &str, ask: u64, open: bool) -> bool {
         self.model_in(session).is_none_or(|m| {
             m.decline_begun(bead, ask)
+                || m.ran_out(bead, ask)
                 || m.sending(bead, ask).is_some()
                 || (open && !m.listed_open(bead, ask))
         })
@@ -3554,14 +3633,60 @@ impl Footplate {
         );
     }
 
+    /// Whether a card that ran out can be asked for again now.
+    pub(crate) fn asks_again(&self, bead: &str, ask: u64) -> bool {
+        self.ran_out(bead, ask)
+            && self.asked_still(bead, ask)
+            && !self.declines(bead, ask)
+            && self.write_sending(bead, ask).is_none()
+            && self.client.is_some()
+            && !self.reconnecting()
+    }
+
+    /// Asks for a new card in place of one that ran out: it is declined with
+    /// [`ASK_AGAIN_WORDS`], which its asker reads. Only by a press, since a
+    /// decline is the person's own word to the yard. What was typed for a
+    /// decline of it is not sent, and stays with the ask.
+    pub(crate) fn ask_again(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
+        if self.talk_covered() || self.form_over() || !self.asks_again(&bead, ask) {
+            return;
+        }
+        let at = (bead.clone(), ask);
+        self.refused.remove(&at);
+        self.notice(String::new(), cx);
+        let (call_bead, session) = (bead.clone(), self.session);
+        let from = self.filed_here(session, &bead, ask);
+        self.write_out_in(session, &at, Write::Decline, cx);
+        self.ask_through(
+            cx,
+            move |client, me| client.decline_ask(&call_bead, ask, ASK_AGAIN_WORDS, me),
+            move |this, declined, cx| match declined {
+                Ok(()) => {
+                    this.change_in(session, cx, |m| m.declined(&bead, ask, ASK_AGAIN_WORDS));
+                    this.schedule_return_in(session, cx);
+                    let said = model::Notice::done("Asked again".to_string());
+                    this.answered_in(session, from, (bead, ask), said, cx);
+                }
+                Err(err) => {
+                    let lost = model::answer_lost(&err);
+                    let refusal = format!("not asked again: {err}");
+                    let none = String::new();
+                    this.write_failed_in(session, at, Write::Decline, lost, none, refusal, cx);
+                }
+            },
+        );
+    }
+
     /// Puts the open card's current ask aside: the `x` key and the Later
     /// button. What is typed stays with the ask and is not sent: only an open
-    /// ask, never one dealt with.
+    /// ask, never one dealt with, nor one that ran out, which would come back
+    /// as dead as it went.
     pub(crate) fn later_now(&mut self, cx: &mut Context<Self>) {
         let current = self.model.as_ref().and_then(|m| m.current_ask());
         if let Some((bead, ask)) = current
             && !self.card_held()
             && self.write_sending(&bead, ask).is_none()
+            && !self.ran_out(&bead, ask)
         {
             self.send_later(bead, ask, cx);
         }
@@ -5028,7 +5153,10 @@ impl Footplate {
         // from this window, after the ask's number is typed back where a
         // weighty card has no gate.
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
-        let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
+        let approval = match ask.ran_out {
+            true => Approval::Nowhere,
+            false => approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere),
+        };
         let sends = !matches!(approval, Approval::Nowhere);
         // What the approval weighs and the door it crosses come before
         // everything else: both are read before the approval goes.
@@ -5038,9 +5166,13 @@ impl Footplate {
             card = card.children(self.door_line(&bead_id, ask_seq, card_key));
         }
         // Then one quiet line: who asks, what kind of card it is, its depot,
-        // the bead and the ask, and how long it waits. The card's menu stands
-        // at its end, and under a letter the way into Decide.
-        let mut end = ask.waits.clone();
+        // the bead and the ask, and how long it waits, or how long it is good
+        // for. The card's menu stands at its end, and under a letter the way
+        // into Decide.
+        let mut end = match ask.left.is_empty() || ask.ran_out {
+            true => ask.waits.clone(),
+            false => ask.left.clone(),
+        };
         if !inline && let Some(from) = &self.filed_from {
             end = match end.is_empty() {
                 true => from_words(from).to_string(),
@@ -5162,7 +5294,7 @@ impl Footplate {
         if let Some(secret) = &ask.secret {
             card = card.child(self.secret_lines(&bead_id, ask_seq, secret, palette));
         } else if let Some(run) = &ask.run {
-            let block = self.run_block(&bead_id, ask_seq, run, true, palette, cx);
+            let block = self.run_block(&bead_id, ask_seq, run, !ask.ran_out, palette, cx);
             let part = Part {
                 first: true,
                 last: ask.follows.is_empty(),
@@ -5211,6 +5343,11 @@ impl Footplate {
                     )),
             );
         }
+        // That its hour is over, in the place where another card has what
+        // approves it.
+        if ask.ran_out {
+            card = card.child(ran_out_line(&bead_id, ask_seq, palette));
+        }
         if current || inline {
             // A run ask takes words only with a decline: its card has the
             // line while one is asked for.
@@ -5223,7 +5360,7 @@ impl Footplate {
             // card says where it does, in place of the control. Where a
             // weighty card has no gate, the card takes the ask's number
             // back instead, before its value field.
-            if ask.run.is_some() && elsewhere {
+            if ask.run.is_some() && elsewhere && !ask.ran_out {
                 let command = model::approve_command(&bead_id, ask_seq);
                 card =
                     card.child(self.approve_elsewhere_lines(&bead_id, ask_seq, command, palette));
@@ -5834,8 +5971,13 @@ impl Footplate {
         if self.card_held()
             || self.declines(&bead, ask)
             || !self.inline_cards.contains_key(&(bead.clone(), ask))
-            || self.show_unread((&bead, ask), true, cx)
         {
+            return;
+        }
+        if self.ran_out(&bead, ask) {
+            return self.ask_again(bead, ask, cx);
+        }
+        if self.show_unread((&bead, ask), true, cx) {
             return;
         }
         self.approve_for(bead, ask, cx);
@@ -6105,8 +6247,13 @@ impl Footplate {
             self.line.read(cx).value().is_empty()
         };
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
-        let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
+        let approval = match ask.ran_out {
+            true => Approval::Nowhere,
+            false => approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere),
+        };
         let sends = !matches!(approval, Approval::Nowhere);
+        // What a card that ran out has in the approval's place.
+        let again = ask.ran_out && self.asks_again(&bead_id, ask_seq);
         // A weighty card with no unlock takes its number back first, and its
         // act waits for the field as another waits for its words. The keys
         // say what is missing.
@@ -6196,7 +6343,7 @@ impl Footplate {
                     )
                 })
             };
-            let enabled = enabled && sends && !held && !waiting;
+            let enabled = again || enabled && sends && !held && !waiting;
             let bead = bead_id.clone();
             let click = enabled.then(|| {
                 cx.listener(move |this, _, _, cx| {
@@ -6210,6 +6357,9 @@ impl Footplate {
             let keyed = (self.inline_keys.as_ref())
                 .is_some_and(|(bead, ask)| *bead == bead_id && *ask == ask_seq);
             let act = match run {
+                true if ask.ran_out => {
+                    ask_again_act(format!("ask again {bead_id} {ask_seq}"), keyed, click)
+                }
                 // It leads to the command, whatever its approval waits for.
                 true if sends && !waiting && self.command_unread((&bead_id, ask_seq)) => {
                     let bead = bead_id.clone();
@@ -6300,6 +6450,13 @@ impl Footplate {
                 tip_of(SEND_DECLINE, Some(spell("enter", MAC))),
                 click,
             ))
+        } else if ask.ran_out {
+            let click = again.then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+            Some(ask_again_act(
+                format!("{prefix}ask again {at}"),
+                true,
+                click,
+            ))
         } else if run {
             // What it runs was not in view from its start to its end: the row
             // leads there, and approves once it was.
@@ -6336,7 +6493,7 @@ impl Footplate {
         // Not measured yet, the pane has room for it.
         let pane = f32::from(self.decision.bounds().size.width);
         let shows = prefix.is_empty() || pane == 0. || pins_aside(pane);
-        let later = shows.then(|| {
+        let later = (shows && !ask.ran_out).then(|| {
             card_act(
                 format!("{prefix}later {at}"),
                 PUT_ASIDE.to_string(),
@@ -7480,7 +7637,10 @@ impl Footplate {
                     .debug_selector(|| format!("aside until {bead} {ask}"))
                     .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
-                    .child(begun(&detail.state_line)),
+                    .child(match detail.left.is_empty() || detail.ran_out {
+                        true => begun(&detail.state_line),
+                        false => format!("{} · {}", begun(&detail.state_line), detail.left),
+                    }),
                 // The bead read replaced the stale state in the history:
                 // say that once, under the question.
                 true if detail.no_longer_aside => div()
@@ -7716,6 +7876,7 @@ impl Footplate {
             // declined or taken back takes no approval. A weighty one
             // with no gate takes its number back above the control.
             let approving = approving && !gone_aside;
+            let ran_out = detail.ran_out;
             if let Some(run) = &detail.run {
                 // As on an open card, its approval waits until all that it
                 // runs has been in view.
@@ -7747,6 +7908,9 @@ impl Footplate {
                 {
                     let number = self.typeback_lines(bead, ask, "approve", true, palette, cx);
                     body = body.child(self.dealt_measured(number));
+                }
+                if ran_out {
+                    body = body.child(ran_out_line(bead, ask, palette));
                 }
             }
             // A line for words with the later pick, once it stands, or the
@@ -7879,7 +8043,8 @@ impl Footplate {
             // As an open card's: no second write while one is with the
             // yard.
             let waiting = self.write_sending(bead, ask).is_some();
-            let sendable = send.is_some() || (detail.run.is_some() && approving && sends);
+            let sendable =
+                send.is_some() || ran_out || (detail.run.is_some() && approving && sends);
             // Answering early, it can be declined as an open card can: the
             // same key and call, and once its words were asked for Return
             // sends them.
@@ -7892,6 +8057,15 @@ impl Footplate {
                         SEND_DECLINE.to_string(),
                         true,
                         tip_of(SEND_DECLINE, Some(spell("enter", MAC))),
+                        click,
+                    ))
+                }
+                false if ran_out => {
+                    let click = (self.asks_again(bead, ask))
+                        .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+                    Some(ask_again_act(
+                        format!("ask again {bead} {ask}"),
+                        true,
                         click,
                     ))
                 }
@@ -8416,6 +8590,15 @@ const DECLINE_BEGUN: &str = "You began to decline this";
 
 /// What the filled act says once a decline's words were asked for.
 const SEND_DECLINE: &str = "Send Decline";
+
+/// What a card says once its hour is over, quiet, over its answer row.
+fn ran_out_line(bead: &str, ask: u64, palette: Palette) -> Div {
+    div()
+        .debug_selector(|| format!("ran out {bead} {ask}"))
+        .text_size(rems(TYPE_BODY))
+        .text_color(palette.faint)
+        .child(RAN_OUT_LINE)
+}
 
 /// What the line asks for once a decline waits for its words.
 fn why_decline(mac: bool) -> String {

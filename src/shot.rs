@@ -102,6 +102,8 @@ pub const STATES: &[&str] = &[
     "decide-default",
     "decide-default-taken",
     "decide-default-change",
+    "decide-general",
+    "decide-ran-out",
     "decide-files",
     "decide-files-texts",
     "teammates",
@@ -5872,6 +5874,79 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
+        "decide-general" | "decide-ran-out" => {
+            // Two weighty general cards, which the yard runs for an hour from
+            // their asking, beside a plain question: `decide-general` opens
+            // the one that has two thirds of its hour left, `decide-ran-out`
+            // the one that ran out hours ago.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("Waiting", r#"{"result": []}"#);
+            let now = chrono::Utc::now();
+            let ago = |seconds: i64| (now - chrono::Duration::seconds(seconds)).to_rfc3339();
+            let mut open = vec![json!(
+                {"bead": "yardr-n8ta", "bead_title": "Move the links", "topic": "",
+                 "ask": 3, "question": "Move this yard's 64 links to the declared source now?",
+                 "asker": "yardmaster", "since": ago(50 * 60)})];
+            for (bead, title, ask, since, question, context, name) in [
+                (
+                    "signalbox-cw5t",
+                    "Rings on the board",
+                    41,
+                    ago(18 * 60 + 30),
+                    "Restart the board so that it shows the new rings?",
+                    "The rings were merged at noon. The board draws them once it starts again, which takes about ten seconds.",
+                    "board",
+                ),
+                (
+                    "footplate-q2rd",
+                    "Release train",
+                    12,
+                    ago(6 * 3600),
+                    "Restart the train's timetable service?",
+                    "It still reads the timetable of last week.",
+                    "timetable",
+                ),
+            ] {
+                let run = json!({"command": format!("systemctl --user restart {name}"),
+                    "argv": ["systemctl", "--user", "restart", name],
+                    "general": ["systemctl", "--user", "restart", name],
+                    "does": ["Runs this command on the yard's machine, once"],
+                    "back": ""});
+                let weight = json!([{"class": "general",
+                    "line": "runs a command on the yard's machine that yardr does not check"}]);
+                open.push(
+                    json!({"bead": bead, "bead_title": title, "topic": "", "ask": ask,
+                    "question": question, "asker": "yardmaster", "since": since,
+                    "run": run, "weight": weight}),
+                );
+                let whole = json!({"result": {"id": bead, "title": title, "body": "",
+                    "stage": "decide", "labels": [], "notes": [], "status": "open", "asks": [
+                        {"ask": ask, "to": "jo", "asker": "yardmaster", "since": since,
+                         "question": question, "context": [context], "options": [],
+                         "state": "open", "run": run, "weight": weight}]}});
+                yard.answer_for("Bead", "bead", bead, &whole.to_string());
+            }
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "yardr-n8ta",
+                &json!({"result": {"id": "yardr-n8ta", "title": "Move the links", "body": "",
+                    "stage": "decide", "labels": [], "notes": [], "status": "open", "asks": [
+                        {"ask": 3, "to": "jo", "asker": "yardmaster", "since": ago(50 * 60),
+                         "question": "Move this yard's 64 links to the declared source now?",
+                         "context": ["The move was tested on a copy and passed."],
+                         "options": [], "state": "open"}]}})
+                .to_string(),
+            );
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": open, "decided": []}}).to_string(),
+            );
+        }
         "decide-default" | "decide-default-taken" | "decide-default-change" => {
             // Asks that name a default: a plain ask that waits, two the yard
             // will take the default of (one of several picks), and one it
@@ -10083,6 +10158,22 @@ mod tests {
                     match *state {
                         "decide-files" => assert_eq!(layout, model::OptionLayout::Tiles),
                         _ => assert_eq!(layout, model::OptionLayout::Texts),
+                    }
+                }
+                "decide-general" | "decide-ran-out" => {
+                    // A plain question, a general card with time left and one
+                    // that ran out.
+                    let now = chrono::Utc::now();
+                    let over: Vec<Option<bool>> = (loaded.asks.open.iter())
+                        .map(|a| {
+                            crate::model::run_ends(a.run.as_ref(), &a.since).map(|end| end <= now)
+                        })
+                        .collect();
+                    assert_eq!(over, [None, Some(false), Some(true)], "{state}");
+                    for id in ["signalbox-cw5t", "footplate-q2rd"] {
+                        let bead = yard.client().bead(id).unwrap();
+                        let run = bead.asks[0].run.as_ref().unwrap();
+                        assert!(!run.general.is_empty(), "{state}");
                     }
                 }
                 "decide-default" | "decide-default-taken" | "decide-default-change" => {

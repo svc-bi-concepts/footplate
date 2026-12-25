@@ -475,6 +475,8 @@ pub(crate) struct Bar {
     pub depots: bool,
     /// The open card shows the whole bead.
     pub card_whole: bool,
+    /// Whether the card in view ran out: what approves asks again.
+    pub card_ran_out: bool,
     /// What Undo would take back.
     pub undo: Option<&'static str>,
     pub feedback: bool,
@@ -497,6 +499,7 @@ impl Bar {
             routing: false,
             depots: false,
             card_whole: false,
+            card_ran_out: false,
             undo: None,
             feedback: false,
         }
@@ -519,6 +522,7 @@ pub(crate) fn title(id: Id, bar: &Bar) -> SharedString {
         Id::RemoveSignIn if bar.depots => Some("Remove Depot…"),
         Id::RemoveSignIn => bar.routing.then_some("Delete Route…"),
         Id::CardExpand => bar.card_whole.then_some("Show Less"),
+        Id::CardApprove => bar.card_ran_out.then_some(super::ask::ASK_AGAIN),
         _ => None,
     };
     other.unwrap_or(command(id).title).into()
@@ -858,6 +862,7 @@ mod tests {
         on.fullscreen = true;
         on.routing = true;
         on.card_whole = true;
+        on.card_ran_out = true;
         on.undo = Some("Route Change");
         for (id, before, after) in [
             (Id::EditUndo, "Undo", "Undo Route Change"),
@@ -872,6 +877,7 @@ mod tests {
             (Id::BandShowGroups, "Show Groups", "Show Group"),
             (Id::RemoveSignIn, "Remove Sign-In…", "Delete Route…"),
             (Id::CardExpand, "Show Whole Bead", "Show Less"),
+            (Id::CardApprove, "Approve", "Ask Again"),
             (Id::OpenSettings, "Settings…", "Settings…"),
         ] {
             assert_eq!(title(id, &off), before);

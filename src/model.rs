@@ -599,6 +599,8 @@ pub struct AskPreview {
     /// open ask carries no options; empty for an ask that waits on the
     /// person, whose head says so instead.
     pub default: String,
+    /// Whether the ask is a general card that ran out: it waits on nobody.
+    pub ran_out: bool,
 }
 
 /// What a number for the mails the conversations hold is drawn from: no two
@@ -1036,9 +1038,21 @@ pub struct DecideCard {
     /// What the yard takes then, as the card says it (`2 · After Friday`);
     /// the numbers alone until the bead's options are read.
     pub takes: String,
+    /// When a general card can be approved no longer ([`run_ends`]); none on
+    /// every other card.
+    pub ends: Option<DateTime<Utc>>,
+    /// Whether that moment has passed: the card approves nothing, so it is no
+    /// wait, and stands in "Ran Out".
+    pub ran_out: bool,
 }
 
 impl DecideCard {
+    /// Whether the card is an ask that waits on the person: none the yard
+    /// answers by itself, and none that ran out.
+    pub fn waits(&self) -> bool {
+        self.ask.is_some() && !self.defaults() && !self.ran_out
+    }
+
     /// Whether the card is an ask the yard will take the default of: no
     /// wait, drawn in "Will take their default".
     pub fn defaults(&self) -> bool {
@@ -1065,24 +1079,32 @@ pub struct BeadTold<'a> {
 }
 
 /// How many of `cards` are asks: they stand first, the parked beads after,
-/// the asks that wait before those the yard will take the default of.
+/// the asks that wait before those the yard will take the default of, and
+/// those before the ones that ran out.
 pub fn decide_asks(cards: &[DecideCard]) -> usize {
     cards.iter().take_while(|card| card.ask.is_some()).count()
 }
 
 /// How many of `cards` are asks that wait on the person: the first, before
-/// the asks the yard will take the default of, which are no wait.
+/// the asks the yard will take the default of and those that ran out, which
+/// are no wait.
 pub fn decide_waits(cards: &[DecideCard]) -> usize {
+    cards.iter().take_while(|card| card.waits()).count()
+}
+
+/// How many of `cards` stand before the ones that ran out: the asks that
+/// wait, and those the yard will take the default of.
+pub fn decide_live(cards: &[DecideCard]) -> usize {
     cards
         .iter()
-        .take_while(|card| card.ask.is_some() && !card.defaults())
+        .take_while(|card| card.ask.is_some() && !card.ran_out)
         .count()
 }
 
 /// The count line under the column's "Waits for you": the asks that need
 /// an answer, and how many of them are `new` where any are (`3 to answer`,
 /// `3 to answer, 1 new`), or `none`. An ask the yard will take the default
-/// of needs none.
+/// of needs none, and one that ran out takes none.
 pub fn decide_line(cards: &[DecideCard], new: usize) -> String {
     match (decide_waits(cards), new) {
         (0, _) => "none".to_string(),
@@ -1097,6 +1119,31 @@ pub fn decide_line(cards: &[DecideCard], new: usize) -> String {
 /// that asked goes on, so it counts in nothing that calls the person.
 pub fn waits_on_person(ask: &OpenAsk) -> bool {
     ask.default.is_empty() || ask.default_at.is_empty()
+}
+
+/// How long the yard approves a general card for, from its asking, in
+/// seconds. The yard keeps this rule and sends no end with the ask, so the
+/// window counts it itself, and the yard still decides on an approval.
+const GENERAL_GOOD_FOR: i64 = 60 * 60;
+
+/// When a run ask can be approved no longer: a general card, one hour after
+/// it was asked (`since`). None for every other ask, which stands until it is
+/// dealt with, and for a time that cannot be read.
+pub fn run_ends(run: Option<&Run>, since: &str) -> Option<DateTime<Utc>> {
+    run.filter(|run| !run.general.is_empty())?;
+    Some(stamp(since)? + chrono::TimeDelta::seconds(GENERAL_GOOD_FOR))
+}
+
+/// How long a general card can still be approved, as its card and its row
+/// say it: `41 minutes left`, `1 minute left`, `less than a minute left`, and
+/// `ran out` from its end on.
+pub fn run_left(ends: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    match (ends - now).num_seconds() {
+        left if left <= 0 => "ran out".to_string(),
+        left if left < 60 => "less than a minute left".to_string(),
+        left if left < 120 => "1 minute left".to_string(),
+        left => format!("{} minutes left", left / 60),
+    }
 }
 
 /// A time the yard gave (RFC 3339) as a moment to order by; one that
@@ -2323,6 +2370,11 @@ pub struct DecisionAsk {
     /// What the card says of that over its answer row ([`default_line`]);
     /// empty where it names no default.
     pub default_line: String,
+    /// How long a general card can still be approved ([`run_left`]); empty on
+    /// every other card.
+    pub left: String,
+    /// Whether that time is over: the card approves nothing, and asks again.
+    pub ran_out: bool,
 }
 
 /// A bead's open asks, as the open row shows them: one card each.
@@ -2394,6 +2446,11 @@ pub struct DecidedDetail {
     pub secret: Option<Secret>,
     /// The command a run ask proposes, as on its open card.
     pub run: Option<Run>,
+    /// How long a put-aside general card can still be approved, as on its
+    /// open card.
+    pub left: String,
+    /// Whether that time is over, as on its open card.
+    pub ran_out: bool,
     /// What a mapping ask maps, as on its open card.
     pub identity: Option<Identity>,
     /// The card's weight, one entry a class, as on its open card.
@@ -3583,6 +3640,11 @@ pub struct Model {
     /// What was dealt with, as the last whole read of the queue found it:
     /// the open reads that follow leave it as it is.
     decided: Vec<DecidedAsk>,
+    /// The general cards, open and put aside, whose hour is over
+    /// ([`run_ends`]): each approves nothing any more, so it waits on nobody.
+    /// Taken anew with each read of the queue, and as each hour ends
+    /// ([`Model::run_outs`]).
+    ran_out: HashSet<(String, u64)>,
     /// Whether `decided` was ever read: a whole read answered, or the state
     /// was read whole by a yard from before `UserOpenAsks`. It stays
     /// through the yard being lost, as what the model holds does, and is
@@ -3915,6 +3977,7 @@ impl Model {
             open: state.asks.open,
             seeded: state.asks.decided.is_some(),
             decided: state.asks.decided.unwrap_or_default(),
+            ran_out: HashSet::new(),
             decided_expanded,
             quiet_expanded,
             departures,
@@ -3932,6 +3995,7 @@ impl Model {
                 },
             );
         }
+        m.run_outs(Utc::now());
         m
     }
 
@@ -4976,9 +5040,63 @@ impl Model {
     }
 
     /// The open asks that wait on the person: every one but those the yard
-    /// will take the default of ([`waits_on_person`]).
+    /// will take the default of ([`waits_on_person`]), and those that ran out
+    /// ([`Model::ran_out`]).
     fn waits(&self) -> impl Iterator<Item = &OpenAsk> {
-        self.open.iter().filter(|ask| waits_on_person(ask))
+        (self.open.iter()).filter(|ask| waits_on_person(ask) && !self.ran_out(&ask.bead, ask.ask))
+    }
+
+    /// Whether the ask is a general card whose hour is over: the yard refuses
+    /// its approval from then on, so the card offers none and asks again
+    /// instead.
+    pub fn ran_out(&self, bead: &str, ask: u64) -> bool {
+        // Almost always empty: asked of every card as it is drawn.
+        !self.ran_out.is_empty() && self.ran_out.contains(&(bead.to_string(), ask))
+    }
+
+    /// Every general card that is open or put aside, with when it ends.
+    fn run_ends(&self) -> impl Iterator<Item = (&str, u64, DateTime<Utc>)> {
+        let open = (self.open.iter())
+            .filter_map(|a| Some((&*a.bead, a.ask, run_ends(a.run.as_ref(), &a.since)?)));
+        let aside = (self.decided.iter().filter(|a| a.state == "put aside"))
+            .filter_map(|a| Some((&*a.bead, a.ask, run_ends(a.run.as_ref(), &a.since)?)));
+        open.chain(aside)
+    }
+
+    /// Takes anew which general cards ran out by `now`, and whether that
+    /// changed anything: what counts and what a card offers follow.
+    pub fn run_outs(&mut self, now: DateTime<Utc>) -> bool {
+        let ran_out: HashSet<(String, u64)> = (self.run_ends())
+            .filter(|(_, _, ends)| *ends <= now)
+            .map(|(bead, ask, _)| (bead.to_string(), ask))
+            .collect();
+        let changed = ran_out != self.ran_out;
+        if changed {
+            self.ran_out = ran_out;
+            // A mail that names the ask says of it whether it waits.
+            self.mail_gen = next_mail_gen();
+        }
+        changed
+    }
+
+    /// How long until what the window says of a general card's time changes:
+    /// the next minute of the one that ends first. None where none has time
+    /// left.
+    pub fn next_run_out(&self, now: DateTime<Utc>) -> Option<std::time::Duration> {
+        (self.run_ends())
+            .map(|(_, _, ends)| (ends - now).num_milliseconds())
+            .filter(|left| *left > 0)
+            // One past the full minute, where the words are the next ones,
+            // and to the end itself in the last.
+            .map(|left| {
+                if left < 60_000 {
+                    left
+                } else {
+                    left % 60_000 + 1
+                }
+            })
+            .min()
+            .map(|wait| std::time::Duration::from_millis(wait as u64))
     }
 
     /// The beads parked for the person's move, longest waiting first as the
@@ -5529,9 +5647,9 @@ impl Model {
     /// Every card of Decide's column, in its order: each open ask that waits
     /// on the person first, the beads newest first and each bead's asks in
     /// the order they were asked; then each ask the yard will take the
-    /// default of, soonest first; then each bead parked for the person's
-    /// move, newest first, so that no question stands behind the parked
-    /// beads. A card's depot is the parked bead's own, or an ask's bead's
+    /// default of, soonest first; then each general card that ran out, newest
+    /// first; then each bead parked for the person's move, newest first, so
+    /// that no question stands behind the parked beads. A card's depot is the parked bead's own, or an ask's bead's
     /// by its id.
     pub fn decide_cards(&self) -> Vec<DecideCard> {
         // The beads by their newest ask, newest first; a bead's own asks
@@ -5551,12 +5669,13 @@ impl Model {
         let mut quiet: Vec<&OpenAsk> = self
             .open
             .iter()
-            .filter(|ask| !waits_on_person(ask))
+            .filter(|ask| !waits_on_person(ask) && !self.ran_out(&ask.bead, ask.ask))
             .collect();
         quiet.sort_by(|a, b| {
             (moment(&a.default_at), &a.bead, a.ask).cmp(&(moment(&b.default_at), &b.bead, b.ask))
         });
         open.extend(quiet);
+        open.extend((self.open.iter().rev()).filter(|ask| self.ran_out(&ask.bead, ask.ask)));
         let asks = open.into_iter().map(|ask| DecideCard {
             bead: ask.bead.clone(),
             ask: Some(ask.ask),
@@ -5579,6 +5698,8 @@ impl Model {
                         .map_or(&[][..], |full| &full.options[..]),
                 ),
             },
+            ends: run_ends(ask.run.as_ref(), &ask.since),
+            ran_out: self.ran_out(&ask.bead, ask.ask),
         });
         let parked = self.parked().map(|row| DecideCard {
             bead: row.bead.clone(),
@@ -5598,6 +5719,8 @@ impl Model {
             since: row.since.clone(),
             default_at: String::new(),
             takes: String::new(),
+            ends: None,
+            ran_out: false,
         });
         // The yard serves each queue oldest first; each stands newest first,
         // so that what came in last is at the top of its group.
@@ -8586,9 +8709,12 @@ impl Model {
     }
 
     /// Which ask of the bead the keys act on: that of the card that is open
-    /// already, else the one chosen with a click, else the oldest open one.
+    /// already, else the one chosen with a click, else the oldest open one,
+    /// one that ran out only where no other is open.
     fn current_of(&self, bead: &str, asks: &[&OpenAsk]) -> u64 {
-        let first = asks.first().map(|a| a.ask).unwrap_or(0);
+        let first = (asks.iter().find(|a| !self.ran_out(bead, a.ask)))
+            .or(asks.first())
+            .map_or(0, |a| a.ask);
         let stands = |ask: &u64| asks.iter().any(|a| a.ask == *ask);
         let open = (self.open_ask.as_ref()).filter(|(of, _)| {
             of == bead && matches!(&self.selected, Some(Selected::Decision(open)) if open == bead)
@@ -8697,6 +8823,10 @@ impl Model {
                                 &now.with_timezone(&chrono::Local),
                             ),
                         },
+                        left: run_ends(ask.run.as_ref(), &ask.since)
+                            .map(|ends| run_left(ends, now.with_timezone(&Utc)))
+                            .unwrap_or_default(),
+                        ran_out: self.ran_out(bead, ask.ask),
                     }
                 })
                 .collect(),
@@ -8785,6 +8915,10 @@ impl Model {
             doc,
             secret: a.secret.clone(),
             run: a.run.clone(),
+            left: (run_ends(a.run.as_ref(), &a.since).filter(|_| answerable))
+                .map(|ends| run_left(ends, Utc::now()))
+                .unwrap_or_default(),
+            ran_out: answerable && self.ran_out(bead, ask),
             identity: a.identity.clone(),
             weight: a.weight.clone(),
             follows: self.follows(bead, ask).to_vec(),
@@ -9531,12 +9665,14 @@ impl Model {
     /// ask that is open or put aside. One that was approved, declined or
     /// taken back has no control: a command runs once for one ask, and the
     /// yard refuses an approval of an ask that is asked no more.
+    /// Nor has a general card whose hour is over ([`Model::ran_out`]).
     pub fn approving(&self, bead: &str, ask: u64) -> Option<&Run> {
         let closed = self
             .decided
             .iter()
             .any(|a| a.bead == bead && a.ask == ask && a.state != "put aside");
-        self.run(bead, ask).filter(|_| !closed)
+        self.run(bead, ask)
+            .filter(|_| !closed && !self.ran_out(bead, ask))
     }
 
     /// A write of the ask's card goes out to the yard: the card says so,
@@ -10857,6 +10993,7 @@ impl Model {
                     _ => "ask".to_string(),
                 },
                 default: default_line(&open.default, &open.default_at, options, now),
+                ran_out: self.ran_out(bead, ask),
             });
         }
         let dealt = self
@@ -10877,6 +11014,7 @@ impl Model {
                 _ => "ask".to_string(),
             },
             default: String::new(),
+            ran_out: false,
         })
     }
 
@@ -13354,6 +13492,7 @@ impl Model {
             self.mail_gen = next_mail_gen();
         }
         self.seeded |= decided_before.is_some();
+        self.run_outs(Utc::now());
         self.drop_dealt_declines();
         if let Some(picks) = self.picks_unread.take() {
             self.seat_picks(*picks);
@@ -20389,6 +20528,7 @@ mod tests {
                 waits: "7m".into(),
                 kind: "ask".into(),
                 default: String::new(),
+                ran_out: false,
             }]
         );
         // The travelling bead's chip opens the bead; `re-ask` is shaped
@@ -34225,6 +34365,92 @@ mod tests {
             taken_line(&[2], &labels, "", &now.with_timezone(&zone)),
             "Taken by default: 2 · After Friday"
         );
+    }
+
+    /// A general card is good for an hour from its asking, and the words of what
+    /// is left of it go by the full minute.
+    #[test]
+    fn a_general_card_is_good_for_an_hour() {
+        let run = |general: &[&str]| Run {
+            general: general.iter().map(|arg| arg.to_string()).collect(),
+            ..Default::default()
+        };
+        let since = "2026-10-10T10:00:00Z";
+        let at = |time: &str| stamp(&format!("2026-10-10T{time}Z")).unwrap();
+        let ends = run_ends(Some(&run(&["send"])), since).unwrap();
+        assert_eq!(ends, at("11:00:00"));
+        // No other card has an end, nor has one whose time cannot be read.
+        assert_eq!(run_ends(Some(&run(&[])), since), None);
+        assert_eq!(run_ends(None, since), None);
+        assert_eq!(run_ends(Some(&run(&["send"])), "soon"), None);
+        for (now, left) in [
+            ("10:00:00", "60 minutes left"),
+            ("10:18:30", "41 minutes left"),
+            ("10:58:00", "2 minutes left"),
+            ("10:58:01", "1 minute left"),
+            ("10:59:01", "less than a minute left"),
+            ("11:00:00", "ran out"),
+            ("16:00:00", "ran out"),
+        ] {
+            assert_eq!(run_left(ends, at(now)), left, "{now}");
+        }
+    }
+
+    /// A general card that ran out waits on nobody, open or put aside: it
+    /// counts in nothing, is no news, stands after what is still to be
+    /// answered and takes no approval.
+    #[test]
+    fn a_card_that_ran_out_waits_on_nobody() {
+        let now = chrono::Utc::now();
+        let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+        let general = |bead: &str, seq: u64, minutes: i64| {
+            let since = ago(minutes);
+            let mut ask = open_ask(bead, bead, "", seq, "Send it?", "yardmaster", &since);
+            ask.run = Some(Run {
+                command: "yardr source send crm".into(),
+                general: vec!["source".into()],
+                ..Default::default()
+            });
+            ask
+        };
+        let fresh = general("yardr-new", 5, 19);
+        let mut state = yard(&[]);
+        state.asks.open = vec![fresh.clone()];
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        let _ = m.take_news();
+        assert_eq!(m.decisions_count(), 1);
+        // One that is over by the time the window reads it is no news.
+        let old = general("yardr-old", 3, 300);
+        let _ = m.open_asks(vec![old, fresh]);
+        assert!(m.take_news().is_empty());
+        assert!(m.ran_out("yardr-old", 3) && !m.ran_out("yardr-new", 5));
+        let cards = m.decide_cards();
+        let stand = |cards: &[DecideCard]| -> Vec<(String, bool)> {
+            cards.iter().map(|c| (c.bead.clone(), c.ran_out)).collect()
+        };
+        assert_eq!(
+            stand(&cards),
+            [("yardr-new".into(), false), ("yardr-old".into(), true)]
+        );
+        assert_eq!((decide_waits(&cards), decide_live(&cards)), (1, 1));
+        assert_eq!(decide_line(&cards, 0), "1 to answer");
+        assert!(!m.asked_beads().contains("yardr-old"));
+        assert!(m.approving("yardr-old", 3).is_none());
+        assert!(m.approving("yardr-new", 5).is_some());
+
+        // The next minute of the one that has time left, then its end.
+        let next = m.next_run_out(now).unwrap();
+        assert!(next <= std::time::Duration::from_millis(60_001), "{next:?}");
+        let later = now + chrono::Duration::minutes(41);
+        assert!(m.run_outs(later) && !m.run_outs(later));
+        assert_eq!((m.decisions_count(), m.next_run_out(later)), (0, None));
+        assert!(m.approving("yardr-new", 5).is_none());
+        // The one that ran out last stands first.
+        assert_eq!(
+            stand(&m.decide_cards()),
+            [("yardr-new".into(), true), ("yardr-old".into(), true)]
+        );
+        assert_eq!(decide_line(&m.decide_cards(), 0), "none");
     }
 
     /// An ask that names a default the yard will take is no wait: it stands

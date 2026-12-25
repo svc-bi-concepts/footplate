@@ -2219,6 +2219,11 @@ pub struct Run {
     /// Absent on a yard from before the card said it.
     #[serde(default)]
     pub description: String,
+    /// The commands of a general card, one entry each: a command outside the
+    /// yard's fixed list, which it approves for one hour from the asking and
+    /// refuses after. Empty on every other run ask, which has no such end.
+    #[serde(default, deserialize_with = "or_default")]
+    pub general: Vec<String>,
     /// Every file the ask carries, in the yard's order: each source's
     /// declaration, each command file, and a role, flow, test, hook table
     /// or address the command would write, whole, for checking behind the

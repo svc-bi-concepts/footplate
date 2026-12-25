@@ -3286,7 +3286,7 @@ impl Footplate {
                         &ask.kind,
                         ask.ask,
                         &ask.waits,
-                        !ask.default.is_empty(),
+                        !ask.default.is_empty() || ask.ran_out,
                     )),
             )
             .child(

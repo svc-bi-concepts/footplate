@@ -495,7 +495,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ("secondary-z", LAST_ANSWER_AGAIN),
             (
                 "secondary-enter",
-                "approve a run ask; a weighty one after the unlock, or its number typed where no unlock is offered",
+                "approve a run ask; a weighty one after the unlock, or its number typed where no unlock is offered; one that ran out is asked for again",
             ),
             (
                 "escape",

@@ -317,10 +317,11 @@ impl Footplate {
                         .is_some_and(|m| m.selected() == Some(&Selected::Yard) && m.notice_unread())
             }
             Id::CardAnswer => self.enter_answers(cx),
-            Id::CardApprove => self.card_approves(),
+            Id::CardApprove => self.card_approves() || self.card_asks_again(),
             Id::CardAskAbout => self.asked_in_view().is_some(),
-            Id::CardPutAside => (self.asked_in_view())
-                .is_some_and(|(bead, ask)| self.write_sending(&bead, ask).is_none()),
+            Id::CardPutAside => (self.asked_in_view()).is_some_and(|(bead, ask)| {
+                self.write_sending(&bead, ask).is_none() && !self.ran_out(&bead, ask)
+            }),
             Id::CardDecline => self.card_in_view().is_some_and(|(bead, ask)| {
                 let open = self.asked_in_view().is_some()
                     || model.is_some_and(|m| m.aside_open(&bead, ask));
@@ -766,6 +767,12 @@ impl Footplate {
         })
     }
 
+    /// Whether the card in view ran out and can be asked for again now.
+    fn card_asks_again(&self) -> bool {
+        self.card_in_view()
+            .is_some_and(|(bead, ask)| self.asks_again(&bead, ask))
+    }
+
     /// Whether the card in view has a line for words that `i` goes to: a
     /// parked bead's where it has a move to note, and an ask's but a run's,
     /// one taken back, one approved in a terminal and an answered one before
@@ -887,6 +894,7 @@ impl Footplate {
             routing: self.routes_walked(),
             depots: self.depots_shown(),
             card_whole: self.card_in_view().is_some_and(whole),
+            card_ran_out: (self.card_in_view()).is_some_and(|(bead, ask)| self.ran_out(&bead, ask)),
             undo: self.undo_stands(window, cx),
             feedback: self.means.feedback.is_some(),
         }

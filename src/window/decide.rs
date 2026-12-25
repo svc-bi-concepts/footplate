@@ -35,7 +35,7 @@ use super::words::{begun, lamp_dot};
 use crate::api::DecidedAsk;
 use crate::model::{
     self, CardKind, DecideCard, DecisionDetail, Model, Selected, WaitingDetail, decide_asks,
-    decide_line, decide_parked_line, decide_waits,
+    decide_line, decide_live, decide_parked_line, decide_waits,
 };
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_READ};
@@ -102,7 +102,8 @@ pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
             },
         },
     ];
-    if card.ask.is_some() {
+    // One that ran out would come back as dead as it went.
+    if card.ask.is_some() && !card.ran_out {
         let card = card.clone();
         entries.push(MenuEntry {
             selector: format!("{prefix} aside"),
@@ -123,7 +124,8 @@ pub(crate) fn head_left(card: &DecideCard) -> String {
 }
 
 /// A column row's quiet line: what the card asks, its depot, and how long
-/// it waits where the yard said when it began (`question · yardr · 3d`).
+/// it waits where the yard said when it began (`question · yardr · 3d`), or
+/// how long a general card is good for (`run · yardr · 41 minutes left`).
 pub(crate) fn row_meta(card: &DecideCard, waits: &str) -> String {
     match waits.is_empty() {
         true => format!("{} · {}", card.kind.word(), card.depot),
@@ -133,11 +135,9 @@ pub(crate) fn row_meta(card: &DecideCard, waits: &str) -> String {
 
 /// Whether `card` reads as new: an ask the person has not opened, by the
 /// asks `seen` in this yard. A parked bead is never new, nor an ask the
-/// yard will take the default of, which waits on nobody.
+/// yard will take the default of or one that ran out, which wait on nobody.
 pub(crate) fn is_new(card: &DecideCard, seen: Option<&BTreeSet<String>>) -> bool {
-    card.ask.is_some()
-        && !card.defaults()
-        && !seen.is_some_and(|seen| seen.contains(&card_key(card)))
+    card.waits() && !seen.is_some_and(|seen| seen.contains(&card_key(card)))
 }
 
 /// The asks seen once `opened` is: those of `seen` still among `cards`, and
@@ -192,6 +192,8 @@ const WAITING: &str = "Waiting for You";
 const DONE: &str = "Done";
 /// The head over the open asks the yard will take the default of.
 const DEFAULTING: &str = "Will Take Their Default";
+/// The head over the general cards whose hour is over, which approve nothing.
+const RAN_OUT: &str = "Ran Out";
 /// The row over the asks the yard took by default in the last days.
 const TAKEN: &str = "Taken by Default";
 /// The head over the beads parked for the person's move.
@@ -437,8 +439,16 @@ pub(crate) fn place_row(
 
 /// The key hint bar's keys for the open card (b95y's S3): the picks, as
 /// many as the card has options (up to nine) in one cap, and what Enter or ⌘Enter
-/// sends, then put aside and decline on an ask, then the keys of the pane.
-pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool, mac: bool) -> Vec<Row> {
+/// sends, then put aside and decline on an ask, then the keys of the pane. A
+/// card that ran out has what asks again where another approves, and is not
+/// put aside: it would come back as dead as it went.
+pub(crate) fn bar_keys(
+    kind: CardKind,
+    options: usize,
+    ask: bool,
+    ran_out: bool,
+    mac: bool,
+) -> Vec<Row> {
     let mut keys: Vec<Row> = Vec::new();
     // One cap for the picks, as the frames write them: `1`, `1 2`, `1–4`.
     let picks = match options.min(9) {
@@ -448,6 +458,7 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool, mac: bool) -> 
         n => format!("1\u{2013}{n}"),
     };
     match kind {
+        CardKind::Run if ran_out => keys.push(row(APPROVE_KEY, "ask again", mac)),
         CardKind::Run => keys.push(row(APPROVE_KEY, "approve", mac)),
         CardKind::Triage | CardKind::Move => {
             if !picks.is_empty() {
@@ -461,8 +472,10 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool, mac: bool) -> 
             keys.push(row("enter", "answer", mac));
         }
     }
-    if ask {
+    if ask && !ran_out {
         keys.push(row("x", "put aside", mac));
+    }
+    if ask {
         keys.push(row("d", "decline", mac));
     }
     keys.push(row("\u{2191}\u{2193}", "card", mac));
@@ -562,6 +575,7 @@ impl Footplate {
         let waiting = section == DecideSection::Waiting;
         let asks = decide_asks(&cards);
         let waits = decide_waits(&cards);
+        let live = decide_live(&cards);
         let mut rows: Vec<AnyElement> = Vec::new();
         if cards.is_empty() && !model.waiting_too_old() {
             rows.push(quiet_line("decide none", NOTHING, palette).into_any_element());
@@ -599,21 +613,42 @@ impl Footplate {
         }
         // Under the waits, the asks that name a default, which are no wait:
         // none has a dot, and none counts in the head over them.
-        if asks > waits {
+        if live > waits {
             let open_group = !self.groups_folded.contains(DEFAULTING);
             rows.push(self.quiet_head(
                 "decide defaulting",
                 DEFAULTING,
-                Some(asks - waits),
+                Some(live - waits),
                 open_group,
                 palette,
                 cx,
             ));
-            for (at, card) in cards.iter().enumerate().take(asks).skip(waits) {
+            for (at, card) in cards.iter().enumerate().take(live).skip(waits) {
                 if open_group || open == Some(at) {
                     let chosen = waiting && open == Some(at);
                     let in_view = self.row_in_view(chosen, at == 0);
                     let row = self.defaulting_row(card, chosen, &now, palette, cx);
+                    rows.push(row.children(in_view).into_any_element());
+                }
+            }
+        }
+        // Then the general cards whose hour is over: they approve nothing, so
+        // they wait on nobody and count in no number either.
+        if asks > live {
+            let open_group = !self.groups_folded.contains(RAN_OUT);
+            rows.push(self.quiet_head(
+                "decide ran out",
+                RAN_OUT,
+                Some(asks - live),
+                open_group,
+                palette,
+                cx,
+            ));
+            for (at, card) in cards.iter().enumerate().take(asks).skip(live) {
+                if open_group || open == Some(at) {
+                    let chosen = waiting && open == Some(at);
+                    let in_view = self.row_in_view(chosen, at == 0);
+                    let row = self.ran_out_row(card, chosen, &now, palette, cx);
                     rows.push(row.children(in_view).into_any_element());
                 }
             }
@@ -892,7 +927,7 @@ impl Footplate {
                         .waiting_detail(&card.bead, &now)
                         .map_or(0, |d| d.moves.len()),
                 };
-                let mut keys = bar_keys(card.kind, options, card.ask.is_some(), MAC);
+                let mut keys = bar_keys(card.kind, options, card.ask.is_some(), card.ran_out, MAC);
                 // While a decline waits for its words Return sends it: it
                 // answers nothing, and no key approves.
                 if (card.ask).is_some_and(|ask| self.declines(&card.bead, ask)) {
@@ -981,6 +1016,7 @@ impl Footplate {
             refused,
             self.declines(bead, ask),
             model.sending(bead, ask).is_some(),
+            model.ran_out(bead, ask),
         );
         select::key((bead, ask, self.settings.text, wide, state))
     }
@@ -1692,7 +1728,13 @@ impl Footplate {
                         .overflow_hidden()
                         .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
-                        .child(row_meta(card, &model::waits(&card.since, now))),
+                        .child(row_meta(
+                            card,
+                            &match card.ends {
+                                Some(ends) => model::run_left(ends, now.to_utc()),
+                                None => model::waits(&card.since, now),
+                            },
+                        )),
                 ),
         )
     }
@@ -1759,6 +1801,39 @@ impl Footplate {
             }))
     }
 
+    /// A row of "Ran Out": the command's card, how long ago its hour ended at
+    /// the row's end, and under them the bead. No lamp: it waits on nobody.
+    fn ran_out_row<Tz: chrono::TimeZone>(
+        &self,
+        card: &DecideCard,
+        chosen: bool,
+        now: &chrono::DateTime<Tz>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div>
+    where
+        Tz::Offset: std::fmt::Display,
+    {
+        let open = card.clone();
+        let ago = (card.ends).map_or(String::new(), |ends| model::waits(&ends.to_rfc3339(), now));
+        let row = quiet_row(
+            format!("decide row {}", card_key(card)),
+            card.head.clone(),
+            match ago.as_str() {
+                "" | "now" => ago,
+                _ => format!("{ago} ago"),
+            },
+            format!("{} · nothing ran", card.bead),
+            chosen,
+            palette,
+        );
+        self.card_menu_row(row, card, chosen, palette, cx)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.decide_section = DecideSection::Waiting;
+                this.open_decide(open.clone(), cx);
+            }))
+    }
+
     /// A row of "Taken by Default": the question, how long ago the yard
     /// took it at the row's end, and under them the bead and what it took.
     /// A press opens its card, which offers Change.
@@ -1810,6 +1885,7 @@ impl Footplate {
             "aside" => {
                 if let Some(ask) = card.ask
                     && self.write_sending(&card.bead, ask).is_none()
+                    && !card.ran_out
                 {
                     self.send_later(card.bead.clone(), ask, cx);
                 }
@@ -2580,6 +2656,8 @@ mod tests {
             since: String::new(),
             default_at: String::new(),
             takes: String::new(),
+            ends: None,
+            ran_out: false,
         };
         assert_eq!(head_left(&card), "yd-p1js · question · the yard");
         assert_eq!(head_right("14d"), "waiting 14d");
@@ -2592,7 +2670,7 @@ mod tests {
             (false, "Enter", "Ctrl+Enter", "Ctrl+Z"),
         ] {
             let bar = |kind, options, ask| -> Vec<String> {
-                let keys = bar_keys(kind, options, ask, mac).into_iter();
+                let keys = bar_keys(kind, options, ask, false, mac).into_iter();
                 keys.map(|key| format!("{} {}", key.keys, key.what))
                     .collect()
             };
@@ -2604,6 +2682,15 @@ mod tests {
             assert_eq!(ask.last(), Some(&format!("{last} change the last answer")));
             let run = bar(CardKind::Run, 0, true);
             assert_eq!(run[0], format!("{approve} approve"));
+            assert!(run.contains(&"X put aside".to_string()));
+            // One that ran out is asked for again by the same key, and is
+            // not put aside.
+            let over = bar_keys(CardKind::Run, 0, true, true, mac);
+            assert_eq!(
+                (over[0].keys.as_str(), over[0].what.as_str()),
+                (approve, "ask again")
+            );
+            assert!(over.iter().all(|key| key.what != "put aside"));
             let triage = bar(CardKind::Triage, 2, false);
             assert_eq!(triage[0], "1 2 answer");
             assert_eq!(bar(CardKind::Move, 1, false)[0], "1 answer");

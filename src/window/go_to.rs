@@ -55,6 +55,7 @@ enum Kind {
     Place,
     Ask,
     Defaulting,
+    RanOut,
     Crew,
     Line,
     OtherYard,
@@ -70,6 +71,7 @@ impl Kind {
             Kind::Place => return None,
             Kind::Ask => "Waiting for You",
             Kind::Defaulting => "Will Take Their Default",
+            Kind::RanOut => "Ran Out",
             Kind::Crew => "Crew",
             Kind::Line => "Lines",
             Kind::OtherYard => "Switch Yard",
@@ -82,7 +84,7 @@ impl Kind {
     fn place(self) -> &'static str {
         match self {
             Kind::Place => "",
-            Kind::Ask | Kind::Defaulting => "Decide",
+            Kind::Ask | Kind::Defaulting | Kind::RanOut => "Decide",
             kind => kind.head().unwrap_or_default(),
         }
     }
@@ -509,9 +511,10 @@ impl Footplate {
         if let Some(model) = &self.model {
             for card in model.decide_cards() {
                 let Some(ask) = card.ask else { continue };
-                let kind = match card.defaults() {
-                    false => Kind::Ask,
-                    true => Kind::Defaulting,
+                let kind = match (card.ran_out, card.defaults()) {
+                    (true, _) => Kind::RanOut,
+                    (false, true) => Kind::Defaulting,
+                    (false, false) => Kind::Ask,
                 };
                 let bead = card.bead.clone();
                 rows.push(row(kind, &card.head, &card.depot, To::Ask { bead, ask }));

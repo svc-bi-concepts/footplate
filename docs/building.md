@@ -638,7 +638,10 @@ ask; the card stands read-only with "No longer put aside"), `decide-default`
 mark, with a plain question beside it, another of several picks under "Will
 Take Their Default" and one under "Taken by Default"), `decide-default-taken`
 (the one the yard took open, its line and Change…), `decide-default-change`
-(that card with Change… pressed, its pick open), `decide-files` (an ask with a
+(that card with Change… pressed, its pick open), `decide-general` (a weighty
+general card with two thirds of its hour left, its Approve and how long it is
+still good for), `decide-ran-out` (one whose hour is over, under "Ran Out",
+with Ask Again where it approved), `decide-files` (an ask with a
 before and an after over three options with a picture each, as tiles;
 `SHOT_SIZE=624x800` stacks them), `decide-files-texts` (two drafts of a text
 side by side), `teammates` (an open card of a teammate invite),
