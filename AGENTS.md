@@ -1240,8 +1240,9 @@ Text and drawing helpers:
 
 Platform surface:
 
-- `src/notify.rs`: OS notifications; rules as plain functions, then macOS's
-  notification center and Linux's `notify-send`.
+- `src/notify.rs`: OS notifications; rules as plain functions (what is told
+  of, and whether a burst sounds), then macOS's notification center and
+  Linux's `notify-send`.
 - `src/tray.rs`: the Mac menu-bar item and the Linux tray item, with the
   yards menu.
 - `src/dock.rs`: the number on the macOS Dock icon.

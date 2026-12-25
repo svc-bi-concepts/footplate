@@ -38,6 +38,11 @@ pub(crate) const ATTACHMENT: f32 = 3.5;
 /// place. In rems because the words in it are.
 pub(crate) const VOICE_LABEL: f32 = 6.;
 
+/// How wide the Notifications section's kinds stand before their sounds, in
+/// rems: the box and the words of the longest of them (`the yard's notices`)
+/// whole, and every sound after it at one place.
+pub(crate) const NOTIFY_KIND: f32 = 11.;
+
 /// A question line's minimum width in pixels: enough for the asker's
 /// source label at the root text size; its words move below the label if
 /// both do not fit.

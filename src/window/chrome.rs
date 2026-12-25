@@ -57,8 +57,8 @@ use super::firstrun::Step;
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{KeysView, SECONDARY, keys_for};
 use super::metrics::{
-    HEAD_INSET, LINE_MARK, LIST, MAIL_NEAR_TOP, PAGE_GUTTER, RAIL, RAIL_LABEL, RAIL_TILE,
-    READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column, build_column_fits,
+    HEAD_INSET, LINE_MARK, LIST, MAIL_NEAR_TOP, NOTIFY_KIND, PAGE_GUTTER, RAIL, RAIL_LABEL,
+    RAIL_TILE, READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column, build_column_fits,
     build_pane, list_cap, pane_width,
 };
 use super::rail::{
@@ -819,10 +819,11 @@ impl Footplate {
                     cx.background_executor().timer(notify::BURST).await;
                     this.update(cx, |this, _| {
                         let several = this.env.yard.is_none() && this.settings.yards.len() > 1;
+                        let sound = this.burst.sounds(&this.settings.notifications);
                         if this.burst_generation == generation
                             && let Some(telling) = this.burst.take(several)
                         {
-                            this.system.show(&telling);
+                            this.system.show(&telling, sound);
                         }
                     })
                     .ok();
@@ -5615,7 +5616,13 @@ impl Footplate {
         if settings == self.settings {
             return;
         }
-        if settings.notifications != self.settings.notifications {
+        // What waits to be told of is dropped where the person changed what
+        // they want told of. A sound chosen meanwhile drops nothing: the
+        // waiting notification goes by it.
+        if !settings
+            .notifications
+            .tells_the_same(&self.settings.notifications)
+        {
             self.burst.clear();
             self.burst_generation = self.burst_generation.wrapping_add(1);
         }
@@ -5730,6 +5737,18 @@ impl Footplate {
         self.set(
             Settings {
                 notifications: notifications.with(kind, !notifications.chosen(kind)),
+                ..self.settings.clone()
+            },
+            cx,
+        );
+    }
+
+    /// What the system tells of `kind` has a sound, or no longer.
+    pub(crate) fn notify_sound(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        let notifications = self.settings.notifications;
+        self.set(
+            Settings {
+                notifications: notifications.with_sound(kind, !notifications.sounds(kind)),
                 ..self.settings.clone()
             },
             cx,
@@ -6804,7 +6823,8 @@ impl Footplate {
         let yard = self.talk_yards(setting, palette, cx);
         let voice = self.voice_setting(setting, palette, cx);
         // What the system tells of: nothing, or the kinds that are chosen,
-        // and what the system said if it does not let footplate notify.
+        // each with its sound beside it, and what the system said if it does
+        // not let footplate notify.
         let notify = self.settings.notifications;
         let mut notifications =
             setting(
@@ -6832,14 +6852,29 @@ impl Footplate {
                         ("the yard's notices", Kind::Notice),
                     ]
                     .map(|(name, kind)| {
-                        Checkbox::new(SharedString::from(format!("notify {name}")))
+                        let told = Checkbox::new(SharedString::from(format!("notify {name}")))
                             .label(name)
                             .checked(notify.chosen(kind))
                             .tab_stop(false)
                             .debug_selector(move || format!("notify {name}"))
                             .on_click(
                                 cx.listener(move |this, _: &bool, _, cx| this.notify_of(kind, cx)),
-                            )
+                            );
+                        let sound = Checkbox::new(SharedString::from(format!("sound {name}")))
+                            .label("sound")
+                            .accessibility_label(format!("sound for {name}"))
+                            .checked(notify.sounds(kind))
+                            .tab_stop(false)
+                            .debug_selector(move || format!("sound {name}"))
+                            .on_click(cx.listener(move |this, _: &bool, _, cx| {
+                                this.notify_sound(kind, cx)
+                            }));
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .child(div().w(rems(NOTIFY_KIND)).child(told))
+                            .children(notify.chosen(kind).then_some(sound))
                     }),
                 ),
             );

@@ -2547,14 +2547,18 @@ the settings (`cmd+,`), under "notifications", choose "on", and then what it
 tells of: mail to you, decisions (a new ask, or one you put aside that
 comes back), the yard's notices. Mail and decisions are chosen to begin
 with; the notices tell of every bead that moves, so they wait to be chosen.
-The choice is kept with the other settings.
+Beside each kind you chose is "sound": with it, a notification of that kind
+plays the system's own sound. Decisions have it to begin with, since they wait
+on you; mail and the notices are silent until you choose it. The choices are
+kept with the other settings.
 
 What you get:
 
 - A notification names who it is from and the first line of what they
   wrote. Several things that arrive within three seconds are one
   notification ("3 from yardmaster@mac"), so one is up to three seconds
-  late.
+  late. It sounds once, where any of what it tells of is of a kind with sound:
+  a decision is heard also where silent mail came with it.
 - With several yards in the settings it names the yard too, first
   ("plantime · yardmaster asks"), of the open yard as of any other: what
   arrives in a yard that is not open is told of by the same kinds. A burst
@@ -2582,12 +2586,21 @@ What the system asks:
   in the yard it told of: where another yard is open, that one is opened.
   One of a yard that is no longer in the settings brings the window
   forward and opens nothing: the row of that name in the open yard is
-  another.
+  another. The sound is macOS's default one; "Play sound for notification" in
+  the same place of System Settings has to be on for it. If you allowed an
+  earlier footplate, which had no sound, and hear nothing, look there first.
 - **Linux** asks nothing. footplate hands the notification to the
   desktop's notification service through `notify-send` (libnotify's), and
   the settings say so when that is not installed. Clicking one opens
-  nothing: `notify-send` has no way back into a running program.
-- On another system nothing is shown, and the settings say so.
+  nothing: `notify-send` has no way back into a running program. The sound
+  is the one your desktop's sound theme has for a new message
+  (`message-new-instant`), and the desktop's notification service plays it.
+  With a silent one footplate asks the service to play nothing, also where
+  the desktop has a sound of its own for each notification. Some services
+  play no sound (mako and dunst among them): there the
+  notification shows, and stays silent whatever you choose.
+- On another system, Windows among them, nothing is shown and nothing
+  sounds, and the settings say so.
 
 **This is not the yard's own telling.** A yard can tell a user on a phone
 through a notify source (`yardr user set <user> notify=pushover`, yardr's

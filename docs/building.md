@@ -1354,7 +1354,7 @@ options have no icon, so the program sees to it when it starts
 | `src/cage_proof.rs` | debug builds: the page cage's proof, the fixture drawn in the web view and every lookup, connection and datagram counted, and the verdict; on macOS and Windows in a gpui window (scripts/test-page-cage.sh) |
 | `src/cage_proof/linux.rs` | Linux, debug builds: the proof in WPE with no window, in a namespace of its own, with its resolver, folders and breaks (scripts/test-page-cage-linux.sh) |
 | `src/netns.rs` | Linux, debug builds: the namespace the proof runs in, its TUN sink counting each packet by where it was bound |
-| `src/notify.rs` | the system's notifications: what is told of and that a burst is one, as plain functions; then macOS's notification center and Linux's `notify-send` |
+| `src/notify.rs` | the system's notifications: what is told of, that a burst is one and whether it sounds, as plain functions; then macOS's notification center and Linux's `notify-send` |
 | `src/fake.rs` | a yard for the tests: a unix socket in a temp dir (what a test starts with, except on Windows, which has no socket), or a TCP port of this machine with tokens and a pairing (what a test starts with on Windows), that answers the documented JSON; a stand-in edge in front of it with the login flow, which can turn a path away as the yard's web gateway does, and with member sessions: it opens a member's pairing as the router would and refuses the code in any other session; and a stand-in for PostHog's capture, which keeps each request whole |
 
 The tests run without a yard and without a screen. The yard a test starts

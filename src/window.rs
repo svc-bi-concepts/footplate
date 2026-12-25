@@ -39395,6 +39395,8 @@ yardr.dev
         answer: Rc<RefCell<Permission>>,
         asked: Rc<Cell<usize>>,
         shown: Rc<RefCell<Vec<notify::Telling>>>,
+        /// Whether the last one shown had a sound.
+        sounded: Rc<Cell<bool>>,
         activated: (
             async_channel::Sender<notify::Activated>,
             async_channel::Receiver<notify::Activated>,
@@ -39407,6 +39409,7 @@ yardr.dev
                 answer: Rc::new(RefCell::new(Permission::Allowed)),
                 asked: Rc::new(Cell::new(0)),
                 shown: Rc::default(),
+                sounded: Rc::default(),
                 activated: async_channel::unbounded(),
             }
         }
@@ -39436,8 +39439,9 @@ yardr.dev
             told
         }
 
-        fn show(&self, telling: &notify::Telling) {
+        fn show(&self, telling: &notify::Telling, sound: bool) {
             self.shown.borrow_mut().push(telling.clone());
+            self.sounded.set(sound);
         }
 
         fn activated(&self) -> async_channel::Receiver<notify::Activated> {
@@ -39524,8 +39528,25 @@ yardr.dev
             mail: true,
             decisions: false,
             notices: true,
+            ..Notify::default()
         };
         assert_eq!(settings_of(&view, cx).notifications, chosen);
+        assert_eq!(Settings::read(&file).notifications, chosen);
+        // A kind that tells has its sound beside it, one that does not has
+        // none, and the choice is kept.
+        for (kind, there) in [
+            ("mail", true),
+            ("decisions", false),
+            ("the yard's notices", true),
+        ] {
+            assert_eq!(drawn(cx, &format!("sound {kind}")), there, "{kind}");
+        }
+        click_on(cx, "sound mail");
+        assert_eq!(
+            Settings::read(&file).notifications,
+            chosen.with_sound(crate::model::Kind::Mail, true)
+        );
+        click_on(cx, "sound mail");
         assert_eq!(Settings::read(&file).notifications, chosen);
         click_on(cx, "notify the yard's notices");
         click_on(cx, "notify decisions");
@@ -39552,6 +39573,7 @@ yardr.dev
                 Selected::Conversation("yardmaster".into())
             )]
         );
+        assert!(!told.sounded.get());
 
         // Turning notifications off during a pending burst cancels it.
         yard.emit(&mail_event(23, "assembly", "This should not arrive."));
@@ -39576,7 +39598,12 @@ yardr.dev
         cx.simulate_keystrokes("secondary-,");
         yard.emit(&mail_event(25, "yardmaster", "Shall I go on?"));
         wait(cx, "the mail", |cx| texts(&view, cx).len() == 4);
+        // A sound chosen while it waits to be told of does not drop it.
+        click_on(cx, "settings section notifications");
+        click_on(cx, "sound mail");
         assert_eq!(told.shown(cx).len(), 1);
+        assert!(told.sounded.get());
+        click_on(cx, "sound mail");
         cx.simulate_keystrokes("secondary-,");
 
         // In front on another conversation: a burst is one notification.
@@ -39623,6 +39650,8 @@ yardr.dev
                 Selected::Decision("bead-a".into())
             )]
         );
+        // The decision is heard, where the mail before it was not.
+        assert!(told.sounded.get());
 
         // Activating a notification brings the window forward on its row,
         // out of the settings too.

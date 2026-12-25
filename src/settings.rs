@@ -672,6 +672,12 @@ pub struct Notify {
     /// The yard's notices tell of every bead that moves, so they are not
     /// among what tells until they are chosen.
     pub notices: bool,
+    /// Which kinds are told of with the system's own sound. A decision waits
+    /// on the person, so it is heard until they switch that off; the rest is
+    /// silent until they switch it on.
+    pub mail_sound: bool,
+    pub decisions_sound: bool,
+    pub notices_sound: bool,
 }
 
 impl Default for Notify {
@@ -681,6 +687,9 @@ impl Default for Notify {
             mail: true,
             decisions: true,
             notices: false,
+            mail_sound: false,
+            decisions_sound: true,
+            notices_sound: false,
         }
     }
 }
@@ -710,6 +719,32 @@ impl Notify {
             Kind::Mail => self.mail = tells,
             Kind::Decision => self.decisions = tells,
             Kind::Notice => self.notices = tells,
+        }
+        self
+    }
+
+    /// Whether `other` tells of the same news, whatever has a sound.
+    pub fn tells_the_same(&self, other: &Notify) -> bool {
+        let told = |n: &Notify| (n.on, n.mail, n.decisions, n.notices);
+        told(self) == told(other)
+    }
+
+    /// Whether news of `kind` is told of with a sound; whether it is told of
+    /// at all is `tells`.
+    pub fn sounds(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Mail => self.mail_sound,
+            Kind::Decision => self.decisions_sound,
+            Kind::Notice => self.notices_sound,
+        }
+    }
+
+    /// With news of `kind` told of with a sound, or silently.
+    pub fn with_sound(mut self, kind: Kind, sounds: bool) -> Notify {
+        match kind {
+            Kind::Mail => self.mail_sound = sounds,
+            Kind::Decision => self.decisions_sound = sounds,
+            Kind::Notice => self.notices_sound = sounds,
         }
         self
     }
@@ -2790,7 +2825,7 @@ mod tests {
         assert_eq!(Settings::read(&file), set);
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
-            "{\n  \"text\": 14,\n  \"look\": \"auto\",\n  \"notifications\": {\n    \"on\": true,\n    \"mail\": false,\n    \"decisions\": true,\n    \"notices\": true\n  }\n}\n"
+            "{\n  \"text\": 14,\n  \"look\": \"auto\",\n  \"notifications\": {\n    \"on\": true,\n    \"mail\": false,\n    \"decisions\": true,\n    \"notices\": true,\n    \"mail_sound\": false,\n    \"decisions_sound\": true,\n    \"notices_sound\": false\n  }\n}\n"
         );
         // Off again, the kinds stay for the next time, and nothing tells.
         let off = Notify {
@@ -2801,6 +2836,40 @@ mod tests {
         // A file that names one of them keeps the others as they are usual.
         fs::write(&file, "{\"notifications\": {\"on\": true}}").unwrap();
         assert_eq!(Settings::read(&file).notifications, on);
+    }
+
+    #[test]
+    fn a_decision_alone_sounds_until_another_kind_is_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let heard = |notify: &Notify| {
+            [Kind::Mail, Kind::Decision, Kind::Notice].map(|kind| notify.sounds(kind))
+        };
+        assert_eq!(heard(&Notify::default()), [false, true, false]);
+        // A file from before the sounds has the usual ones.
+        fs::write(
+            &file,
+            "{\"notifications\": {\"on\": true, \"mail\": true, \"decisions\": true, \"notices\": true}}",
+        )
+        .unwrap();
+        assert_eq!(
+            heard(&Settings::read(&file).notifications),
+            [false, true, false]
+        );
+        // Each kind is chosen by itself, and kept.
+        let chosen = Notify::default()
+            .with_sound(Kind::Mail, true)
+            .with_sound(Kind::Decision, false)
+            .with_sound(Kind::Notice, true);
+        assert_eq!(heard(&chosen), [true, false, true]);
+        let set = Settings {
+            notifications: chosen,
+            ..Settings::default()
+        };
+        set.write(&file).unwrap();
+        assert_eq!(Settings::read(&file), set);
+        // A sound tells of nothing by itself.
+        assert!(!chosen.tells(Kind::Mail));
     }
 
     #[test]
