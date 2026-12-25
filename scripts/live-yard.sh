@@ -61,7 +61,7 @@ refuse_real "$under"
 bin=${LIVE_YARD_BIN:-}
 if [ -z "$bin" ]; then
     echo "$stem: building the tests"
-    bin=$(cargo test --locked --no-run --bin footplate --message-format=json |
+    bin=$(cargo test --locked --no-run --bin footplate --message-format=json-render-diagnostics |
         sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
 fi
 [ -n "$bin" ] && [ -x "$bin" ] || fail "no test binary"
