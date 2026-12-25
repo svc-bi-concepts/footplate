@@ -41244,6 +41244,8 @@ yardr.dev
             "GetUser",
             r#"{"result": {"name": "jo", "cursor": 30, "notification_cursor": 0}}"#,
         );
+        // It names no operator, so its window is not the operator's.
+        yard.answer("Settings", r#"{"result": {}}"#);
         yard.answer(
             "UserInbox",
             r#"{"result": {"mail": [{"seq": 32, "from": "yardmaster", "to": "jo", "text": "From afar.", "read": false}], "unread": 1, "last": 32, "from": ["yardmaster"]}}"#,
