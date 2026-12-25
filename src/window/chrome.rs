@@ -1960,6 +1960,7 @@ impl Footplate {
                 held.model = Some(model);
                 held.down = None;
                 self.unreached.remove(&yard);
+                self.triage_up(session);
                 self.run_in(session, effects, cx);
                 // What the state read again says of a write that got no
                 // answer when the yard was lost: what the window kept of
@@ -2007,6 +2008,7 @@ impl Footplate {
         let was_down = self.down.is_some();
         match update {
             Update::Up(state) => {
+                self.triage_up(self.session);
                 let (before_card, before_ask) = (self.answering(), self.open_ask());
                 let before_sel = self.model.as_ref().and_then(|m| m.selected().cloned());
                 let mut state = *state;
@@ -8205,6 +8207,7 @@ impl Footplate {
                 }
                 self.drafts.rename(&from, &name);
                 self.rename_unlocks(&from, &name);
+                self.rename_triage(&from, &name);
                 if let Some(place) = self.places.remove(&from) {
                     self.places.insert(name.clone(), place);
                 }

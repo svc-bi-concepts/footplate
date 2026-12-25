@@ -81,8 +81,9 @@ pub(crate) struct Triage {
     asked: HashMap<Item, Asked>,
     /// The beads with a call on its way: none has a second.
     out: HashSet<Item>,
-    /// The yards that have no `WithdrawBead`.
-    no_withdraw: HashSet<String>,
+    /// The followings whose yard has no `WithdrawBead`, until it is read whole
+    /// again: it may be a newer yardr then.
+    no_withdraw: HashSet<u64>,
     pub(crate) filter: Option<OverviewFilter>,
     #[cfg(debug_assertions)]
     posed: bool,
@@ -757,6 +758,28 @@ impl Footplate {
             .filter(|read| read.session != session || read.item.bead != event.bead);
     }
 
+    /// The yard of the following `session` was read whole.
+    pub(crate) fn triage_up(&mut self, session: u64) {
+        self.triage.no_withdraw.remove(&session);
+    }
+
+    /// What was asked about the beads of a yard stays with its new name.
+    pub(crate) fn rename_triage(&mut self, from: &str, to: &str) {
+        self.triage.asked = (self.triage.asked.drain())
+            .map(|(mut item, asked)| {
+                if item.yard == from {
+                    item.yard = to.to_string();
+                }
+                (item, asked)
+            })
+            .collect();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn triage_asked(&self) -> impl Iterator<Item = &Item> {
+        self.triage.asked.keys()
+    }
+
     /// How the item stands; none where its row is gone.
     fn item_standing(&self, item: &Item) -> Option<Standing> {
         let model = self.yard_of(item)?;
@@ -777,7 +800,8 @@ impl Footplate {
             away: model.away_words(bead),
             ask,
             operator: model.is_operator(),
-            no_withdraw: self.triage.no_withdraw.contains(&item.yard),
+            no_withdraw: (self.session_of(&item.yard))
+                .is_some_and(|session| self.triage.no_withdraw.contains(&session)),
         })
     }
 
@@ -992,7 +1016,10 @@ impl Footplate {
                 InputEvent::PressEnter {
                     secondary: false,
                     shift: false,
-                } if (this.triage.form.as_ref()).is_some_and(|form| form.sends) => {
+                } if (this.triage.form.as_ref())
+                    .is_some_and(|form| form.sends && !form.ask.closes()) =>
+                {
+                    // A move that closes may be picked in the form's own list.
                     this.triage_send(cx)
                 }
                 InputEvent::Change => {
@@ -1044,7 +1071,12 @@ impl Footplate {
             return Err(String::new());
         }
         if matches!(form.ask, Ask::Move { .. }) && form.ask.how().is_none() {
-            return Err(String::new());
+            // With a list another can be picked. Without one the yard did not
+            // offer the move again.
+            return Err(match form.moves {
+                Some(_) => String::new(),
+                None => "Open the move from the bead’s row again.".into(),
+            });
         }
         let (name, session) = &form.to;
         if let Some(why) = self.yard_off(name) {
@@ -1158,7 +1190,7 @@ impl Footplate {
                 return cx.notify();
             }
             Came::NoWithdraw => {
-                self.triage.no_withdraw.insert(item.yard.clone());
+                self.triage.no_withdraw.insert(session);
                 if let Some(form) = form {
                     form.ask = Ask::Close;
                 }

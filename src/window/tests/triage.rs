@@ -367,6 +367,17 @@ fn an_ask_is_mail_to_the_beads_own_yardmaster(cx: &mut TestAppContext) {
         Some("Asked just now")
     );
     assert_eq!(asked(&view, "tr-held", cx), None);
+    // It stays with the yard under another name.
+    let named = view.update(cx, |v, _| {
+        v.rename_triage(THERE, "third home");
+        let named = v
+            .triage_asked()
+            .map(|item| item.yard.clone())
+            .collect::<Vec<_>>();
+        v.rename_triage("third home", THERE);
+        named
+    });
+    assert_eq!(named, ["third home"]);
 
     // The ready text goes as it stands, or changed.
     pick(&view, "tr-block", "next", cx);
@@ -507,6 +518,42 @@ fn a_move_that_closes_has_a_press_of_its_own(cx: &mut TestAppContext) {
         measured_text("triage what").0,
         "This closes tr-free in second home at once."
     );
+    click_on(cx, "triage cancel");
+
+    // Nor has one that came into a form's list with a refusal, whose Return
+    // sent the moves it was opened with.
+    let mut many: Value = serde_json::from_str(&moves("rev-1")).unwrap();
+    many["result"]["actions"] = (1..8)
+        .map(|n| json!({"kind": "advance", "label": format!("stage-{n}"), "to": format!("stage-{n}")}))
+        .collect();
+    let second = &stand.second;
+    second.answer_for("BeadMoves", "bead", "tr-free", &many.to_string());
+    let refusal = json!({"error": {"code": "conflict", "message": "tr-free has changed"}});
+    second.answer("MoveBead", &refusal.to_string());
+    pick(&view, "tr-free", "moves", cx);
+    let choose = |at: usize, cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            let form = v.triage.form.as_mut().unwrap();
+            let Ask::Move { at: picked, .. } = &mut form.ask else {
+                panic!("a move's form");
+            };
+            *picked = at;
+            cx.notify();
+        });
+        click_on(cx, "triage field");
+    };
+    choose(0, cx);
+    second.answer_for("BeadMoves", "bead", "tr-free", &moves("rev-2"));
+    cx.simulate_input("Not needed");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(said(cx), "Not moved: tr-free has changed");
+    assert_eq!(second.asked("MoveBead").len(), 1);
+    choose(1, cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(second.asked("MoveBead").len(), 1);
+    click_on(cx, "triage send");
+    wait(cx, "the press", |_| second.asked("MoveBead").len() == 2);
 }
 
 /// A call that got no answer is made once: the bead is read again, and the
@@ -612,6 +659,15 @@ fn a_yard_that_is_too_old_is_asked_instead(cx: &mut TestAppContext) {
     assert!(text.contains("Please close this bead") && text.contains("Reason: Not needed."));
     menu(&view, "tr-free", cx);
     assert!(drawn(cx, "all yards menu close") && !drawn(cx, "all yards menu withdraw"));
+    cx.simulate_keystrokes("escape");
+    // Read whole again it may be a newer yardr, and is asked anew.
+    let state = Box::new(crate::session::load(&stand.second.client(), "jo").unwrap());
+    view.update(cx, |v, cx| {
+        let session = v.held[THERE].session;
+        v.told_of(session, Update::Up(state), cx);
+    });
+    menu(&view, "tr-free", cx);
+    assert!(drawn(cx, "all yards menu withdraw"));
     cx.simulate_keystrokes("escape");
 
     let old = |method: &str| {
