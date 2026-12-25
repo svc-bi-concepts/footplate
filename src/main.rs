@@ -42,6 +42,7 @@ mod e2e;
 mod fake;
 mod feedback;
 mod fetch;
+mod grid;
 mod log;
 mod markdown;
 mod model;

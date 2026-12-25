@@ -794,7 +794,7 @@ impl Footplate {
         // A voice session in the conversation is directed to the cards the
         // other side asks.
         self.voice_asked(&news);
-        let in_view = self.front && !self.sheet_open();
+        let in_view = self.front && !self.covered();
         let yard = self.yard.clone();
         self.tell(&yard, news, in_view, cx);
     }
@@ -1196,8 +1196,8 @@ impl Footplate {
             self.held.insert(from, was);
         }
         self.opening += 1;
-        // An open screen is read again by itself, and the yard shown next
-        // may have a session of the same name.
+        // An open screen is asked for again by itself, and the yard shown
+        // next may have a session of the same name.
         self.screen_open = None;
         self.switching = None;
         self.away_details = false;
@@ -2174,10 +2174,11 @@ impl Footplate {
                 // refuses the read as such, and the card says the
                 // screen is read on the yard's machine. The
                 // screen-refused shot opens it too, and its yard
-                // refuses the read in many words, which the card
+                // refuses the read in many words, which the pane
                 // shows in red. The screen-stopped shot's yard answers
                 // the first read and refuses the next, which the
-                // window makes by itself. The screen-wide shot opens it
+                // window makes by itself, and the screen-live one's
+                // streams it. The screen-wide shot opens it
                 // too, whose
                 // pane is wider than the window, and which stands it
                 // scrolled to the end of its lines, as a swipe to the
@@ -2192,6 +2193,7 @@ impl Footplate {
                         | Ok("screen-refused")
                         | Ok("screen-stopped")
                         | Ok("screen-wide")
+                        | Ok("screen-live")
                 ) {
                     self.screen_open = Some(super::screen::ScreenOpen::new(
                         crate::shot::SCREEN_OPEN.to_string(),
@@ -2328,6 +2330,7 @@ impl Footplate {
                 self.unreached
                     .insert(self.yard.clone(), session::PAIR_AGAIN);
                 self.switch_question = None;
+                self.screen_open = None;
             }
             Update::SignedOut(why) => {
                 self.down = Some(why);
@@ -2335,6 +2338,7 @@ impl Footplate {
                 self.unreached
                     .insert(self.yard.clone(), session::SIGN_IN_AGAIN);
                 self.switch_question = None;
+                self.screen_open = None;
             }
             Update::Removed => {
                 let yard = self.yard.clone();
@@ -2628,7 +2632,7 @@ impl Footplate {
     /// is open, the settings are not over it, and its view is above its
     /// newest.
     pub(crate) fn shows_jump(&self) -> bool {
-        !self.bottom_pending && !self.sheet_open() && self.mail_open() && !self.at_bottom()
+        !self.bottom_pending && !self.covered() && self.mail_open() && !self.at_bottom()
     }
 
     /// Puts the conversation at its newest: the list is told to stand past
@@ -3014,8 +3018,9 @@ impl Footplate {
             | Selected::Teammates
             | Selected::Pairing => true,
         };
-        // Under a sheet nothing of the row is laid out.
-        if !here || self.sheet_open() {
+        // Under a sheet nothing of the row is laid out, nor with a session's
+        // screen in its place.
+        if !here || self.covered() {
             self.returning = Some(((row, off), false));
             return;
         }
@@ -3081,7 +3086,7 @@ impl Footplate {
     /// before the top is reached, so that reading upwards rarely waits
     /// there.
     pub(crate) fn reach_top(&mut self, cx: &mut Context<Self>) {
-        if self.sheet_open() {
+        if self.covered() {
             return;
         }
         let Some(model) = self.model.as_mut() else {
@@ -3145,7 +3150,7 @@ impl Footplate {
             .model
             .as_ref()
             .is_some_and(|m| m.selected_conversation().is_some());
-        !self.sheet_open()
+        !self.covered()
             && self.mail_open()
             && (open
                 || self.line.focus_handle(cx).is_focused(window)
@@ -3157,7 +3162,7 @@ impl Footplate {
     /// shares the pane's handle; none is shown under settings or for a
     /// conversation of mail, whose view is the list's.
     pub(crate) fn scrolled(&self) -> Option<&ScrollHandle> {
-        if self.sheet_open() {
+        if self.covered() {
             return None;
         }
         if self.inspected_bead().is_some() {
@@ -5194,8 +5199,9 @@ impl Footplate {
             cx.notify();
         }
         if from == mode {
-            // The row and scroll are still in place under the sheet.
-            if self.sheet_open() {
+            // The row and scroll are still in place under the sheet, and
+            // where a session's screen stands for them.
+            if self.covered() {
                 self.shut_sheets();
                 self.sheet_changed(cx);
                 self.focus_row(window, cx);
@@ -5273,9 +5279,6 @@ impl Footplate {
         if self.feedback.is_some() {
             return self.shut_feedback(window, cx);
         }
-        if self.screen_open.is_some() {
-            return self.shut_screen(window, cx);
-        }
         if self.picture_menu.is_some() {
             return self.shut_picture_menu(cx);
         }
@@ -5287,6 +5290,11 @@ impl Footplate {
         }
         if self.switching.is_some() {
             return self.toggle_switcher(window, cx);
+        }
+        // A session's screen stands in the place of all that follows, and
+        // under what is above.
+        if self.screen_open.is_some() {
+            return self.shut_screen(window, cx);
         }
         // The Teammates pane's Invite form shuts first, filing nothing.
         if self.invite.is_some() {
@@ -5547,6 +5555,7 @@ impl Footplate {
         self.react_hover = None;
         self.depot_panel = None;
         self.drawer = None;
+        self.screen_open = None;
         self.shut_context(cx);
         // A card under a sheet is not in view, and neither is its field:
         // nothing typed of a secret waits there.
@@ -5562,9 +5571,11 @@ impl Footplate {
         self.settings_open || self.agents_shown() || self.pages_shown()
     }
 
-    /// Shuts the sheet that stands where the conversation is, whichever:
-    /// what opens a row or a mode shows it.
+    /// Shuts the sheet that stands where the conversation is, whichever,
+    /// and the session's screen that does: what opens a row or a mode shows
+    /// it.
     pub(crate) fn shut_sheets(&mut self) {
+        self.screen_open = None;
         self.settings_open = false;
         self.agents_open = false;
         self.pages.open = false;
@@ -6213,6 +6224,7 @@ impl Footplate {
                         // leaves one is told of no leave. The mark goes
                         // with it, as with the settings, and its emoji's.
                         this.react_hover = None;
+                        this.screen_open = None;
                         this.switch_question = Some(down);
                     }
                     Ok(down) => {

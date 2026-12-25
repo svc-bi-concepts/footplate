@@ -993,6 +993,7 @@ impl Footplate {
     /// it, and reads it: one the yard does not answer for the window's user
     /// shows as missing.
     pub(crate) fn open_page(&mut self, id: String, cx: &mut Context<Self>) {
+        self.screen_open = None;
         if self.pages.picked.as_ref() != Some(&id) {
             self.pages.version = None;
             self.pages.said = None;
@@ -1667,12 +1668,23 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let list = self.pages_list(palette, cx);
         vec![
-            self.column(list, palette, top, window, cx)
-                .into_any_element(),
+            self.pages_column(palette, top, window, cx),
             self.page_pane(palette, window, cx).into_any_element(),
         ]
+    }
+
+    /// The sheet's list column alone.
+    pub(crate) fn pages_column(
+        &self,
+        palette: Palette,
+        top: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let list = self.pages_list(palette, cx);
+        self.column(list, palette, top, window, cx)
+            .into_any_element()
     }
 
     /// The list column's body: a row for each page, newest first, its title

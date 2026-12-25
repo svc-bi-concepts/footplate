@@ -684,7 +684,7 @@ impl Footplate {
             )
     }
     pub(super) fn watch_button(session: String, id: &str, cx: &mut Context<Self>) -> Button {
-        let tip = format!("View a snapshot of {session}’s terminal  ·  Alt+W");
+        let tip = format!("Watch {session}’s terminal  ·  Alt+W");
         screen_icon(session, format!("bead screen {id}"), cx)
             .label("Watch")
             .tooltip(tip)

@@ -564,6 +564,7 @@ impl Footplate {
     /// says that nothing waits), or the asks put aside, or today's answers.
     pub(crate) fn show_decide(&mut self, section: DecideSection, cx: &mut Context<Self>) {
         self.decide_section = section;
+        self.screen_open = None;
         self.providers_menu = None;
         self.decide_opened.set(None);
         self.decide_parked_all = false;
@@ -875,6 +876,7 @@ impl Footplate {
     /// window's own switch, so that what is typed stays with the row or the
     /// ask it was typed for.
     pub(crate) fn open_decide(&mut self, card: DecideCard, cx: &mut Context<Self>) {
+        self.screen_open = None;
         self.providers_menu = None;
         self.declining = None;
         self.decide_note = None;
@@ -895,7 +897,7 @@ impl Footplate {
     /// Whether ↑↓ step Decide's cards: its pane shows the waiting cards, or
     /// that nothing waits.
     pub(crate) fn decide_steps(&self) -> bool {
-        !self.sheet_open()
+        !self.covered()
             && self.decide_section == DecideSection::Waiting
             && self.model.as_ref().is_some_and(|m| {
                 matches!(
@@ -1054,6 +1056,7 @@ impl Footplate {
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.decide_section = DecideSection::Waiting;
+            this.screen_open = None;
             let open = open.clone();
             this.change(cx, |m| m.select(open));
         }))

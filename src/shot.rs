@@ -448,6 +448,7 @@ pub const STATES: &[&str] = &[
     "screen-refused",
     "screen-stopped",
     "screen-wide",
+    "screen-live",
 ];
 
 /// The states that write their own settings file, and refuse one that
@@ -769,16 +770,16 @@ const SCREEN_SHOT: &str = include_str!("fixtures/screen-claude.ansi");
 /// The screen the `screen-wide` state opens with: that pane's words laid
 /// out as a terminal 200 columns wide draws them, wrapped at its width, its
 /// rules and the nudge's band drawn to its edge. The window the shots open
-/// is narrower than that, so the card scrolls sideways.
+/// is narrower than that, so the pane scrolls sideways.
 const SCREEN_WIDE_SHOT: &str = include_str!("fixtures/screen-wide.ansi");
 
-/// The overlay the `screen` state opens with: the session it reads, one
+/// The session whose screen the `screen` states open with, one
 /// of the shot yard's crew.
 pub(crate) const SCREEN_OPEN: &str = "yardmaster";
 
 /// What a yard from before it served a screen down the link from its edge
 /// says to one asked of it there, as it worded it: the `screen-hosted`
-/// state's answer, which the card answers with where the screen is read, in
+/// state's answer, which the pane answers with where the screen is read, in
 /// no red.
 const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link: this request came down the link from the edge. Read it on the yard's machine. The edge saw the device's token with it: remove the device and add it again (yardr user device rm).";
 
@@ -1648,7 +1649,7 @@ fn frame_routes_shot() -> String {
 
 /// What the yard says to a screen asked of it in plain HTTP from another
 /// machine, as it words it: the `screen-refused` state's answer, a refusal
-/// of many words that stays red and has to wrap inside the card.
+/// of many words that stays red and has to wrap inside the pane.
 const SCREEN_REFUSAL: &str = "a session's screen is taken over https only, or from the yard's own machine: this request reached the yard's listener in plain HTTP from another machine. Put the proxy or tunnel that ends TLS on the yard's machine, or Read it on the yard's machine. The device's token was sent with it and may have crossed a network in the clear: if it did, remove the device and add it again (yardr user device rm).";
 
 /// What the yard says to a screen asked again once its session has ended:
@@ -3275,7 +3276,8 @@ fn populate(yard: &Yard, state: &str) {
         | "screen-hosted"
         | "screen-refused"
         | "screen-stopped"
-        | "screen-wide" => {
+        | "screen-wide"
+        | "screen-live" => {
             // The conversation reads over two days, with a mail in each
             // sender's group: the yardmaster shot shows the column, the
             // grouping and the separators.
@@ -3328,6 +3330,15 @@ fn populate(yard: &Yard, state: &str) {
                     &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
                 );
             }
+            // The same pane streamed, 400 columns by 120 rows as the yard
+            // streams any, and no more said of it.
+            if state == "screen-live" {
+                let mut text = String::from("\u{1b}[2J");
+                for (row, line) in SCREEN_SHOT.lines().enumerate() {
+                    text.push_str(&format!("\u{1b}[{};1H{line}", row + 1));
+                }
+                yard.screen(&[crate::fake::screen_frame(0, Some((400, 120)), &text)]);
+            }
             // That pane read once, and its session ended by the next read,
             // which the window makes by itself.
             if state == "screen-stopped" {
@@ -3349,7 +3360,7 @@ fn populate(yard: &Yard, state: &str) {
                 );
             }
             // The refusal of a hosted yard from before the screen came
-            // down the link, which the card answers with where the
+            // down the link, which the pane answers with where the
             // screen is read.
             if state == "screen-hosted" {
                 yard.answer(
@@ -3359,7 +3370,7 @@ fn populate(yard: &Yard, state: &str) {
                 );
             }
             // The yard's refusal of a screen asked in plain HTTP, which
-            // the card shows in red.
+            // the pane shows in red.
             if state == "screen-refused" {
                 yard.answer(
                     "SessionScreen",
@@ -10009,7 +10020,7 @@ mod tests {
                     assert!(loaded.near, "{state}");
                 }
                 "screen" => {
-                    // The captured pane the overlay opens with: the call
+                    // The captured pane the window opens with: the call
                     // answers it, and it parses into styled lines.
                     let screen = yard.client().session_screen(SCREEN_OPEN).unwrap();
                     assert!(!screen.screen.is_empty(), "{state}");
@@ -10017,11 +10028,20 @@ mod tests {
                     assert_eq!(parsed.lines.len(), 51, "{state}");
                     assert!(parsed.width > 0, "{state}");
                 }
+                "screen-live" => {
+                    // The same pane streamed: the frame it opens with draws
+                    // as many lines as the read of it.
+                    let mut lines = yard.client().screen_stream(SCREEN_OPEN).unwrap();
+                    let first = lines.next().unwrap().unwrap();
+                    let mut grid = crate::grid::Grid::default();
+                    grid.full(first.cols, first.rows, &first.frame().unwrap());
+                    assert_eq!(grid.screen().lines.len(), 51, "{state}");
+                }
                 "screen-hosted" => {
                     // The yardmaster's six mails, as the window opens
                     // them past the edge: through it the state offers the
                     // screen, and the yard, one from before the screen
-                    // came down the link, refuses the card the shot
+                    // came down the link, refuses the read the shot
                     // opens in the words that say it is read on its
                     // machine.
                     assert!(loaded.asks.open.is_empty(), "{state}");
@@ -10052,7 +10072,7 @@ mod tests {
                 }
                 "screen-stopped" => {
                     // The first read is the captured pane, and the next is
-                    // refused for good, so the card keeps the lines under
+                    // refused for good, so the pane keeps the lines under
                     // "Not updating".
                     let screen = yard.client().session_screen(SCREEN_OPEN).unwrap();
                     assert_eq!(screen.screen, SCREEN_SHOT, "{state}");
@@ -10063,9 +10083,9 @@ mod tests {
                     assert!(!crate::model::screen_over_the_link(&err), "{state}");
                 }
                 "screen-wide" => {
-                    // The pane the overlay opens with is 200 columns wide,
+                    // The pane the window opens with is 200 columns wide,
                     // more than the window the shots open holds (960
-                    // pixels), so its card scrolls sideways.
+                    // pixels), so it scrolls sideways.
                     let screen = yard.client().session_screen(SCREEN_OPEN).unwrap();
                     let parsed = crate::ansi::parse(&screen.screen);
                     assert_eq!(parsed.lines.len(), 33, "{state}");
@@ -10073,8 +10093,8 @@ mod tests {
                 }
                 "screen-refused" => {
                     // The yard is asked, and refuses in its own many words:
-                    // not the refusal of the link, which the card answers
-                    // with where the screen is read, so the card stands
+                    // not the refusal of the link, which the pane answers
+                    // with where the screen is read, so the pane stands
                     // red and the line wraps.
                     assert!(!loaded.screen_on_the_yard, "{state}");
                     let Err(err) = yard.client().session_screen(SCREEN_OPEN) else {

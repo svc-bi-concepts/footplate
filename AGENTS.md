@@ -739,23 +739,30 @@ The window, its state and the yard:
     The bar is `route_bar_keys`. The chain read and written (`chain_of`,
     `route_of`, `chain_words`), the calls and the undo are plain functions,
     tested with no screen; the shot poses are `shot_route_edit`.
-  - `src/window/screen.rs`: one session's screen over the window, drawn like
-    the terminal (monospace, dark, the styling as printed) from the
-    `SessionScreen` answer, which `src/ansi.rs` parses. The open and every
-    Refresh (`read_screen`) stand the lines at the pane's bottom, where the
-    agent's input line is (`screen_scroll`); the open stands them at the left
-    edge too. After an answer the window reads again by itself
-    (`ask_screen`, `screen_answered`): `READ_AGAIN` later, by the wait
-    `ScreenOpen` holds, so that shutting the screen ends it, and not while
-    `pages.window_hidden` (`screen_in_view` reads at once when the window
-    shows again). Such a read keeps the lines and the reader's place, and one
-    that fails says "Not updating" in the head and stops where `passes` says
-    the next would fail too. A pane wider than the card scrolls sideways: the
-    lines are a `flex_none` item of a flex scroll, so gpui measures their
-    width, which the card's estimate (`CHAR_ADVANCE`) is not good enough for.
-    That estimate is at the root's text size, `select::ROOT_TEXT_REM`:
-    `window.text_style()` has gpui-pre's 1 rem while the view renders, before
-    the root's element sets its own.
+  - `src/window/screen.rs`: one session's screen in the window's main area
+    (`screen_pane`, which `src/window.rs`'s `render` stands in the place of
+    whatever pane was there, beside the list that stood with it), drawn like
+    the terminal (monospace, dark in both looks, the styling as printed).
+    Opened by `open_screen`, shut by `shut_screen` (the close button, Esc in
+    `leave`), which gives the focus back, and by whatever chooses another row
+    or view (`shut_sheets`, `sheet_changed` and the steps of a list set
+    `screen_open` to none). `covered` is `sheet_open` or an open screen: what
+    asks whether the row's pane is in view asks it. The yard's stream is
+    asked for first (`ask_screen`, `Client::screen_stream`): a thread reads it
+    (`follow`) into a bounded channel, `Live` holds it and ends it when
+    dropped, `src/grid.rs` keeps its cells, and `Pace` says when its lines
+    come too late, where another is asked for. Where the stream does not open
+    the pane is read by `SessionScreen`, which `src/ansi.rs` parses, and again
+    `READ_AGAIN` later, by the wait `ScreenOpen` holds, so that shutting the
+    screen ends it. `Ask` is how it is asked for next and `Standing` what the
+    head says of it (`LIVE`, `READ`, `NOT_UPDATING`, `ENDED`). A window that
+    cannot be seen holds no stream and makes no read (`screen_out_of_view`,
+    `screen_in_view`). The open and every Refresh (`read_screen`) stand the
+    lines at the pane's bottom, where the agent's input line is
+    (`screen_scroll`); the open stands them at the left edge too. What comes
+    after keeps the reader's place. A screen wider than the pane scrolls
+    sideways: the lines are a `flex_none` item of a flex scroll, so gpui
+    measures their width.
   - `src/window/shellcards.rs`: the yard's three switches under the Yard
     view's Agents & you, Shell cards, General cards and Upgrade notices, each
     a row of `model::YARD_SWITCHES` (`YardSwitch`: its key, name, sentence,
@@ -950,7 +957,17 @@ The window, its state and the yard:
     given up on.
 - `src/ansi.rs`: a session pane's ANSI parsed to styled lines, which
   `src/window/screen.rs` draws. Pane bytes are untrusted, so vte parses
-  them and keeps only the text and its SGR styling.
+  them and keeps only the text and its SGR styling (`Style::sgr`, which
+  `src/grid.rs` reads with too).
+- `src/grid.rs`: a followed pane's cells, which the frames of the yard's
+  screen stream change (`Grid::full`, `Grid::frame`) and `Grid::screen` gives
+  as `src/ansi.rs`'s lines. It knows what herdr writes in a frame and no more
+  of a terminal: the cursor's place and whether it shows, a clear, SGR and
+  text, each cell as wide as `unicode-width` says. As untrusted, so its size
+  and a cell's text are bounded. It draws as far as any frame reached, never
+  the blank rest of the 400 by 120 the yard streams, and gets no smaller
+  until it is made anew. Its tests hold it to herdr's own read of the same
+  screens (`src/fixtures/pane-*`).
 - `src/model.rs`: what the window shows, without the window (rows, the open
   conversation, unread); never calls the yard, it answers an `Effect` the
   window performs. The open conversation is the open row where it is one, or
@@ -1074,7 +1091,10 @@ The window, its state and the yard:
   UserOpenAsks`, nothing kept of the yard being old.
   `Client::identity_held_payloads` and `Client::hook_payload` are the
   operator's two reads of what a stranger sent (`HookPayload` is a base64
-  string of the body's bytes). `Client::login_code` is the read of a code
+  string of the body's bytes). `Client::screen_stream` opens the stream
+  of a session's screen (`ScreenLines`), on the code of the events' (`Lines`,
+  which is either), plain or sealed, asked once and never again by itself.
+  `Client::login_code` is the read of a code
   card's sign-in code (`OpenAsk::shows_code`), which the yard holds in
   memory: nothing of its answer is quoted in an error. `Client::providers`
   is the operator's read of
@@ -1576,6 +1596,10 @@ Setup, release and tests:
   and saves in; a depot given none has no such call. A save there compares
   the scripted flows with the files anew (`compare`), and a `PutDepotFlow` with
   neither a flow nor a text goes back (`go_back`).
+  `Yard::screen` scripts the stream of a session's screen (`screen_frame`
+  makes a line of it, `screen_says` sends one more, `cut_screens` drops those
+  open), `Yard::refuse_screen` its refusal; one scripted neither way is a
+  yard from before it.
   `Yard::code` scripts a code card's sign-in code, and `Yard::lose_code` the
   yard's refusal where it holds none;
   `Yard::hold` scripts a mapping card's held

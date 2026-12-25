@@ -43,6 +43,10 @@ async-channel = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Where a character ends, for the line that is typed in.
 unicode-segmentation = "1"
+# How many cells of a terminal a character takes, for a session's live
+# screen (grid.rs): herdr places what follows by that. In gpui's tree
+# already.
+unicode-width = "0.2"
 # A yard that is not on this machine is reached over TLS, trusted by the
 # system's roots; socket2 sets the keepalive std has no call for, its
 # retries behind the feature `all` (api.rs). rustls and rustls-native-certs

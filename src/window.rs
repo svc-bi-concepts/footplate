@@ -561,12 +561,12 @@ pub struct Footplate {
     /// offers to save the picture, and Esc, a press outside it or its one
     /// item shuts it.
     picture_menu: Option<PictureMenu>,
-    /// The session's screen shown over the window, while one is: a
-    /// Screen control opens it, and Esc, a click outside or its × shuts
-    /// it again.
+    /// The session's screen shown where the open row's pane is, while one
+    /// is: a Screen control opens it, and Esc, its close button or another
+    /// row or view chosen shuts it again.
     screen_open: Option<ScreenOpen>,
-    /// The newest read of a session's screen, so a slower earlier answer
-    /// cannot replace a refresh.
+    /// The newest thing asked of the yard for a session's screen, so a
+    /// slower earlier answer cannot replace a refresh.
     screen_read: u64,
     /// The open screen's own scroll: the open and the refresh stand it at
     /// the pane's bottom, where the input line is, and a read it makes by
@@ -1394,9 +1394,10 @@ impl Footplate {
         // again.
         cx.observe_window_visibility(window, |this, visibility, window, cx| {
             this.pages.window_hidden = !visibility.is_visible();
-            // An open screen is not read while nobody can see it.
-            if !this.pages.window_hidden {
-                this.screen_in_view(cx);
+            // An open screen is not followed or read while nobody can see it.
+            match this.pages.window_hidden {
+                true => this.screen_out_of_view(),
+                false => this.screen_in_view(cx),
             }
             if this.pages.window_hidden
                 && let Some((_, since)) = &mut this.pages.asked
@@ -1859,6 +1860,9 @@ impl Render for Footplate {
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
+            // A session's screen stands where the pane does, a sheet's too,
+            // and its keys go nowhere.
+            _ if self.screen_open.is_some() => CONTEXT,
             // The Agents view stands where the card or the notices do, and
             // holds no field: the keys that pick and mark read are not for
             // what is not in view, and its own (space, `r`) are its pages'.
@@ -1915,8 +1919,6 @@ impl Render for Footplate {
             // Nor are they for the window with an image over it: the
             // window holds the keys until it shuts.
             _ if self.image_open.is_some() => CONTEXT,
-            // Nor with a session's screen over it, as above.
-            _ if self.screen_open.is_some() => CONTEXT,
             // Nor with the Feedback form over it, whose fields take any
             // letter a card's keys are.
             _ if self.feedback.is_some() => CONTEXT,
@@ -2156,7 +2158,32 @@ impl Render for Footplate {
         // stands while the yard is reconnected to as it did before, with the
         // line that says so: a landing that replaces the yard shows no other
         // view on the way.
+        // A bead opened full width has no list beside it, as the Work page
+        // has none.
+        let whole = self.bead_full && self.inspected_bead().is_some();
         let shown = match (&self.down, &self.model) {
+            // A session's screen stands where the pane would, whatever that
+            // is, beside the list that stood there with it.
+            (_, Some(model))
+                if self.keeps_view()
+                    && self.switch_question.is_none()
+                    && let Some(open) = &self.screen_open =>
+            {
+                let list = if self.settings_open {
+                    None
+                } else if self.agents_shown() {
+                    Some(self.yard_list(Some(model), palette, top, window, cx))
+                } else if self.pages_shown() {
+                    Some(self.pages_column(palette, top, window, cx))
+                } else if whole || self.home_open {
+                    None
+                } else {
+                    Some(self.list(model, palette, top, window, cx))
+                };
+                let listed = list.is_some();
+                root.children(list)
+                    .child(self.screen_pane(open, listed, window, cx))
+            }
             (_, Some(model))
                 if self.bead_full
                     && self.keeps_view()
@@ -2310,12 +2337,6 @@ impl Render for Footplate {
         // Esc shuts it before the image.
         let shown = match &self.picture_menu {
             Some(menu) => shown.child(self.picture_menu_layer(menu, cx)),
-            None => shown,
-        };
-        // A session's screen over the image, where one is: Esc shuts
-        // the top one first.
-        let shown = match &self.screen_open {
-            Some(open) => shown.child(self.screen_layer(open, window, cx)),
             None => shown,
         };
         // The cheatsheet stands over the window (About and Feedback stand in
@@ -2956,8 +2977,8 @@ mod tests {
         })
     }
 
-    /// The session of the screen open over the window, if one is: as
-    /// above, what shuts is said here.
+    /// The session of the screen open in the window, if one is: as above,
+    /// what shuts is said here.
     fn overlay_screen(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
         view.read_with(cx, |v, _| {
             v.screen_open.as_ref().map(|open| open.session.clone())
@@ -2981,7 +3002,7 @@ mod tests {
         })
     }
 
-    /// Where the open screen's lines stand in the card, once the frames
+    /// Where the open screen's lines stand in the pane, once the frames
     /// after its answer are drawn: the scroll offset, and how far it goes.
     fn screen_stand(
         view: &Entity<Footplate>,
@@ -2990,6 +3011,35 @@ mod tests {
         frames(cx);
         view.read_with(cx, |v, _| {
             (v.screen_scroll.offset(), v.screen_scroll.max_offset())
+        })
+    }
+
+    /// The open screen's lines as they are drawn, without their styling.
+    fn screen_text(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Vec<String> {
+        view.read_with(cx, |v, _| {
+            match v.screen_open.as_ref().map(|open| &open.shown) {
+                Some(screen::Shown::Here(screen)) => screen.plain(),
+                _ => Vec::new(),
+            }
+        })
+    }
+
+    /// The word the open screen's head says of it, and why, as the pointer
+    /// has it: `live`, `read`, `not updating`, `ended`, or nothing.
+    fn screen_standing(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+    ) -> (&'static str, String) {
+        use super::screen::Standing;
+
+        view.read_with(cx, |v, _| {
+            match v.screen_open.as_ref().map(|open| &open.standing) {
+                Some(Standing::Live) => ("live", String::new()),
+                Some(Standing::Read) => ("read", String::new()),
+                Some(Standing::NotUpdating(why)) => ("not updating", why.clone()),
+                Some(Standing::Ended(why)) => ("ended", why.clone()),
+                Some(Standing::Unsaid) | None => ("", String::new()),
+            }
         })
     }
 
@@ -12683,7 +12733,7 @@ yardr.dev
     }
 
     #[gpui::test]
-    fn a_crew_member_s_screen_opens_over_the_window(cx: &mut TestAppContext) {
+    fn a_crew_member_s_screen_opens_in_the_main_area(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         let two_lines =
@@ -12695,10 +12745,9 @@ yardr.dev
         assert!(drawn(cx, "talk screen yardmaster"));
         assert!(!drawn(cx, "row screen yardmaster"));
         assert!(!drawn(cx, "row screen assembly"));
-        assert!(!drawn(cx, "screen overlay"));
-        // A click opens it over the window: the overlay, the card with
-        // the session's name, the refresh and the ×. Assembly's opens
-        // from assembly's conversation, which stays open.
+        // A click opens it where the conversation is: a head with the
+        // session's name, the refresh and the close button, over the lines.
+        // Assembly's opens from assembly's conversation, which stays open.
         click_on(cx, "row assembly");
         wait(cx, "assembly's conversation", |cx| {
             drawn(cx, "talk screen assembly")
@@ -12718,12 +12767,29 @@ yardr.dev
                 Some(&Selected::Conversation("assembly".into()))
             );
         });
-        assert!(drawn(cx, "screen overlay"));
-        assert!(drawn(cx, "screen card assembly"));
-        assert!(drawn(cx, "screen head assembly"));
-        assert!(drawn(cx, "screen body assembly"));
-        assert!(drawn(cx, "screen refresh"));
-        assert!(drawn(cx, "screen close"));
+        // It has all the room the rail and the list leave, to the window's
+        // edges, and both stand beside it as they did. What was there is not
+        // drawn under it.
+        let size = cx.update(|window, _| window.viewport_size());
+        let room = bounds_of(cx, "screen pane assembly");
+        assert!(drawn(cx, "rail chat") && drawn(cx, "row yardmaster"));
+        assert!(bounds_now(cx, "row yardmaster").right() <= room.left());
+        assert_eq!(
+            (room.top(), room.right(), room.bottom()),
+            (px(0.), size.width, size.height)
+        );
+        assert!(!drawn(cx, "talk screen assembly"));
+        // The head is one row: the name first, then the state's words, the
+        // refresh, and the close button last, at the pane's top right.
+        let name = bounds_of(cx, "screen head assembly");
+        let words = bounds_now(cx, "screen standing");
+        let refresh = bounds_now(cx, "screen refresh");
+        let close = bounds_now(cx, "screen close");
+        assert!(name.right() <= words.left() && words.right() <= refresh.left());
+        assert!(refresh.right() <= close.left() && close.right() <= room.right());
+        assert!(close.bottom() <= bounds_now(cx, "screen body assembly").top());
+        // This yard serves no stream, and is read.
+        assert_eq!(screen_standing(&view, cx), ("read", String::new()));
         // While it shows, the window holds the keys.
         assert!(!line_focused(&view, cx));
         // The refresh reads again.
@@ -12738,13 +12804,13 @@ yardr.dev
             screen_of(&view, cx) == "2 lines"
         });
         // The lines stand at the pane's bottom, where its input line is. A
-        // screen shorter than the card has nowhere further to go, so it
+        // screen shorter than the pane has nowhere further to go, so it
         // stands as ever, at its top.
         let origin = gpui::point(px(0.), px(0.));
         let none = gpui::point(px(0.), px(0.));
         let (at, max) = screen_stand(&view, cx);
         assert_eq!((at, max), (origin, none));
-        // A refresh that brings a pane taller than the card stands it at its
+        // A refresh that brings one taller than the room for it stands it at its
         // bottom.
         let pane = (1..=120)
             .map(|n| format!("line {n:03}"))
@@ -12759,7 +12825,7 @@ yardr.dev
             screen_of(&view, cx) == "120 lines"
         });
         let (at, max) = screen_stand(&view, cx);
-        assert!(max.y > px(0.), "the pane does not overflow its card");
+        assert!(max.y > px(0.), "the lines do not overflow the pane");
         assert_eq!(at, gpui::point(px(0.), -max.y));
         // A reader who scrolled up finds it there again after a refresh: it
         // means the pane's now, which is at its bottom.
@@ -12783,72 +12849,24 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(overlay_screen(&view, cx), None);
         assert!(line_focused(&view, cx));
-        // This opens on the tall pane again, at its bottom though the last
-        // card was left scrolled up. The pane is no wider than its card, so
-        // its lines have nowhere to go sideways.
+        // This opens on the tall screen again, at its bottom though the last
+        // one was left scrolled up. It is no wider than the pane, so its
+        // lines have nowhere to go sideways.
         click_on(cx, "talk screen assembly");
         wait(cx, "assembly's tall screen", |cx| {
             screen_of(&view, cx) == "120 lines"
         });
         let (at, max) = screen_stand(&view, cx);
-        assert!(max.y > px(0.), "the pane does not overflow its card");
+        assert!(max.y > px(0.), "the lines do not overflow the pane");
         assert_eq!((at, max.x), (gpui::point(px(0.), -max.y), px(0.)));
-        // That pane is eight columns, under the card's least width, so its
-        // card stands at the least: 20 rems.
+        // The pane is as wide whatever the screen is: it is the room's.
+        assert_eq!(bounds_now(cx, "screen pane assembly"), room);
         let rem = cx.update(|window, _| window.rem_size());
-        let card = bounds_now(cx, "screen card assembly").size.width;
-        assert!(
-            (card - rem * 20.).abs() < px(0.5),
-            "a narrow pane's card {card:?} is not at its least width"
-        );
-        // A pane of 80 columns, a terminal's own width, has a card sized
-        // for the widest mono face at the root's text size, with the card's
-        // padding and border. Menlo measures about 0.602 em; the test
-        // platform's face is 0.6 em, so its row fits with a little room.
-        // Sizing as if the text were 16 px, where it is drawn at 14, left
-        // the card 93 px wider than the row. The layout takes a row's width
-        // up to whole pixels.
-        let columns = 80;
-        let terminal = (1..=24)
-            .map(|n| format!("{n:02} {}", "x".repeat(columns - 3)))
-            .collect::<Vec<_>>()
-            .join("\n");
-        yard.answer(
-            "SessionScreen",
-            &json!({"result": {"screen": terminal}}).to_string(),
-        );
-        let asked = yard.asked("SessionScreen").len();
-        click_on(cx, "screen refresh");
-        wait(cx, "the 80-column screen", |cx| {
-            yard.asked("SessionScreen").len() == asked + 1 && screen_of(&view, cx) == "24 lines"
-        });
-        let (_, max) = screen_stand(&view, cx);
-        let row = (rem * select::ROOT_TEXT_REM * screen::CHAR_ADVANCE * columns as f32).ceil();
-        let test_row = (rem * select::ROOT_TEXT_REM * 0.6 * columns as f32).ceil();
-        let body = bounds_now(cx, "screen body assembly").size.width;
-        let card = bounds_now(cx, "screen card assembly").size.width;
-        assert!(
-            (body - row).abs() < px(0.5),
-            "the body {body:?} is not as wide as the estimate for Menlo {row:?}"
-        );
-        assert!(
-            body >= test_row,
-            "the body {body:?} clips the test platform's row {test_row:?}"
-        );
-        assert!(
-            (card - (row + rem * 2. + px(2.))).abs() < px(0.5),
-            "the card {card:?} is not its row {row:?} with its padding and border"
-        );
-        assert_eq!(
-            max.x,
-            px(0.),
-            "the row {row:?} runs out of its body {body:?}"
-        );
         // A pane wider than the window scrolls sideways, to the last char of
         // its longest line and no further: the lines are as wide as that
         // line is drawn (the test platform sets a char 0.6 of the text's
         // size wide; the layout takes a text's width whole pixels up), and
-        // the card's body shows as much of them as it is wide. It opens at
+        // the pane shows as much of them as it is wide. It opens at
         // its left edge and its bottom.
         let columns = 408;
         let wide = (1..=120)
@@ -12866,14 +12884,8 @@ yardr.dev
         });
         let (at, max) = screen_stand(&view, cx);
         let longest = rem * select::ROOT_TEXT_REM * 0.6 * columns as f32;
-        let body = bounds_now(cx, "screen body assembly").size.width;
-        // Its card is as wide as the window leaves it, a margin each side.
-        let overlay = bounds_now(cx, "screen overlay").size.width;
-        let card = bounds_now(cx, "screen card assembly").size.width;
-        assert!(
-            (card - (overlay - rem * IMAGE_MARGIN * 2.)).abs() < px(0.5),
-            "the card {card:?} is not the window {overlay:?} less its margins"
-        );
+        let body = bounds_now(cx, "screen scroll").size.width;
+        assert_eq!(bounds_now(cx, "screen pane assembly"), room);
         assert!(max.x > px(0.), "the pane does not scroll sideways");
         assert!(
             (max.x - (longest - body)).abs() < px(1.),
@@ -12906,7 +12918,7 @@ yardr.dev
         let (end, max) = screen_stand(&view, cx);
         assert_eq!(end, gpui::point(-max.x, -max.y));
         // Shut at its end and opened again, the screen is read from its left
-        // edge: the handle outlives the card, and the last reader's stand
+        // edge: the handle outlives the pane, and the last reader's stand
         // sideways is not this one's.
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
@@ -12930,15 +12942,17 @@ yardr.dev
         });
         let (at, max) = screen_stand(&view, cx);
         assert_eq!((at, max), (origin, none));
-        // A click outside shuts it too.
-        let over = bounds_of(cx, "screen overlay");
-        let outside = gpui::point(over.origin.x + px(4.), over.origin.y + px(4.));
-        cx.simulate_click(outside, gpui::Modifiers::default());
-        cx.run_until_parked();
+        // Another row chosen shuts it too, and shows that row, whose line has
+        // the keys.
+        click_on(cx, "row yardmaster");
         assert_eq!(overlay_screen(&view, cx), None);
-        assert!(line_focused(&view, cx));
-        // And the × in the corner. A yard that refuses the read says so
-        // in the card, in its own words.
+        assert!(drawn(cx, "talk screen yardmaster") && line_focused(&view, cx));
+        click_on(cx, "row assembly");
+        wait(cx, "assembly's conversation again", |cx| {
+            drawn(cx, "talk screen assembly")
+        });
+        // And the close button in the corner. A yard that refuses the read
+        // says so in the pane, in its own words.
         yard.answer(
             "SessionScreen",
             r#"{"error": {"code": "unknown-method", "message": "no such method: SessionScreen"}}"#,
@@ -12949,11 +12963,10 @@ yardr.dev
         });
         assert!(drawn(cx, "screen body assembly"));
         // A refusal of many words (the yard's own, for a screen asked in
-        // plain HTTP) wraps inside the card, as the narrowest window has
+        // plain HTTP) wraps inside the pane, as the narrowest window has
         // it, and all of it stands: the red text is taller than the head's
         // one line, so it is neither cut to a line nor let run on, and
-        // its edges are the card's at most.
-        let window = bounds_of(cx, "screen overlay").size;
+        // its edges are the pane's at most.
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(600.)));
         yard.answer(
             "SessionScreen",
@@ -12963,48 +12976,41 @@ yardr.dev
         wait(cx, "the long refusal", |cx| {
             screen_of(&view, cx).contains("is taken over https only")
         });
-        let over = bounds_of(cx, "screen overlay");
-        let card = bounds_now(cx, "screen card assembly");
+        let narrow = bounds_of(cx, "screen pane assembly");
         let red = bounds_now(cx, "screen refusal");
         let head = bounds_now(cx, "screen head assembly");
+        assert_eq!(narrow.right(), px(WINDOW_MIN));
         assert!(
-            over.left() <= card.left() && card.right() <= over.right(),
-            "the card {card:?} is not in the window {over:?}"
-        );
-        assert!(
-            card.left() <= red.left() && red.right() <= card.right(),
-            "the refusal {red:?} runs out of the card {card:?}"
+            narrow.left() <= red.left() && red.right() <= narrow.right(),
+            "the refusal {red:?} runs out of the pane {narrow:?}"
         );
         assert!(
             red.size.height >= head.size.height * 2.,
             "the refusal {red:?} stands on one line, as the head {head:?} does"
         );
-        // A click on the words shuts nothing, as one on the card does not.
+        // A click on the words shuts nothing.
         click_on(cx, "screen refusal");
         assert_eq!(overlay_screen(&view, cx), Some("assembly".to_string()));
-        // At the window's least height the card is shorter than the wrapped
-        // line, which scrolls in it: it starts at the box's top, and scrolled
-        // as far as it goes its end stands in the box, so none of it is lost
-        // to the card's edge.
+        // At the window's least height the pane may be shorter than the
+        // wrapped line, which scrolls in it: it starts at the box's top, and
+        // scrolled as far as it goes its end stands in the box, so none of it
+        // is lost to the pane's edge.
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
-        let card = bounds_of(cx, "screen card assembly");
+        let low = bounds_of(cx, "screen pane assembly");
         let red = bounds_now(cx, "screen refusal");
         let text = bounds_now(cx, "screen refusal text");
         assert!(
-            red.bottom() <= card.bottom(),
-            "the refusal {red:?} runs out of the card {card:?}"
+            red.bottom() <= low.bottom(),
+            "the refusal {red:?} runs out of the pane {low:?}"
         );
-        assert!(
-            text.size.height > red.size.height && text.origin.y == red.origin.y,
-            "the wrapped refusal {text:?} does not start in a box {red:?} too short for it"
-        );
+        assert_eq!(text.origin.y, red.origin.y);
         scroll_on(cx, "screen refusal", gpui::point(px(0.), px(-1000.)));
         let text = bounds_now(cx, "screen refusal text");
         assert!(
             text.bottom() <= red.bottom(),
             "the refusal's end {text:?} is not in view in its box {red:?}"
         );
-        cx.simulate_resize(window);
+        cx.simulate_resize(size);
         click_on(cx, "screen close");
         cx.run_until_parked();
         assert_eq!(overlay_screen(&view, cx), None);
@@ -13020,7 +13026,7 @@ yardr.dev
         assert!(!drawn(cx, "talk screen clerk@north"));
         // A yard that refuses the read as a request come down the link
         // from its edge reads no screen for this window, however it was
-        // reached: the card says where it is read, in no red, the refresh
+        // reached: the pane says where it is read, in no red, the refresh
         // asks no more, and the Screen goes from the window.
         yard.answer(
             "SessionScreen",
@@ -13061,7 +13067,7 @@ yardr.dev
         let pace = screen::READ_AGAIN;
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        // A pane taller and wider than its card, from line `first` on.
+        // A screen taller and wider than its pane, from line `first` on.
         let pane = |first: usize| {
             let lines: Vec<_> = (first..first + 120)
                 .map(|n| format!("{n:03} {}", "x".repeat(400)))
@@ -13081,7 +13087,10 @@ yardr.dev
         };
         let why = |cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| {
-                v.screen_open.as_ref().and_then(|o| o.not_updating.clone())
+                match v.screen_open.as_ref().map(|open| &open.standing) {
+                    Some(screen::Standing::NotUpdating(why)) => Some(why.clone()),
+                    _ => None,
+                }
             })
         };
         click_on(cx, "talk screen yardmaster");
@@ -13149,7 +13158,7 @@ yardr.dev
         // again at the same pace: the words go with the next answer, though
         // it is the same as the last.
         assert_eq!(why(cx), None);
-        assert!(!drawn(cx, "screen not updating"));
+        assert_eq!(screen_standing(&view, cx).0, "read");
         yard.answer_nothing("SessionScreen");
         cx.executor().advance_clock(pace);
         cx.run_until_parked();
@@ -13157,13 +13166,12 @@ yardr.dev
         assert!(failed > 6, "the failing read was not made");
         assert_eq!(top_line(cx), "004");
         assert!(why(cx).is_some_and(|why| why.starts_with("the yard does not answer")));
-        assert!(drawn(cx, "screen not updating"));
+        assert!(drawn(cx, "screen standing"));
         yard.answer("SessionScreen", &pane(4));
         cx.executor().advance_clock(pace);
         cx.run_until_parked();
         assert_eq!((asked(), why(cx)), (failed + 1, None));
-        frames(cx);
-        assert!(!drawn(cx, "screen not updating"));
+        assert_eq!(screen_standing(&view, cx).0, "read");
         assert_eq!(screen_stand(&view, cx).0, place);
 
         // The yard's refusal keeps them too, and ends the reading: neither
@@ -13181,7 +13189,9 @@ yardr.dev
             why(cx).as_deref(),
             Some("crew member yardmaster has no pane")
         );
-        assert!(drawn(cx, "screen not updating"));
+        // The stream is no part of it: the yard was asked for one as the
+        // screen opened, and not once since.
+        assert_eq!(yard.screens_asked(), ["yardmaster"]);
         cx.executor().advance_clock(pace * 3);
         cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
         cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
@@ -13206,7 +13216,7 @@ yardr.dev
         assert_eq!(overlay_screen(&view, cx), None);
         assert_eq!(asked(), stopped + 2);
 
-        // A first read that fails says why in the card, and is not repeated.
+        // A first read that fails says why in the pane, and is not repeated.
         yard.answer(
             "SessionScreen",
             r#"{"error": {"code": "away", "message": "the yard is away"}}"#,
@@ -13218,6 +13228,347 @@ yardr.dev
         cx.executor().advance_clock(pace * 3);
         cx.run_until_parked();
         assert_eq!(asked(), stopped + 3);
+    }
+
+    /// The full frame a live test's screen begins with, 400 by 120 as the
+    /// yard streams any pane: `lines`, each on its row, with the cursor left
+    /// after the last.
+    fn whole_screen(lines: &[String]) -> String {
+        let mut text = String::from("\u{1b}[?2026h\u{1b}[2J");
+        for (row, line) in lines.iter().enumerate() {
+            text.push_str(&format!("\u{1b}[{};1H{line}", row + 1));
+        }
+        text.push_str("\u{1b}[?25h\u{1b}[?2026l");
+        crate::fake::screen_frame(0, Some((400, 120)), &text)
+    }
+
+    /// Where the yard streams a session's screen, the open one shows each
+    /// change as it comes and the yard is asked for no read. A reader at the
+    /// bottom stays there and one who scrolled up keeps their place, over a
+    /// screen that clears itself too. Shut, it holds no stream.
+    #[gpui::test]
+    fn an_open_screen_follows_the_yard_s_stream(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let lines: Vec<String> = (1..=90).map(|n| format!("line {n:03}")).collect();
+        yard.screen(&[whole_screen(&lines)]);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the live screen", |cx| {
+            screen_standing(&view, cx).0 == "live"
+        });
+        // What no frame reached of the 120 rows and 400 columns is not drawn.
+        assert_eq!(screen_text(&view, cx).len(), 90);
+        let (at, max) = screen_stand(&view, cx);
+        assert!(max.y > px(0.));
+        assert_eq!((at, max.x), (gpui::point(px(0.), -max.y), px(0.)));
+        // The head says it, with no Refresh, and the cursor is drawn.
+        assert!(drawn(cx, "screen standing") && drawn(cx, "screen cursor"));
+        assert!(!drawn(cx, "screen refresh"));
+
+        // A change shows as it comes, and the reader stays at the bottom.
+        yard.screen_says(&crate::fake::screen_frame(
+            40,
+            None,
+            "\u{1b}[90;6Hnow\u{1b}[91;1Hone more",
+        ));
+        wait(cx, "the change", |cx| screen_text(&view, cx).len() == 91);
+        assert_eq!(
+            screen_text(&view, cx)[89..],
+            ["line now".to_string(), "one more ".to_string()]
+        );
+        let (at, max) = screen_stand(&view, cx);
+        assert_eq!(at, gpui::point(px(0.), -max.y));
+
+        // One who scrolled up keeps their place, over a change and over a
+        // screen that clears itself, which keeps the height it had.
+        scroll_on(cx, "screen body yardmaster", gpui::point(px(0.), px(300.)));
+        let (place, _) = screen_stand(&view, cx);
+        assert!(place.y > -max.y);
+        yard.screen_says(&crate::fake::screen_frame(
+            80,
+            None,
+            "\u{1b}[2J\u{1b}[1;1Hcleared",
+        ));
+        wait(cx, "the cleared screen", |cx| {
+            screen_text(&view, cx)[0] == "cleared "
+        });
+        assert_eq!(screen_text(&view, cx).len(), 91);
+        assert_eq!(screen_stand(&view, cx), (place, max));
+
+        // No key goes to the pane or to the row it stands in the place of.
+        cx.simulate_keystrokes("x up down pageup pagedown enter");
+        assert_eq!(screen_stand(&view, cx), (place, max));
+        assert_eq!(overlay_screen(&view, cx), Some("yardmaster".into()));
+
+        // Shut, its stream is let go, and nothing asked for it again.
+        assert_eq!(yard.screens_open(), 1);
+        cx.simulate_keystrokes("escape");
+        wait(cx, "the stream let go", |_| yard.screens_open() == 0);
+        assert!(line_focused(&view, cx));
+        cx.executor().advance_clock(screen::READ_AGAIN * 3);
+        cx.run_until_parked();
+        assert_eq!(yard.screens_asked(), ["yardmaster"]);
+        assert!(yard.asked("SessionScreen").is_empty());
+    }
+
+    /// Any answer but a stream has the pane read every two seconds, whatever
+    /// the yard says of it, and Refresh asks for the stream first again.
+    #[gpui::test]
+    fn a_screen_whose_stream_is_refused_is_read(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("SessionScreen", r#"{"result": {"screen": "read"}}"#);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        click_on(cx, "talk screen yardmaster");
+        for (status, reads) in [(401, 1), (403, 2), (404, 3), (409, 4), (503, 5)] {
+            yard.refuse_screen(status, "no stream for you\n");
+            click_on(cx, "screen refresh");
+            wait(cx, "the read screen", |cx| {
+                screen_standing(&view, cx).0 == "read"
+            });
+            assert_eq!(screen_text(&view, cx), ["read"], "{status}");
+            // The first is the open's own, of a yard from before the stream.
+            assert_eq!(yard.asked("SessionScreen").len(), reads + 1, "{status}");
+            assert_eq!(yard.screens_asked().len(), reads + 1, "{status}");
+            assert!(drawn(cx, "screen refresh"));
+        }
+        // The reads go on with no more asked for a stream.
+        cx.executor().advance_clock(screen::READ_AGAIN);
+        cx.run_until_parked();
+        assert_eq!(yard.asked("SessionScreen").len(), 7);
+        assert_eq!(yard.screens_asked().len(), 6);
+        yard.screen(&[whole_screen(&["live".into()])]);
+        click_on(cx, "screen refresh");
+        wait(cx, "the live screen", |cx| {
+            screen_standing(&view, cx).0 == "live"
+        });
+        assert_eq!(screen_text(&view, cx), ["live "]);
+    }
+
+    /// A stream that is cut leaves its lines and says so, and is asked for
+    /// again two seconds later, and for as long as nothing of the yard's
+    /// answers. The yard's own refusal then has the pane read.
+    #[gpui::test]
+    fn a_screen_whose_stream_is_cut_is_followed_again(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("SessionScreen", r#"{"result": {"screen": "read"}}"#);
+        yard.screen(&[whole_screen(&["one".into()])]);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        click_on(cx, "talk screen yardmaster");
+        let is = |cx: &mut VisualTestContext, word: &str| screen_standing(&view, cx).0 == word;
+        wait(cx, "the live screen", |cx| is(cx, "live"));
+        yard.screen(&[whole_screen(&["two".into()])]);
+        yard.cut_screens();
+        wait(cx, "the cut", |cx| is(cx, "not updating"));
+        assert_eq!(
+            screen_standing(&view, cx).1,
+            "the yard's stream was cut off"
+        );
+        assert_eq!(screen_text(&view, cx), ["one "]);
+        assert!(drawn(cx, "screen refresh"));
+        cx.executor()
+            .advance_clock(screen::READ_AGAIN - Duration::from_millis(1));
+        cx.run_until_parked();
+        assert_eq!(yard.screens_asked().len(), 1);
+        cx.executor().advance_clock(Duration::from_millis(1));
+        wait(cx, "the screen live again", |cx| is(cx, "live"));
+        assert_eq!(screen_text(&view, cx), ["two "]);
+
+        // Cut again, with something between that is not the yard answering
+        // (a 401 that is neither the yard's nor the edge's): it is tried
+        // again, and not read.
+        yard.refuse_screen(401, "who are you\n");
+        yard.cut_screens();
+        wait(cx, "the second cut", |cx| is(cx, "not updating"));
+        for asked in 3..5 {
+            cx.executor().advance_clock(screen::READ_AGAIN);
+            cx.run_until_parked();
+            assert_eq!(yard.screens_asked().len(), asked);
+            assert!(screen_standing(&view, cx).1.starts_with("a gateway turned"));
+        }
+        assert!(yard.asked("SessionScreen").is_empty());
+        yard.refuse_screen(503, "too many screens\n");
+        cx.executor().advance_clock(screen::READ_AGAIN);
+        cx.run_until_parked();
+        assert!(is(cx, "read"));
+        assert_eq!(screen_text(&view, cx), ["read"]);
+    }
+
+    /// A stream whose lines come later and later is let go at once for
+    /// another, which begins with the screen as it is, and the head says
+    /// nothing of it.
+    #[gpui::test]
+    fn a_screen_that_falls_behind_is_followed_afresh(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let old = crate::fake::screen_frame(60_000, Some((400, 120)), "\u{1b}[1;1Hold");
+        yard.screen(&[old]);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the live screen", |cx| {
+            screen_text(&view, cx) == ["old "]
+        });
+        // The yard sent this one a minute before the first, and it came
+        // after it: held back by that much.
+        yard.screen(&[whole_screen(&["now".into()])]);
+        yard.screen_says(&crate::fake::screen_frame(1, None, "late"));
+        wait(cx, "the screen as it is", |cx| {
+            screen_text(&view, cx) == ["now "]
+        });
+        assert_eq!(screen_standing(&view, cx).0, "live");
+        assert_eq!(yard.screens_asked().len(), 2);
+        wait(cx, "the late stream let go", |_| yard.screens_open() == 1);
+        assert!(yard.asked("SessionScreen").is_empty());
+    }
+
+    /// A session that ends leaves its last screen under Ended, with the
+    /// yard's words under the pointer. A crew member's is asked for every two
+    /// seconds, whatever the yard refuses it with, until they have started
+    /// again; a builder's is over, and Refresh looks again.
+    #[gpui::test]
+    fn a_screen_whose_session_ended_waits_for_a_crew_member_alone(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.screen(&[whole_screen(&["last words".into()])]);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        let over = |cx: &mut VisualTestContext| {
+            yard.screen_says(r#"{"ended": "the pane closed"}"#);
+            wait(cx, "the end", |cx| screen_standing(&view, cx).0 == "ended");
+            assert_eq!(screen_standing(&view, cx).1, "the pane closed");
+            assert_eq!(screen_text(&view, cx), ["last words "]);
+            assert!(drawn(cx, "screen refresh"));
+        };
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the live screen", |cx| {
+            screen_standing(&view, cx).0 == "live"
+        });
+        yard.refuse_screen(409, "crew member yardmaster has no session\n");
+        over(cx);
+        for asked in 2..4 {
+            cx.executor().advance_clock(screen::READ_AGAIN);
+            cx.run_until_parked();
+            assert_eq!(yard.screens_asked().len(), asked);
+            assert_eq!(screen_standing(&view, cx).0, "ended");
+        }
+        assert!(yard.asked("SessionScreen").is_empty());
+        yard.screen(&[whole_screen(&["last words".into()])]);
+        cx.executor().advance_clock(screen::READ_AGAIN);
+        wait(cx, "the crew member back", |cx| {
+            screen_standing(&view, cx).0 == "live"
+        });
+
+        view.update_in(cx, |v, window, cx| {
+            v.open_screen("yd-zulu-new".into(), window, cx)
+        });
+        wait(cx, "the builder's screen", |cx| {
+            screen_standing(&view, cx).0 == "live"
+        });
+        let asked = yard.screens_asked().len();
+        over(cx);
+        cx.executor().advance_clock(screen::READ_AGAIN * 3);
+        cx.run_until_parked();
+        assert_eq!(yard.screens_asked().len(), asked);
+        click_on(cx, "screen refresh");
+        wait(cx, "the builder's screen again", |cx| {
+            screen_standing(&view, cx).0 == "live"
+        });
+    }
+
+    /// A window nobody can see holds no stream, and asks for none: the lines
+    /// stand as they were, and the stream is opened again at once when the
+    /// window is seen.
+    #[gpui::test]
+    fn a_hidden_window_holds_no_screen_s_stream(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.screen(&[whole_screen(&["before".into()])]);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the live screen", |cx| {
+            screen_standing(&view, cx).0 == "live"
+        });
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        wait(cx, "the stream let go", |_| yard.screens_open() == 0);
+        yard.screen(&[whole_screen(&["after".into()])]);
+        cx.executor().advance_clock(screen::READ_AGAIN * 3);
+        cx.run_until_parked();
+        assert_eq!(yard.screens_asked().len(), 1);
+        assert_eq!(screen_text(&view, cx), ["before "]);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        wait(cx, "the screen as it is", |cx| {
+            screen_text(&view, cx) == ["after "]
+        });
+        assert_eq!(screen_standing(&view, cx).0, "live");
+        // One that was cut just before is not asked for while hidden either.
+        yard.cut_screens();
+        wait(cx, "the cut", |cx| {
+            screen_standing(&view, cx).0 == "not updating"
+        });
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        cx.executor().advance_clock(screen::READ_AGAIN * 3);
+        cx.run_until_parked();
+        assert_eq!(yard.screens_asked().len(), 2);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        wait(cx, "the screen again", |cx| {
+            screen_standing(&view, cx).0 == "live"
+        });
+    }
+
+    /// Whatever stood in the main area gives way to a session's screen and
+    /// stands again when it shuts; any other row or view chosen shuts it for
+    /// good, and the list beside it stays the one that was there.
+    #[gpui::test]
+    fn another_view_chosen_shuts_an_open_screen(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.screen(&[whole_screen(&["hi".into()])]);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        let open = |cx: &mut VisualTestContext| {
+            view.update_in(cx, |v, window, cx| {
+                v.open_screen("yardmaster".into(), window, cx)
+            });
+            assert!(drawn(cx, "screen pane yardmaster"));
+        };
+        // The open mode's own tile, another mode's, and the sheets'.
+        for tile in [
+            "rail chat",
+            "rail decisions",
+            "rail chat",
+            "settings",
+            "agents tile",
+            "pages tile",
+        ] {
+            open(cx);
+            click_on(cx, tile);
+            assert_eq!(overlay_screen(&view, cx), None, "{tile}");
+            assert!(!drawn(cx, "screen pane yardmaster"), "{tile}");
+        }
+        // The Pages sheet stands now: its list stays beside the screen, and
+        // the sheet is there again when it shuts.
+        assert!(drawn(cx, "pages content"));
+        open(cx);
+        assert!(drawn(cx, "pages rows") && !drawn(cx, "pages content"));
+        click_on(cx, "screen close");
+        assert!(drawn(cx, "pages rows") && drawn(cx, "pages content"));
+        // The Yard view's likewise, whose rows shut it.
+        click_on(cx, "agents tile");
+        open(cx);
+        assert!(!drawn(cx, "agents content"));
+        click_on(cx, "agents entry connection");
+        assert_eq!(overlay_screen(&view, cx), None);
+        assert!(drawn(cx, "agents content"));
+        // The Work page has no list: the screen has all the rail leaves.
+        click_on(cx, "rail home");
+        open(cx);
+        assert!(!drawn(cx, "rows"));
+        let size = cx.update(|window, _| window.viewport_size());
+        let pane = bounds_of(cx, "screen pane yardmaster");
+        assert_eq!(pane.left(), bounds_now(cx, "rail").right());
+        assert_eq!(pane.right(), size.width);
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |v, _| v.home_open && v.screen_open.is_none()));
     }
 
     /// Another yard may have a session of the same name (every yard has a
@@ -13519,7 +13870,8 @@ yardr.dev
         assert!(row.bottom() <= bounds_now(cx, "rows").top());
         assert!(screen.right() <= row.right(), "{screen:?} {row:?}");
 
-        // Its Screen opens over the window, on the yardmaster's session.
+        // Its Screen opens beside the list, on the yardmaster's session, and
+        // another mode's tile shows that mode in its place.
         click_on(cx, "blocked screen yardmaster");
         wait(cx, "the yardmaster's screen", |cx| {
             screen_of(&view, cx) == "1 lines"
@@ -20638,7 +20990,7 @@ yardr.dev
     /// read on the yard's machine. It serves a session's screen down that
     /// link to the operator's paired device, so the conversation's header
     /// carries the Screen and the yard is asked for it through the edge. One
-    /// from before that refuses the read so: the card then says where the
+    /// from before that refuses the read so: the pane then says where the
     /// screen is read, the refresh asks no more, and the Screen goes from
     /// the header.
     #[gpui::test]
@@ -46011,8 +46363,8 @@ yardr.dev
         assert!(view.read_with(cx, |v, _| v.first_run.is_some()));
 
         // The yardmaster comes up on a screen of its harness's that asks for
-        // something: the list beside the step names it, its Screen opens over
-        // the first run, and Esc goes back to the step.
+        // something: the list beside the step names it, its Screen opens in
+        // the first run's place, and Esc goes back to the step.
         near.answer(
             "SessionScreen",
             r#"{"result": {"screen": "Accept? (y/n)"}}"#,

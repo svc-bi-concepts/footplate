@@ -3932,6 +3932,11 @@ impl Model {
         self.crew.iter().find(|r| r.name == name)
     }
 
+    /// Whether `name` is one of this yard's crew.
+    pub fn is_crew(&self, name: &str) -> bool {
+        self.member(name).is_some()
+    }
+
     /// What the open conversation's header says beside the name, for a
     /// crew member of this yard: what its session does. None for anyone
     /// else: people and a linked yard's people have no state, as the

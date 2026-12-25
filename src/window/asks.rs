@@ -657,7 +657,7 @@ impl Footplate {
         // The settings and the Agents view stand where the card does,
         // and the Feedback form over it: its keys are not for a card that
         // is not in view, and the arrows in the form's rows are the form's.
-        if self.sheet_open() || self.feedback.is_some() {
+        if self.covered() || self.feedback.is_some() {
             return None;
         }
         self.open_ask()
@@ -1034,7 +1034,7 @@ impl Footplate {
 
     fn approve_for(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
         let at = (bead.clone(), ask);
-        if self.sheet_open()
+        if self.covered()
             || self.feedback.is_some()
             || self.approve_elsewhere.contains(&at)
             || self.approving.is_some()
@@ -2442,6 +2442,11 @@ impl Footplate {
             self.switching = Some(at.saturating_add_signed(by).min(last));
             return cx.notify();
         }
+        // Nor do they walk a pane that a session's screen stands in the
+        // place of.
+        if self.screen_open.is_some() {
+            return;
+        }
         // On the Agents view's Routing the arrows walk the stage's routes.
         if self.routes_walked() {
             return self.step_routes(by, cx);
@@ -2532,7 +2537,7 @@ impl Footplate {
     /// open among the decisions: its row is one step back. An asker with
     /// no conversation says so instead.
     pub(crate) fn ask_about_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sheet_open() {
+        if self.covered() {
             return;
         }
         let open = self.model.as_ref().and_then(|m| {
@@ -2717,7 +2722,7 @@ impl Footplate {
 
     /// Always read the pressed card's own words, never the mail draft.
     pub(crate) fn answer_inline(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
-        if self.sheet_open()
+        if self.covered()
             || self.feedback.is_some()
             || self.reconnecting()
             || self.write_sending(&bead, ask).is_some()

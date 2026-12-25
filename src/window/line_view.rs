@@ -464,6 +464,7 @@ impl Footplate {
     }
 
     pub(super) fn step_panel(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.screen_open = None;
         let Some(model) = self.model.as_ref() else {
             return;
         };
@@ -494,7 +495,7 @@ impl Footplate {
                 .model
                 .as_ref()
                 .is_none_or(|m| matches!(m.selected(), Some(Selected::Bead(_) | Selected::NoLine)));
-        let hidden = self.sheet_open()
+        let hidden = self.covered()
             || self.switch_question.is_some()
             || self.first_run.is_some()
             || !self.keeps_view();

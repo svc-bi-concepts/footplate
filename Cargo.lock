@@ -2206,6 +2206,7 @@ dependencies = [
  "socket2",
  "tempfile",
  "unicode-segmentation",
+ "unicode-width",
  "vte",
  "webview2-com",
  "windows 0.62.2",

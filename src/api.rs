@@ -6762,40 +6762,56 @@ impl Client {
     /// [`Error::Silent`] and may be read on, and one that stops in the
     /// middle of an event has ended.
     pub fn events(&self, after: u64, quiet: Duration) -> Result<Events> {
+        self.lines(&format!("/events?after={after}"), quiet, true)
+    }
+
+    /// The stream of a session's screen: the whole of it, then what changes,
+    /// as it changes (docs/api.md of the yardr repository, "A session's pane,
+    /// live"). `session` is as [`Client::session_screen`] takes it, and so
+    /// is who may read it. The yard waits for the first frame before it
+    /// answers, so its answer is waited for [`SCREEN_QUIET`] long and asked
+    /// for once: a yard that does not serve the stream, for whatever reason,
+    /// has the screen read by the call, and a second wait would only hold
+    /// that up.
+    pub fn screen_stream(&self, session: &str) -> Result<ScreenLines> {
+        let path = format!("/screen?session={}", query_value(session));
+        self.lines(&path, SCREEN_QUIET, false)
+    }
+
+    /// Opens the stream at `path`, whose every line is one `T`. Where
+    /// `again`, one the yard is slow to answer is asked for once more.
+    fn lines<T>(&self, path: &str, quiet: Duration, again: bool) -> Result<Lines<T>> {
         if self.sealed() {
-            return self.sealed_events(after, quiet);
+            return self.sealed_lines(path, quiet);
         }
-        let path = format!("/events?after={after}");
-        let (status, body) = self.send(
-            "GET",
-            &path,
-            "Accept: application/x-ndjson\r\n",
-            "",
-            Some(quiet),
-            true,
-        )?;
+        let headers = "Accept: application/x-ndjson\r\n";
+        let (status, body) = match again {
+            true => self.send("GET", path, headers, "", Some(quiet), true)?,
+            false => self
+                .send_once("GET", path, headers, "", Some(quiet), true)
+                .map_err(|err| slow_error(err, true))?,
+        };
         let request = body.request.clone();
         let sent = Sent {
             verb: "GET",
-            path: &path,
+            path,
             limit: Some(quiet),
             request: request.as_deref(),
             status: Some(status),
         };
-        self.events_of(status, body).map_err(|err| sent.failed(err))
+        self.lines_of(status, body).map_err(|err| sent.failed(err))
     }
 
-    /// The events stream of a sealed yard: one marked outer call,
+    /// The stream at `path` of a sealed yard: one marked outer call,
     /// whose answer's records are opened against its call as they
-    /// cross, each event a line of the joined plaintext after its
+    /// cross, each value a line of the joined plaintext after its
     /// sealed head. The stream is waited for as a plain one is, and
     /// a silence, a gap and a truncation are told as a plain one's
     /// are.
-    fn sealed_events(&self, after: u64, quiet: Duration) -> Result<Events> {
-        let path = format!("/events?after={after}");
+    fn sealed_lines<T>(&self, path: &str, quiet: Duration) -> Result<Lines<T>> {
         // A session the yard forgot is founded again once, at once, and
-        // the stream opened on it after the same seq, as a call is sent
-        // again ([`Client::sealed_exchange`]).
+        // the same stream opened on it, as a call is sent again
+        // ([`Client::sealed_exchange`]).
         let mut again = true;
         let (session, call, binding, status, refuser, body) = loop {
             let (session, fresh) = self.sealed_session()?;
@@ -6836,24 +6852,24 @@ impl Client {
         }
         let stop = body.conn.get_ref().event_stop()?;
         let lines = SealedRead::open(body, session, &call, &binding)?;
-        Ok(Events {
-            lines: BufReader::new(Box::new(lines)),
-            line: String::new(),
-            stop,
-        })
+        Ok(Lines::new(Box::new(lines), stop))
     }
 
     /// The stream, from the answer that opens it: its head read, or why it
     /// is none.
-    fn events_of(&self, status: u16, mut body: Body) -> Result<Events> {
+    fn lines_of<T>(&self, status: u16, mut body: Body) -> Result<Lines<T>> {
         // Through the edge, a 403 is the router's noYard where no yard
-        // is ready, not this call's own refusal; of any other shape
-        // today's arm runs, on the status alone.
-        if self.hosted() && status == 403 {
+        // is ready, and a 503, a 504 or a 429 may be its own for the link,
+        // not this call's own refusal; of any other shape today's arm runs,
+        // on the status alone.
+        if self.hosted() && matches!(status, 403 | 429 | 503 | 504) {
+            let refusal = body.refusal.clone();
             let mut bytes = Vec::new();
             body.read_to_end(&mut bytes)
                 .map_err(|err| slow_or_down(err, true))?;
-            if let Some(edge) = no_yard(status, &bytes) {
+            if let Some(edge) = no_yard(status, &bytes)
+                .or_else(|| edge_call_refusal(status, refusal.as_deref(), &bytes))
+            {
                 return Err(edge);
             }
         }
@@ -6863,11 +6879,7 @@ impl Client {
             )));
         }
         let stop = body.conn.get_ref().event_stop()?;
-        Ok(Events {
-            lines: BufReader::new(Box::new(body)),
-            line: String::new(),
-            stop,
-        })
+        Ok(Lines::new(Box::new(body), stop))
     }
 
     /// Which of `me`'s beads were added or closed after `after`
@@ -7169,21 +7181,88 @@ impl Read for SealedRead {
     }
 }
 
-/// The events of a stream, one a line, until it ends.
-pub struct Events {
+/// What a stream says, one `T` a line, until it ends.
+pub struct Lines<T> {
     lines: BufReader<Box<dyn Read + Send>>,
-    /// What is read of the next event: kept over a silence, so that one
+    /// What is read of the next one: kept over a silence, so that one
     /// that stopped mid-line is told from one between two lines.
     line: String,
     stop: EventStop,
+    of: std::marker::PhantomData<fn() -> T>,
 }
 
-impl Events {
+/// The events of the yard's log, as they happen.
+pub type Events = Lines<Event>;
+
+/// The frames of a session's screen, as it changes.
+pub type ScreenLines = Lines<ScreenLine>;
+
+/// How long the stream of a session's screen may say nothing, before its
+/// answer and between two lines: three of the yard's beats, one every five
+/// seconds on a screen that stands still.
+pub const SCREEN_QUIET: Duration = Duration::from_secs(15);
+
+/// One line of the stream of a session's screen: a frame, a beat with none,
+/// or the last, which says why there are no more.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct ScreenLine {
+    /// The yard's milliseconds since the stream's first line. None on the
+    /// last.
+    #[serde(default)]
+    pub at: Option<u64>,
+    /// The size of the whole screen, on a frame that draws all of it.
+    #[serde(default)]
+    pub cols: usize,
+    #[serde(default)]
+    pub rows: usize,
+    /// The frame draws the whole screen, and not what changed.
+    #[serde(default)]
+    pub full: bool,
+    /// The terminal's bytes, in base64. None on a beat.
+    #[serde(default)]
+    frame: Option<String>,
+    /// The session is over, or shows no more, and why, for a person.
+    #[serde(default)]
+    pub ended: Option<String>,
+}
+
+impl ScreenLine {
+    /// The frame's bytes, where the line carries one that can be read.
+    pub fn frame(&self) -> Option<Vec<u8>> {
+        BASE64.decode(self.frame.as_deref()?).ok()
+    }
+}
+
+/// `value` as it stands in a request's query: what is no letter, digit or one
+/// of `-._~` goes as its bytes in hex.
+fn query_value(value: &str) -> String {
+    let mut said = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                said.push(char::from(byte));
+            }
+            _ => said.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    said
+}
+
+impl<T> Lines<T> {
+    fn new(lines: Box<dyn Read + Send>, stop: EventStop) -> Lines<T> {
+        Lines {
+            lines: BufReader::new(lines),
+            line: String::new(),
+            stop,
+            of: std::marker::PhantomData,
+        }
+    }
+
     pub fn stop_handle(&self) -> EventStop {
         self.stop.clone()
     }
 
-    /// Waits `quiet` long for each event from here on, in place of what
+    /// Waits `quiet` long for each line from here on, in place of what
     /// the stream was opened with.
     pub fn set_quiet(&self, quiet: Duration) -> io::Result<()> {
         match self.stop.0.as_ref() {
@@ -7194,8 +7273,8 @@ impl Events {
     }
 }
 
-impl Iterator for Events {
-    type Item = Result<Event>;
+impl<T: DeserializeOwned> Iterator for Lines<T> {
+    type Item = Result<T>;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
@@ -7208,7 +7287,7 @@ impl Iterator for Events {
                     }
                     return Some(
                         serde_json::from_str(&line)
-                            .map_err(|err| Error::Protocol(format!("an event: {err}"))),
+                            .map_err(|err| Error::Protocol(format!("a stream's line: {err}"))),
                     );
                 }
                 Err(err) if timed_out(&err) && self.line.is_empty() => {
@@ -9889,6 +9968,31 @@ mod tests {
             let event = events.next().unwrap().unwrap();
             assert_eq!(event.seq, 1);
             assert!(edge.beated() >= 1);
+
+            // So does a session's screen, down the same kind of stream: a
+            // frame larger than one record's plaintext, a beat, and the
+            // yard's last word. The edge sees no session's name.
+            let whole = "x".repeat(70_000);
+            yard.screen(&[
+                crate::fake::screen_frame(0, Some((400, 120)), &whole),
+                r#"{"at": 5000}"#.to_string(),
+            ]);
+            let mut lines = client.screen_stream("signal box").unwrap();
+            let first = lines.next().unwrap().unwrap();
+            assert_eq!((first.cols, first.rows, first.full), (400, 120, true));
+            assert_eq!(first.frame().unwrap(), whole.as_bytes());
+            let beat = lines.next().unwrap().unwrap();
+            assert_eq!((beat.at, beat.frame()), (Some(5000), None));
+            yard.screen_says(r#"{"ended": "the pane closed"}"#);
+            let last = lines.next().unwrap().unwrap();
+            assert_eq!(last.ended.as_deref(), Some("the pane closed"));
+            assert_eq!(yard.screens_asked(), ["signal box"]);
+            for head in edge.seen("POST /user/e2e ") {
+                assert!(!head.contains("signal"), "{head}");
+            }
+            // The yard's refusal comes back sealed, and is no stream.
+            yard.refuse_screen(409, "too many screens are watched\n");
+            assert!(client.screen_stream("signal box").is_err());
         }
     }
 
@@ -15358,6 +15462,39 @@ mod tests {
         yard.emit(r#"{"seq": 4, "kind": "mail"}"#);
         let mut events = yard.client().events(3, QUIET).unwrap();
         assert_eq!(events.next().unwrap().unwrap().seq, 4);
+    }
+
+    /// A session's screen as the yard streams it: the frames' bytes, a beat
+    /// that brings none, and why it ended, with the session's name as it is
+    /// and not as the query carries it.
+    #[test]
+    fn a_session_s_screen_is_streamed_until_it_says_why_it_ended() {
+        let yard = Yard::start();
+        yard.screen(&[
+            crate::fake::screen_frame(0, Some((400, 120)), "\u{1b}[1;1H❯"),
+            r#"{"at": 5000}"#.to_string(),
+        ]);
+        let mut lines = yard.client().screen_stream("a b/c&d=é").unwrap();
+        let first = lines.next().unwrap().unwrap();
+        assert_eq!(
+            (first.at, first.cols, first.rows, first.full),
+            (Some(0), 400, 120, true)
+        );
+        assert_eq!(first.frame().unwrap(), "\u{1b}[1;1H❯".as_bytes());
+        let beat = lines.next().unwrap().unwrap();
+        assert_eq!((beat.at, beat.frame()), (Some(5000), None));
+        yard.screen_says(&crate::fake::screen_frame(5200, None, "x"));
+        let change = lines.next().unwrap().unwrap();
+        assert!(!change.full);
+        assert_eq!(change.frame().unwrap(), b"x");
+        yard.screen_says(r#"{"ended": "the pane closed"}"#);
+        let last = lines.next().unwrap().unwrap();
+        assert_eq!(
+            (last.at, last.ended.as_deref()),
+            (None, Some("the pane closed"))
+        );
+        assert!(lines.next().is_none());
+        assert_eq!(yard.screens_asked(), ["a b/c&d=é"]);
     }
 
     /// How long a test's stream is read with nothing said: long enough

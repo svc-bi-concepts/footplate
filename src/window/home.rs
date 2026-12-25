@@ -893,7 +893,7 @@ impl Footplate {
         let end = start + visible;
         let motion = w.is_window_active()
             && !cx.reduce_motion()
-            && !self.sheet_open()
+            && !self.covered()
             && self.down.is_none()
             && !self.dashboard.snapshot
             && !stages[current]

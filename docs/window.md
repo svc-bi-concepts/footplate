@@ -272,32 +272,55 @@ button beside it is drawn) at the right of its header. Where the pane is too
 narrow for the name and the header's controls on one line, the controls go
 to a line of their own under it, at the right edge. A bead a session
 works carries Screen where the window says so (its row of the arrivals, its
-details). Either opens what that session's pane shows over the window
-(`SessionScreen`), as the terminal draws it, with Refresh, and `esc` to
-leave it. A crew member that waits at a prompt in its pane is named at the
+details). Either opens what that session's pane shows in the window's main
+area, as the terminal draws it, on the terminal's dark ground in either look.
+The rail and the list stay beside it and can be used; a bead opened at full
+width and the Work page have no list, and the screen has all the room. Its
+close button, at the top right, and `esc` shut it, and what stood there
+before stands again, with the keys where they were. Choosing another row or
+view shuts it too. No key goes to the pane. A crew member that waits at a prompt in its pane is named at the
 top of the list, whichever list is open and beside the first run once the
 yard answers: `yardmaster waits at a prompt in its pane`, with Screen at its
 right. The row cannot be put away: it goes when the member waits no longer,
-and none stands while the yard is away. A pane taller than the card opens at its bottom, where the agent's
-input line and its latest output are. While it is open and the window can be
-seen, in front or not, it is read again two seconds after each answer: a
-reader at the bottom stays there, and one who scrolled up stays where they
-are. Where such a read fails the last lines stay and the head says
-`Not updating`, with the reason under the pointer. It is tried again after
-other errors, but stops on a refusal or when the device is let in no longer.
-Refresh reads the screen at once, returns to the bottom
-and starts the reading again. Leaving the yard for another shuts the screen.
-A pane wider than the card (the card is the window's width at most)
-opens at its left edge and scrolls sideways, with the wheel or a swipe, to
-the end of its longest line; Refresh leaves you where you are sideways. A
+and none stands while the yard is away.
+
+The screen is live where the yard streams it (`GET /user/screen`): each change
+shows as the pane makes it, the cursor is a hollow box, and the head says
+`Watching live. Keys go nowhere`. The yard streams every pane as 400 columns
+by 120 rows, and what the session never wrote to is not drawn. Where the yard
+does not stream it (an older yard, one that watches as many as it will, a
+refusal of any kind) the pane is read by `SessionScreen` instead, again two
+seconds after each answer, and the head says `Read every 2 s`. The head's
+other two words leave the last lines standing:
+
+- `Not updating`, with the reason under the pointer: the stream was cut, said
+  nothing for 15 seconds, or a read failed. A stream is asked for again every
+  two seconds, and so is a read, but not after a refusal or when the device is
+  let in no longer.
+- `Ended`, with the yard's words under the pointer: the session is over. A
+  crew member's is asked for every two seconds until they have started again.
+
+But for the live screen the head has Refresh, which asks for the stream
+first, returns to the bottom and starts over. A stream whose lines come more
+than two seconds late is let go for a new one, which begins with the screen as
+it is. A window that cannot be seen (minimized, hidden or covered whole)
+neither follows nor reads it, and does again once it is seen. Leaving the
+yard for another shuts the screen.
+
+A screen taller than the room for it opens at its bottom, where the agent's
+input line and its latest output are. A reader at the bottom stays there, and
+one who scrolled up stays where they are; the live screen never gets shorter
+while it is open, so one that clears itself moves nobody. One wider than the
+room opens at its left edge and scrolls sideways, with the wheel or a swipe,
+to the end of its longest line; Refresh leaves you where you are sideways. A
 screen can show what an agent printed, a secret among it, so the
 yard reads it over https or on its own machine, and down the link from its
 edge to the operator's paired device alone: a hosted yard is asked for it
 like any other. A yard that refuses the read as a request come down the
-link, as one from before it served the screen there does, has the card say
+link, as one from before it served the screen there does, has the pane say
 the screen is read on the yard's machine, in no red, and is asked no more;
 the Screen goes from the window. The yard's other refusals are shown as they
-come, in red, wrapped to the card's width and scrolled where the window is
+come, in red, wrapped to the pane's width and scrolled where the window is
 too short for them.
 
 A conversation opens on its newest fifty mails. Towards its top the fifty

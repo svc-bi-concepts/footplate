@@ -684,10 +684,8 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rem = f32::from(window.rem_size());
-        let entries = self.agents_list(model, palette, cx);
         vec![
-            self.column_sized(AGENTS_LIST, entries, palette, top, window, cx)
-                .into_any_element(),
+            self.yard_list(model, palette, top, window, cx),
             self.talk_agents(
                 model,
                 pane_width_at(AGENTS_LIST, window.viewport_size().width, rem),
@@ -697,6 +695,20 @@ impl Footplate {
             )
             .into_any_element(),
         ]
+    }
+
+    /// The Yard view's list column alone.
+    pub(crate) fn yard_list(
+        &self,
+        model: Option<&Model>,
+        palette: Palette,
+        top: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entries = self.agents_list(model, palette, cx);
+        self.column_sized(AGENTS_LIST, entries, palette, top, window, cx)
+            .into_any_element()
     }
 
     /// Agents & you's page: how the yard's agents work with its operator,

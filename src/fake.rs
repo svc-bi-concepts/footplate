@@ -168,6 +168,8 @@ struct State {
     ended: usize,
     /// The streams stay open when their client hangs up ([`Yard::hold_streams`]).
     held: bool,
+    /// The stream of a session's screen ([`Yard::screen`]).
+    screen: ScreenStream,
     /// The images the yard holds, by hash, and every hash asked for.
     blobs: HashMap<String, Vec<u8>>,
     blobs_asked: Vec<String>,
@@ -218,6 +220,41 @@ struct State {
     /// end spends it.
     pake: Option<PakeRun>,
     stopped: bool,
+}
+
+/// The yard's stream of a session's screen, whichever session is asked for.
+#[derive(Default)]
+struct ScreenStream {
+    /// The lines each stream opened from now on begins with. None where the
+    /// yard serves no such stream, as one from before it.
+    first: Option<Vec<String>>,
+    /// The status and the words every one asked for is refused with.
+    refused: Option<(u16, String)>,
+    /// The lines said to the streams that were open then.
+    said: Vec<String>,
+    /// The sessions asked for so far, one for each stream asked for.
+    asked: Vec<String>,
+    /// How many streams are open now, how many were opened so far, and how
+    /// many of those the yard cut.
+    open: usize,
+    opened: usize,
+    cut: usize,
+}
+
+/// One frame's line of the stream of a session's screen: `text` as the
+/// terminal's bytes, `at` the yard's milliseconds. A full one says the size
+/// of the screen it draws.
+pub fn screen_frame(at: u64, full: Option<(usize, usize)>, text: &str) -> String {
+    let mut line = serde_json::json!({
+        "at": at,
+        "frame": base64::engine::general_purpose::STANDARD.encode(text),
+    });
+    if let Some((cols, rows)) = full {
+        line["cols"] = cols.into();
+        line["rows"] = rows.into();
+        line["full"] = true.into();
+    }
+    line.to_string()
 }
 
 /// A typed code's redemption under way, as the yard holds it between the
@@ -728,6 +765,49 @@ impl Yard {
         self.shared.state.lock().unwrap().held = true;
     }
 
+    /// The yard serves the stream of a session's screen from here on: each
+    /// one opened begins with `lines` ([`screen_frame`] makes a frame's).
+    /// A yard is one from before the stream until a test asks for this.
+    pub fn screen(&self, lines: &[String]) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.screen.first = Some(lines.to_vec());
+        state.screen.refused = None;
+    }
+
+    /// The streams of a screen that are open say `line` too. One that says
+    /// why it `ended` closes after it.
+    pub fn screen_says(&self, line: &str) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.screen.said.push(line.to_string());
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+
+    /// Every stream of a screen asked for from here on is refused, in plain
+    /// text as the yard refuses one.
+    pub fn refuse_screen(&self, status: u16, words: &str) {
+        self.shared.state.lock().unwrap().screen.refused = Some((status, words.to_string()));
+    }
+
+    /// The streams of a screen that are open are cut, with no word of why.
+    pub fn cut_screens(&self) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.screen.cut = state.screen.opened;
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+
+    /// The session of every stream of a screen asked for so far.
+    pub fn screens_asked(&self) -> Vec<String> {
+        self.shared.state.lock().unwrap().screen.asked.clone()
+    }
+
+    /// How many streams of a screen are open now. One its client left is
+    /// open until the yard next looks.
+    pub fn screens_open(&self) -> usize {
+        self.shared.state.lock().unwrap().screen.open
+    }
+
     /// An image the yard holds: `GET /blobs/<hash>` answers the bytes.
     pub fn blob(&self, hash: &str, bytes: &[u8]) {
         self.shared
@@ -1219,6 +1299,27 @@ fn plain_e2e(
     let method = asked["method"].as_str().unwrap_or_default();
     let path = asked["path"].as_str().unwrap_or_default().to_string();
     let is_events = path == "/user/events" || path.starts_with("/user/events?");
+    if binding.present
+        && let Some(asked) = path.strip_prefix("/user/screen?session=")
+        && shared.state.lock().unwrap().screen.first.is_some()
+    {
+        if let Err((status, words)) = screen_asked(shared, asked) {
+            return sealed_answer(
+                conn,
+                session,
+                call,
+                binding,
+                status,
+                "text/plain",
+                words.as_bytes(),
+            );
+        }
+        let mut sealer = sealed_head(conn, session, call, binding)?;
+        return screen_stream(conn, shared, |conn, line| {
+            let run = sealer.seal(line.as_bytes()).unwrap_or_default();
+            conn.write_all(&run)
+        });
+    }
     if binding.present && !is_events {
         return sealed_answer(
             conn,
@@ -1297,19 +1398,14 @@ fn plain_e2e(
     )
 }
 
-/// The sealed events stream: the answer's records as events cross,
-/// each event a line of the joined plaintext, the first record
-/// holding the sealed head. It ends as the plain stream ends: cut on
-/// the yard's stop or its device's removal, with no final record.
-fn sealed_stream(
+/// The head of a sealed stream's answer, outer and inner, and the sealer its
+/// lines go through.
+fn sealed_head(
     conn: &mut Wire,
-    shared: &Shared,
     session: &Arc<e2e::Session>,
     call: &[u8; e2e::CALL_SIZE],
     binding: &e2e::FirstBinding,
-    after: u64,
-    token: &str,
-) -> io::Result<()> {
+) -> io::Result<e2e::CallSealer> {
     write!(
         conn,
         "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Edge-E2E: sealed\r\nX-Edge-E2E-Call: {}\r\n\r\n",
@@ -1327,6 +1423,93 @@ fn sealed_stream(
         .unwrap_or_default();
     conn.write_all(&first)?;
     conn.flush()?;
+    Ok(sealer)
+}
+
+/// Notes that the stream of the session `asked`, as the request's query has
+/// it, was asked for, or says what it is refused with.
+fn screen_asked(shared: &Shared, asked: &str) -> Result<(), (u16, String)> {
+    let mut state = shared.state.lock().unwrap();
+    let mut session = Vec::new();
+    let mut bytes = asked.bytes();
+    while let Some(byte) = bytes.next() {
+        session.push(match byte {
+            b'%' => {
+                let hex: String = bytes.by_ref().take(2).map(char::from).collect();
+                u8::from_str_radix(&hex, 16).unwrap_or(b'%')
+            }
+            byte => byte,
+        });
+    }
+    state
+        .screen
+        .asked
+        .push(String::from_utf8_lossy(&session).into_owned());
+    match (&state.screen.refused, &state.screen.first) {
+        (Some(refused), _) => Err(refused.clone()),
+        (None, None) => Err((404, "404 page not found\n".to_string())),
+        (None, Some(_)) => Ok(()),
+    }
+}
+
+/// The stream of a session's screen past its head: the lines it begins with,
+/// then every one said since, each through `write`, until it says why it
+/// ended, the yard cuts it or its client hangs up.
+fn screen_stream(
+    conn: &mut Wire,
+    shared: &Shared,
+    mut write: impl FnMut(&mut Wire, &str) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut reader = conn.try_clone()?;
+    let mut state = shared.state.lock().unwrap();
+    let mut lines = state.screen.first.clone().unwrap_or_default();
+    let mut heard = state.screen.said.len();
+    let number = state.screen.opened;
+    state.screen.opened += 1;
+    state.screen.open += 1;
+    let done = loop {
+        lines.extend(state.screen.said[heard..].iter().cloned());
+        heard = state.screen.said.len();
+        let cut = state.stopped || number < state.screen.cut;
+        drop(state);
+        let mut done = None;
+        for line in lines.drain(..) {
+            let ended = serde_json::from_str::<Value>(&line).is_ok_and(|l| !l["ended"].is_null());
+            let wrote = write(conn, &format!("{line}\n")).and_then(|()| conn.flush());
+            if wrote.is_err() || ended {
+                done = Some(wrote);
+                break;
+            }
+        }
+        if done.is_none() && (cut || reader.hung_up()) {
+            done = Some(Ok(()));
+        }
+        state = shared.state.lock().unwrap();
+        if let Some(done) = done {
+            break done;
+        }
+        if state.screen.said.len() == heard {
+            state = shared.changed.wait_timeout(state, LOOK).unwrap().0;
+        }
+    };
+    state.screen.open -= 1;
+    done
+}
+
+/// The sealed events stream: the answer's records as events cross,
+/// each event a line of the joined plaintext, the first record
+/// holding the sealed head. It ends as the plain stream ends: cut on
+/// the yard's stop or its device's removal, with no final record.
+fn sealed_stream(
+    conn: &mut Wire,
+    shared: &Shared,
+    session: &Arc<e2e::Session>,
+    call: &[u8; e2e::CALL_SIZE],
+    binding: &e2e::FirstBinding,
+    after: u64,
+    token: &str,
+) -> io::Result<()> {
+    let mut sealer = sealed_head(conn, session, call, binding)?;
     let mut reader = conn.try_clone()?;
     let mut state = shared.state.lock().unwrap();
     state.streams.push(after);
@@ -1542,6 +1725,19 @@ fn serve_one(conn: Wire, shared: &Shared, listener: bool) -> io::Result<()> {
             .and_then(|n| n.parse().ok())
             .unwrap_or(0);
         return stream(conn, shared, after, token);
+    }
+    if let Some(asked) = target.strip_prefix("/screen?session=") {
+        if let Err((status, words)) = screen_asked(shared, asked) {
+            return plain(&mut conn, &format!("{status} X"), "text/plain", &words);
+        }
+        write!(
+            conn,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n"
+        )?;
+        conn.flush()?;
+        return screen_stream(&mut conn, shared, |conn, line| {
+            write!(conn, "{:x}\r\n{line}\r\n", line.len())
+        });
     }
     if let Some(hash) = target.strip_prefix("/blobs/") {
         let blob = {

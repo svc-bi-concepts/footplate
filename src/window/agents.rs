@@ -1678,6 +1678,7 @@ impl Footplate {
         if self.agents_editing.is_some() {
             return;
         }
+        self.screen_open = None;
         self.next_act();
         let names = self.walked_names(self.yard_entry());
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -2436,6 +2437,7 @@ impl Footplate {
                 row_shell(id, shown == entry, palette)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.agents_entry = entry;
+                        this.screen_open = None;
                         // A menu or a popover stands over its band: it goes
                         // with the entry, and so does the walk.
                         this.next_provider_act();
@@ -2535,6 +2537,7 @@ impl Footplate {
             .when(!shown, |el| el.hover(|style| style.bg(palette.hover)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.agents_stage = Some(picked.clone());
+                this.screen_open = None;
                 // A menu or the walk stands on a band of the stage left.
                 this.next_provider_act();
                 this.agents_band = None;
@@ -4216,7 +4219,7 @@ const ROUTE_END: f32 = 40.;
 
 /// The advance of one char of the code face at a rem, as a share of it; a
 /// face that cannot say has the common share of a mono face.
-fn mono_share(mono: Option<&SharedString>, cx: &App) -> f32 {
+pub(super) fn mono_share(mono: Option<&SharedString>, cx: &App) -> f32 {
     let system = cx.text_system();
     let face = font(mono.cloned().unwrap_or_else(|| ".SystemUIFont".into()));
     let rem = px(16.);
