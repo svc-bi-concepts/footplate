@@ -980,6 +980,7 @@ impl Footplate {
             .gap_2()
             .text_color(palette.text)
             .children(lead.map(|lead| div().flex_none().child(lead)))
+            .children(self.routing_back(cx))
             .child(titles)
             .child(
                 button_symbol(

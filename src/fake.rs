@@ -559,6 +559,61 @@ impl Yard {
             .insert((method.into(), arg.into(), is.into()), reply);
     }
 
+    /// Its groups, its routes and its depots' lines, each as the yard answers
+    /// it: `Groups` and `Routes` as given, and `Flows` and each depot's `Line`
+    /// with who serves every stage worked out from those routes as the yard
+    /// does (docs/api.md of yardr). `depots` holds each depot with its lines:
+    /// its flow's name, its bead type and its stages, the one that ends it
+    /// with a `!` after it.
+    pub fn routed(&self, groups: &Value, depots: &[RoutedDepot<'_>], routes: &Value) {
+        let all = routes.as_array().cloned().unwrap_or_default();
+        let flows: Vec<Value> = (depots.iter())
+            .map(|(depot, lines)| {
+                let served = |flow_type: &str, stage: &str| {
+                    let (first, others) = routes_at(&all, depot, flow_type, stage);
+                    (first.map(|route| line_route(&route, depot, groups)), others)
+                };
+                let mut flows = Vec::new();
+                let mut line = Vec::new();
+                for (name, flow_type, stages) in lines.iter() {
+                    let mut at = Vec::new();
+                    let mut read = Vec::new();
+                    for stage in stages.iter() {
+                        let terminal = stage.ends_with('!');
+                        let stage = stage.trim_end_matches('!');
+                        let (route, others) = served(flow_type, stage);
+                        let group = route.as_ref().map(|route| route["chain"][0].clone());
+                        at.push(serde_json::json!({
+                            "stage": stage, "terminal": terminal, "lamp": "none", "beads": [],
+                            "group": group.as_ref().map_or("", |g| g["name"].as_str().unwrap()),
+                            "human": group.is_some_and(|g| g["runner"] == "manual"),
+                        }));
+                        read.push(serde_json::json!({
+                            "stage": stage, "terminal": terminal, "route": route,
+                            "other_routes": others,
+                        }));
+                    }
+                    let source = "store";
+                    flows.push(serde_json::json!({
+                        "name": name, "type": flow_type, "source": source, "stages": at,
+                    }));
+                    line.push(serde_json::json!({
+                        "name": name, "type": flow_type, "source": source, "stages": read,
+                    }));
+                }
+                let line = serde_json::json!({"result": {
+                    "depot": depot, "kind": "git", "flows": line, "crew": []}});
+                self.answer_for("Line", "depot", depot, &line.to_string());
+                serde_json::json!({"name": depot, "kind": "git", "travelling": 0,
+                    "flows": flows, "elsewhere": []})
+            })
+            .collect();
+        let flows = serde_json::json!({"travelling": 0, "depots": flows, "unassigned": []});
+        for (call, result) in [("Groups", groups), ("Routes", routes), ("Flows", &flows)] {
+            self.answer(call, &serde_json::json!({"result": result}).to_string());
+        }
+    }
+
     /// What the yard answers to a file of `size` bytes put in parts of
     /// `part` bytes, as `PutBlobPart` answers: each part by its offset, with
     /// how many bytes the yard then holds, and the last with the file as
@@ -2662,6 +2717,106 @@ fn group_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
         status: 200,
         body: serde_json::json!({"result": {"was": was, "is": is}}).to_string(),
         chunk: None,
+    })
+}
+
+/// A depot of [`Yard::routed`] with its lines, each its flow's name, its bead
+/// type and its stages.
+pub type RoutedDepot<'a> = (&'a str, &'a [(&'a str, &'a str, &'a [&'a str])]);
+
+/// The routes in effect at a stage of a depot's line, as `Line` tells them:
+/// the one a plain task of the operator's takes, and the others by their
+/// first group. A yard-wide route is in effect where no route of the depot's
+/// own takes the same beads.
+fn routes_at(
+    routes: &[Value],
+    depot: &str,
+    flow_type: &str,
+    stage: &str,
+) -> (Option<Value>, Vec<Value>) {
+    let word = |route: &Value, key: &str| route[key].as_str().unwrap_or_default().to_string();
+    let beads = |route: &Value| {
+        ["type", "label", "originator"]
+            .map(|key| word(route, key))
+            .into_iter()
+            .chain([
+                route["bead_priority"].to_string(),
+                route["and_labels"].to_string(),
+            ])
+            .collect::<Vec<_>>()
+    };
+    let here: Vec<&Value> = (routes.iter())
+        .filter(|route| route["stage"] == stage)
+        .collect();
+    let own: Vec<&Value> = (here.iter().copied())
+        .filter(|route| route["depot"] == depot)
+        .collect();
+    let mut served: Vec<&Value> = (here.into_iter())
+        .filter(|route| match route["depot"].as_str() {
+            Some(of) => of == depot,
+            None => !own.iter().any(|own| beads(own) == beads(route)),
+        })
+        .filter(|route| ["", flow_type].contains(&word(route, "type").as_str()))
+        .collect();
+    let first = served.iter().position(|route| {
+        word(route, "label").is_empty()
+            && route["bead_priority"].is_null()
+            && ["", "any"].contains(&word(route, "originator").as_str())
+    });
+    let first = first.map(|at| served.remove(at).clone());
+    let others = (served.into_iter())
+        .map(|route| {
+            serde_json::json!({
+                "id": route["id"], "scope": scope(route), "filters": filters(route),
+                "group": word(route, "group").replace("{depot}", depot),
+            })
+        })
+        .collect();
+    (first, others)
+}
+
+/// A route's scope and its filters as `Line` words them.
+fn scope(route: &Value) -> &'static str {
+    match route["depot"].is_null() {
+        true => "yard-wide",
+        false => "this depot's own",
+    }
+}
+
+fn filters(route: &Value) -> Value {
+    let labels: Vec<&Value> = (route["label"].as_str().map(|_| &route["label"]).into_iter())
+        .chain(route["and_labels"].as_array().into_iter().flatten())
+        .collect();
+    serde_json::json!({
+        "type": route["type"].as_str().unwrap_or_default(),
+        "labels": labels,
+        "priority": route["bead_priority"].as_i64().map_or(String::new(), |p| format!("P{p}")),
+        "originator": route["originator"].as_str().unwrap_or_default(),
+    })
+}
+
+/// A route whole, as `Line` tells the one a plain task takes.
+fn line_route(route: &Value, depot: &str, groups: &Value) -> Value {
+    let link = |name: &Value, when: &Value| {
+        let name = name.as_str().unwrap_or_default().replace("{depot}", depot);
+        let group = (groups.as_array().into_iter().flatten()).find(|group| group["name"] == name);
+        let group = group.cloned().unwrap_or_default();
+        serde_json::json!({
+            "name": name, "when": when.as_str().unwrap_or_default(),
+            "runner": group["runner"].as_str().unwrap_or_default(),
+            "kind": group["config"]["kind"].as_str().unwrap_or_default(),
+            "model": group["config"]["model"].as_str().unwrap_or_default(),
+            "members": group["members"], "yard": group["config"]["peer"].as_str().unwrap_or_default(),
+        })
+    };
+    let chain: Vec<Value> = std::iter::once(link(&route["group"], &route["when"]))
+        .chain(
+            (route["else"].as_array().into_iter().flatten())
+                .map(|next| link(&next["name"], &next["when"])),
+        )
+        .collect();
+    serde_json::json!({
+        "id": route["id"], "scope": scope(route), "filters": filters(route), "chain": chain,
     })
 }
 

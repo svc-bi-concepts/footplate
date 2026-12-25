@@ -1016,7 +1016,8 @@ table says so.
 | `x`, `shift+x`, on Yard Notices | marks the oldest unread notice read; marks all of them |
 | `space`, `enter`, `.`, `cmd+c`, on a row of [the Yard view](#yard) | turns it on or off; opens its Edit; opens its ⋯ menu; copies its command: each where the row has it |
 | `g`, `cmd+r`, `cmd+backspace`, on a row of [Providers](#providers) | shows its groups; reads the limits again; removes its sign-in, once it has asked |
-| `up`, `down`, `g`, `cmd+backspace`, `n`, on [Routing](#routing) | the route before, after; shows its group; deletes it; makes a new one |
+| `up`, `down`, `enter`, `g`, on [Routing](#routing) | the stage or route before, after; opens the stage in Lines, or edits the yard-wide route; shows its group |
+| `cmd+backspace`, `n`, on a yard-wide stage of [Routing](#routing) | deletes the route; makes a new one |
 | `n`, on [Teammates](#teammates) | opens Invite… |
 | `n`, on [Agent Groups](#agent-groups) | opens New Group… |
 | `n`, in [Lines](#lines) | opens Add Depot…, but not in Build |
@@ -1444,8 +1445,8 @@ is the set-aside for this depot alone (`route add --depot`): it names that
 rule and its scope, and the yard-wide rule itself is never named as changed,
 so every other depot that keeps it stands unmoved. A stage no rule serves
 takes a new rule the same way. A rule's filters and its chain's conditions are
-not edited here; the yard's default routes are [Yard](#yard)'s Routing, and
-the rest stay at a terminal.
+not edited here; the yard-wide routes are edited in [Yard](#yard)'s
+[Routing](#routing), and the rest stay at a terminal.
 
 ## Build
 
@@ -1767,8 +1768,8 @@ you selected in the file. The focus goes to the line, and what you send
 carries the Build line of the stage picked.
 
 Where the panel has no **Group** to pick from, a stage's group is
-changed by **Served By…** on the drawer's Group tab. Default routes are edited
-under [Yard](#yard) in Routing.
+changed by **Served By…** on the drawer's Group tab. Yard-wide routes are edited
+under [Yard](#yard) in [Routing](#routing), which lists every depot's as well.
 
 ### Comparing the two sources
 
@@ -2319,33 +2320,54 @@ panel back as it shuts, with what was changed there.
 
 ### Routing
 
-Where beads go: the yard's own routes, which a depot follows where it has none
-of its own with the same filters, and of those the ones that name an agent
-group. Its stages stand under the entry in the list, each with its count and a
-mark for whether a plain task is taken there now (green), waits, or cannot be
-told. A press on a stage shows its routes, and the head says the same in
-words: `10 routes, a plain task waits`.
+Who works each stage of every line. A route is a rule of the yard: it names a
+stage, the beads it takes and the groups they go to. **Yard-wide** routes serve
+every depot that has none of its own with the same filters; a depot's own serve
+that depot alone. The entry counts all of them: `74 routes · 8 depots · 9
+lines`.
 
-A yard whose routes are all its depots' own says so: `No yard-wide routes. Each
-line has its own: 71 routes in 6 lines. Open a line under Lines to see who
-works each station.`, where `Lines` opens [Lines](#lines), and its entry in the
-list says `None yard-wide · 71 in lines`.
+Under the entry the list has the stages of the yard-wide routes under
+**Yard-Wide**, where the yard has some, then **Depots**, each with how many
+routes are its own. `tab`, `up` and `down` walk what is on the page.
 
-A stage's routes are one table, in the order the yard tries them:
+**A depot** has a table for each of its lines, with its stages in the line's
+order. A stage says:
 
-- **Takes** is what the route takes: `P0 beads`, `Label claude`, `Type task`,
-  or `A plain task` where it asks for nothing. A route that names no
-  originator takes the operator's beads alone.
-- **Goes To** is its groups left to right, each tried where the one before did
-  not take the bead, with what the yard says of it now: `Takes now`, `Held ·
-  Weekly over pace`, `Held · machine load 82%`, `Paused`, `Used up until
-  16:07`, `Not known now`. A group past those the yard would try now says
-  nothing. Under the pointer stand its condition as typed and the yard's
-  reason.
+- **Goes To**: who takes a plain task of the operator's there, a bead that asks
+  for nothing special. Its groups stand left to right, each tried where the one
+  before did not take the bead, with its condition (`while Weekly<80`), what
+  the yard says of it now (`Takes now`, `Held · machine load 82%`, `Paused`,
+  `Used up until 16:07`, `Not known now`) and what it is: the harness and the
+  model, `people: jo, sam`, `a script`, or another yard. A chain that ends in a
+  wait says `Waits`.
+- **Route**: `This depot's own` or `Yard-wide`; whose beads it takes
+  (`Everyone's beads`, `Only the operator's beads`, `Only sam's beads`); and
+  `In place of the yard-wide one` where a yard-wide route with the same filters
+  stands behind it, which says so on its own page too.
+- `2 More Routes` where the stage has more. A press lists them all in the order
+  the yard tries them, each with what it takes.
 
-`up` and `down` walk the routes. The ⋯ menu has **Show Group** (`g`), **Copy
-Command** (`cmd+c`, `yardr route list --stage <stage>`), **Edit Links…**
-(Enter, or a double click) and, in red, **Delete Route…** (`cmd+backspace`).
+`No route: beads wait here`, in red, is a stage that nobody works; the last
+stage of a line says `Ends the line`. `No route takes the operator's plain
+tasks` is a stage that serves only some beads: its routes say which. A route at
+a stage that none of the depot's lines has stands under **Outside the Lines**.
+
+A press on a stage, or Enter, opens it in [Lines](#lines), with its
+[drawer](#a-depots-line) beside the line. The arrow at the drawer's head, or
+`esc`, leads back to where you were in Routing. The ⋯ menu has **Open Stage**,
+**Show Group** (`g`) and **Copy Command** (`cmd+c`, `yardr route list --depot
+<depot>`). A depot's own route is not changed here but on the drawer's Group tab
+([Choosing what serves a stage](#choosing-what-serves-a-stage)) or in
+[Build](#build).
+
+**A stage under Yard-Wide** has its routes as one table, in the order the yard
+tries them. **Takes** is what each takes (`P0 beads`, `Label claude`, `Type
+task`, or `A plain task`) and whose beads. **Goes To** is as above. The mark in
+the list, and the head in words, say what becomes of a plain task there: it is
+taken (green), waits, or cannot be told. Under the pointer stand a group's
+condition as typed and the yard's reason. Here the ⋯ menu also has **Edit
+Links…** (Enter, or a double click) and, in red, **Delete Route…**
+(`cmd+backspace`).
 
 - **Edit Links…** floats a panel with a line for each group: **First** and
   **Then**, the group, its condition (`Always` where it has none) and × to
@@ -2364,10 +2386,15 @@ Command** (`cmd+c`, `yardr route list --stage <stage>`), **Edit Links…**
 
 Each is written at once, with no card, and held to the route as it was read:
 where it changed since, the yard refuses and its words stand in the panel, or
-at the row. The notice's **Undo**, or `cmd+z`, puts the last one back, once. A
-depot's own routes are not listed: a stage's group in a depot is changed on
-the context drawer's Group tab ([Choosing what serves a
-stage](#choosing-what-serves-a-stage)) or in [Build](#build).
+at the row. The notice's **Undo**, or `cmd+z`, puts the last one back, once.
+
+What the page cannot show it says, each in its own way: `Asking the yard`; that
+the read failed, with the yard's words, **Try Again** and what was read before;
+**No Routes**, only where the yard has none at all, with who sets them; that the
+yard is too old to say; and that a yard tells its routes to its operator alone.
+A yard that does not say who takes a plain task leaves that out, and the routes
+stand without it. Another yard opens on Routing too, on the depot and the stage
+of the same name where it has them.
 
 ### Agents & You
 

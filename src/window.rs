@@ -3,7 +3,7 @@
 //! (model.rs); this file draws it and makes the calls the model asks for.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -74,6 +74,7 @@ mod providers;
 mod rail;
 mod renderer;
 mod route_edit;
+mod routing;
 mod screen;
 mod seen;
 mod shellcards;
@@ -1151,6 +1152,14 @@ pub struct Footplate {
     /// the list column: none for the first the yard's routes have, and one
     /// the routes no longer have reads as none. Kept as the entry is.
     agents_stage: Option<String>,
+    /// The depot picked on Routing, by its name, whatever the yard; none where
+    /// a stage of the yard-wide routes was.
+    routing_depot: Option<String>,
+    /// The stages of a depot's lines whose routes stand open on Routing, each
+    /// by the depot and its key (`routing::StageRow`).
+    routing_opened: BTreeSet<(String, String)>,
+    /// The stage opened in Lines from Routing, and the way back.
+    from_routing: Option<routing::FromRouting>,
     /// The "…" menu that stands open, by the key its control gives it: a
     /// band's of the Agents view (a Providers row's, or `group <name>` for
     /// an agent group's), a Decide band's, or `yard <name>` for a yard
@@ -2118,6 +2127,9 @@ impl Footplate {
             },
             agents_entry: YardEntry::default(),
             agents_stage: None,
+            routing_depot: None,
+            routing_opened: BTreeSet::new(),
+            from_routing: None,
             providers_menu: None,
             menu_point: None,
             open_menu: None,
@@ -2403,6 +2415,8 @@ impl Render for Footplate {
         self.sync_operator(cx);
         // So does Depots, for the yard's depots.
         self.sync_depots(cx);
+        // And Routing, for the line of the depot it shows.
+        self.sync_routing(cx);
         #[cfg(debug_assertions)]
         {
             self.shot_depots(window, cx);
@@ -2670,7 +2684,8 @@ impl Render for Footplate {
                 // One just added is listed once the list is read again.
                 self.depots.reading() || self.depot_names().contains(name)
             } else {
-                self.routes_walked() && self.route_ids().contains(name)
+                self.routes_walked()
+                    && (self.route_ids().contains(name) || self.stage_keys().contains(name))
             };
             if !held {
                 self.agents_group_scroll_to = None;
@@ -2804,6 +2819,7 @@ mod tests {
     mod read_first;
     mod rename_line;
     mod route_rows;
+    mod routing;
     mod seams;
     mod settings_pane;
     mod stage_drafts;
@@ -30251,15 +30267,15 @@ yardr.dev
         assert!(!drawn(cx, "agents group builders"));
     }
 
-    /// The third entry is the yard's own routes, those with no depot, that
-    /// name an agent group: their stages stand under the entry in the list
+    /// The third entry has the yard-wide routes, those with no depot,
+    /// whoever they go to: their stages stand under the entry in the list
     /// column, in the order the flows serve them and then the stages no flow
     /// has, each with its count, and the page is one stage's routes, the
     /// first's until another is picked, the stage named in the pane's head
     /// with its count of routes. Each route is a band that says what it
     /// takes and holds its links left to right up to a `wait`, with no link
-    /// of its own for the wait. A route of a depot's own is not drawn, nor
-    /// one to a person's group alone, and no line says more under the bands.
+    /// of its own for the wait. A route of a depot's own is not among them,
+    /// and no line says more under the bands.
     /// A yard that says nothing of now (one from before `now`, as this one)
     /// draws no lamp, no state line and no answer in the head.
     #[gpui::test]
@@ -30317,19 +30333,13 @@ yardr.dev
         let routes = |cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| {
                 let m = v.model.as_ref().unwrap();
-                let groups = m.groups().unwrap();
-                agents::by_stage(
-                    (m.routes().unwrap())
-                        .iter()
-                        .filter(|route| agents::agent_route(route, groups)),
-                    &agents::stage_order(m.depots()),
-                )
-                .into_iter()
-                .map(|(stage, rows)| {
-                    let ids: Vec<String> = rows.iter().map(|route| route.id.clone()).collect();
-                    (stage.to_string(), ids)
-                })
-                .collect::<Vec<_>>()
+                agents::by_stage(m.routes().unwrap(), &agents::stage_order(m.depots()))
+                    .into_iter()
+                    .map(|(stage, rows)| {
+                        let ids: Vec<String> = rows.iter().map(|route| route.id.clone()).collect();
+                        (stage.to_string(), ids)
+                    })
+                    .collect::<Vec<_>>()
             })
         };
         let ids = |list: &[&str]| list.iter().map(|id| id.to_string()).collect::<Vec<_>>();
@@ -30337,7 +30347,7 @@ yardr.dev
             routes(cx),
             [
                 ("new".to_string(), ids(&["r-1", "r-2", "r-3"])),
-                ("review".to_string(), ids(&["r-6"])),
+                ("review".to_string(), ids(&["r-4", "r-6"])),
                 ("alpha".to_string(), ids(&["r-5"])),
             ]
         );
@@ -30392,15 +30402,16 @@ yardr.dev
             Some("review")
         );
         wait(cx, "review's routes", |cx| drawn(cx, "agents route r-6"));
-        assert!(!drawn(cx, "agents route r-4"));
         assert!(!drawn(cx, "agents route r-5"));
+        // A route to people is a route as any other.
+        assert!(drawn(cx, "agents route r-4 link 0 name: elders"));
         let (line, band) = (
             bounds_of(cx, "agents head stage"),
-            bounds_of(cx, "agents route r-6"),
+            bounds_of(cx, "agents route r-4"),
         );
         assert!(line.bottom() <= band.top() + px(1.));
 
-        // A yard with no default route says so in one line.
+        // A yard with no yard-wide route has its depots' alone.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Providers", &providers_answer(""));
@@ -30413,8 +30424,9 @@ yardr.dev
         click_on(cx, "agents tile");
         wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
         click_on(cx, "agents entry routing");
-        assert!(drawn(cx, "agents routes none"));
-        assert!(!drawn(cx, "agents route r-own"));
+        wait(cx, "the depot", |cx| drawn(cx, "routing depot web"));
+        assert!(drawn(cx, "routing outside r-own"));
+        assert!(!drawn(cx, "agents routes none"));
         assert!(!drawn(cx, "agents stage new"));
 
         // Keep the current-yard state and the unknown-link case on this
@@ -30520,7 +30532,10 @@ yardr.dev
         wait(cx, "the bands", |cx| drawn(cx, "agents route r-10"));
         // The head: the stage, ten routes, the answer for a plain task.
         assert!(drawn(cx, "agents head stage"));
-        assert!(drawn(cx, "agents quiet: 10 routes, a plain task waits"));
+        assert!(drawn(
+            cx,
+            "agents quiet: 10 routes, the operator's plain tasks wait"
+        ));
         let (title, stage, quiet, new) = (
             bounds_of(cx, "agents title"),
             bounds_of(cx, "agents head stage"),
@@ -30644,7 +30659,10 @@ yardr.dev
         click_on(cx, "agents tile");
         click_on(cx, "agents tile");
         wait(cx, "builders takes", |cx| {
-            drawn(cx, "agents quiet: 10 routes, a plain task goes to builders")
+            drawn(
+                cx,
+                "agents quiet: 10 routes, the operator's plain tasks go to builders",
+            )
         });
         assert!(drawn(cx, "agents stage new lamp Ok"));
     }
@@ -31072,7 +31090,7 @@ yardr.dev
         wait(cx, "the bands", |cx| drawn(cx, "agents route r-10"));
         assert!(drawn(
             cx,
-            "agents quiet: 10 routes, who takes a plain task is not known"
+            "agents quiet: 10 routes, who takes the operator's plain tasks is not known"
         ));
         assert!(drawn(cx, "agents route r-10 link 0 state: Not known now"));
         assert!(drawn(cx, "agents route r-10 link 1"));
