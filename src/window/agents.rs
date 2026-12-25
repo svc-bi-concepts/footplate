@@ -5065,6 +5065,7 @@ impl Footplate {
             Layer::Adding,
             Layer::DepotForm,
             Layer::NewGroup,
+            Layer::Assign,
         ]) {
             self.show_keys = false;
         }
@@ -5073,13 +5074,15 @@ impl Footplate {
             self.sync_adding(window, cx);
             self.sync_depot_form(window, cx);
             self.sync_new_group(window, cx);
+            self.sync_assign(window, cx);
             return;
         }
         let want = self.about.is_some()
             || self.feedback.is_some()
             || in_dialog(self.adding.as_ref())
             || self.depots.form.is_some()
-            || self.new_group.is_some();
+            || self.new_group.is_some()
+            || self.assign.is_some();
         let open = window.has_active_dialog(cx);
         if want && !open {
             let weak = cx.entity().downgrade();
@@ -5117,6 +5120,8 @@ impl Footplate {
                     view.update(cx, |this, cx| {
                         this.new_group_dialog(dialog, weak.clone(), palette, window, cx)
                     })
+                } else if let Some(form) = this.assign.as_ref() {
+                    this.assign_dialog(dialog, form, weak.clone(), palette, window, cx)
                 } else {
                     dialog
                 }
@@ -5138,6 +5143,7 @@ impl Footplate {
         self.sync_adding(window, cx);
         self.sync_depot_form(window, cx);
         self.sync_new_group(window, cx);
+        self.sync_assign(window, cx);
     }
 }
 

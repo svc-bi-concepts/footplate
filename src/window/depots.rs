@@ -21,8 +21,8 @@ use gpui::{
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, IconName};
 
-pub(crate) use form::DepotForm;
 pub(super) use form::harnesses;
+pub(crate) use form::{DepotForm, WIDE as FORM_WIDE, named};
 
 use super::access::{cell, columns, heads, laid, row_room, said};
 use super::agents::{

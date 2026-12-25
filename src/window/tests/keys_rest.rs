@@ -55,6 +55,7 @@ fn under(layer: Layer) -> Under {
         | Layer::Adding
         | Layer::DepotForm
         | Layer::NewGroup
+        | Layer::Assign
         | Layer::Screen
         | Layer::Menu
         | Layer::Image
@@ -98,7 +99,7 @@ fn own(layer: Layer) -> &'static [&'static str] {
         Layer::Switcher => &["ChoiceUp", "ChoiceDown", "enter", "Decide"],
         Layer::GoTo => &["up", "down", "enter", "tab", "shift-tab"],
         // Its button, or another line of the field that has the keys.
-        Layer::Feedback | Layer::Adding | Layer::DepotForm | Layer::NewGroup => {
+        Layer::Feedback | Layer::Adding | Layer::DepotForm | Layer::NewGroup | Layer::Assign => {
             &["enter", "secondary-enter"]
         }
         // A form's Save, and a question's button.
@@ -271,6 +272,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         adding,
         depot_form,
         new_group,
+        assign,
         screen,
         picture_menu,
         image,
@@ -349,6 +351,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         (Layer::Adding, adding),
         (Layer::DepotForm, depot_form),
         (Layer::NewGroup, new_group),
+        (Layer::Assign, assign),
         (Layer::Screen, screen),
         (Layer::Menu, menu || card_menu || picture_menu),
         (Layer::Image, image),
@@ -586,6 +589,9 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
         Layer::NewGroup => {
             entry(cx, "groups", "agents entry groups");
             view.update_in(cx, |v, window, cx| v.stand_new_group(window, cx));
+        }
+        Layer::Assign => {
+            view.update_in(cx, |v, window, cx| v.stand_assign(Vec::new(), window, cx));
         }
         Layer::Screen => view.update_in(cx, |v, window, cx| {
             v.open_screen("s-1".into(), window, cx);

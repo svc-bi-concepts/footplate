@@ -191,6 +191,7 @@ impl Footplate {
             Layer::Adding,
             Layer::DepotForm,
             Layer::NewGroup,
+            Layer::Assign,
         ])
     }
 

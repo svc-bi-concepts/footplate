@@ -563,6 +563,7 @@ impl Footplate {
             Layer::Adding,
             Layer::DepotForm,
             Layer::NewGroup,
+            Layer::Assign,
             Layer::FirstRun,
             Layer::Away,
         ])

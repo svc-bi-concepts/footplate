@@ -937,6 +937,7 @@ through a shell:
 | the `yardr` on this machine, by its whole path: `depot list` as the Depots page shows and when the yard says a depot changed; `depot show`, `flow show` and `flow list` as one is edited; `depot add`, `depot add --clone`, `depot init`, `depot flow` and `depot rm` on a click; each with `--json` and with you as its `--actor` | [the yard's depots](window.md#depots) |
 | the `yardr` on this machine, by its whole path: `harness show` for the harness of a group of agents that New Group… asks for, and `group add` on a click; each with `--json` and with you as its `--actor` | [a new group](window.md#agent-groups) |
 | the `yardr` on this machine, by its whole path: `bead show`, with `--json`, while a bead that another yard has is open | [where that bead is](window.md#the-bead-sidebar) |
+| the `yardr` on this machine, by its whole path: `flow list` as the form for beads with no flow opens; `bead show`, `bead update` and `bead advance` on its Assign, and for a new line what New Line… runs; each with `--json` and with you as its `--actor` | [beads with no flow](window.md#lines) |
 | a maker's installer that yardr names, on a Mac (Claude Code's `install <version>`) | Install on a harness's row |
 | yardr's installer, `https://yardr.dev/install.sh` | Install yardr, where there is none |
 | your login shell, `$SHELL -l -c 'command -v yardr'`, under a timeout | [looking for yardr](#yardr-a-dependency), where the first three steps found none |

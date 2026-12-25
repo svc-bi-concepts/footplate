@@ -854,6 +854,28 @@ keeps, the panel says so (`No beads held.`) and the pick stays, so a filter
 is never on unseen. The pick is kept for the run of the window. No choice
 opens anything: Decide stays the place to act on what waits on you.
 
+A bead travels with no flow because it has no depot. **Assign…** in its row
+under **No Flow** puts it on a line: you pick the depot, and the depot's line
+for beads of that type stands picked, or its own. **Assign All…** at the head
+does the same for all of them at once, as **Assign…** does in All Depots.
+
+- **New Line…**, the last of the lines, makes one there and then, with a name
+  and what it starts as ([A new line](#a-new-line)). Beside a line of the
+  depot's own, the new one is for the beads of the type it is named after.
+- **New Depot…**, the last of the depots, asks for a depot in its own dialog
+  first ([Depots](#depots)); the bead's form then goes on with it.
+
+A bead keeps the stage it is at where the line has it, and starts at the line's
+first stage where not. One whose type would send it to another line of the depot
+gets a type that does not; the form says which before you press **Assign**.
+There is no Undo: a bead can go to another depot later, but not back to No Flow.
+Where one of several can't go, the form stays open with the ones that are left
+and says why.
+
+A yard at an address doesn't take this from here. The button is then **Ask
+Yardmaster**, which writes what you picked in the yardmaster's line, for you to
+send.
+
 **Arrivals** is one table of the beads under way by when each is expected,
 with its stage, its depot and how it stands. Over it a line says how many wait
 for you, and opens Decide.

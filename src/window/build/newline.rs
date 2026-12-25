@@ -70,6 +70,22 @@ pub(crate) struct Stood {
     plugin: bool,
 }
 
+/// What a new line can start as: the smallest, or a copy of a flow of `store`.
+/// `selector` is what their selectors begin with.
+pub(crate) fn starts_choices(store: &[String], selector: &str) -> Vec<Choice> {
+    let copies = store.iter().map(|flow| {
+        Choice::new(
+            flow.clone(),
+            format!("Copy of {flow}"),
+            format!("{selector} copy {flow}"),
+        )
+    });
+    [Choice::new("", SMALLEST, format!("{selector} smallest"))]
+        .into_iter()
+        .chain(copies)
+        .collect()
+}
+
 fn starts_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {
     Picker::new(
         search,
@@ -89,7 +105,7 @@ fn starts_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
 /// Any flow the yard lists holds its name, one of a repository too: `flow
 /// set` would replace a store flow, and a store flow stands in front of a
 /// repository's of its name wherever a depot or a bead names it.
-fn name_held(name: &str, flows: &[ListedFlow]) -> Result<(), String> {
+pub(crate) fn name_held(name: &str, flows: &[ListedFlow]) -> Result<(), String> {
     add::check_name(name)?;
     match flows.iter().any(|flow| flow.name == name) {
         true => Err(format!("There is already a flow called {name}.")),
@@ -118,7 +134,7 @@ pub(crate) fn first_line_depot(model: &Model) -> Option<&str> {
 }
 
 /// The flows that `depots` follow, each once.
-fn followed_flows(depots: &[FlowDepot]) -> Vec<ListedFlow> {
+pub(crate) fn followed_flows(depots: &[FlowDepot]) -> Vec<ListedFlow> {
     let mut flows: Vec<ListedFlow> = Vec::new();
     for flow in depots.iter().flat_map(|depot| &depot.flows) {
         if !flows
@@ -152,11 +168,11 @@ fn followed(
 /// A line that is asked for: the depot and the type of its beads it is for
 /// (empty for its own), its name, and the store flow it starts as a copy of
 /// (empty for the smallest line).
-struct Wanted {
-    depot: String,
-    kind: String,
-    name: String,
-    copy: String,
+pub(crate) struct Wanted {
+    pub(crate) depot: String,
+    pub(crate) kind: String,
+    pub(crate) name: String,
+    pub(crate) copy: String,
 }
 
 /// The store flow `name` whole, to be written under another name: its text, and
@@ -179,7 +195,7 @@ pub(super) fn store_line(
 /// Makes the flow and points the depot at it. The depot is pointed last, so
 /// that no bead meets half a line, and a refusal on the way takes the new flow
 /// back out.
-fn make_line(
+pub(crate) fn make_line(
     client: &Client,
     yardr: &Yardr,
     wanted: &Wanted,
@@ -440,15 +456,11 @@ impl Footplate {
         let Some(form) = &mut self.build_new_line else {
             return;
         };
-        let mut choices = vec![Choice::new("", SMALLEST, "new line smallest")];
-        let flows = form.flows.iter().flatten().flatten();
-        choices.extend(flows.filter(|flow| flow.source == "store").map(|flow| {
-            Choice::new(
-                flow.name.clone(),
-                format!("Copy of {}", flow.name),
-                format!("new line copy {}", flow.name),
-            )
-        }));
+        let store: Vec<String> = (form.flows.iter().flatten().flatten())
+            .filter(|flow| flow.source == "store")
+            .map(|flow| flow.name.clone())
+            .collect();
+        let choices = starts_choices(&store, "new line");
         let chosen = form.copy.clone();
         form.starts
             .sync(choices, &chosen, starts_picker, window, cx);
