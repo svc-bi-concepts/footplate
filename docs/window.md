@@ -22,12 +22,22 @@ three rings at the most, for the providers used furthest; a yard with one
 provider has its percent inside the ring. Under the pointer they say, from
 the outer ring in, whose each is, which window it is, how far it is used, whether that is over the pace
 the yard would have it at, and when it resets, and how many providers have no
-ring. A press opens the panel beside them: each provider with its plan, when
-the yard last told of it, and every window with its bar,
-its pace and its reset, a model's own windows under the model's name. **Open
-Providers** goes to [the page](#providers) where a provider is turned off or
-signed in. While the yard is away the rings are dimmed and say what it last
-told.
+ring. A press opens the panel beside them, where every provider says the same
+things in the same places: its plan and how new its numbers are, whose login
+it is with the groups and crew that work on it, and every window with its bar,
+its pace and its reset, a model's own windows under the model's name. A
+provider read under two logins has a card for each, or one where both say the
+same. The providers are asked anew as the panel opens and while it stands, and
+every ten minutes for the rings.
+
+**Sign In Again…** on a card, or **Sign In…** where the yard is not signed in
+to a provider your agents use, has the yard file its card, which opens in
+[Decide](#decide) and leads you through the login; nothing is typed in the
+panel. While that card waits, **Open in Decide** stands in its place. A group's
+own login is in the group's env file, on the yard's machine, so its card has no
+such button. **Open Providers** goes to [the page](#providers) where a provider
+is turned off as well. While the yard is away the rings are dimmed and say what
+it last told.
 
 Beside the rail stands the place's list, and beside that the pane with what
 you opened in it. **View ▸ Hide Sidebar** (`ctrl+cmd+s` on a Mac, `ctrl+b`
@@ -2221,7 +2231,8 @@ back. A row of several harnesses has no switch; its menu turns each off or on.
 The ⋯ menu has:
 
 - **Show Groups** (`g`): Agent Groups, at the first of the provider's groups.
-- **Refresh Limits** (`cmd+r`): reads the plans and windows again.
+- **Refresh Limits** (`cmd+r`): asks the provider for its plan and windows
+  again.
 - **Sign In Again…**, whatever the yard believes of the sign-in; **Open in
   Decide** while its card is open.
 - **Remove Kimi's Sign-In…** (`cmd+backspace`), in red, where the harness is

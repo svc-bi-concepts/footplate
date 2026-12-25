@@ -37,7 +37,7 @@ use super::yard::YardEntry;
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
-use crate::model::{self, Model, Need, ProviderStep, StepCard};
+use crate::model::{self, AMBIENT, Model, Need, ProviderStep, StepCard};
 use crate::select::{self, Tooltip};
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
 
@@ -62,7 +62,7 @@ const UNSTAGED: &str = "No stage uses it yet";
 const UNSTAGED_AFTER: &str = "no stage uses it yet";
 
 /// What stands for a step whose card is open: a press opens it.
-const OPEN_IN_DECIDE: &str = "Open in Decide";
+pub(crate) const OPEN_IN_DECIDE: &str = "Open in Decide";
 
 /// What a kind says that is not on the yard's machine and that the yard has
 /// the file to install from.
@@ -533,7 +533,7 @@ pub(crate) fn need_head<'a>(need: &Need<'a>, providers: &'a Providers) -> &'a st
 /// and any other word as it came.
 pub(crate) fn login_words(login: &str) -> &str {
     match login {
-        "ambient" => "this machine's login",
+        AMBIENT => "the yard's login",
         login if login.starts_with("env:") => "a group's own login",
         login => login,
     }
@@ -4061,7 +4061,7 @@ mod tests {
     /// came. No hash is shown.
     #[test]
     fn a_login_is_named_in_words_and_never_by_its_hash() {
-        assert_eq!(login_words("ambient"), "this machine's login");
+        assert_eq!(login_words(AMBIENT), "the yard's login");
         assert_eq!(
             login_words("env:9b1e4f0c2a7d83e5f61b04c9d2e7a3f58c0b19d46e2f7a83c5d0e19b4f6a2c71"),
             "a group's own login"

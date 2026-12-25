@@ -1468,6 +1468,43 @@ pub struct ProviderLimits {
     /// for an answer.
     #[serde(default)]
     pub unknown: String,
+    /// The groups whose own login this is, where the window knows them: the
+    /// yard's store names a login by a digest alone, so they are told by the
+    /// group a fresh read was made for ([`Client::limits`]).
+    #[serde(skip)]
+    pub groups: Vec<String>,
+}
+
+/// One entry of `Limits`: a provider as its source answers now, and not as
+/// the daemon last told it ([`ProviderLimits`]).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LimitsEntry {
+    /// The provider as the sources name it; empty for a group's own read.
+    #[serde(default)]
+    pub provider: String,
+    /// The group whose login was read; empty for the yard's own login.
+    #[serde(default)]
+    pub group: String,
+    /// The provider's report; none where nothing is known.
+    #[serde(default)]
+    pub limits: Option<LimitsReport>,
+    /// Why nothing is known, in a line.
+    #[serde(default)]
+    pub limits_unknown: String,
+}
+
+/// A provider's report in a [`LimitsEntry`].
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LimitsReport {
+    #[serde(default)]
+    pub source: String,
+    /// When the source was asked: every read of one minute shares an answer.
+    #[serde(default)]
+    pub asked_at: String,
+    #[serde(default)]
+    pub plan: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub windows: Vec<LimitWindow>,
 }
 
 /// One usage window of a provider. A provider says how far it is used as a
@@ -1611,6 +1648,10 @@ pub struct GroupConfig {
     /// The linked yard a peer group sends its beads to.
     #[serde(default, deserialize_with = "or_default")]
     pub peer: String,
+    /// The path of the env file the group's sessions carry, which may hold a
+    /// login of its own; never what the file holds.
+    #[serde(default, deserialize_with = "or_default")]
+    pub env_file: String,
 }
 
 impl GroupConfig {
@@ -6089,6 +6130,38 @@ impl Client {
         self.answer("ProviderStatus", json!({}))
     }
 
+    /// How far each provider the yard burns is used now: its sources are
+    /// asked, for up to 30 seconds, where [`Client::provider_status`] says
+    /// what the daemon last told of them, which can be a day old. The yard
+    /// asks each at most once a minute and shares the answer. First under the
+    /// yard's own login, then once for each of `groups` under that group's; a
+    /// group whose read fails has an entry that says why, and the whole read
+    /// fails where the first does. It changes nothing in the store. The
+    /// operator's to read, as the status is.
+    pub fn limits(&self, groups: &[String]) -> Result<Vec<LimitsEntry>> {
+        #[derive(Default, Deserialize)]
+        struct Limits {
+            #[serde(default, deserialize_with = "or_default")]
+            limits: Vec<LimitsEntry>,
+        }
+        let ask = |args: Value| -> Result<Limits> { self.answer("Limits", args) };
+        let mut entries = ask(json!({}))?.limits;
+        for group in groups {
+            match ask(json!({ "group": group })) {
+                Ok(read) => entries.extend(read.limits.into_iter().map(|entry| LimitsEntry {
+                    group: group.clone(),
+                    ..entry
+                })),
+                Err(err) => entries.push(LimitsEntry {
+                    group: group.clone(),
+                    limits_unknown: err.to_string(),
+                    ..Default::default()
+                }),
+            }
+        }
+        Ok(entries)
+    }
+
     /// Every group of the yard in the store's order, with its runner, its
     /// config (the model, the prompt and the login it names), its limit and,
     /// for a manual group, its members: what the Agents view's Agent groups
@@ -7222,6 +7295,7 @@ const READS: &[&str] = &[
     "Prime",
     "Providers",
     "ProviderStatus",
+    "Limits",
     "Groups",
     "Routes",
     "DevicePairState",
@@ -11609,6 +11683,81 @@ mod tests {
         assert!(matches!(
             old.client().provider_status(),
             Err(Error::Refused { message, .. }) if message == "no such method ProviderStatus"
+        ));
+    }
+
+    /// What the yard documents for `Limits` (docs/api.md): no arguments for
+    /// the yard's own login, then the group for each that has its own. A
+    /// provider that fails is an entry with its words, and so is a group
+    /// whose read the yard refused; the machine's own load is no entry.
+    #[test]
+    fn limits_come_for_the_yard_s_login_and_each_group_s_own() {
+        let yard = Yard::start();
+        yard.answer(
+            "Limits",
+            r#"{"result": {
+                "limits": [
+                    {"provider": "claude", "kinds": ["claude"], "burned_by": ["group builders"],
+                     "limits": {"source": "aiquokka", "provider": "Claude",
+                        "asked_at": "2026-10-08T09:30:00Z", "plan": "max",
+                        "windows": [{"label": "5h", "target_percent": 40, "used_percent": 24,
+                                     "resets_at": "2026-10-08T09:30:00Z"}]}},
+                    {"provider": "codex", "kinds": ["codex"],
+                     "limits_unknown": "source aiquokka: not logged in"}],
+                "sources": [{"source": "machine", "limits": {"source": "machine", "windows": []}}],
+                "unmapped": ["grok"], "head": 367}}"#,
+        );
+        yard.answer_for(
+            "Limits",
+            "group",
+            "builders",
+            r#"{"result": {"limits": [{"kind": "claude", "group": "builders",
+                "limits": {"source": "aiquokka", "asked_at": "2026-10-08T09:30:00Z",
+                           "plan": "team", "windows": null}}]}}"#,
+        );
+        yard.answer_for(
+            "Limits",
+            "group",
+            "gone",
+            r#"{"error": {"code": "not-found", "message": "group gone: not found"}}"#,
+        );
+        let read = yard
+            .client()
+            .limits(&["builders".to_string(), "gone".to_string()])
+            .unwrap();
+        assert_eq!(
+            yard.asked("Limits"),
+            [
+                json!({}),
+                json!({"group": "builders"}),
+                json!({"group": "gone"})
+            ]
+        );
+        let said: Vec<_> = (read.iter())
+            .map(|entry| {
+                let plan = entry.limits.as_ref().map(|report| report.plan.as_str());
+                (entry.provider.as_str(), entry.group.as_str(), plan)
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("claude", "", Some("max")),
+                ("codex", "", None),
+                ("", "builders", Some("team")),
+                ("", "gone", None),
+            ]
+        );
+        assert_eq!(
+            read[0].limits.as_ref().unwrap().windows[0].used_percent,
+            Some(24.)
+        );
+        assert_eq!(read[1].limits_unknown, "source aiquokka: not logged in");
+        assert_eq!(read[3].limits_unknown, "group gone: not found");
+        // A yard from before the call.
+        assert!(matches!(
+            Yard::start().client().limits(&[]),
+            Err(Error::Refused { message, .. }) if message == "no such method Limits"
         ));
     }
 

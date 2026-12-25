@@ -994,6 +994,76 @@ fn usage_status_shot(third: bool) -> String {
     status.to_string()
 }
 
+/// The usage panel's yard: Anthropic under the yard's login and under the
+/// reviewers' own, OpenAI, and Moonshot, which is not signed in and tells of
+/// nothing. The store holds yesterday's numbers; the providers say today's.
+fn usage_panel_shot(yard: &Yard) {
+    let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
+    let mut providers: serde_json::Value = serde_json::from_str(&providers_ledger_shot()).unwrap();
+    for kind in providers["result"]["kinds"].as_array_mut().unwrap() {
+        kind["installed"] = json!(true);
+        kind["ways"] = json!(["Subscription", "API key"]);
+        kind["signed_in"] = match kind["kind"].as_str() {
+            Some("kimi") => json!(""),
+            _ => json!("Subscription"),
+        };
+    }
+    yard.answer("Providers", &providers.to_string());
+    let group = |name: &str, kind: &str, env: &str| {
+        json!({"name": name, "runner": "herdr", "limit": 2,
+               "config": {"kind": kind, "env_file": env}})
+    };
+    yard.answer(
+        "Groups",
+        &json!({"result": [
+            group("builders", "claude", ""),
+            group("reviewers", "claude", "/home/jo/yard/reviewers.env"),
+            group("neon-reviewers", "codex", ""),
+            group("kimi-builders", "kimi", "")]})
+        .to_string(),
+    );
+    let claude = |weekly: u32, fable: u32, resets: i64| {
+        json!([{"label": "Weekly", "used_percent": weekly, "target_percent": 44,
+                "resets_at": at(resets)},
+               {"label": "Weekly Fable", "model": "Fable", "used_percent": fable,
+                "target_percent": 44, "resets_at": at(resets)}])
+    };
+    let codex = |weekly: u32| {
+        json!([{"label": "weekly", "used_percent": weekly, "target_percent": 67,
+                "resets_at": at(60 * 57)}])
+    };
+    let mut status: serde_json::Value = serde_json::from_str(&usage_status_shot(false)).unwrap();
+    let told = |provider: &str, login: &str, plan: &str, windows: serde_json::Value| {
+        json!({"source": "aiquokka", "provider": provider, "login": login,
+               "at": at(-60 * 26), "plan": plan, "windows": windows, "unknown": ""})
+    };
+    let max = "max/default_claude_max_20x";
+    status["result"]["limits"] = json!([
+        told("claude", "ambient", max, claude(47, 0, 60 * 99)),
+        told("claude", "env:4f1c", "team", claude(12, 3, 60 * 40)),
+        told("codex", "ambient", "prolite", codex(29))
+    ]);
+    yard.answer("ProviderStatus", &status.to_string());
+    let now = |plan: &str, windows: serde_json::Value| json!({"source": "aiquokka", "asked_at": at(0), "plan": plan, "windows": windows});
+    yard.answer(
+        "Limits",
+        &json!({"result": {"limits": [
+            {"provider": "claude", "limits": now(max, claude(61, 8, 60 * 99))},
+            {"provider": "codex", "limits": now("prolite", codex(35))},
+            {"provider": "kimi", "limits_unknown": "source aiquokka: not logged in"}]}})
+        .to_string(),
+    );
+    yard.answer_for(
+        "Limits",
+        "group",
+        "reviewers",
+        &json!({"result": {"limits": [
+            {"kind": "claude", "group": "reviewers",
+             "limits": now("team", claude(18, 3, 60 * 40))}]}})
+        .to_string(),
+    );
+}
+
 /// What the yard answers `ProviderStatus` in the Providers shots, with its
 /// times from now: the plans and usage windows the daemon told of Anthropic,
 /// OpenAI and GitHub, each window with its target, Moonshot's answer that
@@ -3175,6 +3245,7 @@ fn populate(yard: &Yard, state: &str) {
     }
     let named = state;
     // These shots differ only in what the window opens over the same yard.
+    let asked = state;
     let state = match state {
         "lines-lamps" => "lines-arrivals",
         // Over the sample routes, which take the place of its flows below.
@@ -3258,6 +3329,9 @@ fn populate(yard: &Yard, state: &str) {
     ) {
         yard.answer("Providers", &providers_ledger_shot());
         yard.answer("ProviderStatus", &usage_status_shot(true));
+    }
+    if asked == "rail-usage" {
+        usage_panel_shot(yard);
     }
     yard.answer(
         "Settings",
