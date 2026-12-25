@@ -2179,7 +2179,10 @@ erase are the command line's (`yardr page`), not the window's.
 runs its agents, who may reach it, and how this machine does. It opens with
 `cmd+shift+y` too, on the entry last shown while the window runs (Providers
 the first time), and `esc`, the key again or any other tile leaves it, with
-what was open before as it was.
+what was open before as it was. The entry is one choice for the window and not
+one for each yard: open another yard while Agent Groups shows, and you are on
+that yard's Agent Groups, as Work stays Work. Where the other yard has no such
+entry, its first one shows, and the one you chose is back in a yard that has it.
 
 Under the yard's name one row says how the yard stands (`Running`, `Stopped`,
 `Not answering`, `Not reached`, `Not paired`), with `You are not its operator`

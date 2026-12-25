@@ -1145,7 +1145,8 @@ pub struct Footplate {
     pages: pages::Pages,
     /// Which Yard view entry it shows. Shutting the view
     /// leaves it, so that the view opens again on the entry last shown in
-    /// this run of the window; it is kept nowhere else.
+    /// this run of the window; it is kept nowhere else. It is the window's
+    /// and no yard's: a switch keeps it, where the yard has it (`shown`).
     agents_entry: YardEntry,
     /// The stage whose routes the Routing entry shows, picked under it in
     /// the list column: none for the first the yard's routes have, and one
@@ -2784,6 +2785,9 @@ mod tests {
     mod ledger;
     mod line_writes;
     mod lines_flow;
+    // A real yardr's yard is reached by its socket.
+    #[cfg(unix)]
+    mod live_yard;
     mod menu_bar;
     mod menus_at;
     mod motions;

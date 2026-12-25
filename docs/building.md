@@ -1525,3 +1525,22 @@ against it and the fake yard, and no test fetches or runs a real yardr. One
 test that the gate does not run puts the same commands to a real yardr, in
 a home of its own (`a_real_yardr_takes_the_first_run_s_commands` in
 `src/setup.rs` says how).
+
+Moving a bead and editing a line are tried against a real yardr by one command,
+on Linux and on a Mac, which the gate does not run:
+
+    scripts/live-yard.sh
+
+It builds the tests, makes five throwaway yards in one new folder under `/tmp`,
+runs `src/window/tests/live_yard.rs` against them and takes them away, in
+about ten seconds once built. The window there is the real one on gpui's test
+platform, so nothing shows on the screen. It moves a bead, renames a stage and a
+line, adds and deletes a stage and takes each back, tries an edit over someone
+else's change, and switches between two yards with the same line; after each
+act the yard's own yardr is asked what stands. No agent, daemon, peer or edge
+is in it. It needs `python3`, and takes the yardr on the PATH, or the one
+`FOOTPLATE_REAL_YARDR` names by its whole path; `LIVE_YARD_BIN` names a test
+binary that is built already. Your own yard's open beads and flows are read
+before and after, and never written; the script refuses to make a yard inside
+its home. Where that yard's own work changed it meanwhile, its events are
+looked through for the name the test writes under.
