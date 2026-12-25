@@ -1871,6 +1871,7 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
         None if method == "DepotFile" => depot_file(&mut state, &args),
         None => line_write(&mut state, method, &args)
             .or_else(|| group_write(&mut state, method, &args))
+            .or_else(|| crew_write(&mut state, method, &args))
             .or_else(|| route_write(&mut state, method, &args)),
     };
     Some(scripted.or(written).unwrap_or_else(|| Reply {
@@ -1982,6 +1983,162 @@ fn group_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
         body: serde_json::json!({"result": {"was": was, "is": is}}).to_string(),
         chunk: None,
     })
+}
+
+/// What a session of the crew member `member` runs on, as the yard works it
+/// out: its row of the scripted `Crew`, whose `runs` (the stand-in's own key)
+/// holds what `Crew` does not tell a window (`args`, `fallback_model`,
+/// `provider`, `logins`), and its kind's of the scripted `Providers`, whose
+/// `burns` and whose presets' `args` are the stand-in's own too.
+fn crew_runs(member: &Value, kinds: &Value) -> Value {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    let kind = match text(&member["kind"]) {
+        kind if kind.is_empty() => "claude".to_string(),
+        kind => kind,
+    };
+    let known = (kinds.as_array().into_iter().flatten()).find(|row| row["kind"] == kind.as_str());
+    let runs = &member["runs"];
+    let args = match runs["args"].is_array() {
+        true => runs["args"].clone(),
+        false => serde_json::json!([]),
+    };
+    let preset = known
+        .and_then(|known| known["presets"].as_array())
+        .and_then(|presets| presets.iter().find(|preset| preset["args"] == args))
+        .map(|preset| text(&preset["label"]));
+    let provider = match text(&runs["provider"]) {
+        word if word.is_empty() => known.map(|known| text(&known["burns"])).unwrap_or_default(),
+        word => word,
+    };
+    let logins = match runs["logins"].is_array() {
+        true => runs["logins"].clone(),
+        false => serde_json::json!([{"user": "", "way": "program", "account": ""}]),
+    };
+    serde_json::json!({
+        "kind": kind, "model": text(&member["model"]), "effort": text(&member["effort"]),
+        "fallback_model": text(&runs["fallback_model"]), "args": args,
+        "preset": preset.unwrap_or_default(), "provider": provider, "logins": logins,
+    })
+}
+
+/// What the yard answers to `PutCrewSettings` where a test scripted no
+/// answer to it: a call without `expect` is the plan, which answers what the
+/// member runs on and what it would and writes nothing; one with it saves in
+/// the scripted `Crew`, with a `switch` where a session runs. The yard's
+/// checks are the ones the window must meet: a save of more than an effort
+/// alone is refused without `weighed`; a change of kind takes the old kind's
+/// settings away and names a preset where the new kind has any, and no other
+/// change names one; a save is refused where a field of `expect` reads
+/// otherwise now, and is answered where it stands already. None where no
+/// scripted `Crew` has the member, the scripted `Providers` is one from
+/// before the call (no `efforts`), or the call is another.
+fn crew_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
+    if method != "PutCrewSettings" {
+        return None;
+    }
+    let read: Value = serde_json::from_str(&state.answers.get("Providers")?.body).ok()?;
+    let kinds = read["result"]["kinds"].clone();
+    if !(kinds.as_array()?.iter()).any(|kind| kind["efforts"].is_array()) {
+        return None;
+    }
+    let reply = state.answers.get_mut("Crew")?;
+    let mut crew: Value = serde_json::from_str(&reply.body).ok()?;
+    let name = args["crew"].as_str()?;
+    let member = (crew["result"].as_array_mut()?.iter_mut()).find(|row| row["name"] == name)?;
+    let answer = |body: Value| {
+        Some(Reply {
+            status: 200,
+            body: body.to_string(),
+            chunk: None,
+        })
+    };
+    let refuse = |message: String| {
+        answer(serde_json::json!({"error": {"code": "error", "message": message}}))
+    };
+    let expect = &args["expect"];
+    let saves = expect.is_object();
+    let set = args["set"].as_object().cloned().unwrap_or_default();
+    let unset: Vec<&str> = (args["unset"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
+    let mut keys = set.keys().map(String::as_str).chain(unset.iter().copied());
+    if saves && !keys.all(|key| key == "effort") && args["weighed"] != serde_json::json!(true) {
+        return refuse(NOT_WEIGHED.to_string());
+    }
+    let was = crew_runs(member, &kinds);
+    if saves && was == expect["is"] && was != expect["was"] {
+        let switch = member["switch"].clone();
+        return answer(serde_json::json!({"result": {"was": was, "is": was, "switch": switch}}));
+    }
+    let mut now = member.clone();
+    let moves = set.get("kind").is_some_and(|kind| *kind != was["kind"]);
+    let presets = |kind: &Value| {
+        (kinds.as_array().into_iter().flatten())
+            .find(|row| row["kind"] == *kind)
+            .and_then(|row| row["presets"].as_array().cloned())
+            .unwrap_or_default()
+    };
+    if moves {
+        let mut args_now = serde_json::json!([]);
+        let offered = presets(&set["kind"]);
+        if !offered.is_empty() {
+            let picked = offered.iter().find(|row| row["label"] == args["preset"]);
+            let Some(picked) = picked else {
+                return refuse(format!(
+                    "crew member {name}: a change to {} names the permission preset its sessions start with",
+                    set["kind"]
+                ));
+            };
+            args_now = picked["args"].clone();
+        }
+        for key in ["model", "effort"] {
+            now[key] = serde_json::json!("");
+        }
+        let users: Vec<Value> = (was["logins"].as_array().into_iter().flatten())
+            .map(
+                |login| serde_json::json!({"user": login["user"], "way": "program", "account": ""}),
+            )
+            .collect();
+        now["runs"] = serde_json::json!({"args": args_now, "logins": users});
+    } else if !args["preset"].is_null() {
+        return refuse(format!(
+            "crew member {name}: a preset goes with a change of kind"
+        ));
+    }
+    for (key, value) in &set {
+        match key.as_str() {
+            "provider" => now["runs"]["provider"] = value.clone(),
+            key => now[key] = value.clone(),
+        }
+    }
+    for key in unset {
+        match key {
+            "provider" => now["runs"]["provider"] = serde_json::json!(""),
+            key => now[key] = serde_json::json!(""),
+        }
+    }
+    let is = crew_runs(&now, &kinds);
+    if !saves {
+        return answer(serde_json::json!({"result": {"was": was, "is": is, "switch": null}}));
+    }
+    for (half, reads) in [("was", &was), ("is", &is)] {
+        for (field, value) in reads.as_object()? {
+            if *value != expect[half][field] {
+                return refuse(format!(
+                    "crew member {name}: {half}.{field} is {value}, not the {} it was confirmed as: it changed since it was read, so read the change again and confirm that",
+                    expect[half][field]
+                ));
+            }
+        }
+    }
+    let switch = match now["state"] == "running" {
+        true => serde_json::json!({"at": "2026-10-08T09:30:00Z", "by": args["actor"]}),
+        false => Value::Null,
+    };
+    now["switch"] = switch.clone();
+    *member = now;
+    reply.body = crew.to_string();
+    answer(serde_json::json!({"result": {"was": was, "is": is, "switch": switch}}))
 }
 
 /// What the yard answers to `PutRoute` where a test scripted no answer to

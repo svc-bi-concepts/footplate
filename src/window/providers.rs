@@ -27,8 +27,8 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::{
-    BAND_GAP, MenuEntry, PanelSpots, Tone, band_shell, confirm_popover, dots_control, failed_edge,
-    kit_hang, menu_frame, switch_control, why_panel,
+    BAND_GAP, MenuEntry, MenuMore, PanelSpots, Tone, band_shell, confirm_popover, dots_control,
+    failed_edge, kit_hang, menu_frame, switch_control, why_panel,
 };
 use super::metrics::{LAMP_LINE_OFFSET, ROW_LAMP};
 use super::ui::{kit_link, text_measured};
@@ -1608,6 +1608,7 @@ pub(crate) fn provider_menu_entries(
             danger: false,
             disabled: false,
             act: Box::new(move |this, _, cx| this.show_provider_groups(&key, cx)),
+            more: MenuMore::default(),
         });
     }
     if key.starts_with("block ") {
@@ -1618,6 +1619,7 @@ pub(crate) fn provider_menu_entries(
             danger: false,
             disabled: false,
             act: Box::new(|this, _, cx| this.ask_limits_again(cx)),
+            more: MenuMore::default(),
         });
     }
     let mut need_sep = !entries.is_empty();
@@ -1637,6 +1639,7 @@ pub(crate) fn provider_menu_entries(
             danger: false,
             disabled: out,
             act: Box::new(move |this, _, cx| this.pull_provider(&kind, !on, cx)),
+            more: MenuMore::default(),
         });
     }
     for (kind, label) in &acts.sign_ins {
@@ -1650,6 +1653,7 @@ pub(crate) fn provider_menu_entries(
                 danger: false,
                 disabled: false,
                 act: Box::new(move |this, _, cx| this.open_card(bead.clone(), ask, cx)),
+                more: MenuMore::default(),
             });
             continue;
         }
@@ -1661,6 +1665,7 @@ pub(crate) fn provider_menu_entries(
             danger: false,
             disabled: out,
             act: Box::new(move |this, _, cx| this.sign_in_kind_again(&kind, cx)),
+            more: MenuMore::default(),
         });
     }
     for (kind, label) in &acts.removes {
@@ -1673,6 +1678,7 @@ pub(crate) fn provider_menu_entries(
             danger: true,
             disabled: out,
             act: Box::new(move |this, _, cx| this.confirm_remove(&kind, cx)),
+            more: MenuMore::default(),
         });
     }
     entries

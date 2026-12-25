@@ -428,6 +428,24 @@ The window, its state and the yard:
     asked for when the drawer opens, on the socket alone (a yard at an
     address says the prime is read on the yard's machine, and is not
     asked), so it stands with the line unread or refused.
+  - `src/window/crewrun.rs`: what a crew member runs on, beside the line of its
+    conversation (`run_control`, drawn by `bead.rs`'s `talk_conversation` for
+    the pane alone, where `run_shown` says: `Model::crew_run_offered`, the
+    operator's window, a member of this yard's crew and a yard whose kinds
+    carry `efforts`, which came with the call). Its menu is a kit `PopupMenu`
+    of `agents.rs`'s (`run_menu_spec`, whose entries' check, note and side
+    lists are `MenuMore`); a pick opens the popover (`Footplate::crew_run`, a
+    `RunDraft`, over the `RunFields` Selects, on `agents.rs`'s `edit_shell`
+    and `kit_hang`). Each pick asks the plan (`plan_crew_run`,
+    `PutCrewSettings` with no `expect`), whose rows are `run_rows`; Switch
+    (`switch_crew_run`) sends the edit planned (`RunDraft::ready`) with the
+    plan as `expect`, whole. A refusal plans again and sends nothing by
+    itself; no answer reads the crew again. `sync_crew_run`, at each frame's
+    start, shuts what stands for a conversation not shown. The edit, the
+    choices, the preset chosen beforehand (`preset_alike`) and the words are
+    plain functions, tested with no screen. The waiting line is
+    `Model::crew_waits`: a switch that stands, and whether the member was
+    idle since it was made.
   - `src/window/decide.rs`: Decide's column and pane. `Model::decide_cards`
     gives a row for each open ask, with beads ordered by their newest ask and
     each bead's asks in yard order, then parked beads newest first;
@@ -1139,7 +1157,10 @@ The window, its state and the yard:
   with no card (`PutGroupSettings`: keys set and unset, its limit, each
   over what was read, `weighed` where more than a limit or an effort moves)
   and answers it as it was and is (`GroupChange`); the Agent groups switch
-  sends its limit alone. `Client::ready_stages` is the operator's read of
+  sends its limit alone. `Client::put_crew_settings` plans a change of what a
+  crew member runs on (no `expect`: nothing is saved) or saves it over that
+  plan (`CrewChange`, whose `expect` is the answer as the yard wrote it).
+  `Client::ready_stages` is the operator's read of
   the reusable stages of every line the yard knows, of one type, each with
   its stage file and its line's group (`ReadyStage`). `Client::put_depot_flow`
   saves a line's flow, its stages' texts or both in one call (`FlowSave`, each

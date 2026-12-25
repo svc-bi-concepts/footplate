@@ -1196,6 +1196,8 @@ impl Footplate {
             edit_shell(
                 EditShell {
                     selector,
+                    part: "agents edit",
+                    act: "Save",
                     wide: ROUTE_WIDE,
                     changes,
                     weight: call.is_some().then_some(ROUTE_WEIGHT_LINE),

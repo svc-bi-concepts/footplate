@@ -522,6 +522,107 @@ pub struct CrewMember {
     pub login_screen: bool,
     #[serde(default)]
     pub login_led: bool,
+    /// The harness kind, the model and the effort its config names: each
+    /// empty where it names none, and the yard's default kind or the
+    /// harness's own applies.
+    #[serde(default, deserialize_with = "or_default")]
+    pub kind: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub model: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub effort: String,
+    /// A change of those that not every session of it runs on yet; none
+    /// where none stands, and from a yard from before `PutCrewSettings`.
+    #[serde(default)]
+    pub switch: Option<CrewSwitch>,
+}
+
+/// A change of what a crew member runs on, while its sessions move to it:
+/// when it was made, and by whom.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CrewSwitch {
+    #[serde(default)]
+    pub at: String,
+    #[serde(default)]
+    pub by: String,
+}
+
+/// Everything a session of a crew member runs on, as `PutCrewSettings`
+/// answers it. A text that is empty is not set, or not known to the yard.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CrewRuns {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+    #[serde(default)]
+    pub fallback_model: String,
+    /// The flags the harness starts with, word for word.
+    #[serde(default, deserialize_with = "or_default")]
+    pub args: Vec<String>,
+    /// The kind's permission preset whose flags are exactly `args`; empty
+    /// where none is.
+    #[serde(default)]
+    pub preset: String,
+    /// The subscription it burns, by the word `Providers` has for it.
+    #[serde(default)]
+    pub provider: String,
+    /// The login of each of its sessions, the line session's first.
+    #[serde(default, deserialize_with = "or_default")]
+    pub logins: Vec<CrewLogin>,
+}
+
+/// The login one session of a crew member runs on. It never holds a key.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CrewLogin {
+    /// Whose conversation the session is for; empty for the line session.
+    #[serde(default)]
+    pub user: String,
+    /// How the login reaches the session: `env_file`, `env_command`, `key`
+    /// or `program`; empty where a file that would say cannot be read.
+    #[serde(default)]
+    pub way: String,
+    /// The address it names; empty where that is not known.
+    #[serde(default)]
+    pub account: String,
+}
+
+/// What `PutCrewSettings` answers: what the member's sessions ran on and
+/// what they will. `expect` is the two as the yard wrote them, which a save
+/// gives back: the person confirms the whole of the answer, a field this
+/// window does not know included.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(try_from = "CrewAnswer")]
+pub struct CrewChange {
+    pub was: CrewRuns,
+    pub is: CrewRuns,
+    /// The switch that stands for the change; none for a plan, and where no
+    /// session of the member runs.
+    pub switch: Option<CrewSwitch>,
+    pub expect: Value,
+}
+
+#[derive(Deserialize)]
+struct CrewAnswer {
+    was: Value,
+    is: Value,
+    #[serde(default)]
+    switch: Option<CrewSwitch>,
+}
+
+impl TryFrom<CrewAnswer> for CrewChange {
+    type Error = serde_json::Error;
+
+    fn try_from(answer: CrewAnswer) -> std::result::Result<Self, Self::Error> {
+        Ok(CrewChange {
+            was: CrewRuns::deserialize(&answer.was)?,
+            is: CrewRuns::deserialize(&answer.is)?,
+            switch: answer.switch,
+            expect: json!({"was": answer.was, "is": answer.is}),
+        })
+    }
 }
 
 /// The arrivals board as the yard serves it: the rows in arrival order.
@@ -1464,6 +1565,31 @@ pub struct ProviderKind {
     /// with no list and a yard from before it kept lists.
     #[serde(default)]
     pub models_earlier: String,
+    /// The reasoning efforts the kind takes, lowest first; empty for a kind
+    /// that takes none. None from a yard from before it was sent, which is
+    /// one from before `PutCrewSettings`: the two came together.
+    #[serde(default)]
+    pub efforts: Option<Vec<String>>,
+    /// The permission presets of the kind, in the order a menu shows them.
+    #[serde(default, deserialize_with = "or_default")]
+    pub presets: Vec<ProviderPreset>,
+    /// The models the kind's harness file offers, in use or not: what a
+    /// menu shows where `models` is empty.
+    #[serde(default, deserialize_with = "or_default")]
+    pub offers: Vec<String>,
+}
+
+/// A permission preset of a harness kind: what a session started with it may
+/// do.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderPreset {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    /// Such a session never stops to ask. It says nothing more of what the
+    /// session may do.
+    #[serde(default)]
+    pub strong: bool,
 }
 
 /// A group or a crew member on a kind, with the model it asks for and the
@@ -5951,6 +6077,51 @@ impl Client {
             args["weighed"] = json!(true);
         }
         self.answer("PutGroupSettings", args)
+    }
+
+    /// Changes what a crew member runs on, with no card: `set` writes keys
+    /// (`kind`, `model`, `effort`, `provider`), `unset` removes them, and
+    /// `preset` names the permission preset a new kind starts with. With no
+    /// `expect` it is the plan, which saves nothing and answers what the
+    /// member's sessions run on and what they would. With `expect`, that
+    /// answer given back ([`CrewChange::expect`]), it saves, and the yard
+    /// refuses it where anything of the answer reads otherwise by then. More
+    /// than an effort alone is weighty, and a save of it is refused without
+    /// `weighed`. Each running session writes its handoff once it is idle,
+    /// and the next starts on the new settings. Not a read: a timeout on a
+    /// save may have changed the member.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_crew_settings(
+        &self,
+        crew: &str,
+        set: &[(&str, &str)],
+        unset: &[&str],
+        preset: Option<&str>,
+        expect: Option<&Value>,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<CrewChange> {
+        let mut args = json!({ "crew": crew, "actor": actor });
+        if !set.is_empty() {
+            let set: Map<String, Value> = set
+                .iter()
+                .map(|(key, value)| (key.to_string(), json!(value)))
+                .collect();
+            args["set"] = Value::Object(set);
+        }
+        if !unset.is_empty() {
+            args["unset"] = json!(unset);
+        }
+        if let Some(preset) = preset {
+            args["preset"] = json!(preset);
+        }
+        if let Some(expect) = expect {
+            args["expect"] = expect.clone();
+        }
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("PutCrewSettings", args)
     }
 
     /// Sets, adds or removes a yard-default route at once, with no card, as
@@ -12674,6 +12845,63 @@ mod tests {
             );
             assert_eq!(rm().unwrap_err().to_string(), refusal, "{way}");
         }
+    }
+
+    /// `PutCrewSettings` with no `expect` is the plan; the save gives the
+    /// plan's answer back whole, what this window does not know of it
+    /// included.
+    #[test]
+    fn a_crew_members_switch_is_planned_then_saved_as_it_was_planned() {
+        let yard = Yard::start();
+        let client = yard.client();
+        let was = json!({"kind": "claude", "model": "opus", "args": ["--skip"], "preset": "",
+            "logins": [{"user": "", "way": "program", "account": ""}], "newer": 1});
+        let is = json!({"kind": "codex", "model": "", "args": null, "logins": null});
+        yard.answer(
+            "PutCrewSettings",
+            &json!({"result": {"was": was, "is": is, "switch": null}}).to_string(),
+        );
+        let set = [("kind", "codex")];
+        let plan = client
+            .put_crew_settings(
+                "yardmaster",
+                &set,
+                &[],
+                Some("full access"),
+                None,
+                "jo",
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            yard.asked("PutCrewSettings").last(),
+            Some(
+                &json!({"crew": "yardmaster", "actor": "jo", "set": {"kind": "codex"},
+                "preset": "full access"})
+            )
+        );
+        assert_eq!(plan.was.logins[0].way, "program");
+        assert!(plan.is.args.is_empty() && plan.is.logins.is_empty());
+        assert_eq!((plan.is.kind.as_str(), &plan.switch), ("codex", &None));
+        assert_eq!(plan.expect, json!({"was": was, "is": is}));
+        client
+            .put_crew_settings(
+                "yardmaster",
+                &[],
+                &["model"],
+                None,
+                Some(&plan.expect),
+                "jo",
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            yard.asked("PutCrewSettings").last(),
+            Some(
+                &json!({"crew": "yardmaster", "actor": "jo", "unset": ["model"],
+                "expect": {"was": was, "is": is}, "weighed": true})
+            )
+        );
     }
 
     /// A group's settings are written in their own call, by name on the

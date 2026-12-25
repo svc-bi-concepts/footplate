@@ -266,6 +266,48 @@ file picker: the files and
 folders picked are attached to the draft as a drop of them is, and a picker
 cancelled attaches nothing.
 
+#### Switching what a crew member runs on
+
+Where the window runs as the yard's operator, a crew member's conversation
+says at the right of the line, beside its button, what the member runs on: its
+model and, fainter, its effort, as the yard gives them. A member with no model
+of its own shows its harness. It stands in no person's conversation, not in
+the column beside [Build](#build), and not on a yard too old to make the
+switch. In a narrow pane the name is cut and the button stays where it is.
+
+A press on it, or `cmd+shift+m` (`ctrl+shift+m` on Linux), opens a menu: the
+model the member runs on, **Effort** with the levels its harness takes (absent
+for one that takes none), **More models** and **Harness**, which lists the
+harnesses installed on the yard's machine and marks those not signed in. The
+menu opens from what the yard last said, and the yard is asked again behind it.
+
+A pick there changes nothing yet, since a switch makes the member write a
+handoff. It opens a popover with the pick made, where Harness, Model and Effort
+can still be changed. A new harness puts the model and the effort back to its
+own defaults and asks for **Permissions**, what its sessions may do; the first
+that stops to ask, or never does, as today's is chosen for you, and where
+today's is not known none is. Under them stands what will really run, as the
+yard works it out, with what it was where that changes:
+
+- **Permissions**: the choice by its name and its flags word for word. Flags
+  that are none of the harness's choices are shown as `own flags`.
+- **Provider**: the subscription the member burns. Where the yard cannot tell,
+  you pick it, or `not known`, before you can switch.
+- **Login**: a line for each of the member's sessions, with whose it is, how
+  the login reaches it and its account, or `account not known`.
+
+**Switch** (Enter) saves it; Cancel, `esc` or a press outside changes nothing.
+The yard is held to exactly what the popover showed: if the member changed
+meanwhile it refuses, the popover says why in red and shows what would run now,
+and you press Switch again. If no answer came, the popover says that it may or
+may not have been saved.
+
+After a switch the control shows the new model, and beside it stands
+`switches when <name> is idle`, then `<name> is writing its handoff`, until the
+member runs on it. You can go on writing meanwhile.
+
+#### The Screen button
+
 Where the window runs as the yard's operator, a crew member's conversation
 carries a Screen button (the terminal's mark and the word, as the Context
 button beside it is drawn) at the right of its header. Where the pane is too
@@ -797,6 +839,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `up`, `down` and `alt+up`, `alt+down`, in the Pages list | walk the list of pages, opening each in the pane, and walk the open page's newer and older versions, stopping at the ends |
 | `[`, `]`, `c`, `f`, `a`, `o`, `x`, `r` in a proved Pages pane with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; opens the **Comment on** list, where the version has slides or frames; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
 | `⌘O` (`Ctrl+O` on Linux and Windows), where **Open ↗** stands in a proved Pages pane and the note box is not focused | opens the selected kept page at its host in the system browser |
+| `cmd+shift+m` (`ctrl+shift+m` on Linux), a click on the model beside the line, in a crew member's conversation, in the operator's window | opens the menu of [what the member runs on](#switching-what-a-crew-member-runs-on): the arrows move, Enter picks or opens a list, `esc` leaves. In the popover of a pick, Enter is Switch and `esc` cancels; Tab goes to its fields and on from one to the next, and Enter or an arrow on a field opens its list |
 | `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) on the entry last shown and asks the yard again. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Yard" goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |

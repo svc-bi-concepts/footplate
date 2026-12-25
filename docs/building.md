@@ -485,7 +485,13 @@ from the scratchpad is shot as `<out>-shown.png`:
 The states are `yardmaster` (the conversation with the yardmaster, with a
 few mails), `crew` (chat with the sidebar's groups full: crew working
 and stopped, a linked yard's people, this yard's people, and unread
-notices), `thread` (a long wrapped thread from alternating senders,
+notices), `crew-run` (that conversation with what the yardmaster runs on
+at the right of its line, `claude-opus-5-6` and `high`), `crew-run-menu` (the
+menu it opens), `crew-run-harness` (that menu with its list of harnesses
+open), `crew-run-switch` (the popover after Codex is picked, with what will
+run and what was), `crew-run-unknown` (the same where the yard knows neither
+the subscription nor the account), `crew-run-waits` (a switch that waits
+until the yardmaster is idle), `thread` (a long wrapped thread from alternating senders,
 the newest mail holding the whole-text Markdown sample, above one with an
 image), `column` (a long conversation over
 three days, grouped by sender, with short links, a correction and a

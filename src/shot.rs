@@ -193,6 +193,12 @@ use crate::yard::Env;
 pub const STATES: &[&str] = &[
     "yardmaster",
     "crew",
+    "crew-run",
+    "crew-run-menu",
+    "crew-run-harness",
+    "crew-run-switch",
+    "crew-run-unknown",
+    "crew-run-waits",
     "thread",
     "column",
     "column-hover",
@@ -2820,7 +2826,71 @@ pub(crate) fn search_words() -> Option<&'static str> {
 
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
+/// The yard of the `crew-run` states: that of `crew`, whose yardmaster runs
+/// Claude Code's `claude-opus-5-6` at `high` and can be switched, with a
+/// session for the line and one for sam. In `crew-run-unknown` the yard can
+/// say of no kind but that which subscription it burns; in `crew-run-waits`
+/// a switch stands while the member works.
+fn serve_crew_run(yard: &Yard, state: &str) {
+    let waits = state == "crew-run-waits";
+    let switch = json!({"at": "2026-10-13T09:41:00Z", "by": "jo"});
+    yard.answer(
+        "Crew",
+        &json!({"result": [
+            {"name": "assembly", "enabled": true, "state": "stopped"},
+            {"name": "yardmaster", "enabled": true, "state": "running",
+             "status": if waits { "working" } else { "idle" },
+             "kind": "claude", "model": "claude-opus-5-6", "effort": "high",
+             "switch": if waits { switch } else { Value::Null },
+             "runs": {"args": ["--dangerously-skip-permissions"],
+                "fallback_model": "claude-sonnet-5-6",
+                "logins": [{"user": "", "way": "program", "account": "jo@yard.example"},
+                           {"user": "sam", "way": "env_file", "account": "sam@yard.example"}]}},
+            {"name": "brakeman", "enabled": true, "state": "running", "status": "idle"}]})
+        .to_string(),
+    );
+    let burns = match state {
+        "crew-run-unknown" => "",
+        _ => "codex",
+    };
+    yard.answer(
+        "Providers",
+        &json!({"result": {"kinds": [
+            {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+             "installed": true, "signed_in": "Claude subscription", "burns": "claude",
+             "groups": [], "crew": [{"name": "yardmaster", "model": "claude-opus-5-6",
+                "provider": "claude"}],
+             "models": ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6",
+                "claude-haiku-5-5"],
+             "efforts": ["low", "medium", "high", "xhigh", "max"],
+             "presets": [
+                {"label": "Asks before it acts", "strong": false, "args": [],
+                 "description": "It stops and asks before a command or an edit."},
+                {"label": "Never asks", "strong": true, "args": ["--dangerously-skip-permissions"],
+                 "description": "It runs every command and edit without asking."}]},
+            {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": false,
+             "installed": true, "signed_in": "", "burns": burns, "groups": [], "crew": [],
+             "models": [], "offers": ["gpt-5.5"], "efforts": ["low", "medium", "high"],
+             "presets": [
+                {"label": "Reads only", "strong": false, "args": ["-s", "read-only"],
+                 "description": "It reads the files and asks before anything else."},
+                {"label": "Full access", "strong": true,
+                 "args": ["--dangerously-bypass-approvals-and-sandbox"],
+                 "description": "It runs every command with no sandbox and never asks."}]},
+            {"kind": "kimi", "label": "Kimi", "provider": "Moonshot AI", "in_use": false,
+             "installed": true, "signed_in": "Kimi", "burns": "", "groups": [], "crew": [],
+             "models": [], "offers": ["kimi-k2.5"], "efforts": [], "presets": []}],
+            "providers": [{"name": "claude", "label": "Anthropic"},
+                          {"name": "codex", "label": "OpenAI"}]}})
+        .to_string(),
+    );
+}
+
 fn populate(yard: &Yard, state: &str) {
+    if state.starts_with("crew-run") {
+        populate(yard, "crew");
+        return serve_crew_run(yard, state);
+    }
     let overview = state == "lines-overview";
     let state = if overview { "lines-context" } else { state };
     if state == "lines-context" {
@@ -9027,6 +9097,18 @@ mod tests {
                     assert_eq!(prompt.digest.len(), 64, "{state}");
                     assert!(prompt.text.lines().count() > 30, "{state}");
                     assert_eq!(loaded.operator, "jo", "{state}");
+                }
+                "crew-run" | "crew-run-menu" | "crew-run-harness" | "crew-run-switch"
+                | "crew-run-unknown" | "crew-run-waits" => {
+                    let member = loaded.crew.iter().find(|m| m.name == "yardmaster").unwrap();
+                    assert_eq!(member.model, "claude-opus-5-6", "{state}");
+                    assert_eq!(
+                        member.switch.is_some(),
+                        *state == "crew-run-waits",
+                        "{state}"
+                    );
+                    let providers = yard.client().providers().unwrap();
+                    assert!(providers.kinds[0].efforts.is_some(), "{state}");
                 }
                 "crew" => {
                     // The sidebar's groups full: three crew with their

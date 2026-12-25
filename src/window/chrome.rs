@@ -5317,6 +5317,11 @@ impl Footplate {
         if self.screen_open.is_some() {
             return self.shut_screen(window, cx);
         }
+        // A crew member's menu or popover beside the line shuts first,
+        // switching nothing, and the line has the keys.
+        if self.leave_crew_run(window, cx) {
+            return;
+        }
         // The Teammates pane's Invite form shuts first, filing nothing.
         if self.invite.is_some() {
             return self.shut_invite(Some(window), cx);
@@ -7509,6 +7514,9 @@ impl Footplate {
         if matches!(view, KeysView::Conversation | KeysView::Build) && !self.inline_cards.is_empty()
         {
             keys.splice(0..0, super::keys::inline_keys());
+        }
+        if self.run_shown().is_some() {
+            keys.extend(super::keys::run_keys());
         }
         for (key, does) in keys {
             list = list.child(

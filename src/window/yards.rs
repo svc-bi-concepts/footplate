@@ -15,7 +15,7 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
-use super::agents::{MenuAct, MenuEntry, Tone, kit_hang, menu_frame_through};
+use super::agents::{MenuAct, MenuEntry, MenuMore, Tone, kit_hang, menu_frame_through};
 use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
 use super::keys::SECONDARY;
 use super::metrics::{RAIL, SWITCHER_MAX, SWITCHER_MIN};
@@ -703,6 +703,8 @@ impl Footplate {
         // So do a group's Edit and the undo of its last save.
         self.agents_editing = None;
         self.agents_saved = None;
+        // So does what a crew member was to switch to.
+        self.crew_run = None;
         self.agents_undo_failed = None;
         // And a route's panel, popover and undo.
         self.agents_route_editing = None;
@@ -2721,6 +2723,7 @@ pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
         danger: what == "remove",
         disabled: false,
         act,
+        more: MenuMore::default(),
     };
     let mut entries = Vec::new();
     if listed.is_far() && listed.member().is_none() {

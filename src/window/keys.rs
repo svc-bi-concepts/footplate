@@ -24,6 +24,25 @@ pub(crate) const CONTEXT: &str = "Footplate";
 pub(crate) const THREAD_CONTEXT: &str = "FootplateThread";
 pub(crate) const INLINE_CONTEXT: &str = "FootplateInline";
 
+/// The popover of a crew member's switch, over its conversation: Tab and the
+/// arrows walk its Selects, each of which has its own keys while it is
+/// focused, and Enter is Switch. The window's esc shuts it.
+pub(crate) const CREW_RUN_CONTEXT: &str = "FootplateCrewRun";
+
+/// The keys of what a crew member runs on, where it may be switched.
+pub(super) fn run_keys() -> [(String, String); 2] {
+    [
+        (
+            super::crewrun::run_key(),
+            "what the member runs on: its model, effort and harness".into(),
+        ),
+        (
+            "↑↓ · tab · enter · esc".into(),
+            "in its menu and popover: move, switch, leave".into(),
+        ),
+    ]
+}
+
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = footplate, no_json)]
 pub(super) enum InlineAction {

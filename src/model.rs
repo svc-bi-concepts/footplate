@@ -2533,6 +2533,11 @@ pub struct Model {
     /// The yard has no Providers call: one from before it. The rail's item
     /// is not drawn, and the call is not made until the yard is read whole.
     providers_unserved: bool,
+    /// The yard answered that it has no `PutCrewSettings`.
+    crew_settings_unserved: bool,
+    /// The time of the standing switch each crew member was seen idle under
+    /// ([`Model::crew_waits`]).
+    switch_idle: HashMap<String, String>,
     /// A newer Providers read supersedes every answer from an earlier one:
     /// each takes up to 20 seconds, and the pane may open again meanwhile.
     providers_generation: u64,
@@ -3068,6 +3073,7 @@ impl Model {
             events_seen: state.head,
             ..Model::default()
         };
+        m.sync_switches();
         m.set_users(state.users);
         for l in state.unread.iter().filter(|l| !l.read && l.seq > m.cursor) {
             m.unread.insert(
@@ -3291,9 +3297,15 @@ impl Model {
             m.providers = self.providers.clone();
             m.providers_notice = self.providers_notice.clone();
             m.providers_unserved = self.providers_unserved;
+            m.crew_settings_unserved = self.crew_settings_unserved;
             m.provider_status = self.provider_status.clone();
             m.provider_status_notice = self.provider_status_notice.clone();
             m.provider_status_unserved = self.provider_status_unserved;
+        }
+        for (name, at) in &self.switch_idle {
+            m.switch_idle
+                .entry(name.clone())
+                .or_insert_with(|| at.clone());
         }
         m.groups = self.groups.carried(m.is_operator());
         m.routes = self.routes.carried(m.is_operator());
@@ -3958,6 +3970,61 @@ impl Model {
     /// rows have it.
     pub fn crew_state(&self, name: &str) -> Option<&'static str> {
         self.member(name).map(state_of)
+    }
+
+    /// The crew member `name` where the window may switch what it runs on:
+    /// the window is the operator's, `name` is of this yard's crew, and the
+    /// yard knows `PutCrewSettings`. That it does is read from its kinds,
+    /// whose `efforts` came to `Providers` with the call, so that no call is
+    /// made to find out.
+    pub fn crew_run_offered(&self, name: &str) -> Option<&CrewMember> {
+        let knows = self.is_operator()
+            && !self.crew_settings_unserved
+            && (self.providers.as_ref())
+                .is_some_and(|read| read.kinds.iter().any(|kind| kind.efforts.is_some()));
+        self.member(name).filter(|_| knows)
+    }
+
+    /// The yard said that it has no `PutCrewSettings`.
+    pub fn crew_settings_unserved(&mut self) {
+        self.crew_settings_unserved = true;
+    }
+
+    /// A switch of a crew member saved: its record stands as the yard
+    /// answered it at once, and the crew is read again for the rest.
+    pub fn crew_settings_read(&mut self, name: &str, change: &api::CrewChange) -> Vec<Effect> {
+        if let Some(member) = self.crew.iter_mut().find(|member| member.name == name) {
+            member.kind = change.is.kind.clone();
+            member.model = change.is.model.clone();
+            member.effort = change.is.effort.clone();
+            member.switch = change.switch.clone();
+        }
+        self.sync_switches();
+        vec![Effect::Crew]
+    }
+
+    /// Whether the crew member waits on a switch, and whether it was idle
+    /// since it was made: it is asked for its handoff then, and works again
+    /// while it writes it.
+    pub fn crew_waits(&self, name: &str) -> Option<bool> {
+        let switch = self.member(name)?.switch.as_ref()?;
+        Some(self.switch_idle.get(name) == Some(&switch.at))
+    }
+
+    /// Keeps which standing switch each member was seen idle under.
+    fn sync_switches(&mut self) {
+        for member in &self.crew {
+            match &member.switch {
+                None => {
+                    self.switch_idle.remove(&member.name);
+                }
+                Some(switch) if member.state == "running" && member.status == "idle" => {
+                    self.switch_idle
+                        .insert(member.name.clone(), switch.at.clone());
+                }
+                Some(_) => {}
+            }
+        }
     }
 
     /// The newest note a crew member of this yard wrote on a bead whose
@@ -5911,8 +5978,8 @@ impl Model {
     /// since; the view is not offered while `Providers` is refused, so its
     /// opening never asks then. Each `Providers` answer runs the yard's
     /// agents for up to 20 seconds, so only the window's becoming the
-    /// operator's, the yard's being read whole and the view's opening ask it,
-    /// and no event, clock or refresh does; the status is cheap and is asked
+    /// operator's, the yard's being read whole, the view's opening and that
+    /// of a crew member's menu beside its line ask it, and no event, clock or refresh does; the status is cheap and is asked
     /// again on events ([`Model::status_changed`]).
     pub fn ask_providers(&mut self) -> Vec<Effect> {
         if !self.is_operator() {
@@ -12074,6 +12141,7 @@ impl Model {
                 {
                     r.status = e.text("status").to_string();
                     self.status_at.insert(name, e.seq);
+                    self.sync_switches();
                 }
                 Vec::new()
             }
@@ -12512,6 +12580,7 @@ impl Model {
             }
         }
         self.crew = crew;
+        self.sync_switches();
         self.reselect()
     }
 
@@ -18465,6 +18534,7 @@ mod tests {
             status: status.into(),
             login_screen: false,
             login_led: false,
+            ..CrewMember::default()
         }
     }
 

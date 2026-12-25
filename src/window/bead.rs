@@ -3476,6 +3476,9 @@ impl Footplate {
             .on_action(cx.listener(|this, _: &super::PreviousInline, window, cx| {
                 this.step_inline(true, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &super::ShowRun, _, cx| this.toggle_run_menu(true, cx)),
+            )
             .children(strip)
             .child(head)
             .children(self.voice_caption(palette))
@@ -3540,6 +3543,13 @@ impl Footplate {
                                             .flex()
                                             .justify_end()
                                             .children(self.voice_words(palette)),
+                                    )
+                                    // What the crew member runs on, in its
+                                    // own conversation alone.
+                                    .children(
+                                        (thread == Thread::Pane)
+                                            .then(|| self.run_control(palette, cx))
+                                            .flatten(),
                                     )
                                     .child(self.composer_control(button, with, cx)),
                             ),

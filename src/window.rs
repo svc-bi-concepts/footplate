@@ -36,6 +36,7 @@ mod bead;
 mod build;
 mod chrome;
 mod context;
+mod crewrun;
 mod decide;
 mod depot;
 mod edge;
@@ -173,6 +174,10 @@ actions!(
         PageOpenAsked,
         PageDismissAsked,
         PageReload,
+        ShowRun,
+        RunNext,
+        RunPrevious,
+        RunSwitch,
         Copy
     ]
 );
@@ -247,6 +252,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("?", ShowKeys, card),
         KeyBinding::new("enter", InlineAction::Answer, card),
         key("secondary-enter", InlineAction::Approve, card, cx),
+    ]);
+    // What the crew member of the conversation runs on, with the focus in
+    // the line too, and the keys of the popover that switches it.
+    cx.bind_keys([
+        key("secondary-shift-m", ShowRun, Some(keys::THREAD_CONTEXT), cx),
+        KeyBinding::new("tab", RunNext, Some(keys::CREW_RUN_CONTEXT)),
+        KeyBinding::new("shift-tab", RunPrevious, Some(keys::CREW_RUN_CONTEXT)),
+        KeyBinding::new("down", RunNext, Some(keys::CREW_RUN_CONTEXT)),
+        KeyBinding::new("up", RunPrevious, Some(keys::CREW_RUN_CONTEXT)),
+        KeyBinding::new("enter", RunSwitch, Some(keys::CREW_RUN_CONTEXT)),
     ]);
     // On the Pages sheet (in the proved web view or the browser pane)
     // alt+↑ and alt+↓ walk the open page's versions.
@@ -883,6 +898,14 @@ pub struct Footplate {
     /// Cancel, esc, a press outside, a save the yard took, any other act on
     /// the page and the view shut.
     agents_editing: Option<agents::GroupDraft>,
+    /// The popover that switches what a crew member runs on, while it
+    /// stands; its Selects, made once; how many calls it made, by which an
+    /// answer is known to be the last one's; and the height the window
+    /// leaves its body.
+    crew_run: Option<crewrun::RunDraft>,
+    crew_run_fields: Option<crewrun::RunFields>,
+    crew_run_calls: u64,
+    crew_run_room: Pixels,
     /// Distinguishes a new Edit of the same group from one whose save is
     /// still on its way.
     agents_edit_generation: u64,
@@ -1638,6 +1661,10 @@ impl Footplate {
             agents_failed: None,
             agents_undo_failed: None,
             agents_editing: None,
+            crew_run: None,
+            crew_run_fields: None,
+            crew_run_calls: 0,
+            crew_run_room: Pixels::ZERO,
             agents_edit_generation: 0,
             agents_saved: None,
             agents_fields: None,
@@ -1839,6 +1866,7 @@ impl Render for Footplate {
         self.sync_inspector_stage(cx);
         self.sync_home_picker(window, cx);
         self.sync_lines_picker(window, cx);
+        self.sync_crew_run(window, cx);
         self.sync_menus(window, cx);
         self.sync_dialogs(window, cx);
         // A connect to the edge ends with its pane, however that was left.
@@ -2377,6 +2405,7 @@ mod tests {
     };
     use super::asks::{dir_url, file_url};
     use super::bead::{Button, ROWS_BEFORE_MAIL};
+    use super::crewrun::RunPick;
     use super::keys::{KeysView, SECONDARY, keys_for};
     use super::metrics::{
         BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_MARGIN, PICTURE_TILE, RAIL, drawer_fits,
@@ -30424,6 +30453,508 @@ yardr.dev
             v.provider_stepped(old_session, "claude", ProviderStep::Off, false, cx)
         });
         assert_eq!(view.read_with(cx, |v, _| v.providers_pulled.clone()), None);
+    }
+
+    /// `Crew` with the yardmaster on `kind`, `model` and `effort`, running at
+    /// `status`, what the stand-in works its plan from beside them (`runs`),
+    /// and the switch that stands.
+    fn running_crew(run: (&str, &str, &str), status: &str, runs: Value, switch: Value) -> String {
+        json!({"result": [
+            {"name": "assembly", "enabled": true, "state": "stopped"},
+            {"name": "yardmaster", "enabled": true, "state": "running", "status": status,
+             "kind": run.0, "model": run.1, "effort": run.2, "runs": runs, "switch": switch}]})
+        .to_string()
+    }
+
+    /// `Providers` of a yard that switches its crew: Claude Code, which burns
+    /// `claude`; Codex, not signed in, with presets of its own and a burnt
+    /// subscription of `codex_burns`; and Grok, not installed.
+    fn switching_providers(codex_burns: &str) -> String {
+        json!({"result": {"kinds": [
+            {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+             "installed": true, "signed_in": "jo", "burns": "claude", "groups": [],
+             "crew": [{"name": "yardmaster", "model": "", "provider": "claude"}],
+             "models": ["fable", "opus", "sonnet"], "efforts": ["low", "high"],
+             "presets": [
+                {"label": "asks first", "description": "Stops to ask.", "strong": false, "args": []},
+                {"label": "never asks", "description": "Asks nothing.", "strong": true,
+                 "args": ["--dangerously-skip-permissions"]}]},
+            {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": false,
+             "installed": true, "signed_in": "", "burns": codex_burns, "groups": [], "crew": [],
+             "models": [], "offers": ["gpt-5.5"], "efforts": ["medium"],
+             "presets": [
+                {"label": "read only", "description": "Reads alone.", "strong": false,
+                 "args": ["-s", "read-only"]},
+                {"label": "full access", "description": "Does anything on this machine.",
+                 "strong": true, "args": ["--yolo"]}]},
+            {"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+             "installed": false, "signed_in": "", "groups": [], "crew": [], "models": [],
+             "efforts": [], "presets": []}],
+            "providers": [{"name": "claude", "label": "Anthropic"},
+                          {"name": "codex", "label": "OpenAI"}]}})
+        .to_string()
+    }
+
+    /// A yard of jo's whose yardmaster can be switched: on Claude Code's
+    /// `opus` at `high`, never asking, with a fallback model.
+    fn a_switching_yard(yard: &Yard, codex_burns: &str) {
+        a_yard_of_jo(yard);
+        let runs = json!({"args": ["--dangerously-skip-permissions"], "fallback_model": "sonnet",
+            "logins": [{"user": "", "way": "program", "account": "jo@yard"},
+                       {"user": "sam", "way": "env_file", "account": ""}]});
+        yard.answer(
+            "Crew",
+            &running_crew(("claude", "opus", "high"), "idle", runs, Value::Null),
+        );
+        yard.answer("Providers", &switching_providers(codex_burns));
+    }
+
+    fn run_offered(cx: &mut VisualTestContext) {
+        wait(cx, "the control", |cx| drawn(cx, "crew run"));
+    }
+
+    /// Opens the popover as a pick in the menu does.
+    fn pick_run(view: &Entity<Footplate>, cx: &mut VisualTestContext, pick: RunPick, to: &str) {
+        view.update_in(cx, |v, window, cx| {
+            v.open_crew_run("yardmaster", pick, to.into(), window, cx)
+        });
+    }
+
+    fn run_ready(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+        view.read_with(cx, |v, _| {
+            v.crew_run
+                .as_ref()
+                .is_some_and(|draft| draft.ready().is_some())
+        })
+    }
+
+    fn run_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<(String, bool)> {
+        view.read_with(cx, |v, _| v.crew_run.as_ref().and_then(|d| d.said.clone()))
+    }
+
+    fn saves(yard: &Yard) -> Vec<Value> {
+        (yard.asked("PutCrewSettings").into_iter())
+            .filter(|args| !args["expect"].is_null())
+            .collect()
+    }
+
+    /// What a crew member runs on stands at the right of its line, for the
+    /// operator, in the pane of its conversation alone: no person's, no
+    /// linked yard's crew's, not beside Build, not on a yard from before the
+    /// call and not in another's window. A long name is cut, and the line's
+    /// one button stands where it stood.
+    #[gpui::test]
+    fn the_operator_sees_what_a_crew_member_runs_on_beside_its_line(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_switching_yard(&yard, "codex");
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        assert_eq!(ui::measured_text("crew run model").0, "opus");
+        assert_eq!(ui::measured_text("crew run effort").0, "high");
+        assert!(!drawn(cx, "crew run waits"));
+        click_on(cx, "row assembly");
+        assert!(drawn(cx, "crew run") && !drawn(cx, "crew run effort"));
+        click_on(cx, "row clerk@north");
+        assert!(!drawn(cx, "crew run"));
+        for other in [Selected::Yard, Selected::Conversation("jo".into())] {
+            view.update_in(cx, |v, window, cx| v.select(other, window, cx));
+            assert!(!drawn(cx, "crew run"));
+        }
+        // A person's conversation has a line, and still no control.
+        assert!(drawn(cx, "send button"));
+        click_on(cx, "row yardmaster");
+        assert!(drawn(cx, "crew run"));
+
+        // At the window's floor a long name gives way, not the button.
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        let button = bounds_of(cx, "send button");
+        let runs = json!({});
+        let long = "claude-opus-5-6-of-a-very-long-name-".repeat(4);
+        let crew =
+            |status, switch| running_crew(("claude", &long, "high"), status, runs.clone(), switch);
+        yard.answer(
+            "Crew",
+            &crew("working", json!({"at": "2026-10-08T09:30:00Z", "by": "jo"})),
+        );
+        yard.emit(
+            r#"{"seq": 21, "kind": "crew_set", "actor": "jo", "data": {"name": "yardmaster"}}"#,
+        );
+        wait(cx, "the long name", |cx| drawn(cx, "crew run waits"));
+        assert_eq!(bounds_of(cx, "send button"), button);
+        assert!(bounds_of(cx, "crew run").right() <= button.left());
+        assert!(bounds_of(cx, "crew run effort").right() <= button.left());
+
+        // Nor do the menu and its side lists leave the window.
+        let room = cx.update(|window, _| window.viewport_size());
+        click_on(cx, "crew run");
+        for (keys, row) in [
+            ("down down", "crew run Effort high"),
+            ("down", "crew run Model fable"),
+            ("down", "crew run Harness codex"),
+        ] {
+            cx.simulate_keystrokes(keys);
+            let row = bounds_of(cx, row);
+            assert!(row.left() >= px(0.) && row.right() <= room.width, "{row:?}");
+            assert!(
+                row.top() >= px(0.) && row.bottom() <= room.height,
+                "{row:?}"
+            );
+        }
+        cx.simulate_keystrokes("escape");
+        // The popover fits it too, its buttons in view.
+        pick_run(&view, cx, RunPick::Harness, "codex");
+        wait(cx, "the plan", |cx| run_ready(&view, cx));
+        let popover = bounds_of(cx, "crew switch");
+        assert!(
+            popover.left() >= px(0.) && popover.right() <= room.width,
+            "{popover:?}"
+        );
+        assert!(
+            popover.top() >= px(0.) && popover.bottom() <= room.height,
+            "{popover:?}"
+        );
+        assert!(popover.contains(&bounds_of(cx, "crew switch switch").center()));
+        cx.simulate_keystrokes("escape");
+
+        // A window that is not the operator's has none.
+        yard.emit(r#"{"seq": 22, "kind": "setting_changed", "actor": "jo", "data": {"key": "operator", "value": "sam"}}"#);
+        wait(cx, "no control", |cx| !drawn(cx, "crew run"));
+    }
+
+    /// The yardmaster's conversation beside Build has its line and no
+    /// control: the switch is the crew view's.
+    #[gpui::test]
+    fn the_yardmasters_line_beside_build_has_no_switch(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_switching_yard(&yard, "codex");
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for("Line", "depot", "yardr", &panel_line("read").to_string());
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        wait(cx, "the yard's kinds", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+        click_on(cx, "build chat");
+        // The yard offers it, and the column stands with its line.
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            assert!(model.beside() && model.crew_run_offered("yardmaster").is_some());
+        });
+        assert!(drawn(cx, "build column") && drawn(cx, "send button"));
+        assert!(!drawn(cx, "crew run"));
+        let providers = yard.asked("Providers").len();
+        click_on(cx, "composer");
+        cx.simulate_keystrokes("secondary-shift-m");
+        assert!(!view.read_with(cx, |v, _| v.run_menu_open()));
+        assert_eq!(yard.asked("Providers").len(), providers);
+    }
+
+    /// A yard whose kinds carry no efforts is one from before the call.
+    #[gpui::test]
+    fn a_yard_from_before_the_switch_shows_no_control(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the read", |cx| providers_of(&view, cx).is_some());
+        assert!(!drawn(cx, "crew run"));
+        assert!(yard.asked("PutCrewSettings").is_empty());
+    }
+
+    /// The menu and the popover by the keys alone: the menu opens on its
+    /// first item, right goes into a list and left comes back, esc gives the
+    /// line the keys; a pick saves nothing, tab walks the Selects, and Enter
+    /// is Switch, which sends the edit with the plan given back whole.
+    #[gpui::test]
+    fn a_crew_members_effort_is_switched_by_the_keys(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_switching_yard(&yard, "codex");
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        let reads = yard.asked("Providers").len();
+        cx.simulate_keystrokes("secondary-shift-m");
+        assert!(drawn(cx, "crew run Model opus"));
+        wait(cx, "the harnesses read again", |_| {
+            yard.asked("Providers").len() > reads
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "crew run Model opus"));
+        assert!(line_focused(&view, cx));
+
+        cx.simulate_keystrokes("secondary-shift-m");
+        assert!(drawn(cx, "crew run Model opus"));
+        cx.simulate_keystrokes("down");
+        let low = bounds_of(cx, "crew run Effort low");
+        assert!(low.left() >= bounds_of(cx, "crew run Model opus").right());
+        // The arrow to the list goes in, onto its first row, the harness
+        // default, and the one back leaves it, picking nothing. Enter goes
+        // in too, whichever side the list has room on; low is next.
+        cx.simulate_keystrokes("right left enter down enter");
+        wait(cx, "the plan", |cx| run_ready(&view, cx));
+        assert!(!drawn(cx, "crew run Model opus"));
+        assert!(drawn(cx, "crew switch") && drawn(cx, "crew switch runs permissions"));
+        assert!(!drawn(cx, "crew switch permissions"));
+        assert_eq!(
+            yard.asked("PutCrewSettings"),
+            vec![json!({"crew": "yardmaster", "actor": "jo", "set": {"effort": "low"}})]
+        );
+        // Tab walks to the first Select, whose Enter opens it: esc shuts the
+        // list, then the popover, saving nothing.
+        cx.simulate_keystrokes("tab enter");
+        assert!(view.read_with(cx, |v, cx| v.run_list_open(cx)));
+        cx.simulate_keystrokes("escape");
+        assert!(!view.read_with(cx, |v, cx| v.run_list_open(cx)));
+        assert!(drawn(cx, "crew switch"));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "crew switch"));
+        assert!(line_focused(&view, cx));
+        assert!(saves(&yard).is_empty());
+
+        pick_run(&view, cx, RunPick::Effort, "low");
+        wait(cx, "the plan again", |cx| run_ready(&view, cx));
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the switch", |cx| !drawn(cx, "crew switch"));
+        assert!(line_focused(&view, cx));
+        let sent = saves(&yard);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["set"], json!({"effort": "low"}));
+        assert_eq!(sent[0]["weighed"], Value::Null);
+        assert_eq!(sent[0]["expect"]["was"]["effort"], "high");
+        assert_eq!(sent[0]["expect"]["is"]["logins"][1]["user"], "sam");
+        assert!(drawn(cx, "crew run waits"));
+        assert_eq!(ui::measured_text("crew run effort").0, "low");
+    }
+
+    /// A new harness takes the model and the effort with it and asks for its
+    /// permissions, the first as strong as today's chosen; the plan says the
+    /// flags, the subscription and each login, and what was; Switch sends it
+    /// weighed. A press outside the popover shuts it.
+    #[gpui::test]
+    fn a_new_harness_resets_the_model_and_asks_for_its_permissions(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_switching_yard(&yard, "codex");
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        click_on(cx, "crew run");
+        assert!(drawn(cx, "crew run Model opus"));
+        click_on(cx, "crew run");
+        assert!(!drawn(cx, "crew run Model opus"));
+
+        pick_run(&view, cx, RunPick::Harness, "codex");
+        wait(cx, "the plan", |cx| run_ready(&view, cx));
+        view.read_with(cx, |v, _| {
+            let draft = v.crew_run.as_ref().unwrap();
+            assert_eq!(
+                (draft.now.model.as_str(), draft.now.effort.as_str()),
+                ("", "")
+            );
+            assert_eq!(draft.preset.as_deref(), Some("full access"));
+        });
+        assert!(drawn(cx, "crew switch permissions"));
+        let says = |cx: &mut VisualTestContext, row: &str| {
+            assert!(drawn(cx, "crew switch"));
+            ui::measured_text(&format!("crew switch {row}")).0
+        };
+        assert_eq!(says(cx, "may"), "Does anything on this machine.");
+        assert_eq!(says(cx, "runs permissions"), "full access: --yolo");
+        assert_eq!(
+            says(cx, "runs permissions was"),
+            "was never asks: --dangerously-skip-permissions"
+        );
+        // The caption stands beside the first line of a value of several.
+        let row = bounds_of(cx, "crew switch runs permissions");
+        let caption = bounds_of(cx, "crew switch runs permissions caption");
+        assert_eq!(caption.top(), row.top());
+        let (_, was) = ui::measured_text("crew switch runs permissions was");
+        assert!(caption.bottom() <= was.top());
+        assert_eq!(says(cx, "runs provider"), "OpenAI");
+        assert_eq!(says(cx, "runs provider was"), "was Anthropic");
+        assert_eq!(
+            says(cx, "runs login"),
+            "line session: the harness's own login, account not known"
+        );
+        assert!(says(cx, "runs login sam").starts_with("session with sam: "));
+        let words = says(cx, "words");
+        assert!(words.contains("Its fallback model is removed."));
+        assert!(words.ends_with("The yard will ask you to sign in to Codex."));
+
+        click_on(cx, "crew switch switch");
+        wait(cx, "the switch", |cx| !drawn(cx, "crew switch"));
+        let sent = saves(&yard);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["set"], json!({"kind": "codex"}));
+        assert_eq!(sent[0]["preset"], "full access");
+        assert_eq!(sent[0]["weighed"], json!(true));
+        assert!(drawn(cx, "crew run waits"));
+        assert_eq!(ui::measured_text("crew run model").0, "Codex");
+
+        pick_run(&view, cx, RunPick::Model, "gpt-5.5");
+        assert!(drawn(cx, "crew switch"));
+        let out = bounds_of(cx, "row assembly").center();
+        cx.simulate_click(out, gpui::Modifiers::default());
+        assert!(!drawn(cx, "crew switch"));
+        assert_eq!(saves(&yard).len(), 1);
+    }
+
+    /// Where the yard cannot say what a new harness burns, the person says
+    /// it, or that it is not known, and Switch waits for that; where today's
+    /// flags are no preset's, it waits for the permissions first.
+    #[gpui::test]
+    fn an_unknown_provider_and_unknown_permissions_wait_for_a_pick(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_switching_yard(&yard, "");
+        yard.answer(
+            "Crew",
+            &running_crew(
+                ("claude", "opus", "high"),
+                "idle",
+                json!({"args": ["--mine"]}),
+                Value::Null,
+            ),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        pick_run(&view, cx, RunPick::Harness, "codex");
+        wait(cx, "today's plan", |cx| {
+            view.read_with(cx, |v, _| {
+                (v.crew_run.as_ref()).is_some_and(|d| d.today.is_some() && !d.planning)
+            })
+        });
+        // What it runs on was asked, with no change; no preset is chosen.
+        assert_eq!(
+            yard.asked("PutCrewSettings"),
+            vec![json!({"crew": "yardmaster", "actor": "jo"})]
+        );
+        assert!(drawn(cx, "crew switch permissions") && !run_ready(&view, cx));
+        let pick = |cx: &mut VisualTestContext, pick, to: &str| {
+            view.update(cx, |v, cx| v.pick_crew_run(pick, to.into(), cx))
+        };
+        pick(cx, RunPick::Preset, "read only");
+        wait(cx, "the provider asked", |cx| {
+            drawn(cx, "crew switch provider")
+        });
+        assert!(!run_ready(&view, cx));
+        // Its Select stands where its line would, over the logins.
+        let asked = bounds_of(cx, "crew switch provider");
+        assert!(asked.top() >= bounds_of(cx, "crew switch runs permissions").bottom());
+        assert!(asked.bottom() <= bounds_of(cx, "crew switch runs login").top());
+        cx.simulate_keystrokes("enter");
+        assert!(saves(&yard).is_empty());
+        // Not known is a pick, and sends no provider.
+        pick(cx, RunPick::Provider, "");
+        wait(cx, "ready", |cx| run_ready(&view, cx));
+        // One named goes with the plan.
+        pick(cx, RunPick::Provider, "codex");
+        wait(cx, "planned with it", |cx| run_ready(&view, cx));
+        click_on(cx, "crew switch switch");
+        wait(cx, "the switch", |cx| !drawn(cx, "crew switch"));
+        assert_eq!(
+            saves(&yard)[0]["set"],
+            json!({"kind": "codex", "provider": "codex"})
+        );
+    }
+
+    /// A member that moved since the plan is refused in the yard's words, in
+    /// red; the plan is asked again and shown, and nothing is sent until
+    /// Switch is pressed again. A save with no answer says it may or may not
+    /// have saved, not in red, and reads the crew again.
+    #[gpui::test]
+    fn a_moved_member_is_planned_again_and_a_lost_answer_says_so(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_switching_yard(&yard, "codex");
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        pick_run(&view, cx, RunPick::Effort, "low");
+        wait(cx, "the plan", |cx| run_ready(&view, cx));
+        yard.answer(
+            "Crew",
+            &running_crew(("claude", "sonnet", "high"), "idle", json!({}), Value::Null),
+        );
+        click_on(cx, "crew switch switch");
+        wait(cx, "the refusal over a new plan", |cx| {
+            run_said(&view, cx).is_some() && run_ready(&view, cx)
+        });
+        let (words, red) = run_said(&view, cx).unwrap();
+        assert!(
+            red && words.contains("it changed since it was read"),
+            "{words}"
+        );
+        assert!(drawn(cx, "crew switch said"));
+        assert_eq!(saves(&yard).len(), 1);
+        // What was not picked follows the yard: the model is not put back.
+        view.read_with(cx, |v, _| {
+            let draft = v.crew_run.as_ref().unwrap();
+            assert_eq!(draft.now.model, "sonnet");
+            assert_eq!(draft.edit().set, vec![("effort", "low".to_string())]);
+        });
+        assert_eq!(
+            ui::measured_text("crew switch runs permissions").0,
+            "asks first: no flags"
+        );
+
+        let lost = json!({"error": {"code": "no_answer", "message": "the yard did not answer"}});
+        yard.answer_once_status("PutCrewSettings", 200, &lost.to_string());
+        let crew = yard.asked("Crew").len();
+        click_on(cx, "crew switch switch");
+        wait(cx, "no answer", |cx| {
+            run_said(&view, cx).is_some_and(|(_, red)| !red)
+        });
+        let words = run_said(&view, cx).unwrap().0;
+        assert!(
+            words.contains("may or may not have saved; yardmaster is read again"),
+            "{words}"
+        );
+        wait(cx, "the crew read again", |_| {
+            yard.asked("Crew").len() > crew
+        });
+        assert_eq!(saves(&yard).len(), 2);
+        // Pressed again by the person, it saves.
+        click_on(cx, "crew switch switch");
+        wait(cx, "the switch", |cx| !drawn(cx, "crew switch"));
+        assert_eq!(saves(&yard).len(), 3);
+    }
+
+    /// While a switch stands the control's line says that the member moves
+    /// once it is idle, then that it writes its handoff, though it works at
+    /// that, and goes with the switch.
+    #[gpui::test]
+    fn a_standing_switch_says_what_it_waits_for_until_it_is_made(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_switching_yard(&yard, "codex");
+        let switch = json!({"at": "2026-10-08T09:30:00Z", "by": "jo"});
+        let crew = |status: &str, switch: Value| {
+            running_crew(("claude", "opus", "high"), status, json!({}), switch)
+        };
+        yard.answer("Crew", &crew("working", switch.clone()));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        let says = |cx: &mut VisualTestContext| {
+            drawn(cx, "crew run waits").then(|| ui::measured_text("crew run waits").0)
+        };
+        assert_eq!(
+            says(cx).as_deref(),
+            Some("switches when yardmaster is idle")
+        );
+        let writes = Some("yardmaster is writing its handoff");
+        for (seq, status) in [(21, "idle"), (22, "working")] {
+            yard.answer("Crew", &crew(status, switch.clone()));
+            crew_status(&yard, seq, status);
+            wait(cx, "the handoff", |cx| {
+                view.read_with(cx, |v, _| {
+                    v.model
+                        .as_ref()
+                        .unwrap()
+                        .crew_run_offered("yardmaster")
+                        .unwrap()
+                        .status
+                        == status
+                })
+            });
+            assert_eq!(says(cx).as_deref(), writes, "{status}");
+        }
+        yard.answer("Crew", &crew("idle", Value::Null));
+        yard.emit(r#"{"seq": 23, "kind": "crew_started", "actor": "yard", "data": {"name": "yardmaster"}}"#);
+        wait(cx, "the switch made", |cx| says(cx).is_none());
+        assert!(drawn(cx, "crew run"));
     }
 
     /// The Agent groups page's key hint bar as it reads, each key with its
