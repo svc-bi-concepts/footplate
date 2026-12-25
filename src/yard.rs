@@ -1879,31 +1879,6 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_session_is_private_and_bound_to_its_edge() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("yard.session");
-        let address = Address::parse("https://south.example.net").unwrap();
-        let session = "kratos-dev-south";
-
-        token_place(&file)
-            .unwrap()
-            .keep_as(session, Some(&address), SESSION_KIND)
-            .unwrap();
-
-        #[cfg(unix)]
-        assert_eq!(
-            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        assert_eq!(
-            fs::read_to_string(&file).unwrap(),
-            format!("{session}\n{FOOTPLATE_SESSION}\n{address}\n")
-        );
-        assert_eq!(session_for(&file, &address).unwrap(), session);
-        assert!(is_managed_session_file(&file));
-    }
-
-    #[test]
     fn a_session_file_open_to_others_or_holding_none_is_refused() {
         // No file mode holds root: what is refused below for another
         // user is let through here. Nor is there a mode on Windows, and

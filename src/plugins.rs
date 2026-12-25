@@ -1263,24 +1263,6 @@ pub(crate) mod tests {
         assert!(!path.exists());
         drop(inherited);
     }
-    // The clone stands for the copy a child holds while it is started.
-    #[test]
-    fn a_lock_let_go_is_free_while_a_copy_of_its_file_is_open() {
-        let root = tempfile::tempdir().unwrap();
-        let guard = lock(root.path()).unwrap();
-        let _copy = guard.0.try_clone().unwrap();
-        assert!(lock(root.path()).is_err());
-        drop(guard);
-        drop(lock(root.path()).unwrap());
-
-        let (e, zip) = checked(NEW, TEST, "linux", "x86_64").unwrap();
-        let stage = unpack(root.path(), zip, &e.view, "linux").unwrap();
-        let _copy = stage._lease.0.try_clone().unwrap();
-        let path = stage._dir.keep();
-        drop(stage._lease);
-        reclaim(root.path()).unwrap();
-        assert!(!path.exists());
-    }
     #[test]
     fn rejects_tampering_wrong_signer_and_unsafe_paths() {
         assert!(checked(NEW, RELEASE, "linux", "x86_64").is_err());

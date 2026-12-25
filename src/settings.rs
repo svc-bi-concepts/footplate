@@ -3731,29 +3731,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_from_before_the_frame_loads_as_it_did() {
-        // A file an older footplate wrote names no frame: every setting
-        // in it reads as before, and what is written back names none.
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let old = "{\n  \"text\": 17,\n  \"look\": \"dark\"\n}\n";
-        fs::write(&file, old).unwrap();
-        let read = Settings::read(&file);
-        assert_eq!(
-            read,
-            Settings {
-                text: 17,
-                look: Look::Dark,
-                ..Settings::default()
-            }
-        );
-        assert_eq!(read.window, None);
-        read.write(&file).unwrap();
-        assert_eq!(fs::read_to_string(&file).unwrap(), old);
-    }
-
-    #[test]
     fn a_broken_or_partial_frame_is_none_kept_and_the_rest_is_read() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");

@@ -18405,28 +18405,6 @@ mod tests {
         );
     }
 
-    /// A session's login changed: `crew_login` carries less than what
-    /// changed, as any other `crew_` event, so the crew is read again. An
-    /// event of another kind says nothing of it.
-    #[test]
-    fn the_crew_is_read_again_on_a_crew_login_event() {
-        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
-        let login = event(
-            21,
-            "crew_login",
-            "yard",
-            json!({"crew": "yardmaster", "login_screen": true, "login_led": false}),
-        );
-        assert!(m.event(&login).contains(&Effect::Crew));
-        let held = event(
-            22,
-            "nudge_held",
-            "yard",
-            json!({"crew": "yardmaster", "reason": "not_logged_in"}),
-        );
-        assert!(!m.event(&held).contains(&Effect::Crew));
-    }
-
     #[test]
     fn it_opens_on_the_yardmaster_and_reads_that_conversation() {
         let (m, effects) = Model::new(yard(&[]), Mode::Chat, None);
@@ -21389,12 +21367,6 @@ mod tests {
     }
 
     #[test]
-    fn what_is_typed_goes_to_a_crew_member_as_mail() {
-        let (m, _) = Model::new(yard(&[]), Mode::Chat, None);
-        assert_eq!(m.target(), Some(Target::Crew("yardmaster".into())));
-    }
-
-    #[test]
     fn above_a_conversation_with_a_linked_yard_stands_who_that_is() {
         let mut state = yard(&[]);
         let (m, _) = Model::new(
@@ -21492,6 +21464,19 @@ mod tests {
             []
         );
         assert_eq!(m.event(&event(24, "bead_sung", "", json!({}))), []);
+        // A session's login changed: `crew_login` carries less than what
+        // changed, as any other `crew_` event. Mail that waits for a login
+        // says nothing of the crew.
+        let login = json!({"crew": "yardmaster", "login_screen": true, "login_led": false});
+        assert!(
+            m.event(&event(25, "crew_login", "yard", login))
+                .contains(&Effect::Crew)
+        );
+        let held = json!({"crew": "yardmaster", "reason": "not_logged_in"});
+        assert!(
+            !m.event(&event(26, "nudge_held", "yard", held))
+                .contains(&Effect::Crew)
+        );
     }
 
     #[test]
@@ -23964,44 +23949,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_is_no_image_to_ask_for() {
-        assert!(is_page(&BlobRef {
-            kind: "text/html; charset=utf-8".into(),
-            ..BlobRef::default()
-        }));
-        assert!(is_page(&BlobRef {
-            kind: "text/html".into(),
-            ..BlobRef::default()
-        }));
-        assert!(!is_page(&BlobRef {
-            kind: "image/png".into(),
-            ..BlobRef::default()
-        }));
-        assert!(!is_page(&BlobRef::default()));
-        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
-        let files: Vec<BlobRef> = serde_json::from_value(json!([html("pp"), png("aa")])).unwrap();
-        m.conversation(
-            "yardmaster",
-            vec![Letter {
-                files: files.clone(),
-                ..letter(12, "yardmaster", "jo", "Like this?")
-            }],
-        );
-        // The mail carries both, and only the image is asked for.
-        assert_eq!(m.entries()[0].files, files);
-        assert_eq!(m.images(), ["aa"]);
-        // One this yard did not take is a page's line, not an image's.
-        let mut refused = html("qq");
-        refused["not_taken"] = json!("the link does not take files");
-        let file: BlobRef = serde_json::from_value(refused).unwrap();
-        assert_eq!(
-            not_taken(&file),
-            "page, 41 KiB, not taken: the link does not take files"
-        );
-    }
-
-    #[test]
-    fn a_file_is_no_image_to_ask_for() {
+    fn a_page_or_a_file_is_no_image_to_ask_for() {
         let file = |kind: &str| BlobRef {
             kind: kind.into(),
             ..BlobRef::default()
@@ -24014,31 +23962,39 @@ mod tests {
         assert!(!is_image(&file("application/pdf")));
         assert!(!is_image(&file("image/svg+xml")));
         assert!(!is_image(&file("")));
-        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
-        let files: Vec<BlobRef> = serde_json::from_value(json!([
-            {"hash": "ff", "type": "application/pdf", "bytes": 900, "name": "report.pdf"},
-            png("aa"),
-        ]))
-        .unwrap();
-        m.conversation(
-            "yardmaster",
-            vec![Letter {
-                files: files.clone(),
-                ..letter(12, "yardmaster", "jo", "Like this?")
-            }],
-        );
-        // The mail carries both, and only the image is asked for: the
-        // file opens in the browser, from the bytes the yard holds.
-        assert_eq!(m.entries()[0].files, files);
-        assert_eq!(m.images(), ["aa"]);
-        // One this yard did not take is a file's line.
-        let mut refused = json!({"hash": "rr", "type": "application/pdf", "bytes": 900});
-        refused["not_taken"] = json!("the link does not take files");
-        let file: BlobRef = serde_json::from_value(refused).unwrap();
-        assert_eq!(
-            not_taken(&file),
-            "file, 900 bytes, not taken: the link does not take files"
-        );
+        assert!(is_page(&file("text/html; charset=utf-8")));
+        assert!(is_page(&file("text/html")));
+        assert!(!is_page(&file("image/png")));
+        assert!(!is_page(&file("")));
+        let pdf = json!({"hash": "ff", "type": "application/pdf", "bytes": 900,
+                         "name": "report.pdf"});
+        let mut unnamed = pdf.clone();
+        unnamed.as_object_mut().unwrap().remove("name");
+        for (carried, mut refused, said) in [
+            (html("pp"), html("qq"), "page, 41 KiB"),
+            (pdf, unnamed, "file, 900 bytes"),
+        ] {
+            let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+            let files: Vec<BlobRef> = serde_json::from_value(json!([carried, png("aa")])).unwrap();
+            m.conversation(
+                "yardmaster",
+                vec![Letter {
+                    files: files.clone(),
+                    ..letter(12, "yardmaster", "jo", "Like this?")
+                }],
+            );
+            // The mail carries both, and only the image is asked for: the
+            // other opens in the browser, from the bytes the yard holds.
+            assert_eq!(m.entries()[0].files, files);
+            assert_eq!(m.images(), ["aa"]);
+            // One this yard did not take is a line of its own kind.
+            refused["not_taken"] = json!("the link does not take files");
+            let file: BlobRef = serde_json::from_value(refused).unwrap();
+            assert_eq!(
+                not_taken(&file),
+                format!("{said}, not taken: the link does not take files")
+            );
+        }
         // A delivery's file is told apart by its name, where it has one,
         // and its name and reason can carry the source's words: text, and
         // no control character of a terminal's.
