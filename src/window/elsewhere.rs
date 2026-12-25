@@ -8,6 +8,7 @@ use super::ui::{button_bezel, in_row, text_measured, tip_of, tipped};
 use super::words::capital;
 use super::{Footplate, metrics};
 use crate::model::{self, Mode, Model, Selected};
+use crate::names;
 use crate::setup::BeadOut;
 use crate::theme::{Palette, TYPE_META};
 use chrono::{DateTime, Local};
@@ -78,7 +79,7 @@ pub(crate) fn way(out: &BeadOut) -> Vec<(String, &str, Stand)> {
         ("Taken".to_string(), taken.unwrap_or_default()),
     ];
     if let Some(said) = there {
-        stops.push((capital(&out.there_stage), said));
+        stops.push((capital(names::alone(&out.there_stage)), said));
     }
     stops.push((BACK.to_string(), ""));
     let here = match (taken, there) {
@@ -381,7 +382,17 @@ fn trail(id: &str, out: &BeadOut, now: &DateTime<Local>, palette: Palette) -> Di
                         el.text_color(palette.text)
                             .font_weight(FontWeight::SEMIBOLD)
                     })
-                    .child(name),
+                    .child(super::ui::named(
+                        div().truncate().child(name.clone()),
+                        format!("bead away stop {n} {id} called"),
+                        &name,
+                        match name == capital(names::alone(&out.there_stage)) {
+                            true if names::alone(&out.there_stage) != out.there_stage => {
+                                &out.there_stage
+                            }
+                            _ => &name,
+                        },
+                    )),
             )
             .child(stop_time(at, now))
     });

@@ -49,6 +49,7 @@ mod fetch;
 mod log;
 mod markdown;
 mod model;
+mod names;
 mod plugins;
 // The Linux proof's namespace, whose every route ends at a counting sink:
 // every Linux build's, as the proof is, and its rules are tested on any
@@ -92,6 +93,7 @@ mod view_surface;
 // are audio's), so until it lands only its tests reach the session's handle.
 #[cfg_attr(not(test), allow(dead_code))]
 mod voice;
+mod waits;
 // A kept page drawn in the system's web view, held to the page cage. The
 // Pages pane draws it next (F3 of footplate-yk75); until then the proof and
 // the tests reach it.

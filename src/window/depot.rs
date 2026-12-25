@@ -8,6 +8,7 @@ use super::{Footplate, MAC, home, keys::spell, metrics};
 use crate::{
     api::FlowDepot,
     model::{Selected, source_words},
+    names,
     save::file_url,
     select,
     setup::Depot,
@@ -504,7 +505,12 @@ impl Footplate {
                         .items_center()
                         .justify_between()
                         .gap_3()
-                        .child(div().min_w_0().child(Self::flow_label(depot, flow)))
+                        .child(super::ui::named(
+                            div().min_w_0().child(Self::flow_shown(depot, flow)),
+                            format!("depot line {}", Self::flow_label(depot, flow)),
+                            names::flow(&flow.name),
+                            &flow.name,
+                        ))
                         .child(label(source, p).min_w_0()),
                 );
             }

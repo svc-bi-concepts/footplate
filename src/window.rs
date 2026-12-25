@@ -25811,7 +25811,10 @@ yardr.dev
             ],
             ..Flow::default()
         };
-        assert_eq!(flow_path(&pathed), "triage › review › merged / closed");
+        assert_eq!(
+            flow_path(&pathed),
+            "triage › Review › Done (merged) / Done (closed)"
+        );
         assert_eq!(flow_path(&waiting), "new");
         // Past the backlog, else the first past it.
         assert_eq!(next_stage(&pathed), Some("triage"));
@@ -32115,10 +32118,12 @@ yardr.dev
             stages: vec![
                 model::RouteStage {
                     name: "new".to_string(),
+                    shown: "Build".to_string(),
                     human: false,
                 },
                 model::RouteStage {
                     name: "review".to_string(),
+                    shown: "Review".to_string(),
                     human: true,
                 },
             ],
@@ -32165,7 +32170,7 @@ yardr.dev
             [Happened::Note(1), Happened::Note(0)]
         );
         assert_eq!(
-            move_words(&bead.moves[0]),
+            move_words(&bead.moves[0], str::to_string),
             "build → review · done · instead of land"
         );
         let session = bead.now.unwrap().session.unwrap();
@@ -39385,8 +39390,9 @@ yardr.dev
         });
         // The stream is asked for after the state above arrived, so it may
         // not have been asked for yet.
+        // Its past is read from the start (`Model::read_waits`), beside it.
         wait(cx, "the second home's stream", |_| {
-            second.streams_asked().len() == 1
+            second.streams_asked().iter().any(|after| *after > 0)
         });
         (view, cx)
     }

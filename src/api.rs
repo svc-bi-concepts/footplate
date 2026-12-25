@@ -6950,29 +6950,56 @@ impl Client {
     /// cannot be held open for ever by a yard replaying a seq it has
     /// already sent.
     pub fn timetable_news(&self, me: &str, after: u64, until: u64) -> Result<Vec<String>> {
+        let mut seen = HashSet::new();
+        let mut news = Vec::new();
+        self.events_through(after, until, |event| {
+            if event.timetable_news(me) && seen.insert(event.bead.clone()) {
+                news.push(event.bead);
+            }
+        })?;
+        Ok(news)
+    }
+
+    /// The yard's word of why beads stand still, from after the event
+    /// `after` through `until`, in the order it was logged: read as
+    /// [`Client::timetable_news`] reads its gap. The yard may keep its last
+    /// events from this user, and the stream then falls silent before `until`:
+    /// what was told by then stands.
+    pub fn waits_told(&self, after: u64, until: u64) -> Result<Vec<Event>> {
+        let mut told = Vec::new();
+        let read = self.events_through(after, until, |event| {
+            if crate::waits::tells(&event.kind) {
+                told.push(event);
+            }
+        });
+        match read {
+            Ok(()) | Err(Error::Silent) => Ok(told),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Hands `hear` the events after `after` through `until`.
+    fn events_through(&self, after: u64, until: u64, mut hear: impl FnMut(Event)) -> Result<()> {
         if after >= until {
-            return Ok(Vec::new());
+            return Ok(());
         }
         // The gap's events are the yard's already, and come at once.
         let events = self.events(after, CALL_TIMEOUT)?;
         let most = until - after;
         let mut read = 0;
-        let mut seen = HashSet::new();
-        let mut news = Vec::new();
         for event in events {
             let event = event?;
             read += 1;
             if event.seq > until || read > most {
                 break;
             }
-            if event.timetable_news(me) && seen.insert(event.bead.clone()) {
-                news.push(event.bead);
-            }
-            if event.seq == until {
+            let last = event.seq == until;
+            hear(event);
+            if last {
                 break;
             }
         }
-        Ok(news)
+        Ok(())
     }
 
     fn answer<T: DeserializeOwned>(&self, method: &str, args: Value) -> Result<T> {
@@ -9121,6 +9148,7 @@ mod tests {
         let client = yard.client();
         assert_eq!(client.head().unwrap(), 12);
         let mut events = client.events(0, QUIET).unwrap();
+        assert_eq!(events.next().unwrap().unwrap().seq, 12);
         yard.add_device("yardr-dev-phone");
         yard.remove_device(TOKEN);
         assert!(events.next().is_none());

@@ -36,6 +36,7 @@ use super::words::{begun, capital};
 use super::yard::YardEntry;
 use crate::api::{Group, LineFlow, LineStage, Providers, Route, WAIT};
 use crate::model::{ContextSubject, FlowView, Mode, Model, Selected};
+use crate::names;
 use crate::select;
 use crate::theme::{Palette, TYPE_LABEL, TYPE_META, TYPE_SECTION};
 
@@ -122,6 +123,8 @@ pub(crate) struct StageRow<'a> {
     /// The stage in its line, whatever the depot: `<type>/<stage>`.
     pub key: String,
     pub stage: &'a str,
+    /// What the stage is called in its line.
+    pub shown: String,
     pub routes: Vec<&'a Route>,
     pub served: Served<'a>,
 }
@@ -185,7 +188,7 @@ fn depot_words(model: &Model, depot: &str) -> String {
 /// One stage as `line` says it is served, else as `Flows` does (`group`).
 fn stage_row<'a>(
     key: String,
-    stage: &'a str,
+    (stage, shown): (&'a str, String),
     terminal: bool,
     group: &'a str,
     line: Option<&LineStage>,
@@ -228,6 +231,7 @@ fn stage_row<'a>(
     StageRow {
         key,
         stage,
+        shown,
         routes: listed,
         served,
     }
@@ -255,7 +259,7 @@ pub(crate) fn depot_lines<'a>(
                         line.and_then(|line| line.stages.iter().find(|l| l.stage == at.stage));
                     stage_row(
                         key(&flow.flow_type, &at.stage),
-                        &at.stage,
+                        (&at.stage, names::stage(&flow.stages, &at.stage)),
                         at.terminal,
                         &at.group,
                         line,
@@ -518,10 +522,12 @@ impl Footplate {
         if !wide.is_empty() {
             rows.push(label("wide", "Yard-Wide"));
         }
-        for (stage, routes) in &wide {
+        let ids: Vec<&str> = wide.iter().map(|(stage, _)| *stage).collect();
+        let called = names::wide(model.depots(), &ids);
+        for ((stage, routes), called) in wide.iter().zip(&called) {
             let shown = at == RoutingAt::Wide(stage.to_string());
             rows.push(
-                self.stage_row(stage, routes, shown, palette, cx)
+                self.stage_row((stage, called), routes, shown, palette, cx)
                     .children(shown.then(&in_view).flatten())
                     .into_any_element(),
             );
@@ -757,7 +763,7 @@ impl Footplate {
         let (lines, rest) = depot_lines(model, depot);
         let longest = (lines.iter())
             .flat_map(|line| &line.stages)
-            .map(|stage| stage.stage.chars().count())
+            .map(|stage| stage.shown.chars().count())
             .max()
             .unwrap_or(0);
         let stage_wide = (longest as f32 * NAME_CHAR * TYPE_LABEL).clamp(STAGE_LEAST, STAGE_MOST);
@@ -768,7 +774,7 @@ impl Footplate {
         for (at, line) in lines.iter().enumerate() {
             body = body.child(table_title(
                 format!("routing line {}/{}", line.flow_type, line.name),
-                line.name,
+                (names::flow(line.name), line.name),
                 match line.flow_type {
                     "" => "every bead type without a line of its own".to_string(),
                     of => format!("beads of type {of}"),
@@ -822,7 +828,7 @@ impl Footplate {
         let count = rest.len();
         body.child(table_title(
             "routing rest".to_string(),
-            "Outside the Lines",
+            ("Outside the Lines", "Outside the Lines"),
             "this depot's own routes that no stage above has".to_string(),
             lines.is_empty(),
             palette,
@@ -843,7 +849,7 @@ impl Footplate {
                         depot,
                         route,
                         selector,
-                        Some(&route.stage),
+                        Some(names::alone(&route.stage)),
                         line,
                         palette,
                     ))
@@ -989,7 +995,9 @@ impl Footplate {
             .truncate()
             .text_size(rems(TYPE_LABEL))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(row.stage.to_string());
+            .child(row.shown.clone());
+        let named =
+            |name: Div| ui::named(name, format!("{selector} called"), &row.shown, row.stage);
         let walked = self.agents_band.as_deref() == Some(key.as_str());
         let first = place == 0;
         let last = place + 1 == count && !opened;
@@ -1002,7 +1010,7 @@ impl Footplate {
         );
         let shell = match layout {
             RouteLayout::Line(stage) => shell
-                .child(name.flex_none().w(rems(stage)))
+                .child(named(name.flex_none().w(rems(stage))))
                 .child(div().flex_1().min_w_0().child(goes))
                 .child(which)
                 .child(end),
@@ -1013,7 +1021,11 @@ impl Footplate {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().flex().items_center().child(name.flex_1()).child(end))
+                    .child(
+                        (div().flex().items_center())
+                            .child(named(name.flex_1()))
+                            .child(end),
+                    )
                     .child(goes)
                     .child(which),
             ),
@@ -1544,7 +1556,14 @@ pub(crate) fn stage_menu_key(key: &str) -> String {
 }
 
 /// The name over a table of a depot's page, and what it is of.
-fn table_title(selector: String, title: &str, of: String, first: bool, palette: Palette) -> Div {
+fn table_title(
+    selector: String,
+    (title, id): (&str, &str),
+    of: String,
+    first: bool,
+    palette: Palette,
+) -> Div {
+    let key = format!("{selector} name");
     div()
         .debug_selector(move || selector.clone())
         .flex_none()
@@ -1554,12 +1573,15 @@ fn table_title(selector: String, title: &str, of: String, first: bool, palette: 
         .flex_wrap()
         .items_baseline()
         .gap_x_2()
-        .child(
+        .child(ui::named(
             div()
                 .text_size(rems(TYPE_SECTION))
                 .line_height(select::line_of(TYPE_SECTION))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(title.to_string())),
-        )
+            key,
+            title,
+            id,
+        ))
         .child(meta_line(of, palette))
 }

@@ -30,6 +30,7 @@ use crate::api::{
     PrimeInputs, PrimeMemory, PrimeOperator,
 };
 use crate::model::{self, ContextSubject, Model, PromptOwner};
+use crate::names;
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE};
 use gpui_kit::assets::IconName;
@@ -911,6 +912,23 @@ impl Footplate {
         ))
     }
 
+    /// What the stage of the drawer's line is called.
+    fn stage_called(open: &ContextOpen, model: &Model, stage: &str) -> String {
+        let flow = match &open.subject {
+            ContextSubject::Stage {
+                depot,
+                flow,
+                flow_type,
+                ..
+            } => model.flow(depot, flow, flow_type),
+            ContextSubject::Crew { .. } => None,
+        };
+        match flow {
+            Some(flow) => names::stage(&flow.stages, stage),
+            None => names::alone(stage).to_string(),
+        }
+    }
+
     /// The drawer's head: the stage it stands on over its depot and line, or
     /// the member whose context it is, with Close. Where no list column stands
     /// and the drawer is a page, it names the yard too.
@@ -932,29 +950,36 @@ impl Footplate {
                 flow_type,
                 stage,
             } => {
-                let line = (model.depot(depot))
-                    .zip(model.flow(depot, flow, flow_type))
-                    .map(|(depot, read)| Self::flow_label(depot, read))
-                    .unwrap_or_else(|| flow.clone());
+                let read = model.flow(depot, flow, flow_type);
+                let line = (model.depot(depot).zip(read))
+                    .map(|(depot, read)| Self::flow_shown(depot, read))
+                    .unwrap_or_else(|| names::flow(flow).to_string());
+                let shown = Self::stage_called(open, model, stage);
                 titles
                     .flex()
                     .flex_col()
-                    .child(
+                    .child(super::ui::named(
                         div()
                             .debug_selector(|| "context head".into())
                             .truncate()
                             .text_size(rems(TYPE_TITLE))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(stage.clone()),
-                    )
-                    .child(
+                            .child(shown.clone()),
+                        "context stage name".to_string(),
+                        &shown,
+                        stage,
+                    ))
+                    .child(super::ui::named(
                         div()
                             .debug_selector(|| "context location".into())
                             .truncate()
                             .text_size(rems(TYPE_META))
                             .text_color(palette.faint)
                             .child(format!("{depot} · {line}")),
-                    )
+                        "context flow name".to_string(),
+                        names::flow(flow),
+                        flow,
+                    ))
             }
             ContextSubject::Crew { member, .. } => titles
                 .flex()
@@ -1269,7 +1294,10 @@ impl Footplate {
                         div()
                             .debug_selector(|| "context stage none".to_string())
                             .text_color(palette.faint)
-                            .child(format!("No instructions for {} yet.", stage.stage)),
+                            .child(format!(
+                                "No instructions for {} yet.",
+                                Self::stage_called(open, model, &stage.stage)
+                            )),
                     ),
                 );
             }
@@ -1330,7 +1358,7 @@ impl Footplate {
                         .text_color(palette.faint)
                         .child(format!(
                             "No group serves {}: entering it closes the bead.",
-                            stage.stage
+                            Self::stage_called(open, model, &stage.stage)
                         )),
                 ),
                 false => self.context_unserved(open, model, stage, palette, cx),
@@ -1341,8 +1369,8 @@ impl Footplate {
         };
         let read = Self::context_flow(open, model);
         let heading = read
-            .map(model::line_flow_heading)
-            .unwrap_or_else(|| flow.clone());
+            .map(model::line_flow_shown)
+            .unwrap_or_else(|| names::flow(flow).to_string());
         let mut tab = div().flex().flex_col().child(
             div()
                 .flex()
@@ -1368,7 +1396,11 @@ impl Footplate {
                             div()
                                 .text_size(rems(TYPE_META))
                                 .text_color(palette.faint)
-                                .child(serves_words(depot, &heading, &stage.stage)),
+                                .child(serves_words(
+                                    depot,
+                                    &heading,
+                                    &Self::stage_called(open, model, &stage.stage),
+                                )),
                         ),
                 )
                 .child(
@@ -1440,8 +1472,8 @@ impl Footplate {
         };
         let read = Self::context_flow(open, model);
         let heading = read
-            .map(model::line_flow_heading)
-            .unwrap_or_else(|| flow.clone());
+            .map(model::line_flow_shown)
+            .unwrap_or_else(|| names::flow(flow).to_string());
         let mut tab = div().flex().flex_col().child(
             div()
                 .flex()
@@ -1468,7 +1500,11 @@ impl Footplate {
                                 .flex_1()
                                 .min_w_0()
                                 .debug_selector(|| "context unserved".to_string())
-                                .child(unserved_words(depot, &heading, &stage.stage)),
+                                .child(unserved_words(
+                                    depot,
+                                    &heading,
+                                    &Self::stage_called(open, model, &stage.stage),
+                                )),
                         ),
                 )
                 .child(

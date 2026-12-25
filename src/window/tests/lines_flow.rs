@@ -120,7 +120,8 @@ fn lines_says_what_a_depot_a_flow_a_stage_and_a_bead_are(cx: &mut TestAppContext
     assert!(said(cx, "flow group default new").starts_with("A stage is"));
     // The track over the list says of each stage who works it.
     let about = said(cx, "panel station yardr default new open");
-    assert!(about.starts_with("new · "), "{about}");
+    assert!(about.starts_with("Build · "), "{about}");
+    assert!(about.contains("In yardr: new"), "{about}");
 
     // A yard with nothing on its way.
     let yard = Yard::start();
@@ -534,7 +535,7 @@ fn a_bead_that_waits_for_you_says_so_in_the_list_and_on_the_board(cx: &mut TestA
         said("yd-asked")
     );
     assert!(!said("yd-asked").contains("agent"), "{}", said("yd-asked"));
-    assert!(said("yd-queued").ends_with("waits for a seat"));
+    assert!(said("yd-queued").ends_with("waits for a seat, starts by itself"));
     assert!(
         said("yd-named").ends_with("waits for you, ada"),
         "{}",
@@ -556,7 +557,7 @@ fn a_bead_that_waits_for_you_says_so_in_the_list_and_on_the_board(cx: &mut TestA
     }
     let said = |card: &str, bead: &str| measured_text(&format!("{card} meta {bead}")).0;
     assert!(said("card", "yd-asked").ends_with("waits for you"));
-    assert!(said("card", "yd-queued").ends_with("waits for a seat"));
+    assert!(said("card", "yd-queued").ends_with("waits for a seat, starts by itself"));
     // Its remark says it, so the line over it does not.
     assert!(drawn(cx, "card remark yd-named"));
     assert!(!said("card", "yd-named").contains("waits for"));

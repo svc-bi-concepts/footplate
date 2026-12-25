@@ -27,6 +27,7 @@ use super::ui::{
 };
 use crate::api::{Client, Flow, FlowBead, FlowDepot};
 use crate::model::{self, Model, Selected};
+use crate::names;
 use crate::setup::{ListedFlow, Yardr};
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL};
 
@@ -524,12 +525,15 @@ impl Footplate {
                 );
             }
             Onto::Line(depot, line) => {
-                let first = line.stages.first().map(|stage| stage.stage.clone());
+                let first = (line.stages.first()).map(|at| names::stage(&line.stages, &at.stage));
                 (depot, line.flow_type.as_str(), first)
             }
             // A copy's stages are not read here.
             Onto::NewLine(depot) => {
-                let first = form.copy.is_empty().then(|| "backlog".to_string());
+                let first = form
+                    .copy
+                    .is_empty()
+                    .then(|| names::alone("backlog").to_string());
                 (depot, new_kind(depot, &name), first)
             }
         };
@@ -751,11 +755,16 @@ impl Footplate {
             .flat_map(|depot| &depot.flows)
             .map(|flow| {
                 let label = match flow.flow_type.as_str() {
-                    "" => flow.name.clone(),
-                    kind => format!("{}, for {kind} beads", flow.name),
+                    "" => names::flow(&flow.name).to_string(),
+                    kind => format!("{}, for {kind} beads", names::flow(&flow.name)),
                 };
                 let selector = format!("assign line {}", flow.name);
-                Choice::new(line_key(&flow.name, &flow.flow_type), label, selector)
+                let choice = Choice::new(line_key(&flow.name, &flow.flow_type), label, selector);
+                match names::flow(&flow.name) == flow.name {
+                    true => choice,
+                    // Found by it as well.
+                    false => choice.note(flow.name.clone()),
+                }
             })
             .collect();
         lines.push(Choice::new(

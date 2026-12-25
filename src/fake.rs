@@ -1473,6 +1473,7 @@ fn sealed_stream(
     state.streams.push(after);
     let opened = state.streams.len() - 1;
     let mut sent = 0;
+    let mut last = last_event(&state, after);
     loop {
         while sent < state.events.len() {
             let event = state.events[sent].clone();
@@ -1491,6 +1492,13 @@ fn sealed_stream(
                 state = shared.state.lock().unwrap();
                 state.events_sent += 1;
             }
+        }
+        if let Some(event) = last.take() {
+            let run = sealer
+                .seal(format!("{event}\n").as_bytes())
+                .unwrap_or_default();
+            conn.write_all(&run)?;
+            conn.flush()?;
         }
         let removed = !state.devices.contains(&token.to_string());
         // A session the yard forgot takes the stream it carried with it.
@@ -3414,6 +3422,7 @@ fn stream(
     let opened = state.streams.len();
     state.streams.push(after);
     let mut sent = 0;
+    let mut last = last_event(&state, after);
     loop {
         while sent < state.events.len() {
             let event = &state.events[sent];
@@ -3429,6 +3438,11 @@ fn stream(
                 state.events_sent += 1;
             }
         }
+        if let Some(event) = last.take() {
+            let line = format!("{event}\n");
+            write!(conn, "{:x}\r\n{line}\r\n", line.len())?;
+            conn.flush()?;
+        }
         // Cut off, as a server that is killed cuts it: no last chunk. So is
         // the stream of a device that was removed.
         let removed = device.as_ref().is_some_and(|d| !state.devices.contains(d));
@@ -3440,6 +3454,20 @@ fn stream(
             return Ok(());
         }
     }
+}
+
+/// The event at the yard's head, for a stream opened before it: a yard has
+/// one of each seq up to its head, where a test scripts a head alone. None
+/// where the events scripted reach it, and on a yard whose streams bring
+/// nothing.
+fn last_event(state: &State, after: u64) -> Option<String> {
+    let head = serde_json::from_str::<Value>(&state.answers.get("Head")?.body).ok()?;
+    let head = head["result"].as_u64().filter(|head| *head > after)?;
+    let reached = (state.events.iter())
+        .filter_map(|event| serde_json::from_str::<Value>(event).ok()?["seq"].as_u64())
+        .any(|seq| seq >= head);
+    let muted = state.muted > 0 || state.ended > 0;
+    (!reached && !muted).then(|| serde_json::json!({"seq": head, "kind": "told"}).to_string())
 }
 
 /// The session token a stand-in edge lets in, in the tests and the

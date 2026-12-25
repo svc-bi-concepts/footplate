@@ -1920,6 +1920,7 @@ impl Footplate {
                 // in the background, where it was not yet, and arms the
                 // return timer below once it is in.
                 effects.extend(model.seed());
+                effects.extend(model.read_waits());
                 // The providers are asked as the yard is read whole: the
                 // answer takes up to 20 seconds, so it cannot ride in the
                 // state, and the rail's mark is there when the yard is
@@ -2106,6 +2107,7 @@ impl Footplate {
                 // background, where it was not yet. A fold that stands open
                 // from the start shows it once it is in.
                 effects.extend(model.seed());
+                effects.extend(model.read_waits());
                 // And the providers, as of a held yard.
                 effects.extend(model.ask_agents());
                 model.fold_stages(&kept.folded_stages);
@@ -5425,6 +5427,20 @@ impl Footplate {
                         },
                     )
                 }
+                Effect::Waits { from, until } => self.ask_in(
+                    session,
+                    cx,
+                    move |client, _| client.waits_told(from, until),
+                    move |this, told, cx| {
+                        let Ok(told) = told else {
+                            return;
+                        };
+                        this.change_in(session, cx, |m| {
+                            m.waits_heard(&told);
+                            Vec::new()
+                        })
+                    },
+                ),
                 Effect::Timetable { from, until } => self.ask_in(
                     session,
                     cx,
@@ -9892,10 +9908,10 @@ impl Footplate {
         palette: Palette,
         what: &str,
     ) -> impl IntoElement + use<> {
-        let names: Vec<&str> = route
+        let names: Vec<(&str, &str)> = route
             .stages
             .iter()
-            .map(|stage| stage.name.as_str())
+            .map(|stage| (stage.name.as_str(), stage.shown.as_str()))
             .collect();
         Self::stage_strip(&names, Some(route.current), bead, palette, what)
     }
@@ -9903,9 +9919,10 @@ impl Footplate {
     /// A strip of stages as [`Footplate::route_strip`] draws a bead's
     /// route, with `current` the one the bead stands at, or none for a
     /// strip no bead is on, which reads every stage ahead: Build's other
-    /// flows. `id` names the strip in its selectors beside `what`.
+    /// flows. Each is its id and what it is called. `id` names the strip in its
+    /// selectors beside `what`.
     pub(crate) fn stage_strip(
-        stages: &[&str],
+        stages: &[(&str, &str)],
         current: Option<usize>,
         id: &str,
         palette: Palette,
@@ -9921,7 +9938,7 @@ impl Footplate {
                 let (what, id) = (what.to_string(), id.to_string());
                 move || format!("{what} strip {id}")
             });
-        for (n, stage) in stages.iter().enumerate() {
+        for (n, (stage, shown)) in stages.iter().enumerate() {
             if n > 0 {
                 strip = strip.child(div().h_px().w_3().flex_none().bg(palette.line));
             }
@@ -9932,34 +9949,34 @@ impl Footplate {
                 (false, true) => (palette.faint, palette.faint, palette.faint),
                 (false, false) => (rgba(0x00000000), palette.faint, palette.faint),
             };
-            strip = strip.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .debug_selector({
-                                let (what, id, stage) =
-                                    (what.to_string(), id.to_string(), stage.to_string());
-                                move || format!("{what} stop {id} {stage}")
-                            })
-                            .size(rems(0.5))
-                            .rounded_full()
-                            .flex_none()
-                            .bg(fill)
-                            .border_1()
-                            .border_color(edge),
-                    )
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_META))
-                            .text_color(label)
-                            .when(here, |el| el.font_weight(FontWeight::SEMIBOLD))
-                            .child(stage.to_string()),
-                    ),
-            );
+            let stop = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .debug_selector({
+                            let (what, id, stage) =
+                                (what.to_string(), id.to_string(), stage.to_string());
+                            move || format!("{what} stop {id} {stage}")
+                        })
+                        .size(rems(0.5))
+                        .rounded_full()
+                        .flex_none()
+                        .bg(fill)
+                        .border_1()
+                        .border_color(edge),
+                )
+                .child(
+                    div()
+                        .text_size(rems(TYPE_META))
+                        .text_color(label)
+                        .when(here, |el| el.font_weight(FontWeight::SEMIBOLD))
+                        .child(shown.to_string()),
+                );
+            let key = format!("{what} stage {id} {stage}");
+            strip = strip.child(ui::named(stop, key, shown, stage));
         }
         strip
     }
