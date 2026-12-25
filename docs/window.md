@@ -35,8 +35,10 @@ to a provider your agents use, has the yard file its card, which opens in
 [Decide](#decide) and leads you through the login; nothing is typed in the
 panel. While that card waits, **Open in Decide** stands in its place. A group's
 own login is in the group's env file, on the yard's machine, so its card has no
-such button. **Open Providers** goes to [the page](#providers) where a provider
-is turned off as well. While the yard is away the rings are dimmed and say what
+such button. A question you put aside opens again at the same press, and a
+login that ends without one is said with why, since its card goes. **Open
+Providers** goes to [the page](#providers) where a provider is turned off as
+well. While the yard is away the rings are dimmed and say what
 it last told.
 
 Beside the rail stands the place's list, and beside that the pane with what

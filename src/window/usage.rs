@@ -40,7 +40,7 @@ use super::ui::{button_bezel, button_plain, in_row, tip_of, tip_words, tipped_ro
 use super::words::capital;
 use super::yard::YardEntry;
 use crate::api::{ProviderKind, ProviderLimits, ProviderStatus, Providers};
-use crate::model::{AMBIENT, Model, ProviderStep, StepCard};
+use crate::model::{AMBIENT, Model, ProviderStep, StepCard, why_failed};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 
@@ -58,6 +58,8 @@ const AMOUNT_WIDE: f32 = 3.5;
 const RINGS_AWAY: f32 = 0.45;
 /// What stands for a provider whose read failed.
 const NOT_READ: &str = "usage not read";
+/// The same as a line of its own begins, before why.
+const NOT_READ_WHY: &str = "Usage not read";
 /// How old the providers' own numbers get before the yard asks them again:
 /// while the panel is open, and while only the rings show. The yard asks a
 /// provider at most once a minute.
@@ -667,7 +669,11 @@ fn usage_window(
                         .whitespace_nowrap()
                         .text_size(rems(TYPE_META))
                         .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-                        .child(window.amount()),
+                        .child(match window.percent {
+                            Some(percent) => format!("{percent}%"),
+                            // That it is used up the note over it says.
+                            None => String::new(),
+                        }),
                 )
         }))
 }
@@ -759,10 +765,12 @@ impl Footplate {
         if (self.model.as_ref()).is_some_and(|m| m.limits_older_than(age)) {
             self.change(cx, Model::ask_limits);
         }
-        // A window that nothing else draws again comes back here by itself.
+        // A window that nothing else draws again comes back here by itself,
+        // as what was said last is that old.
         if self.usage_again.as_ref().is_none_or(|(of, _)| *of != age) {
+            let due = (self.model.as_ref()).map_or(age, |m| m.limits_due_in(age));
             let again = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(age).await;
+                cx.background_executor().timer(due).await;
                 this.update(cx, |this, cx| {
                     this.usage_again = None;
                     cx.notify();
@@ -1023,12 +1031,16 @@ impl Footplate {
                             .child(why)
                     }))
                     .children((!row.unread.is_empty()).then(|| {
-                        // The yard's own words of the failure, whole.
+                        // Why, and the yard's own words of the failure whole
+                        // under the pointer.
                         div()
+                            .id(("usage unread", at))
                             .debug_selector(move || format!("usage unread {at}"))
+                            .mb_1()
                             .text_size(rems(TYPE_META))
                             .text_color(palette.faint)
-                            .child(format!("{NOT_READ}: {}", row.unread))
+                            .child(format!("{NOT_READ_WHY}: {}", why_failed(&row.unread)))
+                            .tooltip(tip_words(row.unread.clone()).build())
                     }))
                     .child(windows),
             );

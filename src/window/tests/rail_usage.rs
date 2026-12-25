@@ -460,6 +460,37 @@ fn a_sign_in_that_was_left_opens_nothing(cx: &mut TestAppContext) {
     );
 }
 
+/// The yard names the question that stands and asks no other, also where it
+/// was put aside: the press opens it from there, though the open asks do not
+/// hold it and the history was not read since.
+#[gpui::test]
+fn a_sign_in_that_was_put_aside_opens_again(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(&yard, &[("claude", 47)]);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    wait(cx, "the rings", |cx| drawn(cx, RINGS));
+    click_on(cx, RINGS);
+    wait(cx, "the button", |cx| drawn(cx, "usage sign in 0"));
+    yard.file_step("claude", "yard-providers", 100);
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [], "decided": [
+            {"bead": "yard-providers", "bead_title": "Provider steps", "topic": "",
+             "ask": 100, "question": "How should Claude Code sign in?", "asker": "yard",
+             "since": "2026-12-02T10:00:00Z", "state": "put aside",
+             "return_at": "2099-10-13T09:30:00Z"}]}})
+        .to_string(),
+    );
+    click_on(cx, "usage sign in 0");
+    wait(cx, "the question that was put aside", |cx| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().unwrap().selected().cloned()
+                == Some(Selected::Decided("yard-providers".into(), 100))
+        })
+    });
+    assert!(!drawn(cx, "usage panel"));
+}
+
 /// A provider the agents use that is not signed in has a card and rings,
 /// though it told of no usage.
 #[gpui::test]

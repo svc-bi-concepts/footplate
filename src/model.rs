@@ -3596,6 +3596,9 @@ pub struct Model {
     /// The card a step's answer named, to be opened in Decide once the
     /// open asks hold it ([`Model::provider_card_ready`]).
     provider_card_wanted: Option<(String, u64)>,
+    /// The whole queue was asked for it, which the open asks did not hold
+    /// ([`Model::seek_provider_card`]).
+    provider_card_sought: bool,
     /// The invite card the Teammates pane's Review filed, until the open
     /// asks hold it and the window opens it in Decide.
     invite_card_wanted: Option<(String, u64)>,
@@ -7892,6 +7895,13 @@ impl Model {
             && self.limits_asked.is_none_or(|asked| asked.elapsed() >= age)
     }
 
+    /// How long until what the providers said is `age` old: `age` where they
+    /// were not asked yet, and never less than a moment.
+    pub fn limits_due_in(&self, age: Duration) -> Duration {
+        let elapsed = self.limits_asked.map_or(Duration::ZERO, |at| at.elapsed());
+        age.saturating_sub(elapsed).max(Duration::from_secs(1))
+    }
+
     /// Whether the yard has told of any provider's usage: one with no source
     /// that reads it has nothing to ask.
     pub fn limits_told(&self) -> bool {
@@ -7992,9 +8002,10 @@ impl Model {
                 };
                 let Some(report) = entry.limits else {
                     // What it said before stands, with why it says no more.
-                    let held = before
-                        .iter()
-                        .find(|l| l.provider == provider && l.login == login);
+                    // One that never said a thing is as old as this read.
+                    let held = before.iter().find(|l| {
+                        l.provider == provider && l.login == login && !l.windows.is_empty()
+                    });
                     return Some(api::ProviderLimits {
                         provider,
                         login,
@@ -8065,6 +8076,7 @@ impl Model {
                 self.provider_cards
                     .retain(|kept| (&kept.kind, &kept.step) != (&card.kind, &card.step));
                 self.provider_card_wanted = Some((card.bead.clone(), card.ask));
+                self.provider_card_sought = false;
                 let open = self
                     .open
                     .iter()
@@ -8092,6 +8104,26 @@ impl Model {
         }
     }
 
+    /// A login of `kind` that the yard led ended without one, for `reason`:
+    /// its card is gone from Decide, so the operator is told why. Not where
+    /// its ask was declined: that was said as it was done.
+    fn sign_in_failed(&mut self, kind: &str, reason: &str) {
+        if !self.is_operator() || kind.is_empty() || reason.contains("the ask was declined") {
+            return;
+        }
+        let name = (self.providers.iter())
+            .flat_map(|providers| &providers.kinds)
+            .find(|known| known.kind == kind && !known.label.is_empty())
+            .map_or(kind, |known| known.label.as_str());
+        // What the yard does next is no part of why.
+        let why = reason.split(". The yard asks again").next();
+        let why = why_failed(why.unwrap_or_default());
+        self.notice = Notice::fault(match why.is_empty() {
+            true => format!("{name} was not signed in"),
+            false => format!("{name} was not signed in: {why}"),
+        });
+    }
+
     /// The card a step's answer named, once the open asks hold it: taken,
     /// so that the window opens it in Decide once.
     pub fn provider_card_ready(&mut self) -> Option<(String, u64)> {
@@ -8100,6 +8132,28 @@ impl Model {
         match open {
             true => self.provider_card_wanted.take(),
             false => None,
+        }
+    }
+
+    /// The card a step's answer named, where it is one that was put aside:
+    /// the yard names the card that stands and files no other, and the open
+    /// asks do not hold it. Taken, as one that is open is.
+    pub fn provider_card_aside(&mut self) -> Option<(String, u64)> {
+        let (bead, ask) = self.provider_card_wanted.as_ref()?;
+        let aside = (self.put_aside().iter()).any(|a| &a.bead == bead && a.ask == *ask);
+        aside.then(|| self.provider_card_wanted.take()).flatten()
+    }
+
+    /// The open asks were read and hold no card that a step's answer named:
+    /// the whole queue is asked for it, once, which says whether it was put
+    /// aside.
+    pub fn seek_provider_card(&mut self) -> Vec<Effect> {
+        match self.provider_card_wanted.is_some() && !self.provider_card_sought {
+            true => {
+                self.provider_card_sought = true;
+                vec![Effect::Asks(Width::Whole)]
+            }
+            false => Vec::new(),
         }
     }
 
@@ -13278,9 +13332,16 @@ impl Model {
             // login screen is `session_harness_error` of the reason
             // `not_logged_in`; its other reasons change nothing here.
             "limits_read" | "group_set" | "group_removed" | "group_renamed" | "login_led" => {
+                let step = match e.kind.as_str() {
+                    "login_led" => e.text("step"),
+                    _ => "",
+                };
+                if step == "failed" {
+                    self.sign_in_failed(e.text("kind"), e.text("reason"));
+                }
                 // A sign-in was made: the list says of each kind whether it
                 // is signed in, and the provider how far the login is used.
-                match e.kind == "login_led" && e.text("step").starts_with("logged_in") {
+                match step.starts_with("logged_in") {
                     true => {
                         let mut effects = self.ask_providers();
                         effects.extend(self.ask_limits());
@@ -15075,6 +15136,22 @@ pub const SCREEN_ON_THE_YARD: &str = "The screen is read on the yard's machine";
 /// names it; any other is a group's own.
 pub const AMBIENT: &str = "ambient";
 
+/// The end of a command's failure as the yard tells it, which is the part
+/// that says why: what the command wrote last (`exit status 1; its stderr
+/// ended: token expired`), or what stands after its exit status. Any other
+/// words are whole.
+pub fn why_failed(words: &str) -> &str {
+    let words = words.trim();
+    let ended = (words.split_once("its stderr ended:")).or_else(|| {
+        let (_, after) = words.split_once("exit status ")?;
+        after.split_once(": ")
+    });
+    match ended {
+        Some((_, why)) if !why.trim().is_empty() => why.trim(),
+        _ => words,
+    }
+}
+
 /// Lays what the providers themselves said (`fresh`) over what the yard's
 /// store holds of them, each over the answer under the same login unless the
 /// daemon told a later one. The store names a group's own login by a digest,
@@ -15115,7 +15192,13 @@ fn lay_limits(status: &mut ProviderStatus, fresh: &[api::ProviderLimits]) {
                 .or(told.first().filter(|_| told.len() == 1));
             match held {
                 Some(held) if new.windows.is_empty() && !new.unknown.is_empty() => {
+                    // With no numbers to be as old as, it is as this read.
+                    let at = match held.windows.is_empty() {
+                        true => new.at,
+                        false => held.at.clone(),
+                    };
                     api::ProviderLimits {
+                        at,
                         unknown: new.unknown,
                         groups: new.groups,
                         ..held.clone()
@@ -17890,7 +17973,8 @@ fn card_question(question: &str, asker: &str, run: bool) -> String {
 /// own author, so they take no asker's mark, which would read as the asker
 /// quoting them. The yard writes each on one line; one that holds a break
 /// all the same stays one line, its pieces joined by a space, so that no
-/// piece after the break stands as a line without its author.
+/// piece after the break stands as a line without its author. The lines that
+/// the yard marks a provider step's card with are left out or in words.
 fn card_context(
     context: &[String],
     says: &[String],
@@ -17898,7 +17982,18 @@ fn card_context(
     run: bool,
 ) -> (Vec<String>, usize) {
     if !run {
-        return (context.iter().chain(says).map(|c| plain(c)).collect(), 0);
+        // A provider step's card is marked for its reader, which is this
+        // window ([`step_marker`]): the mark is no line for the person.
+        let marked = asker == "yard" && context.iter().any(|c| step_marker(c).is_some());
+        let lines = context.iter().filter_map(|c| match marked {
+            true if step_marker(c).is_some() => None,
+            true => Some(match c.strip_prefix("requested_by:") {
+                Some(who) => format!("Asked for by {}", plain(who.trim())),
+                None => plain(c),
+            }),
+            false => Some(plain(c)),
+        });
+        return (lines.chain(says.iter().map(|c| plain(c))).collect(), 0);
     }
     let mut lines: Vec<String> = context
         .iter()
@@ -29405,6 +29500,114 @@ mod tests {
         m.limits_read(4, Err(refused("no such method Limits")), now);
         assert!(m.ask_limits().is_empty() && !m.limits_older_than(Duration::ZERO));
         assert_eq!(m.limits_notice(), None);
+    }
+
+    /// A provider that never said a thing is as old as the last read of it,
+    /// not as the first that failed.
+    #[test]
+    fn a_provider_that_never_answered_is_as_old_as_its_last_read() {
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        m.ask_providers();
+        m.provider_status_read(
+            1,
+            ProviderStatus {
+                limits: vec![api::ProviderLimits {
+                    provider: "codex".into(),
+                    login: AMBIENT.into(),
+                    at: "2026-12-25T09:00:00+00:00".into(),
+                    unknown: "timed out".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        for (generation, at) in [
+            (1, "2026-12-25T10:00:00+00:00"),
+            (2, "2026-12-25T11:00:00+00:00"),
+        ] {
+            m.ask_limits();
+            let failed = api::LimitsEntry {
+                provider: "codex".into(),
+                limits_unknown: "timed out".into(),
+                ..Default::default()
+            };
+            m.limits_read(generation, Ok(vec![failed]), at.parse().unwrap());
+            let limits = &m.provider_status().unwrap().limits;
+            assert_eq!((limits.len(), limits[0].at.as_str()), (1, at));
+        }
+    }
+
+    /// A login the yard led that ended without one is said to the operator
+    /// with why, since its card is gone from Decide; one that was declined
+    /// was said as it was done.
+    #[test]
+    fn a_login_that_failed_is_said_with_why() {
+        let ended = |seq: u64, why: &str| {
+            let reason = format!(
+                "the login of codex ended without one: {why}. The yard asks again when a codex session that is not logged in is next sent mail"
+            );
+            let data = json!({"kind": "codex", "step": "failed", "reason": reason});
+            event(seq, "login_led", "yard", data)
+        };
+        let failed = "codex login --device-auth: exit status 1: Error logging in: code expired";
+        let mut state = yard(&[]);
+        let (mut other, _) = Model::new(state.clone(), Mode::Chat, None);
+        other.event(&ended(30, failed));
+        assert_eq!(other.notice, Notice::default());
+
+        state.operator = "jo".into();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        m.event(&ended(30, "the ask was declined"));
+        assert_eq!(m.notice, Notice::default());
+        m.event(&ended(31, failed));
+        assert_eq!(
+            m.notice,
+            Notice::fault("codex was not signed in: Error logging in: code expired".into())
+        );
+    }
+
+    /// What is said of a command that failed is what it wrote last.
+    #[test]
+    fn a_failed_command_is_said_by_its_end() {
+        for (words, why) in [
+            (
+                "source x: limits command /y/bin/limits codex: exit status 1; its stderr ended: token expired: sign in again\n",
+                "token expired: sign in again",
+            ),
+            (
+                "codex login: exit status 1: Error logging in: code expired",
+                "Error logging in: code expired",
+            ),
+            ("codex login: exit status 1", "codex login: exit status 1"),
+            (
+                "x: exit status 1; its stderr ended: ",
+                "x: exit status 1; its stderr ended:",
+            ),
+            ("timed out after 20s", "timed out after 20s"),
+        ] {
+            assert_eq!(why_failed(words), why);
+        }
+    }
+
+    /// The marks the yard puts on a provider step's card are for the window:
+    /// the person reads who asked, in words. Another's lines stay as written.
+    #[test]
+    fn a_provider_step_s_card_shows_none_of_its_marks() {
+        let marks = [
+            "The yard runs Codex's own login for you.",
+            "requested_by: Jo",
+            r#"provider_step: {"kind":"codex","step":"sign_in"}"#,
+        ]
+        .map(String::from);
+        let says = ["clerk says: wait.".to_string()];
+        assert_eq!(
+            card_context(&marks, &says, "yard", false).0,
+            [&marks[0], "Asked for by Jo", &says[0]]
+        );
+        assert_eq!(card_context(&marks, &[], "ann", false).0, marks);
+        assert_eq!(card_context(&marks[..2], &[], "yard", false).0, marks[..2]);
     }
 
     /// The status of the providers is the operator's, asked with the list
