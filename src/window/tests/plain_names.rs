@@ -141,6 +141,9 @@ fn a_bead_that_stands_still_says_why(cx: &mut TestAppContext) {
     let tip = said(cx, "flow row sh-load");
     assert!(tip.contains("load window is 91% used"), "{tip}");
 
+    let tip = said(cx, "flow row sh-block");
+    assert!(tip.contains("Blocked by sh-load"), "{tip}");
+
     click_on(cx, "flow row sh-load");
     wait(cx, "why it stands", |cx| drawn(cx, "bead still sh-load"));
 

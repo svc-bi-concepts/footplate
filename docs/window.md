@@ -920,8 +920,8 @@ the sidebar and on its page, where the yard tells it:
 
 `starts by itself` means just that: nobody has to do anything. What exactly is
 not met stands in the yard's words under the pointer, and in full in the sidebar
-and on the bead's page (`Machine's load window is 91% used, the route asks
-under 80`). Where the yard gives no reason, as an older yardr does, the row
+and on the bead's page (`builders: machine's load window is 91% used, the route
+asks under 80`). Where the yard gives no reason, as an older yardr does, the row
 gives none. A question put to somebody else at a stage that agents work is one
 the yard does not tell in its lines: the bead's own page shows it.
 

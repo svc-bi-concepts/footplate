@@ -207,7 +207,7 @@ pub(crate) fn stands_still(
         };
         return Some(Still {
             words: waits::words(wait, |group| model.seats_of(group), &reset),
-            why: wait.why.clone(),
+            why: model::plain(&wait.why),
         });
     }
     let words = match (paused, waits_for_seat(bead, stage)) {

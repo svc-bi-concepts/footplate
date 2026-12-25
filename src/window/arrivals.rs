@@ -36,11 +36,11 @@ use super::ui::{
     yard_mark,
 };
 use super::words::{
-    ALL_DEPOTS, ALL_YARDS, backlog_words, bead_waits, bead_words, chip_you, decide_move_words,
-    depot_lamp, flow_origin_words, flow_path, flow_status, headcode_color, lamp_dot, landed_age,
-    line_counts, moving_tip, next_stage, node_words, on_you_words, panel_beads, plural,
-    remark_color, stage_group_words, stage_lamp, stands_still, station_node, waiting_words,
-    who_words, your_turn_tip,
+    ALL_DEPOTS, ALL_YARDS, backlog_words, bead_waits, bead_words, capital, chip_you,
+    decide_move_words, depot_lamp, flow_origin_words, flow_path, flow_status, headcode_color,
+    lamp_dot, landed_age, line_counts, moving_tip, next_stage, node_words, on_you_words,
+    panel_beads, plural, remark_color, stage_group_words, stage_lamp, stands_still, station_node,
+    waiting_words, who_words, your_turn_tip,
 };
 use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowLanding, FlowStage};
 use crate::model::{
@@ -153,7 +153,7 @@ fn bead_tip(
         (None, None) => return None,
         (None, Some(real)) => tip_words(real),
         (Some(still), real) => {
-            let tip = tip_words(super::words::begun(&still.words));
+            let tip = tip_words(super::words::capital(&still.words));
             let tip = tip.rows(real.into_iter().map(Into::into).collect());
             match still.why.is_empty() {
                 true => tip,
@@ -2331,7 +2331,7 @@ impl Footplate {
                 false => "Your turn".into(),
             }
         } else if let Some(still) = stands_still(model, bead, stage) {
-            super::words::begun(&still.words)
+            super::words::capital(&still.words)
         } else if !bead.remark.is_empty() {
             super::words::begun(&you_first(&bead.remark, model.me()))
         } else {
@@ -3701,7 +3701,11 @@ impl Footplate {
             palette,
             cx,
         );
-        match bead_tip(model, bead, Some(stage), None) {
+        // A remark can be cut in the row's one line, and is whole here.
+        let remark = you_first(&bead.remark, me);
+        let tip = bead_tip(model, bead, Some(stage), None)
+            .or_else(|| (!remark.is_empty()).then(|| tip_words(capital(&remark))));
+        match tip {
             Some(tip) => tipped_row(row, &format!("flow row {name}"), tip),
             None => row,
         }

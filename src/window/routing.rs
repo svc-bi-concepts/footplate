@@ -766,7 +766,9 @@ impl Footplate {
             .map(|stage| stage.shown.chars().count())
             .max()
             .unwrap_or(0);
-        let stage_wide = (longest as f32 * NAME_CHAR * TYPE_LABEL).clamp(STAGE_LEAST, STAGE_MOST);
+        // The names are semibold, a little wider than what is measured by.
+        let stage_wide =
+            (longest as f32 * NAME_CHAR * 1.12 * TYPE_LABEL).clamp(STAGE_LEAST, STAGE_MOST);
         let layout = match line {
             true => RouteLayout::Line(stage_wide),
             false => RouteLayout::Two,

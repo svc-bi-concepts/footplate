@@ -844,7 +844,7 @@ Instructions.
 Beads has who works the stage, quiet, over a row for each bead there
 (`compact_bead_row`), those that wait for the reader first: its mark, its
 title with how long it has stood, and under them its id and what it is at
-(`Your turn`, the session that works it, `Waiting for a seat`). A press opens
+(`Your turn`, the session that works it, `Waits for a seat, starts by itself`). A press opens
 the bead. The tab is the board's: it stands for a window that is not the
 operator's, and with the line unread.
 

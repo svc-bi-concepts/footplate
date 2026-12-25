@@ -158,7 +158,7 @@ pub(super) fn still_line(still: &super::words::Still, bead: &str, p: Palette) ->
         .flex()
         .flex_col()
         .debug_selector(move || at.clone())
-        .child(quiet(p, super::words::begun(&still.words)).text_color(p.text))
+        .child(quiet(p, super::words::capital(&still.words)).text_color(p.text))
         .when(!still.why.is_empty(), |el| {
             el.child(quiet(p, super::words::begun(&still.why)))
         })
