@@ -559,7 +559,7 @@ impl Counts {
     /// What the rail's tile of `mode` carries of these counts: the
     /// badge's label, if it has a badge, with the tooltip's words, or none
     /// where the tile carries nothing. Chat carries the unread mail,
-    /// decisions the open asks, the timetable the person's beads added or
+    /// decisions the beads whose asks wait, the timetable the person's beads added or
     /// closed since they last had it open; nothing is carried where nothing
     /// waits, and the notices are no glyph's. Above nine the badge says 9+,
     /// and the tooltip still says the number. The beads parked for the

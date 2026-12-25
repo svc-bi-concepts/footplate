@@ -159,8 +159,23 @@ no row is left out. With no card at all the list says "Nothing waits for you."
   since is yours, and leaves it.
 - **Decided**: every question dealt with, folded until you open it.
 
-The Dock's number counts the questions that wait and the mail you have not
-read. The parked beads call you with no number: they stand in words, as `6 to
+**What the numbers count.** One count of what waits for your answer stands
+behind every number that calls you, whether the yard is open or not: the head
+of Waiting for You, the words of the Decide tile, the [switcher](yards.md),
+All Yards, Lines' line over its beads, the pane that leads on to another yard,
+the Dock and the [menu bar's item](#the-menu-bar-item). It counts beads and not
+questions: a bead with two open questions is 1, and both have a row in the
+list. The head says so under the pointer (`1 bead with 2 questions`). A
+question that will take its default is not in it, nor is one that ran out, from
+the moment its hour is over: those stand in the list under heads of their own,
+each with the number of its rows. So a yard with one command that ran out and
+one still good has two rows in Decide and says 1 everywhere. The switcher, All
+Yards, the Dock and the menu bar add the mail you have not read, and say under
+the pointer or in the menu how much of the number is which. The Dock and the
+menu bar add the yards up, and keep what a yard last had while it is not
+reached, where its own row says why instead.
+
+The parked beads call you with no number: they stand in words, as `6 to
 move`, under the pointer on the Decide tile, in the switcher and in the menu
 bar's menu. A yard from before the call says, in one quiet line in the list,
 that its yardr is older than the beads-to-move view and the date it needs.

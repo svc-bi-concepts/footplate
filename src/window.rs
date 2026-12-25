@@ -2754,6 +2754,7 @@ mod tests {
     mod build_track;
     mod caret;
     mod colours;
+    mod counted;
     mod crew_talk;
     mod decide_cards;
     mod decide_list;

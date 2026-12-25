@@ -27,8 +27,8 @@ use super::metrics::{
 };
 use super::ui::{
     PaneHead, button_filled, button_plain, empty_state, fold_chevron, group, group_row, in_row,
-    keys_hint, measure, pane_head, scrolls, section_label, semaphore_glyph_at, send_held, tip_of,
-    tip_words, tipped, tipped_row,
+    keys_hint, measure, pane_head, scrolls, section_label, semaphore_glyph_at, send_held,
+    text_measured, tip_of, tip_words, tipped, tipped_row,
 };
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, note_words};
 use super::words::{begun, lamp_dot};
@@ -237,7 +237,7 @@ fn decide_head(
             div()
                 .debug_selector(move || format!("{id} count"))
                 .font_weight(FontWeight::NORMAL)
-                .child(n.to_string())
+                .child(text_measured(&format!("{id} count"), n.to_string()))
         }))
         .child(div().flex_1())
         .child(
@@ -580,14 +580,22 @@ impl Footplate {
         if cards.is_empty() && !model.waiting_too_old() {
             rows.push(quiet_line("decide none", NOTHING, palette).into_any_element());
         }
-        // Waiting for You: the asks. How many of them are new is said under
-        // the pointer, since each says it with its dot.
+        // Waiting for You: the asks. The head has the number every other place
+        // has, which counts beads: under the pointer it says how many
+        // questions they have where that is more, and how many are new, since
+        // each says it with its dot.
         if waits > 0 {
             let asks_open = !self.groups_folded.contains(WAITING);
             let line = decide_line(&cards, cards.iter().filter(|c| new(c)).count());
             rows.push(
                 tipped_row(
-                    decide_head("decide waiting", WAITING, Some(waits), asks_open, palette),
+                    decide_head(
+                        "decide waiting",
+                        WAITING,
+                        Some(model.decisions_count()),
+                        asks_open,
+                        palette,
+                    ),
                     "decide waiting",
                     tip_words(line),
                 )
