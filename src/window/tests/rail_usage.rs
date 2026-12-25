@@ -520,7 +520,8 @@ fn a_login_that_never_answered_stands_beside_a_kept_one(cx: &mut TestAppContext)
         "ProviderStatus",
         &status_answer(
             json!([limits("claude", 53), never]),
-            json!([]),
+            json!([{"kind": "claude", "source": "aiquokka", "provider": "claude",
+                    "unknown": ""}]),
             json!([]),
             json!([]),
         ),
