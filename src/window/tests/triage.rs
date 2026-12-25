@@ -2,8 +2,10 @@
 //! offers and why not more, that each act reaches the bead's own yard and no
 //! other, and what a refusal, a lost answer and a form that is left come to.
 
+use super::menus_at::fills_the_bands;
 use super::*;
 use crate::model::OverviewFilter;
+use crate::window::routing::RoutingAt;
 use crate::window::triage::{Ask, Item};
 use crate::window::ui::measured_text;
 
@@ -461,6 +463,54 @@ fn a_form_that_is_left_sends_nothing(cx: &mut TestAppContext) {
     }
     assert_eq!(writes(&stand.second), Vec::<String>::new());
     stand.others_heard_nothing(&view, cx);
+}
+
+/// Esc leaves what is nearest. A form in All Yards goes first and leaves the
+/// list, also where the person came there from a stage that Routing had opened;
+/// that stage itself leads back to Routing.
+#[gpui::test]
+fn esc_leaves_the_form_first_and_a_routed_stage_for_routing(cx: &mut TestAppContext) {
+    let mut stand = Stand::new();
+    stand.near = fills_the_bands(stand.near);
+    stand.near.routed(
+        &json!([{"name": "builders", "runner": "herdr", "limit": 3, "config": {"kind": "claude"}}]),
+        &[("web", &[("default", "", &["new", "merged!"])])],
+        &json!([{"id": "r-1", "stage": "new", "depot": "web", "group": "builders",
+                 "now": [{"group": "builders", "state": "takes"}]}]),
+    );
+    let (view, cx) = stand.open(cx);
+    let stage_from_routing = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| {
+            v.open_entry(YardEntry::Routing, window, cx)
+        });
+        wait(cx, "the depot", |cx| drawn(cx, "routing depot web"));
+        click_on(cx, "routing depot web");
+        wait(cx, "its stage", |cx| drawn(cx, "routing stage /new name"));
+        click_on(cx, "routing stage /new name");
+        wait(cx, "the way back", |cx| drawn(cx, "context to routing"));
+    };
+    let in_yard_view =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.agents_shown(), v.routing_at()));
+
+    stage_from_routing(cx);
+    view.update_in(cx, |v, window, cx| v.select(Selected::AllYards, window, cx));
+    pick(&view, "tr-free", "discuss", cx);
+    assert!(drawn(cx, "triage form"));
+    for _ in 0..2 {
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!drawn(cx, "triage form") && drawn(cx, &row("tr-free")));
+        assert!(!in_yard_view(cx).0, "Esc went on to Routing");
+    }
+
+    stage_from_routing(cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(
+        in_yard_view(cx),
+        (true, Some(RoutingAt::Depot("web".into())))
+    );
+    assert_eq!(writes(&stand.second), Vec::<String>::new());
 }
 
 /// An offered move is made with its note at the revision it was offered at.
