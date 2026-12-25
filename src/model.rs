@@ -4810,6 +4810,11 @@ impl Model {
         !self.operator.is_empty() && self.me == self.operator
     }
 
+    /// The yard's operator by name; empty where the yard names none.
+    pub fn operator(&self) -> &str {
+        &self.operator
+    }
+
     /// Whether the conversation's head offers the member's context: the
     /// window runs as the yard's operator, and `name` is one of this
     /// yard's crew. Who is no member has no role prompt, and the yard

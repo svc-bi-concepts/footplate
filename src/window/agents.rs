@@ -1080,7 +1080,7 @@ pub(crate) enum PlainTask {
     NotKnown,
     /// The chain ends at its `wait`, or runs out with none taking.
     Waits,
-    /// No route of the stage takes the operator's and asks for nothing.
+    /// No route of the stage takes one of the operator's.
     NoRoute,
 }
 
@@ -1120,16 +1120,31 @@ pub(crate) fn by_template(group: &str) -> bool {
     group.contains("{depot}")
 }
 
+/// Whether a route takes a plain task of `operator`'s, as the yard judges who
+/// works a stage: a bead of type task at P2 with no label. A route that names
+/// the operator takes theirs as one that names nobody does.
+fn takes_plain(route: &Route, operator: &str) -> bool {
+    fn word(word: &Option<String>) -> &str {
+        word.as_deref().unwrap_or_default()
+    }
+    let who = word(&route.originator);
+    ["", "task"].contains(&word(&route.bead_type))
+        && word(&route.label).is_empty()
+        && route.and_labels.is_empty()
+        && route.bead_priority.is_none_or(|urgent| urgent >= 2)
+        && (["", "any"].contains(&who) || who == operator)
+}
+
 /// Who takes a plain task of the operator's among a stage's `routes`, in the
 /// order the yard tries them, and whether that route takes everyone's: the
-/// first route that asks for nothing, as the yard picks it, and what its
-/// `now` ends at. None where the yard says nothing of now (one from before
-/// `now`), so that the head says nothing of it.
-pub(crate) fn plain_task(routes: &[&Route]) -> Option<(PlainTask, bool)> {
+/// first route that takes one ([`takes_plain`]), and what its `now` ends at.
+/// None where the yard says nothing of now (one from before `now`), so that
+/// the head says nothing of it.
+pub(crate) fn plain_task(routes: &[&Route], operator: &str) -> Option<(PlainTask, bool)> {
     if routes.iter().all(|route| route.now.is_empty()) {
         return None;
     }
-    let Some(route) = routes.iter().find(|route| filters_words(route) == ANY_BEAD) else {
+    let Some(route) = routes.iter().find(|route| takes_plain(route, operator)) else {
         return Some((PlainTask::NoRoute, false));
     };
     let everyones = route.originator.as_deref() == Some("any");
@@ -1146,9 +1161,9 @@ pub(crate) fn plain_task(routes: &[&Route]) -> Option<(PlainTask, bool)> {
 
 /// The quiet words of the Routing page's head: how many routes the stage
 /// has, and who takes a plain task in it now where the yard says.
-pub(crate) fn stage_words(routes: &[&Route]) -> String {
+pub(crate) fn stage_words(routes: &[&Route], operator: &str) -> String {
     let count = counted(routes.len(), "route", "routes");
-    match plain_task(routes) {
+    match plain_task(routes, operator) {
         Some((answer, everyones)) => format!("{count}, {}", answer.words(everyones)),
         None => count,
     }
@@ -2924,7 +2939,7 @@ impl Footplate {
         let id = format!("agents stage {stage}");
         let count_selector = format!("{id} count");
         let lamp_selector = format!("{id} lamp");
-        let answer = plain_task(routes);
+        let answer = plain_task(routes, self.model.as_ref().map_or("", Model::operator));
         let picked = stage.to_string();
         let row = row_shell(id.clone(), shown, palette);
         let row = match &answer {
@@ -3178,7 +3193,10 @@ impl Footplate {
                     let routes = stages.iter().find(|(name, _)| name == stage);
                     head = ui::pane_head("agents", "", palette)
                         .lead(crumbs(&[entry.title(), "Yard-Wide", stage], palette))
-                        .quiet(stage_words(routes.map_or(&[], |(_, routes)| routes)));
+                        .quiet(stage_words(
+                            routes.map_or(&[], |(_, routes)| routes),
+                            model.operator(),
+                        ));
                     if model.is_operator() {
                         head = head.trail(self.new_route_button(palette, cx));
                     }
@@ -6542,10 +6560,10 @@ mod tests {
         assert_eq!(link_tip("", ""), None);
     }
 
-    /// Who takes a plain task: the first route of the stage that sets no
-    /// filter, by its `now`: the group of the link that takes, not known
-    /// where it ends at a link the yard cannot judge, waits where it ends at
-    /// its wait or runs out; no route where none sets no filter, and nothing
+    /// Who takes a plain task: the first route of the stage that takes one of
+    /// the operator's, by its `now`: the group of the link that takes, not
+    /// known where it ends at a link the yard cannot judge, waits where it ends at
+    /// its wait or runs out; no route where none takes one, and nothing
     /// where the yard says nothing of now.
     #[test]
     fn the_head_says_who_takes_a_plain_task_from_the_plain_route_s_now() {
@@ -6570,7 +6588,7 @@ mod tests {
             now(WAIT, "waits", ""),
         ]);
         assert_eq!(
-            plain_task(&[&urgent, &waits]),
+            plain_task(&[&urgent, &waits], "jo"),
             Some((PlainTask::Waits, false))
         );
         assert_eq!(
@@ -6580,9 +6598,12 @@ mod tests {
         assert_eq!(PlainTask::Waits.lamp(), Lamp::Next);
         // A chain that runs out with none taking waits too.
         let ran_out = plain(vec![held.clone(), now("muse-builders", "paused", "")]);
-        assert_eq!(plain_task(&[&ran_out]), Some((PlainTask::Waits, false)));
+        assert_eq!(
+            plain_task(&[&ran_out], "jo"),
+            Some((PlainTask::Waits, false))
+        );
         let takes = plain(vec![now("builders", "takes", "")]);
-        let (answer, everyones) = plain_task(&[&urgent, &takes]).unwrap();
+        let (answer, everyones) = plain_task(&[&urgent, &takes], "jo").unwrap();
         assert_eq!(answer, PlainTask::Takes("builders".into()));
         assert_eq!(
             answer.words(everyones),
@@ -6594,7 +6615,7 @@ mod tests {
             "unknown",
             "the limits of builders were not known",
         )]);
-        let (answer, everyones) = plain_task(&[&unknown]).unwrap();
+        let (answer, everyones) = plain_task(&[&unknown], "jo").unwrap();
         assert_eq!(
             (answer.words(everyones).as_str(), answer.lamp()),
             (
@@ -6604,17 +6625,17 @@ mod tests {
         );
         // The first plain route is the one the yard picks.
         assert_eq!(
-            plain_task(&[&takes, &waits]),
+            plain_task(&[&takes, &waits], "jo"),
             Some((PlainTask::Takes("builders".into()), false))
         );
-        let (answer, everyones) = plain_task(&[&urgent]).unwrap();
+        let (answer, everyones) = plain_task(&[&urgent], "jo").unwrap();
         assert_eq!(
             (answer.words(everyones).as_str(), answer.lamp()),
             ("no route takes the operator's plain tasks", Lamp::Off)
         );
         // A yard from before `now`: no answer at all.
         let old = route("r-old", "new", "builders");
-        assert_eq!(plain_task(&[&old]), None);
+        assert_eq!(plain_task(&[&old], "jo"), None);
         // A route of every person's says so; one of another's alone takes none
         // of the operator's; and what the yard says of a template, which is no
         // group, is no verdict.
@@ -6624,20 +6645,37 @@ mod tests {
             ..route("r-of", "new", group)
         };
         assert_eq!(
-            stage_words(&[&of("any", "builders")]),
+            stage_words(&[&of("any", "builders")], "jo"),
             "1 route, everyone's plain tasks go to builders"
         );
         assert_eq!(
-            stage_words(&[&of("sam", "builders")]),
+            stage_words(&[&of("sam", "builders")], "jo"),
             "1 route, no route takes the operator's plain tasks"
         );
         let template = of("any", "{depot}-builders");
         assert_eq!(
-            stage_words(&[&template]),
+            stage_words(&[&template], "jo"),
             "1 route, everyone's plain tasks go to each depot's own group"
         );
         assert_eq!(ladder(&template, &Utc::now())[0].state, LinkState::Unread);
-        assert_eq!(plain_task(&[]), None);
+        // One that names the operator takes theirs, and one for tasks or for P2
+        // takes a plain task as well; the yard says so of each.
+        assert_eq!(
+            stage_words(&[&of("jo", "builders")], "jo"),
+            "1 route, the operator's plain tasks go to builders"
+        );
+        let of_type = |bead_type: &str, urgent: i64| Route {
+            bead_type: Some(bead_type.into()),
+            bead_priority: Some(urgent),
+            ..of("any", "builders")
+        };
+        let taken = Some((PlainTask::Takes("builders".into()), true));
+        assert_eq!(plain_task(&[&of_type("task", 2)], "jo"), taken);
+        for other in [of_type("bug", 2), of_type("task", 1)] {
+            let none = Some((PlainTask::NoRoute, false));
+            assert_eq!(plain_task(&[&other], "jo"), none);
+        }
+        assert_eq!(plain_task(&[], "jo"), None);
     }
 
     /// A menu at the pointer keeps its point while it is the one open, and

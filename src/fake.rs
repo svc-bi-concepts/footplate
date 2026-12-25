@@ -2725,9 +2725,10 @@ fn group_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
 pub type RoutedDepot<'a> = (&'a str, &'a [(&'a str, &'a str, &'a [&'a str])]);
 
 /// The routes in effect at a stage of a depot's line, as `Line` tells them:
-/// the one a plain task of the operator's takes, and the others by their
-/// first group. A yard-wide route is in effect where no route of the depot's
-/// own takes the same beads.
+/// the one a plain bead of the operator's takes, of the line's type or a task,
+/// and every other, those for another type among them, by their first group. A
+/// yard-wide route is in effect where no route of the depot's own takes the
+/// same beads.
 fn routes_at(
     routes: &[Value],
     depot: &str,
@@ -2756,10 +2757,14 @@ fn routes_at(
             Some(of) => of == depot,
             None => !own.iter().any(|own| beads(own) == beads(route)),
         })
-        .filter(|route| ["", flow_type].contains(&word(route, "type").as_str()))
         .collect();
+    let plain = match flow_type {
+        "" => "task",
+        of => of,
+    };
     let first = served.iter().position(|route| {
-        word(route, "label").is_empty()
+        ["", plain].contains(&word(route, "type").as_str())
+            && word(route, "label").is_empty()
             && route["bead_priority"].is_null()
             && ["", "any"].contains(&word(route, "originator").as_str())
     });

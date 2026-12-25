@@ -1043,7 +1043,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .child(shell)
-            .child(self.opened_routes(model, depot, (row, line), place + 1 == count, one, palette))
+            .child(self.opened_routes(model, depot, row, place + 1 == count, one, palette))
             .into_any_element()
     }
 
@@ -1053,7 +1053,7 @@ impl Footplate {
         &self,
         model: &Model,
         depot: &str,
-        (row, _): (&StageRow<'_>, &LineRows<'_>),
+        row: &StageRow<'_>,
         last: bool,
         one: bool,
         palette: Palette,

@@ -145,7 +145,7 @@ The window, its state and the yard:
     `routing.rs`'s. `routing_page` is one stage's yard-wide routes: those of
     `Model::routes` with no depot, whatever group they name (`routed`,
     `by_stage`, in the order of `stage_order`). A route is a row whose links
-    say what the yard would do with a bead now (`route_band`, `route_link`,
+    say what the yard would do with a bead now (`route_band`, `link_mark`,
     `link_state` over the route's `now`, unread from a yard before it), and
     the head says who takes a plain task, and whether everyone's or the
     operator's alone (`plain_task`). A group named by a template

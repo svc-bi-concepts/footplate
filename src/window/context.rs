@@ -603,6 +603,9 @@ impl Footplate {
             .as_ref()
             .is_some_and(|open| open.subject == subject);
         if !same {
+            // A drawer opened anew leads back to Routing only where Routing
+            // opened it, which `open_routed_stage` says after this.
+            self.from_routing = None;
             self.context_scroll.scroll_to_item(0);
             self.context = Some(ContextOpen {
                 subject,

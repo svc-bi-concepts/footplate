@@ -252,6 +252,7 @@ fn a_stage_says_who_works_it_and_whose_beads_go_there(cx: &mut TestAppContext) {
         &[WEB, API],
         json!([
             with(wide("w-p0", "new", "builders"), json!({"bead_priority": 0})),
+            with(own("o-bug", "web", "new", "elders"), json!({"type": "bug"})),
             with(
                 own("o-docs", "web", "new", "elders"),
                 json!({"label": "docs"})
@@ -303,7 +304,7 @@ fn a_stage_says_who_works_it_and_whose_beads_go_there(cx: &mut TestAppContext) {
     // one that is set aside.
     assert!(!drawn(cx, "routing stage /new routes"));
     click_on(cx, "routing stage /new more");
-    let tops: Vec<_> = (["w-p0", "o-docs", "o-new"].iter())
+    let tops: Vec<_> = (["w-p0", "o-bug", "o-docs", "o-new"].iter())
         .map(|id| bounds_of(cx, &format!("{new} {id}")).top())
         .collect();
     assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
@@ -378,8 +379,6 @@ fn an_older_yard_s_routes_stand_with_no_verdict(cx: &mut TestAppContext) {
     assert!(drawn(cx, "routing stage /review says"));
 }
 
-/// The rows, the ones an earlier read left among them, and what the page says
-/// over or in place of them: each state is told by an element no other has.
 /// `yard` as the thread that follows it reads it, with no route in it yet.
 fn fresh_state(yard: &Yard) -> crate::model::State {
     match crate::session::load(&yard.client(), "jo") {
@@ -388,6 +387,8 @@ fn fresh_state(yard: &Yard) -> crate::model::State {
     }
 }
 
+/// The rows, the ones an earlier read left among them, and what the page says
+/// over or in place of them: each state is told by an element no other has.
 const STATES: [&str; 6] = [
     "agents asking",
     "agents notice",
@@ -561,6 +562,22 @@ fn a_stage_opens_in_lines_and_the_way_back_keeps_the_place(cx: &mut TestAppConte
             "review".into(),
             cx,
         )
+    });
+    cx.run_until_parked();
+    assert!(!drawn(cx, "context to routing"));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(opened(cx), (Mode::Timetable, false, None));
+    // Nor does one that Routing opened, once it was shut and Lines opened
+    // that stage itself.
+    view.update_in(cx, |v, window, cx| {
+        v.open_entry(YardEntry::Routing, window, cx)
+    });
+    click_on(cx, "routing stage /new name");
+    wait(cx, "the way back", |cx| drawn(cx, "context to routing"));
+    view.update(cx, |v, cx| {
+        v.shut_context(cx);
+        v.open_station("d3".into(), "default".into(), "".into(), "new".into(), cx)
     });
     cx.run_until_parked();
     assert!(!drawn(cx, "context to routing"));
