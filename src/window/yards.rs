@@ -441,6 +441,12 @@ impl Footplate {
             && self.away == Away::Trying
             && !self.answered_while_adding
     }
+    /// Whether what the person has up stands: the yard answers, or it is
+    /// being reconnected to and what was there stays as it was left. No
+    /// view gives way to another for a yard that is being replaced.
+    pub(crate) fn keeps_view(&self) -> bool {
+        self.down.is_none() || self.reconnecting()
+    }
     /// Whether the open yard is a stopped one of this machine that is
     /// reconnecting: the last reading says neither its server nor its
     /// daemon runs. Its row reads Stopped, not Reconnecting: the
@@ -453,12 +459,17 @@ impl Footplate {
                 Some(status) if !status.server_running() && !status.daemon_running()
             )
     }
+    /// Whether the window says "Reconnecting…" itself: a yard at an
+    /// address has no status row to say it.
+    pub(crate) fn says_reconnecting(&self) -> bool {
+        self.reconnecting() && matches!(self.switch_for(), SwitchFor::Far)
+    }
     /// The quiet line where the list has no status row for it: a yard at
     /// an address, while it is reconnecting. A yard of this machine says
     /// it in the status row instead. A small strip at the top of the
     /// conversation; after the reconnect it goes away with the state.
     pub(crate) fn reconnect_strip(&self, palette: Palette) -> Option<impl IntoElement> {
-        (self.reconnecting() && matches!(self.switch_for(), SwitchFor::Far)).then(|| {
+        self.says_reconnecting().then(|| {
             div()
                 .debug_selector(|| "reconnecting".to_string())
                 .flex_none()
@@ -469,6 +480,32 @@ impl Footplate {
                 .border_b_1()
                 .border_color(palette.line)
                 .child("Reconnecting…")
+        })
+    }
+    /// What says the yard is reconnecting at the top of a view that has no
+    /// list column: the strip of a yard at an address, or the status row of
+    /// one of this machine, which otherwise stands at the list's head.
+    pub(crate) fn reconnect_head(
+        &self,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.reconnecting() {
+            return None;
+        }
+        if let Some(strip) = self.reconnect_strip(palette) {
+            return Some(strip.into_any_element());
+        }
+        let status = self.switch_rows(palette, cx);
+        (!status.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(palette.line)
+                .children(status)
+                .into_any_element()
         })
     }
     /// Looks for the switch's yardr again, after there was none.

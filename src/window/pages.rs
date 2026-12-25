@@ -856,9 +856,9 @@ pub(crate) struct Pages {
 
 impl Footplate {
     /// Whether the Pages sheet stands where the conversation is: it was
-    /// opened, and a yard answers.
+    /// opened, and a yard answers or is being reconnected to.
     pub(crate) fn pages_shown(&self) -> bool {
-        self.pages.open && self.model.is_some() && self.down.is_none() && self.first_run.is_none()
+        self.pages.open && self.model.is_some() && self.keeps_view() && self.first_run.is_none()
     }
 
     /// Whether the web view is hidden in this frame. A painted page is an
@@ -1753,7 +1753,8 @@ impl Footplate {
             .min_w_0()
             .h_full()
             .flex()
-            .flex_col();
+            .flex_col()
+            .children(self.reconnect_strip(palette));
         let high = match engine {
             Engine::Proved(_) => PAGE_HEAD,
             _ => PANE_HEAD,

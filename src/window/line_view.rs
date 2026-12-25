@@ -189,6 +189,12 @@ impl Panel {
         self.plugin = None;
         self.reset();
     }
+    /// Whether the line is asked of the view and stands: what a test asks
+    /// after, where no view draws a frame.
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> bool {
+        self.requested.is_some()
+    }
     fn reset(&mut self) {
         self.crop = None;
         self.animation = None;
@@ -491,9 +497,11 @@ impl Footplate {
         let hidden = self.sheet_open()
             || self.switch_question.is_some()
             || self.first_run.is_some()
-            || self.down.is_some();
+            || !self.keeps_view();
         let drawer = self.view_drawer_width();
-        let active = self.front && window.is_visible();
+        // While the yard is reconnected to the picture stands as it was,
+        // and nothing in it moves: what moves says that work goes on.
+        let active = self.front && window.is_visible() && self.down.is_none();
         let panel = &mut self.panel;
         if inactive && panel.plugin.is_some() {
             panel.leave();
@@ -632,6 +640,16 @@ impl Footplate {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
+            // In the head, not a strip of its own: a strip would size the
+            // view anew, and the camera would go back to the whole line.
+            .children(self.says_reconnecting().then(|| {
+                div()
+                    .debug_selector(|| "reconnecting".to_string())
+                    .flex_none()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child("Reconnecting…")
+            }))
             .children(
                 frame
                     .and_then(|p| panel.cursor.and_then(|i| p.wagons.get(i)))

@@ -1494,10 +1494,12 @@ impl Footplate {
                 )
             });
         col()
+            .debug_selector(|| "work page".to_string())
             .h_full()
             .flex_1()
             .text_size(rems(TYPE_BODY))
             .child(header)
+            .children(self.reconnect_head(p, cx))
             .child(div().flex().justify_center().min_h_0().flex_1().child(body))
     }
 }

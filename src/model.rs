@@ -2683,6 +2683,10 @@ pub struct Model {
     /// ([`Entry::settled`]), and never again.
     settled: HashMap<u64, std::time::Instant>,
     loaded: HashSet<String>,
+    /// The conversations held from before the yard was lost, by name, with
+    /// the seq each is read again after ([`Model::keep_read`]): what is held
+    /// stands until that read answers, and none of it is marked read before.
+    stale_mail: HashMap<String, u64>,
     /// The conversations of which the yard has older mail than the window
     /// was given, and those an older page of which is asked for and not
     /// answered.
@@ -2782,6 +2786,9 @@ pub struct Model {
     /// One bead whole, by id, as the cards show it: read when a decision
     /// row opens, and again on every event whose bead is one shown.
     beads: HashMap<String, Bead>,
+    /// The beads held from before the yard was lost and not read again:
+    /// drawn as they were, and read anew when a row or a card wants them.
+    stale_beads: HashSet<String>,
     /// The ids mail names that look like a bead's, and whether each is one:
     /// as the yard said when asked, or because a list the window reads
     /// held it when mail named it. A bead that closed falls out of every
@@ -2946,10 +2953,17 @@ impl Model {
             flow_view,
         );
         m.mode = mode;
-        m.selected = m.row_in(mode, selected);
-        m.opened();
-        let effects = m.open();
-        (m, effects)
+        let row = m.row_in(mode, selected);
+        m.open_on(row)
+    }
+
+    /// Opens `row`: the row, what opening it marks, and the reads it asks
+    /// for.
+    fn open_on(mut self, row: Option<Selected>) -> (Model, Vec<Effect>) {
+        self.selected = row;
+        self.opened();
+        let effects = self.open();
+        (self, effects)
     }
 
     /// The model of a state just read of a yard the window does not show:
@@ -3136,19 +3150,48 @@ impl Model {
         if !whole {
             state.asks.decided = Some(self.decided.clone());
         }
+        // Likewise a list the yard failed to read on the way back.
+        self.keep_unread(&mut state);
         // Of a yard the window does not show, no row is open afterwards
         // either.
         let (mut m, mut effects) = match self.aside {
             true => (Model::new_aside(state), Vec::new()),
-            false => Model::new_returning(
-                state,
-                mode,
-                self.selected.clone(),
-                self.decided_expanded,
-                self.quiet_expanded,
-                false,
-                FlowView::default(),
-            ),
+            false => {
+                // What was read of the yard stands under the row the person
+                // is on. A state that is another user's, or older than what
+                // the model has taken in, is of another history.
+                let same = state.me == self.me && state.head >= self.events_seen;
+                let mut m = Model::of(
+                    state,
+                    self.decided_expanded,
+                    self.quiet_expanded,
+                    self.departures,
+                    FlowView::default(),
+                );
+                if same {
+                    m.keep_read(self);
+                }
+                m.mode = mode;
+                // A card of the history stands while the history holds its
+                // ask, however its list is narrowed or paged, as it does
+                // while the yard answers.
+                let row = match &self.selected {
+                    Some(card @ Selected::Decided(bead, ask))
+                        if mode == Mode::Decisions
+                            && m.decided.iter().any(|a| a.bead == *bead && a.ask == *ask) =>
+                    {
+                        Some(card.clone())
+                    }
+                    other => m.row_in(mode, other.clone()),
+                };
+                let (mut m, effects) = m.open_on(row);
+                // The moves shown under a bead are read again, and what
+                // was read before stands meanwhile.
+                if same && m.bead_moves_for == self.bead_moves_for {
+                    m.bead_moves = self.bead_moves.clone();
+                }
+                (m, effects)
+            }
         };
         m.seeded = seeded;
         // The steps to a phone stand where they stood, connected or not.
@@ -3180,6 +3223,13 @@ impl Model {
         // What the yard said of the ids mail names stays true: asking
         // them again for every reconnection would make a call each.
         m.looked = self.looked.clone();
+        // The picks made on cards and not sent are the person's, and the
+        // words typed beside them are the window's: they stay together.
+        m.chosen = self.chosen.clone();
+        m.ticked = self.ticked.clone();
+        m.changing = self.changing.clone();
+        m.moves_expanded = self.moves_expanded.clone();
+        m.unfolded = self.unfolded.clone();
         // What Build holds proposed is the window's own, which a yard lost
         // and found does not take away.
         m.changes = self.changes.clone();
@@ -3219,6 +3269,9 @@ impl Model {
         m.expand(&self.expanded);
         m.show_texts(&self.texts);
         m.set_decided_chip(self.decided_chip);
+        // How far the history's list was opened stands with it.
+        m.decided_more = self.decided_more;
+        m.decided_filter = self.decided_filter.clone();
         m.show_folds(&self.decided_folds);
         if !m.aside {
             effects.extend(m.stand_again(self));
@@ -3283,6 +3336,110 @@ impl Model {
         (m, effects)
     }
 
+    /// Puts into `state` what this model has of each list the yard failed to
+    /// read into it, which says why in its notice: an empty list would take
+    /// the open row with it, and a yard just replaced may not serve every
+    /// call yet.
+    fn keep_unread(&self, state: &mut State) {
+        if state.parked_notice.is_some() {
+            state.parked = self.parked.clone();
+        }
+        if state.arrivals_notice.is_some() {
+            state.arrivals.rows = self.arrivals.clone();
+        }
+        if state.flows_notice.is_some() {
+            state.flows = self.flows.clone();
+        }
+        if state.grants_notice.is_some() {
+            state.grants = self.grants.clone();
+        }
+        if state.teammates_notice.is_some() {
+            state.teammates = self.teammates.clone();
+        }
+        if state.pairing_notice.is_some() {
+            state.pairing = self.pairing.clone();
+        }
+        if state.telemetry_notice.is_some() {
+            state.telemetry = self.telemetry.clone();
+        }
+    }
+
+    /// Takes what `before`, the model of the same yard before it was lost,
+    /// read of it: the conversations, the beads and what stands beside them.
+    /// Without it the open row would be drawn empty while it is read again,
+    /// and the person's place in it lost. The events of the time away are
+    /// not told, so what is taken is read again: a conversation as it is
+    /// opened, from [`Model::read_again_from`], and a bead as a row or a card
+    /// wants it.
+    fn keep_read(&mut self, before: &Model) {
+        for name in &before.loaded {
+            let from = before.read_again_from(name);
+            self.stale_mail.insert(name.clone(), from);
+        }
+        self.convo = before.convo.clone();
+        // The conversation's rows are made anew from these.
+        self.mail_gen = next_mail_gen();
+        self.loaded = before.loaded.clone();
+        self.older = before.older.clone();
+        self.pending = before.pending.clone();
+        self.next_pending = before.next_pending;
+        self.settled = before.settled.clone();
+        self.hours = before.hours.clone();
+        self.failed_ids = before.failed_ids.clone();
+        self.stale_beads = before.beads.keys().cloned().collect();
+        self.beads = before.beads.clone();
+        self.deliveries = before.deliveries.clone();
+        self.delivery_notices = before.delivery_notices.clone();
+        self.delivery_refetched = before.delivery_refetched.clone();
+        // A read still out answers the model that is gone, or this one: it
+        // is asked for again where it is not taken.
+        if self.is_operator() {
+            self.held_messages = before.held_messages.clone();
+            self.held_messages
+                .retain(|_, read| !matches!(read, Outside::Reading));
+            self.payloads = before.payloads.clone();
+            self.payloads
+                .retain(|_, read| !matches!(read, Outside::Reading));
+            self.payloads_open = before.payloads_open.clone();
+            self.payloads_open
+                .retain(|seq| self.payloads.contains_key(seq));
+        }
+        self.ready = before.ready.clone();
+        self.ready_notice = before.ready_notice.clone();
+        self.bead_moves_generation = before.bead_moves_generation;
+    }
+
+    /// Where a conversation held before the yard was lost is read again
+    /// from: the oldest of its newest page, so that what came meanwhile is
+    /// read and what changed on the mail shown (a delivery, a reaction) is
+    /// too. Older mail stands as it was read.
+    fn read_again_from(&self, name: &str) -> u64 {
+        let newest_page = self.convo.get(name).and_then(|held| {
+            held.iter()
+                .rev()
+                .filter(|letter| !is_pending(letter.seq))
+                .take(PAGE as usize)
+                .last()
+        });
+        let from = newest_page.map_or(0, |letter| letter.seq.saturating_sub(1));
+        // One not read again since a yard was lost before is read from
+        // where it was to be.
+        self.stale_mail
+            .get(name)
+            .map_or(from, |before| from.min(*before))
+    }
+
+    /// Whether the yard answered for the conversation with `name` since it
+    /// was last found: one read before it was lost stands, and is not.
+    fn mail_read(&self, name: &str) -> bool {
+        self.loaded.contains(name) && !self.stale_mail.contains_key(name)
+    }
+
+    /// Whether the bead was read since the yard was last found.
+    fn bead_read(&self, bead: &str) -> bool {
+        self.beads.contains_key(bead) && !self.stale_beads.contains(bead)
+    }
+
     /// Stands Build and the context drawer as they stood in `before`, the
     /// model of the yard before it was lost, and reads anew what they show.
     /// The generations carry on, so that the answer to a read of the model
@@ -3319,6 +3476,21 @@ impl Model {
         effects.retain(
             |effect| !matches!(effect, Effect::Line { generation: read, .. } if *read != generation),
         );
+        // What Build and the drawer read stands while it is read again.
+        for effect in &effects {
+            match effect {
+                Effect::Line { depot, .. } if before.line_read_for(depot).is_some() => {
+                    self.line = before.line.clone();
+                    self.line_rereading = true;
+                }
+                Effect::Prime { crew, .. } => {
+                    if let Some(prime) = before.prime.as_ref().filter(|(of, _)| of == crew) {
+                        self.prime = Some(prime.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
         effects
     }
 
@@ -4722,7 +4894,7 @@ impl Model {
         let mut effects: Vec<Effect> = self
             .sources(&sel)
             .iter()
-            .filter(|from| !self.loaded.contains(*from))
+            .filter(|from| !self.mail_read(from))
             .map(|from| self.read(from))
             .collect();
         effects.extend(self.ack());
@@ -7544,6 +7716,7 @@ impl Model {
     /// the cards it kept.
     pub fn bead_loaded(&mut self, bead: Bead) {
         self.reading_beads.remove(&bead.id);
+        self.stale_beads.remove(&bead.id);
         self.beads.insert(bead.id.clone(), bead);
     }
 
@@ -8935,7 +9108,7 @@ impl Model {
                 .find(|a| a.bead == bead && a.ask == ask)
                 .is_some_and(inline_open_ask);
             if eligible
-                && !self.beads.contains_key(&bead)
+                && !self.bead_read(&bead)
                 && !self.reading_beads.contains(&bead)
                 && !ask_beads.contains(&bead)
             {
@@ -9819,7 +9992,7 @@ impl Model {
     fn unseen(&self) -> impl Iterator<Item = u64> + '_ {
         self.unread
             .iter()
-            .filter(|(_, w)| !w.seen && self.loaded.contains(&w.from) && self.shows(&w.from))
+            .filter(|(_, w)| !w.seen && self.mail_read(&w.from) && self.shows(&w.from))
             .map(|(seq, _)| *seq)
     }
 
@@ -9917,7 +10090,7 @@ impl Model {
                 let mut effects: Vec<Effect> = self
                     .sources(&sel)
                     .iter()
-                    .filter(|from| !self.loaded.contains(*from))
+                    .filter(|from| !self.mail_read(from))
                     .map(|from| self.read(from))
                     .collect();
                 effects.extend(self.ack());
@@ -9932,7 +10105,7 @@ impl Model {
                 let mut effects: Vec<Effect> = self
                     .sources(&sel)
                     .into_iter()
-                    .filter(|from| !self.loaded.contains(from))
+                    .filter(|from| !self.mail_read(from))
                     .map(|name| Effect::Read { name, after: 0 })
                     .collect();
                 effects.extend(self.ack());
@@ -9944,7 +10117,7 @@ impl Model {
             | Some(Selected::Waiting(bead))
             | Some(Selected::Decided(bead, _)) => {
                 let mut effects = Vec::new();
-                if !self.beads.contains_key(&bead) {
+                if !self.bead_read(&bead) {
                     effects.push(Effect::Bead { bead });
                 }
                 // A mapping card's held messages, which the person reads
@@ -9958,7 +10131,7 @@ impl Model {
             }
             Some(Selected::Bead(bead)) => {
                 let mut effects = Vec::new();
-                if !self.beads.contains_key(&bead) {
+                if !self.bead_read(&bead) {
                     effects.push(Effect::Bead { bead: bead.clone() });
                 }
                 if self.bead_moves_for.as_deref() != Some(bead.as_str()) {
@@ -9994,6 +10167,12 @@ impl Model {
     /// mail the window has of it, or its newest page when the yard was not
     /// asked for it before.
     fn read(&self, name: &str) -> Effect {
+        if let Some(after) = self.stale_mail.get(name) {
+            return Effect::Read {
+                name: name.to_string(),
+                after: *after,
+            };
+        }
         match self.convo.get(name) {
             Some(c) if self.loaded.contains(name) => Effect::Read {
                 name: name.to_string(),
@@ -10010,7 +10189,7 @@ impl Model {
     /// drawer opens with, without selecting it, as opening the row does.
     pub fn read_bead(&mut self, bead: &str) -> Vec<Effect> {
         self.drawn = Some(bead.to_string());
-        if self.beads.contains_key(bead) {
+        if self.bead_read(bead) {
             Vec::new()
         } else {
             vec![Effect::Bead {
@@ -11511,6 +11690,7 @@ impl Model {
             // Even an empty first page can put cards in the list.
             self.mail_gen = next_mail_gen();
         }
+        self.stale_mail.remove(name);
         for l in letters {
             self.add(name, l, true);
         }
@@ -11557,7 +11737,7 @@ impl Model {
         // An older page for a conversation whose newest was not read is
         // one asked for before the yard was lost: with it alone the
         // conversation would stand read, and its newest mail missing.
-        if before > 0 && !self.loaded.contains(name) {
+        if before > 0 && !self.mail_read(name) {
             return Vec::new();
         }
         if more {
@@ -12530,7 +12710,7 @@ impl Model {
         for ask in &self.open {
             // A new ask may be on a bead we already read for another
             // card. Its options aren't in that older read.
-            if (self.beads.contains_key(&ask.bead)
+            if (self.bead_read(&ask.bead)
                 && (self.bead_ask(&ask.bead, ask.ask).is_some()
                     || previous
                         .iter()
@@ -19822,19 +20002,89 @@ mod tests {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
         m.page("yardmaster", 0, letters(51..=100, "yardmaster"), true);
         assert_eq!(m.older(), [page("yardmaster", 51)]);
-        // The yard was lost and is back: the page asked for before is
-        // answered to a model that has not read the conversation's newest.
+        // The yard was lost and is back: what was read stands, and is read
+        // again from the oldest of its newest page. The page asked for before
+        // is answered to a model that has not read the conversation since.
         let (mut m, effects) = m.resumed(yard(&[]), Mode::Chat);
-        assert_eq!(effects, [page("yardmaster", 0)]);
+        assert_eq!(effects, [read("yardmaster", 50)]);
+        assert_eq!(m.span(), Some((51, 100)));
         assert_eq!(
             m.page("yardmaster", 51, letters(1..=50, "yardmaster"), false),
             []
         );
-        assert_eq!(m.entries(), []);
-        assert_eq!(m.top(), Top::Unread);
-        // Its newest page is: the conversation stands on that.
-        m.page("yardmaster", 0, letters(51..=100, "yardmaster"), true);
         assert_eq!(m.span(), Some((51, 100)));
+        // Lost again before that read answered: it is asked from the same
+        // place. Its answer adds what came meanwhile, and then older mail is
+        // read again as before.
+        let (mut m, effects) = m.resumed(yard(&[]), Mode::Chat);
+        assert_eq!(effects, [read("yardmaster", 50)]);
+        m.conversation("yardmaster", letters(51..=101, "yardmaster"));
+        assert_eq!(m.span(), Some((51, 101)));
+        assert_eq!(m.older(), [page("yardmaster", 51)]);
+    }
+
+    /// A yard found again keeps what was read of it: the open row is drawn
+    /// as it was while it is read again, mail that came meanwhile is marked
+    /// read once it is shown, and a bead is read again when it is wanted.
+    #[test]
+    fn a_yard_found_again_keeps_what_was_read_while_it_reads_it_again() {
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        m.conversation("yardmaster", vec![letter(12, "yardmaster", "jo", "first")]);
+        m.bead_loaded(Bead {
+            id: "yd-shed".into(),
+            ..Bead::default()
+        });
+        let (mut m, effects) = m.resumed(yard(&[(13, "yardmaster")]), Mode::Chat);
+        assert_eq!(effects, [read("yardmaster", 11)]);
+        let shown = |m: &Model| m.entries().into_iter().map(|e| e.text).collect::<Vec<_>>();
+        assert_eq!(shown(&m), ["first"]);
+        assert_eq!(m.unread("yardmaster"), 1);
+        let effects = m.conversation(
+            "yardmaster",
+            vec![
+                letter(12, "yardmaster", "jo", "first"),
+                letter(13, "yardmaster", "jo", "meanwhile"),
+            ],
+        );
+        assert!(effects.contains(&Effect::Ack { through: 13 }));
+        assert_eq!(shown(&m), ["first", "meanwhile"]);
+        assert_eq!(m.unread("yardmaster"), 0);
+
+        assert!(m.has_bead("yd-shed"));
+        let read_bead = Effect::Bead {
+            bead: "yd-shed".into(),
+        };
+        assert_eq!(m.read_bead("yd-shed"), [read_bead]);
+        m.bead_loaded(Bead {
+            id: "yd-shed".into(),
+            ..Bead::default()
+        });
+        assert_eq!(m.read_bead("yd-shed"), []);
+    }
+
+    /// A list the yard failed to read on the way back stands as it was, with
+    /// the reason said: an empty one would take the open row with it.
+    #[test]
+    fn a_list_the_yard_could_not_read_again_stands_as_it_was() {
+        let flows: Flows = serde_json::from_value(json!({"depots": [{"name": "yardr",
+            "flows": [{"name": "default", "stages": [{"stage": "new"}]}]}]}))
+        .unwrap();
+        let mut state = yard(&[]);
+        state.flows = flows;
+        state.parked = vec![parked("yd-shed", "The shed", "2026-10-10T10:00:00Z")];
+        let flow = Selected::Flow("yardr".into(), "default".into(), String::new());
+        let (m, _) = Model::new(state, Mode::Timetable, Some(flow.clone()));
+        assert_eq!(m.selected(), Some(&flow));
+        let mut back = yard(&[]);
+        back.flows_notice = Some("the flows could not be read: gone".into());
+        back.parked_notice = Some("the parked beads could not be read: gone".into());
+        let (m, _) = m.resumed(back, Mode::Timetable);
+        assert_eq!(m.selected(), Some(&flow));
+        assert!(m.is_parked("yd-shed"));
+        // Read, and found empty, it is empty.
+        let (m, _) = m.resumed(yard(&[]), Mode::Timetable);
+        assert_eq!(m.selected(), Some(&Selected::Arrivals));
+        assert!(!m.is_parked("yd-shed"));
     }
 
     #[test]
@@ -22754,6 +23004,8 @@ mod tests {
             FlowView::List,
         );
         assert!(model.departures());
+        let (back, _) = model.resumed(yard(&[]), Mode::Timetable);
+        assert!(back.departures());
         let (mut m, _) = Model::new(yard(&[]), Mode::Timetable, None);
         m.back_to(Mode::Timetable, None, false, false, true, FlowView::List);
         assert!(m.departures());
@@ -32244,6 +32496,30 @@ mod tests {
         newer.asks.decided = Some(history()[..1].to_vec());
         let (back, _) = m.resumed(newer, Mode::Decisions);
         assert_eq!((back.decided_count(), back.seed()), (1, vec![]));
+    }
+
+    /// A card of the history past its first page stays open through a yard
+    /// found again, and the list stands as far as it was opened.
+    #[test]
+    fn a_history_card_past_the_first_page_stays_open_through_a_yard_found_again() {
+        let mut state = yard(&[]);
+        state.asks.decided = Some(
+            (0..DECIDED_PAGE as u64 + 10)
+                .map(|n| decided_ask(&format!("yd-{n}"), 1, "Ready?", "answered", "Yes", "", ""))
+                .collect(),
+        );
+        let (mut m, _) = Model::new(state.clone(), Mode::Decisions, None);
+        m.toggle_decided();
+        m.show_more_decided();
+        let card = m
+            .drawn_decided()
+            .last()
+            .map(|a| Selected::Decided(a.bead.clone(), a.ask))
+            .unwrap();
+        m.select(card.clone());
+        assert_eq!((m.selected(), m.decided_left()), (Some(&card), 0));
+        let (back, _) = m.resumed(state, Mode::Decisions);
+        assert_eq!((back.selected(), back.decided_left()), (Some(&card), 0));
     }
 
     #[test]

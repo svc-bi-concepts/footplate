@@ -1344,12 +1344,12 @@ impl Footplate {
                 let head = state.head;
                 let fresh = held.model.is_none();
                 held.said = state.yard.take();
-                let parked_notice = state.parked_notice.take();
-                let arrivals_notice = state.arrivals_notice.take();
-                let flows_notice = state.flows_notice.take();
-                let grants_notice = state.grants_notice.take();
-                let teammates_notice = state.teammates_notice.take();
-                let pairing_notice = state.pairing_notice.take();
+                let parked_notice = state.parked_notice.clone();
+                let arrivals_notice = state.arrivals_notice.clone();
+                let flows_notice = state.flows_notice.clone();
+                let grants_notice = state.grants_notice.clone();
+                let teammates_notice = state.teammates_notice.clone();
+                let pairing_notice = state.pairing_notice.clone();
                 let (mut model, mut effects) = match held.model.as_ref() {
                     Some(before) => before.resumed(state, self.settings.mode_of(&yard)),
                     None => (Model::new_aside(state), Vec::new()),
@@ -1455,13 +1455,14 @@ impl Footplate {
                 }
                 let head = state.head;
                 self.said = state.yard.take();
-                let parked_notice = state.parked_notice.take();
-                let arrivals_notice = state.arrivals_notice.take();
-                let flows_notice = state.flows_notice.take();
-                let grants_notice = state.grants_notice.take();
-                let teammates_notice = state.teammates_notice.take();
-                let pairing_notice = state.pairing_notice.take();
+                let parked_notice = state.parked_notice.clone();
+                let arrivals_notice = state.arrivals_notice.clone();
+                let flows_notice = state.flows_notice.clone();
+                let grants_notice = state.grants_notice.clone();
+                let teammates_notice = state.teammates_notice.clone();
+                let pairing_notice = state.pairing_notice.clone();
                 let open = self.model.as_ref().and_then(Self::line_row);
+                let stood_on = self.model.as_ref().and_then(|m| m.selected().cloned());
                 let fresh = self.model.is_none();
                 // The yard was opened: in its remembered mode, on the row
                 // that mode was left on, where that is still there. A
@@ -2207,12 +2208,18 @@ impl Footplate {
                 // what is kept as well: it was taken above, and the line
                 // stays as it is.
                 self.turned(open, None, cx);
-                self.new_below = 0;
-                self.scroll_to_newest();
-                // A card that is to be put back where it stood is not
-                // told to its top after that.
-                if self.returning.is_none() {
-                    self.decision.scroll_to_item(0);
+                // A yard read again moves nothing the person reads: only a
+                // row that is not the one that stood there shows its newest,
+                // or its card from the top. A yard just opened had none.
+                let stands = self.model.as_ref().and_then(|m| m.selected()) == stood_on.as_ref();
+                if fresh || !stands {
+                    self.new_below = 0;
+                    self.scroll_to_newest();
+                    // A card that is to be put back where it stood is not
+                    // told to its top after that.
+                    if self.returning.is_none() {
+                        self.decision.scroll_to_item(0);
+                    }
                 }
                 // What the yard did not give while it was away is asked for
                 // again.
@@ -7712,6 +7719,7 @@ impl Footplate {
         tiles = tiles.child(
             div()
                 .id("home")
+                .debug_selector(|| "rail home".to_string())
                 .flex_none()
                 .w(px(RAIL_TILE))
                 .rounded_md()

@@ -2140,9 +2140,14 @@ impl Render for Footplate {
             _ => None,
         };
         let root = root.children(beside);
+        // What the person has up (a bead in full, the Work page, a sheet)
+        // stands while the yard is reconnected to as it did before, with the
+        // line that says so: a landing that replaces the yard shows no other
+        // view on the way.
         let shown = match (&self.down, &self.model) {
-            (None, Some(model))
+            (_, Some(model))
                 if self.bead_full
+                    && self.keeps_view()
                     && !self.sheet_open()
                     && self.switch_question.is_none()
                     && let Some(id) = self.inspected_bead() =>
@@ -2155,11 +2160,15 @@ impl Render for Footplate {
                         .min_w_0()
                         .h_full()
                         .child(self.inspector_toolbar(id, palette, cx))
+                        .children(self.reconnect_head(palette, cx))
                         .child(self.expanded_bead(model, id, palette, window, cx)),
                 )
             }
-            (None, Some(model))
-                if self.home_open && !self.sheet_open() && self.switch_question.is_none() =>
+            (_, Some(model))
+                if self.home_open
+                    && self.keeps_view()
+                    && !self.sheet_open()
+                    && self.switch_question.is_none() =>
             {
                 let layout = div()
                     .relative()
@@ -2205,6 +2214,9 @@ impl Render for Footplate {
             (Some(_), Some(model)) if self.reconnecting() && self.first_run.is_some() => root
                 .child(self.list(model, palette, top, window, cx))
                 .children(self.first_run.clone()),
+            (Some(_), Some(_)) if self.pages_shown() => {
+                root.children(self.pages_view(palette, top, window, cx))
+            }
             (Some(_), Some(model)) if self.reconnecting() => root
                 .child(self.list(model, palette, top, window, cx))
                 .child(self.talk(model, palette, window, cx))
@@ -4948,6 +4960,8 @@ mod tests {
         context: Option<model::ContextSubject>,
         /// The view of a plugin whose panel shows.
         panel: Option<String>,
+        /// Whether that view has its line asked of it.
+        line_asked: bool,
         view: model::FlowView,
         /// Whether the yardmaster's conversation stands beside Build.
         beside: bool,
@@ -4973,6 +4987,7 @@ mod tests {
                 drawer: v.drawer.clone(),
                 context: v.context.as_ref().map(|open| open.subject.clone()),
                 panel: v.panel.plugin.as_ref().map(|plugin| plugin.id.clone()),
+                line_asked: v.panel.asked(),
                 view: model.flow_view(),
                 beside: model.beside(),
                 decided_expanded: model.decided_expanded(),
@@ -5082,9 +5097,9 @@ mod tests {
         assert_eq!(yard.blobs_asked().len(), 3);
     }
 
-    /// The yard read again keeps the drawer's bead: the window reads
-    /// it into the new model, and the drawer shows it again once the
-    /// call answers, not "Reading the bead."
+    /// The yard read again keeps the drawer's bead: the drawer shows it as
+    /// it was, never "Reading the bead.", while the window reads it into the
+    /// new model, once.
     #[gpui::test]
     fn the_drawer_reads_its_bead_again_when_the_yard_is_read_again(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -5121,15 +5136,18 @@ mod tests {
         let asked = yard.asked("Bead").len();
         let pictures = yard.blobs_asked().len();
 
-        // The yard is lost and comes back: the drawer stands open, but
-        // the new model holds no bead, so it reads "Reading the bead."
+        // The yard is lost and comes back: the drawer stands open on the
+        // bead as it was read.
         let state = session::load(&yard.client(), "jo").unwrap();
         view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
         assert_eq!(drawer_of(&view, cx), Some("bead-a".to_string()));
-        assert!(!has_bead(&view, cx, "bead-a"));
+        assert!(has_bead(&view, cx, "bead-a"));
+        assert!(drawn(cx, "bead title bead-a"));
 
-        // Until the bead is read again, and the drawer shows it again.
-        wait(cx, "bead-a read again", |cx| has_bead(&view, cx, "bead-a"));
+        // The new model reads it again.
+        wait(cx, "bead-a read again", |_| {
+            yard.asked("Bead").len() > asked
+        });
         assert!(drawn(cx, "bead title bead-a"));
         thread::sleep(Duration::from_millis(100));
         frames(cx);
@@ -5718,6 +5736,9 @@ mod tests {
         // A view's panel.
         click_on(cx, "rail stops");
         assert_eq!(stood_of(&view, cx).panel.as_deref(), Some("stops"));
+        wait(cx, "the view's line asked of it", |cx| {
+            view.read_with(cx, |v, _| v.panel.asked())
+        });
         lost_and_found(cx, "a view's panel");
     }
 
@@ -9863,6 +9884,14 @@ yardr.dev
             assert!(!edge.seen(&asked).is_empty(), "{asked}");
         }
         assert_eq!(far.asked("Pages")[0]["viewer"], "jo");
+        // The yard is lost behind the edge and found again: the page stays
+        // up, on the version picked, under the quiet line.
+        for bad_gateway in [false, true] {
+            lose_and_find(&edge, &far, bad_gateway, &view, cx, &|cx, away| {
+                assert!(drawn(cx, "page version 1") && drawn(cx, "page row pg-new"));
+                assert_eq!(drawn(cx, "reconnecting"), away);
+            });
+        }
     }
 
     /// What a stand-in for the system's web view was asked: the documents
@@ -43629,6 +43658,7 @@ yardr.dev
         let socket = yard.socket().to_path_buf();
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_input("Land it when green.");
+        let (before, seen) = watch(&view, cx);
         yard.stop();
         wait(cx, "that the yard is away", |cx| {
             view.read_with(cx, |v, _| v.down.is_some())
@@ -43678,6 +43708,9 @@ yardr.dev
         assert_eq!(button_of(&view, cx), Button::Send);
         assert_eq!(texts(&view, cx), ["Shall I land it?"]);
         assert_eq!(typed(&view, cx), "Land it when green.");
+        // From going to coming back, the window showed nothing else.
+        cx.run_until_parked();
+        stood(&before, &seen);
         cx.simulate_keystrokes("enter");
         wait(cx, "the draft to be sent", |_| {
             yard.asked("Mail")
@@ -43757,12 +43790,15 @@ yardr.dev
         });
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-w"));
         let socket = yard.socket().to_path_buf();
+        let (before, seen) = watch(&view, cx);
         yard.stop();
         wait(cx, "that the yard is away", |cx| {
             view.read_with(cx, |v, _| v.down.is_some())
         });
         assert!(view.read_with(cx, |v, _| v.reconnecting()));
         assert!(drawn(cx, "send bead-w 9") && drawn(cx, "send held"));
+        cx.run_until_parked();
+        stood(&before, &seen);
         // The words are typed while the yard is away, and held: from
         // Enter as from the button, nothing goes. The mode step left the
         // focus on the window, as opening a card does, so `i` types in
@@ -43778,6 +43814,7 @@ yardr.dev
         assert_eq!(typed(&view, cx), "warmly");
         assert_eq!(yard.asked("AnswerAsk"), Vec::<Value>::new());
         // It is back: the words go on Enter.
+        let (before, seen) = watch(&view, cx);
         let yard = Yard::start_at(&socket);
         a_yard_of_jo(&yard);
         yard.answer("UserAsks", &asks_words_only());
@@ -43786,6 +43823,8 @@ yardr.dev
         wait(cx, "the yard again", |cx| {
             view.read_with(cx, |v, _| v.down.is_none())
         });
+        cx.run_until_parked();
+        stood(&before, &seen);
         cx.simulate_keystrokes("enter");
         wait(cx, "the answer", |_| {
             yard.asked("AnswerAsk")
@@ -43854,6 +43893,377 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(typed(&view, cx), "Noted.");
         assert_eq!(far.asked("Mail"), Vec::<Value>::new());
+    }
+
+    /// What the person has in view, as the tests that lose a yard and find
+    /// it again hold the window to it.
+    #[derive(Debug, Clone, PartialEq)]
+    struct InView {
+        mode: Mode,
+        row: Option<Selected>,
+        work: bool,
+        full: bool,
+        mail: Vec<String>,
+        typed: String,
+        /// The open card's pick, where one is open.
+        pick: Option<u64>,
+        /// Whether the bead the open row stands on is read.
+        bead: bool,
+    }
+
+    fn in_view(v: &Footplate, cx: &gpui::App) -> InView {
+        let model = v.model.as_ref().unwrap();
+        let row = model.selected().cloned();
+        let bead = match &row {
+            Some(Selected::Decision(bead) | Selected::Bead(bead)) => model.has_bead(bead.as_str()),
+            _ => false,
+        };
+        let pick = model.current_ask().and_then(|(bead, ask)| {
+            model
+                .decision_detail(&bead, &chrono::Utc::now())?
+                .asks
+                .into_iter()
+                .find(|a| a.ask == ask)
+                .map(|a| a.chosen)
+        });
+        InView {
+            mode: v.mode(),
+            work: v.home_open,
+            full: v.bead_full,
+            mail: model.entries().into_iter().map(|e| e.text).collect(),
+            typed: v.line.read(cx).value().to_string(),
+            pick,
+            bead,
+            row,
+        }
+    }
+
+    /// What `view` shows now, and what it shows at each change it tells of
+    /// from here on.
+    fn watch(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+    ) -> (InView, std::rc::Rc<std::cell::RefCell<Vec<InView>>>) {
+        let now = view.read_with(cx, in_view);
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let record = seen.clone();
+        cx.update(|_, cx| {
+            cx.observe(view, move |view, cx| {
+                let at = in_view(view.read(cx), cx);
+                record.borrow_mut().push(at);
+            })
+            .detach();
+        });
+        (now, seen)
+    }
+
+    /// Every change the window told of since `watch` left what the person
+    /// had in view as it was.
+    fn stood(before: &InView, seen: &std::cell::RefCell<Vec<InView>>) {
+        let seen = seen.borrow();
+        assert!(!seen.is_empty(), "the window told of no change");
+        for at in seen.iter() {
+            assert_eq!(at, before);
+        }
+    }
+
+    /// The yard behind the edge goes, as the edge answers for it: with no
+    /// link up (503), or with a yard it did not reach (502). While it is away
+    /// and once it is back, `held` checks what the person had, told whether
+    /// it is away.
+    fn lose_and_find(
+        edge: &crate::fake::Router,
+        far: &Yard,
+        bad_gateway: bool,
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+        held: &dyn Fn(&mut VisualTestContext, bool),
+    ) {
+        match bad_gateway {
+            false => edge.away("the yard is away"),
+            true => edge.bad_gateway("the yard did not answer"),
+        }
+        far.end_streams();
+        wait(cx, "that the yard is away", |cx| {
+            view.read_with(cx, |v, _| v.reconnecting())
+        });
+        cx.run_until_parked();
+        held(cx, true);
+        edge.back();
+        wait(cx, "the yard again", |cx| {
+            view.read_with(cx, |v, _| v.down.is_none())
+        });
+        cx.run_until_parked();
+        held(cx, false);
+    }
+
+    /// A hosted yard of jo's behind `edge`, opened by a window that asks it
+    /// again a moment after it goes. The machine's own socket is a yard of
+    /// the test's that is never opened.
+    fn hosted_at<'a>(
+        dir: &std::path::Path,
+        near: &Yard,
+        edge: &crate::fake::Router,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        use crate::fake::{SESSION, TOKEN};
+
+        let file = dir.join("footplate/settings.json");
+        let yard = settings::Yard::hosted(
+            "south",
+            edge.address(),
+            "yard-south.token",
+            "yard-south.session",
+        );
+        Settings::default()
+            .with_yard(None, yard, Some(&file))
+            .unwrap()
+            .opening("south")
+            .write(&file)
+            .unwrap();
+        yard::keep_token(&dir.join("footplate/yard-south.token"), TOKEN).unwrap();
+        yard::keep_session_token(&dir.join("footplate/yard-south.session"), SESSION).unwrap();
+        let env = Env {
+            socket: near.socket().to_path_buf(),
+            ..Env::default()
+        };
+        watching_at(env, &file, cx)
+    }
+
+    /// Opens yd-zulu in full from Lines, by the flow panel's stage.
+    fn open_bead_from_lines(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        to_timetable(view, cx);
+        click_on(cx, "row arrivals");
+        wait(cx, "the overview", |cx| {
+            drawn(cx, "panel count yardr default review")
+        });
+        click_on(cx, "panel count yardr default review");
+        wait(cx, "the stage", |cx| drawn(cx, "panel bead yd-zulu"));
+        click_on(cx, "panel bead yd-zulu");
+        wait(cx, "the bead whole", |cx| {
+            drawn(cx, "expanded bead") && has_bead(view, cx, "yd-zulu")
+        });
+    }
+
+    /// yd-zulu with a body too long for one view.
+    fn bead_zulu_long() -> String {
+        bead_zulu().replace(
+            "The turn the yard waits on.",
+            &"The turn the yard waits on.\\n\\n".repeat(60),
+        )
+    }
+
+    /// A yard lost behind the edge and found again, twice over, changes
+    /// nothing in Crew: the half-typed letter stays in the line, and the
+    /// conversation stands where the person scrolled it, never emptied while
+    /// it is read again.
+    #[gpui::test]
+    fn a_yard_lost_behind_the_edge_leaves_crew_as_it_was(cx: &mut TestAppContext) {
+        use crate::fake::{Router, SESSION};
+
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        let far = Yard::start_tcp();
+        a_yard_of_jo(&far);
+        let full = ["A long enough letter to make the conversation scroll."; 30];
+        mails(&far, &full);
+        let edge = Router::start(&far, SESSION);
+        let (view, cx) = hosted_at(dir.path(), &near, &edge, cx);
+        wait(cx, "the conversation", |cx| texts(&view, cx) == full);
+        cx.run_until_parked();
+        scroll_up(&view, cx);
+        cx.simulate_input("Land it when");
+        let top = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let top = v.mail.logical_scroll_top();
+                (top.item_ix, top.offset_in_item)
+            })
+        };
+        let at = top(&view, cx);
+        assert!(!at_bottom(&view, cx));
+        let (before, seen) = watch(&view, cx);
+        assert_eq!(before.typed, "Land it when");
+        for bad_gateway in [false, true] {
+            lose_and_find(&edge, &far, bad_gateway, &view, cx, &|cx, away| {
+                assert_eq!(drawn(cx, "reconnecting"), away);
+                assert!(drawn(cx, "rows"));
+                assert_eq!(top(&view, cx), at);
+                assert_eq!(new_below(&view, cx), 0);
+            });
+        }
+        stood(&before, &seen);
+        // It was read again, not only left as it was before the yard went.
+        assert!(far.asked("Conversation").len() >= 3);
+    }
+
+    /// The same in Decide: the open card, the option picked on it, the words
+    /// typed for it and where it was scrolled to all stand.
+    #[gpui::test]
+    fn a_yard_lost_behind_the_edge_leaves_a_card_in_decide_as_it_was(cx: &mut TestAppContext) {
+        use crate::fake::{Router, SESSION};
+
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        let far = Yard::start_tcp();
+        a_yard_of_jo(&far);
+        far.answer("UserAsks", &asks_three());
+        far.answer("Bead", &bead_three());
+        let edge = Router::start(&far, SESSION);
+        let (view, cx) = hosted_at(dir.path(), &near, &edge, cx);
+        wait(cx, "the conversation", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        to_decisions(&view, cx);
+        wait(cx, "the card", |cx| {
+            open_row(&view, cx) == Some(Selected::Decision("bead-a".into()))
+                && has_bead(&view, cx, "bead-a")
+        });
+        // Short, so that the card scrolls.
+        cx.simulate_resize(gpui::size(px(1280.), px(420.)));
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("2");
+        assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+        cx.simulate_keystrokes("i");
+        cx.simulate_input("after the freeze");
+        scroll_on(cx, "decide bands", gpui::point(px(0.), px(-100.)));
+        let at = view.read_with(cx, |v, _| v.decision.offset());
+        assert!(at.y < px(0.), "the card does not scroll: {at:?}");
+        let (before, seen) = watch(&view, cx);
+        assert_eq!(before.pick, Some(2));
+        for bad_gateway in [false, true] {
+            lose_and_find(&edge, &far, bad_gateway, &view, cx, &|cx, _| {
+                assert!(drawn(cx, "decide bands"));
+                assert_eq!(view.read_with(cx, |v, _| v.decision.offset()), at);
+            });
+        }
+        stood(&before, &seen);
+        assert!(far.asked("Bead").len() >= 3);
+    }
+
+    /// On Lines with a bead open in full, the bead stays open where it was
+    /// read to, and no other view is drawn while the yard is away.
+    #[gpui::test]
+    fn a_yard_lost_behind_the_edge_leaves_a_bead_open_in_full_on_lines(cx: &mut TestAppContext) {
+        use crate::fake::{Router, SESSION};
+
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        let far = Yard::start_tcp();
+        a_yard_of_jo(&far);
+        far.answer("Arrivals", &arrivals_board());
+        far.answer("Flows", &flows_panel());
+        far.answer("Bead", &bead_zulu_long());
+        let edge = Router::start(&far, SESSION);
+        let (view, cx) = hosted_at(dir.path(), &near, &edge, cx);
+        wait(cx, "the conversation", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        cx.simulate_resize(gpui::size(px(1320.), px(800.)));
+        open_bead_from_lines(&view, cx);
+        let top = bounds_of(cx, "bead asks yd-zulu").top();
+        scroll_on(cx, "expanded bead", gpui::point(px(0.), px(-150.)));
+        let read_to = bounds_of(cx, "bead asks yd-zulu").top();
+        assert!(read_to < top, "the bead does not scroll");
+        let (before, seen) = watch(&view, cx);
+        assert_eq!((before.mode, before.full), (Mode::Timetable, true));
+        for bad_gateway in [false, true] {
+            lose_and_find(&edge, &far, bad_gateway, &view, cx, &|cx, away| {
+                assert_eq!(drawn(cx, "reconnecting"), away);
+                assert!(drawn(cx, "expanded bead"));
+                assert!(!drawn(cx, "rows"));
+                // The strip that says the yard is away stands above the
+                // bead while it is; back, the bead is where it was.
+                if !away {
+                    assert_eq!(bounds_of(cx, "bead asks yd-zulu").top(), read_to);
+                }
+            });
+        }
+        stood(&before, &seen);
+    }
+
+    /// The Work page stands too: the mode's list and conversation never
+    /// take its place while the yard is away, as they did at each landing
+    /// that replaced the yard.
+    #[gpui::test]
+    fn a_yard_lost_behind_the_edge_leaves_the_work_page_up(cx: &mut TestAppContext) {
+        use crate::fake::{Router, SESSION};
+
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        let far = Yard::start_tcp();
+        a_yard_of_jo(&far);
+        far.answer("Arrivals", &arrivals_board());
+        far.answer("Flows", &flows_panel());
+        let edge = Router::start(&far, SESSION);
+        let (view, cx) = hosted_at(dir.path(), &near, &edge, cx);
+        wait(cx, "the conversation", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        click_on(cx, "rail home");
+        assert!(drawn(cx, "work page"));
+        let (before, seen) = watch(&view, cx);
+        assert!(before.work);
+        for bad_gateway in [false, true] {
+            lose_and_find(&edge, &far, bad_gateway, &view, cx, &|cx, away| {
+                assert_eq!(drawn(cx, "reconnecting"), away);
+                assert!(drawn(cx, "work page"));
+                assert!(!drawn(cx, "rows") && !drawn(cx, "conversation top"));
+            });
+        }
+        stood(&before, &seen);
+    }
+
+    /// The same of this machine's yard, stopped and started again, which
+    /// says it is away in the status row: the Work page and a bead open in
+    /// full keep their places.
+    // Unix: stops a yard and starts another at the same socket path (`start_at`): a yard at
+    // its listener cannot come back at its address.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_yard_stopped_and_started_leaves_the_work_page_and_a_full_bead_up(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let answers = |yard: &Yard| {
+            a_yard_of_jo(yard);
+            yard.answer("Arrivals", &arrivals_board());
+            yard.answer("Flows", &flows_panel());
+            yard.answer("Bead", &bead_zulu());
+        };
+        // The first yard is kept to the test's end: its folder holds the
+        // socket the others are started at.
+        let first = Yard::start();
+        answers(&first);
+        let socket = first.socket().to_path_buf();
+        let file = dir.path().join("footplate/settings.json");
+        Settings::default().write(&file).unwrap();
+        let env = env_on(&first, &file);
+        let (view, cx) = watching_at(env, &file, cx);
+        wait(cx, "the conversation", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        cx.simulate_resize(gpui::size(px(1320.), px(800.)));
+        open_bead_from_lines(&view, cx);
+        let lose_and_find = |yard: &Yard, drawn_as: &str, cx: &mut VisualTestContext| -> Yard {
+            let (before, seen) = watch(&view, cx);
+            yard.stop();
+            wait(cx, "that the yard is away", |cx| {
+                view.read_with(cx, |v, _| v.reconnecting())
+            });
+            cx.run_until_parked();
+            assert!(drawn(cx, drawn_as) && drawn(cx, "switch state"));
+            assert!(!drawn(cx, "rows"));
+            let yard = Yard::start_at(&socket);
+            answers(&yard);
+            wait(cx, "the yard again", |cx| {
+                view.read_with(cx, |v, _| v.down.is_none())
+            });
+            cx.run_until_parked();
+            assert!(drawn(cx, drawn_as));
+            stood(&before, &seen);
+            yard
+        };
+        let second = lose_and_find(&first, "expanded bead", cx);
+        click_on(cx, "rail home");
+        lose_and_find(&second, "work page", cx);
     }
 
     /// A far yard has no status row: even with Settings open instead

@@ -1036,6 +1036,15 @@ Start and Stop are safe to repeat, as `up` and `down` are. Where the home
 holds no yard, the head says No yard, and the first screen offers setting
 one up. Reading the switch starts nothing.
 
+A yard that answered in this run and is away now is asked again every few
+seconds, and the window stays as you left it: the mode, whatever stood over
+it (a bead open in full, the Work page, Pages), the open row, how far you
+had read and what you had typed. It says so in one quiet line, the status
+row here, or "Reconnecting…" at the top of the view where the yard is at an
+address; a view with no list column has the line at its own top. Send is
+held, and so are the answers on a card. When the yard is back it is read
+again, and what you had stays drawn until what was read takes its place.
+
 For a yard on this machine the window reads `yardr edge status
 --json`, which says whether the yard is connected to an edge and asks the
 edge nothing. It runs `yardr edge connect https://my.yardr.dev` from one

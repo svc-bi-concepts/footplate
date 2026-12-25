@@ -512,7 +512,8 @@ The window, its state and the yard:
     first frame; `check_updates`), and says when the gear has its dot
     (`update_told`). `src/window/line_view.rs` shares
     Lines' depot and flow selection, projects the data for a view and draws
-    the pane and hit targets. `src/window/renderer.rs` owns the worker,
+    the pane and hit targets; while the yard is reconnected to, the picture
+    stands and nothing in it moves. `src/window/renderer.rs` owns the worker,
     bounded lines-v1 pipe and frame checks. On the Mac, `src/view_surface.rs`
     and `src/view_surface.c` own the one-name bootstrap handoff and the
     optional three-slot IOSurface ring. Each frame returns its slot on
@@ -935,6 +936,11 @@ The window, its state and the yard:
     signing in, and the away screen with the reconnecting strip; and the
     yard row's notices, a hook delivery's with `Read whole` for the
     operator's window alone, which draws `asks.rs`'s `outside_block`.
+    While the yard is reconnected to, what was up stays up, whichever it is:
+    `keeps_view` (the render's arms, the Pages sheet and the Lines view ask
+    it) and `reconnect_head`, the line at the top of a view with no list
+    column; no view gives way to another until the yard is read again or
+    given up on.
 - `src/ansi.rs`: a session pane's ANSI parsed to styled lines, which
   `src/window/screen.rs` draws. Pane bytes are untrusted, so vte parses
   them and keeps only the text and its SGR styling.
@@ -957,7 +963,12 @@ The window, its state and the yard:
   "Decided") and by the person's own writes. The history stands as the last
   whole read left it, through a yard lost and found (`Model::resumed`), and
   is judged by a stamp of its own (`Read::Decided`): a whole read takes
-  seconds, and an open read made after it answers first. The rules of a
+  seconds, and an open read made after it answers first. A yard found again
+  keeps what the person had: the conversations and beads read before stand
+  while they are read again (`stale_mail` and `stale_beads`; mail that came
+  meanwhile is marked read once that read shows it), with the picks, the
+  folds and each list the yard failed to read back (`keep_unread`), and the
+  window moves no scroll where the open row is the same. The rules of a
   stage file's section are plain functions here too: where a flow's stage
   files come from and whether they edit in place (`StageSource`),
   whether a file moved under an editor (`line_stage_file_moved`), the line diff the review shows

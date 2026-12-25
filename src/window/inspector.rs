@@ -1032,7 +1032,7 @@ impl Footplate {
                     .map(|note| super::bead::crew_note_line(id, &note, p)),
             )
         };
-        page.children(self.reconnect_strip(p)).child(
+        page.child(
             div()
                 .w(px(width))
                 .flex_1()

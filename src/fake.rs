@@ -2871,6 +2871,22 @@ impl Router {
         });
     }
 
+    /// The edge did not reach the yard: every request past the session
+    /// check is answered 502, as while the router or the yard behind it
+    /// is replaced, reaching no yard.
+    pub fn bad_gateway(&self, why: &str) {
+        *self.shared.edge_refusal.lock().unwrap() = Some(EdgeRefusal {
+            status: 502,
+            refusal: None,
+            why: why.to_string(),
+        });
+    }
+
+    /// The edge carries again: what it refused is let through.
+    pub fn back(&self) {
+        *self.shared.edge_refusal.lock().unwrap() = None;
+    }
+
     /// Past what the link holds: every request past the session check
     /// is refused with the edge's own 429, as the router's refuseCall
     /// for a link holding as many open calls and streams as the edge
@@ -3020,11 +3036,13 @@ fn serve_edge(conn: TcpStream, target: &str, origin: &str, shared: &EdgeShared) 
     }
     // Past the session check, the edge's own refusal where one stands
     // in: 403 with no header, 503 with away, 504 with none, 429 with
-    // busy. The yard hears nothing of the request.
+    // busy, 502 where the yard was not reached. The yard hears nothing
+    // of the request.
     if let Some(refusal) = shared.edge_refusal.lock().unwrap().clone() {
         let body = format!("{{\"error\":\"edge: {}\"}}\n", refusal.why);
         let reason = match refusal.status {
             403 => "Forbidden",
+            502 => "Bad Gateway",
             503 => "Service Unavailable",
             504 => "Gateway Timeout",
             429 => "Too Many Requests",
