@@ -9874,7 +9874,7 @@ yardr.dev
     #[gpui::test]
     fn a_page_open_uses_its_host_or_requires_the_view_user(cx: &mut TestAppContext) {
         let mut hosted_test = cx.clone();
-        let mut held_back_test = cx.clone();
+        let held_back_test = cx.clone();
         let yard = Yard::start();
         let (page, file) = ("ab".repeat(32), "12".repeat(32));
         let image = fetch::sha256(&png());
@@ -9967,19 +9967,32 @@ yardr.dev
             assert_eq!(opened.borrow().last(), Some(&format!("{address}#s1")));
             assert_eq!(view.read_with(cx, |v, _| v.page_host_url("pg-old")), None);
         }
-        // A Mac held back, for a window not the operator's.
-        {
+        // An engine held back: the sentence says why over Open, for the
+        // operator and for a window that is not, and Open goes to the host.
+        for operator in ["jo", "mckean"] {
+            let mut test = held_back_test.clone();
             let yard = hosted_yard();
             a_yard_of_jo(&yard);
-            yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
-            let held: Rc<dyn Fn() -> pages::Engine> =
-                Rc::new(|| pages::Engine::Held(pages::Held::WebKit("20622.1.3".to_string())));
-            let (view, cx) = pages_drawn_by(&yard, held, &mut held_back_test);
+            yard.answer(
+                "Settings",
+                &json!({"result": {"operator": operator}}).to_string(),
+            );
+            let held: Rc<dyn Fn() -> pages::Engine> = Rc::new(|| {
+                pages::Engine::Held(pages::Held::CheckBlocked(
+                    "2.54.6".to_string(),
+                    crate::wpe::Blocked::Restart,
+                ))
+            });
+            let (view, cx) = pages_drawn_by(&yard, held, &mut test);
             wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
-            assert!(!view.read_with(cx, |v, _| v.model.as_ref().unwrap().is_operator()));
+            assert_eq!(
+                view.read_with(cx, |v, _| v.model.as_ref().unwrap().is_operator()),
+                operator == "jo"
+            );
             let opened = opened_pages(&view, cx);
+            assert!(drawn(cx, &format!("page held back {page}")));
             assert!(!drawn(cx, &format!("page no fallback {page}")));
-            assert!(!drawn(cx, &format!("page held back {page}")));
+            assert!(!drawn(cx, &format!("page first time {page}")));
             click_on(cx, &format!("page open {page}"));
             cx.run_until_parked();
             assert_eq!(opened.borrow().as_slice(), std::slice::from_ref(&address));

@@ -1690,8 +1690,11 @@ does not draw, the sentence says which of these holds, the first that does:
 | WebKit's sandbox could not start | "WebKit could not start its sandbox on this system, so the page opens in your browser." |
 | A build whose files could not all be read | "This system's WebKit build (WPE <version>) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it." |
 | A build not on the list, while footplate checks it | "footplate is checking that this system's WebKit build (WPE <version>) keeps a page off the network; until it has, the page opens in your browser." |
-| The check cannot run here | "footplate could not check this system's WebKit build (WPE <version>): <why>, so the page opens in your browser.", where why is one of: "the kernel allows no user namespace (kernel.unprivileged_userns_clone or user.max_user_namespaces is 0)", "AppArmor gives footplate no user namespace it can use (kernel.apparmor_restrict_unprivileged_userns is 1)" (Ubuntu 24.04 and later), "this system has no /dev/net/tun", "/dev/net/tun is not open to you", "the check needs a C compiler (cc), and none answered", "the check needs WPE WebKit's headers (wpe-platform-2.0), and pkg-config could not confirm them" |
+| The check cannot run here | "footplate could not check this system's WebKit build (WPE <version>): <why>, so the page opens in your browser.", where why is one of: "the kernel allows no user namespace (kernel.unprivileged_userns_clone or user.max_user_namespaces is 0)", "AppArmor gives footplate no user namespace it can use (kernel.apparmor_restrict_unprivileged_userns is 1)" (Ubuntu 24.04 and later), "this system has no /dev/net/tun", "/dev/net/tun is not open to you", "the computer needs a restart to finish a system update" (the update replaced the running kernel's modules, `tun` among them), "the check needs a C compiler (cc), and none answered", "the check needs WPE WebKit's headers (wpe-platform-2.0), and pkg-config could not confirm them" |
 | The check ran and did not pass | "This system's WebKit build (WPE <version>) did not pass footplate's check to keep a page off the network (<the check's first failing line>), so the page opens in your browser." |
+
+The sentence stands over Open also for a page with an address of its own, in
+any window, and Open goes to that address.
 
 **footplate's own check.** Arch updates its packages as they come, and a new
 `wpewebkit`, `libsoup3`, `glib2`, `bubblewrap` or `xdg-dbus-proxy` build is a
@@ -1724,7 +1727,7 @@ next run checks the build again. With the default folder, remove it with
 `rm ~/.local/state/footplate/proved-wpe`.
 
 A window that is not the yard's
-operator's has no way to the page in a browser there, so its sentence says
+operator's has no way to a page with no address of its own in a browser there, so its sentence says
 that the page cannot be shown here until a footplate update adds that build or
 runtime, or until the check passes while footplate checks it (or, where
 neither would, that it cannot be shown here), and no Open stands.

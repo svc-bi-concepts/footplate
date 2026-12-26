@@ -326,7 +326,24 @@ pub enum Tun {
     /// There, and not both readable and writable by the person (`0600` and
     /// root's).
     Closed,
+    /// There, and its driver gone: a system update took away the running
+    /// kernel's modules, `tun` among them, so none loads until a restart.
+    Replaced,
+    /// It opens, or fails in a way only the proof's own run can name.
     Open,
+}
+
+/// `/dev/net/tun` as an open of it ended: the errno, None where it opened.
+/// `modules_gone` is whether the system keeps kernel modules and has none
+/// for the kernel that runs. `cfg(unix)` as the errnos' names are libc's.
+#[cfg(unix)]
+pub fn tun_opened(errno: Option<i32>, modules_gone: bool) -> Tun {
+    match errno {
+        Some(libc::ENOENT) => Tun::Missing,
+        Some(libc::EACCES | libc::EPERM) => Tun::Closed,
+        Some(libc::ENODEV) if modules_gone => Tun::Replaced,
+        _ => Tun::Open,
+    }
 }
 
 /// Why the proof cannot run on this system, as read before it starts.
@@ -336,6 +353,7 @@ pub enum Blocked {
     AppArmorUserns,
     NoTun,
     TunClosed,
+    Restart,
     NoCompiler,
     NoHeaders,
 }
@@ -354,6 +372,7 @@ pub fn proof_blocked(read: &ProofRead) -> Option<Blocked> {
     match read.tun {
         Tun::Missing => return Some(Blocked::NoTun),
         Tun::Closed => return Some(Blocked::TunClosed),
+        Tun::Replaced => return Some(Blocked::Restart),
         Tun::Open => {}
     }
     if !read.compiler {
@@ -378,6 +397,7 @@ impl Blocked {
             }
             Blocked::NoTun => "this system has no /dev/net/tun",
             Blocked::TunClosed => "/dev/net/tun is not open to you",
+            Blocked::Restart => "the computer needs a restart to finish a system update",
             Blocked::NoCompiler => "the check needs a C compiler (cc), and none answered",
             Blocked::NoHeaders => {
                 "the check needs WPE WebKit's headers (wpe-platform-2.0), and pkg-config could not confirm them"
@@ -1232,20 +1252,24 @@ pub enum Proving {
 #[cfg(target_os = "linux")]
 pub fn proof_read() -> ProofRead {
     let sysctl = |path: &str| std::fs::read_to_string(path).ok();
-    let tun = match std::path::Path::new("/dev/net/tun").exists() {
-        false => Tun::Missing,
-        // SAFETY: a C path; access asks with the real ids, which are the
-        // person's.
-        true => match unsafe { libc::access(c"/dev/net/tun".as_ptr(), libc::R_OK | libc::W_OK) } {
-            0 => Tun::Open,
-            _ => Tun::Closed,
-        },
-    };
+    // Opened, not asked with `access`: the node outlives its driver, which
+    // only an open finds missing. No interface is made without TUNSETIFF,
+    // and the file is closed at once.
+    let errno = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/net/tun")
+        .err()
+        .and_then(|err| err.raw_os_error());
+    let modules = Path::new("/lib/modules");
+    let modules_gone = modules.is_dir()
+        && sysctl("/proc/sys/kernel/osrelease")
+            .is_some_and(|release| !modules.join(release.trim()).is_dir());
     ProofRead {
         userns_clone: sysctl("/proc/sys/kernel/unprivileged_userns_clone"),
         max_user_namespaces: sysctl("/proc/sys/user/max_user_namespaces"),
         apparmor_userns: sysctl("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"),
-        tun,
+        tun: tun_opened(errno, modules_gone),
         compiler: tool_answers(Path::new("cc"), &["--version"], PROOF_TOOL_DEADLINE),
         headers: tool_answers(
             Path::new("pkg-config"),
@@ -4130,7 +4154,7 @@ mod tests {
             change(&mut read);
             proof_blocked(&read)
         };
-        let table: [(&str, Option<Blocked>); 12] = [
+        let table: [(&str, Option<Blocked>); 15] = [
             ("all there", with(&|_| {})),
             // The three expected to fail (read, not measured).
             ("tun 0600", with(&|r| r.tun = Tun::Closed)),
@@ -4180,6 +4204,21 @@ mod tests {
                     r.headers = false;
                 }),
             ),
+            ("tun replaced", with(&|r| r.tun = Tun::Replaced)),
+            (
+                "kernel and tun replaced",
+                with(&|r| {
+                    r.userns_clone = Some("0".into());
+                    r.tun = Tun::Replaced;
+                }),
+            ),
+            (
+                "tun replaced and cc",
+                with(&|r| {
+                    r.tun = Tun::Replaced;
+                    r.compiler = false;
+                }),
+            ),
         ];
         let want = [
             None,
@@ -4194,6 +4233,9 @@ mod tests {
             Some(Blocked::UsernsOff),
             Some(Blocked::AppArmorUserns),
             Some(Blocked::TunClosed),
+            Some(Blocked::Restart),
+            Some(Blocked::UsernsOff),
+            Some(Blocked::Restart),
         ];
         for ((case, got), want) in table.into_iter().zip(want) {
             assert_eq!(got, want, "{case}");
@@ -4207,10 +4249,38 @@ mod tests {
                 "kernel.apparmor_restrict_unprivileged_userns is 1",
             ),
             (Blocked::NoTun, "no /dev/net/tun"),
+            (
+                Blocked::Restart,
+                "the computer needs a restart to finish a system update",
+            ),
             (Blocked::NoCompiler, "C compiler (cc)"),
             (Blocked::NoHeaders, "wpe-platform-2.0"),
         ] {
             assert!(blocked.words().contains(says), "{blocked:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_tun_device_is_read_from_how_its_open_ended() {
+        for (errno, modules_gone, want) in [
+            (None, false, Tun::Open),
+            (None, true, Tun::Open),
+            (Some(libc::ENOENT), false, Tun::Missing),
+            (Some(libc::ENOENT), true, Tun::Missing),
+            (Some(libc::EACCES), false, Tun::Closed),
+            (Some(libc::EPERM), true, Tun::Closed),
+            (Some(libc::ENODEV), true, Tun::Replaced),
+            // The modules there, or kept where footplate does not look: the
+            // proof runs and says its own line.
+            (Some(libc::ENODEV), false, Tun::Open),
+            (Some(libc::EBUSY), true, Tun::Open),
+        ] {
+            assert_eq!(
+                tun_opened(errno, modules_gone),
+                want,
+                "{errno:?} {modules_gone}"
+            );
         }
     }
 

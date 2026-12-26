@@ -638,7 +638,8 @@ The window, its state and the yard:
     the keys back (`page_keys_back`). Elsewhere a
     version's page opens by `page_url` on the web view
     only where `open_gate` lets it, under `held_back` on a Mac off the list,
-    or not at all for a window not the operator's there (`no_fallback`): the view's `/health` `view.as`
+    or not at all for a window not the operator's there (`no_fallback`); a page
+    with a host opens there for either, under `held_back` too: the view's `/health` `view.as`
     (`api::Address::view_as`, asked by `ask_view_as` through `rail.rs`'s
     `acts_as`, which no test asks of the usual view) is the window's own
     user; else Open stands disabled with the line that says why. The rules
@@ -1392,7 +1393,9 @@ Platform surface:
   build on neither is proved by `proof_here`, which `prove_if_unproved`
   starts on `main`'s thread after `here` (or logs the kept pass), once a run
   on a thread of its own: `proof_read` reads what the proof needs (the kernel's user-namespace
-  switches, `/dev/net/tun`, `cc`, the `wpe-platform-2.0` headers),
+  switches, `/dev/net/tun` by opening it (`tun_opened`: no such device with the
+  running kernel's modules gone is a restart to make), `cc`, the
+  `wpe-platform-2.0` headers),
   `proof_blocked` says the first that is missing (`Blocked`, its `words`),
   else `footplate --page-proof --keep <folder>` (`PAGE_PROOF`) runs as a
   child by `run_child` with `PROOF_DEADLINE`, `proof_ended` reads how it

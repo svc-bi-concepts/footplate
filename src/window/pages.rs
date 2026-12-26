@@ -2609,11 +2609,13 @@ impl Footplate {
     ///
     /// Where the system's web view is held back (a Mac's or Windows'
     /// build not proved, Linux's WPE missing, old, unsandboxed or not
-    /// proved) the sentence that says so stands over it; for a window not the operator's that sentence stands
+    /// proved) the sentence that says so stands over it; for a window not the
+    /// operator's, where the page has no address of its own, a sentence stands
     /// alone, since such a window has no way to the page in a browser.
     ///
     /// Where the page's row has a host (`host`, its address), Open goes
-    /// there, with neither line nor sentence: the view is not needed.
+    /// there, in any window, with no line: the view is not needed. The
+    /// sentence over it still says why the page is not drawn here.
     ///
     /// A deck has Present after Open: the same address at its first slide,
     /// so that the two never disagree about where the page opens.
@@ -2626,11 +2628,11 @@ impl Footplate {
     ) -> Div {
         let hash = file.hash.clone();
         let build = match engine {
-            Engine::Held(held) if host.is_none() => Some(held),
+            Engine::Held(held) => Some(held),
             _ => None,
         };
         let operator = self.model.as_ref().is_some_and(Model::is_operator);
-        if let Some(build) = build.filter(|_| !operator) {
+        if let Some(build) = build.filter(|_| host.is_none() && !operator) {
             return div()
                 .debug_selector({
                     let hash = hash.clone();
@@ -2871,8 +2873,8 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
 
 /// What the Pages shots pose the engine as, on any system: a Mac's WebKit
 /// not proved for the deck's row, and for Linux's own check the build being
-/// checked, or a check that could not run because `/dev/net/tun` is not
-/// open. None for any other shot. A debug build's
+/// checked, or a check that could not run until the computer restarts.
+/// None for any other shot. A debug build's
 /// alone.
 #[cfg(all(debug_assertions, not(test)))]
 pub(crate) fn shot_engine() -> Option<Engine> {
@@ -2882,7 +2884,7 @@ pub(crate) fn shot_engine() -> Option<Engine> {
         Ok("pages-checking") => Some(Engine::Held(Held::Checking("2.54.6".into()))),
         Ok("pages-check-failed") => Some(Engine::Held(Held::CheckBlocked(
             "2.54.6".into(),
-            crate::wpe::Blocked::TunClosed,
+            crate::wpe::Blocked::Restart,
         ))),
         _ => None,
     }
@@ -3095,6 +3097,12 @@ mod tests {
                 Some(Held::CheckBlocked("2.54.6".into(), Blocked::TunClosed)),
                 format!("{could_not}: /dev/net/tun is not open to you, so the page opens in your browser."),
                 format!("{could_not}: /dev/net/tun is not open to you, {operator_only}."),
+            ),
+            (
+                Proving::Ended(ProofEnd::Blocked(Blocked::Restart)),
+                Some(Held::CheckBlocked("2.54.6".into(), Blocked::Restart)),
+                format!("{could_not}: the computer needs a restart to finish a system update, so the page opens in your browser."),
+                format!("{could_not}: the computer needs a restart to finish a system update, {operator_only}."),
             ),
             (
                 Proving::Ended(ProofEnd::Blocked(Blocked::UsernsOff)),

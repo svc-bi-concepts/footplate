@@ -660,9 +660,11 @@ fn shot_shape(at: u32, width: u32, height: u32) -> Vec<u8> {
 /// The list the Pages shots read: the newest first once the window sorts
 /// it, as a yard might send it in any order.
 fn shot_page_rows(state: &str) -> String {
-    // Through the edge the yard gives its operator each page's host.
+    // Through the edge the yard gives its operator each page's host; where
+    // the check failed, the page has one too, so that one picture shows the
+    // sentence over an Open that goes to it.
     let host = match state {
-        "pages-edge" => json!("p-41.yardr.page"),
+        "pages-edge" | "pages-check-failed" => json!("p-41.yardr.page"),
         _ => serde_json::Value::Null,
     };
     json!({"result": [
