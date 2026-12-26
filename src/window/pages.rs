@@ -1338,6 +1338,10 @@ impl Footplate {
             || self.about.is_some()
             || self.feedback.is_some()
             || self.search.is_some()
+            || self
+                .search_left
+                .upgrade()
+                .is_some_and(|left| left.borrow().is_some())
             || self.providers_menu.is_some()
             || self.open_menu.is_some()
             || self.pages.choosing

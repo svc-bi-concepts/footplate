@@ -713,6 +713,8 @@ pub struct Footplate {
     feedback: Option<Feedback>,
     /// The search box stands over the window, with the words typed in it.
     search: Option<search::Search>,
+    /// What the box held once it is shut, for as long as its dialog fades.
+    search_left: std::rc::Weak<search::Left>,
     /// The rail's mode icon the pointer stands on, if any: its glyph
     /// brightens, as quiet text does.
     rail_hover: Option<views::View>,
@@ -1595,6 +1597,7 @@ impl Footplate {
             about: None,
             feedback: None,
             search: None,
+            search_left: std::rc::Weak::new(),
             rail_hover: None,
             panel: Default::default(),
             installed: crate::plugins::installed(),
@@ -11124,6 +11127,28 @@ yardr.dev
         assert!(seen.hidden.get());
         view.update(cx, |v, cx| v.toggle_keys(cx));
         cx.run_until_parked();
+        assert!(!seen.hidden.get());
+        // A native page sits above the dialog overlay, so keep it hidden for
+        // the search's whole fade, then show the same view again.
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        cx.simulate_keystrokes("secondary-k");
+        assert!(drawn(cx, "search box"));
+        assert!(seen.hidden.get());
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |v, _| v.search.is_none()));
+        let mut frames = 0;
+        while seen.hidden.get() {
+            cx.executor().advance_clock(Duration::from_millis(20));
+            assert!(drawn_untick(cx, "page web"));
+            frames += 1;
+            assert!(frames < 30, "the page stayed hidden after the search fade");
+        }
+        assert!(
+            frames > 1,
+            "the search did not keep the page hidden while fading"
+        );
         assert!(!seen.hidden.get());
         view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
         cx.run_until_parked();
@@ -28980,6 +29005,85 @@ yardr.dev
         cx.simulate_keystrokes("secondary-k");
         assert!(!searching(&view, cx));
         assert!(drawn(cx, "about close"));
+    }
+
+    /// Whichever way the box is shut, with rows in it and with none, it fades
+    /// where it stands: its size and its place are the same in every frame of
+    /// it. What it held goes with the last one, and a box opened meanwhile is
+    /// another, with no words in it.
+    #[gpui::test]
+    fn the_search_box_keeps_its_size_and_place_as_it_fades(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Bead", &bead_zulu());
+        yard.answer(
+            "Search",
+            &found(&[("yd-zulu", "Zulu's late turn", "open")], &[], &[], &[]).to_string(),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        // A frame drawn `ms` later: the kit's surface and the box in it.
+        let frame = |cx: &mut VisualTestContext, ms: u64| {
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            cx.run_until_parked();
+            drawn_untick(cx, "search box")
+                .then(|| ["dialog-0", "search box"].map(|at| cx.debug_bounds(at).unwrap()))
+        };
+        let open = |cx: &mut VisualTestContext, rows: bool| {
+            cx.simulate_keystrokes("secondary-k");
+            if rows {
+                cx.simulate_input("zulu");
+                search_paused(cx);
+                wait(cx, "the row", |cx| drawn(cx, "search bead yd-zulu"));
+            }
+            // Its way in is over.
+            frame(cx, 0);
+            frame(cx, 400).unwrap()
+        };
+        for (shut, rows) in [
+            ("escape", true),
+            ("escape", false),
+            ("outside", true),
+            ("outside", false),
+            ("yard left", true),
+            ("enter", true),
+        ] {
+            let rest = open(cx, rows);
+            match shut {
+                "outside" => {
+                    let at = bounds_of(cx, "rail").bottom_right() + gpui::point(px(20.), px(-4.));
+                    cx.simulate_click(at, gpui::Modifiers::default());
+                }
+                "yard left" => view.update(cx, |v, cx| {
+                    v.leave_search();
+                    cx.notify();
+                }),
+                keys => cx.simulate_keystrokes(keys),
+            }
+            assert!(view.read_with(cx, |v, _| v.search.is_none()), "{shut}");
+            let mut frames = 0;
+            while let Some(now) = frame(cx, 20) {
+                assert_eq!(now, rest, "{shut}, rows {rows}, frame {frames}");
+                assert_eq!(cx.debug_bounds("search bead yd-zulu").is_some(), rows);
+                frames += 1;
+                assert!(frames < 50, "{shut}: the box never went");
+            }
+            assert!(frames > 3, "{shut}: {frames} frames, which is no fade");
+            cx.run_until_parked();
+            assert!(view.read_with(cx, |v, _| v.search_left.upgrade().is_none()));
+        }
+
+        open(cx, true);
+        cx.simulate_keystrokes("escape");
+        frame(cx, 20).unwrap();
+        cx.simulate_keystrokes("secondary-k");
+        assert!(frame(cx, 20).is_some());
+        view.read_with(cx, |v, cx| {
+            let search = v.search.as_ref().unwrap();
+            assert_eq!(search.state.read(cx).query(cx), "");
+        });
+        frame(cx, 400).unwrap();
+        assert!(!drawn(cx, "search bead yd-zulu"));
     }
 
     /// The yard is asked once the words stand still, once, and an answer to

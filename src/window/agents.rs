@@ -38,6 +38,7 @@ use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
     ActiveTheme, Disableable, IconName, Selectable, Side, Sizable, ThemeStyled, WindowExt as _,
     button::{Button, ButtonVariants},
+    dialog::DialogEntrance,
     input::{InputEvent, InputState},
     kbd::Kbd,
     menu::{PopupMenu, PopupMenuItem},
@@ -4186,13 +4187,21 @@ impl Footplate {
                     let search = self.search.as_ref()?;
                     Some(search.state.read(cx).focus_handle(cx))
                 });
+            let left = std::rc::Rc::new(super::search::Left::default());
+            self.search_left = std::rc::Rc::downgrade(&left);
             window.open_dialog(cx, move |dialog, window, cx| {
                 let Some(view) = weak.upgrade() else {
                     return dialog;
                 };
                 let palette = Palette::now(window, cx);
                 let this = view.read(cx);
-                if let Some(about) = this.about.as_ref() {
+                // The kit builds a dialog on each frame of its closing too. A
+                // search box that was shut is drawn as it was, and fades where
+                // it stands: the kit's own way out slides up.
+                if let Some(search) = left.borrow().as_ref() {
+                    this.search_dialog(dialog, search, weak.clone(), palette, window, cx)
+                        .entrance(DialogEntrance::Fade)
+                } else if let Some(about) = this.about.as_ref() {
                     this.about_dialog(dialog, about, weak.clone(), palette, window)
                 } else if let Some(form) = this.feedback.as_ref() {
                     this.feedback_dialog(dialog, form, weak.clone(), palette, window, cx)

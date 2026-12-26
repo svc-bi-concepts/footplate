@@ -3,8 +3,9 @@
 //! place it has. The box is the kit's `Command` in its `Dialog`, so the
 //! field, the list and the arrows are the kit's; the yard does the finding
 //! (`Search`), asked once the words stand still. The words are kept nowhere
-//! and in no log: they go with the box.
+//! and in no log: they go with the box, once it has faded.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -87,6 +88,10 @@ struct Shown {
 /// One ask of the yard: the box it is of, since the next box counts from
 /// nought again, and its count in it.
 pub(super) type Ask = (EntityId, u64);
+
+/// What a box that was shut had in it, for the kit to draw while it fades.
+/// The dialog's builder holds it, and drops it as the fade ends.
+pub(super) type Left = RefCell<Option<Search>>;
 
 /// The box while it stands open.
 pub(crate) struct Search {
@@ -270,12 +275,22 @@ impl Footplate {
     /// Shuts the box, and the focus goes back where it was. Nothing else
     /// changes. Shutting none shuts nothing.
     pub(crate) fn shut_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(search) = self.search.take() else {
+        let Some(search) = &self.search else {
             return;
         };
+        let back = search.back.clone().unwrap_or_else(|| self.focus.clone());
+        self.leave_search();
         close_dialog(window, cx);
-        window.focus(&search.back.unwrap_or_else(|| self.focus.clone()), cx);
+        window.focus(&back, cx);
         cx.notify();
+    }
+
+    /// The box is open no more, and what it held is its dialog's, to fade
+    /// with. Where no dialog stands it goes at once.
+    pub(super) fn leave_search(&mut self) {
+        if let (Some(search), Some(left)) = (self.search.take(), self.search_left.upgrade()) {
+            left.replace(Some(search));
+        }
     }
 
     fn search_away(&self) -> bool {
@@ -457,7 +472,7 @@ impl Footplate {
             cx.notify();
             return;
         }
-        self.search = None;
+        self.leave_search();
         close_dialog(window, cx);
         // What opens takes the focus where it has a use for it, and the
         // window has it else: not what had it before the box.

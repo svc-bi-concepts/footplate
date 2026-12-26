@@ -807,6 +807,9 @@ The window, its state and the yard:
     row's place, where `Model::has_place` says this window has one.
     `search_again` asks once more when the yard is back. The kit's `Cancel`
     and `Confirm` are taken by `capture_action`, ahead of the Command's own.
+    A box that is shut leaves what it held to its dialog's builder
+    (`leave_search`, `Left`; the view has a `Weak` to it, `search_left`),
+    which draws it while it fades and drops it with the last frame.
     What is typed goes in no log. The rows and lines are plain functions
     (`groups`, `found_lines`), tested with no screen.
   - `src/window/shellcards.rs`: the yard's three switches under the Yard

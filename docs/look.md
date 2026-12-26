@@ -244,6 +244,10 @@ scale above.
   and shuts on Esc, its Close or Cancel button, or a click on the backdrop.
   The search box is the kit's Command inside it, with no button and no list
   of footplate's own; what it opens takes the focus, so it restores none.
+  The window behind any of the three is dimmed by one colour, `Palette::dim`
+  (black at 50% in dark, at 30% in light), which the kit has as its
+  `overlay`. The search box leaves by fading where it stands: it keeps its
+  size, its place and what it held until it is gone.
 - **Filled, bordered and quiet buttons are the kit's Button, with key chips as
   the kit's Kbd, and inline link words and `? all keys` are the kit's Link.**
   The one filled primary button of a card, dialog, editor, first-run step,

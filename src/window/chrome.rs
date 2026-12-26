@@ -1202,7 +1202,7 @@ impl Footplate {
         self.screen_open = None;
         self.switching = None;
         // What was found, and the words, are of the yard that is left.
-        self.search = None;
+        self.leave_search();
         self.away_details = false;
         self.images.clear();
         // An answer that comes after the yard is left is dropped (`ask`), so
