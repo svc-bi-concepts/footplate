@@ -13847,26 +13847,57 @@ yardr.dev
         wait(cx, "no line at the foot", |cx| !drawn(cx, "crew blocked"));
         assert!(at_bottom(&view, cx));
         assert_eq!(bounds_of(cx, "actions 41"), rest);
+        // The line counts, goes and comes again, and no frame has the jump
+        // control: each is looked at as the change drew it, since one more
+        // would be drawn from a list that is laid out again.
         crew_status(&yard, 64, "working");
-        wait(cx, "the line again", |cx| drawn(cx, "crew working"));
+        wait(cx, "the line again", |cx| {
+            assert!(cx.debug_bounds("jump newest").is_none());
+            cx.debug_bounds("crew working").is_some()
+        });
+        for tick in 1..=10 {
+            view.update(cx, |v, _| {
+                v.crew_working_since = Some(Instant::now() - Duration::from_secs(tick * 10));
+            });
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            let words = measured_text("crew working words").0;
+            assert!(words.starts_with(&format!("Working {tick}")), "{words}");
+            assert!(cx.debug_bounds("jump newest").is_none(), "tick {tick}");
+            assert!(at_bottom(&view, cx), "tick {tick}");
+        }
+        for (seq, status, line) in [(65, "idle", false), (66, "working", true)] {
+            crew_status(&yard, seq, status);
+            wait(cx, "the line gone, and back", |cx| {
+                assert!(cx.debug_bounds("jump newest").is_none(), "{status}");
+                cx.debug_bounds("crew working").is_some() == line
+            });
+            assert!(at_bottom(&view, cx), "{status}");
+        }
         yard.emit(
-            &json!({"seq": 65, "kind": "mail", "actor": "yardmaster",
+            &json!({"seq": 67, "kind": "mail", "actor": "yardmaster",
                 "at": "2026-10-08T09:31:00Z",
                 "data": {"to": "jo", "to_user": true, "text": "Landed."}})
             .to_string(),
         );
-        wait(cx, "the letter over the line", |cx| drawn(cx, "actions 65"));
+        wait(cx, "the letter over the line", |cx| drawn(cx, "actions 67"));
         assert!(at_bottom(&view, cx));
-        under(cx, "crew working", 65);
+        under(cx, "crew working", 67);
         // Scrolled up, the view stays where it is as the line goes and comes.
         scroll_up(&view, cx);
         let place = offset_of(&view, cx);
-        crew_status(&yard, 66, "unknown");
+        for _ in 0..3 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("jump newest").is_some());
+            assert_eq!(offset_of(&view, cx), place);
+        }
+        crew_status(&yard, 68, "unknown");
         wait(cx, "no line for an unknown status", |cx| {
             yardmaster_state(&view, cx) == Some("running") && !drawn(cx, "crew working")
         });
         assert_eq!(offset_of(&view, cx), place);
-        crew_status(&yard, 67, "blocked");
+        crew_status(&yard, 69, "blocked");
         wait(cx, "the member blocked", |cx| {
             yardmaster_state(&view, cx) == Some("blocked")
         });

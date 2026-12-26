@@ -2838,10 +2838,10 @@ impl Footplate {
                             .as_ref()
                             .is_some_and(|(_, state)| *state == model::CrewLine::Working)
                         {
-                            let items = this.mail.item_count();
-                            if items > 0 {
-                                this.mail.remeasure_items(items - 1..items);
-                            }
+                            // The row keeps its height as the seconds count,
+                            // so the list keeps its measure: without it the
+                            // next frame takes the view for one above the
+                            // newest, and shows the jump control.
                             cx.notify();
                             true
                         } else {
