@@ -432,6 +432,13 @@ A builder with a bead to prove takes a picture of the window with
     shot=$(mktemp -d)/footplate-shot.png
     scripts/shot-linux.sh "$shot"
 
+That one needs docker. On a Linux machine where it may not be used,
+`scripts/shot-png.sh` (below) draws the same states with no container and no
+display, and it is the one to take for a change to what the window shows. The
+container is for what only a running window has: the compositor's side of it,
+closing it with a tray (`SHOT_TRAY`), a kept page drawn by WPE WebKit
+(`SHOT_IMAGE`), and the X11 icon.
+
 sway is Wayland, which has no window icon of its own. Under X11 the window
 carries `_NET_WM_ICON`, and `scripts/shot-x11.sh [output.png]` shows it: the
 same container with Xvfb and icewm, footplate's first screen, the whole
@@ -494,7 +501,8 @@ session cannot post input (no Accessibility permission), so no click or
 drag tries — hold mode is for a hand at the Mac.
 
 Where the Mac's screen cannot be shot at all (a session with no Screen
-Recording permission, a Mac in use), or many states are wanted at once,
+Recording permission, a Mac in use), on Linux without docker, or where many
+states are wanted at once,
 `scripts/shot-png.sh` draws a state off screen instead, from the worktree:
 
     scripts/shot-png.sh <state> <light|dark> "$shot/<state>.png"
@@ -502,16 +510,26 @@ Recording permission, a Mac in use), or many states are wanted at once,
 It makes the same isolated run, and starts one ignored test of the test
 binary in it (`shot::picture::a_shot_state_is_drawn_to_a_png`, which it
 builds with `cargo test --no-run` unless `SHOT_BIN` names it): the real
-window, drawn by gpui's headless Metal renderer with the Mac's own text
-system and read back to a PNG at twice its size, as a Retina display has
-it. Nothing is put on the screen and no pointer is moved, so several run
+window, drawn by gpui's headless renderer (Metal on a Mac, Vulkan on Linux)
+with the system's own text system and read back to a PNG at twice its size,
+as a Retina display has it. Nothing is put on the screen and no pointer is moved, so several run
 side by side, and a whole set takes minutes. `SHOT_SIZE` is taken as
 above, and a fourth word is how many milliseconds the window stands
-before the picture (2500). The picture has the title bar's band as a Mac's
-window has it and the three traffic lights painted in where the system
+before the picture (2500), which is then taken once two frames in a row are
+the same. A picture that is not there two minutes later is an error, and a
+run leaves no process and no folder behind, also when it is interrupted. On a
+Mac the picture has the title bar's band as a Mac's window has it and the three traffic lights painted in where the system
 stands them; what the system draws itself is not in it (the real lights,
 a web view's page, a native menu), and a state that poses the pointer has
 no pointer.
+
+On Linux the script draws in software with Mesa's Vulkan driver, lavapipe
+(Debian's `mesa-vulkan-drivers`, beside `libvulkan1` and a font), or with the
+one whose file `VK_ICD_FILENAMES` names, and says so where there is none. It
+installs nothing and asks for no root. The window is a Linux one, with no
+band and no traffic lights, so `FOOTPLATE_SHOT_OTHER` changes nothing there,
+and its text is as wide as Linux draws it: what a Mac's text needs is still
+proved on a Mac.
 
 A state opens the window against a fake yard serving it, instead of the
 first screen, or with no yard where the state says none:

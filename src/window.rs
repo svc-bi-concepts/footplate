@@ -2384,7 +2384,8 @@ impl Footplate {
     /// The window as a Mac's stands, for the picture harness (shot.rs): its
     /// content reaches up into the title bar, so the band under the traffic
     /// lights is drawn, and a gesture on that strip does nothing.
-    #[cfg(all(test, target_os = "macos"))]
+    /// On Linux the harness builds it as well, and never asks for it.
+    #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
     pub(crate) fn reaching_up(&mut self) {
         self.means.titlebar = Some(std::rc::Rc::new(|_, _, _| {}));
     }

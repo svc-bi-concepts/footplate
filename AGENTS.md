@@ -2171,14 +2171,17 @@ Setup, release and tests:
   bubblewrap and the docker profile it needs, in a build volume of its own);
   the states are named in `docs/building.md`. The X11 window's icon, which
   sway has no place for, is shot by `scripts/shot-x11.sh` (Xvfb and icewm's
-  taskbar). On a Mac `scripts/shot-png.sh <state> <light|dark> <out.png>`
+  taskbar). Both need docker. On a Mac, and on Linux without docker,
+  `scripts/shot-png.sh <state> <light|dark> <out.png>`
   draws a state off screen to a PNG, with no window shown and no screen
   recorded: the ignored test `shot::picture::a_shot_state_is_drawn_to_a_png`
   (the `picture` module at the foot of `src/shot.rs`) opens the real window in
-  gpui's `HeadlessAppContext` with the Mac's text system and the headless
-  Metal renderer (`gpui-pre-apple`'s `test-support`, a Mac dev-dependency),
-  stands it as a Mac's with `Footplate::reaching_up`, and paints the traffic
-  lights in. It alone can hold the pointer over an element
+  gpui's `HeadlessAppContext` with the system's text system and headless
+  renderer: a Mac's is Metal (`gpui-pre-apple`'s `test-support`, a Mac
+  dev-dependency), and Linux's is Vulkan in software (`gpui-pre-wgpu`'s, a
+  Linux one), which needs no display. On a Mac it stands the window as a Mac's
+  with `Footplate::reaching_up`, and paints the traffic lights in. The picture
+  is taken once the frame holds still (`settled`). It alone can hold the pointer over an element
   (`FOOTPLATE_SHOT_HOVER` with its debug selector, and
   `FOOTPLATE_SHOT_PRESS`). Several run side by side.
 - Releases: `scripts/release.sh` builds and lists each archive, stopping at

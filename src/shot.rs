@@ -12758,25 +12758,44 @@ mod tests {
 /// The picture harness: a shot state drawn off screen and written as a PNG,
 /// with nothing put on the screen and no pointer moved, so a change that
 /// shows can be judged by the picture where the Mac's screen cannot be
-/// shot. scripts/shot-png.sh makes the same isolated run scripts/shot-mac.sh
+/// shot, or on a Linux machine with no display and no docker.
+/// scripts/shot-png.sh makes the same isolated run scripts/shot-mac.sh
 /// makes and starts this one test in it. The window is the real one, drawn
-/// by gpui's headless renderer (Metal, read back from a texture) with the
-/// Mac's own text system; what the system draws itself is not in it: the
-/// traffic lights, a web view's page. The window's own pointer stands where
-/// a picture asks for it ([`Pointer`]), told to this window alone.
-#[cfg(all(test, target_os = "macos"))]
+/// by gpui's headless renderer (Metal on a Mac, Vulkan on Linux, read back
+/// from a texture) with the system's own text system; what the system draws
+/// itself is not in it: the traffic lights, a web view's page. The window's
+/// own pointer stands where a picture asks for it ([`Pointer`]), told to
+/// this window alone.
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod picture {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use gpui::{
         AnyWindowHandle, AppContext as _, Bounds, Focusable as _, HeadlessAppContext, Modifiers,
-        MouseButton, PlatformHeadlessRenderer, TestAppContext, VisualTestContext, WindowBounds,
-        WindowOptions, px, size,
+        MouseButton, PlatformHeadlessRenderer, PlatformTextSystem, TestAppContext,
+        VisualTestContext, WindowBounds, WindowOptions, px, size,
     };
 
     use super::Pointer;
     use crate::window::Footplate;
+
+    /// This system's text system, the one its window draws with. On Linux
+    /// the name is the family gpui's own platform falls back to.
+    #[cfg(target_os = "macos")]
+    fn text_system() -> Arc<dyn PlatformTextSystem> {
+        Arc::new(gpui_apple::AppleTextSystem::new())
+    }
+    #[cfg(target_os = "linux")]
+    fn text_system() -> Arc<dyn PlatformTextSystem> {
+        Arc::new(gpui_wgpu::CosmicTextSystem::new("IBM Plex Sans"))
+    }
+
+    /// This system's renderer, which draws into a texture and reads it back.
+    #[cfg(target_os = "macos")]
+    use gpui_apple::metal_renderer::MetalHeadlessRenderer as Renderer;
+    #[cfg(target_os = "linux")]
+    use gpui_wgpu::WgpuHeadlessRenderer as Renderer;
 
     /// The traffic lights, painted where macOS stands them over the window
     /// (crate::titlebar: 14 across, 9 from the top and the left, 23 apart),
@@ -12817,6 +12836,11 @@ mod picture {
     const REST_STEPS: usize = 50;
     const PRESS_STEPS: usize = 10;
 
+    /// How many steps stand between two frames that are compared, and how
+    /// many times they are ([`settled`]).
+    const SETTLE_STEPS: usize = 10;
+    const SETTLE_TRIES: usize = 10;
+
     /// One step, on the window's clock and on the wall's: the yard answers
     /// from threads of its own, which only the wall's moves on.
     fn step(cx: &HeadlessAppContext) {
@@ -12833,6 +12857,29 @@ mod picture {
             window.draw(cx).clear(cx);
         })
         .expect("the window draws");
+    }
+
+    /// The window's frame once it holds still: drawn again every fifth of a
+    /// second until two in a row are the same, since on a busy machine a
+    /// read of the yard can answer after the wait. One that never does (its
+    /// words count seconds) is given as it stands after ten, and said.
+    fn settled(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> image::RgbaImage {
+        let frame = |cx: &mut HeadlessAppContext| {
+            draw(cx, window);
+            cx.capture_screenshot(window)
+                .expect("the headless renderer reads the frame back")
+        };
+        let mut last = frame(cx);
+        for _ in 0..SETTLE_TRIES {
+            (0..SETTLE_STEPS).for_each(|_| step(cx));
+            let next = frame(cx);
+            if next == last {
+                return next;
+            }
+            last = next;
+        }
+        eprintln!("shot: the frame never held still; look at the picture");
+        last
     }
 
     /// Puts the window's pointer over the middle of the element `pointer`
@@ -12889,17 +12936,15 @@ mod picture {
         .unwrap_or_else(|why| panic!("{why}"));
         let env = crate::yard::Env::read();
         let (env, _shot) = super::start_if_asked(env);
-        let as_a_mac = !super::switches().other;
+        let as_a_mac = cfg!(target_os = "macos") && !super::switches().other;
         let name = crate::session::login_name();
 
-        let mut cx = HeadlessAppContext::with_platform(
-            Arc::new(gpui_apple::AppleTextSystem::new()),
-            Arc::new(crate::AppAssets),
-            || {
-                let renderer = gpui_apple::metal_renderer::MetalHeadlessRenderer::new()?;
-                Ok(Some(Box::new(renderer) as Box<dyn PlatformHeadlessRenderer>))
-            },
-        );
+        let mut cx =
+            HeadlessAppContext::with_platform(text_system(), Arc::new(crate::AppAssets), || {
+                Ok(Some(
+                    Box::new(Renderer::new()?) as Box<dyn PlatformHeadlessRenderer>
+                ))
+            });
         // The yard is followed on threads of footplate's own, as in every
         // window test: the scheduler lets them wake the window's tasks.
         cx.allow_parking();
@@ -12954,11 +12999,7 @@ mod picture {
         if let Some(pointer) = pointer {
             point(&mut cx, window, pointer);
         }
-        draw(&mut cx, window);
-        let image = cx
-            .capture_screenshot(window)
-            .expect("the headless renderer reads the frame back");
-        let mut image = image;
+        let mut image = settled(&mut cx, window);
         if as_a_mac {
             lights(&mut image, width);
         }
