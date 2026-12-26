@@ -1403,6 +1403,10 @@ pub fn move_does(to: &str, terminal: bool) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Approved,
+    /// Approved, and the yard has not carried the command out yet.
+    Carrying,
+    /// Approved, and the command failed.
+    Failed,
     Words,
     TakenBack,
     PutAside,
@@ -1418,10 +1422,19 @@ impl Outcome {
         Outcome::PutAside,
     ];
 
+    /// The outcome whose chip finds it: a command that failed or still runs
+    /// was approved all the same.
+    pub fn under(self) -> Outcome {
+        match self {
+            Outcome::Carrying | Outcome::Failed => Outcome::Approved,
+            other => other,
+        }
+    }
+
     /// The chip's word.
     pub fn chip(self) -> &'static str {
-        match self {
-            Outcome::Approved => "Approved",
+        match self.under() {
+            Outcome::Approved | Outcome::Carrying | Outcome::Failed => "Approved",
             Outcome::Words => "Words",
             Outcome::TakenBack => "Taken Back",
             Outcome::PutAside => "Put Aside",
@@ -1433,6 +1446,8 @@ impl Outcome {
     pub fn word(self) -> &'static str {
         match self {
             Outcome::Approved => "approved",
+            Outcome::Carrying => "approved, being carried out",
+            Outcome::Failed => "approved, failed",
             Outcome::Words => "words",
             Outcome::TakenBack => "taken back",
             Outcome::PutAside => "put aside",
@@ -6348,10 +6363,10 @@ impl Model {
             .iter()
             .find(ours)
             .and_then(|a| a.ran.as_ref())
-            .is_some_and(|r| r.result == CARRY_PENDING)
+            .is_some_and(|r| carried(r) == Outcome::Carrying)
             && let Some(dealt) = self.decided.iter().find(ours)
             && let Some(ran) = &dealt.ran
-            && (ran.failed || ran.result != CARRY_PENDING)
+            && carried(ran) != Outcome::Carrying
         {
             self.notice = ran_notice(dealt, ran);
         }
@@ -9679,7 +9694,7 @@ impl Model {
                 continue;
             }
             counts[0].1 += 1;
-            let outcome = outcome_of(ask);
+            let outcome = outcome_of(ask).under();
             if let Some((_, n)) = counts.iter_mut().find(|(chip, _)| *chip == Some(outcome)) {
                 *n += 1;
             }
@@ -15647,12 +15662,13 @@ fn ask_kind(ask: &OpenAsk, options: usize) -> &'static str {
 
 /// What became of a dealt with ask, as the history's icons and chips
 /// name it. A pick is approved, even `you decide`, which leaves it to
-/// the asker; a secret given and a words answer are words.
+/// the asker; a secret given and a words answer are words. An approved
+/// command is what came of it ([`carried`]), where the yard says so.
 pub fn outcome_of(ask: &DecidedAsk) -> Outcome {
     match ask.state.as_str() {
         "answered" if !ask.given.is_empty() => Outcome::Words,
-        "answered" if ask.run.is_some() || ask.ran.is_some() => Outcome::Approved,
-        "answered" if ask.option != 0 => Outcome::Approved,
+        "answered" if ask.ran.is_some() => ask.ran.as_ref().map_or(Outcome::Approved, carried),
+        "answered" if ask.run.is_some() || ask.option != 0 => Outcome::Approved,
         "answered" => Outcome::Words,
         "taken back" => Outcome::TakenBack,
         "declined" => Outcome::Declined,
@@ -15660,11 +15676,14 @@ pub fn outcome_of(ask: &DecidedAsk) -> Outcome {
     }
 }
 
-/// A dealt with row's outcome in words, after its icon: `approved`, the
+/// A dealt with row's outcome in words, after its icon: `approved`, with
+/// `failed` or `being carried out` after it where the command did or is, the
 /// words answer, `gave <names>`, what took it back, `put aside`, or what
 /// declined it.
 fn decided_outcome(ask: &DecidedAsk) -> String {
+    let outcome = outcome_of(ask);
     match ask.state.as_str() {
+        _ if matches!(outcome, Outcome::Failed | Outcome::Carrying) => outcome.word().to_string(),
         "answered" if ask.option_label == YOU_DECIDE => format!("left to {}", ask.asker),
         "answered" if ask.picks.len() > 1 => format!("approved {}", picks_words(ask)),
         "answered" if ask.option != 0 || ask.run.is_some() || ask.ran.is_some() => {
@@ -15684,7 +15703,7 @@ fn decided_outcome(ask: &DecidedAsk) -> String {
 /// outcome, and every word of the text in its question, asker or outcome,
 /// in any case.
 fn decided_matches(ask: &DecidedAsk, chip: Option<Outcome>, filter: &str) -> bool {
-    if chip.is_some_and(|chip| outcome_of(ask) != chip) {
+    if chip.is_some_and(|chip| outcome_of(ask).under() != chip) {
         return false;
     }
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
@@ -15886,13 +15905,21 @@ fn ran_command(ask: &DecidedAsk, ran: &Ran) -> String {
     }
 }
 
+/// What came of an approved command, from what the yard says it did: the one
+/// place that decides it, for the history's row, the card and the notice. A
+/// yard that says nothing of a failure has none.
+fn carried(ran: &Ran) -> Outcome {
+    match (ran.failed, ran.result == CARRY_PENDING) {
+        (true, _) => Outcome::Failed,
+        (false, true) => Outcome::Carrying,
+        (false, false) => Outcome::Approved,
+    }
+}
+
 fn approval_state(ran: &Ran, command: &str) -> String {
-    if ran.failed {
-        format!("approved, failed: {command}")
-    } else if ran.result == CARRY_PENDING {
-        format!("approved, being carried out: {command}")
-    } else {
-        format!("approved, ran: {command}")
+    match carried(ran) {
+        Outcome::Approved => format!("approved, ran: {command}"),
+        other => format!("{}: {command}", other.word()),
     }
 }
 
@@ -15906,16 +15933,14 @@ pub fn ran_notice(ask: &DecidedAsk, ran: &Ran) -> Notice {
 }
 
 fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>) -> Notice {
-    let pending = !ran.failed && ran.result == CARRY_PENDING;
-    let headline = if ran.failed {
-        "Approval failed"
-    } else if pending {
-        "Approved, being carried out"
-    } else {
-        "Approved, command ran"
+    let outcome = carried(ran);
+    let headline = match outcome {
+        Outcome::Failed => "Approval failed",
+        Outcome::Carrying => "Approved, being carried out",
+        _ => "Approved, command ran",
     };
     let mut result = String::new();
-    if !pending {
+    if outcome != Outcome::Carrying {
         result = plain(&ran.result);
         if let Some(follows) = follows {
             if !result.is_empty() {
@@ -15967,7 +15992,7 @@ pub fn approved_line(approved: &api::Approved) -> String {
         plain(&approved.command)
     };
     let mut line = approval_state(&ran, &command);
-    if ran.result != CARRY_PENDING {
+    if carried(&ran) != Outcome::Carrying {
         let result = plain(&ran.result);
         if !result.is_empty() {
             line.push_str(" · ");
@@ -33989,6 +34014,94 @@ mod tests {
         );
     }
 
+    /// Commands of one shape: one that ran, one that failed and one that is
+    /// being carried out stand each in a row of its own, two that failed fold
+    /// together, and one the yard tells nothing of folds with the one that
+    /// ran, as ever. The filter finds the failed ones, and the Approved chip
+    /// holds them all. An open ask with the question of a failed one waits by
+    /// itself: neither card says a word of the other.
+    #[test]
+    fn a_failed_command_stands_apart_from_its_look_alikes_and_is_found() {
+        let command = |ask: u64, ran: Option<(&str, bool)>| DecidedAsk {
+            run: Some(more_mail()),
+            ran: ran.map(|(result, failed)| Ran {
+                argv: more_mail().argv,
+                result: result.into(),
+                failed,
+            }),
+            ..decided_when(
+                "yd-link",
+                ask,
+                &format!("Take {ask} mails from airy?"),
+                "mayor",
+                "2026-10-10T09:00:00Z",
+                "answered",
+                "",
+                "",
+                "",
+            )
+        };
+        let mut state = yard(&[]);
+        state.asks.open = vec![open_ask(
+            "yd-again",
+            "yd-link title",
+            "",
+            9,
+            "Take 4 mails from airy?",
+            "mayor",
+            "2026-10-10T10:00:00Z",
+        )];
+        state.asks.decided = Some(vec![
+            command(7, None),
+            command(6, Some(("saved", false))),
+            command(5, Some(("no such peer", true))),
+            command(4, Some(("no such peer", true))),
+            command(3, Some((CARRY_PENDING, false))),
+            command(2, Some(("saved", false))),
+        ]);
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        let rows: Vec<(u64, usize, Outcome, String)> = m.decided_groups(&noon())[0]
+            .rows
+            .iter()
+            .map(|entry| match entry {
+                DecidedEntry::One(row) => (row.ask, 1, row.mark, row.outcome.clone()),
+                DecidedEntry::Fold(f) => (f.ask, f.rows.len(), f.mark, f.outcome.clone()),
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (7, 2, Outcome::Approved, "approved".to_string()),
+                (5, 2, Outcome::Failed, "approved, failed".to_string()),
+                (
+                    3,
+                    1,
+                    Outcome::Carrying,
+                    "approved, being carried out".to_string()
+                ),
+                (2, 1, Outcome::Approved, "approved".to_string()),
+            ]
+        );
+        // Only the open ask waits, and the failed one's card knows none of it.
+        assert_eq!(m.decisions_count(), 1);
+        let failed = m.decided_detail("yd-link", 4, &chrono::Utc).unwrap();
+        assert!(!format!("{failed:?}").contains("yd-again"));
+        let open = m.decision_detail("yd-again", &noon()).unwrap();
+        assert!(!format!("{open:?}").contains("yd-link\""));
+
+        let asks = |m: &Model| decided_all(m).iter().map(|r| r.ask).collect::<Vec<_>>();
+        m.set_decided_filter("failed");
+        assert_eq!(asks(&m), [5, 4]);
+        assert_eq!(m.decided_chip_counts()[1], (Some(Outcome::Approved), 2));
+        m.set_decided_filter("carried out");
+        assert_eq!(asks(&m), [3]);
+        m.set_decided_filter("");
+        m.set_decided_chip(Some(Outcome::Approved));
+        assert_eq!(asks(&m), [7, 6, 5, 4, 3, 2]);
+        assert_eq!(m.decided_chip_counts()[1], (Some(Outcome::Approved), 6));
+        assert_eq!(m.decided_chip_counts().len(), 5);
+    }
+
     #[test]
     fn a_fold_opens_on_a_toggle_and_with_the_open_ask_in_it() {
         let mut state = yard(&[]);
@@ -38222,6 +38335,16 @@ mod tests {
             detail.state_line,
             "approved, being carried out: yardr peer allow airy --mail-limit 300"
         );
+        // The history's row and the mark say what the card does, and none
+        // of the three waits on the person.
+        let row = |m: &Model| {
+            assert_eq!(m.decisions_count(), 0);
+            let row = decided_all(m).remove(0);
+            assert_eq!(m.decided_outcome("yd-link", 2710), Some(row.mark));
+            (row.mark, row.outcome)
+        };
+        let carrying = (Outcome::Carrying, "approved, being carried out".to_string());
+        assert_eq!(row(&m), carrying);
         assert_eq!(
             approved_line(&pending),
             "approved, being carried out: yardr peer allow airy --mail-limit 300"
@@ -38251,11 +38374,14 @@ mod tests {
         );
         assert_eq!(follows_line(&ran(1, &[9], "")), "then ran 1; ask 9 waits");
         // The queue read again once the yard carried it out: ran.
-        m.decided[0].ran = Some(Ran {
+        let mut ran = m.decided.clone();
+        ran[0].ran = Some(Ran {
             argv: more_mail().argv,
             result: "peer airy: takes 300 mails and asks an hour".into(),
             failed: false,
         });
+        m.decided_asks(ran);
+        assert_eq!(row(&m), (Outcome::Approved, "approved".to_string()));
         let detail = m.decided_detail("yd-link", 2710, &chrono::Utc).unwrap();
         assert_eq!(
             detail.state_line,
@@ -38264,6 +38390,7 @@ mod tests {
         // Or failed, with the failure in words. A newer queue replaces
         // the pending notice once, even after it timed out.
         m.approved("yd-link", 2710, &pending);
+        assert_eq!(row(&m), carrying);
         let mut failed = m.decided.clone();
         failed[0].ran = Some(Ran {
             argv: more_mail().argv,
@@ -38271,6 +38398,7 @@ mod tests {
             failed: true,
         });
         m.decided_asks(failed.clone());
+        assert_eq!(row(&m), (Outcome::Failed, "approved, failed".to_string()));
         assert!(m.notice.fault);
         assert_eq!(
             m.notice.approval.as_ref().unwrap().headline,
@@ -39087,6 +39215,8 @@ mod tests {
         assert_eq!(rows[0].outcome, "taken back by mayor: the train left");
         assert_eq!(rows[0].detail, "yardmaster · 09:30");
         assert_eq!(rows[1].outcome, "it was taken back in north's yard");
+        // They stay in the history and count in nothing that waits.
+        assert_eq!((m.decided_count(), m.decisions_count()), (2, 0));
         let line = |ask: u64| {
             m.decided_detail("yd-links", ask, &chrono::Utc)
                 .unwrap()

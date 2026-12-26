@@ -55,10 +55,10 @@ use super::seen::{Part, Weighed};
 use super::state::ApprovalPairing;
 use super::ui::{
     button_bezel, button_symbol, empty_state, focus_ring, fold_chevron, group, group_row, in_row,
-    input as kit_input, keys_row, measure, outcome_glyph, promise_row, scrolls, section_label,
-    segmented, semaphore_glyph_at, send_held, set_input_masked, set_input_placeholder,
-    set_input_value, set_textarea_placeholder, set_textarea_value, textarea as kit_textarea,
-    tip_of, tip_words, tipped, tipped_row, yard_mark,
+    input as kit_input, keys_row, measure, outcome_color, outcome_glyph, promise_row, scrolls,
+    section_label, segmented, semaphore_glyph_at, send_held, set_input_masked,
+    set_input_placeholder, set_input_value, set_textarea_placeholder, set_textarea_value,
+    textarea as kit_textarea, tip_of, tip_words, tipped, tipped_row, yard_mark,
 };
 use super::words::{begun, decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -4581,6 +4581,8 @@ impl Footplate {
                 "decided {} {}",
                 row.bead, row.ask
             )))
+            .role(gpui::Role::Button)
+            .aria_label(decided_name(&row.head, &row.outcome))
             .when(row.selected, |el| el.bg(palette.open))
             .when(!row.selected, |el| {
                 el.hover(|style| style.border_color(palette.line))
@@ -4626,6 +4628,8 @@ impl Footplate {
             "decided fold {} {}",
             fold.bead, fold.ask
         )))
+        .role(gpui::Role::Button)
+        .aria_label(decided_name(&fold.head, &fold.outcome))
         .debug_selector(|| format!("decided fold {} {}", fold.bead, fold.ask))
         .hover(|style| style.border_color(palette.line))
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -6115,10 +6119,7 @@ impl Footplate {
             true => begun(&detail.state_line),
             false => detail.taken_line.clone(),
         };
-        let icon_color = match outcome {
-            Outcome::Approved => palette.ok,
-            _ => palette.faint,
-        };
+        let icon_color = outcome_color(outcome, palette);
         let bead_open = bead_id.clone();
         let pick_words =
             (!detail.words.is_empty() && detail.state == "answered" && detail.picked != 0)
@@ -8509,11 +8510,16 @@ pub(crate) fn qr_png(qr: &str) -> Option<Vec<u8>> {
     (!png.is_empty()).then_some(png)
 }
 
+/// What a dealt with row is called where it is not seen: its question and
+/// the outcome in the row's own words, since its mark says nothing there.
+pub(crate) fn decided_name(head: &str, outcome: &str) -> String {
+    format!("{head}, {outcome}")
+}
+
 /// A dealt with row's shape, one ask's or a fold's, as the open rows stand:
-/// the outcome's mark where their lamp stands (an approval's in the go
-/// colour, the rest quiet), the question's first line, then the outcome in
-/// the text colour with `detail` quiet after it, and `right` at the end of
-/// that line.
+/// the outcome's mark where their lamp stands ([`outcome_color`]), the
+/// question's first line, then the outcome in the text colour with `detail`
+/// quiet after it, and `right` at the end of that line.
 /// The debug selectors are `<kind> head <key>`, `<kind> outcome <key>` and
 /// `<kind> icon <key>`.
 #[allow(clippy::too_many_arguments)]
@@ -8527,9 +8533,13 @@ fn decided_lines(
     right: Div,
     palette: Palette,
 ) -> Div {
-    let icon_color = match mark {
-        Outcome::Approved => palette.ok,
-        _ => palette.faint,
+    let icon_color = outcome_color(mark, palette);
+    // What came of a command is said whole, before whose it was: cut short,
+    // it would read as approved and no more. Other words may be an answer's,
+    // of any length, and leave room for the rest.
+    let room = match mark {
+        Outcome::Carrying | Outcome::Failed => 1.,
+        _ => 0.6,
     };
     let (icon_key, head_key, outcome_key) = (key.clone(), key.clone(), key);
     div()
@@ -8584,7 +8594,7 @@ fn decided_lines(
                                     div()
                                         .flex_shrink_0()
                                         .min_w_0()
-                                        .max_w(relative(0.6))
+                                        .max_w(relative(room))
                                         .text_size(rems(TYPE_META))
                                         .truncate()
                                         .overflow_hidden()

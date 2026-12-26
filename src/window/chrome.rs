@@ -2969,7 +2969,7 @@ impl Footplate {
                     #[cfg(debug_assertions)]
                     if matches!(
                         std::env::var("FOOTPLATE_SHOT").as_deref(),
-                        Ok("decisions") | Ok("decisions-filtered") | Ok("decisions-more")
+                        Ok("decisions" | "decisions-filtered" | "decisions-more" | "decisions-ran")
                     ) {
                         // The shot's yard serves no `UserOpenAsks`, so its
                         // state came whole: the history is held, and what
@@ -11080,6 +11080,7 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Decision("bead-s".into()));
         }
         Ok("decide-several-decided") => return Some(Selected::Decided("bead-s".into(), 68)),
+        Ok("decisions-ran") => return Some(Selected::Decided("yd-seats".into(), 73)),
         Ok("decide-aside") => return Some(Selected::Decided("bead-p".into(), 21)),
         Ok("decide-aside-decline") => return Some(Selected::Decided("bead-p".into(), 22)),
         Ok("decide-aside-gone" | "toast-kept") => {

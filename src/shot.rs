@@ -248,6 +248,7 @@ pub const STATES: &[&str] = &[
     "decisions",
     "decisions-filtered",
     "decisions-more",
+    "decisions-ran",
     "waiting",
     "waiting-end",
     "waiting-many",
@@ -6034,6 +6035,26 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer("Bead", &bead_links());
         }
+        "decisions-ran" => {
+            // Nothing open, and a history of what became of approved
+            // commands: one the yard is carrying out, one that failed and
+            // one that ran, two of them of one shape, and an ask that was
+            // taken back. The failed one's card is open.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("Waiting", r#"{"result": []}"#);
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [], "decided": decided_commands()}}).to_string(),
+            );
+            yard.answer(
+                "Bead",
+                r#"{"result": {"id": "yd-seats", "title": "The seats", "body": "Each group gets the seats it can fill.", "stage": "new", "labels": [], "notes": [], "asks": []}}"#,
+            );
+        }
         "waiting" | "waiting-end" | "old-waiting" | "lines-waiting" | "lines-waiting-end"
         | "lines-help" | "lines-panel" | "lines-panel-moving" | "lines-panel-turn"
         | "lines-departures" | "lines-siding" => {
@@ -9441,6 +9462,35 @@ fn landed_at(hours: i64, minutes: i64) -> String {
     (Local::now() - Duration::hours(hours) - Duration::minutes(minutes)).to_rfc3339()
 }
 
+/// The decisions-ran state's history: an approved command in each of its
+/// three states, and an ask that was taken back.
+fn decided_commands() -> serde_json::Value {
+    let midnight = shot_midnight();
+    let command = |ask: u64, min: u32, group: &str, result: &str, failed: bool| {
+        let argv = ["group", "set", group, "limit=4"];
+        json!({"bead": "yd-seats", "bead_title": "The seats", "topic": "", "ask": ask,
+               "question": format!("Give {group} 4 seats?"), "asker": "yardmaster",
+               "since": shot_since(&midnight, 0, 0, min), "state": "answered",
+               "run": {"argv": argv, "command": format!("yardr {}", argv.join(" "))},
+               "ran": {"argv": argv, "result": result, "failed": failed}})
+    };
+    json!([
+        command(74, 40, "reviewers", crate::model::CARRY_PENDING, false),
+        command(
+            73,
+            30,
+            "builders-2",
+            "The group changed after approval. No settings were saved.",
+            true
+        ),
+        command(72, 20, "builders-1", "group builders-1 saved", false),
+        {"bead": "yd-train", "bead_title": "The release train", "topic": "",
+         "ask": 71, "question": "Take the release train tonight?", "asker": "yardmaster",
+         "since": shot_since(&midnight, 0, 0, 10), "state": "taken back",
+         "by": "yardmaster", "words": "the train left"},
+    ])
+}
+
 /// The decisions states' history, newest first: 156 dealt with asks.
 fn decided_history() -> serde_json::Value {
     let midnight = shot_midnight();
@@ -9796,6 +9846,7 @@ mod tests {
                     assert_eq!(history(&loaded).len(), 1, "{state}")
                 }
                 "decide-clear" => assert_eq!(history(&loaded).len(), 2, "{state}"),
+                "decisions-ran" => assert_eq!(history(&loaded).len(), 4, "{state}"),
                 "decide-aside" | "decide-aside-decline" | "decide-aside-gone" | "toast-kept" => {
                     // Both rows stay put aside in the history; the gone
                     // state omits the question from the bead's read.
@@ -11836,6 +11887,20 @@ mod tests {
                     assert_eq!(
                         yard.client().bead_moves("plantime-4f2a", "jo").unwrap(),
                         None,
+                        "{state}"
+                    );
+                }
+                "decisions-ran" => {
+                    use crate::model::{Outcome, outcome_of};
+                    let marks: Vec<_> = history(&loaded).iter().map(outcome_of).collect();
+                    assert_eq!(
+                        marks,
+                        [
+                            Outcome::Carrying,
+                            Outcome::Failed,
+                            Outcome::Approved,
+                            Outcome::TakenBack
+                        ],
                         "{state}"
                     );
                 }

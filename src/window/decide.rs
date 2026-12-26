@@ -2445,6 +2445,11 @@ impl Footplate {
                     at == 0,
                     palette,
                 )
+                .role(gpui::Role::Button)
+                .aria_label(super::asks::decided_name(
+                    &model::row_head(&ask.question),
+                    &outcome,
+                ))
                 .hover(|style| style.bg(palette.hover))
                 .active(|style| style.bg(palette.open))
                 .on_click(cx.listener(move |this, _, _, cx| {

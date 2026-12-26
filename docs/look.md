@@ -442,7 +442,9 @@ look these two fills are the same.
   glyph at one stroke (the design system allows no unicode character as
   an icon), `check` approved in green, `message-square` words or a secret
   given, `undo-2` taken back, `clock` put aside, `x` declined, the rest
-  quiet. Then the question's first line, and the outcome in the text
+  quiet. An approved command that failed has `triangle-alert` in `warn`, and
+  one the yard still carries out the filled dot of what runs, in `ok`.
+  Then the question's first line, and the outcome in the text
   colour with whose and when quiet after it. A fold of look-alikes
   (same day, asker and outcome, questions differing only in numbers)
   stands in the same shape, its count (`×4`) at its end.

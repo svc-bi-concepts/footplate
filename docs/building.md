@@ -845,7 +845,10 @@ under a letter), `decisions` (the decisions list with one open ask and the
 156-item history open: day groups and a folded look-alike row, its first page
 of fifty and a row for the rest), `decisions-filtered` (that history with
 `docs` in its filter), `decisions-more` (that history with the list at its end,
-under the page's last rows, where the more row is), `waiting` (the Decide list
+under the page's last rows, where the more row is), `decisions-ran` (the
+history of three approved commands, one being carried out, one that failed,
+open on its card, and one that ran, over an ask that was taken back),
+`waiting` (the Decide list
 with three beads parked for jo's move under the open ask, one of them open on
 its card with the moves the yard offers), `waiting-end` (that card at its end,
 the move back picked and its note typed), `waiting-many` (one bead served ten

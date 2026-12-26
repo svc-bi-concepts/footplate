@@ -105,11 +105,28 @@ fn glyph_arc(path: &mut gpui::PathBuilder, o: gpui::Point<Pixels>, s: f32, r: f3
 /// character as an icon), drawn from Lucide's 24-grid paths at its
 /// stroke, at `size` pixels: `check` approved, `message-square` words or a
 /// secret given, `undo-2` taken back, `clock` put aside (Later: it can
-/// still be answered), `x` declined.
+/// still be answered), `x` declined. An approved command that failed has
+/// `triangle-alert`, and one that still runs the filled dot of what runs
+/// ([`status_mark`]), as large as a row's lamp where the mark is a row's.
 pub(crate) fn outcome_glyph(outcome: Outcome, size: f32, color: Rgba) -> impl IntoElement {
     glyph_canvas_at(size, move |o, s, window| {
-        let mut path = gpui::PathBuilder::stroke(px(2. * s));
+        let mut path = match outcome {
+            Outcome::Carrying => gpui::PathBuilder::fill(),
+            _ => gpui::PathBuilder::stroke(px(2. * s)),
+        };
         match outcome {
+            Outcome::Carrying => glyph_circle(&mut path, o, s, 12., 12., 8.),
+            Outcome::Failed => {
+                glyph_poly(&mut path, o, s, &[(10.25, 4.)]);
+                glyph_arc(&mut path, o, s, 2., 13.75, 4.);
+                path.line_to(gpui::point(o.x + px(21.73 * s), o.y + px(18. * s)));
+                glyph_arc(&mut path, o, s, 2., 20., 21.);
+                path.line_to(gpui::point(o.x + px(4. * s), o.y + px(21. * s)));
+                glyph_arc(&mut path, o, s, 2., 2.25, 18.);
+                path.line_to(gpui::point(o.x + px(10.25 * s), o.y + px(4. * s)));
+                glyph_line(&mut path, o, s, 12., 9., 12., 13.);
+                glyph_line(&mut path, o, s, 12., 16., 12., 18.);
+            }
             Outcome::Approved => glyph_poly(&mut path, o, s, &[(20., 6.), (9., 17.), (4., 12.)]),
             Outcome::Declined => {
                 glyph_line(&mut path, o, s, 18., 6., 6., 18.);
@@ -141,6 +158,16 @@ pub(crate) fn outcome_glyph(outcome: Outcome, size: f32, color: Rgba) -> impl In
             window.paint_path(path, color);
         }
     })
+}
+
+/// The colour of a dealt with ask's mark: green for what was approved and
+/// what runs, red for a command that failed, and the rest quiet.
+pub(crate) fn outcome_color(outcome: Outcome, palette: Palette) -> Rgba {
+    match outcome {
+        Outcome::Approved | Outcome::Carrying => palette.ok,
+        Outcome::Failed => palette.warn,
+        _ => palette.faint,
+    }
 }
 
 /// A straight line on `path`, in the mock's grid: `o` is the glyph's

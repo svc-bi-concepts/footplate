@@ -204,6 +204,13 @@ every event, so that it fills at once; it reads the history whole beside them,
 again when you open Decided, and again after each answer of yours. A question
 dealt with from another device joins it at the next read.
 
+A command you approved says there what came of it, as of that read: `approved`
+with a check mark once it ran, `approved, being carried out` with a filled dot
+while the yard has not run it yet, and `approved, failed` with a red triangle
+where it failed. Each folds only with its own kind, all of them stand under
+**Approved**, and `failed` in the filter finds the failed ones. Where the yard
+does not say what came of a command, its row says `approved` alone.
+
 The pane shows the picked card alone, from its top. `up` and `down` step
 through the cards in the list's order, and the list follows the row they open.
 Only a question that waits opens by itself: the first as you come to Decide,

@@ -53704,6 +53704,9 @@ yardr.dev
         // A command runs once for one ask: no control, and no key.
         assert!(!approvable(&view, cx));
 
+        let row = |cx: &mut VisualTestContext| decided_all(&view, cx).remove(0).outcome;
+        assert_eq!(row(cx), "approved, being carried out");
+
         // The later whole read is where the yard says the run failed.
         let failed = json!({"argv": ["pack", "apply", "telegram"],
                             "result": "the copy failed", "failed": true});
@@ -53717,6 +53720,8 @@ yardr.dev
             v.run(vec![model::Effect::Asks(model::Width::Whole)], cx)
         });
         wait(cx, "the failed run", |cx| drawn(cx, "toast fault"));
+        assert_eq!(row(cx), "approved, failed");
+        assert!(drawn(cx, "decided icon bead-s 7"));
         assert!(!drawn(cx, "toast take back") && !drawn(cx, "toast show"));
         let colors = palette(cx);
         view.read_with(cx, |v, _| {
@@ -53780,6 +53785,47 @@ yardr.dev
         assert!(drawn(cx, "run bead-s 7"));
         assert!(!drawn(cx, "ran bead-s 7"));
         assert!(!drawn(cx, "approve bead-s 7"));
+
+        // The next read says that it ran, and the row says so by itself.
+        let row = |cx: &mut VisualTestContext| decided_all(&view, cx).remove(0);
+        assert_eq!(row(cx).mark, Outcome::Carrying);
+        // Its words are drawn whole: 0.6 em a letter on the test platform.
+        let words = bounds_of(cx, "decided outcome bead-s 7").size.width;
+        let em = 0.6 * 11. * Outcome::Carrying.word().len() as f32;
+        assert!(words >= px(em - 1.), "{words:?} for {em}");
+        let ran = json!({"argv": ["pack", "apply", "telegram"], "result": "applied"});
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [], "decided": [queued_pack("answered", Some(ran))]}})
+                .to_string(),
+        );
+        view.update(cx, |v, cx| {
+            v.run(vec![model::Effect::Asks(model::Width::Whole)], cx)
+        });
+        wait(cx, "what it printed", |cx| drawn(cx, "ran bead-s 7"));
+        let row = row(cx);
+        assert_eq!(
+            (row.mark, row.outcome.as_str()),
+            (Outcome::Approved, "approved")
+        );
+    }
+
+    /// A failed command's mark is never green, and what a row is called where
+    /// it is not seen has the row's own words.
+    #[test]
+    fn a_failed_command_s_mark_is_red_and_its_row_is_named_so() {
+        for look in [crate::theme::Look::Dark, crate::theme::Look::Light] {
+            let colors = Palette::of(look, gpui::WindowAppearance::Light);
+            let ink = |outcome| ui::outcome_color(outcome, colors);
+            assert_eq!(ink(Outcome::Failed), colors.warn);
+            assert_eq!(ink(Outcome::Approved), colors.ok);
+            assert_eq!(ink(Outcome::Carrying), colors.ok);
+            assert_eq!(ink(Outcome::TakenBack), colors.faint);
+        }
+        assert_eq!(
+            asks::decided_name("Take more mail?", Outcome::Failed.word()),
+            "Take more mail?, approved, failed"
+        );
     }
 
     /// A run ask whose question forges the yard's lines, with signed lines
