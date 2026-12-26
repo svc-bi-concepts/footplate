@@ -566,7 +566,18 @@ it was opened from. Over its body, a bead's details say in one faint line
 the newest note a member of the yard's crew wrote on it, as a Decide card
 does. The drawer that opens beside a
 conversation shows the bead whole without the moves, since the line there is
-the conversation's; its Open shows the bead full width, with them.
+the conversation's; its Expand shows the bead in the main area, with them.
+
+Expand (`alt+enter`), in the bar of any bead's sidebar, shows the bead whole in
+the window's main area, beside the list it was opened from, in a column of at
+most 880. From the Work page, which has no list, it has the width alone. Its bar,
+its head and its three tabs stand over it as they do in the sidebar, and its foot
+stays in view: Close goes back to the sidebar where it was, as collapse and Esc
+do. Expanded from the sidebar beside a conversation or a card, the bead stands
+in the same place, with Lines' list beside it, and those three go back to that
+conversation or card with its sidebar open. On Description the foot has Edit (`alt+e`) as well, which opens the bead's
+text in the editor ([A bead's text](#a-beads-text)). Edit is there for the
+operator, on an open bead of this yard that is no published page.
 
 The head of Lines' Overview counts the beads in transit as the phone does,
 in five pills: "N in transit", "N moving", "N your turn", "N held" and "N
@@ -849,7 +860,11 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `e`, on a card | expands it to the bead whole, or folds it again |
 | `esc`, in the line of a conversation that names a letter to answer | drops the letter and keeps what is typed and attached |
 | `esc`, on a card | leaves a decline asked for words, shuts the bead drawer where one is open, the words for the card's keys, the pick, then the words; in the field of a secret, the field, and what was typed is gone; in the number field, leaves it and keeps the number. On a parked bead's card: the bead drawer, the line, the pick, then the note; on its details in Lines: the line, the pick, then the note |
-| a click on a bead's chip in a mail | opens the bead in the drawer beside what is open, which stays as it was; the drawer's Open shows the bead whole, and `esc` shuts the drawer |
+| a click on a bead's chip in a mail | opens the bead in the drawer beside what is open, which stays as it was; the drawer's Expand shows the bead whole, and `esc` shuts the drawer |
+| `alt+enter`, with a bead's sidebar open or the bead expanded | expands it, or goes back to the sidebar |
+| `alt+1` · `alt+2` · `alt+3`, there | its Description, Activity or Details |
+| `alt+c`, `alt+y`, `alt+w`, there | copies its id; drafts a question on it for the yardmaster; opens its session's screen, where one works on it |
+| `alt+e`, on an expanded bead's Description whose foot has Edit | edits [its text](#a-beads-text); in a text field it does nothing but type, since Option+E starts an accent on a Mac |
 | a click on an image in a mail or a note | shows it full size over the window; Save, beside the ×, writes it to your Downloads folder ([Saving an image](yards.md#what-it-talks-to)), and `esc`, the × or a click outside it shuts it |
 | a right-click on an image, small or full size | opens a menu with Save image, which does the same; `esc` or a click outside it shuts the menu, and that click does nothing more |
 | `?`, on a card, the yard row, Lines or the switcher; a click on "? all keys" where a view shows it (the composer does not) | opens the cheatsheet of the open view's keys; `esc` closes it |
@@ -1177,10 +1192,10 @@ that are in the way where a stage they stand on would go.
 
 Edit opens the editor in the window's main area, in the place of what stood
 there and beside the list that stood with it, as a session's Screen opens. One
-editor serves a stage file, a prompt, a role file and a file of a repository.
-Its head says what is edited (`Instructions of review`, `Prompt of reviewers`,
-`Role of jo`, `Flow file of default`) over one line with the file and where it
-comes from, cut where there is no room and whole under the pointer. The text has
+editor serves a stage file, a prompt, a role file, a file of a repository and a
+bead's text. Its head says what is edited (`Instructions of review`, `Prompt of
+reviewers`, `Role of jo`, `Flow file of default`, `Text of yd-links`) over one
+line with the file and where it comes from, or a bead's title, cut where there is no room and whole under the pointer. The text has
 the pane's height and scrolls by itself, with the focus in it. The foot has what
 a save does and the buttons. A line about the save (that the text changed
 meanwhile, or why the yard refused) stands over the foot and is never cut.
@@ -1198,13 +1213,33 @@ too, with the draft kept. A Screen opened meanwhile stands over the editor,
 which is there again when the Screen shuts.
 
 A draft is one press away. Where its text is read, in the drawer's tab, in
-Build's panel or at the file's row under Apply mine to the repository, a card
+Build's panel, at the file's row under Apply mine to the repository or over a
+bead's text, in its sidebar too, a card
 says `Your draft is kept.` and what it changes (`1 line taken out, 2 lines put
 in, not saved.`), or why its save failed, with **Drop it** and **Open the
 draft**. Edit on that text opens the draft too. There is one draft at a time:
 Edit on another text brings the draft back, and says to finish or cancel it
 first. A draft does not outlive the window, and goes when you change to another
 yard.
+
+#### A bead's text
+
+Edit, in the foot of an expanded bead, opens its text as it was last read. The
+text alone is changed: its title, labels, priority and stage are not, and its
+notes stay as they were written. Review changes shows the change line by line,
+under one line that says who reads it next: `<session> is working on this: it is
+told that the text changed` while a session works on the bead, else `The next
+session on this bead reads this text`. Save asks for no unlock and no name typed
+back, since a note on the bead asks for none either.
+
+Saved, the bead stands there again with its new text, and `Saved` over it. Where
+the yard refuses, its words stand over the foot. Where the bead has another text
+by then, whether the yard said so or it was read meanwhile, the review goes on
+over the text that stands now, and the next save goes over that one. A call that
+got no answer is settled by the bead read again: saved, where it has your text.
+Save is held while the text is emptied, which the yard would take for no change,
+and once the bead has closed. In each of these what you typed is kept. A yard
+too old to check the text it was changed from refuses the save in its own words.
 
 #### The review and the gate
 

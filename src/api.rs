@@ -6289,6 +6289,27 @@ impl Client {
         )
     }
 
+    /// Replaces the text of `bead` with `body` for `actor`, the yard's
+    /// operator, whoever filed it, and answers the bead as it now stands. A
+    /// session at work on it is told that the text changed. `over` is the
+    /// body as [`Client::bead`] read it, to the byte, and goes with the call
+    /// where it is empty too: the yard refuses with `conflict` where the bead
+    /// has another by then. The yard trims the blank ends of `body`, and
+    /// takes a blank one as none given, which changes nothing and is no
+    /// refusal. No `weighed` goes with it, as none does with a note. Not a
+    /// read: a timeout on it may have changed the text.
+    pub fn reword_bead(&self, bead: &str, body: &str, over: &str, actor: &str) -> Result<Bead> {
+        #[derive(Deserialize)]
+        struct Reworded {
+            bead: Bead,
+        }
+        let reworded: Reworded = self.answer(
+            "RewordBead",
+            json!({ "bead": bead, "body": body, "over": over, "actor": actor }),
+        )?;
+        Ok(reworded.bead)
+    }
+
     /// Reads a flow or stage file of a depot's repository at the tip of its
     /// base. `DepotFile` with no `text` changes nothing; it is not in
     /// `READS` all the same, since the same call with a text saves.
@@ -13263,6 +13284,49 @@ mod tests {
             yard.answer_nothing("PutPrompt");
             let err = client
                 .put_prompt("notes", "keepers", "", "Keep.\n", &digest, "jo", true)
+                .unwrap_err();
+            assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
+        }
+    }
+
+    /// A bead's text is changed over the one it was read with, by name on the
+    /// socket and at an address alike: `over` goes to the byte, and where it is
+    /// empty too, since the yard checks nothing without it.
+    #[test]
+    fn a_bead_is_reworded_over_the_text_it_was_read_with() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            let refusal = r#"unknown argument "over""#;
+            yard.answer(
+                "RewordBead",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            let err = client.reword_bead("yd-1", "New.\n", "", "jo").unwrap_err();
+            assert_eq!(err.to_string(), refusal, "{way}");
+            assert_eq!(
+                yard.asked("RewordBead").last(),
+                Some(&json!({"bead": "yd-1", "body": "New.\n", "over": "", "actor": "jo"})),
+                "{way}"
+            );
+            yard.answer(
+                "RewordBead",
+                r#"{"result": {"bead": {"id": "yd-1", "title": "One", "body": "New."}, "changed": true}}"#,
+            );
+            let bead = client
+                .reword_bead("yd-1", "New.\n", "Old.\r\n ", "jo")
+                .unwrap();
+            assert_eq!(bead.body, "New.", "{way}");
+            assert_eq!(
+                yard.asked("RewordBead").last().unwrap()["over"],
+                "Old.\r\n ",
+                "{way}"
+            );
+            // A timeout on it may have changed the text.
+            assert!(!reads("RewordBead"), "{way}");
+            yard.answer_nothing("RewordBead");
+            let err = client
+                .reword_bead("yd-1", "New.\n", "Old.", "jo")
                 .unwrap_err();
             assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
         }

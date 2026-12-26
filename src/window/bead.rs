@@ -4016,6 +4016,7 @@ impl Footplate {
                     .child(ask_words(detail.open_asks)),
             );
         }
+        list = list.children(self.bead_text_said(&detail.bead, palette, cx));
         if !moves {
             if detail.body.trim().is_empty() {
                 list = list.child(div().text_color(palette.faint).child("No description."));

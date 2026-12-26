@@ -599,9 +599,12 @@ the field takes all the height and scrolls itself, in the code role and face; in
 the review the body scrolls. The foot has what a save does in the meta role, cut
 where there is no room and left out of a pane under 400 wide, and the buttons at
 the right, one of them filled. What holds or refused the save, and the name to
-type back, stand over the foot and are never cut.
+type back, stand over the foot and are never cut. A bead's text is changed in it
+too: its title stands where a file's path does, and its review says who reads the
+text next in the weight's place, in `text_accent` and without the weight's word.
 
-A draft that is kept has a card where its text is read (`draft_card`): on
+A draft that is kept has a card where its text is read (`draft_card`), a bead's
+over its text in the sidebar too: on
 `raised` with a 1px `strong` edge and an 8 radius, an 8 dot in the accent before
 `Your draft is kept.` in semibold, what it changes in the text colour, or why its
 save failed in `warn`, and at the right Drop it (quiet) and Open the draft
@@ -705,8 +708,13 @@ keeps the link colour. Choosing a different bead replaces the preview.
 Choosing it again or pressing Escape closes it. On narrow windows the
 sidebar overlays the list.
 
-Expand opens the full detail on the current tab. Collapse or Escape
-returns to the preview at its previous position. Close dismisses both.
+Expand opens the full detail on the current tab, in the main area beside
+the list, in the reading column; from Work, which has no list, it has the
+pane. Its foot is the editor's, at least 56 high with a 1px `line` over it:
+what stays as it is in the meta role, then Close and, on Description where
+the text can be changed, a filled Edit. The sidebar has no foot. Collapse,
+Escape or the foot's Close returns to the preview at its previous position.
+The bar's × dismisses both.
 Beads in the stage drawer open full detail directly.
 Keep move actions on Description in full detail and restore the previous
 pane, its position and any open stage on return.

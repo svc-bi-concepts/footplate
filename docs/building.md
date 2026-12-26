@@ -768,7 +768,11 @@ flows as one line each), `lines-lamps` (the same yard with footplate open
 in the tree, two beads worked in default and another person's turn in
 contributors.pr),
 `lines-flow` (yardr's default flow open from that tree: its list grouped by
-stage, the empty stages folded), `lines-folded` (that list with the backlog's
+stage, the empty stages folded), `lines-bead` (a bead of that list expanded
+beside it from its sidebar, a session at work on it, with Close and Edit in its
+foot), `lines-bead-edit` (its text in the editor with a change typed),
+`lines-bead-review` (that change at its review, which names the session),
+`lines-folded` (that list with the backlog's
 group folded to its head: its count and words stay, its chevron turns right,
 and the stages after it stand where its rows were),
 `lines-tree` (the tree as mckean's yard stood on 20 Dec 2026, for

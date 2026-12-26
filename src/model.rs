@@ -7893,6 +7893,48 @@ impl Model {
         self.beads.contains_key(bead)
     }
 
+    /// The bead as the yard gave it, its text to the byte, which a change of
+    /// it is made over; [`Model::arrival_detail`] has it as it is drawn.
+    pub fn bead_as_read(&self, bead: &str) -> Option<&Bead> {
+        self.beads.get(bead)
+    }
+
+    /// Whether the window offers to change the bead's text: it runs as the
+    /// yard's operator, and the bead is read, open, no published page, whose
+    /// text is its versions', and not another yard's.
+    pub fn bead_editable(&self, bead: &str) -> bool {
+        self.is_operator()
+            && !bead.contains('@')
+            && self
+                .beads
+                .get(bead)
+                .is_some_and(|b| b.status != "closed" && b.page_from.is_empty())
+    }
+
+    /// Who works on the bead at the moment, where a live session does: by the
+    /// name the flows give it, or by its group, which is all the bead's own
+    /// read says of it.
+    pub fn bead_session(&self, bead: &str) -> Option<String> {
+        let session = self.beads.get(bead)?.now.as_ref()?.session.as_ref()?;
+        let named = self
+            .flow_bead(bead)
+            .map(|(row, _)| worker_session(&row.worker))
+            .filter(|name| !name.is_empty());
+        Some(match (named, session.group.as_str()) {
+            (Some(name), _) => name.to_string(),
+            (None, "") => "A session".to_string(),
+            (None, group) => format!("A session of {group}"),
+        })
+    }
+
+    /// The yard took a change of the bead's text: it stands at once, ahead of
+    /// the read that follows.
+    pub fn bead_reworded(&mut self, bead: &str, body: &str) {
+        if let Some(bead) = self.beads.get_mut(bead) {
+            bead.body = body.to_string();
+        }
+    }
+
     /// The bead could not be read: the card says why.
     pub fn bead_failed(&mut self, bead: &str, why: &str) {
         self.reading_beads.remove(bead);

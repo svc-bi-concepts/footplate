@@ -2222,7 +2222,6 @@ impl Render for Footplate {
         // view on the way.
         // A bead opened full width has no list beside it, as the Work page
         // has none.
-        let whole = self.bead_full && self.inspected_bead().is_some();
         let shown = match (&self.down, &self.model) {
             // A session's screen stands where the pane would, whatever that
             // is, beside the list that stood there with it; and so does the
@@ -2238,7 +2237,7 @@ impl Render for Footplate {
                     Some(self.yard_list(Some(model), palette, top, window, cx))
                 } else if self.pages_shown() {
                     Some(self.pages_column(palette, top, window, cx))
-                } else if whole || self.home_open || first.is_some() {
+                } else if self.home_open || first.is_some() {
                     None
                 } else {
                     Some(self.list(model, palette, top, window, cx))
@@ -2257,17 +2256,10 @@ impl Render for Footplate {
                     && self.switch_question.is_none()
                     && let Some(id) = self.inspected_bead() =>
             {
-                root.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(self.inspector_toolbar(id, palette, cx))
-                        .children(self.reconnect_head(palette, cx))
-                        .child(self.expanded_bead(model, id, palette, window, cx)),
-                )
+                // The Work page has no list to stand it beside.
+                let listed = !self.home_open;
+                root.children(listed.then(|| self.list(model, palette, top, window, cx)))
+                    .child(self.bead_pane(model, id, listed, palette, window, cx))
             }
             (_, Some(model))
                 if self.home_open
@@ -5858,11 +5850,12 @@ mod tests {
         assert!(!yard.calls().iter().any(|m| m == "Mail" || m == "MailPeer"));
     }
 
-    /// The drawer's Open shows its bead full width, as a chip did, and
-    /// shuts the drawer.
+    /// The drawer's Open shows its bead in the main area beside the list,
+    /// with its moves, and shuts the drawer. Collapse goes back to the
+    /// conversation with the drawer beside it.
     #[cfg(unix)]
     #[gpui::test]
-    fn the_drawer_s_open_shows_the_bead_full_width_and_shuts_it(cx: &mut TestAppContext) {
+    fn the_drawer_s_open_shows_the_bead_whole_and_collapse_goes_back(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_with_parked_beads(&yard);
         lines_with_parked_beads(&yard);
@@ -5887,14 +5880,43 @@ mod tests {
             KeysView::Conversation
         );
         click_on(cx, "drawer open");
-        wait(cx, "the bead full width", |cx| {
+        wait(cx, "the bead whole", |cx| {
             open_row(&view, cx) == Some(Selected::Bead("bead-p".into()))
                 && drawn(cx, "waiting move bead-p 1")
         });
         assert_eq!(drawer_of(&view, cx), None);
         assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Timetable);
         assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Moves);
-        assert!(drawn(cx, "bead back"));
+        assert!(drawn(cx, "expanded bead") && drawn(cx, "rows"));
+        assert!(!drawn(cx, "bead back"));
+        // Alt+E is Edit's, but not while the note of a move has the focus: on
+        // a Mac it types an accent there.
+        assert!(drawn(cx, "bead foot edit"));
+        view.update_in(cx, |v, window, cx| {
+            window.focus(&v.line.focus_handle(cx), cx)
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("alt-e");
+        assert!(view.read_with(cx, |v, _| v.stage_edit.is_none()));
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("alt-e");
+        assert!(drawn(cx, "editor pane"));
+        click_on(cx, "editor close");
+        // Close is the way back to the conversation, as collapse is.
+        click_on(cx, "bead foot close");
+        wait(cx, "the conversation", |cx| drawn(cx, "text 12"));
+        assert_eq!(drawer_of(&view, cx).as_deref(), Some("bead-p"));
+        click_on(cx, "drawer open");
+        wait(cx, "the bead whole", |cx| drawn(cx, "expanded bead"));
+        click_on(cx, "drawer collapse");
+        wait(cx, "the conversation", |cx| drawn(cx, "text 12"));
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Conversation("yardmaster".into()))
+        );
+        assert_eq!(drawer_of(&view, cx).as_deref(), Some("bead-p"));
+        assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Chat);
     }
 
     /// Esc shuts the drawer with the focus in the line or in the window's
@@ -40051,6 +40073,396 @@ yardr.dev
         assert_eq!(bounds_of(cx, "panel track yardr default"), track);
     }
 
+    /// yd-zulu as the yard reads it, with `more` over what `bead_zulu` says.
+    fn zulu_with(body: &str, more: Value) -> String {
+        let mut read: Value = serde_json::from_str(&bead_zulu()).unwrap();
+        read["result"]["body"] = body.into();
+        for (key, is) in more.as_object().unwrap() {
+            read["result"][key] = is.clone();
+        }
+        read.to_string()
+    }
+
+    /// jo's window on yardr's default flow with yd-zulu's sidebar expanded.
+    fn zulu_expanded<'a>(
+        yard: &Yard,
+        read: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        yard.answer("Arrivals", &arrivals_board());
+        yard.answer("Flows", &flows_panel());
+        yard.answer("Bead", read);
+        let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        to_timetable(&view, cx);
+        view.update_in(cx, |v, window, cx| {
+            let line = Selected::Flow("yardr".into(), "default".into(), "".into());
+            v.select(line, window, cx)
+        });
+        wait(cx, "the line", |cx| drawn(cx, "flow row yd-zulu"));
+        click_on(cx, "flow row yd-zulu");
+        wait(cx, "the sidebar", |cx| has_bead(&view, cx, "yd-zulu"));
+        // The sidebar has no foot: its Expand leads to the one that has.
+        assert!(drawn(cx, "drawer") && !drawn(cx, "bead foot"));
+        click_on(cx, "drawer open");
+        wait(cx, "the bead whole", |cx| drawn(cx, "expanded bead"));
+        (view, cx)
+    }
+
+    /// An event about the bead, on which the window reads it again.
+    fn bead_event(seq: u64, bead: &str) -> String {
+        json!({"seq": seq, "kind": "updated", "actor": "yardmaster", "bead": bead,
+               "at": "2026-10-10T12:00:00Z", "data": {}})
+        .to_string()
+    }
+
+    /// The operator changes a bead's text where it stands in the main area:
+    /// Edit on its Description opens the editor over the body as it was read,
+    /// the review says who is at work on it, and Save sends the text with the
+    /// one it was made over, to the byte. The bead then stands there again,
+    /// with the new text and that it was saved.
+    #[gpui::test]
+    fn a_bead_s_text_is_changed_in_the_editor(cx: &mut TestAppContext) {
+        use stagefile::StageStep::{Edit, Review};
+        let yard = Yard::start();
+        let body = "The turn\r\nthe yard waits on.";
+        let now = json!({"now": {"session": {"group": "muse-reviewers", "state": "running"}}});
+        let (view, cx) = zulu_expanded(&yard, &zulu_with(body, now), cx);
+
+        // Beside the list, in the reading column, over its foot.
+        let (list, bead) = (bounds_of(cx, "rows"), bounds_of(cx, "expanded bead"));
+        assert!(list.right() <= bead.left(), "{list:?} {bead:?}");
+        assert!(bounds_of(cx, "bead foot").top() >= bead.bottom());
+        assert!(drawn(cx, "bead words") && drawn(cx, "bead foot close"));
+        // Its text is on Description, and so is Edit.
+        cx.simulate_keystrokes("alt-2");
+        assert!(!drawn(cx, "bead foot edit") && drawn(cx, "bead foot close"));
+        cx.simulate_keystrokes("alt-e");
+        assert!(view.read_with(cx, |v, _| v.stage_edit.is_none()));
+        cx.simulate_keystrokes("alt-1");
+        assert!(drawn(cx, "bead foot edit"));
+        // Close is the way back to the sidebar.
+        click_on(cx, "bead foot close");
+        assert_eq!(drawer_of(&view, cx).as_deref(), Some("yd-zulu"));
+        cx.simulate_keystrokes("?");
+        assert!(drawn(cx, "keys") && !drawn(cx, "keys row alt+e"));
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("alt-enter");
+        wait(cx, "the bead whole", |cx| drawn(cx, "bead foot edit"));
+        cx.simulate_keystrokes("?");
+        assert!(drawn(cx, "keys row alt+e"));
+        cx.simulate_keystrokes("escape");
+
+        click_on(cx, "bead foot edit");
+        assert!(drawn(cx, "editor pane") && drawn(cx, "rows"));
+        assert_eq!(stage_step(&view, cx), Some(Edit));
+        view.read_with(cx, |v, _| {
+            let edit = v.stage_edit.as_ref().unwrap();
+            assert_eq!(edit.at.title(), "Text of yd-zulu");
+        });
+        // A blank end is no change: the yard trims it.
+        stage_type(&view, cx, "The turn\nthe yard waits on.\n\n");
+        click_on(cx, "editor save");
+        assert_eq!(stage_step(&view, cx), Some(Edit));
+        stage_type(&view, cx, "The turn\nthe yard waits for.\n");
+        click_on(cx, "editor save");
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        view.read_with(cx, |v, _| {
+            let review = &v.stage_edit.as_ref().unwrap().review;
+            assert_eq!(review.words(), "1 line taken out, 1 line put in");
+            assert_eq!(
+                v.model.as_ref().unwrap().bead_session("yd-zulu").as_deref(),
+                Some("A session of muse-reviewers")
+            );
+        });
+        assert!(drawn(cx, "editor review weight"));
+        // No name to type back stands before it.
+        assert!(!drawn(cx, "editor review typeback"));
+
+        let is = "The turn\nthe yard waits for.";
+        let saved = zulu_with(is, json!({}));
+        let read: Value = serde_json::from_str(&saved).unwrap();
+        yard.answer("Bead", &saved);
+        yard.answer(
+            "RewordBead",
+            &json!({"result": {"bead": read["result"], "changed": true}}).to_string(),
+        );
+        click_on(cx, "editor confirm");
+        wait(cx, "the bead saved", |cx| drawn(cx, "bead saved"));
+        assert_eq!(
+            yard.asked("RewordBead"),
+            [
+                json!({"bead": "yd-zulu", "body": "The turn\nthe yard waits for.\n",
+                    "over": body, "actor": "jo"})
+            ]
+        );
+        assert!(drawn(cx, "expanded bead") && !drawn(cx, "editor pane"));
+        view.read_with(cx, |v, _| {
+            assert!(v.stage_edit.is_none());
+            let model = v.model.as_ref().unwrap();
+            assert_eq!(model.bead_as_read("yd-zulu").unwrap().body, is);
+        });
+        // The line goes with the text it is of.
+        yard.answer("Bead", &zulu_with("Another text.", json!({})));
+        yard.emit(&bead_event(41, "yd-zulu"));
+        wait(cx, "the text after", |cx| !drawn(cx, "bead saved"));
+    }
+
+    /// The review names who works on the bead by the name the flows give the
+    /// session, and says who reads the text next where nobody does.
+    #[gpui::test]
+    fn a_bead_s_review_names_the_session_at_work_on_it(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = zulu_expanded(&yard, &zulu_with("Its text.", json!({})), cx);
+        let named = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().bead_session("yd-zulu"))
+        };
+        assert_eq!(named(&view, cx), None);
+        let mut flows: Value = serde_json::from_str(&flows_panel()).unwrap();
+        for stage in flows["result"]["depots"][0]["flows"][0]["stages"]
+            .as_array_mut()
+            .unwrap()
+        {
+            for bead in stage["beads"].as_array_mut().unwrap() {
+                if bead["bead"] == "yd-zulu" {
+                    bead["worker"] = "herdr yd-zulu-review".into();
+                }
+            }
+        }
+        yard.answer("Flows", &flows.to_string());
+        let now = json!({"now": {"session": {"group": "muse-reviewers", "state": "running"}}});
+        yard.answer("Bead", &zulu_with("Its text.", now));
+        yard.emit(&bead_event(41, "yd-zulu"));
+        wait(cx, "the session's name", |cx| {
+            named(&view, cx).as_deref() == Some("yd-zulu-review")
+        });
+    }
+
+    /// Edit is the operator's, on an open bead of this yard that is no
+    /// published page. Every other has Close alone.
+    #[gpui::test]
+    fn only_an_open_bead_of_the_operator_s_yard_has_edit(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = zulu_expanded(&yard, &zulu_with("Its text.", json!({})), cx);
+        assert!(drawn(cx, "bead foot edit"));
+        let mut seq = 40;
+        for (what, more) in [
+            ("closed", json!({"status": "closed"})),
+            ("a page", json!({"page_from": "yd-alpha"})),
+        ] {
+            yard.answer("Bead", &zulu_with("Its text.", more));
+            seq += 1;
+            yard.emit(&bead_event(seq, "yd-zulu"));
+            wait(cx, what, |cx| !drawn(cx, "bead foot edit"));
+            assert!(drawn(cx, "bead foot close"), "{what}");
+            cx.simulate_keystrokes("alt-e");
+            assert!(view.read_with(cx, |v, _| v.stage_edit.is_none()), "{what}");
+            yard.answer("Bead", &zulu_with("Its text.", json!({})));
+            seq += 1;
+            yard.emit(&bead_event(seq, "yd-zulu"));
+            wait(cx, "an open bead", |cx| drawn(cx, "bead foot edit"));
+        }
+        // Another yard's question, by its ref.
+        let peers = zulu_with("Its text.", json!({"id": "yd-zulu@north"}));
+        yard.answer("Bead", &peers);
+        view.update_in(cx, |v, window, cx| {
+            v.open_line_bead("yd-zulu@north".into(), window, cx)
+        });
+        wait(cx, "the peer's bead", |cx| {
+            has_bead(&view, cx, "yd-zulu@north")
+        });
+        assert!(drawn(cx, "bead foot close") && !drawn(cx, "bead foot edit"));
+    }
+
+    /// A user of the yard who is not its operator reads the bead in the same
+    /// frame, with Close alone.
+    #[gpui::test]
+    fn a_window_not_the_operator_s_has_no_edit_on_a_bead(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
+        yard.answer_for(
+            "GetUser",
+            "name",
+            "mac-login",
+            r#"{"result": {"name": "jo", "cursor": 5, "notification_cursor": 0}}"#,
+        );
+        yard.answer("Flows", &flows_panel());
+        yard.answer("Bead", &bead_zulu());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        assert!(!view.read_with(cx, |v, _| v.model.as_ref().unwrap().is_operator()));
+        view.update_in(cx, |v, window, cx| {
+            v.open_line_bead("yd-zulu".into(), window, cx)
+        });
+        wait(cx, "the bead", |cx| has_bead(&view, cx, "yd-zulu"));
+        assert!(drawn(cx, "bead foot close") && !drawn(cx, "bead foot edit"));
+    }
+
+    /// What was typed outlives whatever happens to the bead or the call: a
+    /// refusal says the yard's words, another text read meanwhile is followed
+    /// and the next save goes over it, a call with no answer is settled by the
+    /// bead read again, and an emptied text or a closed bead holds Save.
+    #[gpui::test]
+    fn a_bead_s_text_typed_outlives_a_save_that_does_not_go(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = zulu_expanded(&yard, &zulu_with("As it was.", json!({})), cx);
+        let over = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let edit = v.stage_edit.as_ref().unwrap();
+                edit.over_text.clone()
+            })
+        };
+        let typed = "As I want it.";
+        click_on(cx, "bead foot edit");
+        stage_type(&view, cx, typed);
+        click_on(cx, "editor save");
+
+        // A yard from before `over` says so in its own words.
+        let old = r#"unknown argument "over""#;
+        yard.answer(
+            "RewordBead",
+            &json!({"error": {"code": "error", "message": old}}).to_string(),
+        );
+        click_on(cx, "editor confirm");
+        wait(cx, "the refusal", |cx| stage_said(&view, cx).contains(old));
+        assert!(drawn(cx, "editor said"));
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+
+        // Someone else's text is read under the open editor.
+        yard.answer("Bead", &zulu_with("As they have it.", json!({})));
+        yard.emit(&bead_event(41, "yd-zulu"));
+        wait(cx, "the text read meanwhile", |cx| {
+            drawn(cx, "editor followed")
+        });
+        assert_eq!(over(&view, cx), "As they have it.");
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+
+        // One that came in no read yet is a conflict, and the read after it.
+        let stale = "stale: the bead's text changed since you read it";
+        yard.answer(
+            "RewordBead",
+            &json!({"error": {"code": "conflict", "message": stale}}).to_string(),
+        );
+        yard.answer("Bead", &zulu_with("As it is now.", json!({})));
+        click_on(cx, "editor confirm");
+        wait(cx, "the conflict followed", |cx| {
+            over(&view, cx) == "As it is now."
+        });
+        assert!(stage_said(&view, cx).contains(stale));
+        assert_eq!(
+            yard.asked("RewordBead").last().unwrap()["over"],
+            "As they have it."
+        );
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+
+        // Emptied, there is nothing the yard would change.
+        let calls = yard.asked("RewordBead").len();
+        stage_type(&view, cx, " \n");
+        assert!(drawn(cx, "editor emptied"));
+        click_on(cx, "editor confirm");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("RewordBead").len(), calls);
+        stage_type(&view, cx, typed);
+        assert!(!drawn(cx, "editor emptied"));
+
+        // No answer, and the bead read again has the old text.
+        yard.answer_nothing("RewordBead");
+        click_on(cx, "editor confirm");
+        wait(cx, "the bead read again", |cx| {
+            stage_said(&view, cx).contains("does not have it")
+        });
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+
+        // A bead that closed holds Save, and one opened again lets it go.
+        let calls = yard.asked("RewordBead").len();
+        yard.answer(
+            "Bead",
+            &zulu_with("As it is now.", json!({"status": "closed"})),
+        );
+        yard.emit(&bead_event(42, "yd-zulu"));
+        wait(cx, "the bead closed", |cx| drawn(cx, "editor moved"));
+        click_on(cx, "editor confirm");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("RewordBead").len(), calls);
+        yard.answer("Bead", &zulu_with("As it is now.", json!({})));
+        yard.emit(&bead_event(43, "yd-zulu"));
+        wait(cx, "the bead open", |cx| !drawn(cx, "editor moved"));
+
+        // No answer, and the bead read again has the text typed: saved.
+        yard.answer("Bead", &zulu_with(typed, json!({})));
+        click_on(cx, "editor confirm");
+        wait(cx, "the bead saved", |cx| drawn(cx, "bead saved"));
+        assert!(view.read_with(cx, |v, _| v.stage_edit.is_none()));
+    }
+
+    /// The draft of a bead's text is kept when the person goes elsewhere, and
+    /// its card stands over the text it is of, in the sidebar as well.
+    #[gpui::test]
+    fn a_draft_of_a_bead_s_text_stands_on_the_bead(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = zulu_expanded(&yard, &zulu_with("As it was.", json!({})), cx);
+        let typed = "As I want it.";
+        click_on(cx, "bead foot edit");
+        stage_type(&view, cx, typed);
+        let line = Selected::Flow("yardr".into(), "default".into(), "".into());
+        view.update_in(cx, |v, window, cx| v.select(line, window, cx));
+        cx.run_until_parked();
+        assert!(!drawn(cx, "editor pane") && !drawn(cx, "expanded bead"));
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+
+        click_on(cx, "flow row yd-zulu");
+        wait(cx, "the sidebar", |cx| drawn(cx, "drawer"));
+        assert!(drawn(cx, "editor draft"));
+        click_on(cx, "drawer open");
+        wait(cx, "the bead whole", |cx| drawn(cx, "bead foot edit"));
+        assert!(drawn(cx, "editor draft"));
+        // Edit is the way back to it, as the card is.
+        click_on(cx, "bead foot edit");
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(cx, "expanded bead") && drawn(cx, "editor draft"));
+        click_on(cx, "editor draft drop");
+        assert!(!drawn(cx, "editor draft") && drawn(cx, "expanded bead"));
+    }
+
+    /// Opened from the Work page the bead has no list, and at the window's
+    /// floor its toolbar and its foot stay in view over a long text.
+    #[gpui::test]
+    fn an_expanded_bead_has_no_list_on_work_and_keeps_its_foot_at_the_floor(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        let long = "A line of its text.\n\n".repeat(80);
+        let (view, cx) = zulu_expanded(&yard, &zulu_with(&long, json!({})), cx);
+        cx.simulate_resize(gpui::size(px(624.), px(418.)));
+        let in_view = |cx: &mut VisualTestContext| {
+            for part in ["drawer collapse", "bead foot close", "bead foot edit"] {
+                let at = bounds_of(cx, part);
+                assert!(
+                    at.top() >= px(0.) && at.bottom() <= px(418.) && at.right() <= px(624.),
+                    "{part}: {at:?}"
+                );
+            }
+        };
+        in_view(cx);
+        click_on(cx, "bead foot close");
+        click_on(cx, "rail home");
+        view.update(cx, |v, cx| {
+            v.drawer = Some("yd-zulu".into());
+            v.bead_full = true;
+            cx.notify();
+        });
+        assert!(drawn(cx, "expanded bead") && !drawn(cx, "rows"));
+        in_view(cx);
+        click_on(cx, "bead foot edit");
+        assert!(drawn(cx, "editor pane") && !drawn(cx, "rows"));
+        click_on(cx, "editor close");
+        click_on(cx, "bead foot close");
+        assert!(drawn(cx, "work page") && drawn(cx, "drawer"));
+    }
+
     /// The quiet flows stand as one-liners on the panel, and none in the
     /// list; the quiet depots fold in the list alone, with no track on the
     /// panel. Each opens where it stands.
@@ -48077,8 +48489,8 @@ yardr.dev
         assert!(far.asked("Bead").len() >= 3);
     }
 
-    /// On Lines with a bead open in full, the bead stays open where it was
-    /// read to, and no other view is drawn while the yard is away.
+    /// On Lines with a bead open in full, the bead stays open beside its list
+    /// where it was read to, and no other view is drawn while the yard is away.
     #[gpui::test]
     fn a_yard_lost_behind_the_edge_leaves_a_bead_open_in_full_on_lines(cx: &mut TestAppContext) {
         use crate::fake::{Router, SESSION};
@@ -48106,8 +48518,8 @@ yardr.dev
         for bad_gateway in [false, true] {
             lose_and_find(&edge, &far, bad_gateway, &view, cx, &|cx, away| {
                 assert_eq!(drawn(cx, "reconnecting"), away);
-                assert!(drawn(cx, "expanded bead"));
-                assert!(!drawn(cx, "rows"));
+                // Its list stands beside it throughout.
+                assert!(drawn(cx, "expanded bead") && drawn(cx, "rows"));
                 // The strip that says the yard is away stands above the
                 // bead while it is; back, the bead is where it was.
                 if !away {
@@ -48187,7 +48599,8 @@ yardr.dev
             });
             cx.run_until_parked();
             assert!(drawn(cx, drawn_as) && drawn(cx, "switch state"));
-            assert!(!drawn(cx, "rows"));
+            // A bead in full keeps its list; the Work page has none.
+            assert_eq!(drawn(cx, "rows"), drawn_as == "expanded bead");
             let yard = Yard::start_at(&socket);
             answers(&yard);
             wait(cx, "the yard again", |cx| {

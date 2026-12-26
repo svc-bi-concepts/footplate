@@ -1818,6 +1818,16 @@ impl Footplate {
                         self.inspector.side.tab = super::inspector::BeadTab::Activity;
                         effects.extend(model.read_bead("yd-zulu"));
                     }
+                    // The bead's shots expand it from its sidebar once it is
+                    // read (`shot_bead_window`).
+                    #[cfg(all(debug_assertions, unix))]
+                    if matches!(
+                        std::env::var("FOOTPLATE_SHOT").as_deref(),
+                        Ok("lines-bead" | "lines-bead-edit" | "lines-bead-review")
+                    ) {
+                        self.drawer = Some(crate::shot::SHOT_BEAD.into());
+                        effects.extend(model.read_bead(crate::shot::SHOT_BEAD));
+                    }
                     // The context shot opens the drawer on footplate's
                     // default flow at new, as a press on its station
                     // does: the depot's line is read, and the drawer
@@ -2513,7 +2523,7 @@ impl Footplate {
         }
         let returning_here = match (&before_sel, &after_sel) {
             (
-                Some(Selected::Decision(_) | Selected::Decided(_, _)),
+                Some(Selected::Decision(_) | Selected::Decided(_, _) | Selected::Bead(_)),
                 Some(Selected::Conversation(name)),
             ) => self.back_position.take().is_some_and(|back| back == *name),
             _ => false,
@@ -5015,6 +5025,12 @@ impl Footplate {
                                     m.bead_loaded(bead);
                                     Vec::new()
                                 });
+                                // An editor over its text follows it.
+                                if session == this.session {
+                                    this.bead_read_under(&id, cx);
+                                }
+                                #[cfg(all(debug_assertions, unix))]
+                                this.shot_bead_window(&id, cx);
                                 if follow {
                                     this.scroll_to_newest();
                                 }
@@ -7730,6 +7746,9 @@ impl Footplate {
     ) -> impl IntoElement {
         let mut list = div().flex().flex_col().gap_1();
         let mut keys = keys_for(view, self.drawer.is_some());
+        if self.editable_bead().is_some() {
+            keys.push(("alt+e".into(), "edit the expanded bead’s text".into()));
+        }
         if matches!(view, KeysView::Timetable) {
             self.depot_hints(&mut keys);
         }
@@ -8626,20 +8645,17 @@ impl Footplate {
     /// would stand, so that nothing of the row is shown and none of its mail
     /// is marked read: a sheet, the Work page, a bead in full, a plugin's
     /// view, a session's screen, the editor, the question before stopping or
-    /// the first run. The last four keep the list column beside them, which in Build
+    /// the first run. A bead in full and the last four keep the list column beside them, which in Build
     /// is the yardmaster's conversation: they do not cover while that stands.
     /// One function, so that a new cover is added in one place.
     pub(crate) fn row_covered(&self) -> bool {
         // These take the list column's place as well.
-        if self.sheet_open()
-            || self.home_open
-            || (self.bead_full && self.inspected_bead().is_some())
-            || matches!(self.rail_view(), View::Plugin(_))
-        {
+        if self.sheet_open() || self.home_open || matches!(self.rail_view(), View::Plugin(_)) {
             return true;
         }
         (self.screen_open.is_some()
             || self.editor_open()
+            || (self.bead_full && self.inspected_bead().is_some())
             || self.switch_question.is_some()
             || self.first_run.is_some())
             && !self.model.as_ref().is_some_and(Model::beside)
@@ -8666,7 +8682,8 @@ impl Footplate {
     /// not beside it then.
     pub(crate) fn flow_pane(model: &Model, window: &Window) -> f32 {
         let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
-        match model.flow_view() == FlowView::Build {
+        // The view is kept while another row is open, whose list is the mode's.
+        match model.building() {
             true => build_pane(wide, rem, model.beside()),
             false => pane_width(wide, rem),
         }
@@ -9352,7 +9369,15 @@ fn shot_selected() -> Option<Selected> {
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-board" | "lines-lamps") => return Some(Selected::Line("footplate".into())),
-        Ok("lines-flow" | "lines-folded" | "lines-view-refused" | "settings-view-refused") => {
+        Ok(
+            "lines-flow"
+            | "lines-bead"
+            | "lines-bead-edit"
+            | "lines-bead-review"
+            | "lines-folded"
+            | "lines-view-refused"
+            | "settings-view-refused",
+        ) => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }
         // The tree shot stands on the flow mckean had open (footplate-8khq).

@@ -35,6 +35,10 @@
 //! through the same gate, is one commit on the depot's base, over the commit
 //! it was read at. A save the yard refuses leaves a bead with the text as the
 //! way on (`file_repo_bead`).
+//! A bead's text is the same editor once more (`EditAt::Bead`), which the
+//! foot of the expanded bead opens (`inspector.rs`): Save is `RewordBead` over
+//! the body as it was read, with no gate, since a note asks for none either. A
+//! bead read again under it is followed as a line is (`bead_read_under`).
 
 use std::borrow::Cow;
 
@@ -100,6 +104,19 @@ const EDITOR_FOLLOWED: &str = "The text in the yard changed since you opened thi
 pub(super) const NOT_LANDED: &str =
     "Not saved: no answer came, and the line read again does not have it.";
 
+/// The same of a bead's text, once the bead was read again.
+const BEAD_NOT_LANDED: &str =
+    "Not saved: no answer came, and the bead read again does not have it.";
+
+/// What the editor says of a bead that closed under it: the yard changes the
+/// text of an open one alone.
+const BEAD_CLOSED: &str =
+    "This bead closed since you opened its text, so Save is held. Copy your text if you want it.";
+
+/// What the editor says while a bead's text is emptied: the yard takes a blank
+/// one as none given and changes nothing, so it would look saved.
+const BEAD_EMPTIED: &str = "A bead's text cannot be emptied, so Save is held.";
+
 /// What the editor says before its text is kept with a stage that is not in
 /// the yard yet.
 const KEEP_WORDS: &str =
@@ -136,6 +153,21 @@ fn prompt_weight(owner: &PromptOwner) -> String {
 /// gate is passed, since the commit passes review before anything changes.
 fn role_file_weight(depot: &str) -> String {
     format!("Files a bead in {depot}: applies after a builder commits it and it lands")
+}
+
+/// What the review says of a change to a bead's text, in the weight's place:
+/// who reads it next. `session` is who works on the bead at the moment.
+fn bead_weight(session: Option<&str>) -> String {
+    match session {
+        Some(session) => format!("{session} is working on this: it is told that the text changed"),
+        None => "The next session on this bead reads this text".to_string(),
+    }
+}
+
+/// A bead's text as the yard keeps one: its line breaks as the editor has
+/// them, without blank ends.
+fn bead_text(text: &str) -> String {
+    model::line_breaks(text).trim().to_string()
 }
 
 /// What the line under a role file says after the bead's id, which it draws as
@@ -203,6 +235,10 @@ pub(crate) enum EditAt {
         found: String,
         commit: String,
     },
+    /// The text of the bead `bead`, its body alone.
+    Bead {
+        bead: String,
+    },
 }
 
 impl EditAt {
@@ -215,6 +251,13 @@ impl EditAt {
                 PromptOwner::Group(group) => format!("Prompt of {group}"),
                 PromptOwner::Crew(member) => format!("Role of {member}"),
             },
+            EditAt::Bead { bead } => format!("Text of {bead}"),
+        }
+    }
+
+    pub(crate) fn bead(bead: &str) -> Self {
+        EditAt::Bead {
+            bead: bead.to_string(),
         }
     }
 
@@ -239,10 +282,13 @@ impl EditAt {
         }
     }
 
+    /// The depot whose line or repository it is of; empty for a bead, whose
+    /// text is of neither.
     pub(crate) fn depot(&self) -> &str {
         match self {
             EditAt::StageFile(at) | EditAt::FlowFile { at, .. } => &at.depot,
             EditAt::Prompt { depot, .. } | EditAt::RoleFile { depot, .. } => depot,
+            EditAt::Bead { .. } => "",
         }
     }
 
@@ -255,19 +301,19 @@ impl EditAt {
     }
 
     /// The stage of a stage file's editor, or the flow of a flow file's;
-    /// none for a prompt's.
+    /// none for a prompt's and a bead's.
     pub(crate) fn file(&self) -> Option<&StageAt> {
         match self {
             EditAt::StageFile(at) | EditAt::FlowFile { at, .. } => Some(at),
-            EditAt::Prompt { .. } | EditAt::RoleFile { .. } => None,
+            EditAt::Prompt { .. } | EditAt::RoleFile { .. } | EditAt::Bead { .. } => None,
         }
     }
 
     /// Whose prompt in which depot's line an editor over a prompt stands
-    /// over, whichever kind of prompt it is; none for a file's.
+    /// over, whichever kind of prompt it is; none for a file's and a bead's.
     pub(crate) fn prompt_of(&self) -> Option<(&str, &PromptOwner)> {
         match self {
-            EditAt::StageFile(_) | EditAt::FlowFile { .. } => None,
+            EditAt::StageFile(_) | EditAt::FlowFile { .. } | EditAt::Bead { .. } => None,
             EditAt::Prompt { depot, owner } | EditAt::RoleFile { depot, owner, .. } => {
                 Some((depot, owner))
             }
@@ -276,20 +322,30 @@ impl EditAt {
 
     /// Whether a save is held to the weighty gate: the system's unlock, or
     /// the name typed back. A role file's is not: it files a bead, which
-    /// changes nothing until a builder's commit of it has passed review.
+    /// changes nothing until a builder's commit of it has passed review. Nor
+    /// is a bead's: a note on it asks for none, and what is made of the text
+    /// is reviewed.
     fn gated(&self) -> bool {
-        !matches!(self, EditAt::RoleFile { .. })
+        !matches!(self, EditAt::RoleFile { .. } | EditAt::Bead { .. })
+    }
+
+    /// Whether its review is opened by "Review changes" and saved by "Save",
+    /// as a file's and a bead's are, where a prompt's buttons say Save… and
+    /// Confirm save.
+    fn reviews_changes(&self) -> bool {
+        self.file().is_some() || matches!(self, EditAt::Bead { .. })
     }
 
     /// What it is over, in the window's words: `the stage file of review`,
     /// `the prompt of group builders`.
-    fn words(&self) -> String {
+    pub(crate) fn words(&self) -> String {
         match self {
             EditAt::StageFile(at) => format!("the stage file of {}", at.stage),
             EditAt::FlowFile { at, .. } => format!("the flow file of {}", at.flow),
             EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
                 format!("the prompt of {} {}", owner.kind(), owner.name())
             }
+            EditAt::Bead { bead } => format!("the text of {bead}"),
         }
     }
 
@@ -307,6 +363,7 @@ impl EditAt {
                 };
                 (noun, owner.name())
             }
+            EditAt::Bead { bead } => ("bead", bead),
         }
     }
 
@@ -390,7 +447,7 @@ impl Reviewed {
     }
 
     /// What the change is, counted: the lines taken out and put in.
-    fn words(&self) -> String {
+    pub(crate) fn words(&self) -> String {
         let lines = |n: usize| match n {
             1 => "1 line".to_string(),
             n => format!("{n} lines"),
@@ -499,7 +556,23 @@ impl StageEdit {
     fn sendable(&self, proposed: &str) -> bool {
         match (&self.repo, &self.at) {
             (Some(_), EditAt::StageFile(_)) => proposed != model::line_breaks(&self.over_text),
+            // The yard trims the blank ends of a bead's text.
+            (_, EditAt::Bead { .. }) => sendable(&bead_text(&self.over_text), &bead_text(proposed)),
             _ => sendable(&self.over_text, proposed),
+        }
+    }
+
+    /// The change to `proposed` from the text that stands. A bead's text has
+    /// no line break at its end, whatever is typed there, so both are read
+    /// with one: a line put after the last changes that line in nothing.
+    fn reviewed(&self, proposed: &str) -> Reviewed {
+        let ended = |text: &str| match bead_text(text) {
+            text if text.is_empty() => text,
+            text => format!("{text}\n"),
+        };
+        match self.at {
+            EditAt::Bead { .. } => Reviewed::of(&ended(&self.over_text), &ended(proposed)),
+            _ => Reviewed::of(&self.over_text, proposed),
         }
     }
 
@@ -549,7 +622,8 @@ pub(super) enum SaveFrom {
 pub(crate) struct StageSaved {
     pub(crate) at: EditAt,
     /// The digest of the file or prompt as saved; empty where the words name
-    /// a bead or a commit, which stay true of whatever the file reads since.
+    /// a bead or a commit, which stay true of whatever the file reads since;
+    /// and for a bead's text, which has no digest, the text.
     pub(crate) digest: String,
     pub(crate) words: String,
     /// The yard's warning of the file saved, which the line says in warn;
@@ -590,6 +664,15 @@ fn failed_words(verb: &str, err: &Error) -> String {
     match err {
         Error::Refused { .. } | Error::Slow { sent: false, .. } => format!("not {verb}: {err}"),
         _ => err.to_string(),
+    }
+}
+
+/// How a save that is read again where no answer came is said: that it did
+/// not go, in the yard's words, or that it may have.
+fn not_saved_words(err: &Error) -> String {
+    match model::answer_lost(err) {
+        true => format!("This may have been saved, no answer came: {err}"),
+        false => format!("Not saved: {err}"),
     }
 }
 
@@ -826,9 +909,76 @@ impl Footplate {
         edit.over_digest = digest;
         edit.over_text = text;
         if edit.step == StageStep::Review || edit.away {
-            edit.review = Reviewed::of(&edit.over_text, &typed);
+            edit.review = edit.reviewed(&typed);
         }
         cx.notify();
+    }
+
+    /// The bead was read: an editor open over its text follows it, as a
+    /// stage's follows the line. A save that did not go, or got no answer,
+    /// is saved after all where the bead reads as the text typed.
+    pub(crate) fn bead_read_under(&mut self, bead: &str, cx: &mut Context<Self>) {
+        let read = (self.model.as_ref()).and_then(|m| m.bead_as_read(bead));
+        let Some(body) = read.map(|bead| bead.body.clone()) else {
+            return;
+        };
+        let Some(edit) = (self.stage_edit.as_mut())
+            .filter(|edit| !edit.sending && edit.at == EditAt::bead(bead))
+        else {
+            return;
+        };
+        let typed = edit.field.read(cx).value().to_string();
+        let tried = edit.lost || edit.said.is_some();
+        if tried && bead_text(&body) == bead_text(&typed) {
+            let editor = edit.field.entity_id();
+            return self.bead_saved(editor, bead, &body, cx);
+        }
+        if std::mem::take(&mut edit.lost) {
+            edit.said = Some(BEAD_NOT_LANDED.to_string());
+        }
+        if body != edit.over_text {
+            edit.followed = true;
+            edit.over_text = body;
+            if edit.step == StageStep::Review || edit.away {
+                edit.review = edit.reviewed(&typed);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A bead's text was saved as `body`: the editor shuts, and the bead says
+    /// so while it reads as that.
+    fn bead_saved(
+        &mut self,
+        editor: gpui::EntityId,
+        bead: &str,
+        body: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.shut_editor(editor, cx);
+        self.stage_saved = Some(StageSaved {
+            digest: bead_text(body),
+            ..StageSaved::said(EditAt::bead(bead), "Saved".to_string())
+        });
+        cx.notify();
+    }
+
+    /// What stands over a bead's text wherever it is read: the draft of it
+    /// that is kept, or that the last save went.
+    pub(super) fn bead_text_said(
+        &self,
+        bead: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let at = EditAt::bead(bead);
+        if let Some(draft) = self.draft().filter(|edit| edit.at == at) {
+            return Some(self.draft_card(draft, palette, cx).flex_none());
+        }
+        let reads = self.model.as_ref()?.bead_as_read(bead)?;
+        let saved = (self.stage_saved.as_ref())
+            .filter(|saved| saved.at == at && saved.digest == bead_text(&reads.body))?;
+        Some(Self::saved_line(saved, "bead saved".into(), palette).flex_none())
     }
 
     /// The line of `depot` was read. Where an editor stands over a file of
@@ -961,7 +1111,7 @@ impl Footplate {
         let fields = [edit.field.focus_handle(cx), edit.typeback.focus_handle(cx)];
         if edit.keeps(cx) {
             let typed = edit.field.read(cx).value().to_string();
-            edit.review = Reviewed::of(&edit.over_text, &typed);
+            edit.review = edit.reviewed(&typed);
             edit.away = true;
         } else {
             self.stage_edit = None;
@@ -1025,6 +1175,11 @@ impl Footplate {
         if edit.repo.as_ref().is_some_and(|repo| repo.moved) {
             return true;
         }
+        if let EditAt::Bead { bead } = &edit.at {
+            // Another text is followed; only a bead that closed holds Save.
+            let read = (self.model.as_ref()).and_then(|m| m.bead_as_read(bead));
+            return read.is_some_and(|bead| bead.status == "closed");
+        }
         let Some(line) = self
             .model
             .as_ref()
@@ -1060,7 +1215,16 @@ impl Footplate {
             EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
                 model::line_prompt_moved(&edit.over_digest, model::line_prompt_of(line, owner))
             }
+            // Said above: no line has it.
+            EditAt::Bead { .. } => false,
         }
+    }
+
+    /// Whether the line is being read again, so that what a save would go
+    /// over may be another by then. A bead's text is no part of a line.
+    fn line_rereading(&self, edit: &StageEdit) -> bool {
+        !matches!(edit.at, EditAt::Bead { .. })
+            && (self.model.as_ref()).is_some_and(model::Model::line_rereading)
     }
 
     /// Opens the editor over the stage file `file` as the read named it
@@ -1105,11 +1269,11 @@ impl Footplate {
         else {
             return false;
         };
-        let words = format!(
-            "finish or cancel the open edit of {} in {} first",
-            open.at.words(),
-            open.at.depot()
-        );
+        let of = match open.at.depot() {
+            "" => open.at.words(),
+            depot => format!("{} in {depot}", open.at.words()),
+        };
+        let words = format!("finish or cancel the open edit of {of} first");
         self.notice(words, cx);
         true
     }
@@ -1210,7 +1374,7 @@ impl Footplate {
                 reads: Vec::new(),
                 all: false,
             }),
-            EditAt::StageFile(_) | EditAt::FlowFile { .. } => None,
+            EditAt::StageFile(_) | EditAt::FlowFile { .. } | EditAt::Bead { .. } => None,
         };
         self.stage_edit = Some(StageEdit {
             repo,
@@ -1338,7 +1502,7 @@ impl Footplate {
         if edit.sending || self.stage_edit_moved(edit) || !edit.sendable(&proposed) {
             return;
         }
-        let review = Reviewed::of(&edit.over_text, &proposed);
+        let review = edit.reviewed(&proposed);
         if let Some(edit) = self.stage_edit.as_mut() {
             edit.step = StageStep::Review;
             edit.review = review;
@@ -1410,7 +1574,7 @@ impl Footplate {
     /// commit (`save_repo_file_in`). A depot's own role file passes no gate
     /// and has no name to type back: its save files a bead, which changes
     /// nothing until a builder's commit of it has passed review
-    /// (`file_role_file_in`).
+    /// (`file_role_file_in`). Nor does a bead's text (`save_bead_text_in`).
     pub(crate) fn confirm_stage_edit(&mut self, cx: &mut Context<Self>) {
         if self.reconnecting() {
             return;
@@ -1423,10 +1587,7 @@ impl Footplate {
             || edit.sending
             || edit.kept
             || edit.too_old
-            || self
-                .model
-                .as_ref()
-                .is_some_and(model::Model::line_rereading)
+            || self.line_rereading(edit)
             || self.stage_edit_moved(edit)
             || !edit.sendable(&proposed)
         {
@@ -1442,6 +1603,7 @@ impl Footplate {
             return cx.notify();
         }
         let (at, over_digest) = (edit.at.clone(), edit.over_digest.clone());
+        let over_text = edit.over_text.clone();
         let (editor, typeback) = (edit.field.entity_id(), edit.typeback.clone());
         // What a stage's text is saved with is settled here, over the flow as
         // the person reviewed it, and not once the gate is passed.
@@ -1465,8 +1627,9 @@ impl Footplate {
             EditAt::Prompt { owner, .. } => {
                 unlock::prompt_reason(owner.kind(), owner.name(), &self.yard)
             }
-            // No gate stands before a role file's save: none is worded.
-            EditAt::RoleFile { .. } => String::new(),
+            // No gate stands before a role file's save or a bead's: none is
+            // worded.
+            EditAt::RoleFile { .. } | EditAt::Bead { .. } => String::new(),
         };
         let go = move |this: &mut Self, session: u64, cx: &mut Context<Self>| match at {
             _ if this.stage_edit.as_ref().is_some_and(|e| e.repo.is_some()) => {
@@ -1489,10 +1652,13 @@ impl Footplate {
                 found,
                 commit,
             } => this.file_role_file_in(session, depot, owner, found, commit, proposed, editor, cx),
+            EditAt::Bead { bead } => {
+                this.save_bead_text_in(session, bead, over_text, proposed, editor, cx)
+            }
         };
         match (gated, typed_back) {
             // A bead is filed with no gate: the builder's commit passes
-            // review before any text applies.
+            // review before any text applies. So is a bead's text saved.
             (false, _) => go(self, session, cx),
             // The name is used up: each weighty change asks again, as the
             // system's unlock does.
@@ -1558,16 +1724,61 @@ impl Footplate {
                     .filter(|edit| edit.field.entity_id() == editor)
                 {
                     edit.sending = lost;
-                    edit.said = Some(match lost {
-                        true => format!("This may have been saved, no answer came: {err}"),
-                        false => format!("Not saved: {err}"),
-                    });
+                    edit.said = Some(not_saved_words(&err));
                     if let Some(repo) = edit.repo.as_mut() {
                         repo.refused = !lost;
                     }
                     if lost {
                         this.read_repo_again(None, cx);
                     }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// Saves a bead's text: the call is `RewordBead` over the text the bead
+    /// was read with. One the yard took stands at once, and the bead is read
+    /// again. One it refused, or that got no answer, keeps the editor with
+    /// what was typed under its words, and the bead is read again under it
+    /// (`bead_read_under`): it may have another text by now, have closed, or
+    /// have the text typed.
+    fn save_bead_text_in(
+        &mut self,
+        session: u64,
+        bead: String,
+        over: String,
+        proposed: String,
+        editor: gpui::EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = bead.clone();
+        self.ask_in(
+            session,
+            cx,
+            move |client, me| client.reword_bead(&asked, &proposed, &over, me),
+            move |this, saved, cx| {
+                let body = saved.as_ref().ok().map(|bead| bead.body.clone());
+                this.change_in(session, cx, |m| {
+                    if let Some(body) = &body {
+                        m.bead_reworded(&bead, body);
+                    }
+                    vec![model::Effect::Bead { bead: bead.clone() }]
+                });
+                // A yard that is not open any more shows nothing of this.
+                if this.session != session {
+                    return;
+                }
+                let edit =
+                    (this.stage_edit.as_mut()).filter(|edit| edit.field.entity_id() == editor);
+                match (saved, edit) {
+                    (Ok(saved), _) => this.bead_saved(editor, &bead, &saved.body, cx),
+                    (Err(err), Some(edit)) => {
+                        edit.sending = false;
+                        edit.lost = model::answer_lost(&err);
+                        edit.said = Some(not_saved_words(&err));
+                    }
+                    (Err(_), None) => {}
                 }
                 cx.notify();
             },
@@ -2469,7 +2680,7 @@ impl Footplate {
                     && *commit == prompt.commit
                     && model::prompt_is_role_file(prompt)
             }
-            EditAt::StageFile(_) | EditAt::FlowFile { .. } => false,
+            EditAt::StageFile(_) | EditAt::FlowFile { .. } | EditAt::Bead { .. } => false,
         })?;
         let selector = format!("{selector} saved");
         let Some(bead) = saved.bead.as_ref() else {
@@ -2528,25 +2739,13 @@ impl Footplate {
         let Some(edit) = self.stage_edit.as_ref() else {
             return div();
         };
-        let rem = f32::from(window.rem_size());
-        let pane = match listed {
-            true => Self::flow_pane(model, window),
-            false => f32::from(window.viewport_size().width) - RAIL,
-        };
-        let column = content_width(pane, rem, READING_WIDTH);
-        // The head and the foot begin where the column does, at most the
-        // drawing's 24 in.
-        let inset = ((pane - column) / 2.).min(24.);
-        let reconnecting = match listed {
-            true => self
-                .reconnect_strip(palette)
-                .map(IntoElement::into_any_element),
-            false => self.reconnect_head(palette, cx),
-        };
+        let (pane, column) = Self::main_widths(model, listed, window);
+        let inset = main_inset(pane, column);
+        let reconnecting = self.main_reconnect(listed, palette, cx);
         let moved = self.stage_edit_moved(edit);
         let proposed = edit.field.read(cx).value().to_string();
         let enabled =
-            !edit.sending && !moved && !model.line_rereading() && edit.sendable(&proposed);
+            !edit.sending && !moved && !self.line_rereading(edit) && edit.sendable(&proposed);
         let (body, words, buttons) = match edit.step {
             StageStep::Edit => self.editor_text(edit, enabled, palette, window, cx),
             StageStep::Review => self.editor_review(edit, &proposed, enabled, palette, cx),
@@ -2561,13 +2760,25 @@ impl Footplate {
             ));
         }
         if moved {
-            let words = match edit.at.file() {
-                Some(_) => EDITOR_MOVED,
-                None => PROMPT_MOVED,
+            let words = match &edit.at {
+                EditAt::Bead { .. } => BEAD_CLOSED,
+                at if at.file().is_some() => EDITOR_MOVED,
+                _ => PROMPT_MOVED,
             };
             notes.push(Self::stage_words(
                 words,
                 "editor moved".into(),
+                palette.faint,
+            ));
+        }
+        if matches!(edit.at, EditAt::Bead { .. })
+            && !moved
+            && proposed.trim().is_empty()
+            && !edit.over_text.trim().is_empty()
+        {
+            notes.push(Self::stage_words(
+                BEAD_EMPTIED,
+                "editor emptied".into(),
                 palette.faint,
             ));
         }
@@ -2585,27 +2796,7 @@ impl Footplate {
                 palette.warn,
             ));
         }
-        let foot = div()
-            .debug_selector(|| "editor foot".into())
-            .flex_none()
-            .min_h(px(EDITOR_FOOT))
-            .px(px(inset))
-            .py(px(11.))
-            .flex()
-            .items_center()
-            .gap_2()
-            .border_t_1()
-            .border_color(palette.line)
-            .justify_end()
-            .when(pane >= EDITOR_WORDS_LEAST, |el| {
-                el.child(
-                    Self::stage_words(words, "editor words".into(), palette.faint)
-                        .flex_1()
-                        .min_w_0()
-                        .truncate(),
-                )
-            })
-            .child(self.clear_of_toast(buttons));
+        let foot = self.main_foot("editor", pane, inset, words, buttons, palette);
         div()
             .debug_selector(|| "editor pane".into())
             .flex_1()
@@ -2652,6 +2843,69 @@ impl Footplate {
                 )
             })
             .child(foot)
+    }
+
+    /// The widths of the main area, beside a list column where `listed`, and
+    /// of the reading column centred in it.
+    pub(super) fn main_widths(model: &model::Model, listed: bool, window: &Window) -> (f32, f32) {
+        let pane = match listed {
+            true => Self::flow_pane(model, window),
+            false => f32::from(window.viewport_size().width) - RAIL,
+        };
+        let column = content_width(pane, f32::from(window.rem_size()), READING_WIDTH);
+        (pane, column)
+    }
+
+    /// The main area's word that the yard is reconnected to, which the list's
+    /// head has where one stands beside it.
+    pub(super) fn main_reconnect(
+        &self,
+        listed: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match listed {
+            true => self
+                .reconnect_strip(palette)
+                .map(IntoElement::into_any_element),
+            false => self.reconnect_head(palette, cx),
+        }
+    }
+
+    /// The foot of what stands in the main area, the editor's and the
+    /// expanded bead's: a hairline over it, a quiet line where the pane has
+    /// the room, and the buttons at its right. A test finds it by `<name>
+    /// foot` and the line by `<name> words`.
+    pub(super) fn main_foot(
+        &self,
+        name: &'static str,
+        pane: f32,
+        inset: f32,
+        words: String,
+        buttons: Div,
+        palette: Palette,
+    ) -> Div {
+        div()
+            .debug_selector(move || format!("{name} foot"))
+            .flex_none()
+            .min_h(px(EDITOR_FOOT))
+            .px(px(inset))
+            .py(px(11.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_t_1()
+            .border_color(palette.line)
+            .justify_end()
+            .when(pane >= EDITOR_WORDS_LEAST, |el| {
+                el.child(
+                    Self::stage_words(words, format!("{name} words"), palette.faint)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                )
+            })
+            .child(self.clear_of_toast(buttons))
     }
 
     /// The editor's head: what is edited over the line of where its text
@@ -2718,8 +2972,12 @@ impl Footplate {
 
     /// The line under the editor's title: the text's path, where a file's
     /// flow is read from and which flow it is, or whose prompt it is and when
-    /// it is read.
+    /// it is read; and for a bead its title.
     fn editor_from(&self, edit: &StageEdit) -> String {
+        if let EditAt::Bead { bead } = &edit.at {
+            let read = (self.model.as_ref()).and_then(|m| m.bead_as_read(bead));
+            return read.map_or(String::new(), |bead| bead.title.clone());
+        }
         let mut path = edit.repo.as_ref().map(|repo| repo.path.clone());
         let mut parts = Vec::new();
         if let Some(at) = edit.at.file() {
@@ -2768,8 +3026,8 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, String, Div) {
-        let (kept, filed) = (edit.kept, edit.at.file().is_some());
-        let thing = match filed {
+        let (kept, reviews) = (edit.kept, edit.at.reviews_changes());
+        let thing = match reviews {
             true => "file",
             false => "prompt",
         };
@@ -2782,8 +3040,8 @@ impl Footplate {
             ),
         };
         let words = match edit.at.gated() {
-            true if kept => KEEP_WORDS.into(),
-            true if filed => "Local draft. Nothing is saved before you review it.".into(),
+            _ if kept => KEEP_WORDS.into(),
+            _ if reviews => "Local draft. Nothing is saved before you review it.".into(),
             true => format!("{over} {EDITOR_WORDS}"),
             false => format!("{over} {ROLE_FILE_EDITOR_WORDS}"),
         };
@@ -2830,7 +3088,7 @@ impl Footplate {
         let buttons = self.editor_buttons(palette, cx).child(
             Button::new("editor save")
                 .primary()
-                .label(match (kept, filed) {
+                .label(match (kept, reviews) {
                     (true, _) => "Keep",
                     (false, true) => "Review changes",
                     (false, false) => "Save…",
@@ -2892,9 +3150,14 @@ impl Footplate {
             (None, EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. }) => {
                 prompt_weight(owner)
             }
+            (None, EditAt::Bead { .. }) => String::new(),
         };
         let weight = match at {
             EditAt::RoleFile { depot, .. } => role_file_weight(depot),
+            EditAt::Bead { bead } => {
+                let session = (self.model.as_ref()).and_then(|m| m.bead_session(bead));
+                bead_weight(session.as_deref())
+            }
             _ => model::weight_line("code", &weighs),
         };
         // Whom else a shared flow's text is of, beside the weight.
@@ -2975,7 +3238,7 @@ impl Footplate {
         }
         // A yard that cannot save the text has the bead alone.
         if gated || !at.gated() {
-            let label = match (edit.sending && !bead, at.file().is_some()) {
+            let label = match (edit.sending && !bead, at.reviews_changes()) {
                 (true, _) => "Saving…",
                 (false, true) => "Save",
                 (false, false) => "Confirm save",
@@ -3186,6 +3449,12 @@ impl Footplate {
     }
 }
 
+/// How far the head and the foot of the main area stand in: where the column
+/// begins, at most the drawing's 24.
+pub(super) fn main_inset(pane: f32, column: f32) -> f32 {
+    ((pane - column) / 2.).min(24.)
+}
+
 /// The change line by line, as the review of a stage file draws it and the
 /// cards of Build's Save do: lines taken out in warn behind a `-`, lines put
 /// in in ok behind a `+`, the lines around them as they stand, and a run of
@@ -3267,6 +3536,19 @@ pub(crate) fn change_box(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bead's review says who reads the text next, with no weight's word.
+    #[test]
+    fn a_bead_s_review_says_who_reads_its_text_next() {
+        assert_eq!(
+            bead_weight(Some("yd-1-new")),
+            "yd-1-new is working on this: it is told that the text changed"
+        );
+        assert_eq!(
+            bead_weight(None),
+            "The next session on this bead reads this text"
+        );
+    }
 
     /// A prompt's words name whose it is: what the review says the save
     /// weighs, the name typed back where no unlock is offered (the group's

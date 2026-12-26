@@ -859,9 +859,19 @@ The window, its state and the yard:
     `Model::switch_said` under the row, a yard from before the call in
     `model::yard_switch_refusal`'s words; a far yard that tells a key turns
     it the same way for its operator's window.
+  - `src/window/inspector.rs`: a bead's sidebar and the bead expanded from it.
+    Its bar, head and three tabs (`inspector_toolbar`, `inspector_head`,
+    `Tabs`) serve both. `open_line_bead` expands every sidebar's bead but
+    Work's, selecting it and keeping where it came from (`LineReturn`: the
+    row, its sidebar, a stage's drawer), which `return_to_line` goes back to.
+    `bead_pane` is the expanded bead, which `src/window.rs`'s `render` stands
+    beside the list, or alone from Work (`home_open`), with `bead_foot` under
+    it: Close, and Edit where `editable_bead` has one (`Model::bead_editable`,
+    on Description), whose `edit_bead` opens the editor of `stagefile.rs`.
   - `src/window/stagefile.rs`: the one editor, over a stage file, a flow
-    file, a prompt or a depot's role file, opened from the context drawer's
-    tabs, Build's panel and the Apply sheet. `editor_pane` draws it in the
+    file, a prompt, a depot's role file or a bead's text, opened from the
+    context drawer's tabs, Build's panel, the Apply sheet and the expanded
+    bead. `editor_pane` draws it in the
     window's main area, where `src/window.rs`'s `render` stands a session's
     Screen and beside the same list, a Screen opened since over it
     (`editor_head`; `editor_text` or `editor_review` by the step; the foot with
@@ -939,6 +949,15 @@ The window, its state and the yard:
     lost. The text of a stage not in the yard yet is kept with Build's change
     (`keep_stage_text`), and a yard from before the call gets a bead
     (`file_text_bead`).
+    A bead's text (`EditAt::Bead`) is of no depot's line and has no gate:
+    `save_bead_text_in` calls `Client::reword_bead` over the body as it was
+    read, and every read of a bead (`Effect::Bead`'s answer in `chrome.rs`)
+    goes through `bead_read_under`, which follows another text and settles a
+    save that got no answer. Texts are compared as the yard keeps them, without
+    blank ends (`bead_text`). `bead_text_said` draws its draft's card and
+    `Saved` over the text, in the sidebar too. `main_widths`,
+    `main_reconnect` and `main_foot` are the main area's frame, the editor's
+    and the expanded bead's.
     A file of a repository (`RepoFile` in `StageEdit::repo`, over a stage's
     text or, as `EditAt::FlowFile`, a flow file) is opened by `repo.rs`'s
     `edit_repo_file` at its review, with the yard's text proposed, and
@@ -1244,7 +1263,8 @@ The window, its state and the yard:
   `Client::file_bead`
   files a task for the person in the depot a project names (`FileBead`) and
   answers the bead: the window files a depot's own role file's new text with
-  it. `Client::put_blob`
+  it. `Client::reword_bead` changes a bead's text over the one it was read
+  with (`RewordBead`). `Client::put_blob`
   gives a file of up to `BLOB_PART_BYTES` (384 KiB) whole with `PutBlob`, and
   a larger one in parts with `PutBlobPart`, so that each call fits the 1 MiB
   a call through the edge is bounded to: in order, each from where the last

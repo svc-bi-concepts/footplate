@@ -1,5 +1,10 @@
 //! The bead sidebar keeps its context in view while each tab scrolls.
-use super::{Footplate, expanded_text_key, metrics, screen::screen_icon, ui::kit_link};
+use super::{
+    Footplate, expanded_text_key, metrics,
+    screen::screen_icon,
+    stagefile::{EditAt, main_inset},
+    ui::kit_link,
+};
 use crate::{
     api,
     model::{self, ArrivalDetail, Model},
@@ -37,8 +42,11 @@ pub(super) struct Inspector {
     copied: Option<Instant>,
 }
 
-/// The Lines pane and its stage drawer keep independent scroll positions.
+/// Where an expanded bead goes back to: the row it was opened over, with its
+/// sidebar. The Lines pane and its stage drawer keep independent scroll
+/// positions.
 pub(super) struct LineReturn {
+    from: Option<model::Selected>,
     pane: ScrollHandle,
     stage: Option<super::context::ContextOpen>,
     sidebar: Option<String>,
@@ -239,10 +247,12 @@ impl Footplate {
             && !metrics::drawer_fits(window.viewport_size().width, f32::from(window.rem_size()))
     }
 
-    /// Use the same expanded inspector as Work. Selecting the bead also
+    /// Opens a bead in the main area, from its sidebar or from a stage's
+    /// drawer. Use the same expanded inspector as Work. Selecting the bead also
     /// keeps the model's move actions and their keyboard handling available.
     pub(super) fn open_line_bead(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
         let origin = LineReturn {
+            from: self.model.as_ref().and_then(|m| m.selected().cloned()),
             pane: std::mem::take(&mut self.decision),
             stage: self.context.take(),
             sidebar: self.drawer.take().filter(|open| open == &id),
@@ -277,12 +287,18 @@ impl Footplate {
             return;
         };
         self.bead_full = false;
-        let Some(back) = self.model.as_ref().map(Model::bead_back) else {
+        let Some(model) = self.model.as_ref() else {
             return;
         };
+        let from = origin.from.filter(|row| model.has_row(row));
+        let back = from.clone().unwrap_or_else(|| model.bead_back());
+        // The conversation the sidebar stood beside stands where it stood.
+        if let model::Selected::Conversation(name) = &back {
+            self.back_position = Some(name.clone());
+        }
         self.select(back, w, cx);
         self.decision = origin.pane;
-        if self.line_list_open() {
+        if from.is_some() {
             self.drawer = origin.sidebar;
         }
         if let Some(open) = origin.stage
@@ -535,12 +551,120 @@ impl Footplate {
             w.focus(&self.focus, cx);
             cx.notify();
         } else if let Some(id) = self.drawer.clone() {
-            if self.line_list_open() {
-                self.open_line_bead(id, w, cx);
-            } else {
-                self.select(model::Selected::Bead(id), w, cx);
-            }
+            self.open_line_bead(id, w, cx);
         }
+    }
+
+    /// The bead whose foot has Edit: the expanded one, on the tab that has
+    /// its text, where the window may change it.
+    pub(super) fn editable_bead(&self) -> Option<&str> {
+        let id = self.inspected_bead()?;
+        (self.bead_full
+            && self.inspector.full.tab == BeadTab::Description
+            && self.model.as_ref()?.bead_editable(id))
+        .then_some(id)
+    }
+
+    /// Edit, on the expanded bead: the editor over its text as last read.
+    pub(super) fn edit_bead(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let read = self
+            .editable_bead()
+            .and_then(|id| self.model.as_ref()?.bead_as_read(id));
+        let Some((at, text)) = read.map(|bead| (EditAt::bead(&bead.id), bead.body.clone())) else {
+            return;
+        };
+        self.open_editor(at, String::new(), text.clone(), text, false, None, w, cx);
+    }
+
+    /// Poses the `lines-bead` shots once the bead is read: expanded, its text
+    /// in the editor with a change typed, or that change at its review.
+    #[cfg(all(debug_assertions, unix))]
+    pub(super) fn shot_bead_window(&mut self, read: &str, cx: &mut Context<Self>) {
+        use crate::shot::{SHOT_BEAD, SHOT_BEAD_CHANGE};
+        let shot = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
+        if !shot.starts_with("lines-bead") || read != SHOT_BEAD || self.bead_full {
+            return;
+        }
+        let handle = self.handle;
+        cx.spawn(async move |view, cx| {
+            let _ = handle.update(cx, |_, w, cx| {
+                view.update(cx, |this, cx| {
+                    this.open_line_bead(SHOT_BEAD.into(), w, cx);
+                    if shot == "lines-bead" {
+                        return;
+                    }
+                    this.edit_bead(w, cx);
+                    if let Some(edit) = this.stage_edit.as_ref() {
+                        edit.field.update(cx, |field, cx| {
+                            let (was, is) = SHOT_BEAD_CHANGE;
+                            field.set_value(field.value().replace(was, is), w, cx);
+                        });
+                    }
+                    if shot == "lines-bead-review" {
+                        this.review_stage_edit(w, cx);
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+
+    /// The foot of the expanded bead: Close, which goes back to the sidebar as
+    /// collapse does, and Edit where the bead's text can be changed.
+    fn bead_foot(&self, pane: f32, column: f32, p: Palette, cx: &mut Context<Self>) -> Div {
+        let edits = self.editable_bead().is_some();
+        let words = match edits {
+            true => "Its notes stay as they were written.",
+            false => "",
+        };
+        let buttons = row()
+            .child(Self::stage_control(
+                "bead foot close".into(),
+                "Close",
+                p,
+                cx.listener(|this, _, w, cx| this.toggle_bead_size(w, cx)),
+            ))
+            .when(edits, |el| {
+                el.child(
+                    Button::new("bead foot edit")
+                        .primary()
+                        .label("Edit")
+                        .tooltip("Edit  ·  Alt+E")
+                        .debug_selector(|| "bead foot edit".into())
+                        .on_click(cx.listener(|this, _, w, cx| this.edit_bead(w, cx))),
+                )
+            });
+        let inset = main_inset(pane, column);
+        self.main_foot("bead", pane, inset, words.into(), buttons, p)
+    }
+
+    /// The expanded bead in the main area, beside a list column where
+    /// `listed`: its toolbar, the bead, and its foot, which stay in view
+    /// whatever the bead between them leaves.
+    pub(super) fn bead_pane(
+        &self,
+        model: &Model,
+        id: &str,
+        listed: bool,
+        p: Palette,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (pane, column) = Self::main_widths(model, listed, w);
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            // Its id over the bead's column, as the foot's words are.
+            .child(
+                self.inspector_toolbar(id, p, cx)
+                    .pl(px(main_inset(pane, column))),
+            )
+            .children(self.main_reconnect(listed, p, cx))
+            .child(self.expanded_bead(model, id, column, p, w, cx))
+            .child(self.bead_foot(pane, column, p, cx))
     }
     pub(super) fn inspector_keys(
         &mut self,
@@ -564,6 +688,13 @@ impl Footplate {
             "3" => self.inspector.tabs_mut(self.bead_full).tab = BeadTab::Details,
             "y" => self.ask_yardmaster(w, cx),
             "enter" => self.toggle_bead_size(w, cx),
+            // On a Mac Option+E is the dead key of an accent: a text field
+            // that has the focus, such as a move's note, keeps it.
+            "e" if self.editable_bead().is_some()
+                && !w.context_stack().iter().any(|at| at.contains("Input")) =>
+            {
+                self.edit_bead(w, cx)
+            }
             "c" => self.copy_bead_id(cx),
             "w" => {
                 let Some(session) = self
@@ -974,10 +1105,11 @@ impl Footplate {
             .child(tab(BeadTab::Details, "Details", None));
         div().flex_none().flex().flex_col().child(head).child(tabs)
     }
-    pub(super) fn expanded_bead(
+    fn expanded_bead(
         &self,
         model: &Model,
         id: &str,
+        width: f32,
         p: Palette,
         w: &Window,
         cx: &mut Context<Self>,
@@ -985,6 +1117,7 @@ impl Footplate {
         let page = div()
             .flex_1()
             .min_h_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .items_center()
@@ -992,11 +1125,6 @@ impl Footplate {
         let Some(detail) = model.arrival_detail(id) else {
             return page.justify_center().child(quiet(p, "Reading the bead."));
         };
-        let width = metrics::content_width(
-            f32::from(w.viewport_size().width) - metrics::RAIL,
-            f32::from(w.rem_size()),
-            metrics::READING_WIDTH,
-        );
         let list = div()
             .id(match self.inspector.full.tab {
                 BeadTab::Description => "detail description",

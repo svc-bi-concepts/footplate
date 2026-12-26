@@ -369,6 +369,9 @@ pub const STATES: &[&str] = &[
     "lines-arrivals",
     "lines-lamps",
     "lines-flow",
+    "lines-bead",
+    "lines-bead-edit",
+    "lines-bead-review",
     "lines-folded",
     "lines-tree",
     "lines-view-refused",
@@ -499,6 +502,35 @@ enum OwnSettings {
     Switcher,
     Member,
     MemberPair,
+}
+
+/// The bead the `lines-bead` shots expand, with a session at work on it.
+pub(crate) const SHOT_BEAD: &str = "yd-r2";
+
+/// The line of its text that the editor's shots change, and what they put in
+/// its place.
+pub(crate) const SHOT_BEAD_CHANGE: (&str, &str) = (
+    "- A landing that waits says which one it waits for.",
+    "- A landing that waits says which one it waits for, and since when.\n- One that was refused says why, in the yard's words.",
+);
+
+fn shot_bead(title: &str, stage: &str) -> Value {
+    let body = format!(
+        "**Goal:** a person sees at a glance which landings wait and what each waits for.\n\n\
+         ## What to do\n\n\
+         - The list is ordered by when each landing began to wait.\n\
+         {}\n\
+         - A press on a landing opens its bead.\n\n\
+         ## Left out\n\n\
+         The landings of other depots, and any change to the order from here.\n\n\
+         **Done when:** the list shows as drawn, dark and light, and `sh .yardr/test` is green.",
+        SHOT_BEAD_CHANGE.0
+    );
+    json!({"result": {
+        "id": SHOT_BEAD, "title": title, "stage": stage, "depot": "yardr", "body": body,
+        "now": {"session": {"group": "muse-reviewers", "kind": "claude", "model": "opus",
+                            "state": "running", "started_at": "2026-10-10T09:30:00Z"}},
+    }})
 }
 
 /// The settings `state` writes itself, or none where the script writes them.
@@ -2883,7 +2915,12 @@ fn populate(yard: &Yard, state: &str) {
     // These shots differ only in what the window opens over the same yard.
     let state = match state {
         "lines-lamps" => "lines-arrivals",
-        "lines-folded" | "lines-view-refused" | "settings-view-refused" => "lines-flow",
+        "lines-bead"
+        | "lines-bead-edit"
+        | "lines-bead-review"
+        | "lines-folded"
+        | "lines-view-refused"
+        | "settings-view-refused" => "lines-flow",
         _ => state,
     };
     // As the window's tests have it (window::tests::a_yard_of_jo): jo is
@@ -6276,7 +6313,8 @@ fn populate(yard: &Yard, state: &str) {
             crate::window::home::serve_lines(yard, &served, !overview);
         }
         if state == "lines-flow" {
-            // A wagon opens the real drawer. Give each one its own answer.
+            // A wagon opens the real drawer. Give each one its own answer,
+            // and the one at work in review a text to read and change.
             let flows: crate::api::Flows =
                 serde_json::from_value(served["result"].clone()).unwrap();
             for depot in flows.depots {
@@ -6287,10 +6325,13 @@ fn populate(yard: &Yard, state: &str) {
                                 "Bead",
                                 "bead",
                                 &b.bead,
-                                &json!({"result": {
-                                    "id": b.bead, "title": b.title, "stage":stage.stage,
-                                    "depot":depot.name, "body": b.remark
-                                }})
+                                &match b.bead.as_str() {
+                                    SHOT_BEAD => shot_bead(&b.title, &stage.stage),
+                                    _ => json!({"result": {
+                                        "id": b.bead, "title": b.title, "stage":stage.stage,
+                                        "depot":depot.name, "body": b.remark
+                                    }}),
+                                }
                                 .to_string(),
                             );
                         }
@@ -8766,6 +8807,9 @@ mod tests {
                 "lines-arrivals"
                 | "lines-lamps"
                 | "lines-flow"
+                | "lines-bead"
+                | "lines-bead-edit"
+                | "lines-bead-review"
                 | "lines-folded"
                 | "lines-view-refused"
                 | "settings-view-refused" => {
