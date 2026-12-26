@@ -192,6 +192,8 @@ struct State {
     ended: usize,
     /// The streams stay open when their client hangs up ([`Yard::hold_streams`]).
     held: bool,
+    /// The stream of a session's screen ([`Yard::screen`]).
+    screen: ScreenStream,
     /// The images the yard holds, by hash, and every hash asked for.
     blobs: HashMap<String, Vec<u8>>,
     blobs_asked: Vec<String>,
@@ -242,6 +244,41 @@ struct State {
     /// end spends it.
     pake: Option<PakeRun>,
     stopped: bool,
+}
+
+/// The yard's stream of a session's screen, whichever session is asked for.
+#[derive(Default)]
+struct ScreenStream {
+    /// The lines each stream opened from now on begins with. None where the
+    /// yard serves no such stream, as one from before it.
+    first: Option<Vec<String>>,
+    /// The status and the words every one asked for is refused with.
+    refused: Option<(u16, String)>,
+    /// The lines said to the streams that were open then.
+    said: Vec<String>,
+    /// The sessions asked for so far, one for each stream asked for.
+    asked: Vec<String>,
+    /// How many streams are open now, how many were opened so far, and how
+    /// many of those the yard cut.
+    open: usize,
+    opened: usize,
+    cut: usize,
+}
+
+/// One frame's line of the stream of a session's screen: `text` as the
+/// terminal's bytes, `at` the yard's milliseconds. A full one says the size
+/// of the screen it draws.
+pub fn screen_frame(at: u64, full: Option<(usize, usize)>, text: &str) -> String {
+    let mut line = serde_json::json!({
+        "at": at,
+        "frame": base64::engine::general_purpose::STANDARD.encode(text),
+    });
+    if let Some((cols, rows)) = full {
+        line["cols"] = cols.into();
+        line["rows"] = rows.into();
+        line["full"] = true.into();
+    }
+    line.to_string()
 }
 
 /// A typed code's redemption under way, as the yard holds it between the
@@ -1107,6 +1144,49 @@ impl Yard {
         self.shared.state.lock().unwrap().held = true;
     }
 
+    /// The yard serves the stream of a session's screen from here on: each
+    /// one opened begins with `lines` ([`screen_frame`] makes a frame's).
+    /// A yard is one from before the stream until a test asks for this.
+    pub fn screen(&self, lines: &[String]) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.screen.first = Some(lines.to_vec());
+        state.screen.refused = None;
+    }
+
+    /// The streams of a screen that are open say `line` too. One that says
+    /// why it `ended` closes after it.
+    pub fn screen_says(&self, line: &str) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.screen.said.push(line.to_string());
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+
+    /// Every stream of a screen asked for from here on is refused, in plain
+    /// text as the yard refuses one.
+    pub fn refuse_screen(&self, status: u16, words: &str) {
+        self.shared.state.lock().unwrap().screen.refused = Some((status, words.to_string()));
+    }
+
+    /// The streams of a screen that are open are cut, with no word of why.
+    pub fn cut_screens(&self) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.screen.cut = state.screen.opened;
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+
+    /// The session of every stream of a screen asked for so far.
+    pub fn screens_asked(&self) -> Vec<String> {
+        self.shared.state.lock().unwrap().screen.asked.clone()
+    }
+
+    /// How many streams of a screen are open now. One its client left is
+    /// open until the yard next looks.
+    pub fn screens_open(&self) -> usize {
+        self.shared.state.lock().unwrap().screen.open
+    }
+
     /// An image the yard holds: `GET /blobs/<hash>` answers the bytes.
     pub fn blob(&self, hash: &str, bytes: &[u8]) {
         self.shared
@@ -1600,6 +1680,27 @@ fn plain_e2e(
     let method = asked["method"].as_str().unwrap_or_default();
     let path = asked["path"].as_str().unwrap_or_default().to_string();
     let is_events = path == "/user/events" || path.starts_with("/user/events?");
+    if binding.present
+        && let Some(asked) = path.strip_prefix("/user/screen?session=")
+        && shared.state.lock().unwrap().screen.first.is_some()
+    {
+        if let Err((status, words)) = screen_asked(shared, asked) {
+            return sealed_answer(
+                conn,
+                session,
+                call,
+                binding,
+                status,
+                "text/plain",
+                words.as_bytes(),
+            );
+        }
+        let mut sealer = sealed_head(conn, session, call, binding)?;
+        return screen_stream(conn, shared, |conn, line| {
+            let run = sealer.seal(line.as_bytes()).unwrap_or_default();
+            conn.write_all(&run)
+        });
+    }
     if binding.present && !is_events {
         return sealed_answer(
             conn,
@@ -1678,19 +1779,14 @@ fn plain_e2e(
     )
 }
 
-/// The sealed events stream: the answer's records as events cross,
-/// each event a line of the joined plaintext, the first record
-/// holding the sealed head. It ends as the plain stream ends: cut on
-/// the yard's stop or its device's removal, with no final record.
-fn sealed_stream(
+/// The head of a sealed stream's answer, outer and inner, and the sealer its
+/// lines go through.
+fn sealed_head(
     conn: &mut Wire,
-    shared: &Shared,
     session: &Arc<e2e::Session>,
     call: &[u8; e2e::CALL_SIZE],
     binding: &e2e::FirstBinding,
-    after: u64,
-    token: &str,
-) -> io::Result<()> {
+) -> io::Result<e2e::CallSealer> {
     write!(
         conn,
         "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Edge-E2E: sealed\r\nX-Edge-E2E-Call: {}\r\n\r\n",
@@ -1708,6 +1804,93 @@ fn sealed_stream(
         .unwrap_or_default();
     conn.write_all(&first)?;
     conn.flush()?;
+    Ok(sealer)
+}
+
+/// Notes that the stream of the session `asked`, as the request's query has
+/// it, was asked for, or says what it is refused with.
+fn screen_asked(shared: &Shared, asked: &str) -> Result<(), (u16, String)> {
+    let mut state = shared.state.lock().unwrap();
+    let mut session = Vec::new();
+    let mut bytes = asked.bytes();
+    while let Some(byte) = bytes.next() {
+        session.push(match byte {
+            b'%' => {
+                let hex: String = bytes.by_ref().take(2).map(char::from).collect();
+                u8::from_str_radix(&hex, 16).unwrap_or(b'%')
+            }
+            byte => byte,
+        });
+    }
+    state
+        .screen
+        .asked
+        .push(String::from_utf8_lossy(&session).into_owned());
+    match (&state.screen.refused, &state.screen.first) {
+        (Some(refused), _) => Err(refused.clone()),
+        (None, None) => Err((404, "404 page not found\n".to_string())),
+        (None, Some(_)) => Ok(()),
+    }
+}
+
+/// The stream of a session's screen past its head: the lines it begins with,
+/// then every one said since, each through `write`, until it says why it
+/// ended, the yard cuts it or its client hangs up.
+fn screen_stream(
+    conn: &mut Wire,
+    shared: &Shared,
+    mut write: impl FnMut(&mut Wire, &str) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut reader = conn.try_clone()?;
+    let mut state = shared.state.lock().unwrap();
+    let mut lines = state.screen.first.clone().unwrap_or_default();
+    let mut heard = state.screen.said.len();
+    let number = state.screen.opened;
+    state.screen.opened += 1;
+    state.screen.open += 1;
+    let done = loop {
+        lines.extend(state.screen.said[heard..].iter().cloned());
+        heard = state.screen.said.len();
+        let cut = state.stopped || number < state.screen.cut;
+        drop(state);
+        let mut done = None;
+        for line in lines.drain(..) {
+            let ended = serde_json::from_str::<Value>(&line).is_ok_and(|l| !l["ended"].is_null());
+            let wrote = write(conn, &format!("{line}\n")).and_then(|()| conn.flush());
+            if wrote.is_err() || ended {
+                done = Some(wrote);
+                break;
+            }
+        }
+        if done.is_none() && (cut || reader.hung_up()) {
+            done = Some(Ok(()));
+        }
+        state = shared.state.lock().unwrap();
+        if let Some(done) = done {
+            break done;
+        }
+        if state.screen.said.len() == heard {
+            state = shared.changed.wait_timeout(state, LOOK).unwrap().0;
+        }
+    };
+    state.screen.open -= 1;
+    done
+}
+
+/// The sealed events stream: the answer's records as events cross,
+/// each event a line of the joined plaintext, the first record
+/// holding the sealed head. It ends as the plain stream ends: cut on
+/// the yard's stop or its device's removal, with no final record.
+fn sealed_stream(
+    conn: &mut Wire,
+    shared: &Shared,
+    session: &Arc<e2e::Session>,
+    call: &[u8; e2e::CALL_SIZE],
+    binding: &e2e::FirstBinding,
+    after: u64,
+    token: &str,
+) -> io::Result<()> {
+    let mut sealer = sealed_head(conn, session, call, binding)?;
     let mut reader = conn.try_clone()?;
     let mut state = shared.state.lock().unwrap();
     state.streams.push(after);
@@ -1942,6 +2125,19 @@ fn serve_one(conn: Wire, shared: &Shared, listener: bool) -> io::Result<()> {
             .unwrap_or(0);
         return stream(conn, shared, after, token);
     }
+    if let Some(asked) = target.strip_prefix("/screen?session=") {
+        if let Err((status, words)) = screen_asked(shared, asked) {
+            return plain(&mut conn, &format!("{status} X"), "text/plain", &words);
+        }
+        write!(
+            conn,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n"
+        )?;
+        conn.flush()?;
+        return screen_stream(&mut conn, shared, |conn, line| {
+            write!(conn, "{:x}\r\n{line}\r\n", line.len())
+        });
+    }
     if let Some(hash) = target.strip_prefix("/blobs/") {
         let blob = {
             let mut state = shared.state.lock().unwrap();
@@ -2146,6 +2342,7 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
         None if method == "DepotFile" => depot_file(&mut state, &args),
         None => line_write(&mut state, method, &args)
             .or_else(|| group_write(&mut state, method, &args))
+            .or_else(|| crew_write(&mut state, method, &args))
             .or_else(|| route_write(&mut state, method, &args)),
     };
     Some(scripted.or(written).unwrap_or_else(|| Reply {
@@ -3073,6 +3270,162 @@ fn line_route(route: &Value, depot: &str, groups: &Value) -> Value {
     })
 }
 
+/// What a session of the crew member `member` runs on, as the yard works it
+/// out: its row of the scripted `Crew`, whose `runs` (the stand-in's own key)
+/// holds what `Crew` does not tell a window (`args`, `fallback_model`,
+/// `provider`, `logins`), and its kind's of the scripted `Providers`, whose
+/// `burns` and whose presets' `args` are the stand-in's own too.
+fn crew_runs(member: &Value, kinds: &Value) -> Value {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    let kind = match text(&member["kind"]) {
+        kind if kind.is_empty() => "claude".to_string(),
+        kind => kind,
+    };
+    let known = (kinds.as_array().into_iter().flatten()).find(|row| row["kind"] == kind.as_str());
+    let runs = &member["runs"];
+    let args = match runs["args"].is_array() {
+        true => runs["args"].clone(),
+        false => serde_json::json!([]),
+    };
+    let preset = known
+        .and_then(|known| known["presets"].as_array())
+        .and_then(|presets| presets.iter().find(|preset| preset["args"] == args))
+        .map(|preset| text(&preset["label"]));
+    let provider = match text(&runs["provider"]) {
+        word if word.is_empty() => known.map(|known| text(&known["burns"])).unwrap_or_default(),
+        word => word,
+    };
+    let logins = match runs["logins"].is_array() {
+        true => runs["logins"].clone(),
+        false => serde_json::json!([{"user": "", "way": "program", "account": ""}]),
+    };
+    serde_json::json!({
+        "kind": kind, "model": text(&member["model"]), "effort": text(&member["effort"]),
+        "fallback_model": text(&runs["fallback_model"]), "args": args,
+        "preset": preset.unwrap_or_default(), "provider": provider, "logins": logins,
+    })
+}
+
+/// What the yard answers to `PutCrewSettings` where a test scripted no
+/// answer to it: a call without `expect` is the plan, which answers what the
+/// member runs on and what it would and writes nothing; one with it saves in
+/// the scripted `Crew`, with a `switch` where a session runs. The yard's
+/// checks are the ones the window must meet: a save of more than an effort
+/// alone is refused without `weighed`; a change of kind takes the old kind's
+/// settings away and names a preset where the new kind has any, and no other
+/// change names one; a save is refused where a field of `expect` reads
+/// otherwise now, and is answered where it stands already. None where no
+/// scripted `Crew` has the member, the scripted `Providers` is one from
+/// before the call (no `efforts`), or the call is another.
+fn crew_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
+    if method != "PutCrewSettings" {
+        return None;
+    }
+    let read: Value = serde_json::from_str(&state.answers.get("Providers")?.body).ok()?;
+    let kinds = read["result"]["kinds"].clone();
+    if !(kinds.as_array()?.iter()).any(|kind| kind["efforts"].is_array()) {
+        return None;
+    }
+    let reply = state.answers.get_mut("Crew")?;
+    let mut crew: Value = serde_json::from_str(&reply.body).ok()?;
+    let name = args["crew"].as_str()?;
+    let member = (crew["result"].as_array_mut()?.iter_mut()).find(|row| row["name"] == name)?;
+    let answer = |body: Value| {
+        Some(Reply {
+            status: 200,
+            body: body.to_string(),
+            chunk: None,
+        })
+    };
+    let refuse = |message: String| {
+        answer(serde_json::json!({"error": {"code": "error", "message": message}}))
+    };
+    let expect = &args["expect"];
+    let saves = expect.is_object();
+    let set = args["set"].as_object().cloned().unwrap_or_default();
+    let unset: Vec<&str> = (args["unset"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
+    let mut keys = set.keys().map(String::as_str).chain(unset.iter().copied());
+    if saves && !keys.all(|key| key == "effort") && args["weighed"] != serde_json::json!(true) {
+        return refuse(NOT_WEIGHED.to_string());
+    }
+    let was = crew_runs(member, &kinds);
+    if saves && was == expect["is"] && was != expect["was"] {
+        let switch = member["switch"].clone();
+        return answer(serde_json::json!({"result": {"was": was, "is": was, "switch": switch}}));
+    }
+    let mut now = member.clone();
+    let moves = set.get("kind").is_some_and(|kind| *kind != was["kind"]);
+    let presets = |kind: &Value| {
+        (kinds.as_array().into_iter().flatten())
+            .find(|row| row["kind"] == *kind)
+            .and_then(|row| row["presets"].as_array().cloned())
+            .unwrap_or_default()
+    };
+    if moves {
+        let mut args_now = serde_json::json!([]);
+        let offered = presets(&set["kind"]);
+        if !offered.is_empty() {
+            let picked = offered.iter().find(|row| row["label"] == args["preset"]);
+            let Some(picked) = picked else {
+                return refuse(format!(
+                    "crew member {name}: a change to {} names the permission preset its sessions start with",
+                    set["kind"]
+                ));
+            };
+            args_now = picked["args"].clone();
+        }
+        for key in ["model", "effort"] {
+            now[key] = serde_json::json!("");
+        }
+        let users: Vec<Value> = (was["logins"].as_array().into_iter().flatten())
+            .map(
+                |login| serde_json::json!({"user": login["user"], "way": "program", "account": ""}),
+            )
+            .collect();
+        now["runs"] = serde_json::json!({"args": args_now, "logins": users});
+    } else if !args["preset"].is_null() {
+        return refuse(format!(
+            "crew member {name}: a preset goes with a change of kind"
+        ));
+    }
+    for (key, value) in &set {
+        match key.as_str() {
+            "provider" => now["runs"]["provider"] = value.clone(),
+            key => now[key] = value.clone(),
+        }
+    }
+    for key in unset {
+        match key {
+            "provider" => now["runs"]["provider"] = serde_json::json!(""),
+            key => now[key] = serde_json::json!(""),
+        }
+    }
+    let is = crew_runs(&now, &kinds);
+    if !saves {
+        return answer(serde_json::json!({"result": {"was": was, "is": is, "switch": null}}));
+    }
+    for (half, reads) in [("was", &was), ("is", &is)] {
+        for (field, value) in reads.as_object()? {
+            if *value != expect[half][field] {
+                return refuse(format!(
+                    "crew member {name}: {half}.{field} is {value}, not the {} it was confirmed as: it changed since it was read, so read the change again and confirm that",
+                    expect[half][field]
+                ));
+            }
+        }
+    }
+    let switch = match now["state"] == "running" {
+        true => serde_json::json!({"at": "2026-10-08T09:30:00Z", "by": args["actor"]}),
+        false => Value::Null,
+    };
+    now["switch"] = switch.clone();
+    *member = now;
+    reply.body = crew.to_string();
+    answer(serde_json::json!({"result": {"was": was, "is": is, "switch": switch}}))
+}
+
 /// What the yard answers to `PutRoute` where a test scripted no answer to
 /// it: the `Routes` answer it did script is the yard's routes, and each op
 /// changes it, so that the next read shows the route as it now stands. The
@@ -3327,7 +3680,7 @@ fn depot_file(state: &mut State, args: &Value) -> Option<Reply> {
 const NOT_WEIGHED: &str =
     "this change is weighty: the call says it was weighed, and this one did not";
 
-/// What the yard answers to `PutStageFile` and `PutPrompt`
+/// What the yard answers to `PutStageFile`, `PutDepotFlow` ([`flow_write`]) and `PutPrompt`
 /// where a test scripted no answer to them: the answers to `Line` it did
 /// script are the yard's flows, stage files and prompts, and the write
 /// changes those, so that the next read of the line shows what was written,
@@ -3445,6 +3798,29 @@ fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
             }
             Some(answer(file))
         }
+        "PutDepotFlow" => {
+            // The one line of the depot, whichever scripted answers hold it:
+            // a save changes them all alike.
+            let mut after = None;
+            for (reply, line) in &mut lines {
+                // One whose flows have no digest is from before the call.
+                let flows = line["result"]["flows"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                if line["result"]["depot"] != args["depot"]
+                    || flows.iter().all(|flow| flow["digest"].as_str().is_none())
+                {
+                    continue;
+                }
+                match flow_write(&mut line["result"], args) {
+                    Err(why) => return Some(refusal(&why)),
+                    Ok(flow) => after = Some(flow),
+                }
+                reply.body = line.to_string();
+            }
+            after.map(answer)
+        }
         "PutPrompt" => {
             let (kind, name) = match (args["group"].as_str(), args["crew"].as_str()) {
                 (Some(group), None) => ("group", group),
@@ -3553,6 +3929,190 @@ fn stage_in<'a>(line: &'a mut Value, flow: &str, stage: &str) -> Option<(String,
         .iter_mut()
         .find(|read| read["stage"] == stage)?;
     Some((source, stage))
+}
+
+/// Saves `args` in `line`, a depot's scripted `Line`, and answers the flow as
+/// it now stands. The checks are the ones the window must meet: `weighed`,
+/// the digest the flow was read at, each text's own digest and something in
+/// it, a stage the flow has, and a type with no flow of its own whose texts
+/// come with none. A first save on a flow that is not the store's takes every
+/// flow of the depot into it, each under the depot's own name, and moves
+/// their digests, as a pointer of the depot does. The flow's stages take
+/// what the call says of them and keep who serves them.
+fn flow_write(line: &mut Value, args: &Value) -> Result<Value, String> {
+    if args["weighed"] != true {
+        return Err(NOT_WEIGHED.into());
+    }
+    let depot = args["depot"].as_str().unwrap_or_default().to_string();
+    let kind = args["type"].as_str().unwrap_or_default().to_string();
+    let place = match kind.as_str() {
+        "" => depot.clone(),
+        kind => format!("{kind} beads in {depot}"),
+    };
+    let flows = line["flows"].as_array_mut().ok_or("no flows")?;
+    let typed = |flow: &Value, kind: &str| flow["type"].as_str().unwrap_or_default() == kind;
+    let own = flows.iter().position(|flow| typed(flow, &kind));
+    let from = own
+        .or_else(|| flows.iter().position(|flow| typed(flow, "")))
+        .ok_or("no flow governs it")?;
+    let digest_of = |of: &Value| of.as_str().unwrap_or_default().to_string();
+    if digest_of(&args["read"]) != digest_of(&flows[from]["digest"]) {
+        return Err(format!(
+            "the flow of {place} is not as it was read: the flow changed since, so nothing is saved: read the Line again"
+        ));
+    }
+    let given = &args["flow"];
+    if given.is_null() && args["files"].is_null() {
+        return go_back(flows, &depot, &kind);
+    }
+    if given.is_null() && own.is_none() {
+        return Err(format!(
+            "{place} has no flow of its own for these stage texts: save them with one"
+        ));
+    }
+    let mut flow = flows[from].clone();
+    if own.is_none() {
+        flow["type"] = kind.as_str().into();
+        flow["governs"] = serde_json::json!([{"depot": depot, "type": kind}]);
+        for stage in flow["stages"].as_array_mut().into_iter().flatten() {
+            stage["stage_file"] = Value::Null;
+            stage["open"] = 0.into();
+        }
+    }
+    if !given.is_null() {
+        let had = flow["stages"].as_array().cloned().unwrap_or_default();
+        let named = |stage: &str| had.iter().find(|had| had["stage"] == stage).cloned();
+        flow["stages"] = given["stages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|name| {
+                let name = name.as_str().unwrap_or_default();
+                let mut stage = named(name)
+                    .unwrap_or_else(|| serde_json::json!({"stage": name, "other_routes": []}));
+                let list = |of: &Value| match of[name].is_array() {
+                    true => of[name].clone(),
+                    false => serde_json::json!([]),
+                };
+                stage["next"] = list(&given["transitions"]);
+                stage["outcomes"] = list(&given["outcomes"]);
+                stage["terminal"] = given["terminal"]
+                    .as_array()
+                    .is_some_and(|ends| ends.iter().any(|end| end == name))
+                    .into();
+                // A number of the depot's own gives way where the save
+                // changes the flow's.
+                for (key, of) in [("depot_max", "max"), ("depot_pace", "pace")] {
+                    if stage["role"][of] != given["roles"][name][of] {
+                        stage[key] = Value::Null;
+                    }
+                }
+                stage["role"] = given["roles"][name].clone();
+                stage
+            })
+            .collect();
+    }
+    for file in args["files"].as_array().into_iter().flatten() {
+        let (name, text) = (
+            file["stage"].as_str().unwrap_or_default(),
+            file["text"].as_str().unwrap_or_default(),
+        );
+        let stage = flow["stages"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .find(|stage| stage["stage"] == name)
+            .ok_or_else(|| format!("the flow of {place} has no stage {name}"))?;
+        if text.trim().is_empty() {
+            return Err(format!("the text of stage {name} has nothing in it"));
+        }
+        let standing = stage["stage_file"].clone();
+        let now = standing["text"].as_str().map(|text| {
+            match standing["digest"].as_str().unwrap_or_default() {
+                "" => digest(text),
+                digest => digest.to_string(),
+            }
+        });
+        if let Some(read) = file["read"].as_str()
+            && now.as_deref().unwrap_or("none") != read
+        {
+            return Err(format!(
+                "the text of stage {name} is not as it was read, so nothing is saved: read the Line again"
+            ));
+        }
+        let path = standing["path"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("/home/jo/.yardr/flows/{depot}/{name}.md"));
+        let mut saved = serde_json::json!({"path": path, "text": text, "digest": digest(text)});
+        if let (Some(prior), Some(now)) = (standing["text"].as_str(), now) {
+            saved["prior_text"] = prior.into();
+            saved["prior_digest"] = now.into();
+        }
+        if let Some(why) = ask_warning(text) {
+            saved["warning"] = format!("{path}: {why}").into();
+        }
+        stage["stage_file"] = saved;
+    }
+    let store = |flow: &mut Value| {
+        let kind = flow["type"].as_str().unwrap_or("");
+        flow["name"] = match kind {
+            "" => format!("{depot}.default"),
+            kind => format!("{depot}.{kind}"),
+        }
+        .into();
+        flow["source"] = "store".into();
+    };
+    let first = flow["source"] != "store" || own.is_none();
+    if first {
+        store(&mut flow);
+    }
+    let at = own.unwrap_or(flows.len());
+    match own {
+        Some(at) => flows[at] = flow,
+        None => flows.push(flow),
+    }
+    if first {
+        flows
+            .iter_mut()
+            .filter(|flow| flow["source"] != "store")
+            .for_each(store);
+        let moved = digest(&flows[at].to_string());
+        for flow in flows.iter_mut() {
+            flow["digest"] = digest(&format!("{moved}{}", flow["name"])).into();
+        }
+    }
+    let now = digest(&flows[at].to_string());
+    flows[at]["digest"] = now.into();
+    Ok(flows[at].clone())
+}
+
+/// Goes back in `flows`, a depot's scripted ones: with no `kind` every flow
+/// that stands in front of a file follows that file again, under its name in
+/// the repository, and with one the flow of that type goes, whose beads follow
+/// the depot's own, which is the answer. A test scripts what the yard refuses.
+fn go_back(flows: &mut Vec<Value>, depot: &str, kind: &str) -> Result<Value, String> {
+    if kind.is_empty() {
+        let mut went = false;
+        for flow in flows.iter_mut().filter(|flow| flow["shadows"].is_object()) {
+            let shadow = flow["shadows"].take();
+            let file = shadow["file"].as_str().unwrap_or_default();
+            let name = file.trim_start_matches(".yardr/flows/");
+            flow["name"] = name.trim_end_matches(".flow").into();
+            flow["source"] = shadow["source"].clone();
+            flow["differs_from_repo"] = false.into();
+            went = true;
+        }
+        if !went {
+            return Err(format!(
+                "no flow of the yard stands in front of a file of depot {depot}'s repository, so there is nothing to go back to"
+            ));
+        }
+    } else {
+        flows.retain(|flow| flow["type"] != kind);
+    }
+    let own = flows.iter().find(|flow| flow["type"] == "");
+    Ok(own.cloned().unwrap_or_default())
 }
 
 /// Every prompt in a scripted answer to `Line` that is `name`'s: a group's,
@@ -4021,6 +4581,22 @@ impl Router {
         });
     }
 
+    /// The edge did not reach the yard: every request past the session
+    /// check is answered 502, as while the router or the yard behind it
+    /// is replaced, reaching no yard.
+    pub fn bad_gateway(&self, why: &str) {
+        *self.shared.edge_refusal.lock().unwrap() = Some(EdgeRefusal {
+            status: 502,
+            refusal: None,
+            why: why.to_string(),
+        });
+    }
+
+    /// The edge carries again: what it refused is let through.
+    pub fn back(&self) {
+        *self.shared.edge_refusal.lock().unwrap() = None;
+    }
+
     /// Past what the link holds: every request past the session check
     /// is refused with the edge's own 429, as the router's refuseCall
     /// for a link holding as many open calls and streams as the edge
@@ -4170,11 +4746,13 @@ fn serve_edge(conn: TcpStream, target: &str, origin: &str, shared: &EdgeShared) 
     }
     // Past the session check, the edge's own refusal where one stands
     // in: 403 with no header, 503 with away, 504 with none, 429 with
-    // busy. The yard hears nothing of the request.
+    // busy, 502 where the yard was not reached. The yard hears nothing
+    // of the request.
     if let Some(refusal) = shared.edge_refusal.lock().unwrap().clone() {
         let body = format!("{{\"error\":\"edge: {}\"}}\n", refusal.why);
         let reason = match refusal.status {
             403 => "Forbidden",
+            502 => "Bad Gateway",
             503 => "Service Unavailable",
             504 => "Gateway Timeout",
             429 => "Too Many Requests",

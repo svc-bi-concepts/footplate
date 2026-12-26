@@ -1451,6 +1451,8 @@ impl Footplate {
                     },
                     hang: self.panel_spots.hang(&selector, EDIT_TALL),
                     selector,
+                    part: "agents edit",
+                    act: "Save",
                     wide: ROUTE_WIDE,
                     changes,
                     weight: call.is_some().then_some(ROUTE_WEIGHT_LINE),

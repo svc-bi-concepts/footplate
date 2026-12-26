@@ -193,6 +193,7 @@ impl Footplate {
             Layer::NewGroup,
             Layer::Assign,
             Layer::Triage,
+            Layer::Search,
         ])
     }
 

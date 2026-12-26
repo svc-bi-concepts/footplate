@@ -232,7 +232,7 @@ const SHEETS: [(KeysView, &[&str]); 20] = [
     (KeysView::Grants, &["FootplateAgents"]),
     (KeysView::Teammates, &["FootplateAgents", "Footplate"]),
     (KeysView::Pairing, &["FootplateAgents", "Footplate"]),
-    (KeysView::Edge, &["FootplateAgents"]),
+    (KeysView::Phone, &["FootplateAgents", "Footplate"]),
     (KeysView::Yard, &["FootplateNoLine"]),
     (KeysView::Timetable, &["FootplateNoLine"]),
     (KeysView::Build, &["FootplateNoLine", "Footplate"]),
@@ -427,6 +427,11 @@ fn the_cheatsheets_name_the_keys_that_are_bound_and_no_other(cx: &mut TestAppCon
                 vec!["FootplateInline", "FootplateThread"],
             ),
             (
+                "crew run".to_string(),
+                keys::run_keys(mac).to_vec(),
+                vec!["FootplateThread"],
+            ),
+            (
                 "line view".to_string(),
                 keys::line_view_keys(mac).to_vec(),
                 vec!["FootplateLineView"],
@@ -437,6 +442,7 @@ fn the_cheatsheets_name_the_keys_that_are_bound_and_no_other(cx: &mut TestAppCon
                 let shown = shortcuts::Shown {
                     view,
                     drawer,
+                    run: false,
                     inline: false,
                     plugin: false,
                     depot: None,

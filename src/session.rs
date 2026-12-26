@@ -407,12 +407,16 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
         ),
     };
     // Who the grants view is offered to: the yard's operator, and no one
-    // else. Its settings unreadable, the window still opens, with no
-    // grants row; a yard from before the call has no grants to serve. The
-    // yard serves the list to no device that comes down the link from its
-    // edge, so a hosted yard is not asked for it, and one that refuses it
-    // so after all is no error either: the grants are read on its machine.
-    let settings = client.settings().unwrap_or_default();
+    // else. Every yard serves the settings that say who that is to every
+    // device, a member's too (leaving out the keys that are not theirs),
+    // so a read of them that fails is a fault of the moment: the state read
+    // fails with it and is tried again, where reading on would take the
+    // operator's window for a member's and say nothing. A yard from before
+    // the grants call has none to serve. The yard serves the list to no
+    // device that comes down the link from its edge, so a hosted yard is
+    // not asked for it, and one that refuses it so after all is no error
+    // either: the grants are read on its machine.
+    let settings = client.settings()?;
     let operator = settings.operator.clone();
     let is_operator = !operator.is_empty() && operator == user.name;
     let switches = match is_operator {
@@ -521,6 +525,7 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
         teammates_notice,
         teammates_too_old,
         near,
+        own_address: settings.own_address(),
         edge: None,
         pairing,
         pairing_notice,
@@ -1221,10 +1226,10 @@ mod tests {
     }
 
     /// Anywhere but the operator's, the window reads no teammates: not
-    /// for another user, not where the yard names no operator, and not
-    /// where its settings could not be read. But the operator's window
-    /// of a hosted yard is asked: the teammates come down the link from
-    /// its edge, as an approval does. The window still opens.
+    /// for another user, and not where the yard names no operator. But
+    /// the operator's window of a hosted yard is asked: the teammates
+    /// come down the link from its edge, as an approval does. The window
+    /// still opens.
     #[test]
     fn load_reads_no_teammates_where_the_window_is_not_the_operator_s() {
         let yard = Yard::start();
@@ -1254,12 +1259,6 @@ mod tests {
         assert!(state.operator.is_empty());
         assert!(state.teammates.is_empty());
         assert!(yard.asked("Teammates").is_empty());
-
-        // Unreadable settings: the window still opens, with no teammates.
-        yard.answer_nothing("Settings");
-        let state = load(&yard.client(), "ada").unwrap();
-        assert!(state.operator.is_empty());
-        assert!(state.teammates.is_empty());
 
         // The operator's window of a hosted yard: asked down the link,
         // and answered, where the grant list is not.
@@ -1393,15 +1392,15 @@ mod tests {
     }
 
     /// Anywhere but the operator's, the window reads no grants: not for
-    /// another user, not where the yard names no operator, and not where
-    /// its settings could not be read. Nor does the operator's window of a
-    /// hosted yard: the yard serves the list to no request that comes down
-    /// the link from its edge, so it is not asked, where the same yard
-    /// asked at its address with no edge before it is. That yard does serve
-    /// a session's screen down that link to the operator's paired device, so
-    /// the state offers it there as anywhere, and a yard from before that,
-    /// which refuses the read in the words of `screen_over_the_link`, is the
-    /// refusal's to teach. The window still opens.
+    /// another user, and not where the yard names no operator. Nor does the
+    /// operator's window of a hosted yard: the yard serves the list to no
+    /// request that comes down the link from its edge, so it is not asked,
+    /// where the same yard asked at its address with no edge before it is.
+    /// That yard does serve a session's screen down that link to the
+    /// operator's paired device, so the state offers it there as anywhere,
+    /// and a yard from before that, which refuses the read in the words of
+    /// `screen_over_the_link`, is the refusal's to teach. The window still
+    /// opens.
     #[test]
     fn load_reads_no_grants_where_the_window_is_not_given_them() {
         let yard = Yard::start();
@@ -1431,12 +1430,6 @@ mod tests {
         assert!(state.operator.is_empty());
         assert!(state.grants.is_empty());
         assert!(yard.asked("SourceGrants").is_empty());
-
-        // Unreadable settings: the window still opens, with no grants.
-        yard.answer_nothing("Settings");
-        let state = load(&yard.client(), "ada").unwrap();
-        assert!(state.operator.is_empty());
-        assert!(state.grants.is_empty());
 
         // The operator's window of a hosted yard: no call, no notice, and
         // the pane says where they are read. The same yard at its address,
@@ -1492,6 +1485,24 @@ mod tests {
         assert!(hosted.grants_on_the_yard);
         assert!(!hosted.screen_on_the_yard);
         assert_eq!(yard.asked("SourceGrants"), vec![json!({})]);
+    }
+
+    /// Settings that cannot be read fail the state read, for the operator
+    /// and for another user alike: an empty operator would read as a yard
+    /// that has none, and the operator's window as a member's.
+    #[test]
+    fn load_fails_where_the_settings_cannot_be_read() {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer_nothing("Settings");
+        let operator = load(&yard.client(), "jo").unwrap_err();
+        assert!(matches!(operator, Trouble::Yard(_)), "{operator:?}");
+        yard.answer(
+            "GetUser",
+            r#"{"result": {"name": "ada", "cursor": 9, "notification_cursor": 4}}"#,
+        );
+        let member = load(&yard.client(), "ada").unwrap_err();
+        assert!(matches!(member, Trouble::Yard(_)), "{member:?}");
     }
 
     /// A yard at an address: the window is for the user its token is of,
@@ -2235,6 +2246,30 @@ mod tests {
         assert_eq!(state.head, 20);
         streams_opened(&yard, 2);
         assert_eq!(yard.streams_asked(), vec![20, 20]);
+    }
+
+    /// Settings that cannot be read on a read back are a yard that is down,
+    /// which leaves the window with the yard as last seen, and the next
+    /// read tells it the operator again: no state in between has none.
+    #[test]
+    fn a_read_back_whose_settings_fail_is_down_then_up_with_the_operator() {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let rx = following(&yard, WATCH);
+        // The yard is lost: the stream ends and the yard does not say its
+        // head. On the first read back its settings fail too.
+        let failed = r#"{"error": {"code": "error", "message": "no"}}"#;
+        yard.answer_once_status("Head", 200, failed);
+        yard.answer_once_status("Settings", 200, failed);
+        yard.end_streams();
+        let update = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(update, Update::Down(..)), "{update:?}");
+        let Update::Up(state) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+            panic!("the state read on the next try")
+        };
+        assert_eq!(state.operator, "jo");
+        // The first state, the read back that failed, and the one after it.
+        assert_eq!(yard.asked("Settings").len(), 3);
     }
 
     /// An event that cannot be read ends the stream, and the stream opened

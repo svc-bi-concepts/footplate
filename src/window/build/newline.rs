@@ -11,12 +11,15 @@
 //! toast's, and ⌘Z) points the depot back at the flow it followed and removes
 //! the new one, but not one that was changed since; stage files a copy
 //! brought stay on disk, since yardr has no command that removes one.
+//! A yard at an address makes a flow for beads that have none of their own in
+//! one call, where it takes a flow whole (`given_name`), under the name it
+//! gives it; for any other line its yardmaster is asked.
 use std::fs;
 
 use super::super::commands;
 use super::super::metrics::LINES_SIDE;
 use super::*;
-use crate::api::{Client, FlowDepot};
+use crate::api::{Client, FlowDepot, FlowSave, FlowText};
 use crate::setup::{ListedFlow, Yardr};
 
 /// What the Starts as list says for the smallest line.
@@ -192,6 +195,58 @@ pub(super) fn store_line(
     Ok((text, files))
 }
 
+/// The name a yard gives the flow it makes for the beads of `kind` in `depot`.
+fn given(depot: &str, kind: &str) -> String {
+    match kind {
+        "" => format!("{depot}.default"),
+        kind => format!("{depot}.{kind}"),
+    }
+}
+
+/// The save that makes what is `wanted` at a yard of another machine, held to
+/// the line as it is now. `from` is the depot whose line has the flow it is a
+/// copy of.
+fn far_line(client: &Client, wanted: &Wanted, from: Option<&str>) -> Result<FlowSave, String> {
+    let Wanted { depot, kind, .. } = wanted;
+    let read = |depot: &str| {
+        (client.line(depot)).map_err(|err| format!("The line could not be read: {err}"))
+    };
+    let line = read(depot)?;
+    if let Some(flow) = line.flows.iter().find(|flow| flow.flow_type == *kind) {
+        // Its stages would be written over, and are seen nowhere here.
+        return Err(format!("They follow {} by now", flow.name));
+    }
+    let governs = line.flows.iter().find(|flow| flow.flow_type.is_empty());
+    let over = governs.map_or("none".to_string(), |flow| flow.digest.clone());
+    let (text, files) = match from {
+        None => (model::smallest_flow_json(), Vec::new()),
+        Some(from) => {
+            let other = (from != depot).then(|| read(from)).transpose()?;
+            let flows = &other.as_ref().unwrap_or(&line).flows;
+            let gone = || format!("{from} follows no flow {} now", wanted.copy);
+            let copy = (flows.iter().find(|flow| flow.name == wanted.copy)).ok_or_else(gone)?;
+            let files = copy.stages.iter().filter_map(|stage| {
+                let text = &stage.stage_file.as_ref()?.text;
+                (!text.trim().is_empty()).then(|| FlowText {
+                    stage: stage.stage.clone(),
+                    text: text.clone(),
+                    // One left behind by an older flow of the name is written
+                    // over: no line tells of it.
+                    read: String::new(),
+                })
+            });
+            (model::line_flow_json(&copy.stages), files.collect())
+        }
+    };
+    Ok(FlowSave {
+        depot: depot.clone(),
+        bead_type: kind.clone(),
+        read: over,
+        flow: serde_json::from_str(&text).ok(),
+        files,
+    })
+}
+
 /// Makes the flow and points the depot at it. The depot is pointed last, so
 /// that no bead meets half a line, and a refusal on the way takes the new flow
 /// back out.
@@ -260,6 +315,16 @@ impl Footplate {
     /// Whether this window may give a depot a line, or ask for one.
     pub(crate) fn makes_lines(&self) -> bool {
         self.line_changes().is_some()
+    }
+
+    /// The name the yard at an address gives the line that is asked for, where
+    /// it makes it itself: for beads that have no flow of their own. One they
+    /// have is not written over from here.
+    fn given_name(&self, depot: &str, kind: &str) -> Option<String> {
+        let model = self.model.as_ref().filter(|model| model.takes_lines())?;
+        let read = model.depot(depot).filter(|depot| depot.error.is_empty())?;
+        let free = !read.flows.iter().any(|flow| flow.flow_type == kind);
+        (self.line_asked() && free).then(|| given(depot, kind))
     }
 
     /// The form, while the flow it was opened over is open in Build, or the
@@ -453,13 +518,19 @@ impl Footplate {
 
     /// Gives the Starts as list its choices at the start of a frame.
     pub(super) fn sync_new_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let given = (self.build_new_line.as_ref()).is_some_and(|form| {
+            let kind = form.kind.read(cx).value();
+            self.given_name(&form.depot, kind.trim()).is_some()
+        });
         let Some(form) = &mut self.build_new_line else {
             return;
         };
-        let store: Vec<String> = (form.flows.iter().flatten().flatten())
-            .filter(|flow| flow.source == "store")
+        // A yard that takes a line whole copies one of a repository as well.
+        let mut store: Vec<String> = (form.flows.iter().flatten().flatten())
+            .filter(|flow| flow.source == "store" || given)
             .map(|flow| flow.name.clone())
             .collect();
+        store.dedup();
         let choices = starts_choices(&store, "new line");
         let chosen = form.copy.clone();
         form.starts
@@ -485,8 +556,11 @@ impl Footplate {
             Some(Err(why)) => return Err(why.clone()),
             Some(Ok(flows)) => flows,
         };
-        kind_held(form.kind.read(cx).value().trim())?;
-        name_held(&form.field.read(cx).value(), flows)?;
+        let kind = form.kind.read(cx).value();
+        kind_held(kind.trim())?;
+        if self.given_name(&form.depot, kind.trim()).is_none() {
+            name_held(&form.field.read(cx).value(), flows)?;
+        }
         match self.line_filing || self.reconnecting() || !self.makes_lines() {
             true => Err(String::new()),
             false => Ok(()),
@@ -510,6 +584,10 @@ impl Footplate {
             name: form.field.read(cx).value().to_string(),
             copy: form.copy.clone(),
         };
+        if let Some(name) = self.given_name(&wanted.depot, &wanted.kind) {
+            let field = form.field.clone();
+            return self.make_far_line(Wanted { name, ..wanted }, field, cx);
+        }
         if self.line_asked() {
             self.build_new_line = None;
             let asked = model::LineAsked::Made {
@@ -525,6 +603,46 @@ impl Footplate {
         self.write_line(
             ("Not made", Some(form.field.clone())),
             move |client, yardr| Ok(make_line(client, yardr, &wanted, over)?.applied()),
+            Some(open),
+            cx,
+        );
+    }
+
+    /// Makes the line at a yard of another machine, in one call. It has no
+    /// Undo: Build's way back to the depot's own flow is one.
+    fn make_far_line(&mut self, wanted: Wanted, field: Entity<InputState>, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let follows = |depot: &&FlowDepot| depot.flows.iter().any(|f| f.name == wanted.copy);
+        let own = model.depot(&wanted.depot).filter(follows);
+        let from = own.or_else(|| model.depots().iter().find(follows));
+        let from = from.map(|depot| depot.name.clone());
+        let open = Selected::Flow(
+            wanted.depot.clone(),
+            wanted.name.clone(),
+            wanted.kind.clone(),
+        );
+        self.write_line_with(
+            ("Not made", Some(field)),
+            move |client, me| {
+                let save = far_line(client, &wanted, from.as_deref())?;
+                client.put_depot_flow(&save, me, true).map_err(|err| {
+                    match model::answer_lost(&err) {
+                        true => format!("No answer came, and it may have been made: {err}"),
+                        false => err.to_string(),
+                    }
+                })?;
+                let made = model::LineRestore {
+                    depot: wanted.depot,
+                    flow_type: wanted.kind,
+                    flow: wanted.name,
+                    text: String::new(),
+                    previous: None,
+                    back: Selected::Arrivals,
+                };
+                Ok(made.applied())
+            },
             Some(open),
             cx,
         );
@@ -553,7 +671,7 @@ impl Footplate {
     /// gone elsewhere meanwhile; with none, what is open stays.
     pub(super) fn write_line(
         &mut self,
-        (failure, field): (&'static str, Option<Entity<InputState>>),
+        form: (&'static str, Option<Entity<InputState>>),
         write: impl FnOnce(&Client, &Yardr) -> Result<model::Notice, String> + Send + 'static,
         open: Option<Selected>,
         cx: &mut Context<Self>,
@@ -561,6 +679,17 @@ impl Footplate {
         let Some(yardr) = self.station_cli() else {
             return;
         };
+        self.write_line_with(form, move |client, _| write(client, &yardr), open, cx)
+    }
+
+    /// The same by the yard's own calls, as the person `write` is told.
+    fn write_line_with(
+        &mut self,
+        (failure, field): (&'static str, Option<Entity<InputState>>),
+        write: impl FnOnce(&Client, &str) -> Result<model::Notice, String> + Send + 'static,
+        open: Option<Selected>,
+        cx: &mut Context<Self>,
+    ) {
         let from = self.stood();
         self.overview_opened = false;
         self.line_filing = true;
@@ -580,7 +709,7 @@ impl Footplate {
         self.ask_in(
             session,
             cx,
-            move |client, _| write(client, &yardr),
+            move |client, me| write(client, me),
             move |this, result, cx| {
                 let result =
                     result.map_err(|why| format!("{failure}: {}.", why.trim_end_matches('.')));
@@ -754,6 +883,7 @@ impl Footplate {
         };
         let kind = form.kind.read(cx).value().trim().to_string();
         let held = self.new_line_held(form, cx);
+        let given = self.given_name(&form.depot, &kind);
         let unread = matches!(form.flows, Some(Err(_)));
         // What holds it is of what is typed, not of what is on its way.
         let why = held
@@ -822,7 +952,19 @@ impl Footplate {
                     .child(
                         column("Name")
                             .debug_selector(|| "new line name".to_string())
-                            .child(kit_input(&form.field).disabled(form.sending)),
+                            .map(|el| match &given {
+                                // The yard names it, so there is nothing to type.
+                                Some(name) => el.child(
+                                    div()
+                                        .debug_selector({
+                                            let at = format!("new line given {name}");
+                                            move || at.clone()
+                                        })
+                                        .text_size(rems(TYPE_BODY))
+                                        .child(name.clone()),
+                                ),
+                                None => el.child(kit_input(&form.field).disabled(form.sending)),
+                            }),
                     )
                     .child(
                         column("Bead type")
@@ -883,6 +1025,7 @@ impl Footplate {
                                     "new line make",
                                     match form.sending {
                                         true => "Making…",
+                                        false if given.is_some() => "Make Line",
                                         false => self.line_act("Make Line"),
                                     },
                                 )

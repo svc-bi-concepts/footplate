@@ -12,6 +12,8 @@ use std::time::Instant;
 use gpui::{Pixels, Task};
 
 use super::count_words;
+use super::feedback::Feedback;
+use super::search::Search;
 use crate::api::{self, Client};
 use crate::fetch::Seen;
 use crate::model::{FlowView, MailKey, MailPart, MailRows, Mode, Model, Outcome, Selected};
@@ -19,6 +21,23 @@ use crate::session;
 use crate::settings;
 use crate::setup;
 use crate::voice::{Caption, Queue, Speaking, State, Voice};
+
+/// What the open crew member did last, which the line at the foot of their
+/// conversation ends with, and when the yard is asked for it again. It
+/// stands apart from the line: the line's own change starts the count of
+/// seconds again, and an act replaced by the next must not.
+#[derive(Default)]
+pub(crate) struct CrewAct {
+    pub(crate) words: Option<String>,
+    /// Which line the act is of, counted as the line changes: an answer to
+    /// what was asked for an earlier one is dropped.
+    pub(crate) line: u64,
+    /// A call is out, for this line or an earlier one: there is never a
+    /// second beside it.
+    pub(crate) asking: bool,
+    /// When the yard is asked next; none is as soon as may be.
+    pub(crate) due: Option<Instant>,
+}
 
 /// A pairing's code as it was typed where the yard's address is known
 /// already: what a pairing's QR code holds may be given for it, and is
@@ -289,6 +308,14 @@ pub(crate) struct About {
     pub(crate) seen: Option<Seen>,
 }
 
+/// What a dialog that was shut had in it, for the kit to draw while it fades.
+/// The dialog's builder holds it, and drops it as the fade ends.
+pub(crate) enum Left {
+    About(About),
+    Feedback(Feedback),
+    Search(Search),
+}
+
 /// What the status row at the list's head is for the open yard.
 pub(crate) enum SwitchFor {
     /// A yard of this machine: its home, or none for this run's, which
@@ -440,6 +467,28 @@ pub(crate) enum SwitchRead {
     /// There is no yardr, in the lookup's words: nothing of the switch
     /// runs.
     NoYardr(String),
+}
+
+/// What was done in "Use It From Your Phone" while it shows, beyond what
+/// the yard says itself. It goes with the pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PhoneSteps {
+    pub(crate) account: Account,
+    /// The person said their phone has the app.
+    pub(crate) app: bool,
+    /// Starting the yard with the computer was asked for here.
+    pub(crate) login: bool,
+}
+
+/// How far the free account is, as far as the window can know.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Account {
+    #[default]
+    Unasked,
+    /// Its page was opened.
+    Asked,
+    /// The person has one.
+    Had,
 }
 
 /// The open yard being connected to its edge, while its pane shows.

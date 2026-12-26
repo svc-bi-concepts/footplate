@@ -49,6 +49,7 @@ use super::ui::{
 use super::words::begun;
 use super::{Footplate, expanded_text_key};
 use crate::api::{Client, LineFlow, LineGroup, LinePrompt, LineStage, LineStageFile, ReadyStage};
+use crate::line_draft;
 use crate::model::{self, FlowView, Model, PromptOwner, Selected, TextHeld};
 use crate::select;
 use crate::theme::{
@@ -61,6 +62,9 @@ pub(crate) const ASK_YARDMASTER: &str = "Ask Yardmaster";
 /// How a line is changed from this window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum LineChanges {
+    /// On the track alone, until one save writes all of them: a yard that
+    /// takes a flow whole, on any machine (`build/draft.rs`).
+    Draft,
     /// By this machine's yardr, at once.
     Here,
     /// By the yardmaster of a yard at an address, who is asked: such a yard
@@ -106,19 +110,24 @@ impl BuildPick {
 mod add;
 mod command;
 mod delete;
+mod draft;
 mod fromfile;
 mod newline;
 mod prompt;
+mod repo;
+mod role;
 mod runs;
 mod worker;
 pub(super) use add::check_name;
 pub(crate) use add::{BuildPlus, StationForm};
 pub(crate) use command::BuildCmd;
+pub(crate) use draft::LineSheet;
 pub(crate) use fromfile::FileFor;
 pub(crate) use newline::{
     BuildNewLine, NEW_LINE, NEW_LINE_KEY, Stood, Wanted as LineWanted, first_line_depot, flowless,
     followed_flows, make_line, name_held as line_name_held, starts_choices,
 };
+pub(crate) use role::BuildRole;
 mod rename;
 pub(crate) use rename::BuildRename;
 pub(crate) use worker::WorkerEdit;
@@ -377,7 +386,12 @@ impl Footplate {
     /// Puts what is asked of the yardmaster in their line, for the person to
     /// read and send.
     pub(super) fn ask_for_line(&self, asked: model::LineAsked, cx: &mut Context<Self>) {
-        let (words, handle, this) = (asked.words(), self.handle, cx.entity());
+        self.ask_line_words(asked.words(), cx)
+    }
+
+    /// The same with `words` of several.
+    fn ask_line_words(&self, words: String, cx: &mut Context<Self>) {
+        let (handle, this) = (self.handle, cx.entity());
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 this.update(cx, |this, cx| this.open_line_chat(words, window, cx))
@@ -396,7 +410,7 @@ impl Footplate {
             && match self.line_changes() {
                 Some(LineChanges::Here) => true,
                 Some(LineChanges::Asked) => runs,
-                None => false,
+                Some(LineChanges::Draft) | None => false,
             }
     }
 
@@ -447,6 +461,7 @@ impl Footplate {
             self.build_delete = None;
         }
         self.source_details = None;
+        self.line_sheet = None;
         self.build_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.change(cx, |m| m.set_flow_view(view));
     }
@@ -619,6 +634,7 @@ impl Footplate {
         }
         self.sync_build_opening(window);
         self.sync_worker(window, cx);
+        self.sync_role(window, cx);
         self.sync_add(window, cx);
         #[cfg(debug_assertions)]
         if self.build_new_line_pending && self.makes_lines() {
@@ -697,6 +713,9 @@ impl Footplate {
                 .as_ref()
                 .is_some_and(|edit| focused(&edit.field))
             || self.new_line_focused(window, cx)
+            || self.role_open(window, cx)
+            || (self.line_sheet.as_ref())
+                .is_some_and(|sheet| self.line_sheet_stands() && focused(&sheet.typeback))
             || add.is_some_and(|edit| {
                 focused(&edit.field)
                     || focused(&edit.fields.group)
@@ -1076,7 +1095,7 @@ impl Footplate {
         };
 
         let floor = build_floor(pane, rem);
-        let adds = flow.in_store() && self.line_changes().is_some();
+        let adds = self.flow_changes(flow).is_some();
         let rail = build_rail(pane, rem);
         let detail = pane - rail.unwrap_or(0.);
         let naming = self.build_naming(depot, flow, palette, cx);
@@ -1129,7 +1148,9 @@ impl Footplate {
         };
         let covered = editor.is_some();
         let named = naming_line || !(single && (floor || !covered));
-        let sheet = editor.or_else(|| {
+        let sheet = editor.or_else(|| self.build_line_sheet(depot, flow, floor, pane, palette, cx));
+        let covered = covered || sheet.is_some();
+        let sheet = sheet.or_else(|| {
             self.build_source_layer(depot, flow, single && picked.is_some(), pane, palette, cx)
         });
         let mut content = div().relative().flex().flex_1().min_h_0().overflow_hidden();
@@ -1162,7 +1183,9 @@ impl Footplate {
         }
         body.children(unread)
             .when(named, |el| {
-                let source = self.flow_source_line(depot, flow, palette, cx);
+                let source = (self.flow_source_line(depot, flow, palette, cx))
+                    .children(self.repo_gap_line(depot, flow, covered, palette, cx))
+                    .children(self.draft_row(depot, flow, covered, palette, cx));
                 el.child(self.build_name(this, Some(source), covered, palette, cx))
             })
             .child(content.children(sheet))
@@ -1363,7 +1386,7 @@ impl Footplate {
             .flows
             .iter()
             .find(|flow| flow.name == pick.flow && flow.flow_type == pick.flow_type)?;
-        let changes = self.line_changes().filter(|_| read.in_store())?;
+        let changes = self.flow_changes(read)?;
         let reason = model.build_delete_held(&pick.depot, read, &pick.stage);
         let selector = format!("build delete {}", pick.stage);
         let hang = (self.panel_spots).hang(&selector, super::agents::CONFIRM_TALL);
@@ -1384,6 +1407,8 @@ impl Footplate {
             let question =
                 model::build_delete_question(model.depots(), &pick.depot, read, &pick.stage)?;
             let onto = model::build_onto(read, &pick.stage)?.to_string();
+            let act = self.flow_act(read, "Delete");
+            let kind = read.flow_type.clone();
             let edit = model::FlowRestore {
                 added: None,
                 renamed: None,
@@ -1398,7 +1423,7 @@ impl Footplate {
                     .wide(super::agents::EDIT_WIDE)
                     .held(self.line_held()),
                 "delete",
-                self.line_act("Delete"),
+                act,
                 changes == LineChanges::Here,
                 palette,
                 cx,
@@ -1409,6 +1434,14 @@ impl Footplate {
                     }
                     this.cancel_build_delete(cx);
                     match changes {
+                        LineChanges::Draft => {
+                            let stage = edit.stage.clone();
+                            this.build_pick.take_if(|pick| {
+                                (&pick.depot, &pick.stage) == (&edit.depot, &edit.stage)
+                            });
+                            let step = line_draft::Step::Removed { stage };
+                            this.draft_take(&edit.depot, &kind, step, cx)
+                        }
                         LineChanges::Here => this.build_set_flow(edit.clone(), false, cx),
                         LineChanges::Asked => this.ask_for_line(
                             model::LineAsked::StageRemoved {
@@ -1472,6 +1505,9 @@ impl Footplate {
             .flatten()
             .map_or((None, None), |(button, panel)| (Some(button), panel));
         let name = stage.stage.clone();
+        let mark = (self.model.as_ref())
+            .and_then(|model| model.draft(depot, &flow.flow_type))
+            .and_then(|draft| draft.marks().get(&name).copied());
         let tint = match picked {
             true => palette.text_accent,
             false => palette.faint,
@@ -1536,6 +1572,8 @@ impl Footplate {
             .when(picked, |el| el.border_2().border_color(palette.accent))
             // An empty seat, until someone is picked for it.
             .when(seat_free(stage), |el| el.border_dashed())
+            // One that waits for the save of the line.
+            .when(mark == Some("New"), |el| el.border_dashed())
             // The picked one keeps its fill under the pointer.
             .when(!inserting && !picked, |el| {
                 el.group_hover(hover.clone(), |style| {
@@ -1594,6 +1632,10 @@ impl Footplate {
                             })
                             .child(text_measured(&name_selector, name.clone())),
                     )
+                    .children(mark.map(|mark| {
+                        let at = format!("build mark {name} {mark}");
+                        kind_chip(mark, None, palette).debug_selector(move || at.clone())
+                    }))
                     .children(delete),
             )
             .child(who_words)
@@ -1622,7 +1664,7 @@ impl Footplate {
 
 /// What the panel says of a person's stage's members, and of one that names
 /// none.
-const MEMBERS_NOTE: &str = "Who may move a bead out of this stage. A card carries no member list, so it is changed in a terminal.";
+const MEMBERS_NOTE: &str = "Who may move a bead out of this stage. To change it, ask the yardmaster, who puts the change on a card for the operator to approve.";
 const MEMBERS_NONE: &str = "Anyone may move a bead on.";
 
 /// The three runners the yard has, as the panel's Type row names them: the
@@ -1694,7 +1736,8 @@ impl Footplate {
                 && edit.pick.flow_type == flow.flow_type
                 && edit.pick.stage == stage.stage
         });
-        let mut facts = self.build_facts(stage, worker, palette, cx);
+        let mut facts = (self.build_facts(stage, worker, palette, cx))
+            .children(self.role_facts(depot, flow, stage, palette, cx));
         // Where this window can give it one, that stands as a section instead.
         let bare = who == "agents" && group.is_some_and(|group| group.prompt.is_none());
         if bare && !self.adds_prompts() {
@@ -1973,6 +2016,7 @@ impl Footplate {
     ) -> Div {
         let at = StageAt::of(depot, flow, &stage.stage);
         let source = model::line_stage_source(flow);
+        let edits = line_draft::texts_change(flow);
         let file = stage.stage_file.as_ref();
         let talks = |model: &Model| model.can_write(model::YARDMASTER);
         let discuss = self.model.as_ref().is_some_and(talks).then(|| {
@@ -1986,7 +2030,7 @@ impl Footplate {
                 cx.listener(move |this, _, window, cx| this.build_discuss_stage(&pick, window, cx)),
             )
         });
-        let edit = source.editable().then(|| {
+        let edit = edits.then(|| {
             let (opens, shown) = (at.clone(), file.cloned());
             let reading = self.repo_reading(&at);
             let words = match file {
@@ -2045,11 +2089,13 @@ impl Footplate {
             cx,
         );
         let selector = format!("build stagefile {}", stage.stage);
-        match source.editable() {
+        match edits {
             true => {
                 if let Some(saved) = self.stage_file_saved(&at, stage, &selector, palette, cx) {
                     let back = match source {
-                        model::StageSource::Repo(_) => self.repo_restore(&at, &selector, cx),
+                        model::StageSource::Repo(_) if !line_draft::saves_whole(flow) => {
+                            self.repo_restore(&at, &selector, cx)
+                        }
                         _ => self.build_restore(at, file, &selector, cx),
                     };
                     read = read.child(saved).children(back);
@@ -2315,7 +2361,7 @@ impl Footplate {
     }
 
     /// A person's stage's members, one to a line, with what the list is:
-    /// who may move a bead out of the stage, which no card carries.
+    /// who may move a bead out of the stage, which Build does not change.
     fn build_members(&self, group: &LineGroup, palette: Palette) -> Div {
         let mut members = div()
             .debug_selector(|| "build members".to_string())
@@ -2653,10 +2699,12 @@ impl Footplate {
 
     /// The foot of a step of the "+": what Add does or why it is held, then
     /// Cancel and Add, dim where `add` is none.
+    #[allow(clippy::too_many_arguments)]
     fn build_naming_foot(
         &self,
         says: String,
         sending: bool,
+        label: &'static str,
         add: Option<impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static>,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -2687,7 +2735,7 @@ impl Footplate {
                     "build naming add",
                     match sending {
                         true => "Adding…",
-                        false => self.line_act("Add"),
+                        false => label,
                     },
                 )
                 .disabled(add.is_none())

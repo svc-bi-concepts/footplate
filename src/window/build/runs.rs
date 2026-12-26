@@ -119,7 +119,7 @@ fn put(
     match send_edit(client, group, edit, me) {
         Ok(_) => Ok(()),
         Err(err) => {
-            let (why, refused) = save_failed_words(&err);
+            let (why, refused) = save_failed_words(&err, "the group");
             Err(Refused {
                 lost: !refused,
                 ..Refused::from(why)

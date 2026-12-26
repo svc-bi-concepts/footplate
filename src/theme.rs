@@ -230,6 +230,9 @@ pub struct Palette {
     /// The colour of the kit's popover shadow, under what floats over the
     /// window's content: the bar of reactions over a mail.
     pub shadow: Rgba,
+    /// Laid over the window behind a dialog, so that the dialog is the one
+    /// thing to read.
+    pub dim: Rgba,
 }
 
 /// `over` at `share` of its strength over `under`, mixed in sRGB as the
@@ -374,6 +377,7 @@ impl Palette {
                 selection: rgba(0xd3602f55),
                 code: rgba(0xffffff14),
                 shadow: rgba(0x04050766),
+                dim: rgba(0x00000080),
             }
         } else {
             Palette {
@@ -402,6 +406,7 @@ impl Palette {
                 selection: rgba(0xd3602f40),
                 code: rgba(0x0000000f),
                 shadow: rgba(0x1414141f),
+                dim: rgba(0x0000004d),
             }
         }
     }
@@ -447,6 +452,7 @@ pub fn kit_theme(palette: Palette, rem: Pixels, mono: Option<SharedString>) -> T
     colours.popover = hex(palette.raised);
     colours.secondary = hex(palette.raised);
     colours.border = hex(palette.line);
+    colours.overlay = hex(palette.dim);
     colours.input = hex(palette.strong);
     colours.sidebar_border = hex(palette.line);
     // The kit's plain button is the window's bezel: raised, with the
@@ -1232,6 +1238,7 @@ mod tests {
             let mut on_a_mac = KitTheme::default();
             on_a_mac.apply_config(&Rc::new(kit_theme(palette.on(true), px(18.), None)));
             assert_eq!(on_a_mac.list_hover, theme.list_hover, "{look:?}");
+            assert_eq!(theme.overlay, kit(palette.dim), "{look:?}: dim");
             // The rem and the code role at it; the faces footplate's own.
             assert_eq!(theme.font_size, px(18.));
             assert_eq!(theme.mono_font_size, px(18. * 12. / 16.));

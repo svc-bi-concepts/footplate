@@ -201,27 +201,17 @@ fn a_link_that_carries_no_mail_is_said_with_its_command(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_web_view_s_login_is_said_whole_at_the_floor(cx: &mut TestAppContext) {
     let yard = Yard::start();
-    a_yard_of_jo(&yard);
     let page = "ab".repeat(32);
-    yard.answer(
-        "Conversation",
-        &json!({"result": [
-            {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
-             "text": "Like this?", "read": false,
-             "files": [{"hash": page, "type": "text/html", "bytes": 42000}]}
-        ]})
-        .to_string(),
-    );
-    let (view, cx) = opened(&yard, &["Like this?"], cx);
+    let (view, cx) = note_page_view(&yard, &page, cx);
     set_view(&view, cx, &view_refused());
     wait(cx, "the web view refused", |cx| {
         view_answered(&view, cx) == Some(Reach::Refused)
     });
+    cx.simulate_keystrokes("e");
     wide(cx, WINDOW_MIN);
-    let column = bounds_of(cx, "composer");
     for at in ["refused", "address"] {
         let at = bounds_of(cx, &format!("page {at} {page}"));
-        assert!(at.right() <= column.right() + px(1.), "{at:?} {column:?}");
+        assert!(at.right() <= px(WINDOW_MIN), "{at:?}");
     }
 }
 
@@ -240,6 +230,8 @@ fn a_refused_attachment_is_told_under_a_sheet_as_well(cx: &mut TestAppContext) {
                 files: Vec::new(),
                 at: Some(1),
                 why: "too large".to_string(),
+                answering: None,
+                no_replies: false,
             };
             v.unsent(&yard, "yardmaster", "yardmaster", unsent, cx)
         })

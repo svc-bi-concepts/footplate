@@ -35,15 +35,13 @@ use crate::yard::Env;
 /// writes itself, with this machine open; the settings open over a running
 /// yard, each state on its section; the page's card stands expanded at its
 /// end, with the web view taken as answering, so the row carries Open and run.
-/// The mail's conversation opens on the mail, with the web view taken as
-/// answering, so the row carries Open; a click on its image opens it over the
-/// window, and the image state serves the same mail with it open. The
-/// mail-refused state serves that mail with the web view taken as behind a
-/// login; the mail-edge state serves it from a far yard, whose settings the
-/// state writes itself with the edge's browser address as its web view, taken
-/// as answering, with no sandbox origin to ask (the edge serves none, and the
-/// shot calls no host); the yard-connection-edge state opens the Yard view of
-/// that far yard on its Connection. The undelivered conversation opens on the
+/// The mail's conversation opens on the mail, whose page has Save alone; a
+/// click on its image opens it over the window, and the image state serves the
+/// same mail with it open. The yard-connection-edge state opens the Yard view
+/// on the Connection of a far yard, whose settings the state writes itself with
+/// the edge's browser address as its web view, taken as answering, with no
+/// sandbox origin to ask (the edge serves none, and the shot calls no host).
+/// The undelivered conversation opens on the
 /// row the shot names, with the hour's line under the mail. The answered yard
 /// serves the yardmaster's conversation, as the running ones do; the window
 /// opens with the way's fields standing, so the yard answers under them. The
@@ -60,6 +58,12 @@ pub const STATES: &[&str] = &[
     "rail-usage-kept",
     "crew-empty",
     "crew-none",
+    "crew-run",
+    "crew-run-menu",
+    "crew-run-harness",
+    "crew-run-switch",
+    "crew-run-unknown",
+    "crew-run-waits",
     "thread",
     "column",
     "column-hover",
@@ -73,6 +77,7 @@ pub const STATES: &[&str] = &[
     "run-texts",
     "frame",
     "decide",
+    "decide-blocked",
     "decide-triage",
     "decide-menu",
     "decide-ask",
@@ -107,6 +112,7 @@ pub const STATES: &[&str] = &[
     "decide-ran-out",
     "decide-files",
     "decide-files-texts",
+    "decide-words",
     "teammates",
     "teammates-list",
     "teammates-invite",
@@ -175,8 +181,6 @@ pub const STATES: &[&str] = &[
     "mail",
     "image",
     "image-menu",
-    "mail-refused",
-    "mail-edge",
     "refusal",
     "undelivered",
     "answered",
@@ -186,6 +190,10 @@ pub const STATES: &[&str] = &[
     "setup-other",
     "setup-linux",
     "setup-copy",
+    "setup-no-git",
+    "setup-agents",
+    "setup-agents-installed",
+    "setup-blocked",
     "hosted",
     "signedout",
     "away",
@@ -200,6 +208,7 @@ pub const STATES: &[&str] = &[
     "grants",
     "pairing",
     "pairing-new",
+    "phone",
     "edge-connect",
     "pair-ask",
     "pair-qr",
@@ -210,6 +219,7 @@ pub const STATES: &[&str] = &[
     "secret-harness",
     "secret-harness-empty",
     "code-card",
+    "code-card-address",
     "switcher",
     "switcher-shut",
     "switcher-many",
@@ -234,6 +244,7 @@ pub const STATES: &[&str] = &[
     "inline-ask-several",
     "inline-ask-answered",
     "inline-ask-folded",
+    "inline-ask-words",
     "decisions",
     "decisions-filtered",
     "decisions-more",
@@ -328,6 +339,10 @@ pub const STATES: &[&str] = &[
     "about",
     "about-missing",
     "feedback",
+    "search",
+    "search-done",
+    "search-none",
+    "search-old",
     "agents",
     "agents-pane",
     "agents-providers",
@@ -366,7 +381,15 @@ pub const STATES: &[&str] = &[
     "reactions",
     "reactions-hover",
     "reactions-zoom",
+    "letters",
+    "letters-working",
+    "letters-working-cut",
+    "letters-blocked",
+    "letters-pictures",
+    "letters-picture-failed",
+    "letters-sent",
     "reply",
+    "replying",
     "notice",
     "drawer",
     "delivery",
@@ -375,6 +398,7 @@ pub const STATES: &[&str] = &[
     "screen-refused",
     "screen-stopped",
     "screen-wide",
+    "screen-live",
 ];
 
 /// The states that write their own settings file, and refuse one that
@@ -393,7 +417,6 @@ pub const OWN_SETTINGS: &[&str] = &[
     "yard-shell-cards-far-on",
     "page-unset",
     "page-unset-many",
-    "mail-edge",
     "signedout",
     "away",
     "switcher",
@@ -437,7 +460,6 @@ fn own_settings(state: &str) -> Option<OwnSettings> {
         "away" => Some(OwnSettings::Away),
         "page-unset"
         | "page-unset-many"
-        | "mail-edge"
         | "yard-connection-edge"
         | "build-far"
         | "yard-depots-far"
@@ -509,12 +531,102 @@ fn shot_layout(look: u8) -> Vec<u8> {
     out.into_inner()
 }
 
+/// The letters of the `letters` states: see their arm of [`populate`]. The
+/// yard is given the pictures they name.
+fn shot_letters(yard: &Yard, state: &str) -> Vec<Value> {
+    let letter = |seq: u64, from: &str, text: &str, files: Vec<Value>| {
+        let to = if from == "jo" { "yardmaster" } else { "jo" };
+        json!({"seq": seq, "at": format!("2026-10-13T09:{seq}:00Z"), "from": from, "to": to,
+               "text": text, "files": files, "read": true})
+    };
+    if !matches!(state, "letters-pictures" | "letters-picture-failed") {
+        return vec![
+            letter(
+                12,
+                "yardmaster",
+                "The second source is merged to main. Shall I land the draft's edit too?",
+                vec![],
+            ),
+            letter(
+                13,
+                "jo",
+                "Yes, but wait for the gate first: the last two landings came back red on a test that only fails under load, and I would rather have one slow landing than a third round. If it is red again, file the test as its own bead and tell me which one it was.",
+                vec![],
+            ),
+            letter(14, "yardmaster", "It is green. Landing it now.", vec![]),
+            letter(15, "jo", "Thanks", vec![]),
+        ];
+    }
+    let picture = |at: u32, width: u32, height: u32| {
+        let bytes = shot_shape(at, width, height);
+        let hash = format!("{at:02x}").repeat(32);
+        if !(state == "letters-picture-failed" && at == 6) {
+            yard.blob(&hash, &bytes);
+        }
+        json!({"hash": hash, "type": "image/png", "bytes": bytes.len(), "name": format!("{at}.png")})
+    };
+    vec![
+        letter(
+            12,
+            "yardmaster",
+            "The list, before.",
+            vec![picture(1, 640, 400)],
+        ),
+        letter(
+            13,
+            "jo",
+            "A wide one, a tall one and a tiny one.",
+            vec![
+                picture(2, 1200, 120),
+                picture(3, 200, 900),
+                picture(4, 32, 32),
+            ],
+        ),
+        letter(
+            14,
+            "yardmaster",
+            "Every screen of the run.",
+            vec![
+                picture(5, 640, 400),
+                picture(6, 400, 640),
+                picture(7, 500, 500),
+                picture(8, 900, 300),
+                picture(9, 320, 200),
+                picture(10, 120, 700),
+                picture(11, 800, 600),
+            ],
+        ),
+    ]
+}
+
+/// A picture of the size given for the `letters-pictures` state: a frame in
+/// ink along its whole edge, so that a crop would show, over a ground that
+/// goes by `at`.
+fn shot_shape(at: u32, width: u32, height: u32) -> Vec<u8> {
+    let grounds = [[222, 208, 180], [176, 200, 214], [196, 212, 184]];
+    let ground = image::Rgb(grounds[at as usize % grounds.len()]);
+    let edge = (width.min(height) / 16).max(2);
+    let picture = image::RgbImage::from_fn(width, height, |x, y| {
+        match x < edge || y < edge || x >= width - edge || y >= height - edge {
+            true => image::Rgb([60, 58, 54]),
+            false => ground,
+        }
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut out, image::ImageFormat::Png)
+        .expect("a picture in memory writes");
+    out.into_inner()
+}
+
 /// The list the Pages shots read: the newest first once the window sorts
 /// it, as a yard might send it in any order.
 fn shot_page_rows(state: &str) -> String {
-    // Through the edge the yard gives its operator each page's host.
+    // Through the edge the yard gives its operator each page's host; where
+    // the check failed, the page has one too, so that one picture shows the
+    // sentence over an Open that goes to it.
     let host = match state {
-        "pages-edge" => json!("p-41.yardr.page"),
+        "pages-edge" | "pages-check-failed" => json!("p-41.yardr.page"),
         _ => serde_json::Value::Null,
     };
     json!({"result": [
@@ -631,16 +743,16 @@ const SCREEN_SHOT: &str = include_str!("fixtures/screen-claude.ansi");
 /// The screen the `screen-wide` state opens with: that pane's words laid
 /// out as a terminal 200 columns wide draws them, wrapped at its width, its
 /// rules and the nudge's band drawn to its edge. The window the shots open
-/// is narrower than that, so the card scrolls sideways.
+/// is narrower than that, so the pane scrolls sideways.
 const SCREEN_WIDE_SHOT: &str = include_str!("fixtures/screen-wide.ansi");
 
-/// The overlay the `screen` state opens with: the session it reads, one
+/// The session whose screen the `screen` states open with, one
 /// of the shot yard's crew.
 pub(crate) const SCREEN_OPEN: &str = "yardmaster";
 
 /// What a yard from before it served a screen down the link from its edge
 /// says to one asked of it there, as it worded it: the `screen-hosted`
-/// state's answer, which the card answers with where the screen is read, in
+/// state's answer, which the pane answers with where the screen is read, in
 /// no red.
 const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link: this request came down the link from the edge. Read it on the yard's machine. The edge saw the device's token with it: remove the device and add it again (yardr user device rm).";
 
@@ -1509,8 +1621,9 @@ fn groups_shot() -> String {
 /// over a paused group (`codex-builders`, `muse-builders`, `kimi-security`)
 /// and one whose provider has its 5h window used up (`neon-reviewers`, on
 /// Codex), two that end in the yard's own `wait`, a route with a note and
-/// filters of every kind, and the route of the depot `web`'s own and two to
-/// a person's group or a script alone, which the view leaves out.
+/// filters of every kind, the route of the depot `web`'s own, two to a
+/// person's group or a script alone, and two seats', which name a role and no
+/// stage and stand under none.
 /// A depot's line for the Agent groups shots: one stage whose chain names
 /// every agent group that names a prompt, each with a prompt a card can
 /// carry, as the yard reads one it wrote.
@@ -1548,6 +1661,9 @@ fn group_prompts_line(depot: &str) -> String {
 fn routes_shot() -> String {
     json!({"result": [
         {"id": "r-900", "stage": "new", "depot": "web", "group": "builders"},
+        {"id": "r-160", "role": "builder", "group": "builders"},
+        {"id": "r-161", "role": "reviewer", "group": "neon-reviewers",
+         "else": [{"name": "reviewers"}]},
         {"id": "r-101", "stage": "new", "bead_priority": 0, "group": "builders",
          "note": "P0 reserve"},
         {"id": "r-112", "stage": "new", "label": "difficulty:3", "group": "codex-builders",
@@ -1787,7 +1903,7 @@ fn frame_routes_shot() -> String {
 
 /// What the yard says to a screen asked of it in plain HTTP from another
 /// machine, as it words it: the `screen-refused` state's answer, a refusal
-/// of many words that stays red and has to wrap inside the card.
+/// of many words that stays red and has to wrap inside the pane.
 const SCREEN_REFUSAL: &str = "a session's screen is taken over https only, or from the yard's own machine: this request reached the yard's listener in plain HTTP from another machine. Put the proxy or tunnel that ends TLS on the yard's machine, or Read it on the yard's machine. The device's token was sent with it and may have crossed a network in the clear: if it did, remove the device and add it again (yardr user device rm).";
 
 /// What the yard says to a screen asked again once its session has ended:
@@ -1876,6 +1992,9 @@ impl ShotYard {
                 | "setup-other"
                 | "setup-linux"
                 | "setup-copy"
+                | "setup-no-git"
+                | "setup-agents"
+                | "setup-agents-installed"
                 | "hosted"
         ) {
             None
@@ -2219,7 +2338,8 @@ fn stand_voice() -> Talking {
 
 /// The run for `state`: the fake yard serves it, and the run's socket
 /// points there. For `stopped`, `refusal`, `setup`, `setup-terminal`,
-/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy` and `hosted` no yard listens:
+/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy`, `setup-no-git`,
+/// `setup-agents`, `setup-agents-installed` and `hosted` no yard listens:
 /// the socket names a directory that holds none, so the window opens on a
 /// yard that is down, and the switch says the stopped one is stopped. The
 /// refusal shot is the first screen, with the pairing's fields open on it;
@@ -2229,7 +2349,10 @@ fn stand_voice() -> Talking {
 /// the step that lists what the machine has, with a claude that is not
 /// Claude Code; the setup-linux and setup-copy shots are that step on a
 /// Linux box, with herdr to install in one click and with herdr's command
-/// to copy; the hosted shot is
+/// to copy; the setup-no-git shot is the step that asks for a folder, at a
+/// git repository there; the setup-agents shots are the question alone of the
+/// step that asks which agent the person has, with no
+/// agent installed and with one; the hosted shot is
 /// the first screen with the hosted way's fields open on it. The signedout
 /// shot opens the hosted yard south through an edge that no longer knows its
 /// session, so the window opens on the away screen of a yard that is signed
@@ -2411,6 +2534,30 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
             yard.stop();
         });
     }
+    if state == "letters-sent" {
+        // Each letter the window sends is held for a moment, put in the
+        // conversation and taken, as a yard on this machine does within the
+        // letter's motion.
+        let yard = shot.yard.clone().expect("the letters' yard answers");
+        yard.hold_calls("Mail");
+        std::thread::spawn(move || {
+            let mut letters = shot_letters(&yard, "letters-sent");
+            for seq in 16..18 {
+                while yard.calls_held("Mail") == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                let text = yard.asked("Mail").last().unwrap()["text"].clone();
+                letters.push(json!({"seq": seq, "at": chrono::Utc::now().to_rfc3339(),
+                                    "from": "jo", "to": "yardmaster", "text": text, "read": false}));
+                yard.converse("yardmaster", letters.clone());
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                yard.release_calls("Mail");
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                yard.hold_calls("Mail");
+            }
+            yard.release_calls("Mail");
+        });
+    }
     let mut env = env;
     env.socket = socket;
     (env, shot)
@@ -2548,7 +2695,7 @@ fn keep_away_settings(file: &Path, address: &str, look: crate::theme::Look) {
         });
 }
 
-/// The settings the `page-unset`, `page-unset-many`, `mail-edge` and
+/// The settings the `page-unset`, `page-unset-many` and
 /// `yard-connection-edge` shots open: the yard far at its address, with
 /// its device token in a file beside them, as the away shot keeps them, and
 /// the yard knows the device, so the window opens on the yard. The edge
@@ -3154,10 +3301,75 @@ fn with_away_bead(yard: &Yard, mut flows: serde_json::Value) -> serde_json::Valu
     flows
 }
 
+/// The agent of `kind`, one of the four a setup asks about, as doctor has it
+/// where it is not installed: the name people know it by, its program, and
+/// the file yardr pins for it, which goes under the home `home`.
+fn missing_agent(kind: &str, home: &str) -> Value {
+    let (label, provider, known_as, get) = match kind {
+        "claude" => (
+            "Claude Code",
+            "Anthropic",
+            "Claude",
+            "npm install -g @anthropic-ai/claude-code (https://claude.com/claude-code)",
+        ),
+        "codex" => ("Codex", "OpenAI", "ChatGPT", "npm install -g @openai/codex"),
+        "agy" => (
+            "Antigravity",
+            "Google",
+            "Gemini",
+            "https://antigravity.google/download",
+        ),
+        _ => (
+            "Copilot CLI",
+            "GitHub",
+            "Copilot",
+            "npm install -g @github/copilot",
+        ),
+    };
+    json!({
+        "program": kind, "for": "a harness a yard can be created on", "found": false,
+        "optional": true, "get": get, "harness": kind, "harness_login": true,
+        "label": label, "provider": provider, "known_as": known_as,
+        "fetch": {"version": "1.0.0", "url": format!("https://example.com/{kind}"),
+                  "sha256": "00", "size": 1, "path": format!("{home}/.local/bin/{kind}")}
+    })
+}
+
+/// Doctor's answer for the `setup-agents` shots: a Mac with git and herdr,
+/// and of the agents those of `installed`, which come first, as yardr has
+/// them; opencode, where it is one, has no name people know it by.
+pub(crate) fn agents_doctor(installed: &[&str]) -> crate::setup::Doctor {
+    let mut machine = vec![
+        json!({"program": "herdr", "for": "it starts every agent in a pane of its own", "found": true,
+               "path": "/usr/bin/herdr", "server": {"state": "not_running", "output": "no server"}}),
+        json!({"program": "git", "for": "a depot is a git repository", "found": true, "path": "/usr/bin/git"}),
+    ];
+    for kind in installed {
+        machine.push(json!({
+            "program": kind, "for": "a harness a yard can be created on", "found": true,
+            "path": format!("/usr/local/bin/{kind}"), "harness": kind, "label": kind}));
+        if *kind != "opencode" {
+            let agent = machine.last_mut().expect("the agent just listed");
+            let missing = missing_agent(kind, "/Users/jo");
+            for key in ["label", "provider", "known_as", "harness_login"] {
+                agent[key] = missing[key].clone();
+            }
+        }
+    }
+    for kind in ["claude", "codex", "agy", "copilot"] {
+        if !installed.contains(&kind) {
+            machine.push(missing_agent(kind, "/Users/jo"));
+        }
+    }
+    serde_json::from_value(json!({"yard": false, "machine": machine, "faults": []}))
+        .expect("the setup-agents shots' doctor")
+}
+
 /// Doctor's answer for the `setup` shot: git and herdr installed, and
-/// two installed providers with the labels and the model offers the
-/// second step shows. The first run stands at that step with it, having
-/// fetched and run nothing.
+/// two installed agents with the labels and the model offers the
+/// second step shows, of the four a person is asked about. The first run
+/// stands at that step with it, the first of them chosen, having fetched and
+/// run nothing.
 pub(crate) fn setup_doctor() -> crate::setup::Doctor {
     serde_json::from_value(json!({
         "yard": false,
@@ -3167,17 +3379,19 @@ pub(crate) fn setup_doctor() -> crate::setup::Doctor {
             {"program": "git", "for": "a depot is a git repository", "found": true, "path": "/usr/bin/git"},
             {"program": "claude", "for": "a harness a yard can be created on", "found": true,
              "path": "/usr/bin/claude", "harness": "claude", "harness_login": true,
-             "provider": "Anthropic", "label": "Claude Code",
+             "provider": "Anthropic", "label": "Claude Code", "known_as": "Claude",
              "offers": [
                  {"model": "opus", "label": "Opus 5.5", "recommended": "yardmaster"},
                  {"model": "fable", "label": "Fable 5.1"},
                  {"model": "sonnet", "label": "Sonnet 5"}]},
             {"program": "codex", "for": "a harness a yard can be created on", "found": true,
-             "path": "/usr/bin/codex", "harness": "codex",
-             "provider": "OpenAI", "label": "Codex",
+             "path": "/usr/bin/codex", "harness": "codex", "harness_login": true,
+             "provider": "OpenAI", "label": "Codex", "known_as": "ChatGPT",
              "offers": [
                  {"model": "gpt-6-luna", "label": "GPT-6 Luna", "recommended": "yardmaster"},
-                 {"model": "gpt-6-astra", "label": "GPT-6 Astra"}]}
+                 {"model": "gpt-6-astra", "label": "GPT-6 Astra"}]},
+            missing_agent("agy", "/Users/jo"),
+            missing_agent("copilot", "/Users/jo")
         ],
         "faults": []
     }))
@@ -3200,14 +3414,16 @@ pub(crate) fn setup_page() -> crate::setup::Page {
 /// claude on PATH that answers its version flag as another program, in the
 /// shape yardr gives it (the item itself, with what it printed and the way to
 /// fetch the real one, and again among the harnesses that can be fetched), and
-/// a codex that can be fetched. The first run stands at the step that lists
-/// them, having fetched and run nothing, and reads the claude it fetched
-/// before as standing (`FirstRun::shot_needs`).
+/// the other three agents, which can be fetched. The first run stands at the
+/// step that asks which one the person has, with Claude chosen, having
+/// fetched and run nothing, and reads the claude it fetched before as
+/// standing (`FirstRun::shot_needs`).
 pub(crate) fn other_doctor() -> crate::setup::Doctor {
     let claude = json!({
         "program": "claude", "for": "a harness a yard can be created on", "found": false,
         "get": "npm install -g @anthropic-ai/claude-code (https://claude.com/claude-code)",
         "harness": "claude", "harness_login": true, "label": "Claude Code", "provider": "Anthropic",
+        "known_as": "Claude",
         "fetch": {"version": "2.1.296", "url": "https://downloads.claude.ai/claude/2.1.296",
                   "sha256": "00", "size": 1, "path": "/Users/jo/.local/bin/claude",
                   "run": ["install", "2.1.296"]}
@@ -3225,27 +3441,23 @@ pub(crate) fn other_doctor() -> crate::setup::Doctor {
             other,
             {"program": "a harness", "for": "the agent yardr starts: a yard is created on one",
              "found": false, "get": "install one of the agents herdr starts (claude, codex, ...)",
-             "any_of": [
-                 claude,
-                 {"program": "codex", "for": "a harness a yard can be created on", "found": false,
-                  "get": "npm install -g @openai/codex", "harness": "codex",
-                  "harness_login": true, "label": "Codex", "provider": "OpenAI",
-                  "fetch": {"version": "0.160.1", "url": "https://github.com/openai/codex/releases/codex.tar.gz",
-                            "sha256": "00", "size": 1, "path": "/Users/jo/.local/bin/codex",
-                            "member": "codex-aarch64-apple-darwin"}}]}
+             "any_of": [claude, missing_agent("codex", "/Users/jo")]},
+            missing_agent("codex", "/Users/jo"),
+            missing_agent("agy", "/Users/jo"),
+            missing_agent("copilot", "/Users/jo")
         ],
         "faults": ["a harness: not on PATH"]
     }))
     .expect("the setup-other shot's doctor")
 }
 
-/// Doctor's answer for the `setup-linux` and `setup-copy` shots, as yardr
-/// gives it on a Linux box that has nothing but the system's own programs:
+/// Doctor's answer for the `setup-linux`, `setup-copy` and `setup-no-git`
+/// shots, as yardr gives it on a Linux box that has nothing but the system's own programs:
 /// herdr missing, with the command to paste and, where yardr pins a file for
 /// the machine (`pinned`), the file too; git missing, which has a page and
-/// no file; and no harness, which on Linux has no file either. The first
-/// run stands at the step that lists them, having fetched and run nothing
-/// (`FirstRun::shot_needs`).
+/// no file; and none of the four agents, of which Copilot cannot be used,
+/// since the box has no password store. The first run stands at the step
+/// that lists them, having fetched and run nothing (`FirstRun::shot_needs`).
 pub(crate) fn linux_doctor(pinned: bool) -> crate::setup::Doctor {
     let mut herdr = json!({
         "program": "herdr",
@@ -3261,6 +3473,11 @@ pub(crate) fn linux_doctor(pinned: bool) -> crate::setup::Doctor {
             "sha256": "00", "size": 1, "path": "/home/jo/.local/bin/herdr",
             "verified": {"from": "https://herdr.dev/docs/install/", "on": "2026-11-05"}});
     }
+    let mut copilot = missing_agent("copilot", "/home/jo");
+    copilot["fetch"].take();
+    copilot["unavailable"] = json!(
+        "Copilot keeps its sign-in in the computer's password store, and this computer has none."
+    );
     serde_json::from_value(json!({
         "yard": false,
         "machine": [
@@ -3270,7 +3487,11 @@ pub(crate) fn linux_doctor(pinned: bool) -> crate::setup::Doctor {
              "found": false,
              "get": "https://git-scm.com/downloads (on macOS: xcode-select --install)"},
             {"program": "a harness", "for": "the agent yardr starts: a yard is created on one",
-             "found": false, "get": "install one of the agents herdr starts (claude, codex, ...)"}
+             "found": false, "get": "install one of the agents herdr starts (claude, codex, ...)"},
+            missing_agent("claude", "/home/jo"),
+            missing_agent("codex", "/home/jo"),
+            missing_agent("agy", "/home/jo"),
+            copilot
         ],
         "faults": ["herdr: not on PATH"]
     }))
@@ -3424,9 +3645,123 @@ fn serve_pages(yard: &Yard, state: &str) {
     yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(state, html));
 }
 
+/// What the search shot's yard finds of "notes": twelve beads of three depots,
+/// open and closed mixed as the yard orders them, one with a title too long
+/// for its row, a depot, a line and a crew member, and more beads than it
+/// answers.
+fn search_found() -> String {
+    let bead = |id: &str, title: &str, depot: &str, stage: &str, status: &str| {
+        json!({"id": id, "title": title, "depot": depot, "stage": stage,
+               "type": "task", "status": status})
+    };
+    json!({"result": {
+        "beads": [
+            bead("yd-n0te", "Publish the release notes with the build", "yardr", "review", "open"),
+            bead("yd-2xfz", "Notes keep the order they were written in", "yardr", "merged",
+                 "closed"),
+            bead("footplate-ios-87qs", "Draw a bead's notes under its asks", "footplate-ios",
+                 "merged", "closed"),
+            bead("yd-w1nt", "Proof the winter notes against the printed timetable, \
+                  the fares table and the list of stations closed for the works",
+                 "yardr", "siding", "open"),
+            bead("footplate-nm79", "A bead's notes lose their pictures", "footplate", "merged",
+                 "closed"),
+            bead("yd-7d0y", "Let notes carry a file", "yardr", "merged", "closed"),
+            bead("yd-51rc", "Read a session's notes at its start", "yardr", "merged", "closed"),
+            bead("footplate-a509", "Say who wrote each of the notes", "footplate", "new", "open"),
+            bead("yd-ex1b", "Release notes name the beads they are of", "yardr", "merged",
+                 "closed"),
+            bead("footplate-ios-pb2m", "Notes read aloud with their author", "footplate-ios",
+                 "merged", "closed"),
+            bead("yd-89zs", "Ack notes by their number", "yardr", "merged", "closed"),
+            bead("footplate-ycjv", "Notes past the fold stay folded", "footplate", "merged",
+                 "closed"),
+        ],
+        "depots": [{"name": "notes"}],
+        "lines": [{"name": "default", "depot": "notes"}],
+        "crew": [{"name": "notetaker"}],
+        "more": 7, "cut": false,
+    }})
+    .to_string()
+}
+
+/// What the search shots type in the box: words of all four kinds, words
+/// nothing has, and words a yard from before the call refuses.
+pub(crate) fn search_words() -> Option<&'static str> {
+    match std::env::var("FOOTPLATE_SHOT").as_deref() {
+        Ok("search" | "search-done" | "search-old") => Some("notes"),
+        Ok("search-none") => Some("funicular"),
+        _ => None,
+    }
+}
+
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
+/// The yard of the `crew-run` states: that of `crew`, whose yardmaster runs
+/// Claude Code's `claude-opus-5-6` at `high` and can be switched, with a
+/// session for the line and one for sam. In `crew-run-unknown` the yard can
+/// say of no kind but that which subscription it burns; in `crew-run-waits`
+/// a switch stands while the member works.
+fn serve_crew_run(yard: &Yard, state: &str) {
+    let waits = state == "crew-run-waits";
+    let switch = json!({"at": "2026-10-13T09:41:00Z", "by": "jo"});
+    yard.answer(
+        "Crew",
+        &json!({"result": [
+            {"name": "assembly", "enabled": true, "state": "stopped"},
+            {"name": "yardmaster", "enabled": true, "state": "running",
+             "status": if waits { "working" } else { "idle" },
+             "kind": "claude", "model": "claude-opus-5-6", "effort": "high",
+             "switch": if waits { switch } else { Value::Null },
+             "runs": {"args": ["--dangerously-skip-permissions"],
+                "fallback_model": "claude-sonnet-5-6",
+                "logins": [{"user": "", "way": "program", "account": "jo@yard.example"},
+                           {"user": "sam", "way": "env_file", "account": "sam@yard.example"}]}},
+            {"name": "brakeman", "enabled": true, "state": "running", "status": "idle"}]})
+        .to_string(),
+    );
+    let burns = match state {
+        "crew-run-unknown" => "",
+        _ => "codex",
+    };
+    yard.answer(
+        "Providers",
+        &json!({"result": {"kinds": [
+            {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+             "installed": true, "signed_in": "Claude subscription", "burns": "claude",
+             "groups": [], "crew": [{"name": "yardmaster", "model": "claude-opus-5-6",
+                "provider": "claude"}],
+             "models": ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6",
+                "claude-haiku-5-5"],
+             "efforts": ["low", "medium", "high", "xhigh", "max"],
+             "presets": [
+                {"label": "Asks before it acts", "strong": false, "args": [],
+                 "description": "It stops and asks before a command or an edit."},
+                {"label": "Never asks", "strong": true, "args": ["--dangerously-skip-permissions"],
+                 "description": "It runs every command and edit without asking."}]},
+            {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": false,
+             "installed": true, "signed_in": "", "burns": burns, "groups": [], "crew": [],
+             "models": [], "offers": ["gpt-5.5"], "efforts": ["low", "medium", "high"],
+             "presets": [
+                {"label": "Reads only", "strong": false, "args": ["-s", "read-only"],
+                 "description": "It reads the files and asks before anything else."},
+                {"label": "Full access", "strong": true,
+                 "args": ["--dangerously-bypass-approvals-and-sandbox"],
+                 "description": "It runs every command with no sandbox and never asks."}]},
+            {"kind": "kimi", "label": "Kimi", "provider": "Moonshot AI", "in_use": false,
+             "installed": true, "signed_in": "Kimi", "burns": "", "groups": [], "crew": [],
+             "models": [], "offers": ["kimi-k2.5"], "efforts": [], "presets": []}],
+            "providers": [{"name": "claude", "label": "Anthropic"},
+                          {"name": "codex", "label": "OpenAI"}]}})
+        .to_string(),
+    );
+}
+
 fn populate(yard: &Yard, state: &str) {
+    if state.starts_with("crew-run") {
+        populate(yard, "crew");
+        return serve_crew_run(yard, state);
+    }
     if state == "demo" {
         return populate_demo(yard);
     }
@@ -4047,6 +4382,10 @@ fn populate(yard: &Yard, state: &str) {
         | "about"
         | "about-missing"
         | "feedback"
+        | "search"
+        | "search-done"
+        | "search-none"
+        | "search-old"
         | "agents"
         | "agents-pane"
         | "agents-providers"
@@ -4085,7 +4424,8 @@ fn populate(yard: &Yard, state: &str) {
         | "screen-hosted"
         | "screen-refused"
         | "screen-stopped"
-        | "screen-wide" => {
+        | "screen-wide"
+        | "screen-live" => {
             // The conversation reads over two days, with a mail in each
             // sender's group: the yardmaster shot shows the column, the
             // grouping and the separators.
@@ -4136,12 +4476,29 @@ fn populate(yard: &Yard, state: &str) {
             if state == "notice" {
                 yard.answer_nothing("Flows");
             }
+            // The search shots' answers. The old yard is given none, and
+            // says it has no such method.
+            if matches!(state, "search" | "search-done") {
+                yard.answer("Search", &search_found());
+            }
+            if state == "search-none" {
+                yard.answer("Search", r#"{"result": {}}"#);
+            }
             // The captured pane the screen shot opens with.
             if state == "screen" {
                 yard.answer(
                     "SessionScreen",
                     &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
                 );
+            }
+            // The same pane streamed, 400 columns by 120 rows as the yard
+            // streams any, and no more said of it.
+            if state == "screen-live" {
+                let mut text = String::from("\u{1b}[2J");
+                for (row, line) in SCREEN_SHOT.lines().enumerate() {
+                    text.push_str(&format!("\u{1b}[{};1H{line}", row + 1));
+                }
+                yard.screen(&[crate::fake::screen_frame(0, Some((400, 120)), &text)]);
             }
             // That pane read once, and its session ended by the next read,
             // which the window makes by itself.
@@ -4164,7 +4521,7 @@ fn populate(yard: &Yard, state: &str) {
                 );
             }
             // The refusal of a hosted yard from before the screen came
-            // down the link, which the card answers with where the
+            // down the link, which the pane answers with where the
             // screen is read.
             if state == "screen-hosted" {
                 yard.answer(
@@ -4174,7 +4531,7 @@ fn populate(yard: &Yard, state: &str) {
                 );
             }
             // The yard's refusal of a screen asked in plain HTTP, which
-            // the card shows in red.
+            // the pane shows in red.
             if state == "screen-refused" {
                 yard.answer(
                     "SessionScreen",
@@ -4471,10 +4828,10 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
-        "edge-connect" => {
-            // The edge's pane as it waits for the approval, which the
-            // window poses: the yard itself says nothing of it. No asks,
-            // so decisions opens on the pane.
+        "phone" | "edge-connect" => {
+            // "Use It From Your Phone" at its start, and as it waits for the
+            // approval, which the window poses: the yard itself says nothing
+            // of it. No asks, so decisions opens on the pane.
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
@@ -5092,12 +5449,16 @@ fn populate(yard: &Yard, state: &str) {
         | "inline-ask-pictures"
         | "inline-ask-several"
         | "inline-ask-answered"
-        | "inline-ask-folded" => {
+        | "inline-ask-folded"
+        | "inline-ask-words"
+        | "decide-words" => {
             // Cards in the conversation with the yardmaster, named or put here:
             // plain option ask (with recommendation and default line), picture
             // tiles ask, several-pick checkboxes ask, settled/answered asks
             // (answered, taken by default, taken back), and a long 6-option ask
-            // folded past 4 options.
+            // folded past 4 options. `inline-ask-words` is a question whose
+            // recommended pick waits for words, and `decide-words` that
+            // card in Decide.
             let at =
                 |mins: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(mins)).to_rfc3339();
             yard.answer(
@@ -5201,6 +5562,47 @@ fn populate(yard: &Yard, state: &str) {
                                 ],
                                 "recommend": 1, "why": "the dry run passed with no broken links",
                                 "default": [2], "default_at": default_at,
+                                "state": "open"}]}})
+                        .to_string(),
+                    );
+                }
+                "inline-ask-words" | "decide-words" => {
+                    yard.answer(
+                        "Conversation",
+                        &json!({"result": [
+                            {"seq": 12, "at": at(-25), "from": "yardmaster", "to": "jo",
+                             "text": "The builder is stopped on the release notes and asks which name they use (ask 43).",
+                             "read": true},
+                        ]})
+                        .to_string(),
+                    );
+                    yard.answer("Waiting", r#"{"result": []}"#);
+                    yard.answer(
+                        "UserAsks",
+                        &json!({"result": {"open": [
+                            {"bead": "yardr-n8ta", "bead_title": "Write the release notes",
+                             "ask": 43, "question": "Which name do the notes use for the linked yard?",
+                             "asker": "yardmaster", "since": at(-24)},
+                        ], "decided": []}})
+                        .to_string(),
+                    );
+                    yard.answer_for(
+                        "Bead",
+                        "bead",
+                        "yardr-n8ta",
+                        &json!({"result": {"id": "yardr-n8ta", "title": "Write the release notes",
+                            "body": "", "stage": "decide", "labels": [], "notes": [],
+                            "asks": [{"ask": 43, "to": "jo", "asker": "yardmaster",
+                                "since": at(-24),
+                                "question": "Which name do the notes use for the linked yard?",
+                                "context": ["The bead names no yard, and the docs use two names."],
+                                "options": [
+                                    {"label": "Answer", "consequence": "the builder goes on with your words",
+                                     "note_required": true},
+                                    {"label": "Back to backlog", "consequence": "the bead is shaped again"},
+                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
+                                ],
+                                "recommend": 1, "why": "only you know the name",
                                 "state": "open"}]}})
                         .to_string(),
                     );
@@ -5409,13 +5811,62 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
         }
-        "reply" => {
+        "letters"
+        | "letters-working"
+        | "letters-working-cut"
+        | "letters-blocked"
+        | "letters-pictures"
+        | "letters-picture-failed"
+        | "letters-sent" => {
+            // The yardmaster's conversation with a long letter of jo's and a
+            // short one, so the shot shows how far a bubble goes before it
+            // wraps; the same with the yardmaster at work, and blocked, which
+            // the line at the foot says; and letters with one picture, three
+            // of mixed shapes and more than fit a row, with a missing picture
+            // in `letters-picture-failed`. In the sent state the window writes
+            // two letters itself (`chrome.rs`),
+            // and the yard takes each as a yard does.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            let status = match state {
+                "letters-working" | "letters-working-cut" => "working",
+                "letters-blocked" => "blocked",
+                _ => "idle",
+            };
+            yard.answer(
+                "Crew",
+                &json!({"result": [
+                    {"name": "assembly", "enabled": true, "state": "stopped"},
+                    {"name": "yardmaster", "enabled": true, "state": "running", "status": status},
+                ]})
+                .to_string(),
+            );
+            // What the yardmaster did last, which ends the line: a short act,
+            // and one of the yard's 120 characters, which no width holds.
+            let act = match state {
+                "letters-working" => "Reading window.rs",
+                _ => {
+                    "Check that the gate passed on the branch as it lands and that no other bead of the release still waits on a review of it"
+                }
+            };
+            yard.answer(
+                "SessionAction",
+                &json!({"result": {"text": act, "at": "2026-10-08T09:45:00Z"}}).to_string(),
+            );
+            yard.converse("yardmaster", shot_letters(yard, state));
+            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+        }
+        "reply" | "replying" => {
             // The yardmaster's conversation with two replies among its
             // mails: jo's answer to the question names it, 12, and the
             // yardmaster's to that names jo's, 14. The mail between the
             // question and its follow-up reads under one head, as ever;
             // the last answers none, and heads its own without a mark,
-            // since the head above it says one.
+            // since the head above it says one. In the replying state the
+            // pointer is on that last one, whose Reply was pressed
+            // (`chrome.rs`).
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
@@ -5439,27 +5890,19 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
         }
-        "mail" | "image" | "image-menu" | "mail-refused" | "mail-edge" => {
+        "mail" | "image" | "image-menu" => {
             // The yardmaster's mail carries a page and an image, as the
             // bead's note does in the page state: the yard holds the
-            // image, and the page is never asked for, since Open takes
-            // it to the browser, with no run. The image state serves
-            // the same mail, and the window opens its image over it; the
-            // image-menu state opens the menu of the image in the thread;
-            // the mail-refused and mail-edge states serve it where the web
-            // view is behind a login, and where it is the edge's address,
-            // with the page alone: the row is what they show, and the
-            // mockup's own drawn Open would stand beside it.
-            let picture = !matches!(state, "mail-refused" | "mail-edge");
-            let mut files = vec![
-                json!({"hash": MAIL_PAGE_HASH, "type": "text/html; charset=utf-8",
-                       "bytes": 18000}),
-            ];
-            if picture {
-                yard.blob(IMAGE_HASH, IMAGE);
-                files.push(json!({"hash": IMAGE_HASH, "type": "image/png",
-                                  "bytes": IMAGE.len()}));
-            }
+            // image, and the page is never asked for until its Save is
+            // pressed. The image state serves the same mail, and the window
+            // opens its image over it; the image-menu state opens the menu
+            // of the image in the thread.
+            yard.blob(IMAGE_HASH, IMAGE);
+            let files = json!([
+                {"hash": MAIL_PAGE_HASH, "type": "text/html; charset=utf-8",
+                 "bytes": 18000},
+                {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len()},
+            ]);
             yard.answer(
                 "UserInbox",
                 &json!({"result": {"mail": [
@@ -5540,12 +5983,14 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer("Bead", &bead_secret(unconcealed, harness));
         }
-        "code-card" => {
+        "code-card" | "code-card-address" => {
             // An open card of a code card, a harness's device sign-in: the
             // page to sign in on is in its context, as any link is drawn,
             // and the code is the yard's to serve to jo, which the card
             // reads as its row opens and draws large under the question.
-            // The code is made up for the picture.
+            // The code is made up for the picture, and so is the link's
+            // address that stands in its place in the other state.
+            let address = state == "code-card-address";
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
@@ -5556,10 +6001,10 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer(
                 "UserAsks",
-                &json!({"result": {"open": [queued_code()], "decided": []}}).to_string(),
+                &json!({"result": {"open": [queued_code(address)], "decided": []}}).to_string(),
             );
-            yard.answer("Bead", &bead_code());
-            yard.code(7, SHOT_CODE);
+            yard.answer("Bead", &bead_code(address));
+            yard.code(7, if address { SHOT_ADDRESS } else { SHOT_CODE });
         }
         "decisions" | "decisions-filtered" | "decisions-more" => {
             // One open ask with a question that wraps, and a history of
@@ -6631,7 +7076,28 @@ fn populate(yard: &Yard, state: &str) {
             );
             decide_beads(yard, state == "decide-ask-long");
         }
-        "frame" | "decide" => {
+        "setup-blocked" => {
+            // The yard the first run has just started, at its folder step:
+            // a yardmaster that waits at a prompt in its pane, and nothing
+            // else yet.
+            yard.answer(
+                "Crew",
+                r#"{"result": [{"name": "yardmaster", "enabled": true, "state": "running", "status": "blocked"}]}"#,
+            );
+            yard.answer("Peers", r#"{"result": []}"#);
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+            yard.answer("Arrivals", r#"{"result": []}"#);
+            yard.answer(
+                "Flows",
+                r#"{"result": {"travelling": 0, "depots": [], "unassigned": []}}"#,
+            );
+        }
+        "frame" | "decide" | "decide-blocked" => {
             // The frame at 960x640: the open card's bead with two asks,
             // a run ask with a short command and its moves row and a
             // pick, and the bead's thread with its image under the
@@ -6641,14 +7107,22 @@ fn populate(yard: &Yard, state: &str) {
             // holds the image, as in the mail state. The decide state
             // serves the open bead's flow besides, for its head's stage
             // dots; the frame state serves none, and its head names the
-            // stage alone.
+            // stage alone. The decide-blocked state is the decide state
+            // with the yardmaster at a prompt in its pane.
             yard.blob(IMAGE_HASH, IMAGE);
+            let yardmaster = match state {
+                "decide-blocked" => "blocked",
+                _ => "idle",
+            };
             yard.answer(
                 "Crew",
-                r#"{"result": [{"name": "yardmaster", "enabled": true, "state": "running", "status": "idle"},
-                               {"name": "assembly", "enabled": true, "state": "running", "status": "working"},
-                               {"name": "shaper", "enabled": true, "state": "running", "status": "working"},
-                               {"name": "brakeman", "enabled": true, "state": "stopped"}]}"#,
+                &json!({"result": [
+                    {"name": "yardmaster", "enabled": true, "state": "running", "status": yardmaster},
+                    {"name": "assembly", "enabled": true, "state": "running", "status": "working"},
+                    {"name": "shaper", "enabled": true, "state": "running", "status": "working"},
+                    {"name": "brakeman", "enabled": true, "state": "stopped"},
+                ]})
+                .to_string(),
             );
             yard.answer(
                 "UserInbox",
@@ -6696,7 +7170,7 @@ fn populate(yard: &Yard, state: &str) {
             for (bead, answer) in beads_frame() {
                 yard.answer_for("Bead", "bead", bead, &answer);
             }
-            if state == "decide" {
+            if state != "frame" {
                 yard.answer("Flows", &flows_frame());
             }
         }
@@ -8819,25 +9293,50 @@ fn secret_asked(harness: bool) -> SecretAsked {
 /// picture, and no login's.
 const SHOT_CODE: &str = "ABCD-1234";
 
+/// The link's address the yard of the `code-card-address` shot serves in the
+/// code's place: 85 characters with no space, made up for the picture.
+const SHOT_ADDRESS: &str =
+    "https://yard.example.net/shared/page/4f2a9c81d7e65b30a1c8f94e2d7b6053c9e8a1f47b2d6e0c";
+
+/// What the code card asks: its bead's title, its question, its context line
+/// and what its one option does. They never name the code or the address.
+fn code_asked(address: bool) -> [&'static str; 4] {
+    match address {
+        true => [
+            "Share the release notes",
+            "Copy the link to the page this card shows",
+            "Whoever has the link can read the page.",
+            "the card is done with",
+        ],
+        false => [
+            "Sign in to Codex",
+            "Sign in to Codex and type the code this card shows",
+            "Sign in on this page: https://auth.openai.com/codex/device",
+            "the yard goes on with the sign-in",
+        ],
+    }
+}
+
 /// The code card as the queue lists it: the yard asks jo to sign in to
-/// Codex, and its words name the page and never the code.
-fn queued_code() -> serde_json::Value {
+/// Codex, or to copy a link's address.
+fn queued_code(address: bool) -> serde_json::Value {
+    let [title, question, ..] = code_asked(address);
     json!({
-        "bead": "bead-s", "bead_title": "Sign in to Codex", "topic": "", "ask": 7,
-        "question": "Sign in to Codex and type the code this card shows",
+        "bead": "bead-s", "bead_title": title, "topic": "", "ask": 7,
+        "question": question,
         "asker": "yard", "since": "2026-10-10T10:00:00Z", "shows_code": true
     })
 }
 
-/// The bead of the code card: the page in its context, and Done its one
-/// option.
-fn bead_code() -> String {
-    json!({"result": {"id": "bead-s", "title": "Sign in to Codex", "body": "The body.",
+/// The bead of the code card: its line of context, and Done its one option.
+fn bead_code(address: bool) -> String {
+    let [title, question, context, done] = code_asked(address);
+    json!({"result": {"id": "bead-s", "title": title, "body": "The body.",
         "stage": "new", "labels": [], "notes": [], "asks": [
         {"ask": 7, "to": "jo", "asker": "yard", "since": "2026-10-10T10:00:00Z",
-         "question": "Sign in to Codex and type the code this card shows",
-         "context": ["Sign in on this page: https://auth.openai.com/codex/device"],
-         "options": [{"label": "Done", "consequence": "the yard goes on with the sign-in"}],
+         "question": question,
+         "context": [context],
+         "options": [{"label": "Done", "consequence": done}],
          "state": "open"}]}})
     .to_string()
 }
@@ -9088,9 +9587,9 @@ mod tests {
     /// of the yard, so the window is for its operator, jo, and the state
     /// opens where the shot says. A state added to [`STATES`] lands in the
     /// unreachable arm until it is covered here. `stopped`, `refusal`,
-    /// `setup`, `setup-terminal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`
-    /// and `hosted` listen nowhere:
-    /// their run's socket names a yard that is down.
+    /// `setup`, `setup-terminal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
+    /// `setup-no-git`, `setup-agents`, `setup-agents-installed` and `hosted`
+    /// listen nowhere: their run's socket names a yard that is down.
     #[test]
     fn every_state_loads_as_the_window_reads_it() {
         // What each state answers stands in one match, and a debug build's
@@ -9116,6 +9615,9 @@ mod tests {
                     | "setup-other"
                     | "setup-linux"
                     | "setup-copy"
+                    | "setup-no-git"
+                    | "setup-agents"
+                    | "setup-agents-installed"
                     | "hosted"
             ) {
                 let env = Env {
@@ -9128,10 +9630,11 @@ mod tests {
                 assert!(!env.socket.exists(), "{state}");
                 if matches!(*state, "setup" | "setup-terminal") {
                     // The canned doctor the second step stands with: two
-                    // installed providers with labels and offers, one
-                    // recommended each.
+                    // installed agents with labels and offers, one
+                    // recommended each, of the four that are asked about.
                     let doctor = setup_doctor();
-                    assert!(doctor.ready(), "{state}");
+                    assert!(doctor.ready(Some("claude")), "{state}");
+                    assert_eq!(doctor.known().len(), 4, "{state}");
                     let kinds: Vec<_> = doctor
                         .installed()
                         .iter()
@@ -9148,12 +9651,16 @@ mod tests {
                     // that is not Claude Code, once as itself and once among
                     // the ones that can be fetched, which is one row; the
                     // fetched claude standing behind it, so that the row
-                    // offers no second fetch; and a codex still to fetch.
+                    // offers no second fetch; and the others still to fetch.
                     let doctor = other_doctor();
-                    assert!(!doctor.ready(), "{state}");
+                    assert!(doctor.asks() && doctor.lacks(Some("claude")), "{state}");
                     let rows = doctor.rows();
                     let programs: Vec<_> = rows.iter().map(|item| item.program.as_str()).collect();
-                    assert_eq!(programs, ["git", "herdr", "claude", "codex"], "{state}");
+                    assert_eq!(
+                        programs,
+                        ["git", "herdr", "claude", "codex", "agy", "copilot"],
+                        "{state}"
+                    );
                     assert!(rows[2].answers_as_another(), "{state}");
                     assert!(rows[2].another_said().is_some(), "{state}");
                     assert_eq!(doctor.shadowed(|_| true), ["claude"], "{state}");
@@ -9163,12 +9670,19 @@ mod tests {
                     // one click where yardr pins its file (setup-linux), and
                     // where it does not, the line to install it by hand with
                     // the command alone to copy (setup-copy); git has a
-                    // page and nothing to copy, and no harness is there.
+                    // page and nothing to copy, no agent is there, and
+                    // Copilot alone cannot be.
                     let doctor = linux_doctor(*state == "setup-linux");
-                    assert!(!doctor.ready(), "{state}");
+                    assert!(doctor.lacks(None), "{state}");
                     let rows = doctor.rows();
                     let programs: Vec<_> = rows.iter().map(|item| item.program.as_str()).collect();
-                    assert_eq!(programs, ["git", "herdr", "a harness"], "{state}");
+                    assert_eq!(
+                        programs,
+                        ["git", "herdr", "claude", "codex", "agy", "copilot"],
+                        "{state}"
+                    );
+                    let held: Vec<_> = rows.iter().map(|item| item.unavailable.is_some()).collect();
+                    assert_eq!(held, [false, false, false, false, false, true], "{state}");
                     assert_eq!(rows[1].fetch.is_some(), *state == "setup-linux", "{state}");
                     assert_eq!(
                         rows[1].command.as_deref(),
@@ -9179,6 +9693,24 @@ mod tests {
                         rows[0].command.is_none() && rows[0].page().is_some(),
                         "{state}"
                     );
+                }
+                if let Some(rest) = state.strip_prefix("setup-agents") {
+                    // The canned doctors of the question: nothing missing
+                    // and nobody's agent chosen for them, with none
+                    // installed, or Claude and opencode.
+                    let installed: &[&str] = match rest.is_empty() {
+                        true => &[],
+                        false => &["claude", "opencode"],
+                    };
+                    let doctor = agents_doctor(installed);
+                    assert!(!doctor.lacks(None) && !doctor.ready(None), "{state}");
+                    let found: Vec<_> = doctor
+                        .installed()
+                        .iter()
+                        .map(|item| item.program.clone())
+                        .collect();
+                    assert_eq!(found, installed, "{state}");
+                    assert_eq!(doctor.known().len(), 4, "{state}");
                 }
                 continue;
             }
@@ -9246,7 +9778,8 @@ mod tests {
                 }
                 "waiting" | "waiting-end" | "old-waiting" | "lines-waiting"
                 | "lines-waiting-end" | "lines-help" | "lines-panel" | "lines-panel-moving"
-                | "lines-panel-turn" | "lines-departures" | "lines-siding" | "frame" | "decide" => {
+                | "lines-panel-turn" | "lines-departures" | "lines-siding" | "frame" | "decide"
+                | "decide-blocked" => {
                     assert_eq!(history(&loaded).len(), 12, "{state}")
                 }
                 "pair-qr"
@@ -9352,6 +9885,10 @@ mod tests {
                 | "about"
                 | "about-missing"
                 | "feedback"
+                | "search"
+                | "search-done"
+                | "search-none"
+                | "search-old"
                 | "agents"
                 | "agents-pane"
                 | "agents-providers"
@@ -10351,6 +10888,18 @@ mod tests {
                     assert!(prompt.text.lines().count() > 30, "{state}");
                     assert_eq!(loaded.operator, "jo", "{state}");
                 }
+                "crew-run" | "crew-run-menu" | "crew-run-harness" | "crew-run-switch"
+                | "crew-run-unknown" | "crew-run-waits" => {
+                    let member = loaded.crew.iter().find(|m| m.name == "yardmaster").unwrap();
+                    assert_eq!(member.model, "claude-opus-5-6", "{state}");
+                    assert_eq!(
+                        member.switch.is_some(),
+                        *state == "crew-run-waits",
+                        "{state}"
+                    );
+                    let providers = yard.client().providers().unwrap();
+                    assert!(providers.kinds[0].efforts.is_some(), "{state}");
+                }
                 "crew-empty" => {
                     assert_eq!(loaded.crew.len(), 2, "{state}");
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
@@ -10471,6 +11020,7 @@ mod tests {
                             label: o.label.clone(),
                             consequence: String::new(),
                             file: o.file.clone(),
+                            note_required: o.note_required,
                         })
                         .collect();
                     let layout = model::option_layout(&options);
@@ -10581,7 +11131,21 @@ mod tests {
                         assert_eq!(core.asks[0].context.len(), told, "{state}");
                     }
                 }
-                "frame" | "decide" => {
+                "setup-blocked" => {
+                    // The yard answers beside the first run, with the one
+                    // member that waits.
+                    let crew: Vec<_> = loaded
+                        .crew
+                        .iter()
+                        .map(|member| (member.name.as_str(), crate::model::state_of(member)))
+                        .collect();
+                    assert_eq!(crew, [("yardmaster", "blocked")], "{state}");
+                    assert!(loaded.asks.open.is_empty(), "{state}");
+                    assert!(loaded.flows.depots.is_empty(), "{state}");
+                }
+                "frame" | "decide" | "decide-blocked" => {
+                    let waits = crate::model::state_of(&loaded.crew[0]) == "blocked";
+                    assert_eq!(waits, *state == "decide-blocked", "{state}");
                     assert_eq!(loaded.asks.open.len(), 5, "{state}");
                     let run = loaded.asks.open[0].run.as_ref().unwrap();
                     assert_eq!(
@@ -10603,7 +11167,7 @@ mod tests {
                     // The decide state serves the open bead's flow for its
                     // head's stage dots: five stages with the bead at
                     // decide, the second. The frame state serves none.
-                    if *state == "decide" {
+                    if *state != "frame" {
                         let stages = &loaded.flows.depots[0].flows[0].stages;
                         let names: Vec<&str> = stages.iter().map(|s| s.stage.as_str()).collect();
                         assert_eq!(
@@ -10667,9 +11231,13 @@ mod tests {
                     assert_eq!(bead.asks[0].options.len(), 4, "{state}");
                     assert!(bead.asks[1].identity.is_none(), "{state}");
                 }
-                "code-card" => {
-                    // The code card that shows a code, whose code the yard
-                    // serves to the card it is of, as jo.
+                "code-card" | "code-card-address" => {
+                    // The code card that shows a code or a link's address,
+                    // which the yard serves to the card it is of, as jo.
+                    let shown = match *state {
+                        "code-card" => SHOT_CODE,
+                        _ => SHOT_ADDRESS,
+                    };
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
                     assert!(loaded.asks.open[0].shows_code, "{state}");
                     let bead = yard.client().bead("bead-s").unwrap();
@@ -10678,7 +11246,7 @@ mod tests {
                     assert_eq!(bead.asks[0].options[0].label, "Done", "{state}");
                     assert_eq!(
                         yard.client().login_code("bead-s", 7, "jo").unwrap(),
-                        SHOT_CODE,
+                        shown,
                         "{state}"
                     );
                 }
@@ -10930,23 +11498,17 @@ mod tests {
                     let assembly = client.conversation("jo", "assembly", 0).unwrap();
                     assert_eq!(assembly.len(), 3, "{state}");
                 }
-                "mail" | "image" | "image-menu" | "mail-refused" | "mail-edge" => {
+                "mail" | "image" | "image-menu" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     // The mail carries the page and the image; the yard
-                    // holds the image, and the page is named only. The
-                    // refused and edge states carry the page alone.
+                    // holds the image, and the page is named only.
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 1, "{state}");
                     assert!(crate::model::is_page(&letters[0].files[0]), "{state}");
-                    if matches!(*state, "mail-refused" | "mail-edge") {
-                        assert_eq!(letters[0].files.len(), 1, "{state}");
-                        assert!(yard.client().blob(IMAGE_HASH).unwrap().is_none(), "{state}");
-                    } else {
-                        let image = yard.client().blob(IMAGE_HASH).unwrap().unwrap();
-                        assert_eq!(image.len(), IMAGE.len(), "{state}");
-                        assert_eq!(letters[0].files.len(), 2, "{state}");
-                        assert!(!crate::model::is_page(&letters[0].files[1]), "{state}");
-                    }
+                    let image = yard.client().blob(IMAGE_HASH).unwrap().unwrap();
+                    assert_eq!(image.len(), IMAGE.len(), "{state}");
+                    assert_eq!(letters[0].files.len(), 2, "{state}");
+                    assert!(!crate::model::is_page(&letters[0].files[1]), "{state}");
                 }
                 "reactions" | "reactions-hover" | "reactions-zoom" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
@@ -10960,7 +11522,52 @@ mod tests {
                     assert!(letters[2].reactions.is_empty(), "{state}");
                     assert_eq!(letters[3].reactions.len(), 1, "{state}");
                 }
-                "reply" => {
+                "letters"
+                | "letters-working"
+                | "letters-working-cut"
+                | "letters-blocked"
+                | "letters-pictures"
+                | "letters-picture-failed"
+                | "letters-sent" => {
+                    assert!(loaded.asks.open.is_empty(), "{state}");
+                    let status = &loaded.crew[1].status;
+                    let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
+                    if *state == "letters-pictures" {
+                        // One picture, three and seven, which the yard holds.
+                        let files: Vec<usize> = letters.iter().map(|l| l.files.len()).collect();
+                        assert_eq!(files, [1, 3, 7], "{state}");
+                        for file in letters.iter().flat_map(|l| &l.files) {
+                            let bytes = yard.client().blob(&file.hash).unwrap().unwrap();
+                            assert_eq!(bytes.len() as u64, file.bytes, "{state}");
+                        }
+                    } else if *state == "letters-picture-failed" {
+                        assert_eq!(letters[0].files.len(), 1, "{state}");
+                        assert_eq!(letters[1].files.len(), 3, "{state}");
+                        assert_eq!(letters[2].files.len(), 7, "{state}");
+                        let missing = format!("{:02x}", 6).repeat(32);
+                        assert!(
+                            yard.client().blob(&missing).unwrap().is_none(),
+                            "{state}: failed picture has bytes"
+                        );
+                    } else {
+                        // A long letter of jo's and a short one.
+                        assert_eq!(letters.len(), 4, "{state}");
+                        assert!(letters[1].text.len() > 200, "{state}");
+                        assert_eq!(letters[3].text, "Thanks", "{state}");
+                    }
+                    let says = match *state {
+                        "letters-working" | "letters-working-cut" => "working",
+                        "letters-blocked" => "blocked",
+                        _ => "idle",
+                    };
+                    assert_eq!(status, says, "{state}");
+                    let act = yard.client().session_action("yardmaster").unwrap();
+                    assert!(act.text.len() <= 120, "{state}");
+                    if *state == "letters-working-cut" {
+                        assert_eq!(act.text.len(), 120, "{state}");
+                    }
+                }
+                "reply" | "replying" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     // Five mails: the yardmaster's two, jo's answer to the
                     // first, the yardmaster's to that, and a last that
@@ -11027,7 +11634,9 @@ mod tests {
                 | "inline-ask-pictures"
                 | "inline-ask-several"
                 | "inline-ask-answered"
-                | "inline-ask-folded" => {
+                | "inline-ask-folded"
+                | "inline-ask-words"
+                | "decide-words" => {
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert!(!letters.is_empty(), "{state}");
                     if *state == "inline-ask-answered" {
@@ -11044,6 +11653,10 @@ mod tests {
                             }
                             "inline-ask-put" => {
                                 assert!(letters.iter().all(|l| !l.text.contains("ask")))
+                            }
+                            "inline-ask-words" | "decide-words" => {
+                                assert!(bead.asks[0].options[0].note_required, "{state}");
+                                assert!(!bead.asks[0].options[1].note_required, "{state}");
                             }
                             _ => assert!(!bead.asks[0].options.is_empty(), "{state}"),
                         }
@@ -11379,14 +11992,14 @@ mod tests {
                     assert!(loaded.pairing.is_none(), "{state}");
                     assert!(!loaded.pairing_too_old, "{state}");
                 }
-                "edge-connect" => {
-                    // The row is offered where a phone can be paired.
+                "phone" | "edge-connect" => {
+                    // The page is offered where a phone can be paired.
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     assert_eq!(loaded.operator, "jo", "{state}");
                     assert!(loaded.near, "{state}");
                 }
                 "screen" => {
-                    // The captured pane the overlay opens with: the call
+                    // The captured pane the window opens with: the call
                     // answers it, and it parses into styled lines.
                     let screen = yard.client().session_screen(SCREEN_OPEN).unwrap();
                     assert!(!screen.screen.is_empty(), "{state}");
@@ -11394,11 +12007,20 @@ mod tests {
                     assert_eq!(parsed.lines.len(), 51, "{state}");
                     assert!(parsed.width > 0, "{state}");
                 }
+                "screen-live" => {
+                    // The same pane streamed: the frame it opens with draws
+                    // as many lines as the read of it.
+                    let mut lines = yard.client().screen_stream(SCREEN_OPEN).unwrap();
+                    let first = lines.next().unwrap().unwrap();
+                    let mut grid = crate::grid::Grid::default();
+                    grid.full(first.cols, first.rows, &first.frame().unwrap());
+                    assert_eq!(grid.screen().lines.len(), 51, "{state}");
+                }
                 "screen-hosted" => {
                     // The yardmaster's six mails, as the window opens
                     // them past the edge: through it the state offers the
                     // screen, and the yard, one from before the screen
-                    // came down the link, refuses the card the shot
+                    // came down the link, refuses the read the shot
                     // opens in the words that say it is read on its
                     // machine.
                     assert!(loaded.asks.open.is_empty(), "{state}");
@@ -11429,7 +12051,7 @@ mod tests {
                 }
                 "screen-stopped" => {
                     // The first read is the captured pane, and the next is
-                    // refused for good, so the card keeps the lines under
+                    // refused for good, so the pane keeps the lines under
                     // "Not updating".
                     let screen = yard.client().session_screen(SCREEN_OPEN).unwrap();
                     assert_eq!(screen.screen, SCREEN_SHOT, "{state}");
@@ -11440,9 +12062,9 @@ mod tests {
                     assert!(!crate::model::screen_over_the_link(&err), "{state}");
                 }
                 "screen-wide" => {
-                    // The pane the overlay opens with is 200 columns wide,
+                    // The pane the window opens with is 200 columns wide,
                     // more than the window the shots open holds (960
-                    // pixels), so its card scrolls sideways.
+                    // pixels), so it scrolls sideways.
                     let screen = yard.client().session_screen(SCREEN_OPEN).unwrap();
                     let parsed = crate::ansi::parse(&screen.screen);
                     assert_eq!(parsed.lines.len(), 33, "{state}");
@@ -11450,8 +12072,8 @@ mod tests {
                 }
                 "screen-refused" => {
                     // The yard is asked, and refuses in its own many words:
-                    // not the refusal of the link, which the card answers
-                    // with where the screen is read, so the card stands
+                    // not the refusal of the link, which the pane answers
+                    // with where the screen is read, so the pane stands
                     // red and the line wraps.
                     assert!(!loaded.screen_on_the_yard, "{state}");
                     let Err(err) = yard.client().session_screen(SCREEN_OPEN) else {
@@ -11923,11 +12545,7 @@ mod tests {
 
             // The far yard of the page-unset and edge shots: its web view
             // is unset, or the browser's address at the edge.
-            for (state, view) in [
-                ("page-unset", ""),
-                ("mail-edge", EDGE_VIEW),
-                ("yard-connection-edge", EDGE_VIEW),
-            ] {
+            for (state, view) in [("page-unset", ""), ("yard-connection-edge", EDGE_VIEW)] {
                 let far = tempfile::tempdir().unwrap();
                 let file = far.path().join("settings.json");
                 keep_far_settings(&file, "https://yard.example.net", look, state);

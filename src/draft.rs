@@ -40,6 +40,21 @@ pub struct Attachment {
     pub refused: Option<String>,
 }
 
+/// The letter a draft answers, as the line over the box names it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answering {
+    pub seq: u64,
+    /// Who wrote it, whom the reply goes to.
+    pub from: String,
+    /// Its first line, empty where it has no words.
+    pub line: String,
+}
+
+/// Why a reply of files alone is not sent: the yard takes a letter without
+/// words, and no reply without them.
+pub const REPLY_NEEDS_WORDS: &str =
+    "A reply needs a few words; or close the line above to send the files alone";
+
 /// How many bytes a file's name may hold on a letter: the yard's rule.
 const NAME_BYTES: usize = 255;
 
@@ -822,6 +837,8 @@ pub fn without_sent(typed: &str, sent: &str) -> Option<String> {
 struct Draft {
     text: String,
     attachments: Vec<Attachment>,
+    /// The letter it answers, where Reply was pressed on one.
+    answering: Option<Answering>,
 }
 
 /// The drafts of the window, by the yard and by whom the conversation is
@@ -899,6 +916,20 @@ impl Drafts {
     /// What is attached to the draft for `with`, in the order it came.
     pub fn attachments(&self, with: &str) -> &[Attachment] {
         self.of(with).map_or(&[], |d| &d.attachments)
+    }
+
+    /// The letter the draft for `with` answers, where it answers one.
+    pub fn answering(&self, with: &str) -> Option<&Answering> {
+        self.of(with)?.answering.as_ref()
+    }
+
+    /// The draft for `with` answers `letter` from here on, or none. What it
+    /// answered before is answered: its words and files stay.
+    pub fn answer(&mut self, with: &str, letter: Option<Answering>) -> Option<Answering> {
+        match letter {
+            Some(letter) => self.entry(with).answering.replace(letter),
+            None => self.of_mut(with)?.answering.take(),
+        }
     }
 
     /// Why attachments of the draft for `with` are marked, each reason once.
@@ -1184,8 +1215,17 @@ mod tests {
         assert_eq!(drafts.turn_to("mac"), "");
         let one = drafts.attach("yardmaster", image(PNG));
         drafts.put_text("yardmaster", "For the mac.".into());
+        let letter = Answering {
+            seq: 12,
+            from: "yardmaster".into(),
+            line: "Shall I land it?".into(),
+        };
+        drafts.answer("yardmaster", Some(letter.clone()));
+        assert_eq!(drafts.answering("assembly"), None);
         // Another yard has a yardmaster too, and nothing written to it.
         assert_eq!(drafts.turn_to("plantime"), "mac");
+        assert_eq!(drafts.answering("yardmaster"), None);
+        assert_eq!(drafts.answer("yardmaster", None), None);
         assert_eq!(drafts.attachments("yardmaster"), []);
         assert_eq!(drafts.take_text("yardmaster"), "");
         assert_eq!(drafts.take("yardmaster"), []);
@@ -1202,6 +1242,9 @@ mod tests {
         assert_eq!(ids(&drafts, "yardmaster"), [one]);
         assert_eq!(drafts.reasons("yardmaster"), ["too large"]);
         assert_eq!(drafts.take_text("yardmaster"), "For the mac.");
+        assert_eq!(drafts.answering("yardmaster"), Some(&letter));
+        assert_eq!(drafts.answer("yardmaster", None), Some(letter));
+        assert_eq!(drafts.answering("yardmaster"), None);
         // A yard that is removed from the list takes its drafts with it.
         assert_eq!(drafts.forget("plantime"), [two]);
         drafts.turn_to("plantime");

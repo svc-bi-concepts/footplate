@@ -12,6 +12,6 @@ The stage has no outcomes; whoever shapes the bead moves it:
 
 - to `out`, once it names both (`yardr bead advance <id> --to out`), where the
   branch is pushed for the person;
-- to `decide`, when what the bead should be is mckean's to decide: the
+- to `decide`, when what the bead should be is {{operator}}'s to decide: the
   question and the options go into the bead first
   (`yardr bead advance <id> --to decide`).

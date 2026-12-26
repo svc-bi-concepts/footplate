@@ -563,7 +563,6 @@ impl Footplate {
             Id::OpenTeammates,
             Id::OpenGrants,
             Id::OpenPairing,
-            Id::OpenEdge,
             Id::OpenDepots,
             Id::OpenConnection,
             Id::OpenTelemetry,

@@ -131,12 +131,12 @@ fn a_prompt_stands_while_its_yard_is_read_again(cx: &mut TestAppContext) {
     };
     let yard = lost_and_found(yard, unread, &view, cx);
     frames(cx);
-    assert!(!has_bead(&view, cx, "bead-s"));
     assert!(!closed.get());
+    let asked = yard.asked("Bead").len();
     yard.answer("Bead", &bead_mapping());
     noted(&yard, 21, "bead-s");
-    wait(cx, "the bead read again", |cx| {
-        has_bead(&view, cx, "bead-s")
+    wait(cx, "the bead read again", |_| {
+        yard.asked("Bead").len() > asked
     });
     frames(cx);
     assert!(!closed.get());

@@ -57,6 +57,7 @@ fn under(layer: Layer) -> Under {
         | Layer::NewGroup
         | Layer::Assign
         | Layer::Triage
+        | Layer::Search
         | Layer::Screen
         | Layer::Menu
         | Layer::Image
@@ -85,7 +86,7 @@ fn under(layer: Layer) -> Under {
         | Layer::LineSource
         | Layer::BuildRename
         | Layer::BuildEditor => Under::Build,
-        Layer::ContextPage => Under::Talk,
+        Layer::ContextPage | Layer::CrewRun => Under::Talk,
     }
 }
 
@@ -106,10 +107,14 @@ fn own(layer: Layer) -> &'static [&'static str] {
         | Layer::NewGroup
         | Layer::Assign
         | Layer::Triage => &["enter", "secondary-enter"],
+        // The kit's list has these for its rows.
+        Layer::Search => &["up", "down", "enter"],
         // A form's Save, and a question's button.
         Layer::GroupEdit | Layer::RouteEdit | Layer::RouteDelete | Layer::DepotRemoval => {
             &["enter", "EditGroup"]
         }
+        // Its Selects are walked, and Enter is Switch.
+        Layer::CrewRun => &["up", "down", "enter", "tab", "shift-tab"],
         // Tab leaves the settings for the next row, as it did before.
         Layer::Settings => &["Next", "Previous"],
         // The Yard view's entries and its page's bands, which are in view.
@@ -278,12 +283,14 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         new_group,
         assign,
         triage,
+        search,
         screen,
         picture_menu,
         image,
         stop_question,
         switcher,
         go_to,
+        crew_run,
         new_line,
         build_plus,
         build_delete,
@@ -317,6 +324,8 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         // A connect of the yard to its edge that waits for the approval: its
         // page is one of the Yard view's, and Esc stops it first.
         edge_connect: _,
+        // The letter the line answers is named over it, in its own place.
+        answering: _,
         // Another name typed in a yard's row of the settings: it stands in
         // their pane, over nothing. Esc gives it up first.
         yard_rename: _,
@@ -360,13 +369,15 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         (Layer::NewGroup, new_group),
         (Layer::Assign, assign),
         (Layer::Triage, triage),
-        (Layer::Screen, screen),
+        (Layer::Search, search),
         (Layer::Menu, menu || card_menu || picture_menu),
         (Layer::Image, image),
         (Layer::StopQuestion, stop_question),
         (Layer::Switcher, switcher),
         (Layer::GoTo, go_to),
         (Layer::Usage, usage),
+        (Layer::Screen, screen),
+        (Layer::CrewRun, crew_run),
         (Layer::NewLine, new_line),
         (Layer::BuildPlus, build_plus),
         (Layer::BuildDelete, build_delete),
@@ -420,7 +431,7 @@ fn a_yard_with(yard: &Yard, card: Card, line: (&str, &str)) {
         "Settings",
         r#"{"result": {"operator": "jo", "shell_cards": "false"}}"#,
     );
-    yard.answer("Providers", &steps_answer(json!({})));
+    yard.answer("Providers", &steps_answer(json!({"efforts": ["high"]})));
     yard.answer(
         "ProviderStatus",
         &status_answer(
@@ -603,6 +614,7 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
         }
         // The form asks nothing of what is under it: it stands for a bead of
         // the yard's flows.
+        Layer::Search => cx.dispatch_action(SearchYard),
         Layer::Triage => {
             let bead = view.read_with(cx, |v, _| {
                 let model = v.model.as_ref().unwrap();
@@ -723,6 +735,13 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
             cx.notify();
         }),
         Layer::ContextPage => cx.dispatch_action(ToggleContext),
+        Layer::CrewRun => {
+            wait(cx, "what the member runs on", |cx| drawn(cx, "crew run"));
+            view.update_in(cx, |v, window, cx| {
+                let pick = crewrun::RunPick::Model;
+                v.open_crew_run("yardmaster", pick, "fable".into(), window, cx)
+            });
+        }
         // As a press on its row leaves it, with the keys in the window.
         Layer::History => view.update_in(cx, |v, window, cx| {
             window.focus(&v.focus.clone(), cx);

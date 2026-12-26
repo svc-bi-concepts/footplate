@@ -254,6 +254,31 @@ fn undo(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
     view.update_in(cx, |v, window, cx| v.take_back(window, cx));
 }
 
+/// Whether the yard takes the line whole (v0.26.0), so that what changes of its
+/// stages waits for one save.
+fn takes_whole(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |v, _| {
+        let flow = v.model.as_ref().unwrap().flow_as_read("rows", "");
+        crate::line_draft::saves_whole(flow.expect("the line is read"))
+    })
+}
+
+/// Opens the review of the changes that wait and presses its Save.
+fn save_whole(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    unlock_as(view, cx, true, true);
+    click_on(cx, "build draft review");
+    wait(cx, "the review", |cx| drawn(cx, "build line sheet go"));
+    click_on(cx, "build line sheet go");
+}
+
+/// Waits until a save went and nothing waits any more.
+fn saved_whole(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    told(view, "Saved. In force for rows now.", false, cx);
+    wait(cx, "no change that waits", |cx| {
+        !drawn(cx, "build draft") && view.read_with(cx, |v, _| !v.line_held())
+    });
+}
+
 /// Opens the page of `bead` and waits for its moves.
 fn on_page(view: &Entity<Footplate>, bead: &str, cx: &mut VisualTestContext) {
     to_timetable(view, cx);
@@ -326,14 +351,7 @@ fn live_a_line_is_edited_and_taken_back_with_its_beads_in_it(cx: &mut TestAppCon
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = on_yards(&[&yard], dir.path(), cx);
     in_build(&view, cx);
-    let (flow, routes, beads) = (yard.flow("works"), yard.routes(), yard.beads());
-    let as_it_was = |cx: &mut VisualTestContext| {
-        line_read(&view, "review", cx);
-        assert_eq!(yard.flow("works"), flow);
-        assert_eq!(yard.routes(), routes);
-        assert_eq!(yard.beads(), beads);
-        assert_eq!(yard.flows(), ["works"]);
-    };
+    let beads = yard.beads();
 
     // A bead stands at sort, so its stage keeps its name.
     let whole = yard.whole();
@@ -345,55 +363,21 @@ fn live_a_line_is_edited_and_taken_back_with_its_beads_in_it(cx: &mut TestAppCon
     click_on(cx, "build rename cancel");
     click_on(cx, "build stage review");
 
-    name_it(&view, Some("review"), "check", cx);
-    cx.simulate_keystrokes("enter");
-    told(&view, "review renamed to check", false, cx);
-    line_read(&view, "check", cx);
-    assert_eq!(yard.stages("works"), ["new", "sort", "check", "merged"]);
-    assert_eq!(
-        yard.flow("works")["transitions"],
-        json!({"new": ["sort", "check"], "sort": ["check", "new"], "check": ["merged", "sort"]})
-    );
-    let hands = |stage: &str| (stage.to_string(), "hands".to_string());
-    assert_eq!(yard.routes(), [hands("check"), hands("sort")]);
+    if takes_whole(&view, cx) {
+        edited_and_saved_whole(&view, &yard, cx);
+    } else {
+        edited_at_once(&view, &yard, cx);
+    }
+    // Two saves leave the texts as they were and a new digest.
+    let (flow, routes) = (yard.flow("works"), yard.routes());
+    let as_it_was = |cx: &mut VisualTestContext| {
+        line_read(&view, "review", cx);
+        assert_eq!(yard.flow("works"), flow);
+        assert_eq!(yard.routes(), routes);
+        assert_eq!(yard.beads(), beads);
+        assert_eq!(yard.flows(), ["works"]);
+    };
     let file = |name: &str| std::fs::read_to_string(yard.home.join("flows").join(name)).unwrap();
-    assert_eq!(file("works/check.md"), "Review it.\n");
-    assert_eq!(yard.beads(), beads);
-    undo(&view, cx);
-    wait(cx, "the old name", |_| yard.routes() == routes);
-    as_it_was(cx);
-
-    click_on(cx, "build plus 1");
-    wait(cx, "the form", |cx| drawn(cx, "build naming field"));
-    cx.simulate_input("sign-off");
-    view.update(cx, |v, cx| {
-        v.build_plus.as_mut().unwrap().fields.worker = "hands".into();
-        cx.notify();
-    });
-    click_on(cx, "build naming add");
-    line_read(&view, "sign-off", cx);
-    assert_eq!(
-        yard.stages("works"),
-        ["new", "sort", "sign-off", "review", "merged"]
-    );
-    assert_eq!(
-        yard.routes(),
-        [hands("review"), hands("sign-off"), hands("sort")]
-    );
-    assert_eq!(yard.beads(), beads);
-    undo(&view, cx);
-    wait(cx, "the line without it", |_| yard.routes() == routes);
-    as_it_was(cx);
-
-    click_on(cx, "build stage review");
-    click_on(cx, "build delete review");
-    click_on(cx, "build confirm delete");
-    told(&view, "review deleted", false, cx);
-    assert_eq!(yard.stages("works"), ["new", "sort", "merged"]);
-    assert_eq!(yard.beads(), beads);
-    undo(&view, cx);
-    wait(cx, "the stage again", |_| yard.flow("works") == flow);
-    as_it_was(cx);
 
     name_it(&view, None, "house", cx);
     cx.simulate_keystrokes("enter");
@@ -424,6 +408,125 @@ fn live_a_line_is_edited_and_taken_back_with_its_beads_in_it(cx: &mut TestAppCon
     as_it_was(cx);
 }
 
+/// On a yard from before `PutDepotFlow` each change is written as it is made,
+/// and its Undo takes it back.
+fn edited_at_once(view: &Entity<Footplate>, yard: &Live, cx: &mut VisualTestContext) {
+    let (flow, routes, beads) = (yard.flow("works"), yard.routes(), yard.beads());
+    let as_it_was = |cx: &mut VisualTestContext| {
+        line_read(view, "review", cx);
+        assert_eq!(yard.flow("works"), flow);
+        assert_eq!(yard.routes(), routes);
+        assert_eq!(yard.beads(), beads);
+        assert_eq!(yard.flows(), ["works"]);
+    };
+    name_it(view, Some("review"), "check", cx);
+    cx.simulate_keystrokes("enter");
+    told(view, "review renamed to check", false, cx);
+    line_read(view, "check", cx);
+    assert_eq!(yard.stages("works"), ["new", "sort", "check", "merged"]);
+    assert_eq!(
+        yard.flow("works")["transitions"],
+        json!({"new": ["sort", "check"], "sort": ["check", "new"], "check": ["merged", "sort"]})
+    );
+    let hands = |stage: &str| (stage.to_string(), "hands".to_string());
+    assert_eq!(yard.routes(), [hands("check"), hands("sort")]);
+    let file = |name: &str| std::fs::read_to_string(yard.home.join("flows").join(name)).unwrap();
+    assert_eq!(file("works/check.md"), "Review it.\n");
+    assert_eq!(yard.beads(), beads);
+    undo(view, cx);
+    wait(cx, "the old name", |_| yard.routes() == routes);
+    as_it_was(cx);
+
+    click_on(cx, "build plus 1");
+    wait(cx, "the form", |cx| drawn(cx, "build naming field"));
+    cx.simulate_input("sign-off");
+    view.update(cx, |v, cx| {
+        v.build_plus.as_mut().unwrap().fields.worker = "hands".into();
+        cx.notify();
+    });
+    click_on(cx, "build naming add");
+    line_read(view, "sign-off", cx);
+    assert_eq!(
+        yard.stages("works"),
+        ["new", "sort", "sign-off", "review", "merged"]
+    );
+    assert_eq!(
+        yard.routes(),
+        [hands("review"), hands("sign-off"), hands("sort")]
+    );
+    assert_eq!(yard.beads(), beads);
+    undo(view, cx);
+    wait(cx, "the line without it", |_| yard.routes() == routes);
+    as_it_was(cx);
+
+    click_on(cx, "build stage review");
+    click_on(cx, "build delete review");
+    click_on(cx, "build confirm delete");
+    told(view, "review deleted", false, cx);
+    assert_eq!(yard.stages("works"), ["new", "sort", "merged"]);
+    assert_eq!(yard.beads(), beads);
+    undo(view, cx);
+    wait(cx, "the stage again", |_| yard.flow("works") == flow);
+    as_it_was(cx);
+}
+
+/// On one that takes the line whole nothing is written until its Save, which
+/// writes all of it: the stages, their moves and texts, and the routes beside
+/// them. A second save puts it back.
+fn edited_and_saved_whole(view: &Entity<Footplate>, yard: &Live, cx: &mut VisualTestContext) {
+    let (flow, routes, beads) = (yard.flow("works"), yard.routes(), yard.beads());
+    let whole = yard.whole();
+    name_it(view, Some("review"), "check", cx);
+    cx.simulate_keystrokes("enter");
+    line_read(view, "check", cx);
+    click_on(cx, "build plus 1");
+    wait(cx, "the form", |cx| drawn(cx, "build naming field"));
+    cx.simulate_input("sign-off");
+    view.update(cx, |v, cx| {
+        v.build_plus.as_mut().unwrap().fields.worker = "hands".into();
+        cx.notify();
+    });
+    click_on(cx, "build naming add");
+    line_read(view, "sign-off", cx);
+    assert!(drawn(cx, "build draft says 2 changes, not saved"));
+    assert_eq!(yard.whole(), whole);
+
+    save_whole(view, cx);
+    saved_whole(view, cx);
+    assert_eq!(
+        yard.stages("works"),
+        ["new", "sort", "sign-off", "check", "merged"]
+    );
+    let hands = |stage: &str| (stage.to_string(), "hands".to_string());
+    assert_eq!(
+        yard.routes(),
+        [hands("check"), hands("sign-off"), hands("sort")]
+    );
+    assert_eq!(yard.beads(), beads);
+    let text = std::fs::read_to_string(yard.home.join("flows/works/check.md")).unwrap();
+    assert_eq!(text, "Review it.\n");
+
+    name_it(view, Some("check"), "review", cx);
+    cx.simulate_keystrokes("enter");
+    line_read(view, "review", cx);
+    click_on(cx, "build stage sign-off");
+    click_on(cx, "build delete sign-off");
+    click_on(cx, "build confirm delete");
+    wait(cx, "the stage gone", |cx| {
+        !drawn(cx, "build stage sign-off")
+    });
+    save_whole(view, cx);
+    saved_whole(view, cx);
+    assert_eq!(yard.stages("works"), ["new", "sort", "review", "merged"]);
+    assert_eq!(yard.flow("works")["transitions"], flow["transitions"]);
+    // A stage's route stays as the stage goes, as on every yard.
+    let mut stays = routes;
+    stays.push(hands("sign-off"));
+    stays.sort();
+    assert_eq!(yard.routes(), stays);
+    assert_eq!(yard.beads(), beads);
+}
+
 /// What someone else changed in a line a moment ago, before the window hears
 /// of it, is not written over by a rename or an undo, nor is a flow made under
 /// the name a line was to have. Once heard of, it stays in the next edit.
@@ -435,38 +538,11 @@ fn live_an_edit_writes_over_nobody_else_s(cx: &mut TestAppContext) {
     let (view, cx) = on_yards(&[&yard], dir.path(), cx);
     in_build(&view, cx);
 
-    name_it(&view, Some("review"), "check", cx);
-    yard.set_flow(
-        "works",
-        "new -> sort | review\nsort -> review | new\nreview -> audit | sort\n\
-         audit -> merged\nmerged terminal\n",
-    );
-    let theirs = yard.whole();
-    view.update_in(cx, |v, window, cx| v.build_take_name(window, cx));
-    let (typed, said) = refused_at_the_field(&view, cx);
-    assert_eq!(typed, "check");
-    assert_eq!(said.as_deref(), Some("Not renamed: works changed since."));
-    assert_eq!(yard.whole(), theirs);
-    line_read(&view, "audit", cx);
-    click_on(cx, "build rename cancel");
-
-    // Heard of, the other's stage stays as this window deletes one.
-    click_on(cx, "build delete review");
-    click_on(cx, "build confirm delete");
-    told(&view, "review deleted", false, cx);
-    assert_eq!(yard.stages("works"), ["new", "sort", "audit", "merged"]);
-    wait(cx, "the line without it", |cx| {
-        !drawn(cx, "build stage review") && view.read_with(cx, |v, _| !v.line_held())
-    });
-    yard.set_flow(
-        "works",
-        "new -> sort\nsort -> audit | new\naudit -> merged | sort\nmerged terminal\n",
-    );
-    let theirs = yard.whole();
-    undo(&view, cx);
-    told(&view, "Not restored: works changed since.", true, cx);
-    assert_eq!(yard.whole(), theirs);
-    line_read(&view, "audit", cx);
+    if takes_whole(&view, cx) {
+        raced_and_saved_whole(&view, &yard, cx);
+    } else {
+        raced_at_once(&view, &yard, cx);
+    }
 
     name_it(&view, None, "house", cx);
     yard.set_flow("house", "new -> let\nlet terminal\n");
@@ -478,6 +554,72 @@ fn live_an_edit_writes_over_nobody_else_s(cx: &mut TestAppContext) {
         Some("Not renamed: there is already a flow called house.")
     );
     assert_eq!(yard.whole(), theirs);
+}
+
+fn raced_at_once(view: &Entity<Footplate>, yard: &Live, cx: &mut VisualTestContext) {
+    name_it(view, Some("review"), "check", cx);
+    yard.set_flow(
+        "works",
+        "new -> sort | review\nsort -> review | new\nreview -> audit | sort\n\
+         audit -> merged\nmerged terminal\n",
+    );
+    let theirs = yard.whole();
+    view.update_in(cx, |v, window, cx| v.build_take_name(window, cx));
+    let (typed, said) = refused_at_the_field(view, cx);
+    assert_eq!(typed, "check");
+    assert_eq!(said.as_deref(), Some("Not renamed: works changed since."));
+    assert_eq!(yard.whole(), theirs);
+    line_read(view, "audit", cx);
+    click_on(cx, "build rename cancel");
+
+    // Heard of, the other's stage stays as this window deletes one.
+    click_on(cx, "build delete review");
+    click_on(cx, "build confirm delete");
+    told(view, "review deleted", false, cx);
+    assert_eq!(yard.stages("works"), ["new", "sort", "audit", "merged"]);
+    wait(cx, "the line without it", |cx| {
+        !drawn(cx, "build stage review") && view.read_with(cx, |v, _| !v.line_held())
+    });
+    yard.set_flow(
+        "works",
+        "new -> sort\nsort -> audit | new\naudit -> merged | sort\nmerged terminal\n",
+    );
+    let theirs = yard.whole();
+    undo(view, cx);
+    told(view, "Not restored: works changed since.", true, cx);
+    assert_eq!(yard.whole(), theirs);
+    line_read(view, "audit", cx);
+}
+
+/// A Save over a line that someone else changed since is refused whole, and
+/// what waited stands over their line then, for the next Save.
+fn raced_and_saved_whole(view: &Entity<Footplate>, yard: &Live, cx: &mut VisualTestContext) {
+    name_it(view, Some("review"), "check", cx);
+    cx.simulate_keystrokes("enter");
+    line_read(view, "check", cx);
+    unlock_as(view, cx, true, true);
+    click_on(cx, "build draft review");
+    wait(cx, "the review", |cx| drawn(cx, "build line sheet go"));
+    yard.set_flow(
+        "works",
+        "new -> sort | review\nsort -> review | new\nreview -> audit | sort\n\
+         audit -> merged\nmerged terminal\n",
+    );
+    let theirs = yard.whole();
+    // Heard of or not by now, the first press saves nothing over it.
+    click_on(cx, "build line sheet go");
+    wait(cx, "their stage", |cx| {
+        drawn(cx, "build stage audit")
+            && drawn(cx, "build line sheet said")
+            && view.read_with(cx, |v, _| !v.line_held())
+    });
+    assert_eq!(yard.whole(), theirs);
+    click_on(cx, "build line sheet go");
+    saved_whole(view, cx);
+    assert_eq!(
+        yard.stages("works"),
+        ["new", "sort", "check", "audit", "merged"]
+    );
 }
 
 /// Two yards with the same depot, line and beads: a move and an edit reach the
@@ -523,11 +665,18 @@ fn live_an_act_reaches_the_yard_that_shows_alone(cx: &mut TestAppContext) {
     let beads = second.beads();
     name_it(&view, Some("sort"), "sift", cx);
     // The press, and the other yard opened before the write has answered.
-    view.update_in(cx, |v, window, cx| {
-        v.build_take_name(window, cx);
-        assert!(v.line_filing, "the rename is on its way");
-        v.switch_to("first", window, cx);
-    });
+    if takes_whole(&view, cx) {
+        cx.simulate_keystrokes("enter");
+        line_read(&view, "sift", cx);
+        save_whole(&view, cx);
+        to(&first, cx);
+    } else {
+        view.update_in(cx, |v, window, cx| {
+            v.build_take_name(window, cx);
+            assert!(v.line_filing, "the rename is on its way");
+            v.switch_to("first", window, cx);
+        });
+    }
     shows(&view, &first, cx);
     wait(cx, "the second's stage", |_| {
         second.stages("works") == ["new", "sift", "review", "merged"]
@@ -547,7 +696,13 @@ fn live_an_act_reaches_the_yard_that_shows_alone(cx: &mut TestAppContext) {
     in_build(&view, cx);
     name_it(&view, Some("review"), "check", cx);
     cx.simulate_keystrokes("enter");
-    told(&view, "review renamed to check", false, cx);
+    if takes_whole(&view, cx) {
+        line_read(&view, "check", cx);
+        save_whole(&view, cx);
+        saved_whole(&view, cx);
+    } else {
+        told(&view, "review renamed to check", false, cx);
+    }
     assert_eq!(first.stages("works"), ["new", "sort", "check", "merged"]);
     assert_eq!(second.whole(), renamed);
 }

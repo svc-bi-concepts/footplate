@@ -616,6 +616,11 @@ mod mac {
     }
 }
 
+// Only `mod linux` below names ksni, and a test build leaves it out: cargo
+// would call the dependency unused there.
+#[cfg(all(target_os = "linux", test))]
+use ksni as _;
+
 #[cfg(all(target_os = "linux", not(test)))]
 mod linux {
     use std::sync::atomic::{AtomicBool, Ordering};

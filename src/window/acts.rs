@@ -47,6 +47,7 @@ const EVERYWHERE: &[Id] = {
         OpenPages,
         OpenYard,
         SwitchYards,
+        SearchYard,
         Yards,
         Minimize,
         Zoom,
@@ -78,7 +79,6 @@ fn entry(id: Id) -> Option<YardEntry> {
         Id::OpenTeammates => YardEntry::Teammates,
         Id::OpenGrants => YardEntry::Grants,
         Id::OpenPairing => YardEntry::PairPhone,
-        Id::OpenEdge => YardEntry::Edge,
         Id::OpenDepots => YardEntry::Depots,
         Id::OpenConnection => YardEntry::Connection,
         Id::OpenTelemetry => YardEntry::Telemetry,
@@ -122,6 +122,7 @@ impl Footplate {
             OpenPages,
             OpenYard,
             SwitchYards,
+            SearchYard,
             Minimize,
             Zoom,
             BringAllToFront,
@@ -265,6 +266,7 @@ impl Footplate {
                     && self.picture_menu.is_none()
                     && !self.stands(&[Layer::About, Layer::PluginRemoval, Layer::YardRemoval])
             }
+            Id::SearchYard => self.search.is_some() || self.searches(),
             Id::Places | Id::PreviousMode | Id::NextMode => model.is_some(),
             Id::NextWaiting => !self.covered() && !self.waits_elsewhere().is_empty(),
             Id::JumpNewest | Id::JumpOldest => {
@@ -279,7 +281,6 @@ impl Footplate {
             | Id::OpenTeammates
             | Id::OpenGrants
             | Id::OpenPairing
-            | Id::OpenEdge
             | Id::OpenDepots
             | Id::OpenConnection
             | Id::OpenTelemetry
@@ -438,6 +439,7 @@ impl Footplate {
             Id::SwitchYards => self.toggle_switcher(window, cx),
             Id::NextWaiting => self.next_waiting(window, cx),
             Id::GoTo => self.toggle_go_to(window, cx),
+            Id::SearchYard => self.toggle_search(window, cx),
             Id::Yards => self.switch_nth(0, window, cx),
             Id::StartYard => self.start_yard(cx),
             Id::StopYard => self.stop_yard(cx),
@@ -456,7 +458,6 @@ impl Footplate {
             Id::OpenTeammates => self.show_people(&Selected::Teammates, window, cx),
             Id::OpenGrants => self.show_people(&Selected::Grants, window, cx),
             Id::OpenPairing => self.show_people(&Selected::Pairing, window, cx),
-            Id::OpenEdge => self.show_people(&Selected::Edge, window, cx),
             Id::YardInvite => {
                 self.show_people(&Selected::Teammates, window, cx);
                 self.open_invite(window, cx);
@@ -573,6 +574,7 @@ impl Footplate {
             Layer::NewGroup,
             Layer::Assign,
             Layer::Triage,
+            Layer::Search,
             Layer::FirstRun,
             Layer::Away,
         ])
@@ -830,6 +832,10 @@ impl Footplate {
         if self.depots_shown() {
             return self.undo_depot_save(cx);
         }
+        // What waits on the line is newer than what Build wrote before it.
+        if self.toast_undo().is_none() && self.draft_undoes() {
+            return self.draft_undo(cx);
+        }
         match (self.agents_shown(), self.routes_walked()) {
             (true, true) => self.undo_route_save(cx),
             (true, false) => self.undo_group_save(cx),
@@ -875,6 +881,7 @@ impl Footplate {
                 Some(act @ NoticeAct::Undo(undo)) => self.can_act(act).then(|| undo.name()),
                 // Build's own is no page's over it.
                 _ if self.people_shown().is_some() => None,
+                _ if self.draft_undoes() => Some("Line Change"),
                 _ => self.build_undoes().map(Undo::name),
             };
         }

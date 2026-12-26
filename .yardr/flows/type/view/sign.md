@@ -1,4 +1,4 @@
-summary: mckean checks both entries and signs the catalog once on his laptop.
+summary: {{operator}} checks both entries and signs the catalog once on their laptop.
 
 Check the view, version and both ZIP sizes and SHA-256 hashes in the
 build note. Copy the build's `catalog.json` to a new directory on the

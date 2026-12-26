@@ -1,0 +1,40 @@
+
+[0m[38;2;215;119;87m ▐[0m[38;2;215;119;87m[48;2;0;0;0m▛███▛█   [0m[1mClaude Code [0m[38;2;168;168;168mv2.1.358[0m
+[0m[38;2;215;119;87m▝▜[0m[38;2;215;119;87m[48;2;0;0;0m█████[0m[38;2;215;119;87m█▀  [0m[38;2;168;168;168mOpus 5.6 · API Usage Billing[0m
+[0m[38;2;215;119;87m ▝▝   ▝▝   [0m[38;2;168;168;168m/private/tmp/iy.fzwDIq/h/notes[0m
+
+[0m[38;2;215;119;87m▎ [0m[1mAuto mode is now Claude Code's default permission mode.[0m
+[0m[38;2;215;119;87m▎ [0m[38;2;168;168;168mAuto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and [0m
+[0m[38;2;215;119;87m▎ [0m[38;2;168;168;168mprompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.[0m
+[0m[38;2;215;119;87m▎ [0m[38;2;168;168;168mhttps://code.claude.com/docs/en/permission-modes[0m
+
+[0m[38;2;253;93;177m[48;2;50;50;50m! [0m[38;2;255;255;255m[48;2;50;50;50m cat signals.txt[0m[48;2;50;50;50m                                                                                                     [0m
+[0m[38;2;168;168;168m  ⎿  [0mSignals at the east junction
+
+     1. The home signal stands at danger until the block is clear.
+     2. The distant signal repeats it, 800 m before.
+     3. 信号所 is the word for the cabin on the old plates. 🚦
+
+     A driver who passes one at danger stops, and calls the box.
+     Nobody moves the train before the signaller answers.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[0m[38;2;255;107;128m✻ Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)[0m[38;2;168;168;168m · retrying in 8s · attempt 5/10[0m
+
+[0m[38;2;136;136;136m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m[38;2;168;168;168m❯ [0mWhich signal stands at 危険? 👩‍💻 é[0m[7m [0m
+[0m[38;2;136;136;136m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+  [0m[38;2;255;193;7m⏵⏵ auto mode on[0m[38;2;168;168;168m (shift+tab to cycle)[0m

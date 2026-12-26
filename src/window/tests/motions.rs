@@ -247,10 +247,10 @@ fn a_long_refusal_scrolls_and_leaves_the_buttons_in_view(cx: &mut TestAppContext
     assert!(said.top() < panel.bottom());
 }
 
-/// A screen comes down over the ground that darkens under it: the ground
-/// covers the window from the first frame, and Esc shuts it in that frame.
+/// A screen stands in the pane's place from its first frame, with motion on:
+/// nothing slides, the list beside it stays, and Esc shuts it in that frame.
 #[gpui::test]
-fn a_screen_drops_in_over_a_ground_that_stands(cx: &mut TestAppContext) {
+fn a_screen_stands_in_the_pane_at_once(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_of_jo(&yard);
     yard.answer(
@@ -259,19 +259,15 @@ fn a_screen_drops_in_over_a_ground_that_stands(cx: &mut TestAppContext) {
     );
     let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
     cx.update(|_, cx| cx.set_reduce_motion(false));
-    let window = cx.update(|window, _| window.viewport_size());
+    let list = bounds_of(cx, "row yardmaster");
     click_on(cx, "talk screen yardmaster");
-    let first = bounds_of(cx, "screen card yardmaster");
-    assert_eq!(bounds_of(cx, "screen overlay").size, window);
+    let first = bounds_of(cx, "screen pane yardmaster");
     cx.simulate_keystrokes("escape");
-    assert!(!drawn(cx, "screen overlay"), "Esc waited for the card");
+    assert!(!drawn(cx, "screen pane yardmaster"), "Esc waited");
 
     click_on(cx, "talk screen yardmaster");
     wait(cx, "the screen", |cx| screen_of(&view, cx) == "2 lines");
-    let before = bounds_of(cx, "screen card yardmaster");
-    assert_eq!(before.left(), first.left());
-    assert!(frame_after(cx, STANDARD_MS + 1) > 0);
-    let stands = bounds_of(cx, "screen card yardmaster");
-    assert_eq!(stands.top() - before.top(), px(8.));
-    assert_eq!(bounds_of(cx, "screen overlay").size, window);
+    frame_after(cx, STANDARD_MS + 1);
+    assert_eq!(bounds_of(cx, "screen pane yardmaster"), first);
+    assert_eq!(bounds_of(cx, "row yardmaster"), list);
 }

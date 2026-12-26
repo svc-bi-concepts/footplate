@@ -429,3 +429,25 @@ fn the_pages_stand_in_a_yard_that_reconnects(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!view.read_with(cx, |v, _| v.pages_shown() || v.pages.open));
 }
+
+/// The magnifier heads the rail, over Work, where there is room for it. In a
+/// window too low for every tile it is the one that goes: the box opens by its
+/// key still.
+#[gpui::test]
+fn the_magnifier_heads_the_rail_where_it_has_the_room(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    let (tile, work) = (bounds_of(cx, "search tile"), bounds_of(cx, "home"));
+    assert_eq!((tile.bottom(), tile.size), (work.top(), work.size));
+    click_on(cx, "search tile");
+    assert!(view.read_with(cx, |v, _| v.search.is_some()));
+    cx.simulate_keystrokes("escape");
+
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    assert!(!drawn(cx, "search tile"));
+    assert!(bounds_of(cx, "settings").bottom() <= px(WINDOW_MIN_H));
+    cx.simulate_keystrokes("secondary-shift-f");
+    assert!(view.read_with(cx, |v, _| v.search.is_some()));
+}

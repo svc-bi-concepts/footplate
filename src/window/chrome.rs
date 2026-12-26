@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Action, AnyElement, App, ClipboardItem, Context, Div, Focusable, FontWeight, ListOffset,
@@ -52,6 +52,8 @@ use super::agents::{Hang, Question, question_box};
 use super::ask::group_head;
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::build::StationForm;
+#[cfg(all(debug_assertions, unix))]
+use super::firstrun::Step;
 use super::firstrun::{Ended, FirstRun, SystemAct};
 use super::keys::{KeysView, MAC, spell};
 use super::line_view::stand_under;
@@ -61,15 +63,19 @@ use super::metrics::{
     RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP, ROW_ONE, ROW_SIDE,
     ROW_TWO, SETTING_ROW, build_column, build_column_fits, build_pane, context_room, drawer_fits,
     letters_column, list_cap, list_shown, notices_head_counts, pane_width, pane_width_at,
-    rail_label, rail_tile_h,
+    rail_has_search, rail_label, rail_tile_h,
 };
 use super::motion;
-use super::rail::{Film, PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
+use super::rail::{
+    PROBE_AGAIN, Picture, Probe, SavedCopy, Unsent, ViewUp, reaches, run_address_of,
+};
+use super::screen::screen_control;
+use super::search::close_dialog;
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
 use super::state::{
-    About, Adding, Anchor, Away, Counts, Held, MailSeen, NOT_OPENED, Place, StopLetGo, SwitchBusy,
-    SwitchState, rail_counts, waiting,
+    About, Adding, Anchor, Away, Counts, CrewAct, Held, MailSeen, NOT_OPENED, Place, StopLetGo,
+    SwitchBusy, SwitchState, rail_counts, waiting,
 };
 use super::ui::button_danger;
 use super::ui::{
@@ -327,6 +333,8 @@ pub(crate) fn notice_ink(notice: &model::Notice, palette: Palette) -> Rgba {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VoicePick {
     Voice,
+    /// Made by the `settings-voice-microphone` shot alone, which is unix only.
+    #[cfg_attr(not(unix), allow(dead_code))]
     Microphone,
 }
 
@@ -629,6 +637,10 @@ fn mail_splice(old: &MailRows, new: &MailRows) -> (Range<usize>, usize) {
     )
 }
 
+/// How long after an answer the yard is asked again what the open crew member
+/// did last: it reads a file for each, and asks for no more than this.
+const ACT_AGAIN: Duration = Duration::from_secs(10);
+
 /// The yard row's name in the list: what the yard did, one entry an event,
 /// and the mail of anyone with no row of their own.
 pub(crate) const YARD_LOG: &str = "Yard Notices";
@@ -849,13 +861,15 @@ impl Footplate {
             }
         }
         // The setup shot is step 2 of setting up a yard here, posed: no
-        // yard answers, and the first run stands at the yard's form. A
-        // debug build's alone, as above, and one with a socket: the shots
-        // are taken against a fake yard at one.
+        // yard answers, and the first run stands at the yard's form. The
+        // setup-blocked shot is that first run at its folder step, beside a
+        // yard that answers. A debug build's alone, as above, and one with a
+        // socket: the shots are taken against a fake yard at one.
         #[cfg(all(debug_assertions, unix))]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup") {
+        if let Ok(state @ ("setup" | "setup-blocked")) = std::env::var("FOOTPLATE_SHOT").as_deref()
+        {
             let first_run = cx.new(|cx| {
-                FirstRun::shot_step2(
+                let mut first_run = FirstRun::shot_step2(
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
@@ -863,7 +877,11 @@ impl Footplate {
                     this.handle,
                     window,
                     cx,
-                )
+                );
+                if state == "setup-blocked" {
+                    first_run.step = Step::Depot;
+                }
+                first_run
             });
             // A second yard is listed, so that the top line names this one.
             if std::env::var("FOOTPLATE_SHOT_STEP").as_deref() == Ok("yards") {
@@ -918,15 +936,26 @@ impl Footplate {
         // setup-linux and setup-copy shots are the same step on a Linux box:
         // herdr with its one-click install, and herdr where yardr pins no
         // file for the machine, with its command to copy, after a click on
-        // "copy". A debug build's alone, and with a socket, as above.
+        // "copy". The setup-agents shots are the step as a Mac with git and
+        // herdr has it, before the person says which agent they have: with
+        // none installed, and with one of the four and opencode. A debug
+        // build's alone, and with a socket, as above.
         #[cfg(all(debug_assertions, unix))]
-        if let Ok(state @ ("setup-other" | "setup-linux" | "setup-copy")) =
-            std::env::var("FOOTPLATE_SHOT").as_deref()
+        if let Ok(
+            state @ ("setup-other"
+            | "setup-linux"
+            | "setup-copy"
+            | "setup-agents"
+            | "setup-agents-installed"),
+        ) = std::env::var("FOOTPLATE_SHOT").as_deref()
         {
-            let (doctor, said) = match state {
-                "setup-linux" => (crate::shot::linux_doctor(true), None),
-                "setup-copy" => (crate::shot::linux_doctor(false), Some("Copied.")),
-                _ => (crate::shot::other_doctor(), Some("herdr is installed.")),
+            use crate::shot::{agents_doctor, linux_doctor, other_doctor};
+            let (doctor, chosen, said) = match state {
+                "setup-linux" => (linux_doctor(true), None, None),
+                "setup-copy" => (linux_doctor(false), None, Some("Copied.")),
+                "setup-agents" => (agents_doctor(&[]), None, None),
+                "setup-agents-installed" => (agents_doctor(&["claude", "opencode"]), None, None),
+                _ => (other_doctor(), Some("claude"), Some("herdr is installed.")),
             };
             let first_run = cx.new(|cx| {
                 FirstRun::shot_needs(
@@ -936,7 +965,27 @@ impl Footplate {
                     &this.selection,
                     this.handle,
                     doctor,
+                    chosen,
                     said,
+                    window,
+                    cx,
+                )
+            });
+            this.first_run = Some(first_run);
+        }
+        // The setup-no-git shot is the step that asks for a folder, posed at
+        // a git repository on a Linux box without git. A debug build's alone,
+        // and with a socket, as above.
+        #[cfg(all(debug_assertions, unix))]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-no-git") {
+            let first_run = cx.new(|cx| {
+                FirstRun::shot_no_git(
+                    this.means.clone(),
+                    &this.env.socket,
+                    &this.name,
+                    &this.selection,
+                    this.handle,
+                    crate::shot::linux_doctor(true),
                     window,
                     cx,
                 )
@@ -1076,6 +1125,31 @@ impl Footplate {
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("reactions-zoom") {
             this.react_hover = Some((15, super::state::Piece::Body));
+        }
+        // The letters-sent shot sends two letters itself, some seconds in,
+        // so that a film of the window has the motion of each. A debug
+        // build's alone, as above.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("letters-sent") {
+            cx.spawn_in(window, async move |this, cx| {
+                for (wait, text) in [
+                    (
+                        5000,
+                        "Land the edit too, and tell me when both are on main.",
+                    ),
+                    (1500, "And close the bead."),
+                ] {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(wait))
+                        .await;
+                    this.update_in(cx, |this, window, cx| {
+                        this.set_line_in_window(text.into(), Some(window), cx);
+                        this.send(window, cx);
+                    })
+                    .ok();
+                }
+            })
+            .detach();
         }
         this
     }
@@ -1222,7 +1296,7 @@ impl Footplate {
         // A voice session in the conversation is directed to the cards the
         // other side asks.
         self.voice_asked(&news);
-        let in_view = self.front && !self.sheet_open() && !self.context_paged();
+        let in_view = self.front && !self.row_covered() && !self.context_paged();
         let yard = self.yard.clone();
         self.tell(&yard, news, in_view, cx);
     }
@@ -1247,10 +1321,11 @@ impl Footplate {
                     cx.background_executor().timer(notify::BURST).await;
                     this.update(cx, |this, _| {
                         let several = this.several_yards();
+                        let sound = this.burst.sounds(&this.settings.notifications);
                         if this.burst_generation == generation
                             && let Some(telling) = this.burst.take(several)
                         {
-                            this.system.show(&telling);
+                            this.system.show(&telling, sound);
                         }
                     })
                     .ok();
@@ -1276,6 +1351,13 @@ impl Footplate {
     /// asks, it is on the yard as the switcher opens it
     /// ([`Footplate::switch_to`]): on the row it was left on, or the yard's
     /// own where that is gone. With neither it is on whatever is open.
+    ///
+    /// Where the window is on the yard asked for, what stands over it in
+    /// passing goes: the search box, the About card, a full-size picture with
+    /// its menu, the switcher's list, Go to…, the usage panel, the window's own
+    /// menu and the cheatsheet. A form in a dialog, which may hold words, stays and keeps the focus it had, with what was
+    /// asked for behind it. With neither a yard nor a row, or a yard the
+    /// window does not switch to, nothing is shut here.
     pub(crate) fn forward(
         &mut self,
         yard: Option<String>,
@@ -1308,13 +1390,52 @@ impl Footplate {
                     let Some(yard) = yard else {
                         return;
                     };
+                    // Kept before anything moves it: what a person goes on
+                    // typing into the form must not reach the line behind.
+                    // Under the About card the card has the focus, and the
+                    // form takes it as it opens again.
+                    let in_form =
+                        (this.form_over() && this.search.is_none() && this.about.is_none())
+                            .then(|| window.focused(cx))
+                            .flatten();
                     if row.is_none() || this.yard != yard {
                         this.switch_to(&yard, window, cx);
                     }
-                    if let Some(row) = row
-                        && this.yard == yard
-                    {
-                        this.select(row, window, cx);
+                    // The window did not switch, to a yard listed no longer
+                    // or while one is paired: what stands stays.
+                    if this.yard != yard {
+                        return;
+                    }
+                    this.shut_search(window, cx);
+                    // The card's dialog closes now: left to the next frame, it
+                    // would hand the focus back after the row took it. A
+                    // Feedback form under the card has the same dialog, which
+                    // that frame opens again.
+                    if this.about.is_some() {
+                        this.shut_about(cx);
+                        close_dialog(window, cx);
+                    }
+                    this.shut_picture_menu(cx);
+                    this.shut_image(window, cx);
+                    this.shut_go_to(window, cx);
+                    if this.app_menu.is_open() {
+                        this.shut_app_menu(window, cx);
+                    }
+                    this.usage_open = false;
+                    this.switching = None;
+                    this.show_keys = false;
+                    if let Some(row) = row {
+                        this.show_row(row, window, cx);
+                    } else if !this.pairing {
+                        // Again, as `switch_to` did: shutting the box or a
+                        // picture gave the focus to what had it before them.
+                        window.focus(&this.line.focus_handle(cx), cx);
+                        if this.model.is_some() {
+                            this.focus_row(window, cx);
+                        }
+                    }
+                    if let Some(focus) = in_form {
+                        window.focus(&focus, cx);
                     }
                 })
             });
@@ -1709,12 +1830,20 @@ impl Footplate {
         self.opening += 1;
         self.answer_wanted = None;
         self.filed_from = None;
+        // An open screen is asked for again by itself, and the yard shown
+        // next may have a session of the same name.
+        self.screen_open = None;
+        // Nor is the line at the foot, or the act it ends with, this yard's.
+        self.crew_line = None;
+        self.crew_act = CrewAct::default();
         self.switching = None;
+        // What was found, and the words, are of the yard that is left.
+        self.leave_search();
         self.away_details = false;
         self.images.clear();
         // An answer that comes after the yard is left is dropped (`ask`), so
-        // a film on its way would read as fetched for good.
-        self.films.retain(|_, film| *film != Film::Fetching);
+        // a file on its way would read as fetched for good.
+        self.copies.retain(|_, copy| *copy != SavedCopy::Fetching);
         self.ask_texts.clear();
         // Build's forms are of a line of the yard that is left.
         self.build_cmd = None;
@@ -1729,6 +1858,9 @@ impl Footplate {
         self.usage_open = false;
         self.build_delete = None;
         self.source_details = None;
+        self.line_sheet = None;
+        self.mending = None;
+        self.grant_asked = None;
         self.agents_prompt = None;
         self.repo_opening = None;
         self.stage_proposal = None;
@@ -1781,17 +1913,20 @@ impl Footplate {
     pub(crate) fn arrive(&mut self, cx: &mut Context<Self>) {
         let mode = self.mode();
         let kept = self.places.get(&self.yard).cloned().unwrap_or_default();
+        let covered = self.talk_covered();
         let Some(model) = self.model.as_mut() else {
             return;
         };
-        let mut effects = model.back_to(
+        // Before the row opens, which marks what it shows.
+        let mut effects = model.set_covered(covered);
+        effects.extend(model.back_to(
             mode,
             kept.row(mode),
             kept.decided_expanded,
             kept.quiet_expanded,
             kept.departures,
             kept.flow_view,
-        );
+        ));
         model.expand(&kept.expanded);
         model.show_texts(&kept.texts);
         model.show_expanded_landings(&kept.expanded_landings);
@@ -1901,12 +2036,12 @@ impl Footplate {
                 let head = state.head;
                 let fresh = held.model.is_none();
                 held.said = state.yard.take();
-                let parked_notice = state.parked_notice.take();
-                let arrivals_notice = state.arrivals_notice.take();
+                let parked_notice = state.parked_notice.clone();
+                let arrivals_notice = state.arrivals_notice.clone();
                 let flows_notice = state.flows_notice.clone();
                 let grants_notice = state.grants_notice.clone();
-                let teammates_notice = state.teammates_notice.take();
-                let pairing_notice = state.pairing_notice.take();
+                let teammates_notice = state.teammates_notice.clone();
+                let pairing_notice = state.pairing_notice.clone();
                 let (mut model, mut effects) = match held.model.as_ref() {
                     Some(before) => before.resumed(state, self.settings.rail.mode),
                     None => {
@@ -2014,21 +2149,23 @@ impl Footplate {
                 let before_sel = self.model.as_ref().and_then(|m| m.selected().cloned());
                 let mut state = *state;
                 state.edge = self.switch_edge.clone();
-                // The edge-connect shot stands on a yard known not to be
-                // connected before its yardr was asked. A debug build's
-                // alone.
+                // The phone shots stand on a yard known not to be connected
+                // before its yardr was asked. A debug build's alone.
                 #[cfg(debug_assertions)]
-                if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("edge-connect") {
+                if matches!(
+                    std::env::var("FOOTPLATE_SHOT").as_deref(),
+                    Ok("phone" | "edge-connect")
+                ) {
                     state.edge = Some(Ok(crate::setup::EdgeStatus::default()));
                 }
                 let head = state.head;
                 self.said = state.yard.take();
-                let parked_notice = state.parked_notice.take();
-                let arrivals_notice = state.arrivals_notice.take();
+                let parked_notice = state.parked_notice.clone();
+                let arrivals_notice = state.arrivals_notice.clone();
                 let flows_notice = state.flows_notice.clone();
                 let grants_notice = state.grants_notice.clone();
-                let teammates_notice = state.teammates_notice.take();
-                let pairing_notice = state.pairing_notice.take();
+                let teammates_notice = state.teammates_notice.clone();
+                let pairing_notice = state.pairing_notice.clone();
                 // The row the line is typed in, which beside Build is the
                 // yardmaster's conversation and not the open flow.
                 let open = self.model.as_ref().and_then(Self::line_row);
@@ -2093,6 +2230,7 @@ impl Footplate {
                             kept.quiet_expanded,
                             kept.departures,
                             kept.flow_view,
+                            self.talk_covered(),
                         );
                         if let Some(picks) = self.kept_picks.remove(&self.yard) {
                             effects.extend(model.take_over(picks));
@@ -2591,13 +2729,9 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::Teammates;
                         }
-                        Ok("pairing" | "pairing-new") => {
+                        Ok("pairing" | "pairing-new" | "phone" | "edge-connect") => {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::PairPhone;
-                        }
-                        Ok("edge-connect") => {
-                            self.agents_open = true;
-                            self.agents_entry = YardEntry::Edge;
                         }
                         // The depot's settings over its page, once that is
                         // the open row, as a press on their button opens them.
@@ -2852,12 +2986,13 @@ impl Footplate {
                     if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decide-default-change") {
                         model.open_change("signalbox-cw5t", 9);
                     }
-                    // The edge-connect shot stands on the edge's page as it
-                    // waits for the approval, posed as yardr's first
+                    // The edge-connect shot stands on "Use It From Your Phone"
+                    // as it waits for the approval, posed as yardr's first
                     // document leaves it: nothing is run and no page opens.
                     // A debug build's alone.
                     #[cfg(debug_assertions)]
                     if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("edge-connect") {
+                        self.phone.account = super::state::Account::Had;
                         let ends = chrono::Utc::now() + chrono::TimeDelta::seconds(630);
                         self.edge_connect = Some(super::state::EdgeConnecting {
                             _run: None,
@@ -2924,10 +3059,11 @@ impl Footplate {
                 // refuses the read as such, and the card says the
                 // screen is read on the yard's machine. The
                 // screen-refused shot opens it too, and its yard
-                // refuses the read in many words, which the card
+                // refuses the read in many words, which the pane
                 // shows in red. The screen-stopped shot's yard answers
                 // the first read and refuses the next, which the
-                // window makes by itself. The screen-wide shot opens it
+                // window makes by itself, and the screen-live one's
+                // streams it. The screen-wide shot opens it
                 // too, whose
                 // pane is wider than the window, and which stands it
                 // scrolled to the end of its lines, as a swipe to the
@@ -2942,6 +3078,7 @@ impl Footplate {
                         | Ok("screen-refused")
                         | Ok("screen-stopped")
                         | Ok("screen-wide")
+                        | Ok("screen-live")
                 ) {
                     self.screen_open = Some(super::screen::ScreenOpen::new(
                         crate::shot::SCREEN_OPEN.to_string(),
@@ -2980,6 +3117,9 @@ impl Footplate {
                 // what is kept as well: it was taken above, and the line
                 // stays as it is. The same row's card is another ask's where
                 // its own was dealt with while the yard was away.
+                let stands = self.model.as_ref().is_some_and(|m| {
+                    m.selected() == before_sel.as_ref() && m.current_ask() == before_ask
+                });
                 if let (Some(Selected::Decided(bead, ask)), Some(model)) = (before_sel, &self.model)
                     && model.current_ask() == Some((bead, ask))
                 {
@@ -2998,12 +3138,17 @@ impl Footplate {
                 // Its mail is read again: a card that was typed on is come back
                 // to after that.
                 self.card_due |= self.card_holds();
-                self.new_below = 0;
-                self.scroll_to_newest();
-                // A card that is to be put back where it stood is not
-                // told to its top after that.
-                if self.returning.is_none() {
-                    self.pane_to_top();
+                // A yard read again moves nothing the person reads: only a
+                // row that is not the one that stood there shows its newest,
+                // or its card from the top. A yard just opened had none.
+                if fresh || !stands {
+                    self.new_below = 0;
+                    self.scroll_to_newest();
+                    // A card that is to be put back where it stood is not
+                    // told to its top after that.
+                    if self.returning.is_none() {
+                        self.pane_to_top();
+                    }
                 }
                 // What the yard did not give while it was away is asked for
                 // again.
@@ -3027,6 +3172,25 @@ impl Footplate {
                 }
                 // What arrived while the yard was away.
                 self.news(cx);
+                // The search box stood through it, and asks once more.
+                self.search_again(cx);
+                // The search shots open the box with words typed, once the
+                // yard is read, as a person does. A debug build's alone, as
+                // above, and a unix one's.
+                #[cfg(all(debug_assertions, unix))]
+                if fresh && let Some(words) = crate::shot::search_words() {
+                    let (handle, entity) = (self.handle, cx.entity());
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.shot_search(words, window, cx);
+                                if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("search-done") {
+                                    this.shot_search_done(cx);
+                                }
+                            })
+                        });
+                    });
+                }
                 // The voice shot taps the Voice button once the yard is
                 // read, as a person does: the session stands in the open
                 // conversation, and the stand-in's socket says the words
@@ -3065,10 +3229,27 @@ impl Footplate {
                     let unsent = Unsent {
                         text: "Here is the screen where the build stops.".to_string(),
                         files,
+                        answering: None,
                         at: Some(id),
                         why,
+                        no_replies: false,
                     };
                     self.unsent(&yard, to, to, unsent, cx);
+                }
+                // The replying shot poses what a press on Reply under the
+                // yardmaster's last letter leaves: the line over the box that
+                // names it, a few words typed, and the pointer still on the
+                // letter. A debug build's alone, as above.
+                #[cfg(debug_assertions)]
+                if fresh && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("replying") {
+                    let letter = draft::Answering {
+                        seq: 16,
+                        from: "yardmaster".to_string(),
+                        line: "The next release has no blockers.".to_string(),
+                    };
+                    self.answer("yardmaster", Some(letter), cx);
+                    self.set_line("Then cut it on Monday.".to_string(), cx);
+                    self.react_hover = Some((16, super::state::Piece::Body));
                 }
                 // The yard answers: what a start could not start is
                 // healed, whatever turn of the follower this is.
@@ -3099,6 +3280,7 @@ impl Footplate {
                 self.unreached
                     .insert(self.yard.clone(), session::PAIR_AGAIN);
                 self.switch_question = None;
+                self.screen_open = None;
             }
             Update::SignedOut(why) => {
                 self.down = Some(why);
@@ -3106,6 +3288,7 @@ impl Footplate {
                 self.unreached
                     .insert(self.yard.clone(), session::SIGN_IN_AGAIN);
                 self.switch_question = None;
+                self.screen_open = None;
             }
             Update::Removed => {
                 let yard = self.yard.clone();
@@ -3282,7 +3465,6 @@ impl Footplate {
                 | Some(Selected::Grants)
                 | Some(Selected::Teammates)
                 | Some(Selected::Pairing)
-                | Some(Selected::Edge)
                 | Some(Selected::AllYards)
                 | Some(Selected::Arrivals)
                 | Some(Selected::Bead(_)) => {
@@ -3457,7 +3639,7 @@ impl Footplate {
 
     /// The list of the conversation stands past its last row, as for the
     /// newest, at once.
-    fn mail_to_newest(&self) {
+    pub(crate) fn mail_to_newest(&self) {
         self.mail.scroll_to(ListOffset {
             item_ix: self.mail.item_count(),
             offset_in_item: px(0.),
@@ -3587,6 +3769,145 @@ impl Footplate {
         }
     }
 
+    /// Reads what the foot of the open conversation says of its crew member,
+    /// where the yard answers, and keeps the view for it: the line takes its
+    /// room in the last row, so a view that stood at the newest stands there
+    /// again in the same frame, and one scrolled up is not moved. What the
+    /// member did last is asked for as the line begins and by its clock.
+    fn sync_crew_line(&mut self, cx: &mut Context<Self>) {
+        let line = self
+            .model
+            .as_ref()
+            .filter(|_| self.down.is_none())
+            .and_then(Model::crew_line);
+        let changed = line != self.crew_line;
+        if changed {
+            self.crew_line = line;
+            self.crew_act.words = None;
+            self.crew_act.line += 1;
+            self.crew_act.due = None;
+            self.crew_working_since = self
+                .crew_line
+                .as_ref()
+                .is_some_and(|(_, state)| *state == model::CrewLine::Working)
+                .then(Instant::now);
+        }
+
+        // An operator change can leave the line itself unchanged. The act
+        // is private to the operator's window, so discard it as soon as the
+        // model no longer offers that session's action.
+        let can_show_act = self
+            .model
+            .as_ref()
+            .filter(|model| model.crew_line() == self.crew_line)
+            .and_then(Model::crew_act_of)
+            .is_some();
+        if !can_show_act {
+            self.crew_act.words = None;
+        }
+
+        let working = self
+            .crew_line
+            .as_ref()
+            .is_some_and(|(_, state)| *state == model::CrewLine::Working);
+        if working && self.crew_clock.is_none() {
+            self.crew_clock = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let still_working = this.update(cx, |this, cx| {
+                        if this
+                            .crew_line
+                            .as_ref()
+                            .is_some_and(|(_, state)| *state == model::CrewLine::Working)
+                        {
+                            // The row keeps its height as the seconds count,
+                            // so the list keeps its measure: without it the
+                            // next frame takes the view for one above the
+                            // newest, and shows the jump control.
+                            cx.notify();
+                            this.ask_crew_act(cx);
+                            true
+                        } else {
+                            this.crew_clock = None;
+                            false
+                        }
+                    });
+                    if !matches!(still_working, Ok(true)) {
+                        break;
+                    }
+                }
+            }));
+        } else if !working {
+            self.crew_clock = None;
+        }
+
+        if !changed {
+            return;
+        }
+        self.ask_crew_act(cx);
+        let items = self.mail.item_count();
+        if !self.mail_open() || items == 0 {
+            return;
+        }
+        let follow = self.at_bottom() && self.anchor.is_none();
+        self.mail.remeasure_items(items - 1..items);
+        if follow {
+            self.mail_to_newest();
+        }
+    }
+
+    /// Asks the yard what the open crew member did last, where the line at
+    /// the foot says they work and the time to ask has come: as the line
+    /// begins, and [`ACT_AGAIN`] after each answer, while the window can be
+    /// seen. A call that failed says nothing and leaves the line without an
+    /// act; one the yard refused is not made again on this connection.
+    fn ask_crew_act(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if self.crew_act.asking
+            || self.pages.window_hidden
+            || self.client.is_none()
+            || self.crew_act.due.is_some_and(|due| now < due)
+        {
+            return;
+        }
+        // The line is the last frame's, and the model may have moved on: the
+        // next frame changes the line, and asks for what it then says.
+        let Some(name) = self
+            .model
+            .as_ref()
+            .filter(|model| model.crew_line() == self.crew_line)
+            .and_then(Model::crew_act_of)
+        else {
+            return;
+        };
+        self.crew_act.asking = true;
+        let line = self.crew_act.line;
+        let session = name.clone();
+        self.ask(
+            cx,
+            move |client, _| client.session_action(&session),
+            move |this, answer, cx| {
+                this.crew_act.asking = false;
+                let Some(model) = this.model.as_mut() else {
+                    return;
+                };
+                if answer.as_ref().is_err_and(|err| !err.passes()) {
+                    model.crew_act_refused();
+                }
+                if this.crew_act.line != line {
+                    return;
+                }
+                if model.crew_act_of().as_deref() != Some(name.as_str()) {
+                    this.crew_act.words = None;
+                    return;
+                }
+                this.crew_act.words = answer.ok().and_then(|act| model.crew_act(&name, act));
+                this.crew_act.due = Some(cx.background_executor().now() + ACT_AGAIN);
+                cx.notify();
+            },
+        );
+    }
+
     /// The window keeps what it knows of the scroll beyond the model's
     /// changes: the list is told what the mail is, the wheel moves it, and
     /// the layout applies a jump to the newest. What the window keeps of it
@@ -3597,6 +3918,7 @@ impl Footplate {
         // view goes back up by what it stood under the top.
         let settled = self.settle.take();
         self.sync_mail(window);
+        self.sync_crew_line(cx);
         if let Some(off) = settled {
             self.mail.scroll_by(px(0.) - off);
         }
@@ -3700,7 +4022,6 @@ impl Footplate {
             | Selected::Grants
             | Selected::Teammates
             | Selected::Pairing
-            | Selected::Edge
             | Selected::AllYards
             | Selected::Arrivals
             | Selected::Line(_)
@@ -3757,11 +4078,11 @@ impl Footplate {
             | Selected::NoLine
             | Selected::Grants
             | Selected::Teammates
-            | Selected::Pairing
-            | Selected::Edge => true,
+            | Selected::Pairing => true,
         };
-        // Under a sheet nothing of the row is laid out.
-        if !here || self.sheet_open() {
+        // Under a sheet nothing of the row is laid out, nor with a session's
+        // screen in its place.
+        if !here || self.talk_covered() {
             self.returning = Some(((row, off), false));
             return;
         }
@@ -3810,7 +4131,6 @@ impl Footplate {
             | Selected::Grants
             | Selected::Teammates
             | Selected::Pairing
-            | Selected::Edge
             | Selected::AllYards
             | Selected::Arrivals
             | Selected::Line(_)
@@ -3935,7 +4255,6 @@ impl Footplate {
                 | Selected::Grants
                 | Selected::Teammates
                 | Selected::Pairing
-                | Selected::Edge
                 | Selected::AllYards
                 | Selected::Arrivals
                 | Selected::Line(_)
@@ -4080,13 +4399,10 @@ impl Footplate {
             ViewUp::Asked(asked_) | ViewUp::Answered(asked_, _) if asked_ == &asked => return,
             _ => {}
         }
-        // The page shot shows the row with Open and run, the mail, image
-        // and image-menu shots the mail's row with Open and its image, the
-        // mail-edge shot that row at a far address, and the mail-refused
-        // shot the row of a view behind a login: the view is taken as
-        // answering, or refused, at its address, so the shot is the row and
-        // not the probe. A debug build's alone; where the address reads as
-        // none, the probe below says so.
+        // The page shot shows the row with Open and run, and other shots
+        // stand on a view that answers: it is taken as answering at its
+        // address, so the shot is the row and not the probe. A debug build's
+        // alone; where the address reads as none, the probe below says so.
         #[cfg(debug_assertions)]
         if let Some(staged) = shot_view()
             && api::Address::parse_view(&asked.base).is_ok()
@@ -4395,7 +4711,6 @@ impl Footplate {
             | Selected::Grants
             | Selected::Teammates
             | Selected::Pairing
-            | Selected::Edge
             | Selected::AllYards
             | Selected::Arrivals
             | Selected::Line(_)
@@ -5624,6 +5939,7 @@ impl Footplate {
                                     this.build_forms_follow(&depot, cx);
                                     this.stage_editor_follows(&depot);
                                     this.repo_line_read(&depot, cx);
+                                    this.line_sheet_read(&depot, cx);
                                 }
                                 // The editor's shots open once the line
                                 // is read: a debug build's alone.
@@ -6042,7 +6358,8 @@ impl Footplate {
     /// Nothing of a draft is lost to a failed send: what did not go is back
     /// where it was, in the conversation `to` of `yard`, before what was
     /// typed and attached since, the attachment that kept it is marked,
-    /// and the window says why `at`, whom it was written to, did not get
+    /// the letter it answered is named again unless another was since, and
+    /// the window says why `at`, whom it was written to, did not get
     /// it. It is written to nobody else instead, and where another yard is
     /// open by now it is in no line of that one: it waits in its own.
     pub(crate) fn unsent(
@@ -6058,6 +6375,15 @@ impl Footplate {
         self.drafts.restore(to, unsent.files);
         if let Some(id) = unsent.at {
             self.drafts.refuse(id, &unsent.why);
+        }
+        // Not to a yard that takes no reply, nor under a voice session,
+        // where nothing typed answers a letter.
+        if let Some(letter) = unsent.answering
+            && !unsent.no_replies
+            && !(here && self.voiced(to))
+            && self.drafts.answering(to).is_none()
+        {
+            self.answer(to, Some(letter), cx);
         }
         let shown = self.model.as_ref().and_then(|m| m.thread_name()) == Some(to);
         if here && shown {
@@ -6122,6 +6448,19 @@ impl Footplate {
     fn row_opened(&mut self) {
         let open = self.model.as_ref().and_then(Model::selected);
         self.overview_opened = open == Some(&Selected::Arrivals);
+    }
+
+    /// Selects a row asked for from outside the view that is up, as a
+    /// notification or the search box asks: the Work page, a bead in full
+    /// with its drawer and a plugin's view go first, so that the row shows.
+    /// [`Footplate::select`] is for a row chosen in the view that is up,
+    /// where a drawer beside the conversation stays.
+    pub(crate) fn show_row(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
+        self.home_open = false;
+        self.drawer = None;
+        self.bead_full = false;
+        self.panel.leave();
+        self.select(sel, window, cx);
     }
 
     /// What is typed goes to a conversation. Elsewhere the window holds
@@ -6330,7 +6669,11 @@ impl Footplate {
         let away = self.down.is_some() && !self.reconnecting();
         // Work and a bead over the whole pane have the list's room.
         let whole = self.bead_full && self.inspected_bead().is_some();
+        // A session's screen has the room of the settings' list
+        // (`Footplate::screen_place`).
+        let screen = self.screen_open.is_some();
         match self.model.as_ref() {
+            _ if screen && self.settings_open => false,
             _ if self.sheet() == Sheet::Work || whole && !place => false,
             _ if place => true,
             None => false,
@@ -6358,8 +6701,9 @@ impl Footplate {
             cx.notify();
         }
         if from == mode {
-            // The row and scroll are still in place under the sheet.
-            if self.sheet_open() {
+            // The row and scroll are still in place under the sheet, and
+            // where a session's screen stands for them.
+            if self.row_covered() {
                 self.shut_sheets();
                 self.sheet_changed(cx);
                 self.focus_row(window, cx);
@@ -6461,7 +6805,9 @@ pub(crate) struct LeaveState {
     pub assign: bool,
     /// The form of a bead of All Yards, in its dialog.
     pub triage: bool,
-    /// A session's screen, over the window.
+    /// The search box, in its dialog.
+    pub search: bool,
+    /// A session's screen, in the place of the pane.
     pub screen: bool,
     /// The menu of a picture.
     pub picture_menu: bool,
@@ -6474,6 +6820,7 @@ pub(crate) struct LeaveState {
     /// Go to….
     pub go_to: bool,
     /// The form of a new line, in Build or over the Overview.
+    pub crew_run: bool,
     pub new_line: bool,
     /// The form of Build's "+".
     pub build_plus: bool,
@@ -6514,6 +6861,8 @@ pub(crate) struct LeaveState {
     /// A fault, in the window's toast.
     pub fault: bool,
     /// Another name typed in a yard's row, which the settings show.
+    /// The line has the keys and answers a letter.
+    pub answering: bool,
     pub yard_rename: bool,
     /// The settings.
     pub settings: bool,
@@ -6592,6 +6941,7 @@ pub(crate) enum LeaveStep {
     /// What is asked for beads with no flow.
     Assign,
     Triage,
+    Search,
     Screen,
     PictureMenu,
     Image,
@@ -6599,6 +6949,7 @@ pub(crate) enum LeaveStep {
     Switcher,
     GoTo,
     Usage,
+    CrewRun,
     NewLine,
     BuildPlus,
     BuildDelete,
@@ -6624,6 +6975,8 @@ pub(crate) enum LeaveStep {
         then: Box<LeaveStep>,
     },
     /// The form in a yard's row of the settings that renames it.
+    /// The letter the line answers is let go of, its words kept.
+    Answering,
     YardRename,
     Settings,
     Yard,
@@ -6686,7 +7039,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.new_group => LeaveStep::NewGroup,
         _ if state.assign => LeaveStep::Assign,
         _ if state.triage => LeaveStep::Triage,
-        _ if state.screen => LeaveStep::Screen,
+        _ if state.search => LeaveStep::Search,
         _ if state.picture_menu => LeaveStep::PictureMenu,
         _ if state.image => LeaveStep::Image,
         _ if state.stop_question => LeaveStep::StopQuestion,
@@ -6694,6 +7047,10 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.go_to => LeaveStep::GoTo,
         // The usage panel floats over the form that stood when it opened.
         _ if state.usage => LeaveStep::Usage,
+        // A session's screen stands in the place of all that follows.
+        _ if state.screen => LeaveStep::Screen,
+        // What a crew member is to switch to, over its conversation.
+        _ if state.crew_run => LeaveStep::CrewRun,
         _ if state.new_line && !sheet => LeaveStep::NewLine,
         _ if state.build_plus && !sheet => LeaveStep::BuildPlus,
         _ if state.build_delete => LeaveStep::BuildDelete,
@@ -6735,6 +7092,8 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         // must not also discard a card's pick or draft.
         _ if state.fault => LeaveStep::Toast {
             then: Box::new(match state.in_secret || state.in_line {
+                // A refused reply has both: its letter waits for the next Esc.
+                _ if state.answering => LeaveStep::Nothing,
                 true => leave_step(&LeaveState {
                     fault: false,
                     ..state.clone()
@@ -6742,6 +7101,8 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
                 false => LeaveStep::Nothing,
             }),
         },
+        // The letter the line answers, before the words: they stay.
+        _ if state.answering => LeaveStep::Answering,
         // Another name typed in a yard's row is given up, as its Cancel does.
         _ if state.yard_rename && state.settings => LeaveStep::YardRename,
         _ if state.settings => LeaveStep::Settings,
@@ -6857,12 +7218,14 @@ impl Footplate {
             new_group: self.new_group.is_some(),
             assign: self.assign.is_some(),
             triage: self.triage.form.is_some(),
+            search: self.search.is_some(),
             screen: self.screen_open.is_some(),
             picture_menu: self.picture_menu.is_some(),
             image: self.image_open.is_some(),
             stop_question: self.switch_question.is_some(),
             switcher: self.switching.is_some(),
             go_to: self.going.is_some(),
+            crew_run: self.crew_run.is_some(),
             new_line: !self.sheet_open() && self.new_line_form().is_some(),
             build_plus: building && self.station_form_shown(StationForm::Add),
             build_delete: building && self.build_delete.is_some(),
@@ -6895,6 +7258,8 @@ impl Footplate {
             card_menu: self.decide_menu_card().is_some(),
             fault: (self.model.as_ref())
                 .is_some_and(|m| m.notice.fault && !m.notice.text.is_empty()),
+            answering: self.line.focus_handle(cx).is_focused(window)
+                && (self.open()).is_some_and(|(with, _)| self.drafts.answering(&with).is_some()),
             yard_rename: matches!(self.adding, Some(Adding::Rename(_)))
                 && self.settings.section == Section::Yards,
             settings: self.settings_open,
@@ -6977,12 +7342,14 @@ impl Footplate {
             LeaveStep::NewGroup => self.leave_new_group(cx),
             LeaveStep::Assign => self.leave_assign(cx),
             LeaveStep::Triage => self.leave_triage(cx),
+            LeaveStep::Search => self.shut_search(window, cx),
             LeaveStep::Screen => self.shut_screen(window, cx),
             LeaveStep::PictureMenu => self.shut_picture_menu(cx),
             LeaveStep::Image => self.shut_image(window, cx),
             LeaveStep::StopQuestion => self.stop_left(cx),
             LeaveStep::Switcher => self.toggle_switcher(window, cx),
             LeaveStep::GoTo => self.shut_go_to(window, cx),
+            LeaveStep::CrewRun => self.shut_crew_run(Some(window), cx),
             LeaveStep::NewLine => self.build_cancel_new_line(window, cx),
             LeaveStep::BuildPlus => self.build_cancel_plus(window, cx),
             LeaveStep::BuildDelete => self.cancel_build_delete(cx),
@@ -7014,6 +7381,11 @@ impl Footplate {
             LeaveStep::Menu => {
                 self.shut_menu();
                 cx.notify();
+            }
+            LeaveStep::Answering => {
+                if let Some((with, _)) = self.open() {
+                    self.answer(&with, None, cx);
+                }
             }
             LeaveStep::Toast { then } => {
                 self.notice(String::new(), cx);
@@ -7109,6 +7481,7 @@ impl Footplate {
         self.react_hover = None;
         self.drawer = None;
         self.depot_panel = None;
+        self.screen_open = None;
         self.shut_context(cx);
         // The question before stopping hangs from the Yard view: where
         // another view is asked for it goes, and the yard runs on.
@@ -7127,16 +7500,47 @@ impl Footplate {
         self.settings_open || self.agents_shown() || self.pages_shown() || self.work_shown()
     }
 
-    /// Whether a sheet stands over the open conversation and its cards. The
-    /// yardmaster's stands beside the editor of a group's prompt, in the Yard
-    /// view, and is read, scrolled and answered there as anywhere.
+    /// Whether something else is drawn where the conversation the window shows
+    /// would stand ([`Model::thread`]), so that none of it is seen, scrolled or
+    /// marked read: a sheet, the Work page, a bead over the whole pane, a
+    /// plugin's view, a context drawer that is a page, the first run or a
+    /// session's screen. The yardmaster's stands in a column of its own beside
+    /// a prompt's editor in the Yard view, and beside a screen in Build. One
+    /// function, so that a new cover is added in one place.
     pub(crate) fn talk_covered(&self) -> bool {
-        self.sheet_open() && !self.group_prompt_talks()
+        let screen = self.screen_open.is_some();
+        if self.group_prompt_talks() && !screen {
+            return false;
+        }
+        self.sheet_open()
+            || self.first_run.is_some()
+            || self.context_paged()
+            || (self.bead_full && self.inspected_bead().is_some())
+            || matches!(self.rail_view(), View::Plugin(_))
+            || (screen && !self.model.as_ref().is_some_and(Model::beside))
     }
 
-    /// Shuts the sheet that stands where the conversation is, whichever:
-    /// what opens a row or a mode shows it.
+    /// Whether something stands over the cards that are drawn where the row is.
+    /// Those of a bead's own page are in view over the conversation it covers.
+    pub(crate) fn cards_covered(&self) -> bool {
+        match self.bead_full && self.inspected_bead().is_some() {
+            true => self.row_covered(),
+            false => self.talk_covered(),
+        }
+    }
+
+    /// Whether something stands in the place of the open row's pane, a sheet
+    /// or a session's screen: nothing of the row is laid out, scrolled,
+    /// answered or told of as seen, and no key is for it.
+    pub(crate) fn row_covered(&self) -> bool {
+        self.sheet_open() || self.screen_open.is_some()
+    }
+
+    /// Shuts the sheet that stands where the conversation is, whichever,
+    /// and the session's screen that does: what opens a row or a mode shows
+    /// it.
     pub(crate) fn shut_sheets(&mut self) {
+        self.screen_open = None;
         self.settings_open = false;
         self.agents_open = false;
         self.pages.open = false;
@@ -7153,6 +7557,7 @@ impl Footplate {
     /// again. While they show, the window holds the keys: nothing typed
     /// goes to a line that is not in view.
     pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         self.shut_menu();
         self.settings_open = !self.settings_open;
         // One sheet stands at a time.
@@ -7184,7 +7589,13 @@ impl Footplate {
         if settings == self.settings {
             return;
         }
-        if settings.notifications != self.settings.notifications {
+        // What waits to be told of is dropped where the person changed what
+        // they want told of. A sound chosen meanwhile drops nothing: the
+        // waiting notification goes by it.
+        if !settings
+            .notifications
+            .tells_the_same(&self.settings.notifications)
+        {
             self.burst.clear();
             self.burst_generation = self.burst_generation.wrapping_add(1);
         }
@@ -7331,6 +7742,18 @@ impl Footplate {
         self.set(
             Settings {
                 notifications: notifications.with(kind, !notifications.chosen(kind)),
+                ..self.settings.clone()
+            },
+            cx,
+        );
+    }
+
+    /// What the system tells of `kind` has a sound, or no longer.
+    pub(crate) fn notify_sound(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        let notifications = self.settings.notifications;
+        self.set(
+            Settings {
+                notifications: notifications.with_sound(kind, !notifications.sounds(kind)),
                 ..self.settings.clone()
             },
             cx,
@@ -7545,10 +7968,11 @@ impl Footplate {
     /// window's thread; the card stands meanwhile, saying so. One that
     /// stands already is left as it is. The window keeps the focus it had,
     /// as under the cheatsheet, and esc shuts it.
-    pub(crate) fn show_about(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.about.is_some() {
             return;
         }
+        self.shut_search(window, cx);
         self.about = Some(About { seen: None });
         self.drop_removals();
         cx.notify();
@@ -7572,7 +7996,9 @@ impl Footplate {
 
     /// Shuts the About card.
     pub(crate) fn shut_about(&mut self, cx: &mut Context<Self>) {
-        self.about = None;
+        if let Some(about) = self.about.take() {
+            self.leave_dialog(super::state::Left::About(about));
+        }
         cx.notify();
     }
 
@@ -7594,8 +8020,8 @@ impl Footplate {
             return match self.yard_entry() {
                 YardEntry::Grants => KeysView::Grants,
                 YardEntry::Teammates => KeysView::Teammates,
+                YardEntry::PairPhone if self.phone_open() => KeysView::Phone,
                 YardEntry::PairPhone => KeysView::Pairing,
-                YardEntry::Edge => KeysView::Edge,
                 _ => KeysView::Agents,
             };
         }
@@ -7739,7 +8165,15 @@ impl Footplate {
                     let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                 });
             }
-            if let Ended::Talking { yardmaster } = ended {
+            if let Ended::Talking { yardmaster, edge } = ended {
+                // Setup's last step, once, for a yard that is not connected:
+                // known before the switch reads it, so that nothing else
+                // shows first. It stands over the yardmaster's conversation,
+                // which leaving it goes to.
+                let edge = Some(edge.clone());
+                this.switch_edge = edge.clone();
+                this.read_edge(edge, cx);
+                this.phone_wanted = true;
                 this.wanted_row = Some(Selected::Conversation(yardmaster.clone()));
                 this.seek_wanted(cx);
             }
@@ -7759,13 +8193,30 @@ impl Footplate {
         if self.first_run.is_some() || self.down.is_some() {
             return;
         }
-        if !self.model.as_ref().is_some_and(|m| m.has_row(&row)) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        if !model.has_row(&row) {
             return;
         }
+        // "Use It From Your Phone" stands over the row where the yard is to be
+        // connected for it.
+        let phone = std::mem::take(&mut self.phone_wanted) && model.edge_offered();
         self.wanted_row = None;
         self.shut_sheets();
         self.change(cx, |m| m.select(row));
         self.row_to.set(true);
+        if phone {
+            let (handle, this) = (self.handle, cx.weak_entity());
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let open = |this: &mut Self, cx: &mut Context<Self>| {
+                        this.show_people(&Selected::Pairing, window, cx)
+                    };
+                    this.update(cx, open).ok()
+                });
+            });
+        }
     }
 
     /// Start in the status row: `yardr up`. Safe to repeat, so starting
@@ -8410,8 +8861,14 @@ impl Footplate {
                 self.kept_edits.contains_key(name),
             ),
         };
+        // Changes of a line that wait for its save.
+        let line = match open {
+            true => self.model.as_ref(),
+            false => self.held.get(name).and_then(|held| held.model.as_ref()),
+        };
         self.drafts.holds(name)
             || comments
+            || line.is_some_and(Model::drafts_wait)
             || edit
             || words.is_some_and(|words| words.values().any(|words| !words.trim().is_empty()))
             || files.is_some_and(|files| files.values().any(|files| !files.is_empty()))
@@ -8883,8 +9340,9 @@ impl Footplate {
             .child(size)
     }
 
-    /// What the system tells of: nothing, or the kinds that are chosen, and
-    /// what the system said where it does not let footplate notify.
+    /// What the system tells of: nothing, or the kinds that are chosen, each
+    /// with its sound at the row's end, and what the system said where it does
+    /// not let footplate notify.
     fn notify_setting(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
         let notify = self.settings.notifications;
         let on = notify.on;
@@ -8923,6 +9381,21 @@ impl Footplate {
                 .map(|(code, label, kind)| {
                     let id = format!("notify {code}");
                     let selector = id.clone();
+                    let heard = format!("sound {code}");
+                    let sounds = heard.clone();
+                    let sound = notify.chosen(kind).then(|| {
+                        Checkbox::new(SharedString::from(heard))
+                            .label("Sound")
+                            .accessibility_label(format!("sound for {code}"))
+                            .text_size(rems(TYPE_LABEL))
+                            .checked(notify.sounds(kind))
+                            .tab_stop(false)
+                            .debug_selector(move || sounds)
+                            .on_click(cx.listener(move |this, _: &bool, window, cx| {
+                                window.focus(&this.focus, cx);
+                                this.notify_sound(kind, cx);
+                            }))
+                    });
                     group_row(format!("setting {id}"), false, palette)
                         .min_h(px(SETTING_ROW))
                         .child(
@@ -8937,6 +9410,8 @@ impl Footplate {
                                     this.notify_of(kind, cx);
                                 })),
                         )
+                        .child(div().flex_1())
+                        .children(sound)
                 }),
             )
     }
@@ -9447,8 +9922,11 @@ impl Footplate {
         let counts = rail_counts(self.model.as_ref(), away);
         // Work, the Pages and the settings stand in every rail. In a low window
         // the tiles stand closer, so that each stays in view.
+        // The search's goes first: its key and its command are there without it.
+        let high = f32::from(self.panel_spots.window().height);
         let count = self.plugin_rail().len() + 3 + usize::from(self.yard_open());
-        let tile_h = rail_tile_h(f32::from(self.panel_spots.window().height), count);
+        let search = rail_has_search(high, count);
+        let tile_h = rail_tile_h(high, count + usize::from(search));
         let mut tiles = div()
             .id("rail modes")
             .flex_1()
@@ -9458,6 +9936,9 @@ impl Footplate {
             .flex_col()
             .pt(px(RAIL_PAD_TOP))
             .overflow_y_scroll();
+        if search {
+            tiles = tiles.child(self.search_tile(palette, cx).min_h(px(tile_h)));
+        }
         let lit = self.lit_tile();
         let work = rail_tile(
             "home",
@@ -9627,7 +10108,8 @@ impl Footplate {
 
     /// The left column's shell at `width`: the open yard's head on the
     /// window's top line, the status row under it where there is something to
-    /// say, and `body`. It stands on the rail's ground, so that the two read
+    /// say, a row for each crew member that waits at a prompt, and `body`. It
+    /// stands on the rail's ground, so that the two read
     /// as one side of the window, with one line between it and the pane.
     /// Build's column of the yardmaster's conversation stands in it at its
     /// own width.
@@ -9649,7 +10131,48 @@ impl Footplate {
             .border_color(palette.line)
             .child(self.yard_head(top, palette, cx))
             .children(self.status_row(palette, cx))
+            .children(self.blocked_rows(palette, cx))
             .child(body)
+    }
+
+    /// A row for each crew member that waits at a prompt in its pane, with
+    /// its screen one press away. It stands in the column's shell, so that it
+    /// is seen in whatever list is open, and over the first run, and nothing
+    /// but the member's status takes it away. None while the yard is away:
+    /// what it last said may be over.
+    pub(crate) fn blocked_rows(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(model) = self.model.as_ref().filter(|_| self.down.is_none()) else {
+            return Vec::new();
+        };
+        model
+            .blocked_crew()
+            .into_iter()
+            .map(|name| {
+                let selector = format!("blocked {name}");
+                div()
+                    .debug_selector(move || selector)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl(px(super::metrics::HEAD_INSET))
+                    .pr_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(rems(TYPE_BODY))
+                            .text_color(palette.text_accent)
+                            .child(format!("{name} {}", model::AT_A_PROMPT)),
+                    )
+                    .children(model.screen_for_crew(name).map(|session| {
+                        screen_control(session, format!("blocked screen {name}"), palette, cx)
+                    }))
+            })
+            .collect()
     }
 
     /// The open mode's list: chat's crew with the yard row, decisions'
@@ -9778,6 +10301,22 @@ impl Footplate {
             self.inspector.width
         } else {
             0.
+        }
+    }
+
+    /// The window says whether something stands in the open row's place,
+    /// whenever it draws, so that the model marks nothing read that the
+    /// window does not show.
+    pub(crate) fn sync_covered(&mut self, cx: &mut Context<Self>) {
+        let covered = self.talk_covered();
+        if self.model.as_ref().is_some_and(|m| m.covered() != covered) {
+            // A yard that is away is asked for nothing: what was seen is
+            // acknowledged when it is read again.
+            let away = self.down.is_some();
+            self.change(cx, |m| {
+                let effects = m.set_covered(covered);
+                if away { Vec::new() } else { effects }
+            });
         }
     }
 
@@ -10208,12 +10747,7 @@ impl Footplate {
                     .into_any_element()
             }
             // The Yard view's: no row of a mode opens them.
-            Some(
-                people @ (Selected::Grants
-                | Selected::Teammates
-                | Selected::Pairing
-                | Selected::Edge),
-            ) => self
+            Some(people @ (Selected::Grants | Selected::Teammates | Selected::Pairing)) => self
                 .talk_people(model, people, room, palette, cx)
                 .into_any_element(),
             // Decide with no card open: its pane says so, or shows the
@@ -10390,9 +10924,8 @@ fn shot_switched(
 }
 
 /// What a screenshot state takes the web view as at its address, in place
-/// of asking: answering for the page, mail, image, image-menu, mail-edge
-/// and yard-connection-edge shots, behind a login for the
-/// mail-refused one, else none. A debug build's alone.
+/// of asking: answering for the page, mail, image, image-menu and
+/// yard-connection-edge shots, else none. A debug build's alone.
 #[cfg(debug_assertions)]
 fn shot_view() -> Option<Reach> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
@@ -10409,22 +10942,20 @@ fn shot_view() -> Option<Reach> {
         | Ok("mail")
         | Ok("image")
         | Ok("image-menu")
-        | Ok("mail-edge")
         | Ok("yard-connection-edge") => Some(Reach::Up),
-        Ok("mail-refused") => Some(Reach::Refused),
         _ => None,
     }
 }
 
 /// What a screenshot state takes the sandbox origin as at its address, in
 /// place of asking: answering for the page shot; not answering for the
-/// edge shots, whose address is no host the shot may call, and whose run
+/// edge shot, whose address is no host the shot may call, and whose run
 /// the edge does not serve; else none. A debug build's alone.
 #[cfg(debug_assertions)]
 fn shot_run() -> Option<Reach> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
         Ok("page") => Some(Reach::Up),
-        Ok("mail-edge") | Ok("yard-connection-edge") => Some(Reach::Down),
+        Ok("yard-connection-edge") => Some(Reach::Down),
         _ => None,
     }
 }
@@ -10453,8 +10984,8 @@ fn shot_section(state: &str) -> Option<Section> {
 /// The row a screenshot state opens on instead of the yard's own: the
 /// refused mail's conversation for the undelivered shot, the open card
 /// for the plain, plain-select, page, run, run-texts, frame, teammates,
-/// weighty-mapping, secret, secret-harness, secret-harness-empty, code-card
-/// and pair-ask shots (the refused shot's with its refusal), the decided
+/// weighty-mapping, secret, secret-harness, secret-harness-empty, code-card,
+/// code-card-address and pair-ask shots (the refused shot's with its refusal), the decided
 /// pairing card for the pair-qr and pair-ended shots, the board for the arrivals
 /// and departures shots, one arrival's bead for the arrival shot, yardr's line
 /// for the flow shot, the first parked bead's card for the waiting shots,
@@ -10520,10 +11051,11 @@ fn shot_selected() -> Option<Selected> {
         | Ok("secret-harness")
         | Ok("secret-harness-empty")
         | Ok("code-card")
+        | Ok("code-card-address")
         | Ok("pair-ask") => {
             return Some(Selected::Decision("bead-s".into()));
         }
-        Ok("frame") | Ok("decide") => {
+        Ok("frame") | Ok("decide") | Ok("decide-blocked") => {
             return Some(Selected::Decision("footplate-q2rd".into()));
         }
         Ok("decide-triage" | "toast-moved") => {
@@ -10553,6 +11085,7 @@ fn shot_selected() -> Option<Selected> {
         Ok("decide-aside-gone" | "toast-kept") => {
             return Some(Selected::Decided("bead-p".into(), 21));
         }
+        Ok("decide-words") => return Some(Selected::Decision("yardr-n8ta".into())),
         Ok("decide-default") => return Some(Selected::Decision("footplate-q2rd".into())),
         Ok("decide-general") => return Some(Selected::Decision("signalbox-cw5t".into())),
         Ok("decide-ran-out") => return Some(Selected::Decision("footplate-q2rd".into())),

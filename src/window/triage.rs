@@ -823,6 +823,7 @@ impl Footplate {
             danger: false,
             disabled: false,
             act,
+            more: super::agents::MenuMore::default(),
         };
         let line = |n: usize, words: String| MenuEntry {
             separated: n == 0,

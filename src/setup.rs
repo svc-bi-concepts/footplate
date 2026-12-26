@@ -639,6 +639,13 @@ impl Yardr {
         self.told(&words, &names, "depot flow")
     }
 
+    /// Runs one of the commands that put right what the window says is wrong
+    /// (`window/mend.rs`).
+    pub fn mend(&self, words: &[&str], names: &[&str]) -> Result<(), String> {
+        let what: Vec<&str> = words.iter().copied().take(2).collect();
+        self.told(words, names, &what.join(" "))
+    }
+
     /// Removes a store flow, which yardr refuses while anything uses it.
     /// Its stage files stay on disk.
     pub fn remove_flow(&self, name: &str) -> Result<(), String> {
@@ -777,9 +784,9 @@ impl Yardr {
     }
 
     /// Starts what does not run, and installs the login services: herdr's
-    /// server's and the daemon's, with the web view's and the BDP
-    /// server's where their settings name an address. One that is
-    /// installed already is found, not installed again.
+    /// server's and the daemon's, with the web view's where its setting
+    /// names an address. One that is installed already is found, not
+    /// installed again.
     pub fn up_login(&self) -> Result<Up, String> {
         let ran = self.run(&["up", "--login"], &[])?;
         if let Some(error) = ran.error() {
@@ -850,26 +857,6 @@ impl Yardr {
         self.run(&["web", "install"], &[])?
             .done("web install")
             .map(|_| ())
-    }
-
-    /// Installs the BDP server's login service, or writes it anew: its
-    /// file names the yardr that runs this. The address is the yard's
-    /// own: its setting's, where it names one.
-    pub fn bdp_install(&self) -> Result<(), String> {
-        self.run(&["bdp", "install"], &[])?
-            .done("bdp install")
-            .map(|_| ())
-    }
-
-    /// What of the BDP server runs, and what of it starts at login.
-    /// `status` carries no BDP service, so its server is asked itself.
-    pub fn bdp_status(&self) -> Result<BdpStatus, String> {
-        let ran = self.run(&["bdp", "status"], &[])?;
-        if let Some(error) = ran.error() {
-            return Err(error);
-        }
-        serde_json::from_value(ran.json)
-            .map_err(|err| format!("yardr bdp status answered what footplate cannot read ({err})."))
     }
 
     /// Makes `dir` a depot called `name` and sets it up from the yard's
@@ -1193,6 +1180,15 @@ pub struct Item {
     /// carries it ("Claude Code").
     #[serde(default)]
     pub label: Option<String>,
+    /// The name the people who use the harness know it by ("ChatGPT" of
+    /// Codex): it is one of the agents setup asks a person about. Absent
+    /// for every other kind, and from an older doctor.
+    #[serde(default)]
+    pub known_as: Option<String>,
+    /// Why the harness cannot be used on this machine, in a sentence for a
+    /// person. Absent where it can be.
+    #[serde(default)]
+    pub unavailable: Option<String>,
     /// The harness's maker, where doctor carries it ("Anthropic").
     #[serde(default)]
     pub provider: Option<String>,
@@ -1246,6 +1242,12 @@ pub struct Offer {
     pub recommended: Option<String>,
 }
 
+/// The kinds setup asks about in the order they stand side by side; one it
+/// does not know stands after them, in doctor's order. Doctor names the
+/// installed ones first, so in its order alone a button would move once its
+/// program is installed.
+const SIDE_BY_SIDE: [&str; 4] = ["claude", "codex", "agy", "copilot"];
+
 impl Doctor {
     fn item(&self, program: &str) -> Option<&Item> {
         self.machine.iter().find(|item| item.program == program)
@@ -1284,7 +1286,7 @@ impl Doctor {
     /// there.
     pub fn installed(&self) -> Vec<&Item> {
         let mut found = self.harnesses();
-        found.retain(|item| item.found && !item.answers_as_another());
+        found.retain(|item| item.installed());
         found
     }
 
@@ -1305,12 +1307,59 @@ impl Doctor {
             .collect()
     }
 
-    /// Whether a yard can be created: git, herdr and one harness are
-    /// installed. herdr's server may still be down, which starting the
-    /// yard sees to.
-    pub fn ready(&self) -> bool {
+    /// Whether setup asks the person which agent they have: doctor knows
+    /// some by the names people do, and no yard is there, whose harness is
+    /// chosen already.
+    pub fn asks(&self) -> bool {
+        !self.yard && self.harnesses().iter().any(|item| item.known().is_some())
+    }
+
+    /// The agents the person is asked about, installed or not, each at a
+    /// place that installing it does not change.
+    pub fn known(&self) -> Vec<&Item> {
+        let mut known = self.harnesses();
+        known.retain(|item| item.known().is_some());
+        known.sort_by_key(|item| {
+            let kind = item.harness.as_deref();
+            SIDE_BY_SIDE
+                .iter()
+                .position(|has| Some(*has) == kind)
+                .unwrap_or(SIDE_BY_SIDE.len())
+        });
+        known
+    }
+
+    /// The harnesses that are installed and that the person is not asked
+    /// about by a name they know.
+    pub fn others(&self) -> Vec<&Item> {
+        let mut others = self.installed();
+        others.retain(|item| item.known().is_none());
+        others
+    }
+
+    /// Whether a program is missing that a yard needs: herdr, or the
+    /// harness. That is `chosen`, a kind, where setup asks which one the
+    /// person has, and none is missed before they said; else any one does.
+    /// git is not one: only a folder that is a git repository needs it, and
+    /// is asked about when it is chosen ([`wants_git`]).
+    pub fn lacks(&self, chosen: Option<&str>) -> bool {
         let found = |program| self.item(program).is_some_and(|item| item.found);
-        found("git") && found("herdr") && !self.installed().is_empty()
+        let installed = self.installed();
+        let harness = match (self.asks(), chosen) {
+            (true, None) => true,
+            (true, chosen) => installed
+                .iter()
+                .any(|item| item.harness.as_deref() == chosen),
+            (false, _) => !installed.is_empty(),
+        };
+        !(found("herdr") && harness)
+    }
+
+    /// Whether a yard can be created: nothing is missing, and the harness is
+    /// `chosen` where setup asks which. herdr's server may still be down,
+    /// which starting the yard sees to.
+    pub fn ready(&self, chosen: Option<&str>) -> bool {
+        (chosen.is_some() || !self.asks()) && !self.lacks(chosen)
     }
 
     /// Whether herdr is installed and its server does not answer.
@@ -1324,7 +1373,7 @@ impl Doctor {
         })
     }
 
-    /// The rows of what a yard needs: git, herdr, then the harnesses.
+    /// The rows of what the machine has: git, herdr, then the harnesses.
     /// Where none is installed and doctor names none to choose from, its
     /// one line for the harness stands for them.
     pub fn rows(&self) -> Vec<&Item> {
@@ -1382,8 +1431,19 @@ impl Item {
             .is_some_and(|version| version.state == "not_harness")
     }
 
+    /// Whether the harness is there, and is no other program that answers
+    /// under its name.
+    pub fn installed(&self) -> bool {
+        self.found && !self.answers_as_another()
+    }
+
+    /// The name people know the harness by, where doctor carries one.
+    pub fn known(&self) -> Option<&str> {
+        self.known_as.as_deref().filter(|name| !name.is_empty())
+    }
+
     /// The harness as people write it: doctor's label, else its kind.
-    fn called(&self) -> &str {
+    pub fn called(&self) -> &str {
         let named = |name: &&str| !name.is_empty();
         self.label
             .as_deref()
@@ -1880,7 +1940,7 @@ struct WebRuns {
 }
 
 /// A login service as yardr reports one: the daemon's, the web view's,
-/// the BDP server's, or herdr's server's.
+/// or herdr's server's.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Service {
     /// The system has a service manager yardr writes to.
@@ -1931,16 +1991,6 @@ impl Status {
         self.daemon_service().installed
             && (self.herdr_service().installed || !self.herdr_service().foreign.is_empty())
     }
-}
-
-/// `yardr bdp status --json`: whether the BDP server runs, and its login
-/// service.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct BdpStatus {
-    #[serde(default)]
-    pub running: bool,
-    #[serde(default)]
-    pub service: Service,
 }
 
 /// What `status` came to instead of the yard: the home holds no yard, or
@@ -2064,7 +2114,7 @@ impl Agent {
 /// found or left.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct LoginUnit {
-    /// herdr, daemon, web, bdp.
+    /// herdr, daemon, web.
     #[serde(default)]
     pub part: String,
     /// What this run did: installed, found or left. Empty with an error.
@@ -2090,7 +2140,6 @@ impl LoginUnit {
             "herdr" => "herdr's server",
             "daemon" => "daemon",
             "web" => "web view",
-            "bdp" => "BDP server",
             part => part,
         };
         if let Some(error) = self.error.as_deref() {
@@ -2129,8 +2178,12 @@ pub struct Uninstalled {
 /// The base branch to offer for the folder `dir`: the branch it has
 /// checked out, where it is a git checkout. None is a folder that is none,
 /// which becomes a depot of the plain kind. git is asked two things, both
-/// of which only read.
+/// of which only read, and nothing where no repository is on the disk: a Mac
+/// without Apple's tools answers any question to git with their installer.
 pub fn branch_of(dir: &Path, path: &OsStr) -> Option<String> {
+    if !in_repository(dir) {
+        return None;
+    }
     let git = |args: &[&str]| {
         let out = Command::new("git")
             // Nothing of the folder's own configuration is to start a
@@ -2152,6 +2205,31 @@ pub fn branch_of(dir: &Path, path: &OsStr) -> Option<String> {
         return None;
     }
     git(&["branch", "--show-current"])
+}
+
+/// Whether `dir` or a folder it is in has a `.git`: a directory, or the file
+/// a worktree has. Read from the disk, for where git is not there to ask.
+fn in_repository(dir: &Path) -> bool {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    dir.ancestors().any(|dir| dir.join(".git").exists())
+}
+
+/// Whether `dir` is in a git repository and git does not run here, which
+/// [`branch_of`] cannot tell from a plain folder. git is run, and not only
+/// looked for: a Mac without Apple's tools has a `/usr/bin/git` that only
+/// asks for them.
+pub fn wants_git(dir: &Path, path: &OsStr) -> bool {
+    let runs = || {
+        Command::new("git")
+            .arg("--version")
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    in_repository(dir) && !runs()
 }
 
 /// The name a folder's depot gets to begin with: the folder's, in small
@@ -2710,17 +2788,16 @@ exit 0
         fs::write(program.with_file_name("edge-go"), "").unwrap();
     }
 
-    /// Whether an `edge connect` was started and has not ended.
+    /// Whether an `edge connect` was started and has not ended. Asked of the
+    /// kernel, since a `/bin/kill` program comes with procps, which the image
+    /// linux.yml runs in does not have.
     pub fn edge_waits(program: &Path) -> bool {
         let pid = fs::read_to_string(program.with_file_name("edge-pid")).unwrap_or_default();
-        let Ok(pid) = pid.trim().parse::<u32>() else {
+        let Ok(pid) = pid.trim().parse::<i32>() else {
             return false;
         };
-        std::process::Command::new("/bin/kill")
-            .args(["-0", &pid.to_string()])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+        // SAFETY: signal 0 only asks whether the process is there.
+        unsafe { libc::kill(pid, 0) == 0 }
     }
 
     /// The first document of an `edge connect` that asks for an approval.
@@ -2920,6 +2997,66 @@ exit 0
         })
     }
 
+    /// Doctor's answer on a Linux box with git and herdr and no password
+    /// store, from a yardr that knows the first agents by the names people
+    /// do (docs/doctor.md of the yardr repository, "The first agents"):
+    /// opencode, which has no such name, and the first agents of `installed`
+    /// come before the ones that are missing. Codex can be fetched to `home`,
+    /// Claude Code and Antigravity are by hand, and Copilot cannot be used.
+    pub fn doctor_asks(home: &Path, installed: &[&str]) -> serde_json::Value {
+        let for_yard = "a harness a yard can be created on";
+        let mut agents = vec![
+            serde_json::json!({"program": "claude", "for": for_yard, "harness": "claude",
+                "harness_login": true, "label": "Claude Code", "provider": "Anthropic",
+                "known_as": "Claude", "get": "https://claude.com/claude-code",
+                "offers": [
+                    {"model": "opus", "label": "Opus 5.5", "recommended": "yardmaster"},
+                    {"model": "sonnet", "label": "Sonnet 5"}]}),
+            serde_json::json!({"program": "codex", "for": for_yard, "harness": "codex",
+                "harness_login": true, "label": "Codex", "provider": "OpenAI",
+                "known_as": "ChatGPT", "get": "npm install -g @openai/codex",
+                "fetch": {"version": "0.162.1", "url": "https://github.com/openai/codex/releases/codex",
+                          "sha256": "00", "size": 1, "path": home.join(".local/bin/codex")},
+                "offers": [
+                    {"model": "gpt-6-astra", "label": "GPT-6 Astra"},
+                    {"model": "gpt-6-luna", "label": "GPT-6 Luna", "recommended": "yardmaster"}]}),
+            serde_json::json!({"program": "agy", "for": for_yard, "harness": "agy",
+                "harness_login": true, "label": "Antigravity", "provider": "Google",
+                "known_as": "Gemini", "get": "https://antigravity.google/download"}),
+            serde_json::json!({"program": "copilot", "for": for_yard, "harness": "copilot",
+                "harness_login": true, "label": "Copilot CLI", "provider": "GitHub",
+                "known_as": "Copilot", "get": "npm install -g @github/copilot",
+                "unavailable": "Copilot keeps its sign-in in the computer's password store, and this computer has none."}),
+        ];
+        for agent in &mut agents {
+            let found = installed.contains(&agent["harness"].as_str().unwrap());
+            agent["found"] = serde_json::json!(found);
+            agent["optional"] = serde_json::json!(!found);
+            if found {
+                let program = agent["program"].as_str().unwrap();
+                agent["path"] = serde_json::json!(format!("/opt/stand-in/bin/{program}"));
+                agent["get"].take();
+                agent["fetch"].take();
+            }
+        }
+        agents.sort_by_key(|agent| agent["found"] != true);
+        let mut machine = vec![
+            serde_json::json!({"program": "herdr", "for": "it starts every agent in a pane of its own",
+                "found": true, "path": "/opt/stand-in/bin/herdr",
+                "server": {"state": "not_running", "output": "no server"}}),
+            serde_json::json!({"program": "git", "for": "a depot is a git repository", "found": true,
+                "path": "/usr/bin/git"}),
+        ];
+        if installed.contains(&"opencode") {
+            machine.push(
+                serde_json::json!({"program": "opencode", "for": for_yard, "found": true,
+                "path": "/opt/stand-in/bin/opencode", "harness": "opencode", "label": "opencode"}),
+            );
+        }
+        machine.extend(agents);
+        serde_json::json!({"yard": false, "machine": machine, "faults": []})
+    }
+
     /// Doctor's answer where the harnesses name their maker and
     /// program and the models they offer, one recommended for a
     /// yardmaster each.
@@ -3029,7 +3166,7 @@ mod tests {
         );
         assert_eq!(standin::calls(&yardr.program), [call.clone(), call]);
 
-        assert!(!doctor.ready());
+        assert!(!doctor.ready(None));
         let rows: Vec<&str> = doctor.rows().iter().map(|r| r.program.as_str()).collect();
         assert_eq!(rows, ["git", "herdr", "claude", "opencode"]);
         let herdr = doctor.item("herdr").unwrap();
@@ -3082,8 +3219,21 @@ mod tests {
     #[test]
     fn a_stopped_herdr_server_does_not_keep_a_yard_from_being_created() {
         let doctor: Doctor = serde_json::from_value(standin::doctor_ready()).unwrap();
-        assert!(doctor.ready() && doctor.server_waits());
+        assert!(doctor.ready(None) && doctor.server_waits());
         assert_eq!(doctor.yardmaster(), None);
+        // Nor does a missing git, which only a repository needs; a missing
+        // herdr does.
+        for (program, keeps) in [("git", false), ("herdr", true)] {
+            let mut without = standin::doctor_ready();
+            for item in without["machine"].as_array_mut().unwrap() {
+                if item["program"] == program {
+                    item["found"] = json!(false);
+                }
+            }
+            let without: Doctor = serde_json::from_value(without).unwrap();
+            assert_eq!(without.lacks(None), keeps, "{program}");
+            assert_eq!(without.ready(None), !keeps, "{program}");
+        }
         let running: Doctor = serde_json::from_value(
             json!({"yard": true, "state": {"server": "running", "yardmaster": {"name": "ym"}}}),
         )
@@ -3102,7 +3252,7 @@ mod tests {
             {"program": "a harness", "found": false, "get": "https://claude.com/claude-code"}
         ]}))
         .unwrap();
-        assert!(!none.ready() && !none.server_waits());
+        assert!(!none.ready(None) && !none.server_waits());
         assert_eq!(none.rows().len(), 3);
         // And on a Mac it names the ones that can be fetched.
         let some: Doctor = serde_json::from_value(json!({"machine": [
@@ -3119,13 +3269,53 @@ mod tests {
         );
     }
 
+    /// Setup asks which agent a person has where doctor knows some by the
+    /// names people do. Each keeps its place whatever is installed, only the
+    /// chosen one counts, and nothing is missing before one is chosen. A
+    /// home with a yard is asked nothing, and neither is one whose doctor
+    /// knows no such names: there any harness counts.
+    #[test]
+    fn the_agents_a_person_knows_keep_their_places_and_only_the_chosen_one_counts() {
+        let home = Path::new("/home/jo");
+        let read = |installed: &[&str]| -> Doctor {
+            serde_json::from_value(standin::doctor_asks(home, installed)).unwrap()
+        };
+        let known = |doctor: &Doctor| -> Vec<String> {
+            let known = doctor.known().into_iter();
+            known
+                .map(|item| item.known().unwrap().to_string())
+                .collect()
+        };
+        let four = ["Claude", "ChatGPT", "Gemini", "Copilot"];
+        let none = read(&[]);
+        assert!(none.asks() && none.others().is_empty());
+        assert_eq!(known(&none), four);
+        assert!(none.known()[3].unavailable.is_some() && none.known()[0].unavailable.is_none());
+        assert!(!none.lacks(None) && !none.ready(None));
+        assert!(none.lacks(Some("codex")) && !none.ready(Some("codex")));
+
+        let some = read(&["agy", "opencode"]);
+        assert_eq!(some.harnesses()[1].program, "agy");
+        assert_eq!(known(&some), four);
+        assert_eq!(some.others()[0].program, "opencode");
+        assert!(!some.ready(None) && !some.ready(Some("claude")));
+        assert!(some.ready(Some("agy")) && some.ready(Some("opencode")));
+
+        let mut there = standin::doctor_asks(home, &["agy"]);
+        there["yard"] = json!(true);
+        let there: Doctor = serde_json::from_value(there).unwrap();
+        assert!(!there.asks() && there.ready(None));
+        let older: Doctor = serde_json::from_value(standin::doctor_ready()).unwrap();
+        assert!(!older.asks() && older.known().is_empty());
+    }
+
     /// A harness names its maker and program and the models it
     /// offers, one recommended for a yardmaster; one that names none
     /// of them has none, and only the yardmaster's mark counts.
     #[test]
     fn a_harness_names_its_label_and_the_models_it_offers() {
         let doctor: Doctor = serde_json::from_value(standin::doctor_ready_with_offers()).unwrap();
-        assert!(doctor.ready());
+        assert!(doctor.ready(None));
         let claude = doctor.item("claude").unwrap();
         assert_eq!(claude.provider.as_deref(), Some("Anthropic"));
         assert_eq!(claude.label.as_deref(), Some("Claude Code"));
@@ -3231,7 +3421,7 @@ mod tests {
                 usize::from(installed),
                 "{found} {version}"
             );
-            assert_eq!(doctor.ready(), installed, "{found} {version}");
+            assert_eq!(doctor.ready(None), installed, "{found} {version}");
             assert_eq!(claude.version_warning(), warning, "{found} {version}");
         }
 
@@ -3323,7 +3513,7 @@ mod tests {
         let claude = rows[2];
         assert!(claude.answers_as_another());
         assert_eq!(claude.fetch.as_ref().unwrap().path, fetched);
-        assert!(doctor.installed().is_empty() && !doctor.ready());
+        assert!(doctor.installed().is_empty() && !doctor.ready(None));
 
         // Nothing stands: nothing is shadowed. The file stands: claude is,
         // and codex, which no other program answers for, is not.
@@ -4762,18 +4952,35 @@ mod tests {
     }
 
     /// The base branch of a folder is the one it has checked out, and a
-    /// folder that is no checkout has none.
+    /// folder that is no checkout has none. Where git is not on the PATH, a
+    /// repository, and a folder in one, is told from a plain folder.
     #[test]
     fn a_folder_s_branch_is_read_from_git_and_a_plain_folder_has_none() {
         let dir = tempfile::tempdir().unwrap();
         let path = std::env::var_os("PATH").unwrap_or_default();
         assert_eq!(branch_of(dir.path(), &path), None);
+        let bare = tempfile::tempdir().unwrap();
+        let (repository, plain) = (bare.path().join("essays"), bare.path().join("notes"));
+        let within = repository.join("drafts");
+        fs::create_dir_all(&within).unwrap();
+        fs::create_dir(&plain).unwrap();
+        // A worktree's `.git` is a file.
+        fs::write(repository.join(".git"), "gitdir: elsewhere").unwrap();
+        for (folder, wants) in [(&repository, true), (&within, true), (&plain, false)] {
+            assert_eq!(
+                wants_git(folder, bare.path().as_os_str()),
+                wants,
+                "{folder:?}"
+            );
+            assert_eq!(branch_of(folder, bare.path().as_os_str()), None);
+        }
         let init = Command::new("git")
             .args(["init", "-q", "-b", "trunk"])
             .arg(dir.path())
             .status();
         if init.is_ok_and(|status| status.success()) {
             assert_eq!(branch_of(dir.path(), &path).as_deref(), Some("trunk"));
+            assert!(!wants_git(dir.path(), &path));
         }
         assert_eq!(depot_name(Path::new("/Users/jo/My Essays!")), "my-essays");
         assert_eq!(depot_name(Path::new("/")), "");

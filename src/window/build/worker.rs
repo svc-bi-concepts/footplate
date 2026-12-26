@@ -37,12 +37,21 @@ fn plan(
 ) -> Result<Vec<Route>, String> {
     let mut edits = Vec::new();
     let mut current = false;
+    // A flow the yard keeps is every depot's that follows it, and one of a
+    // repository or a folder that depot's alone, whatever its name.
+    let kept = (depots.iter())
+        .filter(|depot| depot.name == pick.depot)
+        .flat_map(|depot| &depot.flows)
+        .any(|f| f.source == "store" && f.name == pick.flow && f.flow_type == pick.flow_type);
+    let ours = |depot: &FlowDepot, f: &crate::api::Flow| {
+        f.name == pick.flow
+            && match kept {
+                true => f.source == "store",
+                false => f.source != "store" && depot.name == pick.depot,
+            }
+    };
     for depot in depots {
-        let bindings: Vec<_> = depot
-            .flows
-            .iter()
-            .filter(|f| f.source == "store" && f.name == pick.flow)
-            .collect();
+        let bindings: Vec<_> = depot.flows.iter().filter(|f| ours(depot, f)).collect();
         if bindings.is_empty() {
             continue;
         }
@@ -115,10 +124,10 @@ fn plan(
         }
         // Keep an untyped route intact if this station also serves a different
         // flow here. A typed override can take its place for this binding.
-        let shared = depot.flows.iter().any(|f| {
-            (f.source != "store" || f.name != pick.flow)
-                && f.stages.iter().any(|s| s.stage == pick.stage)
-        });
+        let shared = depot
+            .flows
+            .iter()
+            .any(|f| !ours(depot, f) && f.stages.iter().any(|s| s.stage == pick.stage));
         if shared && !kinds.contains(&"") {
             let broad: Vec<_> = local
                 .extract_if(.., |r| r.bead_type.as_deref().is_none_or(str::is_empty))
@@ -377,11 +386,10 @@ impl Footplate {
         {
             return None;
         }
-        let flow = m
-            .line_read_for(&pick.depot)?
-            .flows
-            .iter()
-            .find(|f| f.in_store() && f.name == pick.flow && f.flow_type == pick.flow_type)?;
+        // One that waits for the save of the line has no route yet.
+        let flow = (m.line_as_read(&pick.depot)?.flows.iter()).find(|f| {
+            line_draft::stages_change(f) && f.name == pick.flow && f.flow_type == pick.flow_type
+        })?;
         let stage = flow
             .stages
             .iter()
@@ -604,6 +612,7 @@ impl Footplate {
         let Ok(change) = edit.prepare(m, cx) else {
             return;
         };
+        // Its routes are no part of the flow, so they are written at once.
         if self.line_asked() {
             let Some(edit) = self.build_worker.take() else {
                 return;

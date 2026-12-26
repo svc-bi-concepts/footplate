@@ -53,6 +53,8 @@ pub(crate) struct Shown {
     pub drawer: bool,
     /// A card stands in the open conversation or on the bead's page.
     pub inline: bool,
+    /// What the crew member of the conversation runs on can be switched.
+    pub run: bool,
     /// An installed view has the pane's keys.
     pub plugin: bool,
     /// A depot's page has the pane's keys.
@@ -70,6 +72,9 @@ pub(crate) fn columns(shown: Shown, mac: bool) -> (Vec<Row>, Vec<Row>) {
         own.extend(keys::line_view_keys(mac));
     }
     own.extend(keys::rows(shown.view, shown.drawer, mac));
+    if shown.run {
+        own.extend(keys::run_keys(mac));
+    }
     own.extend(
         shown
             .depot
@@ -145,6 +150,7 @@ impl Footplate {
             drawer,
             depot: self.depot_hints(),
             inline: cards && !self.inline_cards.is_empty(),
+            run: self.run_shown().is_some(),
             // The view's keys answer while no bead drawer stands beside it
             // (`line_view::CONTEXT`).
             plugin: view == KeysView::Timetable
@@ -269,6 +275,7 @@ mod tests {
         Shown {
             view,
             drawer: false,
+            run: false,
             inline: false,
             plugin: false,
             depot: None,

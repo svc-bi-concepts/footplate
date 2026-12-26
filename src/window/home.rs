@@ -1490,6 +1490,7 @@ impl Footplate {
                 )
             });
         col()
+            .debug_selector(|| "work page".to_string())
             .h_full()
             .flex_1()
             .text_size(rems(TYPE_BODY))

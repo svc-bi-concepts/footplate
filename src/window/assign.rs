@@ -321,6 +321,8 @@ impl Footplate {
         match how {
             LineChanges::Here => self.depot_cli().map(|_| how),
             LineChanges::Asked => self.yardmaster_line().map(|_| how),
+            // No bead waits with the changes of a line.
+            LineChanges::Draft => None,
         }
     }
 

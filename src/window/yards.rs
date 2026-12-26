@@ -15,7 +15,7 @@ use gpui_kit::component::{Icon, IconName, Sizable as _, button::Button};
 use super::Footplate;
 use super::add_yard::in_dialog;
 use super::agents::{
-    CONFIRM_TALL, MenuAct, MenuEntry, Question, confirm_popover, dots_control, kit_hang,
+    CONFIRM_TALL, MenuAct, MenuEntry, MenuMore, Question, confirm_popover, dots_control, kit_hang,
     kit_hang_aligned, menu_frame_through, menu_on_right_press,
 };
 use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
@@ -134,13 +134,14 @@ impl Footplate {
     /// yard that is away has the list as any other: it is how the person
     /// leaves it.
     pub(crate) fn toggle_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         cx.notify();
         if self.switching.take().is_some() {
             let conversation = self.model.as_ref().and_then(|m| m.selected_conversation());
             let focus = match conversation {
                 // A yard that is away draws no line to type in, but one
                 // that is reconnecting keeps its own.
-                Some(_) if !self.sheet_open() && (self.down.is_none() || self.reconnecting()) => {
+                Some(_) if !self.row_covered() && (self.down.is_none() || self.reconnecting()) => {
                     self.line.focus_handle(cx)
                 }
                 _ => self.focus.clone(),
@@ -164,14 +165,13 @@ impl Footplate {
     /// stands under it. A press let through would reach the chip, whose
     /// click toggles: the list would open again as the press shut it. It
     /// would also reach the window's own press, which takes the focus off
-    /// the line. The cheatsheet, the About card, an open image and an
-    /// open screen stand over the list, and a press on one of them is
-    /// theirs.
+    /// the line. The cheatsheet, the About card and an open image stand
+    /// over the list, and a press on one of them is theirs.
     pub(crate) fn press_outside_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The listener is the frame's, drawn while the list stood: a press
         // that comes before the next frame finds the list shut, and must
         // not open it again.
-        let over = [Layer::Keys, Layer::About, Layer::Image, Layer::Screen];
+        let over = [Layer::Keys, Layer::About, Layer::Image];
         if !self.stands(&[Layer::Switcher]) || self.stands(&over) {
             return;
         }
@@ -181,6 +181,7 @@ impl Footplate {
     /// Opens the yard at place `n` of the settings' list, counted from
     /// nought: the switcher's row, and its key from anywhere.
     pub(crate) fn switch_nth(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         if let Some(name) = self.settings.yards.get(n).map(|yard| yard.name.clone()) {
             self.switch_to(&name, window, cx);
         }
@@ -493,6 +494,12 @@ impl Footplate {
     pub(crate) fn reconnecting(&self) -> bool {
         self.down.is_some() && self.model.is_some() && self.away == Away::Trying
     }
+    /// Whether what the person has up stands: the yard answers, or it is
+    /// being reconnected to and what was there stays as it was left. No
+    /// view gives way to another for a yard that is being replaced.
+    pub(crate) fn keeps_view(&self) -> bool {
+        self.down.is_none() || self.reconnecting()
+    }
     /// Whether the open yard is a stopped one of this machine that is
     /// reconnecting: the last reading says neither its server nor its
     /// daemon runs. Its row reads Stopped, not Reconnecting: the
@@ -787,6 +794,8 @@ impl Footplate {
         // So do a group's Edit and the undo of its last save.
         self.agents_editing = None;
         self.agents_saved = None;
+        // So does what a crew member was to switch to.
+        self.crew_run = None;
         self.agents_undo_failed = None;
         // And a route's panel, popover and undo.
         self.agents_route_editing = None;
@@ -2975,7 +2984,7 @@ impl Footplate {
                             .when(n.read, |el| el.text_color(palette.faint))
                             .child(n.text),
                     )
-                    // A hook delivery's files, as a mail's are drawn.
+                    // A hook delivery's files, as a note's are drawn.
                     .children(n.files.iter().map(|file| {
                         div()
                             .pl_4()
@@ -3332,6 +3341,7 @@ pub(crate) fn yard_card_entries(listed: &settings::Yard, pair: &str) -> Vec<Menu
         danger: what == "remove",
         disabled: false,
         act,
+        more: MenuMore::default(),
     };
     let mut entries = Vec::new();
     if listed.is_far() && listed.member().is_none() {

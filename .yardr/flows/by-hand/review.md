@@ -39,7 +39,7 @@ the review ended. Outcomes:
   and the bead goes back to `work`. If the notes show the bead has already
   come back from review twice, do not send it back a third time: note why and
   `yardr bead hold <id>` so the yardmaster looks at it.
-- `question`, it needs a decision only mckean can make: the note has
+- `question`, it needs a decision only {{operator}} can make: the note has
   the question and the options, and the bead goes to `decide`.
 
 `.yardr/security_paths` lists the files that hold most of what follows: who a

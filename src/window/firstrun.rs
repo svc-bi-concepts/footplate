@@ -4,15 +4,18 @@
 //! its steps is a command of the yardr on this machine (setup.rs):
 //! what yardr answers is what is shown, in yardr's words where it refuses.
 //!
-//! The steps, in order: yardr itself is found or installed (fetch.rs); what
-//! the machine lacks is listed from `yardr doctor --json`, and installed
-//! where yardr names a way; where the programs are in `~/.local/bin` and a
+//! The steps, in order: yardr itself is found or installed (fetch.rs); the
+//! person says which agent they have, by the names `yardr doctor --json` says
+//! people know them by, and what the machine lacks is listed from the same
+//! answer, and installed where yardr names a way; where the programs are in `~/.local/bin` and a
 //! terminal does not look there, the person is asked whether the line that
 //! makes it look is added to their shell's startup file (setup.rs, `Reach`);
 //! the yard is created (`yardr init`); the harness
 //! is logged in, led by `yardr harness login --json`; the yard is started
 //! (`yardr up`); a folder becomes its first depot, with a first bead. Then
-//! the window opens the yardmaster's conversation.
+//! the window opens the last step, "Use It From Your Phone", which acts on
+//! the open yard (edge.rs), or the yardmaster's conversation where the yard
+//! is connected already.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -458,8 +461,12 @@ struct Shown {
 
 /// How the first run ended.
 pub enum Ended {
-    /// The yard runs: the yardmaster, by its name, is whom to talk with.
-    Talking { yardmaster: String },
+    /// The yard runs: the yardmaster, by its name, is whom to talk with, and
+    /// where the yard stands with its edge says whether a phone comes first.
+    Talking {
+        yardmaster: String,
+        edge: Result<setup::EdgeStatus, String>,
+    },
     /// The person left it. What was made stays as it is.
     Left,
 }
@@ -498,12 +505,17 @@ pub struct FirstRun {
     yardmaster: Entity<InputState>,
     model: Entity<InputState>,
     about: Entity<InputState>,
-    /// The harness and the style chosen in the form.
+    /// The harness: the one the person says they have, or with a doctor
+    /// that asks nothing the one chosen in the form. Beside it the style
+    /// chosen there.
     harness: Option<String>,
     /// The model picked from the chosen harness's offers: None is the
     /// harness's own choice. Choosing a harness resets it to that
     /// harness's recommended offer, and a typed model id wins over it.
     model_pick: Option<String>,
+    /// The harness that pick is of: with another one chosen since, the pick
+    /// begins anew at what that one recommends.
+    modelled: Option<String>,
     style: usize,
     /// The login that is underway, what it needs now, and the page it
     /// named, with the code to type there. The field's text is what the
@@ -522,6 +534,9 @@ pub struct FirstRun {
     again_in: Option<u64>,
     again_after: u64,
     folder: Entity<InputState>,
+    /// The folder that was not set up, since it is a git repository and git
+    /// does not run here. It is said while that folder stands in the field.
+    without_git: Option<PathBuf>,
     depot: Entity<InputState>,
     base: Entity<InputState>,
     /// The depot that was set up, which the first bead is of.
@@ -675,7 +690,8 @@ impl FirstRun {
     /// the answer `doctor` (the shot's own: a claude on PATH that is not
     /// Claude Code with the one fetched to `~/.local/bin` standing behind
     /// it, or a Linux box's herdr), after a check that left `said`, with the
-    /// next look counting down. A debug build's alone, and a unix one's:
+    /// next look counting down where something is missing, and the harness
+    /// `chosen` where one is. A debug build's alone, and a unix one's:
     /// nothing is fetched or read, and no command runs, and no timer ticks.
     #[cfg(all(debug_assertions, unix))]
     #[allow(clippy::too_many_arguments)]
@@ -686,16 +702,18 @@ impl FirstRun {
         selection: &Entity<Selection>,
         handle: AnyWindowHandle,
         doctor: Doctor,
+        chosen: Option<&str>,
         said: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::build(means, socket, name, selection, handle, window, cx);
         this.shadowed = doctor.shadowed(|_| true);
+        this.again_in = doctor.lacks(chosen).then_some(7);
+        this.harness = chosen.map(str::to_string);
         this.doctor = Some(doctor);
         this.step = Step::Needs;
         this.said = said.map(str::to_string);
-        this.again_in = Some(7);
         this
     }
 
@@ -717,6 +735,33 @@ impl FirstRun {
         this.login = Some(Login::posed());
         this.page = Some(crate::shot::setup_page());
         this.step = Step::Login;
+        this
+    }
+
+    /// The step that asks for a folder posed for a screenshot, at a git
+    /// repository on a Linux box without git (`doctor`, the shot's own). A
+    /// debug build's alone, and a unix one's: the folder is not looked at.
+    #[cfg(all(debug_assertions, unix))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn shot_no_git(
+        means: Means,
+        socket: &Path,
+        name: &str,
+        selection: &Entity<Selection>,
+        handle: AnyWindowHandle,
+        doctor: Doctor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::build(means, socket, name, selection, handle, window, cx);
+        let dir = "/home/jo/essays";
+        this.folder
+            .update(cx, |input, cx| input.set_value(dir, window, cx));
+        this.depot
+            .update(cx, |input, cx| input.set_value("essays", window, cx));
+        this.without_git = Some(PathBuf::from(dir));
+        this.doctor = Some(doctor);
+        this.step = Step::Depot;
         this
     }
 
@@ -788,6 +833,7 @@ impl FirstRun {
             about: field("I teach history and do not read code", "", window, cx),
             harness: None,
             model_pick: None,
+            modelled: None,
             style: 0,
             login: None,
             need: None,
@@ -799,6 +845,7 @@ impl FirstRun {
             again_in: None,
             again_after: AGAIN_FIRST,
             folder: field("/Users/jo/essays", "", window, cx),
+            without_git: None,
             depot: field("essays", "", window, cx),
             base: field("main", "", window, cx),
             made: String::new(),
@@ -931,21 +978,23 @@ impl FirstRun {
                 this.terminal = reach.is_some();
                 this.reach = reach;
                 this.shadowed = shadowed;
-                let ready = match doctor {
+                let lacks = match doctor {
                     Ok(doctor) => {
-                        let ready = doctor.ready();
+                        let lacks = doctor.lacks(this.harness.as_deref());
                         if let Some(words) = arrival_words(this.doctor.as_ref(), &doctor) {
                             this.said = Some(words);
                         }
                         this.doctor = Some(doctor);
-                        ready
+                        lacks
                     }
                     Err(why) => {
                         this.said = Some(why);
-                        false
+                        true
                     }
                 };
-                this.look_again(cx, ready);
+                if lacks {
+                    this.look_again(cx);
+                }
             },
             cx,
         );
@@ -959,10 +1008,10 @@ impl FirstRun {
 
     /// Looks again by itself after a check that leaves something missing:
     /// the countdown stands at the foot, and the check runs with no click.
-    /// Where all is installed, nothing is scheduled. A check that failed
+    /// Where nothing is missing, nothing is scheduled. A check that failed
     /// counts as missing: doctor is asked anew.
-    fn look_again(&mut self, cx: &mut Context<Self>, ready: bool) {
-        if ready || self.left {
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        if self.left {
             return;
         }
         let wait = self.again_after;
@@ -1002,6 +1051,43 @@ impl FirstRun {
         self.again_in = None;
     }
 
+    /// The person has the agent of `kind`, a harness: it is the one the
+    /// yard is created on. Where it is not installed, it is installed the
+    /// way yardr names for it; where that is by hand, its row says how, and
+    /// the machine is looked at again until it is there.
+    fn choose(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let Some(doctor) = self.doctor.as_ref().filter(|_| self.busy.is_none()) else {
+            return;
+        };
+        let lacks = doctor.lacks(Some(kind));
+        let missing = match self.installed_item(kind) {
+            Some(_) => None,
+            None => doctor
+                .known()
+                .into_iter()
+                .find(|item| item.harness.as_deref() == Some(kind))
+                // A fetch would change nothing for one that another program
+                // answers for while the fetched one stands.
+                .filter(|item| !self.shadowed.contains(&item.program))
+                .map(|item| item.program.clone()),
+        };
+        self.harness = Some(kind.to_string());
+        self.said = None;
+        cx.notify();
+        if let Some(program) = missing {
+            self.install(&program, cx);
+        }
+        // An install looks again itself once it is over.
+        match lacks {
+            false => self.stop_looking(),
+            true if self.busy.is_none() && self.again_in.is_none() => {
+                self.again_after = AGAIN_FIRST;
+                self.look_again(cx);
+            }
+            true => {}
+        }
+    }
+
     /// Installs the program of doctor's row `program` the way yardr names
     /// for it, and looks again. git on a Mac is Apple's own installer,
     /// which shows its dialog and is waited for by nobody.
@@ -1010,8 +1096,15 @@ impl FirstRun {
             return;
         };
         if program == "git" && self.means.apple {
+            let then = match (self.step, self.again_in) {
+                (Step::Depot, _) => "When it is done, check again.",
+                (_, Some(_)) => "When it is done, the page looks again by itself.",
+                (_, None) => "Going on does not wait for it.",
+            };
             self.said = Some(match setup::apple_tools() {
-                Ok(()) => "Apple's installer is asked for git: it shows its own window. When it is done, the page looks again by itself.".to_string(),
+                Ok(()) => {
+                    format!("Apple's installer is asked for git: it shows its own window. {then}")
+                }
                 Err(why) => why,
             });
             cx.notify();
@@ -1038,7 +1131,13 @@ impl FirstRun {
             move || fetch::program_with_progress(&wanted, &home, &own, &yardr.path, Some(send)),
             |this, fetched, cx| match fetched {
                 Ok(()) => this.check(cx),
-                Err(why) => this.said = Some(why),
+                Err(why) => {
+                    this.said = Some(why);
+                    // It is missing still, and may come by hand.
+                    if this.again_in.is_none() {
+                        this.look_again(cx);
+                    }
+                }
             },
             cx,
         );
@@ -1080,10 +1179,15 @@ impl FirstRun {
         }
     }
 
-    /// Step 2 is shown once git, herdr and a harness are there, after the
+    /// Step 2 is shown once herdr and the harness are there, after the
     /// terminal's step where that has anything to do.
     fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.doctor.as_ref().is_some_and(Doctor::ready) {
+        let chosen = self.harness.as_deref();
+        if !self
+            .doctor
+            .as_ref()
+            .is_some_and(|doctor| doctor.ready(chosen))
+        {
             return;
         }
         self.stop_looking();
@@ -1193,16 +1297,20 @@ impl FirstRun {
         }
         // What was picked before stands for as long as the machine has it:
         // the person may have come back to this step.
-        let picked = self.harness.as_deref().and_then(|kind| {
+        let modelled = self.modelled == self.harness;
+        let picked = (self.harness.as_deref().filter(|_| modelled)).and_then(|kind| {
             let offers = &self.installed_item(kind)?.offers;
             let pick = self.model_pick.as_deref();
             Some(pick.is_none_or(|pick| offers.iter().any(|offer| offer.model == pick)))
         });
         if picked != Some(true) {
-            let harness = match picked {
-                Some(_) => self.harness.clone(),
-                None => (doctor.installed().first()).and_then(|item| item.harness.clone()),
+            // Where the person was asked which agent they have, that is the
+            // one; else the form asks, with the first of them chosen.
+            let harness = match picked.is_some() || doctor.asks() {
+                true => self.harness.clone(),
+                false => (doctor.installed().first()).and_then(|item| item.harness.clone()),
             };
+            self.modelled = harness.clone();
             self.model_pick = harness.as_deref().and_then(|kind| self.recommended(kind));
             self.harness = harness;
         }
@@ -1515,21 +1623,72 @@ impl FirstRun {
     }
 
     /// The folder is `dir`: the name and the base branch are offered for
-    /// it, each to be changed.
+    /// it, each to be changed. A repository whose branch cannot be read, for
+    /// want of git, is said to be one.
     fn folder_is(&mut self, dir: &Path, cx: &mut Context<Self>) {
         let text = dir.to_string_lossy().into_owned();
         set_input_value(self.handle, &self.folder, text, cx);
         let name = setup::depot_name(dir);
         set_input_value(self.handle, &self.depot, name, cx);
         let path = self.yardr.as_ref().map(|yardr| yardr.path.clone());
-        let branch = setup::branch_of(dir, &path.unwrap_or_default()).unwrap_or_default();
+        let path = path.unwrap_or_default();
+        self.without_git = setup::wants_git(dir, &path).then(|| dir.to_path_buf());
+        let branch = match self.without_git {
+            Some(_) => String::new(),
+            None => setup::branch_of(dir, &path).unwrap_or_default(),
+        };
         set_input_value(self.handle, &self.base, branch, cx);
         cx.notify();
     }
 
+    /// The folder in the field is a repository that git is missing for.
+    fn lacks_git(&self, cx: &App) -> bool {
+        self.without_git
+            .as_deref()
+            .is_some_and(|dir| dir == Path::new(self.folder.read(cx).value().trim()))
+    }
+
+    /// "Check again" at a repository that git is missing for: once git runs,
+    /// its branch is offered as a chosen folder's is. Doctor is asked first,
+    /// which names the directory where only the login shell finds git.
+    fn look_for_git(&mut self, cx: &mut Context<Self>) {
+        let (Some(mut yardr), Some(dir)) = (self.yardr.clone(), self.without_git.clone()) else {
+            return;
+        };
+        self.work(
+            "Looking for git…",
+            move || {
+                // What doctor refuses is not what is asked here: git is
+                // looked for on the PATH there is.
+                let _ = yardr.needs();
+                let branch = (!setup::wants_git(&dir, &yardr.path))
+                    .then(|| setup::branch_of(&dir, &yardr.path).unwrap_or_default());
+                (yardr, branch)
+            },
+            |this, (yardr, branch), cx| {
+                this.yardr = Some(yardr);
+                let Some(branch) = branch else {
+                    return;
+                };
+                // A branch that was typed meanwhile stays.
+                if this.lacks_git(cx) && this.base.read(cx).value().trim().is_empty() {
+                    set_input_value(this.handle, &this.base, branch, cx);
+                }
+                this.without_git = None;
+                this.said = Some("git is installed.".to_string());
+            },
+            cx,
+        );
+    }
+
     /// Step 5: the folder becomes a depot, set up from the yard's pack.
-    /// A folder that is no git checkout is a depot of the plain kind.
+    /// A folder that is no git checkout is a depot of the plain kind. A
+    /// repository is not set up as one where git does not run: that is said
+    /// at the folder.
     fn set_up(&mut self, cx: &mut Context<Self>) {
+        if self.lacks_git(cx) {
+            return;
+        }
         let Some(yardr) = self.yardr.clone() else {
             return;
         };
@@ -1548,6 +1707,11 @@ impl FirstRun {
         self.work(
             "Setting up the folder…",
             move || {
+                // Nothing is asked of yardr for a repository without git: the
+                // folder comes back in place of a depot's name.
+                if setup::wants_git(&dir, &yardr.path) {
+                    return Ok(Err(dir));
+                }
                 let name = match name.is_empty() {
                     true => setup::depot_name(&dir),
                     false => name,
@@ -1562,13 +1726,14 @@ impl FirstRun {
                 };
                 yardr
                     .depot(&name, &dir, base.as_deref(), &harness, &operator)
-                    .map(|()| name)
+                    .map(|()| Ok(name))
             },
             |this, made, cx| match made {
-                Ok(name) => {
+                Ok(Ok(name)) => {
                     this.made = name;
                     this.stand(Step::Bead, cx);
                 }
+                Ok(Err(dir)) => this.without_git = Some(dir),
                 Err(why) => this.said = Some(why),
             },
             cx,
@@ -1607,15 +1772,27 @@ impl FirstRun {
         );
     }
 
-    /// The end: the yardmaster's conversation. One that was left meanwhile
-    /// ends quietly: the person is somewhere else.
+    /// The end: the yard is the window's from here on. Where it stands with
+    /// its edge is asked first, so that the window opens on what is next. One
+    /// that was left meanwhile ends quietly: the person is somewhere else.
     fn talk(&mut self, cx: &mut Context<Self>) {
-        if self.left {
+        let Some(yardr) = self.yardr.clone().filter(|_| !self.left) else {
             return;
-        }
-        cx.emit(Ended::Talking {
-            yardmaster: self.form.yardmaster.clone(),
-        });
+        };
+        self.work(
+            "Opening the yard…",
+            move || yardr.edge_status(),
+            |this, edge, cx| {
+                if this.left {
+                    return;
+                }
+                cx.emit(Ended::Talking {
+                    yardmaster: this.form.yardmaster.clone(),
+                    edge,
+                })
+            },
+            cx,
+        );
     }
 
     /// The person leaves the first run where it stands: a login that is
@@ -1656,6 +1833,112 @@ impl FirstRun {
         cx.notify();
     }
 
+    /// "Which of these do you have?": a button for each agent people know by
+    /// name, all of one size and none chosen for them, with the sentence why
+    /// under them for one that cannot be used on this machine. Then, smaller,
+    /// the other harnesses that are installed.
+    fn which(&self, doctor: &Doctor, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let known = doctor.known();
+        let marks = known.iter().any(|item| item.installed());
+        let agents = known
+            .iter()
+            .map(|item| self.agent(item, marks, palette, cx));
+        let held = known.iter().filter_map(|item| {
+            let program = item.program.clone();
+            item.unavailable.clone().map(|why| {
+                div()
+                    .debug_selector(move || format!("setup unavailable {program}"))
+                    .child(why)
+            })
+        });
+        let others = doctor.others();
+        let others = (!others.is_empty()).then(|| {
+            let rows = others.into_iter().enumerate().map(|(at, item)| {
+                let kind = item.harness.clone().unwrap_or_default();
+                let chosen = self.harness.as_deref() == Some(kind.as_str());
+                choice_row(
+                    format!("setup agent {kind}"),
+                    Self::provider_text(item),
+                    chosen,
+                    at == 0,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.choose(&kind, cx)))
+            });
+            labelled("Or one that is installed already")
+                .child(ui::group("setup others", palette).children(rows))
+        });
+        div()
+            .debug_selector(|| "setup which".to_string())
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Which of these do you have?"),
+            )
+            .child(div().grid().grid_cols(4).gap_2().children(agents))
+            .children(held)
+            .child(said_quietly(
+                "footplate installs its program and signs you in on the maker's page. You can add the others later.",
+                palette,
+            ))
+            .children(others)
+    }
+
+    /// The button of an agent people know by name: that name, its program
+    /// under it, and whether that is installed. `marks` is whether any of them
+    /// is, so that the names stand on one line across them.
+    fn agent(&self, item: &Item, marks: bool, palette: Palette, cx: &Context<Self>) -> Button {
+        let kind = item.harness.clone().unwrap_or_default();
+        let id = format!("setup agent {kind}");
+        let selector = id.clone();
+        let chosen = self.harness.as_deref() == Some(kind.as_str());
+        let held = item.unavailable.is_some();
+        let small = |text: &str| {
+            div()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(text.to_string())
+        };
+        let mark = marks.then(|| match item.installed() {
+            true => {
+                let kind = kind.clone();
+                small("Installed").debug_selector(move || format!("setup installed {kind}"))
+            }
+            false => small("\u{a0}"),
+        });
+        kept(Button::new(SharedString::from(id)))
+            .debug_selector(move || selector.clone())
+            .accessibility_label(item.known().unwrap_or_default().to_string())
+            .h_auto()
+            .w_full()
+            .px_1()
+            .py_2()
+            .disabled(held || self.busy.is_some())
+            .when(chosen, |el| el.bg(palette.open).border_color(palette.faint))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(rems(TYPE_BODY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(match held {
+                                true => palette.faint,
+                                false => palette.text,
+                            })
+                            .child(item.known().unwrap_or_default().to_string()),
+                    )
+                    .child(small(item.called()))
+                    .children(mark),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(&kind, cx)))
+    }
+
     /// A row of what the yard needs: the program, whether it is there,
     /// and where it is missing how it comes: installed from here where
     /// yardr names a way, and else from its maker's page, with the words
@@ -1684,6 +1967,8 @@ impl FirstRun {
         // not standing behind another program.
         let to_get = !item.found && !shadowed;
         let installs = to_get && (can_fetch || (program == "git" && self.means.apple));
+        // The one the person said they have, under the question that asked.
+        let asked = item.harness.is_some() && self.doctor.as_ref().is_some_and(Doctor::asks);
         let another = item.another_state();
         let mark = match (item.found, &another) {
             (_, Some(_)) => ui::status_mark(ui::MarkShape::Triangle, palette.warn, palette),
@@ -1691,31 +1976,19 @@ impl FirstRun {
             (false, _) => ui::status_mark(ui::MarkShape::Ring, palette.disabled, palette),
         };
         let state = another.unwrap_or_else(|| {
-            match (item.found, item.harness.is_some()) {
+            match (item.found, item.harness.is_some() && !asked) {
                 (true, _) => "Installed",
                 (false, true) => "Not installed (one harness is enough)",
+                (false, false) if program == "git" => {
+                    "Not installed (needed only for a folder that is a git repository)"
+                }
                 (false, false) => "Not installed",
             }
             .to_string()
         });
-        let install = installs.then(|| {
-            let busy_blocks = !(program == "git" && self.means.apple);
-            let to_install = program.clone();
-            ui::in_row(kept(ui::button_bezel(
-                format!("setup install {program}"),
-                "Install",
-            )))
-            .disabled(self.busy.is_some() && busy_blocks)
-            .on_click(cx.listener(move |this, _, _, cx| this.install(&to_install, cx)))
-        });
-        let website = item.page().filter(|_| to_get).map(|page| {
-            let page = page.to_string();
-            ui::in_row(kept(ui::button_bezel(
-                format!("setup page {program}"),
-                "Open Website",
-            )))
-            .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx)))
-        });
+        let install = installs.then(|| ui::in_row(self.install_button(&program, cx)));
+        let website = (item.page().filter(|_| to_get))
+            .map(|page| ui::in_row(self.website_button(&program, page, cx)));
         let line = rems(CONTROL_ROW_H / 16.);
         let head = div()
             .min_h(line)
@@ -1734,7 +2007,13 @@ impl FirstRun {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(program.clone()),
                     )
-                    .child(div().text_color(palette.faint).child(state)),
+                    .child(
+                        // It may shrink to the column, and wrap there.
+                        div()
+                            .min_w_0()
+                            .text_color(palette.faint)
+                            .child(ui::text_measured(&format!("setup state {program}"), state)),
+                    ),
             )
             .child(
                 div()
@@ -1751,12 +2030,12 @@ impl FirstRun {
             .flex_col()
             .gap_1()
             .child(head)
-            .child(
+            .children((!asked).then(|| {
                 div()
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
-                    .child(item.what_for.clone()),
-            );
+                    .child(item.what_for.clone())
+            }));
         // What doctor's version check came to, in the window's warn tone:
         // the program that answers as another, and what it printed; what
         // keeps the fetched one from running; a version flag that failed.
@@ -1784,7 +2063,7 @@ impl FirstRun {
                 .filter(|command| !command.trim().is_empty());
             let (before, after) = around(get, command.as_deref());
             let selector = format!("setup get {program}");
-            let quiet = |words: String| div().text_color(palette.faint).child(words);
+            let quiet = |words: AnyElement| div().text_color(palette.faint).child(words);
             let block = command.map(|command| {
                 let code = ui::code_block(
                     &format!("setup command {program}"),
@@ -1806,11 +2085,14 @@ impl FirstRun {
             });
             words = words
                 .child(
-                    quiet(format!("To install it: {before}").trim_end().to_string())
-                        .debug_selector(move || selector.clone()),
+                    quiet(ui::text_measured(
+                        &selector,
+                        format!("To install it: {before}").trim_end().to_string(),
+                    ))
+                    .debug_selector(move || selector),
                 )
                 .children(block)
-                .children((!after.is_empty()).then(|| quiet(after)));
+                .children((!after.is_empty()).then(|| quiet(after.into_any_element())));
         }
         ui::group_row(format!("setup row {program}"), first, palette)
             .items_start()
@@ -1821,6 +2103,41 @@ impl FirstRun {
             .child(div().flex_none().h(line).flex().items_center().child(mark))
             .child(words)
             .into_any_element()
+    }
+
+    /// "Install", of the program of doctor's row `program`.
+    fn install_button(&self, program: &str, cx: &mut Context<Self>) -> Button {
+        let busy_blocks = !(program == "git" && self.means.apple);
+        let id = format!("setup install {program}");
+        let program = program.to_string();
+        kept(ui::button_bezel(id, "Install"))
+            .disabled(self.busy.is_some() && busy_blocks)
+            .on_click(cx.listener(move |this, _, _, cx| this.install(&program, cx)))
+    }
+
+    /// "Open Website", the maker's of `program`.
+    fn website_button(&self, program: &str, page: &str, cx: &mut Context<Self>) -> Button {
+        let page = page.to_string();
+        let id = format!("setup page {program}");
+        kept(ui::button_bezel(id, "Open Website"))
+            .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx)))
+    }
+
+    /// The ways on from a repository that git is missing for: what git's row
+    /// offers, and another look.
+    fn ways_to_git(&self, cx: &mut Context<Self>) -> [Option<Button>; 2] {
+        let page = self.doctor.as_ref().and_then(|doctor| {
+            let git = doctor.rows().into_iter().find(|item| item.program == "git");
+            git.and_then(Item::page)
+        });
+        let get = match self.means.apple {
+            true => Some(self.install_button("git", cx)),
+            false => page.map(|page| self.website_button("git", page, cx)),
+        };
+        let check = kept(ui::button_bezel("setup check", "Check Again"))
+            .disabled(self.busy.is_some())
+            .on_click(cx.listener(|this, _, _, cx| this.look_for_git(cx)));
+        [get, Some(check)]
     }
 
     /// "Copy": puts the command alone, or the sign-in code, on the clipboard,
@@ -1898,6 +2215,7 @@ impl FirstRun {
                 // recommended entry.
                 this.model_pick = this.recommended(&kind);
                 this.harness = Some(kind.clone());
+                this.modelled = this.harness.clone();
                 cx.notify();
             }))
         });
@@ -2004,11 +2322,25 @@ impl FirstRun {
                     .disabled(self.busy.is_some())
                     .on_click(look)
                     .into_any_element();
-                body.push(faint(
-                    "A yard needs git, herdr, which runs each agent, and one harness, the agent program itself.",
-                ));
+                let asks = doctor.asks();
+                body.push(match asks {
+                    true => self.which(doctor, palette, cx).into_any_element(),
+                    false => faint(
+                        "A yard needs herdr, which runs each agent, and one harness, the agent program itself.",
+                    ),
+                });
+                // Of the harness that was picked, what its button has no room
+                // for: how it comes where installing it takes more than the
+                // press, and what doctor's version check came to.
+                let told = |item: &Item| {
+                    item.harness == self.harness
+                        && (!item.installed() || item.version_warning().is_some())
+                };
+                let mut needs = doctor.rows();
+                needs.retain(|item| !asks || item.harness.is_none() || told(item));
+                needs.sort_by_key(|item| asks && item.harness.is_none());
                 let mut rows = ui::group("setup needs", palette);
-                for (at, item) in doctor.rows().into_iter().enumerate() {
+                for (at, item) in needs.into_iter().enumerate() {
                     rows = rows.child(self.row(item, at == 0, palette, cx));
                 }
                 body.push(rows.into_any_element());
@@ -2022,11 +2354,15 @@ impl FirstRun {
                         .into_any_element(),
                     );
                 }
-                let ready = doctor.ready();
+                let chosen = self.harness.as_deref();
+                let (ready, lacks) = (doctor.ready(chosen), doctor.lacks(chosen));
+                if asks && !ready && !lacks {
+                    body.push(faint("To go on, pick the one you have."));
+                }
                 // Once all is found there is nothing to look at again: the
                 // foot is "Continue" alone. (The button of a check that got
                 // no answer, above, stays.)
-                if !ready {
+                if lacks {
                     acts.push(check);
                 }
                 let click =
@@ -2116,11 +2452,14 @@ impl FirstRun {
                     self.typed("your name", "Your Name", &self.operator)
                         .into_any_element(),
                 );
-                body.push(
-                    labelled("Provider")
-                        .child(self.providers(palette, cx))
-                        .into_any_element(),
-                );
+                // The person said which they have where setup asked.
+                if self.doctor.as_ref().is_some_and(|doctor| !doctor.asks()) {
+                    body.push(
+                        labelled("Provider")
+                            .child(self.providers(palette, cx))
+                            .into_any_element(),
+                    );
+                }
                 let codes = setup::STYLES.map(|(key, _, _)| format!("setup style {key}"));
                 let segments: Vec<(&str, &str, Option<ui::Tip>)> = (codes.iter())
                     .zip(setup::STYLES)
@@ -2206,7 +2545,7 @@ impl FirstRun {
                         .into_any_element(),
                     );
                 }
-                acts.push(self.returned("setup create", "Create Yard", Self::create, cx));
+                acts.push(self.returned("setup create", "Create Yard", Self::create, true, cx));
             }
             Step::Login => {
                 let kind = self.form.harness.clone();
@@ -2280,6 +2619,29 @@ impl FirstRun {
                         )
                         .into_any_element(),
                 );
+                let lacks_git = self.lacks_git(cx);
+                body.extend(lacks_git.then(|| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .debug_selector(|| "setup no git".to_string())
+                                .text_color(palette.warn)
+                                .child(
+                                    "This folder is a git repository, and git is not installed here.",
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .children(self.ways_to_git(cx).into_iter().flatten()),
+                        )
+                        .into_any_element()
+                }));
                 body.push(
                     div()
                         .flex()
@@ -2292,7 +2654,13 @@ impl FirstRun {
                     "With no name the folder's is taken, and with no branch the one the folder has checked out. A folder that is no git repository has none.",
                 ));
                 acts.push(self.skip(cx));
-                acts.push(self.returned("setup set up", "Set Up Folder", Self::set_up, cx));
+                acts.push(self.returned(
+                    "setup set up",
+                    "Set Up Folder",
+                    Self::set_up,
+                    !lacks_git,
+                    cx,
+                ));
             }
             Step::Bead => {
                 body.push(plain(&format!(
@@ -2326,7 +2694,13 @@ impl FirstRun {
                         .into_any_element(),
                 );
                 acts.push(self.skip(cx));
-                acts.push(self.returned("setup hand on", "Hand to the Yard", Self::first_bead, cx));
+                acts.push(self.returned(
+                    "setup hand on",
+                    "Hand to the Yard",
+                    Self::first_bead,
+                    true,
+                    cx,
+                ));
             }
         }
         shown
@@ -2339,11 +2713,12 @@ impl FirstRun {
         id: &str,
         text: &'static str,
         does: fn(&mut Self, &mut Context<Self>),
+        available: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let click = cx.listener(move |this, _, _, cx| does(this, cx));
+        let click = available.then(|| cx.listener(move |this, _, _, cx| does(this, cx)));
         let tip = ui::tip_of(text, Some(spell("enter", MAC)));
-        ui::tipped(self.onward(id, text, Some(click)), id, tip).into_any_element()
+        ui::tipped(self.onward(id, text, click), id, tip).into_any_element()
     }
 
     /// What the login that is underway needs: the ways to log in, the page
@@ -2833,6 +3208,11 @@ impl FirstRun {
     /// typed model id still wins over.
     pub fn picked_model(&self) -> Option<String> {
         self.model_pick.clone()
+    }
+
+    /// The kind of the harness that is chosen.
+    pub fn chosen(&self) -> Option<String> {
+        self.harness.clone()
     }
 
     /// What a test types in the field `name`.

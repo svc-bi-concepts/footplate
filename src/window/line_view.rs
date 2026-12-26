@@ -227,6 +227,12 @@ impl Panel {
         self.plugin = None;
         self.reset();
     }
+    /// Whether the line is asked of the view and stands: what a test asks
+    /// after, where no view draws a frame.
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> bool {
+        self.requested.is_some()
+    }
     /// The view stands on, with nothing drawn yet: of another line, or of
     /// another yard's.
     pub(super) fn reset(&mut self) {
@@ -470,6 +476,7 @@ impl Footplate {
     }
 
     pub(super) fn step_panel(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.screen_open = None;
         let Some(model) = self.model.as_ref() else {
             return;
         };
@@ -501,12 +508,14 @@ impl Footplate {
             });
         // Until a yard has answered there is no line to draw.
         let hidden = self.model.is_none()
-            || self.sheet_open()
+            || self.row_covered()
             || self.switch_question.is_some()
             || self.first_run.is_some()
-            || self.down.is_some();
+            || !self.keeps_view();
         let drawer = self.view_drawer_width();
-        let active = self.front && window.is_visible();
+        // While the yard is reconnected to the picture stands as it was,
+        // and nothing in it moves: what moves says that work goes on.
+        let active = self.front && window.is_visible() && self.down.is_none();
         let panel = &mut self.panel;
         if inactive && panel.plugin.is_some() {
             panel.leave();
@@ -934,14 +943,24 @@ impl Footplate {
             .flex()
             .flex_col()
             .child(head)
-            .children(self.lead_status(palette, cx))
+            // The status stands over the picture's top: a row of its own would
+            // size the view anew, and the camera go back to the whole line.
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .relative()
                     .overflow_hidden()
-                    .child(body),
+                    .child(body)
+                    .children(self.lead_status(palette, cx).map(|status| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w_full()
+                            .bg(palette.ground)
+                            .child(status)
+                    })),
             )
             // The key hint bar, while the window draws its key hints: where
             // it draws none the picture has the bar's height.

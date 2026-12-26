@@ -25,9 +25,9 @@ use gpui_kit::component::{Disableable as _, menu::PopupMenu};
 
 use super::Footplate;
 use super::agents::{
-    BAND_END, CELL_GAP, CONFIRM_TALL, END_GAP, Hang, MARK_BOX, MARK_ROOM, MenuEntry, PanelSpots,
-    Question, RowState as RowFill, WHY_TALL, confirm_popover, dots_control, kit_hang, menu_frame,
-    menu_on_right_press, own_press, page_group, page_row, switch_control, why_panel,
+    BAND_END, CELL_GAP, CONFIRM_TALL, END_GAP, Hang, MARK_BOX, MARK_ROOM, MenuEntry, MenuMore,
+    PanelSpots, Question, RowState as RowFill, WHY_TALL, confirm_popover, dots_control, kit_hang,
+    menu_frame, menu_on_right_press, own_press, page_group, page_row, switch_control, why_panel,
 };
 use super::keys::{Row, row};
 use super::metrics::{PANE_SIDE, TABLE_MAX, ledger_fits};
@@ -1608,6 +1608,7 @@ pub(crate) fn provider_menu_entries(
             danger: false,
             disabled: false,
             act: Box::new(move |this, _, cx| this.show_provider_groups(&key, cx)),
+            more: MenuMore::default(),
         });
     }
     if acts.in_use() {
@@ -1618,6 +1619,7 @@ pub(crate) fn provider_menu_entries(
             danger: false,
             disabled: false,
             act: Box::new(|this, _, cx| this.ask_limits_again(cx)),
+            more: MenuMore::default(),
         });
     }
     let mut need_sep = !entries.is_empty();
@@ -1635,6 +1637,7 @@ pub(crate) fn provider_menu_entries(
             danger: false,
             disabled: out,
             act: Box::new(move |this, _, cx| this.pull_provider(&kind, !on, cx)),
+            more: MenuMore::default(),
         });
     }
     for (kind, label) in &acts.sign_ins {
@@ -1648,6 +1651,7 @@ pub(crate) fn provider_menu_entries(
                 danger: false,
                 disabled: false,
                 act: Box::new(move |this, _, cx| this.open_card(bead.clone(), ask, cx)),
+                more: MenuMore::default(),
             });
             continue;
         }
@@ -1659,6 +1663,7 @@ pub(crate) fn provider_menu_entries(
             danger: false,
             disabled: out,
             act: Box::new(move |this, _, cx| this.sign_in_kind_again(&kind, cx)),
+            more: MenuMore::default(),
         });
     }
     for (kind, label) in &acts.removes {
@@ -1671,6 +1676,7 @@ pub(crate) fn provider_menu_entries(
             danger: true,
             disabled: out,
             act: Box::new(move |this, _, cx| this.confirm_remove(&kind, cx)),
+            more: MenuMore::default(),
         });
     }
     entries

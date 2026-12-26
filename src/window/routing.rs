@@ -280,7 +280,9 @@ pub(crate) fn depot_lines<'a>(
         .flat_map(|stage| &stage.routes)
         .map(|route| route.id.as_str())
         .collect();
+    // A seat's names a role and no stage, and is out of no line for that.
     let rest = (own_of(routes, depot).into_iter())
+        .filter(|route| route.role.is_empty())
         .filter(|route| !placed.contains(route.id.as_str()))
         .collect();
     (lines, rest)
@@ -299,6 +301,7 @@ fn same_beads(a: &Route, b: &Route) -> bool {
             .collect()
     }
     a.stage == b.stage
+        && a.role == b.role
         && word(&a.bead_type) == word(&b.bead_type)
         && labels(a) == labels(b)
         && a.bead_priority == b.bead_priority
@@ -430,6 +433,7 @@ impl Footplate {
 
     /// Shows `at` as a press on its row in the list does, from its top.
     pub(crate) fn show_routing(&mut self, at: RoutingAt, cx: &mut Context<Self>) {
+        self.screen_open = None;
         match at {
             RoutingAt::Wide(stage) => {
                 self.agents_stage = Some(stage);
@@ -1402,6 +1406,7 @@ impl Footplate {
                 danger: false,
                 disabled,
                 act,
+                more: super::agents::MenuMore::default(),
             };
         let of = || key.to_string();
         let mut entries = vec![entry("open", "Open Stage", false, {

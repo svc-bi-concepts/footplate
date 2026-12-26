@@ -10,10 +10,14 @@
 //!   person's permission for and lists in its settings. It knows an
 //!   application by its bundle, so footplate notifies from `Footplate.app`
 //!   (scripts/bundle-mac.sh) and not from a bare binary (`cargo run`).
-//!   Activating a notification brings the window forward on its row.
+//!   Activating a notification brings the window forward on its row. Its
+//!   sound is the system's default one, which the person can switch off for
+//!   footplate in System Settings.
 //! - Linux: `notify-send`, which hands it to the desktop's notification
 //!   service. No permission is asked there, and activating one opens
-//!   nothing: `notify-send` has no way back into a running program.
+//!   nothing: `notify-send` has no way back into a running program. Its
+//!   sound is a hint, the name of a sound of the desktop's theme: a service
+//!   that plays none passes it by, and nothing says so back.
 //! - elsewhere: nothing is shown, and the settings say so.
 //!
 //! What a notification says was written by a crew member or in another
@@ -73,6 +77,13 @@ impl Burst {
     pub fn add(&mut self, yard: &str, news: News) -> bool {
         self.0.push((yard.to_string(), news));
         self.0.len() == 1
+    }
+
+    /// Whether the notification of all there is sounds: where any of it is of
+    /// a kind that `notify` has sound, so that a decision is heard also where
+    /// silent mail came with it.
+    pub fn sounds(&self, notify: &Notify) -> bool {
+        self.0.iter().any(|(_, news)| notify.sounds(news.kind))
     }
 
     /// Drops news that was waiting when the person changed what they want
@@ -230,7 +241,6 @@ pub fn name(yard: &str, target: &Selected) -> String {
         Selected::Grants => "grants".to_string(),
         Selected::Teammates => "teammates".to_string(),
         Selected::Pairing => "pairing".to_string(),
-        Selected::Edge => "edge".to_string(),
         Selected::Yard => "yard".to_string(),
         Selected::AllYards => "all yards".to_string(),
         Selected::Arrivals => "arrivals".to_string(),
@@ -268,9 +278,6 @@ fn row_in_yard(name: &str) -> Option<Selected> {
     }
     if name == "pairing" {
         return Some(Selected::Pairing);
-    }
-    if name == "edge" {
-        return Some(Selected::Edge);
     }
     if name == "all yards" {
         return Some(Selected::AllYards);
@@ -318,9 +325,10 @@ pub trait System {
     /// they gave it, once.
     fn ask(&self) -> async_channel::Receiver<Permission>;
 
-    /// Shows one notification. One the system does not take is dropped:
-    /// [`System::ask`] said why it would be.
-    fn show(&self, telling: &Telling);
+    /// Shows one notification, with the system's own sound where `sound`
+    /// says so. One the system does not take is dropped: [`System::ask`] said
+    /// why it would be.
+    fn show(&self, telling: &Telling, sound: bool);
 
     /// The rows of the notifications a person activates, as they do, each
     /// with the yard it is a row of. On a system with no way back into the
@@ -338,7 +346,7 @@ impl System for Nowhere {
         told
     }
 
-    fn show(&self, _: &Telling) {}
+    fn show(&self, _: &Telling, _: bool) {}
 
     fn activated(&self) -> async_channel::Receiver<Activated> {
         async_channel::bounded(1).1
@@ -358,21 +366,38 @@ pub fn system() -> Box<dyn System> {
     ))
 }
 
-/// The arguments `notify-send` shows `telling` with. The summary is plain
+/// The sound a Linux desktop plays with a notification that has one: the name
+/// the freedesktop.org sound naming specification has for a message that
+/// comes in, which each desktop's sound theme answers with its own.
+#[cfg(any(target_os = "linux", test))]
+const SOUND: &str = "--hint=string:sound-name:message-new-instant";
+
+/// What asks a Linux desktop to play nothing with a notification: some play a
+/// sound of their own with each one that does not say so.
+#[cfg(any(target_os = "linux", test))]
+const SILENT: &str = "--hint=boolean:suppress-sound:true";
+
+/// The arguments `notify-send` shows `telling` with: [`SOUND`] among them
+/// where `sound` says so, else [`SILENT`]. The summary is plain
 /// text to every notification service; the body is markup to most, so the
 /// characters that would start markup are escaped. After `--` nothing is an
 /// option, whatever a mail begins with. The icon is the one the taskbar's
 /// desktop entry names (taskbar.rs).
 #[cfg(any(target_os = "linux", test))]
-pub fn notify_send(telling: &Telling) -> Vec<String> {
+pub fn notify_send(telling: &Telling, sound: bool) -> Vec<String> {
     let body = telling
         .body
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
+    let hint = match sound {
+        true => SOUND,
+        false => SILENT,
+    };
     vec![
         format!("--app-name={}", crate::NAME),
         format!("--icon={}", crate::NAME),
+        hint.to_string(),
         "--".to_string(),
         telling.title.clone(),
         body,
@@ -416,8 +441,8 @@ mod linux {
             told
         }
 
-        fn show(&self, telling: &Telling) {
-            let arguments = super::notify_send(telling);
+        fn show(&self, telling: &Telling, sound: bool) {
+            let arguments = super::notify_send(telling, sound);
             // On a thread: it waits for the program to end, and the window
             // does not.
             thread::spawn(move || {
@@ -445,7 +470,7 @@ mod mac {
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
         UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
-        UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+        UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
 
     use super::{Activated, Permission, System, Telling};
@@ -468,7 +493,7 @@ mod mac {
             // Without this macOS shows nothing while the application is in
             // front. Whether the window shows the row already is decided
             // before a notification is sent (`wanted`), so one that got
-            // here is shown.
+            // here is shown, and heard where its content has a sound.
             #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
             fn will_present(
                 &self,
@@ -477,7 +502,8 @@ mod mac {
                 done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
             ) {
                 done.call((UNNotificationPresentationOptions::Banner
-                    | UNNotificationPresentationOptions::List,));
+                    | UNNotificationPresentationOptions::List
+                    | UNNotificationPresentationOptions::Sound,));
             }
 
             #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
@@ -581,13 +607,13 @@ mod mac {
                 });
             });
             center.requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert,
+                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
                 &answered,
             );
             told
         }
 
-        fn show(&self, telling: &Telling) {
+        fn show(&self, telling: &Telling, sound: bool) {
             let Some(center) = self.center() else {
                 return;
             };
@@ -596,6 +622,10 @@ mod mac {
             let content = UNMutableNotificationContent::new();
             content.setTitle(&NSString::from_str(&telling.title));
             content.setBody(&NSString::from_str(&telling.body));
+            // Content with no sound set is silent.
+            if sound {
+                content.setSound(Some(&UNNotificationSound::defaultSound()));
+            }
             // Named by its yard and its row: activating it leads there,
             // and a later one of the same row takes its place in the
             // system's list.
@@ -739,6 +769,23 @@ mod tests {
     }
 
     #[test]
+    fn a_burst_sounds_where_a_kind_in_it_has_sound() {
+        let mut burst = Burst::default();
+        assert!(!burst.sounds(&on()));
+        burst.add("north", mail("assembly", "Built."));
+        burst.add("north", notice("yd-1 closed"));
+        assert!(!burst.sounds(&on()));
+        assert!(burst.sounds(&on().with_sound(Kind::Notice, true)));
+        // A decision among them is heard, from whichever yard.
+        burst.add("south", ask("yardmaster", "Land it?", "yd-1"));
+        assert!(burst.sounds(&on()));
+        assert!(!burst.sounds(&on().with_sound(Kind::Decision, false)));
+        // Told of, it sounds no more.
+        burst.take(true);
+        assert!(!burst.sounds(&on()));
+    }
+
+    #[test]
     fn a_renamed_yard_s_news_still_leads_there() {
         let mut burst = Burst::default();
         burst.add("north", mail("yardmaster@mac", "One."));
@@ -879,7 +926,6 @@ mod tests {
             Selected::Grants,
             Selected::Teammates,
             Selected::Pairing,
-            Selected::Edge,
             Selected::Yard,
             Selected::AllYards,
             Selected::Arrivals,
@@ -933,15 +979,21 @@ mod tests {
             target: Selected::Yard,
         };
         assert_eq!(
-            notify_send(&telling),
+            notify_send(&telling, false),
             [
                 "--app-name=footplate",
                 "--icon=footplate",
+                "--hint=boolean:suppress-sound:true",
                 "--",
                 "--urgency=critical",
                 "&lt;a href=\"https://example.net\"&gt;look&lt;/a&gt; &amp; &lt;b&gt;see&lt;/b&gt;",
             ]
         );
+        // With a sound it names the desktop's own, among the options.
+        let heard = notify_send(&telling, true);
+        assert_eq!(heard[2], "--hint=string:sound-name:message-new-instant");
+        assert_eq!(heard[3], "--");
+        assert_eq!(heard.len(), 6);
     }
 
     #[test]
@@ -951,12 +1003,15 @@ mod tests {
             nowhere.ask().try_recv(),
             Ok(Permission::Refused("not here".into()))
         );
-        nowhere.show(&Telling {
-            title: "yard".into(),
-            body: String::new(),
-            yard: "north".into(),
-            target: Selected::Yard,
-        });
+        nowhere.show(
+            &Telling {
+                title: "yard".into(),
+                body: String::new(),
+                yard: "north".into(),
+                target: Selected::Yard,
+            },
+            true,
+        );
         assert!(nowhere.activated().try_recv().is_err());
         // A test's own system is that one: no test rings where a person
         // works.
@@ -985,12 +1040,15 @@ mod tests {
                 center.ask().try_recv(),
                 Ok(Permission::Refused(why)) if why.contains("Footplate.app")
             ));
-            center.show(&Telling {
-                title: "yard".into(),
-                body: String::new(),
-                yard: "north".into(),
-                target: Selected::Yard,
-            });
+            center.show(
+                &Telling {
+                    title: "yard".into(),
+                    body: String::new(),
+                    yard: "north".into(),
+                    target: Selected::Yard,
+                },
+                true,
+            );
             return;
         }
         println!("in a bundle: {:?}", mac::probe(&center));

@@ -219,8 +219,7 @@ impl Footplate {
                     "The stage file is being read. Give the file again in a moment.".into(),
                 );
             }
-            let source = model::line_stage_source(flow);
-            return match source.editable() {
+            return match line_draft::texts_change(flow) {
                 true => Ok(INSTRUCTIONS_MOST),
                 false => Err("This flow’s files are not changed here.".into()),
             };

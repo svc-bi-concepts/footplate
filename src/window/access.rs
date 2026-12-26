@@ -1,6 +1,7 @@
 //! People & Access, the group of the Yard view that says who may reach the
 //! yard and what its agents may call: the panes of the Teammates, the Grants
-//! and Pair a Phone (Reach From Anywhere, under them, is `edge.rs`'s). They stand over the open row and are none of their own
+//! and Pair a Phone (`edge.rs` draws that one while the yard is not connected
+//! to its edge). They stand over the open row and are none of their own
 //! ([`Footplate::show_people`] is the door to them). This file draws them; what their
 //! buttons do is `asks.rs`'s (`remove_teammate`, `open_phone_pairing`,
 //! `close_phone_pairing`) and the Invite form is `invite.rs`'s.
@@ -23,6 +24,7 @@ use super::ask::teammate_role;
 use super::asks::{consequence_line, qr_png};
 use super::chrome::fault_line;
 use super::expanded_text_key;
+use super::mend::Mend;
 use super::metrics::{FORM_WIDTH, PANE_SIDE, RADIUS_CARD, TABLE_MAX};
 use super::providers::counted;
 use super::ui::{self, input as kit_input, tip_of, tipped};
@@ -62,14 +64,14 @@ const HEAD_ROOM: f32 = 5.25;
 
 /// The QR code's side, and the room round it on its white ground, in pixels.
 const QR_SIDE: f32 = 240.;
-const QR_PAD: f32 = 12.;
+pub(super) const QR_PAD: f32 = 12.;
 
 /// How much of the picture's edge is cut off on each side, in pixels.
 const QR_CUT: f32 = 1.;
 
 /// The ground a QR code is read on, white in both looks: a scanner reads
 /// dark on light.
-const QR_GROUND: Rgba = Rgba {
+pub(super) const QR_GROUND: Rgba = Rgba {
     r: 1.,
     g: 1.,
     b: 1.,
@@ -364,8 +366,8 @@ impl Footplate {
             YardEntry::PairPhone if model.pairing_too_old() => Some(TOO_OLD.to_string()),
             YardEntry::PairPhone => self
                 .phone_pairing()
-                .map(|device| format!("open for {device}")),
-            YardEntry::Edge => Some(self.edge_summary().to_string()),
+                .map(|device| format!("open for {device}"))
+                .or_else(|| self.phone_summary().map(str::to_string)),
             _ => None,
         }
     }
@@ -382,7 +384,7 @@ impl Footplate {
         match shown {
             Selected::Grants => self.talk_grants(model, room, palette, cx),
             Selected::Teammates => self.talk_teammates(model, room, palette, cx),
-            Selected::Edge => self.talk_edge(palette, cx),
+            Selected::Pairing if model.phone_steps() => self.talk_phone(model, room.0, palette, cx),
             _ => self.talk_pairing(model, room, palette, cx),
         }
     }
@@ -405,7 +407,8 @@ impl Footplate {
     /// The Grants: a row for each call of a source that the yard's crew and
     /// groups may make, by source, with who holds it, when it was granted and
     /// by whom, the weighty words of an update and of one made as a user, and
-    /// the command that takes it back, to copy. It changes nothing itself. A
+    /// the command that takes it back, to copy, beside the button that does
+    /// (`mend.rs`). A
     /// yard too old for the call says so, and so does one that serves it on
     /// its own machine alone, with the command that reads it there.
     pub(crate) fn talk_grants(
@@ -547,6 +550,22 @@ impl Footplate {
             })
             .collect::<Vec<_>>();
         let revoke = model::grant_revoke(source, call, grant);
+        let what = Mend::Grant {
+            source: source.clone(),
+            call: call.to_string(),
+            crew: grant.crew.clone(),
+            group: match grant.crew.is_empty() {
+                true => grant.group.clone(),
+                false => String::new(),
+            },
+            as_user: grant.as_user.clone(),
+        };
+        let take = self.grant_controls(
+            &format!("grants {source} {call} {}{}", grant.crew, grant.group),
+            what,
+            palette,
+            cx,
+        );
         let copy = named("copy");
         let command = revoke.clone();
         let copy = ui::in_row(ui::button_symbol(
@@ -578,7 +597,8 @@ impl Footplate {
                         &self.selection,
                     )),
             )
-            .child(div().flex_none().child(copy));
+            .child(div().flex_none().child(copy))
+            .children(take.map(|take| div().flex_1().flex().justify_end().child(take)));
         page_row(named("row"), ends, agents::RowState::Rest, false, palette).child(
             div()
                 .w_full()
@@ -759,12 +779,31 @@ impl Footplate {
                 )),
             );
         }
-        let (head, page) = match model.pairing() {
-            Some(pairing) => (
-                head.quiet(format!("Open for {}", model::plain(&pairing.device))),
-                self.pairing_open(pairing, pane, palette, cx),
-            ),
-            None => (head, self.pairing_form(palette, cx)),
+        let head = match model.pairing() {
+            Some(pairing) => head.quiet(format!("Open for {}", model::plain(&pairing.device))),
+            None => head,
+        };
+        // Where a phone reaches the yard through, or why that is not known.
+        let edge = model.edge_line().map(|line| match line {
+            Ok(words) => ui::setting_note("pairing edge", words, palette),
+            Err(why) => fault_line("pairing edge", capital(why), palette),
+        });
+        let page = self.pairing_body(model, pane, palette, cx).children(edge);
+        self.access_pane(head, body.child(ui::measure(FORM_WIDTH, false, page)))
+    }
+
+    /// The open pairing, or the form that opens one, with what the yard
+    /// refused under it.
+    pub(super) fn pairing_body(
+        &self,
+        model: &Model,
+        pane: f32,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let page = match model.pairing() {
+            Some(pairing) => self.pairing_open(pairing, pane, palette, cx),
+            None => self.pairing_form(palette, cx),
         };
         let line = (!model.pairing_line().is_empty()).then(|| {
             div()
@@ -792,19 +831,7 @@ impl Footplate {
                         .child(capital(model.pairing_line())),
                 )
         });
-        // Where a phone reaches the yard through, or why that is not known.
-        let edge = model.edge_line().map(|line| match line {
-            Ok(words) => ui::setting_note("pairing edge", words, palette),
-            Err(why) => fault_line("pairing edge", capital(why), palette),
-        });
-        let page = div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(page)
-            .children(line)
-            .children(edge);
-        self.access_pane(head, body.child(ui::measure(FORM_WIDTH, false, page)))
+        div().flex().flex_col().gap_4().child(page).children(line)
     }
 
     /// The open pairing in its steps: the QR code to scan, or the code to

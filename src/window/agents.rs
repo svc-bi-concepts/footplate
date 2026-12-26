@@ -37,8 +37,9 @@ use gpui::{
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
-    ActiveTheme, Disableable, IconName, Selectable, Sizable, WindowExt as _,
+    ActiveTheme, Disableable, IconName, Selectable, Side, Sizable, WindowExt as _,
     button::{Button, ButtonVariants},
+    dialog::DialogEntrance,
     input::{InputEvent, InputState},
     kbd::Kbd,
     menu::{PopupMenu, PopupMenuItem},
@@ -60,6 +61,7 @@ use super::providers::{
     when,
 };
 use super::routing::{RoutingAt, group_is, set_aside_words, whose_words};
+use super::state::Left;
 use super::ui::{
     self, Choice, Picker, Tip, input as kit_input, promise_row, select as kit_select, tip_of,
     tip_words, tipped_row, yard_glyph,
@@ -554,19 +556,19 @@ pub(crate) fn login_choices(current: &str, users: &[String]) -> Vec<String> {
     model_choices(current, users)
 }
 
-/// Where a save of a group's settings did not go, as the Edit panel's foot
-/// says it, and whether it is a refusal (in red): the yard's words where it
-/// said no or the call was never sent; where the call got no answer, that it
-/// may or may not have saved. The edge's `no_answer` is a `Refused` too, but
+/// Where a save of the settings of `what` (`the group`, a crew member) did
+/// not go, as the panel's foot says it, and whether it is a refusal (in
+/// red): the yard's words where it said no or the call was never sent; where
+/// the call got no answer, that it may or may not have saved. The edge's `no_answer` is a `Refused` too, but
 /// it sent the call down the link and heard nothing back, so it is the
 /// second kind: away and busy, answered before the call was sent, are the
 /// first.
-pub(crate) fn save_failed_words(err: &crate::api::Error) -> (String, bool) {
+pub(crate) fn save_failed_words(err: &crate::api::Error, what: &str) -> (String, bool) {
     match err {
         crate::api::Error::Refused { .. } if !err.may_have_run() => (err.to_string(), true),
         crate::api::Error::Slow { sent: false, .. } => (err.to_string(), true),
         _ => (
-            format!("{err}: it may or may not have saved; the group is read again"),
+            format!("{err}: it may or may not have saved; {what} is read again"),
             false,
         ),
     }
@@ -811,10 +813,12 @@ pub(crate) fn by_stage<'a>(
     stages
 }
 
-/// The yard-wide routes, by stage ([`by_stage`]), whoever they go to.
+/// The yard-wide routes, by stage ([`by_stage`]), whoever they go to, but for
+/// a seat's, which names a role and is no stage's.
 pub(crate) fn routed(model: &Model) -> Vec<(&str, Vec<&Route>)> {
+    let routes = model.routes().unwrap_or_default().iter();
     by_stage(
-        model.routes().unwrap_or_default(),
+        routes.filter(|route| route.role.is_empty()),
         &stage_order(model.depots()),
     )
 }
@@ -1660,6 +1664,7 @@ impl Footplate {
     /// settings shut. While it shows the window holds the keys, and esc
     /// goes back.
     pub(crate) fn toggle_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         self.shut_menu();
         let opening = !self.agents_shown();
         if opening && !self.yard_open() {
@@ -1859,7 +1864,6 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
-            | YardEntry::Edge
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => Vec::new(),
@@ -1942,6 +1946,7 @@ impl Footplate {
         if self.group_panel_shown() || self.route_panel_shown() {
             return;
         }
+        self.screen_open = None;
         self.next_act();
         let names = self.walked_names(self.yard_entry());
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -2063,7 +2068,6 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
-            | YardEntry::Edge
             | YardEntry::Depots
             | YardEntry::Connection
             | YardEntry::Telemetry
@@ -2091,7 +2095,6 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
-            | YardEntry::Edge
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => {}
@@ -2570,7 +2573,7 @@ impl Footplate {
                         }
                     }
                     Err(err) => {
-                        let (words, refused) = save_failed_words(&err);
+                        let (words, refused) = save_failed_words(&err, "the group");
                         // The panel says it at its foot. Where it is not in
                         // view the person is told where they are.
                         if !(mine && this.group_panel_shown()) {
@@ -2630,7 +2633,7 @@ impl Footplate {
                     this.say_in(session, Notice::done(words), cx);
                 }
                 if let Err(err) = answered {
-                    let (words, refused) = save_failed_words(&err);
+                    let (words, refused) = save_failed_words(&err, "the group");
                     // The toast's Undo can be pressed from any view: where
                     // the group's row is not drawn, the refusal is said there.
                     if !this.agent_groups_shown() {
@@ -2799,10 +2802,9 @@ impl Footplate {
                     groups_count(agents, paused)
                 }),
                 YardEntry::Routing => super::routing::routing_words(model),
-                YardEntry::Teammates
-                | YardEntry::Grants
-                | YardEntry::PairPhone
-                | YardEntry::Edge => self.people_words(entry, model),
+                YardEntry::Teammates | YardEntry::Grants | YardEntry::PairPhone => {
+                    self.people_words(entry, model)
+                }
                 YardEntry::Depots => self.depots_words(model),
                 YardEntry::AgentsYou
                 | YardEntry::Connection
@@ -2860,6 +2862,7 @@ impl Footplate {
                     row.when(two, |el| el.min_h(px(ROW_TWO)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.agents_entry = entry;
+                            this.screen_open = None;
                             // A menu or a popover stands over its band: it
                             // goes with the entry, and so does the walk.
                             this.leave_page(cx);
@@ -3132,7 +3135,6 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
-            | YardEntry::Edge
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => body,
@@ -3163,7 +3165,6 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
-            | YardEntry::Edge
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => None,
@@ -3256,7 +3257,6 @@ impl Footplate {
             | YardEntry::Teammates
             | YardEntry::Grants
             | YardEntry::PairPhone
-            | YardEntry::Edge
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => None,
@@ -3361,6 +3361,36 @@ pub(crate) fn key_bar_of(page: &'static str, keys: &[Row], palette: Palette) -> 
         }))
 }
 
+/// A page's key hint bar that wraps its keys onto another row when the pane
+/// is too narrow for one, keeping each key and its whole label visible.
+pub(crate) fn key_bar_wrapped_of(page: &'static str, keys: &[Row], palette: Palette) -> Div {
+    div()
+        .debug_selector(move || format!("{page} keys"))
+        .flex_none()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x_4()
+        .px(px(PANE_SIDE))
+        .border_t_1()
+        .border_color(palette.line)
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .children(keys.iter().map(|key| {
+            let selector = format!("{page} key {}", key.code);
+            div()
+                .debug_selector(move || selector.clone())
+                .flex_none()
+                .h(px(FOOT_HIGH))
+                .flex()
+                .items_center()
+                .gap_1()
+                .whitespace_nowrap()
+                .child(Kbd::label(key.keys.clone()))
+                .child(key.what.clone())
+        }))
+}
+
 /// The gap between a fitted bar's keys: narrower than the Agents view's,
 /// as Decide's frames draw their longer bar.
 const FIT_GAP: f32 = 8.;
@@ -3378,7 +3408,7 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[Row], palette: Palette)
         .flex()
         .items_center()
         .gap(px(FIT_GAP))
-        .px_6()
+        .px(px(PANE_SIDE))
         .border_t_1()
         .border_color(palette.line)
         .text_size(rems(TYPE_META))
@@ -3391,7 +3421,7 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[Row], palette: Palette)
                 .overflow_hidden()
                 .flex()
                 .flex_wrap()
-                .gap_x(px(FIT_GAP))
+                .gap_x_4()
                 .children(keys.iter().map(|key| {
                     let selector = format!("{page} key {}", key.code);
                     div()
@@ -3924,9 +3954,10 @@ pub(crate) fn edit_lines(label: &'static str, control: impl IntoElement, palette
     edit_line(first, control, palette).items_start()
 }
 
-/// What an Edit panel is made of besides its lines (a group's and a
-/// route's are the one panel): what its selectors stand under, its title
-/// (what it edits), where it hangs, its width, the rows of its foot (each change by its label, as it was and as it is),
+/// What an Edit panel is made of besides its lines (a group's, a route's and
+/// a crew member's switch are the one panel): its selector, its title (what
+/// it edits), where it hangs, what the selectors of its foot stand under
+/// (`part`), the word of the button that saves (`act`), its width, the rows of its foot (each change by its label, as it was and as it is),
 /// the weight line where the save is weighty, what the last save that did
 /// not go says (in red where the yard refused it), whether Save takes a
 /// press, whether a save is with the yard, and what Save and Cancel (or
@@ -3935,6 +3966,8 @@ pub(crate) struct EditShell {
     pub selector: String,
     pub title: String,
     pub hang: Hang,
+    pub part: &'static str,
+    pub act: &'static str,
     pub wide: f32,
     pub changes: Vec<(&'static str, String, String)>,
     pub weight: Option<&'static str>,
@@ -3960,8 +3993,9 @@ pub(crate) fn edit_shell(
     cx: &mut Context<Footplate>,
 ) -> Div {
     let mono = select::mono(cx);
+    let part = shell.part;
     let changes = shell.changes.into_iter().map(|(label, was, is)| {
-        let selector = format!("agents edit change {label}");
+        let selector = format!("{part} change {label}");
         div()
             .debug_selector(move || selector.clone())
             .flex()
@@ -3986,14 +4020,14 @@ pub(crate) fn edit_shell(
     });
     let weight = shell.weight.map(|line| {
         div()
-            .debug_selector(|| "agents edit weight".to_string())
+            .debug_selector(move || format!("{part} weight"))
             .text_size(rems(TYPE_BODY))
             .text_color(palette.faint)
             .child(line)
     });
     let said = shell.said.map(|(words, refused)| {
         div()
-            .debug_selector(|| "agents edit said".to_string())
+            .debug_selector(move || format!("{part} said"))
             .text_size(rems(TYPE_BODY))
             .text_color(match refused {
                 true => palette.warn,
@@ -4003,12 +4037,18 @@ pub(crate) fn edit_shell(
     });
     let told = changes.len() > 0 || said.is_some();
     let (save_act, cancel_act) = (shell.save, shell.cancel);
-    let save = ui::focus_ring(ui::button_filled("agents edit save", "Save"), palette)
-        .disabled(!shell.can_save)
-        .loading(shell.sending)
-        .on_click(cx.listener(move |this, _, _, cx| save_act(this, cx)));
-    let cancel = ui::focus_ring(ui::button_bezel("agents edit cancel", "Cancel"), palette)
-        .on_click(cx.listener(move |this, _, window, cx| cancel_act(this, Some(window), cx)));
+    let save = ui::focus_ring(
+        ui::button_filled(format!("{part} {}", shell.act.to_lowercase()), shell.act),
+        palette,
+    )
+    .disabled(!shell.can_save)
+    .loading(shell.sending)
+    .on_click(cx.listener(move |this, _, _, cx| save_act(this, cx)));
+    let cancel = ui::focus_ring(
+        ui::button_bezel(format!("{part} cancel"), "Cancel"),
+        palette,
+    )
+    .on_click(cx.listener(move |this, _, window, cx| cancel_act(this, Some(window), cx)));
     let foot = div()
         .flex_none()
         .flex()
@@ -4078,6 +4118,7 @@ pub(crate) fn edit_shell(
                 // list still stands.
                 if this.group_list_open(cx).is_none()
                     && this.route_list_open(cx).is_none()
+                    && !this.run_list_open(cx)
                     && !this.over_panel()
                     && !this.press_leaves_page(event.position, window, cx)
                 {
@@ -4482,6 +4523,8 @@ impl Footplate {
                     .hang(&format!("agents group {name} edit"), EDIT_TALL),
                 selector: format!("agents group {name} edit"),
                 title: format!("Edit {name}"),
+                part: "agents edit",
+                act: "Save",
                 wide: EDIT_WIDE,
                 changes: edit_rows(&draft.read, &now),
                 weight: (edit.as_ref().is_some_and(|edit| edit.weighed)).then_some(WEIGHT_LINE),
@@ -4575,12 +4618,52 @@ pub(crate) struct MenuEntry {
     pub danger: bool,
     pub disabled: bool,
     pub act: MenuAct,
+    pub more: MenuMore,
+}
+
+/// What few menus' entries have besides: the check of the one that stands,
+/// a quiet note at the right, and the entries of the list it opens to the
+/// side, where it is one that does and has no act of its own. The kit draws
+/// such a row itself, from its label alone.
+#[derive(Default)]
+pub(crate) struct MenuMore {
+    pub checked: bool,
+    pub note: Option<String>,
+    pub under: Vec<MenuEntry>,
+}
+
+/// How wide a menu grows with its entries, in pixels: a longer one is cut.
+const MENU_WIDE: f32 = 440.;
+
+/// The same for a menu with lists to its side, and for those lists: the two
+/// stand beside each other at the window's floor.
+const MENU_BESIDE: f32 = 270.;
+
+/// How many entries of a menu stand before it scrolls.
+const MENU_LONG: usize = 12;
+
+/// What a [`MenuEntry`] shows, by which an open menu is known to be the one
+/// its entries still make.
+type MenuSign = (String, bool, bool, bool, bool, Option<String>);
+
+fn menu_signs(entries: &[MenuEntry], signs: &mut Vec<MenuSign>) {
+    for entry in entries {
+        signs.push((
+            format!("{}\n{}", entry.selector, entry.label),
+            entry.separated,
+            entry.danger,
+            entry.disabled,
+            entry.more.checked,
+            entry.more.note.clone(),
+        ));
+        menu_signs(&entry.more.under, signs);
+    }
 }
 
 /// The kit `PopupMenu` entity currently built for `Footplate::providers_menu`.
 pub(crate) struct OpenMenu {
     pub key: String,
-    signature: Vec<(String, String, bool, bool, bool)>,
+    signature: Vec<MenuSign>,
     pub menu: Entity<PopupMenu>,
     /// What has the keys once it shuts: the window for one that hangs from
     /// its ⋯, and for one at the pointer what had them at the press.
@@ -4601,6 +4684,7 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
         danger,
         disabled,
         act,
+        more,
         ..
     } = entry;
     let shown = label.clone();
@@ -4616,8 +4700,17 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
             .text_ellipsis()
             .when(danger && !disabled, |el| el.text_color(palette.warn))
             .child(shown.clone())
+            .when_some(more.note.clone(), |el, note| {
+                el.flex().justify_between().gap_3().child(
+                    div()
+                        .flex_none()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(note),
+                )
+            })
     })
     .accessibility_label(label)
+    .checked(more.checked)
     .disabled(disabled)
     .on_click(move |_, window, cx| {
         let _ = view.update(cx, |this, cx| act(this, window, cx));
@@ -4680,13 +4773,41 @@ fn build_popup_menu(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<PopupMenu> {
-    PopupMenu::build(window, cx, move |mut menu, _, _| {
-        menu = menu.action_context(return_focus);
-        for entry in entries {
+    let wide = match entries.iter().any(|entry| !entry.more.under.is_empty()) {
+        true => MENU_BESIDE,
+        false => MENU_WIDE,
+    };
+    popup_menu(entries, wide, return_focus, view, window, cx)
+}
+
+/// [`build_popup_menu`], no wider than `wide`, as its lists to the side are.
+fn popup_menu(
+    entries: Vec<MenuEntry>,
+    wide: f32,
+    return_focus: FocusHandle,
+    view: WeakEntity<Footplate>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<PopupMenu> {
+    PopupMenu::build(window, cx, move |mut menu, window, cx| {
+        menu = menu
+            .action_context(return_focus.clone())
+            .check_side(Side::Right)
+            .max_w(px(wide))
+            .scrollable(entries.len() > MENU_LONG);
+        for mut entry in entries {
             if entry.separated {
                 menu = menu.separator();
             }
-            menu = menu.item(popup_item(entry, view.clone()));
+            let under = std::mem::take(&mut entry.more.under);
+            menu = menu.item(match under.is_empty() {
+                true => popup_item(entry, view.clone()),
+                // The kit makes this menu the list's parent as it draws it.
+                false => PopupMenuItem::submenu(
+                    entry.label,
+                    popup_menu(under, wide, return_focus.clone(), view.clone(), window, cx),
+                ),
+            });
         }
         menu
     })
@@ -4819,6 +4940,9 @@ impl Footplate {
     /// The entries and `panel_spots` key of the ⋯ menu currently named by
     /// `providers_menu`, if that menu stands on the visible view.
     fn open_menu_spec(&self, key: &str) -> Option<(String, Vec<MenuEntry>)> {
+        if let Some(spec) = self.run_menu_spec(key) {
+            return Some(spec);
+        }
         // A picture's and a letter's stand at the pointer alone, whatever
         // view shows them.
         if let Some(menu) = self.picture_menu.as_ref()
@@ -4859,6 +4983,7 @@ impl Footplate {
                                     "prompt" => this.edit_group_prompt(&group, cx),
                                     _ => this.copy_group_command(&group, cx),
                                 }),
+                                more: MenuMore::default(),
                             }
                         })
                         .collect();
@@ -4897,6 +5022,7 @@ impl Footplate {
                                     "delete" => this.confirm_delete_route(&route_id, cx),
                                     _ => this.copy_route_command(cx),
                                 }),
+                                more: MenuMore::default(),
                             }
                         })
                         .collect();
@@ -4920,7 +5046,6 @@ impl Footplate {
                 | YardEntry::Teammates
                 | YardEntry::Grants
                 | YardEntry::PairPhone
-                | YardEntry::Edge
                 | YardEntry::Connection
                 | YardEntry::Telemetry
                 | YardEntry::StartAtLogin => {}
@@ -4991,18 +5116,8 @@ impl Footplate {
                 self.drop_menu(window, cx);
             }
             Some((key, spot, entries)) => {
-                let signature: Vec<_> = entries
-                    .iter()
-                    .map(|e| {
-                        (
-                            e.selector.clone(),
-                            e.label.clone(),
-                            e.separated,
-                            e.danger,
-                            e.disabled,
-                        )
-                    })
-                    .collect();
+                let mut signature = Vec::new();
+                menu_signs(&entries, &mut signature);
                 let same = self
                     .open_menu
                     .as_ref()
@@ -5018,7 +5133,11 @@ impl Footplate {
                             Some(open) => Some(open.back.clone()),
                             None => window.focused(cx),
                         })
-                        .unwrap_or_else(|| self.focus.clone());
+                        // The menu beside the line gives them back to it.
+                        .unwrap_or_else(|| match self.run_menu_open() {
+                            true => self.line.focus_handle(cx),
+                            false => self.focus.clone(),
+                        });
                     let menu = build_popup_menu(entries, back.clone(), view, window, cx);
                     let entity_key = key.clone();
                     let sub = cx.subscribe_in(
@@ -5065,7 +5184,7 @@ impl Footplate {
     }
 
     /// At the start of each frame: keeps the kit's modal `Dialog` in sync with
-    /// footplate's own `about` and `feedback` state.
+    /// footplate's own `about`, `feedback` and `search` state.
     pub(crate) fn sync_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A dialog is drawn over the cheatsheet, which none is opened under
         // (`toggle_keys`): one that comes over it takes its place, and has
@@ -5078,6 +5197,7 @@ impl Footplate {
             Layer::NewGroup,
             Layer::Assign,
             Layer::Triage,
+            Layer::Search,
         ]) {
             self.show_keys = false;
         }
@@ -5090,13 +5210,15 @@ impl Footplate {
             self.sync_triage_form(window, cx);
             return;
         }
+        self.sync_search(window, cx);
         let want = self.about.is_some()
             || self.feedback.is_some()
             || in_dialog(self.adding.as_ref())
             || self.depots.form.is_some()
             || self.new_group.is_some()
             || self.assign.is_some()
-            || self.triage.form.is_some();
+            || self.triage.form.is_some()
+            || self.search.is_some();
         let open = window.has_active_dialog(cx);
         if want && !open {
             let weak = cx.entity().downgrade();
@@ -5109,7 +5231,13 @@ impl Footplate {
                         .filter(|form| !form.sent)
                         .map(|form| form.message.focus_handle(cx))
                 })
-                .flatten();
+                .flatten()
+                .or_else(|| {
+                    let search = self.search.as_ref()?;
+                    Some(search.state.read(cx).focus_handle(cx))
+                });
+            let left = Rc::new(RefCell::new(None));
+            self.dialog_left = Rc::downgrade(&left);
             window.open_dialog(cx, move |dialog, window, cx| {
                 let Some(view) = weak.upgrade() else {
                     return dialog;
@@ -5122,10 +5250,29 @@ impl Footplate {
                     .border_color(palette.line)
                     .rounded(px(RADIUS_CARD));
                 let this = view.read(cx);
-                if let Some(about) = this.about.as_ref() {
+                // The kit builds a dialog on each frame of its closing too.
+                // What was shut is drawn as it was, and fades where it stands:
+                // the kit's own way out slides up.
+                if let Some(left) = left.borrow().as_ref() {
+                    let weak = weak.clone();
+                    match left {
+                        Left::About(about) => {
+                            this.about_dialog(dialog, about, weak, palette, window)
+                        }
+                        Left::Feedback(form) => {
+                            this.feedback_dialog(dialog, form, weak, palette, window, cx)
+                        }
+                        Left::Search(search) => {
+                            this.search_dialog(dialog, search, weak, palette, window, cx)
+                        }
+                    }
+                    .entrance(DialogEntrance::Fade)
+                } else if let Some(about) = this.about.as_ref() {
                     this.about_dialog(dialog, about, weak.clone(), palette, window)
                 } else if let Some(form) = this.feedback.as_ref() {
                     this.feedback_dialog(dialog, form, weak.clone(), palette, window, cx)
+                } else if let Some(search) = this.search.as_ref() {
+                    this.search_dialog(dialog, search, weak.clone(), palette, window, cx)
                 } else if in_dialog(this.adding.as_ref()) {
                     this.yard_dialog(dialog, weak.clone(), palette, window)
                 } else if let Some(form) = this.depots.form.as_ref() {
@@ -5154,6 +5301,13 @@ impl Footplate {
             if window.focused(cx).is_none() {
                 window.focus(&self.focus, cx);
             }
+        } else if want
+            && let Some(left) = self.dialog_left.upgrade()
+            && left.take().is_some()
+        {
+            // Something opened before the frame that closes the dialog of what
+            // was shut: the dialog stands on, with the new one in it.
+            cx.notify();
         }
         self.sync_feedback(window, cx);
         self.sync_adding(window, cx);
@@ -5161,6 +5315,17 @@ impl Footplate {
         self.sync_new_group(window, cx);
         self.sync_assign(window, cx);
         self.sync_triage_form(window, cx);
+    }
+
+    /// What a dialog held is shut, and is that dialog's to fade with. Not
+    /// where another dialog still stands: the About card shut over the
+    /// Feedback form leaves the dialog to the form. Where no dialog stands it
+    /// goes at once.
+    pub(super) fn leave_dialog(&self, left: Left) {
+        let stands = self.about.is_some() || self.form_over();
+        if !stands && let Some(slot) = self.dialog_left.upgrade() {
+            slot.replace(Some(left));
+        }
     }
 }
 
@@ -5252,6 +5417,17 @@ const LINK_MARK_GAP: f32 = 8.;
 /// rems, between the least and the most.
 pub(crate) fn takes_column(longest: usize) -> f32 {
     (longest as f32 * NAME_CHAR * TYPE_LABEL).clamp(TAKES_LEAST, TAKES_MOST)
+}
+
+/// The advance of one char of the code face at a rem, as a share of it; a
+/// face that cannot say has the common share of a mono face.
+pub(super) fn mono_share(mono: Option<&SharedString>, cx: &App) -> f32 {
+    let system = cx.text_system();
+    let face = gpui::font(mono.cloned().unwrap_or_else(|| ".SystemUIFont".into()));
+    let rem = px(16.);
+    system
+        .em_advance(system.resolve_font(&face), rem)
+        .map_or(0.6, |advance| f32::from(advance) / f32::from(rem))
 }
 
 /// How much sooner a crumb before the last gives way than the last.
@@ -6378,6 +6554,51 @@ mod tests {
         );
     }
 
+    /// A seat's route names a role and no stage: Routing lists the stages'
+    /// routes alone, and a yard whose defaults are all seats has none.
+    #[test]
+    fn a_seat_s_route_is_no_stage_s() {
+        let listed = |routes: Vec<Route>| {
+            let state = model::State {
+                me: "jo".into(),
+                operator: "jo".into(),
+                ..Default::default()
+            };
+            let (mut model, _) = Model::new(state, model::Mode::Chat, None);
+            model.ask_agents();
+            model.routes_read(1, routes);
+            assert!(model.routes().is_some());
+            routed(&model)
+                .into_iter()
+                .map(|(stage, rows)| {
+                    let ids = rows.iter().map(|route| route.id.clone()).collect();
+                    (stage.to_string(), ids)
+                })
+                .collect::<Vec<(String, Vec<String>)>>()
+        };
+        let seat = |id: &str, role: &str| Route {
+            role: role.into(),
+            ..route(id, "", "builders")
+        };
+        assert_eq!(
+            listed(vec![
+                seat("r-1", "builder"),
+                route("r-2", "review", "reviewers"),
+                seat("r-3", "reviewer"),
+                route("r-4", "new", "builders"),
+            ]),
+            [
+                ("new".to_string(), vec!["r-4".to_string()]),
+                ("review".to_string(), vec!["r-2".to_string()]),
+            ]
+        );
+        assert!(listed(vec![seat("r-1", "builder"), seat("r-3", "reviewer")]).is_empty());
+    }
+
+    /// A page's names stand whole in a column as wide as the longest needs,
+    /// where the band leaves it the room; past that the column is the room
+    /// (and no less than `NAME_LEAST`), so that no band wraps its fields under
+    /// its name.
     /// The groups' cells stand in one place down the page: on one line where
     /// the pane has the room, on two where it has not, and wrapped where the
     /// second has no room for three columns either, at every text size.
@@ -6895,21 +7116,30 @@ mod tests {
             code: "error".into(),
             message: "moved".into(),
         };
-        assert_eq!(save_failed_words(&refused), ("moved".to_string(), true));
-        let unsure = save_failed_words(&crate::api::Error::Slow {
-            idempotent: false,
-            sent: true,
-        });
+        assert_eq!(
+            save_failed_words(&refused, "the group"),
+            ("moved".to_string(), true)
+        );
+        let unsure = save_failed_words(
+            &crate::api::Error::Slow {
+                idempotent: false,
+                sent: true,
+            },
+            "the group",
+        );
         assert!(!unsure.1 && unsure.0.contains("may or may not have saved"));
         // The edge's no answer comes as a `Refused`, but it sent the call and
         // heard nothing back: it says what a timeout does, with the edge's
         // words in front. Away and busy were answered before anything was
         // sent, and a connect that gave up sent nothing, so those stay red
         // with their own words.
-        let no_answer = save_failed_words(&crate::api::Error::Refused {
-            code: "no_answer".into(),
-            message: "the yard did not answer".into(),
-        });
+        let no_answer = save_failed_words(
+            &crate::api::Error::Refused {
+                code: "no_answer".into(),
+                message: "the yard did not answer".into(),
+            },
+            "the group",
+        );
         assert!(!no_answer.1);
         assert!(no_answer.0.starts_with("the yard did not answer: "));
         assert!(no_answer.0.contains("may or may not have saved"));
@@ -6918,12 +7148,18 @@ mod tests {
                 code: code.into(),
                 message: message.into(),
             };
-            assert_eq!(save_failed_words(&edge), (message.to_string(), true));
+            assert_eq!(
+                save_failed_words(&edge, "the group"),
+                (message.to_string(), true)
+            );
         }
         let unsent = crate::api::Error::Slow {
             idempotent: false,
             sent: false,
         };
-        assert_eq!(save_failed_words(&unsent), (unsent.to_string(), true));
+        assert_eq!(
+            save_failed_words(&unsent, "the group"),
+            (unsent.to_string(), true)
+        );
     }
 }

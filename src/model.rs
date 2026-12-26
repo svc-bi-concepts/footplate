@@ -15,12 +15,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{
     self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
-    CrewMember, DecidedAsk, DepotPush, DevicePairing, Event, Flow, FlowBead, FlowDepot, FlowStage,
-    Flows, Follow, GrantGiven, Group, Identity, Invited, Letter, Line, LineFilters, LineFlow,
-    LineOutcome, LinePrompt, LineStage, Me, Notification, OpenAsk, OpenQueue, Parked, Peer,
-    PrimeInputs, ProviderKind, ProviderStatus, Providers, Ran, Reaction, ReadyStage, Run, Secret,
-    SourceGrant, Teammate, TelemetryPreview, Uninvited, User,
+    CrewMember, DecidedAsk, DepotPush, DevicePairing, Event, Flow, FlowBead, FlowDepot, FlowSave,
+    FlowStage, Flows, Follow, GrantGiven, Group, Identity, Invited, Letter, Line, LineFilters,
+    LineFlow, LineOutcome, LinePrompt, LineStage, Me, Notification, OpenAsk, OpenQueue, Parked,
+    Peer, PrimeInputs, ProviderKind, ProviderStatus, Providers, Ran, Reaction, ReadyStage, Run,
+    Secret, SourceGrant, Teammate, TelemetryPreview, Uninvited, User,
 };
+use crate::line_draft::{LineDraft, Step, place_words, saves_whole, stages_change};
 use crate::markdown;
 use crate::names;
 use crate::select;
@@ -133,6 +134,8 @@ pub struct State {
     /// token never opens a pairing. The crew drawer's prime is asked for
     /// nowhere else either: the yard serves that call on its socket alone.
     pub near: bool,
+    /// A phone can reach the yard with no edge ([`api::Settings::own_address`]).
+    pub own_address: bool,
     /// Where the yard stands with its edge, as the yardr on this machine
     /// last said ([`Model::edge_read`]): the window's to fill in, since the
     /// yard's calls do not say it.
@@ -369,6 +372,23 @@ pub fn state_of(member: &CrewMember) -> &'static str {
     }
 }
 
+/// What a crew member whose [`state_of`] is `blocked` does, after their
+/// name.
+pub const AT_A_PROMPT: &str = "waits at a prompt in its pane";
+
+/// What the foot of a crew member's conversation says of their session
+/// ([`Model::crew_line`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrewLine {
+    Working,
+    Blocked,
+}
+
+/// How long before a spell of work an act may have been written and still be
+/// of it, in seconds: the yard sees a member's status some seconds after the
+/// member began.
+const ACT_BEFORE_SPELL: i64 = 30;
+
 /// A crew member's state for the dot beside their name in the list: what
 /// runs, what rests, what waits, what stopped, what failed. A session at
 /// its harness's login screen waits, for a person.
@@ -557,7 +577,18 @@ pub struct Entry {
     /// The yard's mail that has just taken a pending mail's place: drawn
     /// settling from faint to solid, once.
     pub settled: bool,
+    /// The seq the person's mail was sent under, while it has only just been
+    /// sent ([`SETTLE_MS`]): what its motion goes by. The yard's own mail that
+    /// takes the pending one's place within that motion ([`RISE_MS`]) has it
+    /// too, and goes on with it; one that comes later settles
+    /// ([`Entry::settled`]) and does not move.
+    pub rising: Option<u64>,
 }
+
+/// How long the person's own mail takes to grow out of the composer into its
+/// place as it is sent, in milliseconds: the design's middle duration
+/// (`--dur-med`), a nod to the press and no more.
+pub const RISE_MS: u64 = 180;
 
 /// How long a mail that took a pending mail's place counts as just settled,
 /// in milliseconds: room for the frame that draws it to start its fade.
@@ -573,11 +604,29 @@ pub fn is_pending(seq: u64) -> bool {
     seq >= PENDING_SEQ
 }
 
+/// A mail of the person's own that took a pending mail's place.
+#[derive(Debug, Clone, Copy)]
+struct Settled {
+    at: Instant,
+    /// The pending mail's seq, and when that was sent.
+    was: u64,
+    sent: Instant,
+}
+
+impl Settled {
+    /// Whether it came while the pending mail was still on its way up.
+    fn rising(&self) -> bool {
+        self.at.duration_since(self.sent) < Duration::from_millis(RISE_MS)
+    }
+}
+
 /// A mail of the person's on its way ([`Model::pending_mail`]).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 struct Pending {
     /// The row it was written in, and the conversation it stands in.
     row: String,
+    /// When it was sent.
+    at: Instant,
     /// Whether the yard took it: the next read of the conversation has it.
     taken: bool,
 }
@@ -824,6 +873,8 @@ pub enum Target {
     Crew(String),
     /// `MailPeer` to one of a linked yard.
     Peer { name: String, peer: String },
+    /// `ReplyMail` to the letter `seq`, which `name` of this yard wrote.
+    Reply { name: String, seq: u64 },
 }
 
 /// What the left list has open: a bead with open asks, a bead parked for
@@ -852,10 +903,6 @@ pub enum Selected {
     /// window is the operator's and the yard is near, beside the
     /// teammates'.
     Pairing,
-    /// Connecting the yard to its edge, so that a paired phone reaches it
-    /// from any network: a pane of the Yard view's under the pairing's, while
-    /// the yard is known not to be connected.
-    Edge,
     /// A conversation, by crew name, user name or `<name>@<peer>`.
     Conversation(String),
     Yard,
@@ -894,8 +941,7 @@ impl Selected {
             | Selected::Decided(_, _)
             | Selected::Grants
             | Selected::Teammates
-            | Selected::Pairing
-            | Selected::Edge => Mode::Decisions,
+            | Selected::Pairing => Mode::Decisions,
             Selected::AllYards
             | Selected::Arrivals
             | Selected::Line(_)
@@ -1855,6 +1901,12 @@ pub enum LineAsked<'a> {
         stage: &'a str,
         to: &'a str,
     },
+    /// Who worked a stage works it by the name it has now.
+    StageRoutes {
+        line: &'a str,
+        stage: &'a str,
+        to: &'a str,
+    },
     /// Another group works a stage.
     StageWorked {
         line: &'a str,
@@ -1962,6 +2014,11 @@ impl LineAsked<'_> {
             LineAsked::StageRenamed { line, stage, to } => format!(
                 "Please rename the stage {stage} of the line {line} to {to}, and keep its \
                  instructions and who works it."
+            ),
+            LineAsked::StageRoutes { line, stage, to } => format!(
+                "The stage {stage} of the line {line} is called {to} now. Please have whoever \
+                 worked {stage} work {to}: make each route of {stage} anew for {to} and remove \
+                 the old one."
             ),
             LineAsked::StageWorked {
                 line,
@@ -2412,6 +2469,9 @@ pub struct CardOption {
     /// The file the option stands for, drawn inside its lever under its
     /// label; none on `you decide`, and on an ask with no files.
     pub file: Option<BlobRef>,
+    /// The pick is not sent until there are words with it
+    /// ([`Model::words_wanted`]).
+    pub note_required: bool,
 }
 
 /// One note of the bead's body, as the expanded card and the arrival's
@@ -3545,6 +3605,15 @@ pub struct Model {
     /// The two names of the line this window renamed last, which the open flow
     /// is followed by ([`Model::follow_rename`]).
     line_named: Option<(String, String)>,
+    /// The changes of lines that wait for a save, one record for each flow
+    /// that has some ([`LineDraft`]).
+    drafts: Vec<LineDraft>,
+    /// The line held with those changes on it, where its depot has any: what
+    /// the window shows ([`Model::line_read_for`]).
+    laid: Option<Line>,
+    /// A line of the yard's was read that it takes whole
+    /// (`line_draft::saves_whole`): it takes one for any depot then.
+    whole: bool,
     /// Why the last read of the flows failed, until one is made.
     flows_refused: Option<String>,
     /// Whether the window has other yards than this one.
@@ -3595,6 +3664,11 @@ pub struct Model {
     /// The yard has no Providers call: one from before it. The rail's item
     /// is not drawn, and the call is not made until the yard is read whole.
     providers_unserved: bool,
+    /// The yard answered that it has no `PutCrewSettings`.
+    crew_settings_unserved: bool,
+    /// The time of the standing switch each crew member was seen idle under
+    /// ([`Model::crew_waits`]).
+    switch_idle: HashMap<String, String>,
     /// A newer Providers read supersedes every answer from an earlier one:
     /// each takes up to 20 seconds, and the pane may open again meanwhile.
     providers_generation: u64,
@@ -3701,9 +3775,15 @@ pub struct Model {
     /// phone pane is offered where it is and the window is the
     /// operator's, and the pairing calls are made nowhere else.
     near: bool,
+    /// A phone can reach the yard with no edge.
+    own_address: bool,
     /// Where the yard stands with its edge, or yardr's words for a reading
     /// that failed; none before the first.
     edge: Option<Result<EdgeStatus, String>>,
+    /// The open Pair a phone row shows "Use It From Your Phone", and the
+    /// device that paired meanwhile.
+    phone_steps: bool,
+    phone_paired: Option<String>,
     /// The yard's open device pairing, as read: none where none is open,
     /// and where the window is not offered the pane, which reads none.
     pairing: Option<DevicePairing>,
@@ -3759,6 +3839,9 @@ pub struct Model {
     /// the reactions are tapped on is hidden, and no notice is raised.
     /// A reaction answered clears it.
     react_too_old: bool,
+    /// The yard has no ReplyMail call: Reply is on no letter until the yard
+    /// is opened anew.
+    reply_too_old: bool,
     /// The timetable row a travelling bead was opened from: the board, a
     /// line or No line. The list's open row and the details' back link
     /// while the bead is open.
@@ -3802,8 +3885,12 @@ pub struct Model {
     /// The mails of the person's own that took a pending mail's place, by
     /// seq, with when: drawn settling from faint to solid for a moment
     /// ([`Entry::settled`]), and never again.
-    settled: HashMap<u64, std::time::Instant>,
+    settled: HashMap<u64, Settled>,
     loaded: HashSet<String>,
+    /// The conversations held from before the yard was lost, by name, with
+    /// the seq each is read again after ([`Model::keep_read`]): what is held
+    /// stands until that read answers, and none of it is marked read before.
+    stale_mail: HashMap<String, u64>,
     /// The conversations of which the yard has older mail than the window
     /// was given, and those an older page of which is asked for and not
     /// answered.
@@ -3881,6 +3968,10 @@ pub struct Model {
     /// in Build, which the window says ([`Model::set_room`]): the width is
     /// its to know, and the model follows it as [`Model::beside`].
     room: bool,
+    /// Whether something else is drawn where the open row's conversation
+    /// would stand, which the window says ([`Model::set_covered`]).
+    covered: bool,
+    /// Opening the editor alone must not read Yardmaster mail.
     /// Whether the person asked for the yardmaster's conversation beside
     /// Build ([`Model::set_build_chat`]): it stands only then, so that its
     /// mail is not read before anybody looks at it.
@@ -3908,6 +3999,9 @@ pub struct Model {
     /// One bead whole, by id, as the cards show it: read when a decision
     /// row opens, and again on every event whose bead is one shown.
     beads: HashMap<String, Bead>,
+    /// The beads held from before the yard was lost and not read again:
+    /// drawn as they were, and read anew when a row or a card wants them.
+    stale_beads: HashSet<String>,
     /// The ids mail names that look like a bead's, and whether each is one:
     /// as the yard said when asked, or because a list the window reads
     /// held it when mail named it. A bead that closed falls out of every
@@ -4019,6 +4113,14 @@ pub struct Model {
     /// The seq of the last `crew_status` applied to each crew member: a
     /// read of the yard that is older does not put an older status back.
     status_at: HashMap<String, u64>,
+    /// When each crew member's spell of work began, as the yard dates the
+    /// `crew_status` event that said so; a prompt in its midst does not end
+    /// it. None for a spell the window did not see begin.
+    working_from: HashMap<String, String>,
+    /// The yard refused to say what a session did last, as one from before
+    /// the call does. [`Model::resumed`] leaves it behind, so a yard found
+    /// again is asked anew.
+    acts_refused: bool,
     /// The newest event seq applied, from the head the yard was read at.
     events_seen: u64,
     /// Why beads stand still, as the events told.
@@ -4080,6 +4182,7 @@ impl Model {
             false,
             false,
             FlowView::default(),
+            false,
         )
     }
 
@@ -4088,7 +4191,9 @@ impl Model {
     /// still there. Else the mode's own default is. The folded
     /// "Decided" list and the quiet lines must be open before `selected`
     /// is checked, since their rows do not exist in the order while
-    /// folded.
+    /// folded. `covered` is what the window shows as it is made
+    /// ([`Model::set_covered`]): opening the row marks nothing under it.
+    #[allow(clippy::too_many_arguments)]
     pub fn new_returning(
         state: State,
         mode: Mode,
@@ -4097,22 +4202,31 @@ impl Model {
         quiet_expanded: bool,
         departures: bool,
         flow_view: FlowView,
+        covered: bool,
     ) -> (Model, Vec<Effect>) {
-        Self::of(
+        let mut m = Self::of(
             state,
             decided_expanded,
             quiet_expanded,
             departures,
             flow_view,
-        )
-        .opened_in(mode, selected)
+        );
+        m.covered = covered;
+        m.opened_in(mode, selected)
     }
 
     /// The model with its row open in `mode`: `selected` where it is there,
     /// and what opening it asks for.
     fn opened_in(mut self, mode: Mode, selected: Option<Selected>) -> (Model, Vec<Effect>) {
         self.mode = mode;
-        self.selected = self.row_in(mode, selected);
+        let row = self.row_in(mode, selected);
+        self.open_on(row)
+    }
+
+    /// Opens `row`: the row, what opening it marks, and the reads it asks
+    /// for.
+    fn open_on(mut self, row: Option<Selected>) -> (Model, Vec<Effect>) {
+        self.selected = row;
         self.opened();
         let effects = self.open();
         (self, effects)
@@ -4147,6 +4261,9 @@ impl Model {
             arrivals_too_old: state.arrivals_too_old,
             flows_too_old: state.flows_too_old,
             line_named: None,
+            drafts: Vec::new(),
+            laid: None,
+            whole: false,
             flows_refused: state.flows_notice,
             several: false,
             depots_told: 0,
@@ -4158,6 +4275,7 @@ impl Model {
             teammates: state.teammates,
             teammates_too_old: state.teammates_too_old,
             near: state.near,
+            own_address: state.own_address,
             edge: state.edge,
             pairing: state.pairing,
             pairing_too_old: state.pairing_too_old,
@@ -4182,6 +4300,7 @@ impl Model {
             waits: Waits::default(),
             ..Model::default()
         };
+        m.sync_switches();
         m.set_users(state.users);
         for l in state.unread.iter().filter(|l| !l.read && l.seq > m.cursor) {
             m.unread.insert(
@@ -4254,6 +4373,9 @@ impl Model {
         self.selected = None;
         // Its pane of People & Access is read again when it is back.
         self.people = None;
+        // A held yard is opened anew when it is shown again. Its next
+        // ReplyMail call can be tried then, as a fresh visit to the yard.
+        self.reply_too_old = false;
         // A yard that is held is not on the screen, and its card with it:
         // no sign-in code is kept for the window's return.
         self.login_codes.clear();
@@ -4346,6 +4468,12 @@ impl Model {
         if !whole {
             state.asks.decided = Some(self.decided.clone());
         }
+        // Likewise a list the yard failed to read on the way back.
+        self.keep_unread(&mut state);
+        // What was read of the yard stands under the row the person is on. A
+        // state that is another user's, or older than what the model has taken
+        // in, is of another history.
+        let same = !self.aside && state.me == self.me && state.head >= self.events_seen;
         // The view stands as it stood: a flow in Build stays in Build, with
         // the yardmaster's conversation beside it, and in Board in Board.
         let mut found = match self.aside {
@@ -4370,6 +4498,9 @@ impl Model {
         found.line_generation = self.line_generation;
         found.prime_generation = self.prime_generation;
         found.bead_moves_generation = self.bead_moves_generation;
+        if same {
+            found.keep_read(self);
+        }
         // Of a yard the window does not show, no row is open afterwards
         // either.
         let mut back = None;
@@ -4383,12 +4514,35 @@ impl Model {
                     }
                     selected => selected,
                 };
-                found.opened_in(mode, selected)
+                found.mode = mode;
+                // What covered the row covers it still: opening it below
+                // marks nothing before the window has drawn a frame.
+                found.covered = self.covered;
+                // A card of the history stands while the history holds its
+                // ask, however its list is narrowed or paged, as it does
+                // while the yard answers.
+                let row = match selected {
+                    Some(Selected::Decided(bead, ask))
+                        if mode == Mode::Decisions
+                            && (found.decided.iter()).any(|a| a.bead == bead && a.ask == ask) =>
+                    {
+                        Some(Selected::Decided(bead, ask))
+                    }
+                    other => found.row_in(mode, other),
+                };
+                found.open_on(row)
             }
         };
         m.stand_beside(self, &mut effects);
+        // What waits for a save is the person's, and no loss of the yard ends
+        // it.
+        m.drafts = self.drafts.clone();
+        m.whole = self.whole;
         m.carry_line(self, &effects);
         m.seeded = seeded;
+        // The steps to a phone stand where they stood, connected or not.
+        m.phone_steps = self.phone_steps();
+        m.phone_paired = self.phone_paired.clone();
         m.notice = self.notice.clone();
         m.last_answered = self.last_answered.clone();
         m.carry_finished(&self.decided);
@@ -4409,6 +4563,9 @@ impl Model {
         m.unfolded = self.unfolded.clone();
         m.decided_folds = self.decided_folds.clone();
         m.decided_chip = self.decided_chip;
+        // How far the history's list was opened stands with it.
+        m.decided_more = self.decided_more;
+        m.decided_filter = self.decided_filter.clone();
         m.overview_filter = self.overview_filter;
         m.carry_moves(self);
         m.carry_picks(self.picks());
@@ -4437,6 +4594,7 @@ impl Model {
             m.providers = self.providers.clone();
             m.providers_notice = self.providers_notice.clone();
             m.providers_unserved = self.providers_unserved;
+            m.crew_settings_unserved = self.crew_settings_unserved;
             m.provider_status = self.provider_status.clone();
             m.provider_status_notice = self.provider_status_notice.clone();
             m.provider_status_unserved = self.provider_status_unserved;
@@ -4444,6 +4602,11 @@ impl Model {
             m.limits_failed = self.limits_failed.clone();
         }
         m.limits_generation = self.limits_generation;
+        for (name, at) in &self.switch_idle {
+            m.switch_idle
+                .entry(name.clone())
+                .or_insert_with(|| at.clone());
+        }
         m.groups = self.groups.carried(m.is_operator());
         m.routes = self.routes.carried(m.is_operator());
         // The lines may have changed while the yard was away.
@@ -4510,6 +4673,110 @@ impl Model {
         }
         effects.extend(m.unsure_reads());
         (m, effects)
+    }
+
+    /// Puts into `state` what this model has of each list the yard failed to
+    /// read into it, which says why in its notice: an empty list would take
+    /// the open row with it, and a yard just replaced may not serve every
+    /// call yet.
+    fn keep_unread(&self, state: &mut State) {
+        if state.parked_notice.is_some() {
+            state.parked = self.parked.clone();
+        }
+        if state.arrivals_notice.is_some() {
+            state.arrivals.rows = self.arrivals.clone();
+        }
+        if state.flows_notice.is_some() {
+            state.flows = self.flows.clone();
+        }
+        if state.grants_notice.is_some() {
+            state.grants = self.grants.clone();
+        }
+        if state.teammates_notice.is_some() {
+            state.teammates = self.teammates.clone();
+        }
+        if state.pairing_notice.is_some() {
+            state.pairing = self.pairing.clone();
+        }
+        if state.telemetry_notice.is_some() {
+            state.telemetry = self.telemetry.clone();
+        }
+    }
+
+    /// Takes what `before`, the model of the same yard before it was lost,
+    /// read of it: the conversations, the beads and what stands beside them.
+    /// Without it the open row would be drawn empty while it is read again,
+    /// and the person's place in it lost. The events of the time away are
+    /// not told, so what is taken is read again: a conversation as it is
+    /// opened, from [`Model::read_again_from`], and a bead as a row or a card
+    /// wants it.
+    fn keep_read(&mut self, before: &Model) {
+        for name in &before.loaded {
+            let from = before.read_again_from(name);
+            self.stale_mail.insert(name.clone(), from);
+        }
+        self.convo = before.convo.clone();
+        // The conversation's rows are made anew from these.
+        self.mail_gen = next_mail_gen();
+        self.loaded = before.loaded.clone();
+        self.older = before.older.clone();
+        self.pending = before.pending.clone();
+        self.next_pending = before.next_pending;
+        self.settled = before.settled.clone();
+        self.hours = before.hours.clone();
+        self.failed_ids = before.failed_ids.clone();
+        self.stale_beads = before.beads.keys().cloned().collect();
+        self.beads = before.beads.clone();
+        self.deliveries = before.deliveries.clone();
+        self.delivery_notices = before.delivery_notices.clone();
+        self.delivery_refetched = before.delivery_refetched.clone();
+        // A read still out answers the model that is gone, or this one: it
+        // is asked for again where it is not taken.
+        if self.is_operator() {
+            self.held_messages = before.held_messages.clone();
+            self.held_messages
+                .retain(|_, read| !matches!(read, Outside::Reading));
+            self.payloads = before.payloads.clone();
+            self.payloads
+                .retain(|_, read| !matches!(read, Outside::Reading));
+            self.payloads_open = before.payloads_open.clone();
+            self.payloads_open
+                .retain(|seq| self.payloads.contains_key(seq));
+        }
+        self.ready = before.ready.clone();
+        self.ready_notice = before.ready_notice.clone();
+        self.bead_moves_generation = before.bead_moves_generation;
+    }
+
+    /// Where a conversation held before the yard was lost is read again
+    /// from: the oldest of its newest page, so that what came meanwhile is
+    /// read and what changed on the mail shown (a delivery, a reaction) is
+    /// too. Older mail stands as it was read.
+    fn read_again_from(&self, name: &str) -> u64 {
+        let newest_page = self.convo.get(name).and_then(|held| {
+            held.iter()
+                .rev()
+                .filter(|letter| !is_pending(letter.seq))
+                .take(PAGE as usize)
+                .last()
+        });
+        let from = newest_page.map_or(0, |letter| letter.seq.saturating_sub(1));
+        // One not read again since a yard was lost before is read from
+        // where it was to be.
+        self.stale_mail
+            .get(name)
+            .map_or(from, |before| from.min(*before))
+    }
+
+    /// Whether the yard answered for the conversation with `name` since it
+    /// was last found: one read before it was lost stands, and is not.
+    fn mail_read(&self, name: &str) -> bool {
+        self.loaded.contains(name) && !self.stale_mail.contains_key(name)
+    }
+
+    /// Whether the bead was read since the yard was last found.
+    fn bead_read(&self, bead: &str) -> bool {
+        self.beads.contains_key(bead) && !self.stale_beads.contains(bead)
     }
 
     /// The reads that say what became of the writes that got no answer: the
@@ -4705,6 +4972,7 @@ impl Model {
                 Effect::Line { depot, .. } if before.line_read_for(depot).is_some() => {
                     self.line = before.line.clone();
                     self.line_stale = true;
+                    self.lay_drafts();
                 }
                 Effect::Prime { crew, .. } if before.prime_read_for(crew).is_some() => {
                     self.prime = before.prime.clone();
@@ -4942,8 +5210,12 @@ impl Model {
     }
 
     /// Whether the window shows the mail `from` sent: in the open row, or
-    /// in the yardmaster's conversation beside the line.
+    /// in the yardmaster's conversation beside the line, and nothing stands
+    /// in its place ([`Model::set_covered`]).
     fn shows(&self, from: &str) -> bool {
+        if self.covered {
+            return false;
+        }
         match self.selected.as_ref() {
             _ if self.assisting() => self.row_of(from) == Some(YARDMASTER),
             Some(Selected::Conversation(name)) => self.row_of(from) == Some(name.as_str()),
@@ -5115,12 +5387,72 @@ impl Model {
         self.crew.iter().find(|r| r.name == name)
     }
 
+    /// Whether `name` is one of this yard's crew.
+    pub fn is_crew(&self, name: &str) -> bool {
+        self.member(name).is_some()
+    }
+
     /// What the open conversation's header says beside the name, for a
     /// crew member of this yard: what its session does. None for anyone
     /// else: people and a linked yard's people have no state, as the
     /// rows have it.
     pub fn crew_state(&self, name: &str) -> Option<&'static str> {
         self.member(name).map(state_of)
+    }
+
+    /// The crew member `name` where the window may switch what it runs on:
+    /// the window is the operator's, `name` is of this yard's crew, and the
+    /// yard knows `PutCrewSettings`. That it does is read from its kinds,
+    /// whose `efforts` came to `Providers` with the call, so that no call is
+    /// made to find out.
+    pub fn crew_run_offered(&self, name: &str) -> Option<&CrewMember> {
+        let knows = self.is_operator()
+            && !self.crew_settings_unserved
+            && (self.providers.as_ref())
+                .is_some_and(|read| read.kinds.iter().any(|kind| kind.efforts.is_some()));
+        self.member(name).filter(|_| knows)
+    }
+
+    /// The yard said that it has no `PutCrewSettings`.
+    pub fn crew_settings_unserved(&mut self) {
+        self.crew_settings_unserved = true;
+    }
+
+    /// A switch of a crew member saved: its record stands as the yard
+    /// answered it at once, and the crew is read again for the rest.
+    pub fn crew_settings_read(&mut self, name: &str, change: &api::CrewChange) -> Vec<Effect> {
+        if let Some(member) = self.crew.iter_mut().find(|member| member.name == name) {
+            member.kind = change.is.kind.clone();
+            member.model = change.is.model.clone();
+            member.effort = change.is.effort.clone();
+            member.switch = change.switch.clone();
+        }
+        self.sync_switches();
+        vec![Effect::Crew]
+    }
+
+    /// Whether the crew member waits on a switch, and whether it was idle
+    /// since it was made: it is asked for its handoff then, and works again
+    /// while it writes it.
+    pub fn crew_waits(&self, name: &str) -> Option<bool> {
+        let switch = self.member(name)?.switch.as_ref()?;
+        Some(self.switch_idle.get(name) == Some(&switch.at))
+    }
+
+    /// Keeps which standing switch each member was seen idle under.
+    fn sync_switches(&mut self) {
+        for member in &self.crew {
+            match &member.switch {
+                None => {
+                    self.switch_idle.remove(&member.name);
+                }
+                Some(switch) if member.state == "running" && member.status == "idle" => {
+                    self.switch_idle
+                        .insert(member.name.clone(), switch.at.clone());
+                }
+                Some(_) => {}
+            }
+        }
     }
 
     /// The newest note a crew member of this yard wrote on a bead whose
@@ -6243,6 +6575,11 @@ impl Model {
         // A line asked for stays asked for only while Build stands on it.
         self.build_read = None;
         self.build_chat = false;
+        // What was let go of comes back only while Build is open.
+        for draft in &mut self.drafts {
+            draft.discarded.clear();
+        }
+        self.lay_drafts();
         self.read_build_line()
     }
 
@@ -6351,6 +6688,29 @@ impl Model {
         self.open_beside()
     }
 
+    /// Whether the window said something stands in the open row's place.
+    pub fn covered(&self) -> bool {
+        self.covered
+    }
+
+    /// The window says whether something else is drawn where the open row's
+    /// conversation would stand. Nothing that arrives under it is seen or
+    /// marked read. As it goes, what the row shows is seen and marked, and
+    /// the older pages of its unread mail are asked for, as opening it does.
+    pub fn set_covered(&mut self, covered: bool) -> Vec<Effect> {
+        if self.covered == covered {
+            return Vec::new();
+        }
+        self.covered = covered;
+        if covered {
+            return Vec::new();
+        }
+        self.see();
+        let mut effects = self.ack();
+        effects.extend(self.read_back());
+        effects
+    }
+
     /// The row whose mail the window shows: the open row where it is a
     /// conversation, else the yardmaster's while it stands beside Build.
     /// What is read, marked read and written of "the open conversation"
@@ -6390,7 +6750,7 @@ impl Model {
         let mut effects: Vec<Effect> = self
             .sources(&sel)
             .iter()
-            .filter(|from| !self.loaded.contains(*from))
+            .filter(|from| !self.mail_read(from))
             .map(|from| self.read(from))
             .collect();
         effects.extend(self.ack());
@@ -6837,20 +7197,27 @@ impl Model {
     /// shows it stays. It goes back the same way as the rename is undone, or
     /// was refused half way.
     fn follow_line_name(&mut self) -> Vec<Effect> {
+        match self.step_to_name() {
+            Some(depot) => self.reread_line(&depot),
+            None => Vec::new(),
+        }
+    }
+
+    /// Goes on to the name the open flow has now: the depot it is of, where it
+    /// did.
+    fn step_to_name(&mut self) -> Option<String> {
         let Some(open @ Selected::Flow(depot, name, kind)) = &self.selected else {
-            return Vec::new();
+            return None;
         };
-        let Some(other) = self.line_renamed(name) else {
-            return Vec::new();
-        };
+        let other = self.line_renamed(name)?;
         let now = Selected::Flow(depot.clone(), other.to_string(), kind.clone());
         if self.flow_stands(open) || !self.flow_stands(&now) {
-            return Vec::new();
+            return None;
         }
         let depot = depot.clone();
         self.selected = Some(now);
         self.opened();
-        self.reread_line(&depot)
+        Some(depot)
     }
 
     /// Whether the yard has no Flows call: one from before the Lines
@@ -6998,21 +7365,61 @@ impl Model {
         self.is_operator() && self.near
     }
 
-    /// Whether the Yard view offers the page that connects the yard to its edge:
-    /// where a phone can be paired, once yardr said the yard is not
-    /// connected. Before a reading, and after one that failed, nothing is
-    /// known to offer.
+    /// Whether the yard is to be connected to its edge before a phone is
+    /// paired: where a phone can be paired, once yardr said the yard is not
+    /// connected, and no phone reaches it otherwise. Before a reading, and
+    /// after one that failed, nothing is known to offer.
     pub fn edge_offered(&self) -> bool {
-        self.pair_offered() && matches!(&self.edge, Some(Ok(edge)) if !edge.connected)
+        self.pair_offered()
+            && !self.own_address
+            && matches!(&self.edge, Some(Ok(edge)) if !edge.connected)
     }
 
-    /// Where the yard stands with its edge, as read again: its pane goes
-    /// once it is connected.
-    pub fn edge_read(&mut self, edge: Option<Result<EdgeStatus, String>>) {
+    /// Whether the yard is connected to its edge, as last read.
+    pub fn edge_connected(&self) -> bool {
+        matches!(&self.edge, Some(Ok(edge)) if edge.connected)
+    }
+
+    /// Where the yard stands with its edge, as read again. While Pair a Phone
+    /// shows, "Use It From Your Phone" comes where the yard is to be connected
+    /// first, stays once it is, for what follows, and goes where nothing is
+    /// known. A yard connected since has an address for the pairing that is
+    /// open, which is read again for it.
+    pub fn edge_read(&mut self, edge: Option<Result<EdgeStatus, String>>) -> Vec<Effect> {
+        let was = self.edge_connected();
         self.edge = edge;
-        if self.people == Some(Selected::Edge) && !self.edge_offered() {
-            self.people = None;
+        if self.people != Some(Selected::Pairing) {
+            return Vec::new();
         }
+        self.phone_steps = match &self.edge {
+            Some(Ok(_)) => self.phone_steps || self.edge_offered(),
+            _ => false,
+        };
+        match self.edge_connected() && !was && !self.pairing_too_old {
+            true => vec![Effect::Pairing],
+            false => Vec::new(),
+        }
+    }
+
+    /// Whether Pair a Phone, while it shows, is "Use It From Your Phone",
+    /// which connects the yard on the way, and not the pairing alone.
+    pub fn phone_steps(&self) -> bool {
+        self.phone_steps && self.people == Some(Selected::Pairing) && !self.pairing_too_old
+    }
+
+    /// The device of the person's that paired while "Use It From Your Phone"
+    /// showed.
+    pub fn phone_paired(&self) -> Option<&str> {
+        self.phone_paired.as_deref()
+    }
+
+    /// Whether "Use It From Your Phone" takes a device's name: the yard is
+    /// connected, and no pairing is open or done.
+    pub fn pairing_form(&self) -> bool {
+        self.phone_steps()
+            && self.edge_connected()
+            && self.pairing.is_none()
+            && self.phone_paired.is_none()
     }
 
     /// What was read of the edge was another yard's reading: nothing is known
@@ -7023,7 +7430,7 @@ impl Model {
 
     /// What the foot of the Pair a phone pane says of the edge: where the
     /// yard is reached through, or yardr's words for a reading that failed.
-    /// None where the row offers the connecting instead.
+    /// None where the yard is not connected, which that pane says itself.
     pub fn edge_line(&self) -> Option<Result<String, &str>> {
         match self.edge.as_ref()? {
             Ok(edge) if edge.connected => {
@@ -7267,10 +7674,151 @@ impl Model {
         self.is_operator() && !self.line_unserved
     }
 
-    /// The line as read: every flow of its depot, whole. `None` where
-    /// none was read for the depot the window stands on.
+    /// The line as read, with the changes of it that wait for a save: every
+    /// flow of its depot, whole. `None` where none was read for the depot the
+    /// window stands on.
     pub fn line_read_for(&self, depot: &str) -> Option<&Line> {
+        (self.laid.as_ref().or(self.line.as_ref())).filter(|line| line.depot == depot)
+    }
+
+    /// The line as the yard has it, without the changes that wait here.
+    pub fn line_as_read(&self, depot: &str) -> Option<&Line> {
         self.line.as_ref().filter(|line| line.depot == depot)
+    }
+
+    /// The flow of the beads of `kind` in `depot` (its own where that is
+    /// empty) as the yard has it.
+    pub fn flow_as_read(&self, depot: &str, kind: &str) -> Option<&LineFlow> {
+        (self.line_as_read(depot)?.flows.iter()).find(|flow| flow.flow_type == kind)
+    }
+
+    /// Lays what waits for a save over the line held.
+    fn lay_drafts(&mut self) {
+        self.laid = None;
+        let Some(line) = &self.line else {
+            return;
+        };
+        let mut laid = None;
+        for draft in self.drafts.iter_mut().filter(|d| d.depot == line.depot) {
+            let laid = laid.get_or_insert_with(|| line.clone());
+            match laid
+                .flows
+                .iter_mut()
+                .find(|flow| flow.flow_type == draft.kind)
+            {
+                Some(flow) => *flow = draft.lay(flow),
+                None => {
+                    let gone = place_words(&draft.depot, &draft.kind);
+                    draft.steps.clear();
+                    draft.dropped = vec![format!(
+                        "The changes of {gone} were let go: it has no flow of its own now."
+                    )];
+                }
+            }
+        }
+        // One that was let go of stays for its Undo.
+        self.drafts.retain(|draft| {
+            !draft.steps.is_empty() || !draft.dropped.is_empty() || !draft.discarded.is_empty()
+        });
+        self.laid = laid.filter(|_| self.drafts.iter().any(|draft| !draft.steps.is_empty()));
+    }
+
+    /// What waits for a save of the flow of `kind`'s beads in `depot`.
+    pub fn draft(&self, depot: &str, kind: &str) -> Option<&LineDraft> {
+        self.drafts.iter().find(|draft| draft.is_of(depot, kind))
+    }
+
+    /// The roles a stage of `depot` may be given: those its line names and
+    /// those the yard has a seat for there, by name. None is typed: the yard
+    /// refuses a role nobody works.
+    pub fn build_roles(&self, depot: &str) -> Vec<String> {
+        let line = self.line_read_for(depot);
+        let records = line
+            .into_iter()
+            .flat_map(|line| &line.flows)
+            .flat_map(|flow| &flow.stages)
+            .filter_map(|stage| stage.role.as_ref())
+            .flat_map(|record| {
+                let entries = record.entries.iter().map(|entry| &entry.role);
+                std::iter::once(&record.role).chain(entries)
+            });
+        let seats = self
+            .routes()
+            .unwrap_or_default()
+            .iter()
+            .filter(|route| route.is_default() || route.depot.as_deref() == Some(depot))
+            .map(|route| &route.role);
+        let mut roles: Vec<String> = records
+            .chain(seats)
+            .filter(|role| !role.is_empty())
+            .cloned()
+            .collect();
+        roles.sort();
+        roles.dedup();
+        roles
+    }
+    /// Takes one more change of that flow, to wait for its save.
+    pub fn draft_take(&mut self, depot: &str, kind: &str, step: Step) {
+        let at = self
+            .drafts
+            .iter()
+            .position(|draft| draft.is_of(depot, kind));
+        let at = at.unwrap_or_else(|| {
+            self.drafts.push(LineDraft::of(depot, kind));
+            self.drafts.len() - 1
+        });
+        self.drafts[at].dropped.clear();
+        self.drafts[at].take(step);
+        self.lay_drafts();
+    }
+
+    /// Changes the draft of that flow by `change`, where one stands, and lays
+    /// what is left of it over the line.
+    pub fn draft_change<R>(
+        &mut self,
+        depot: &str,
+        kind: &str,
+        change: impl FnOnce(&mut LineDraft) -> R,
+    ) -> Option<R> {
+        let draft = (self.drafts.iter_mut()).find(|draft| draft.is_of(depot, kind))?;
+        let answer = change(draft);
+        self.lay_drafts();
+        Some(answer)
+    }
+
+    /// Lets all of them go, saved or told of.
+    pub fn draft_drop(&mut self, depot: &str, kind: &str) {
+        self.drafts.retain(|draft| !draft.is_of(depot, kind));
+        self.lay_drafts();
+    }
+
+    /// Whether the yard takes a depot's flow whole, as far as a line read of it
+    /// told.
+    pub fn takes_lines(&self) -> bool {
+        self.whole
+    }
+
+    /// Whether changes of any line of the yard wait for a save.
+    pub fn drafts_wait(&self) -> bool {
+        self.drafts.iter().any(|draft| !draft.steps.is_empty())
+    }
+
+    /// The groups that the save of a line will make, by name.
+    pub fn drafts_group(&self, group: &str) -> bool {
+        (self.drafts.iter().flat_map(LineDraft::works))
+            .any(|(_, works)| works.group == group && works.options.is_some())
+    }
+
+    /// The save of what waits for that flow, over the yard's read, and the
+    /// flow as it shows.
+    pub fn draft_save(&self, depot: &str, kind: &str) -> Option<(FlowSave, &LineFlow)> {
+        let draft = self
+            .draft(depot, kind)
+            .filter(|draft| !draft.steps.is_empty())?;
+        let read = self.flow_as_read(depot, kind)?;
+        let shown =
+            (self.line_read_for(depot)?.flows.iter()).find(|flow| flow.flow_type == kind)?;
+        Some((draft.save(read, shown), shown))
     }
 
     /// That line where nothing asked for it again since: what a write goes
@@ -7359,10 +7907,25 @@ impl Model {
         if !self.line_read_is_current(depot, generation) || line.depot != depot {
             return;
         }
+        // A save gives a place that followed its repository flows of its own,
+        // under other names, and going back gives those up again: the open
+        // flow is the same line.
+        if let Some(Selected::Flow(at, name, kind)) = &self.selected
+            && at == depot
+            && !(line.flows.iter()).any(|flow| flow.name == *name && flow.flow_type == *kind)
+            && let Some(now) = line.flows.iter().find(|flow| flow.flow_type == *kind)
+            && !now.digest.is_empty()
+        {
+            self.line_named = Some((name.clone(), now.name.clone()));
+        }
+        self.whole |= line.flows.iter().any(saves_whole);
         self.line = Some(line);
         self.line_stale = false;
         self.line_notice = None;
         self.line_unserved = false;
+        self.lay_drafts();
+        // The flows may have been read before it.
+        self.step_to_name();
     }
 
     /// The line could not be read. A yard without the call has none
@@ -7377,6 +7940,7 @@ impl Model {
         match line_too_old(err) {
             true => {
                 self.line = None;
+                self.laid = None;
                 self.line_stale = false;
                 self.line_notice = None;
                 self.line_unserved = true;
@@ -7470,8 +8034,8 @@ impl Model {
     /// since; the view is not offered while `Providers` is refused, so its
     /// opening never asks then. Each `Providers` answer runs the yard's
     /// agents for up to 20 seconds, so only the window's becoming the
-    /// operator's, the yard's being read whole, the view's opening, the
-    /// Try Again of a row whose models could not be listed and a sign-in that
+    /// operator's, the yard's being read whole, the view's opening, that
+    /// of a crew member's menu beside its line, the Try Again of a row whose models could not be listed and a sign-in that
     /// was made ask it, and no other event, clock or refresh does; the status
     /// is cheap and is asked again on
     /// events ([`Model::status_changed`]).
@@ -8946,6 +9510,20 @@ impl Model {
         self.member(name).map(|member| member.name.clone())
     }
 
+    /// The crew members that wait at a prompt in their pane, in the crew's
+    /// order: every list names them. None where the window is not the
+    /// operator's, who alone can see to it.
+    pub fn blocked_crew(&self) -> Vec<&str> {
+        if !self.is_operator() {
+            return Vec::new();
+        }
+        self.crew
+            .iter()
+            .filter(|member| state_of(member) == "blocked")
+            .map(|member| member.name.as_str())
+            .collect()
+    }
+
     /// Whether a session's screen is read on the yard's machine: the yard
     /// refused it as a request come down the link from its edge, which a
     /// yard from before it served the screen there does. The window offers
@@ -9864,6 +10442,7 @@ impl Model {
     /// the cards it kept.
     pub fn bead_loaded(&mut self, bead: Bead) {
         self.reading_beads.remove(&bead.id);
+        self.stale_beads.remove(&bead.id);
         self.beads.insert(bead.id.clone(), bead);
     }
 
@@ -9972,6 +10551,22 @@ impl Model {
             });
         }
         (!words.is_empty()).then_some(AnswerAction::Note { words })
+    }
+
+    /// The label of the option Enter would send for the ask
+    /// ([`Model::answer_action`]), where its pick needs words and `words`
+    /// holds none: nothing is sent then, and the button says so. `None`
+    /// where the answer may go.
+    pub fn words_wanted(&self, bead: &str, ask: u64, words: &str) -> Option<String> {
+        let Some(AnswerAction::Answer { option, words }) = self.answer_action(bead, ask, words)
+        else {
+            return None;
+        };
+        card_options(self.bead_ask(bead, ask)?)
+            .into_iter()
+            .find(|o| o.number == option)
+            .filter(|o| o.note_required && words.is_empty())
+            .map(|o| o.label)
     }
 
     /// A pick is answered: the ask moves to "Decided" at once, and a later
@@ -11348,7 +11943,7 @@ impl Model {
                 .find(|a| a.bead == bead && a.ask == ask)
                 .is_some_and(inline_open_ask);
             if eligible
-                && !self.beads.contains_key(&bead)
+                && !self.bead_read(&bead)
                 && !self.reading_beads.contains(&bead)
                 && !ask_beads.contains(&bead)
             {
@@ -11915,8 +12510,20 @@ impl Model {
             settled: self
                 .settled
                 .get(&l.seq)
-                .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(SETTLE_MS)),
+                .is_some_and(|s| !s.rising() && self.just(s.at)),
+            rising: match self.pending.get(&l.seq) {
+                Some(pending) => self.just(pending.at).then_some(l.seq),
+                None => self
+                    .settled
+                    .get(&l.seq)
+                    .and_then(|s| (s.rising() && self.just(s.sent)).then_some(s.was)),
+            },
         }
+    }
+
+    /// Whether `at` is no longer ago than [`SETTLE_MS`].
+    fn just(&self, at: Instant) -> bool {
+        self.now().duration_since(at) < Duration::from_millis(SETTLE_MS)
     }
 
     /// The first words of the mail `seq` among the conversations `names`,
@@ -11927,12 +12534,7 @@ impl Model {
             .filter_map(|name| self.convo.get(name))
             .flat_map(|c| c.iter())
             .find(|l| l.seq == seq)?;
-        let first = plain(&l.text)
-            .lines()
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        let first = first_line(&l.text);
         let cut: String = first.chars().take(48).collect();
         Some(match cut.len() < first.len() {
             true => format!("{}…", cut.trim_end()),
@@ -11940,21 +12542,51 @@ impl Model {
         })
     }
 
-    /// Who the person waits on in the open conversation: the crew member it
-    /// is with, while their session works and the last mail in it is the
-    /// person's own, read and not answered yet. Their session may work on
-    /// something else: the window says it works, not that it answers.
-    pub fn working_on_reply(&self) -> Option<String> {
+    /// What the open conversation's foot says of the crew member it is with,
+    /// and their name: that their session works, or that it is blocked. Their
+    /// session may work on something else than an answer: the window says it
+    /// works, not that it answers. None for a member that rests, stopped or
+    /// sits at a login screen, for a status the yard does not say, and for
+    /// anyone who is none of this yard's crew.
+    pub fn crew_line(&self) -> Option<(String, CrewLine)> {
         let Some(Selected::Conversation(name)) = self.thread() else {
             return None;
         };
-        let member = self.member(&name)?;
-        if state_of(member) != "working" {
-            return None;
+        let line = match state_of(self.member(&name)?) {
+            "working" => CrewLine::Working,
+            "blocked" => CrewLine::Blocked,
+            _ => return None,
+        };
+        Some((name, line))
+    }
+
+    /// The session whose latest act [`Model::crew_line`] ends with, by the
+    /// name the yard is asked by: the member's own while the line says it
+    /// works. The operator's alone, as its screen is, and none once the yard
+    /// has refused to say.
+    pub fn crew_act_of(&self) -> Option<String> {
+        match self.crew_line()? {
+            (name, CrewLine::Working) if !self.acts_refused => self.screen_for_crew(&name),
+            _ => None,
         }
-        let sel = Selected::Conversation(name.clone());
-        let last = self.letters(&sel).into_iter().max_by_key(|l| l.seq)?;
-        (self.own(&last.from, &sel) && last.read && !is_pending(last.seq)).then_some(name)
+    }
+
+    /// The words of what the member `name` did last, where there are any and
+    /// they are of the spell the member is in. Both times are the yard's,
+    /// and where either is missing the act is taken for one of the spell.
+    pub fn crew_act(&self, name: &str, act: api::SessionAction) -> Option<String> {
+        let time = |at: &str| DateTime::parse_from_rfc3339(at).ok();
+        let began = self.working_from.get(name).and_then(|at| time(at));
+        let earlier = time(&act.at)
+            .zip(began)
+            .is_some_and(|(did, began)| began - did > chrono::Duration::seconds(ACT_BEFORE_SPELL));
+        (!act.text.is_empty() && !earlier).then_some(act.text)
+    }
+
+    /// The yard refused to say what a session did last: it is not asked
+    /// again on this connection.
+    pub fn crew_act_refused(&mut self) {
+        self.acts_refused = true;
     }
 
     /// The hash of every image shown, each once: the open conversation's
@@ -12115,14 +12747,10 @@ impl Model {
         let member = self.member(name);
         match member.map(state_of) {
             Some("idle") => Standing::quiet("Sent", format!("{name} is idle.")),
-            Some("working") => Standing::quiet(
-                "Sent",
-                format!("{name} is working and reads mail when idle."),
-            ),
-            Some("blocked") => Standing::held(
-                format!("{name} waits at a prompt in its pane and cannot read mail."),
-                None,
-            ),
+            Some("working") => Standing::quiet("Sent", format!("{name} reads mail when idle.")),
+            Some("blocked") => {
+                Standing::held(format!("{name} {AT_A_PROMPT} and cannot read mail."), None)
+            }
             // Where the yard leads the login, the person answers it at the
             // asks: footplate's Decisions.
             Some("not logged in") if member.is_some_and(|r| r.login_led) => Standing::held(
@@ -12216,6 +12844,12 @@ impl Model {
             // Any flow its depot has, quiet ones too: the pane opens them.
             || self.flow_stands(sel)
             || self.order().contains(sel)
+    }
+
+    /// Whether `sel` has a place here to open in: a row, or one the folded
+    /// Quiet depots hides, which the window unfolds as it opens it.
+    pub fn has_place(&self, sel: &Selected) -> bool {
+        self.has_row(sel) || self.in_quiet_depot(sel)
     }
 
     /// Opens a row of a list: a bead, one dealt with, a
@@ -12317,7 +12951,7 @@ impl Model {
     fn unseen(&self) -> impl Iterator<Item = u64> + '_ {
         self.unread
             .iter()
-            .filter(|(_, w)| !w.seen && self.loaded.contains(&w.from) && self.shows(&w.from))
+            .filter(|(_, w)| !w.seen && self.mail_read(&w.from) && self.shows(&w.from))
             .map(|(seq, _)| *seq)
     }
 
@@ -12418,7 +13052,7 @@ impl Model {
                 let mut effects: Vec<Effect> = self
                     .sources(&sel)
                     .iter()
-                    .filter(|from| !self.loaded.contains(*from))
+                    .filter(|from| !self.mail_read(from))
                     .map(|from| self.read(from))
                     .collect();
                 effects.extend(self.ack());
@@ -12433,7 +13067,7 @@ impl Model {
                 let mut effects: Vec<Effect> = self
                     .sources(&sel)
                     .into_iter()
-                    .filter(|from| !self.loaded.contains(from))
+                    .filter(|from| !self.mail_read(from))
                     .map(|name| Effect::Read { name, after: 0 })
                     .collect();
                 effects.extend(self.ack());
@@ -12445,7 +13079,7 @@ impl Model {
             | Some(Selected::Waiting(bead))
             | Some(Selected::Decided(bead, _)) => {
                 let mut effects = Vec::new();
-                if !self.beads.contains_key(&bead) {
+                if !self.bead_read(&bead) {
                     effects.push(Effect::Bead { bead });
                 }
                 // A mapping card's held messages, which the person reads
@@ -12459,7 +13093,7 @@ impl Model {
             }
             Some(Selected::Bead(bead)) => {
                 let mut effects = Vec::new();
-                if !self.beads.contains_key(&bead) {
+                if !self.bead_read(&bead) {
                     effects.push(Effect::Bead { bead: bead.clone() });
                 }
                 if self.bead_moves_for.as_deref() != Some(bead.as_str()) {
@@ -12475,13 +13109,20 @@ impl Model {
     }
 
     /// The call for the conversation with `name`: what came after the last
-    /// mail the window has of it, or its newest page when the yard was not
-    /// asked for it before.
+    /// mail the window has of it from the yard, or its newest page when the
+    /// yard was not asked for it before. A pending mail stands last under a
+    /// seq past any of the yard's, after which the yard has nothing.
     fn read(&self, name: &str) -> Effect {
+        if let Some(after) = self.stale_mail.get(name) {
+            return Effect::Read {
+                name: name.to_string(),
+                after: *after,
+            };
+        }
         match self.convo.get(name) {
             Some(c) if self.loaded.contains(name) => Effect::Read {
                 name: name.to_string(),
-                after: c.last().map_or(0, |l| l.seq),
+                after: c.iter().rfind(|l| !is_pending(l.seq)).map_or(0, |l| l.seq),
             },
             _ => Effect::Page {
                 name: name.to_string(),
@@ -12491,7 +13132,7 @@ impl Model {
     }
 
     /// The pane of the Yard view's People & Access that shows: the grants,
-    /// the teammates, the pairing or the edge's, none where none does. It stands over
+    /// the teammates or the pairing, none where none does. It stands over
     /// the open row and is none of its own.
     pub fn people_pane(&self) -> Option<&Selected> {
         self.people.as_ref()
@@ -12503,7 +13144,6 @@ impl Model {
         let pane = pane.filter(|pane| match pane {
             Selected::Grants | Selected::Teammates => self.is_operator(),
             Selected::Pairing => self.pair_offered(),
-            Selected::Edge => self.edge_offered(),
             _ => false,
         });
         let effects = match &pane {
@@ -12516,6 +13156,14 @@ impl Model {
             Some(Selected::Pairing) if !self.pairing_too_old => vec![Effect::Pairing],
             _ => Vec::new(),
         };
+        // Pair a Phone opens on what the yard is now: once it is connected
+        // the pairing is all there is to do. The steps to a phone that stood
+        // as the yard was lost stand on.
+        let pairs = pane == Some(Selected::Pairing);
+        self.phone_steps = pairs && (self.phone_steps || self.edge_offered());
+        if !pairs {
+            self.phone_paired = None;
+        }
         self.people = pane;
         effects
     }
@@ -12524,7 +13172,7 @@ impl Model {
     /// drawer opens with, without selecting it, as opening the row does.
     pub fn read_bead(&mut self, bead: &str) -> Vec<Effect> {
         self.drawn = Some(bead.to_string());
-        if self.beads.contains_key(bead) {
+        if self.bead_read(bead) {
             Vec::new()
         } else {
             vec![Effect::Bead {
@@ -12624,6 +13272,7 @@ impl Model {
         self.line_generation = self.line_generation.wrapping_add(1);
         if !held {
             self.line = None;
+            self.laid = None;
             self.line_stale = false;
         }
         self.line_notice = None;
@@ -12680,6 +13329,7 @@ impl Model {
         self.line_stale = self.line_read_for(depot).is_some();
         if !self.line_stale {
             self.line = None;
+            self.laid = None;
         }
         self.line_notice = None;
         vec![Effect::Line {
@@ -12750,7 +13400,7 @@ impl Model {
         from: &str,
         typed: &str,
     ) -> Option<String> {
-        if !flow.in_store() {
+        if !stages_change(flow) {
             return Some("This flow can't be changed from footplate.".into());
         }
         let Some(stage) = flow.stages.iter().find(|s| s.stage == from) else {
@@ -12791,20 +13441,29 @@ impl Model {
                 route.group
             ));
         }
-        self.build_shared_stage(flow, from)
+        self.build_shared_stage(depot, flow, from)
     }
 
-    /// Why the routes of the stage `stage` of the store flow `flow` are not
+    /// The depots whose beads follow `flow`, as `depot`'s line has it: a
+    /// repository's flow is that depot's alone.
+    pub fn flow_depots<'a>(&'a self, depot: &'a str, flow: &LineFlow) -> Vec<&'a str> {
+        match flow.in_store() {
+            true => store_flow_depots(self.depots(), &flow.name),
+            false => vec![depot],
+        }
+    }
+
+    /// Why the routes of the stage `stage` of the flow `flow` are not
     /// the flow's alone: a depot that follows it has another flow with a
     /// stage of that name, whose beads the depot's own routes take too.
-    fn build_shared_stage(&self, flow: &LineFlow, stage: &str) -> Option<String> {
-        let followers = store_flow_depots(self.depots(), &flow.name);
+    fn build_shared_stage(&self, depot: &str, flow: &LineFlow, stage: &str) -> Option<String> {
+        let followers = self.flow_depots(depot, flow);
         for owner in self.depots() {
             if !followers.contains(&owner.name.as_str()) {
                 continue;
             }
             if let Some(other) = owner.flows.iter().find(|other| {
-                !(other.source == "store" && other.name == flow.name)
+                !(other.name == flow.name && flow.comes_from(&other.source))
                     && other.stages.iter().any(|s| s.stage == stage)
             }) {
                 return Some(format!(
@@ -12819,7 +13478,7 @@ impl Model {
     /// Why the station `name` of `flow` can't be deleted, by the flow that
     /// would remain and the yard's last occupancy; `None` where it can.
     pub fn build_delete_held(&self, depot: &str, flow: &LineFlow, name: &str) -> Option<String> {
-        if !flow.in_store() {
+        if !stages_change(flow) {
             return Some("This flow can't be changed from footplate.".into());
         }
         let stages = &flow.stages;
@@ -12991,6 +13650,28 @@ impl Model {
         }
     }
 
+    /// Whether Reply stands under the letter `entry` of the conversation the
+    /// window shows. Asked of the letter and not of the conversation, since a
+    /// person's row may also hold mail of a linked yard's name trusted as
+    /// them: a reply goes to a user or a crew member of this yard alone, never
+    /// to the person themselves, the yard's notices or a party of a linked
+    /// yard, and never to a yard without the call. A voice session standing
+    /// in the conversation is the window's to say.
+    pub fn offers_reply(&self, entry: &Entry) -> bool {
+        !self.reply_too_old
+            && !entry.mine
+            && !entry.pending
+            && matches!(self.thread(), Some(Selected::Conversation(_)))
+            && !entry.from.contains('@')
+            && (self.is_crew(&entry.from) || self.users.contains(&entry.from))
+    }
+
+    /// A reply was refused by a yard from before the call: none is offered
+    /// from here on.
+    pub fn reply_unserved(&mut self) {
+        self.reply_too_old = true;
+    }
+
     /// How many mails the window holds, of every conversation.
     fn letters_held(&self) -> usize {
         self.convo.values().map(Vec::len).sum()
@@ -13025,18 +13706,23 @@ impl Model {
                 // The person's own mail, come from the yard: the pending mail
                 // of the same words in that conversation is it, and it settles
                 // in its place.
-                if theirs && self.settle_pending(name, |held| held.text.trim() == text) {
-                    self.settled.insert(seq, std::time::Instant::now());
+                if theirs
+                    && let Some((was, sent)) =
+                        self.settle_pending(name, |held| held.text.trim() == text)
+                {
+                    let at = self.now();
+                    self.settled.insert(seq, Settled { at, was, sent });
                 }
             }
         }
     }
 
     /// Puts a mail of the person's, on its way to the yard, at the end of
-    /// the conversation of `row`, written to `to`, and answers its seq: it
+    /// the conversation of `row`, written to `to` in answer to the mail
+    /// `answered` (0 where it answers none), and answers its seq: it
     /// shows at once, faint, until the yard's own mail takes its place
     /// ([`Model::pending_taken`], [`Model::pending_refused`]).
-    pub fn pending_mail(&mut self, row: &str, to: &str, text: &str) -> u64 {
+    pub fn pending_mail(&mut self, row: &str, to: &str, text: &str, answered: u64) -> u64 {
         self.next_pending += 1;
         let seq = PENDING_SEQ + self.next_pending;
         let letter = Letter {
@@ -13046,12 +13732,14 @@ impl Model {
             to: to.to_string(),
             text: text.to_string(),
             read: true,
+            answered,
             ..Letter::default()
         };
         self.pending.insert(
             seq,
             Pending {
                 row: row.to_string(),
+                at: self.now(),
                 taken: false,
             },
         );
@@ -13082,7 +13770,12 @@ impl Model {
 
     /// Takes the first pending mail of a conversation `name` stands in for
     /// that `matches` from the conversation: the yard's mail is its place.
-    fn settle_pending(&mut self, name: &str, matches: impl Fn(&Letter) -> bool) -> bool {
+    /// Answers the seq it stood under and when it was sent.
+    fn settle_pending(
+        &mut self,
+        name: &str,
+        matches: impl Fn(&Letter) -> bool,
+    ) -> Option<(u64, Instant)> {
         let rows: Vec<(u64, String)> = self
             .pending
             .iter()
@@ -13103,12 +13796,10 @@ impl Model {
                 found = Some((seq, row));
             }
         }
-        let Some((seq, row)) = found else {
-            return false;
-        };
-        self.pending.remove(&seq);
+        let (seq, row) = found?;
+        let sent = self.pending.remove(&seq)?.at;
         self.drop_pending(&row, seq);
-        true
+        Some((seq, sent))
     }
 
     /// Takes the pending mail `seq` out of the conversation of `row`.
@@ -13125,6 +13816,7 @@ impl Model {
             // Even an empty first page can put cards in the list.
             self.mail_gen = next_mail_gen();
         }
+        self.stale_mail.remove(name);
         for l in letters {
             self.add(name, l, true);
         }
@@ -13171,7 +13863,7 @@ impl Model {
         // An older page for a conversation whose newest was not read is
         // one asked for before the yard was lost: with it alone the
         // conversation would stand read, and its newest mail missing.
-        if before > 0 && !self.loaded.contains(name) {
+        if before > 0 && !self.mail_read(name) {
             return Vec::new();
         }
         if more {
@@ -13413,8 +14105,13 @@ impl Model {
                     .iter_mut()
                     .find(|r| r.name == name && r.state == "running")
                 {
-                    r.status = e.text("status").to_string();
+                    let status = e.text("status").to_string();
+                    let was = std::mem::replace(&mut r.status, status);
+                    if r.status == "working" && !matches!(was.as_str(), "working" | "blocked") {
+                        self.working_from.insert(name.clone(), e.at.clone());
+                    }
                     self.status_at.insert(name, e.seq);
+                    self.sync_switches();
                 }
                 Vec::new()
             }
@@ -13459,6 +14156,9 @@ impl Model {
                 }
                 if self.pair_offered() {
                     effects.push(Effect::Pairing);
+                }
+                if kind == "device_added" && self.phone_steps() && e.text("user") == self.me {
+                    self.phone_paired = Some(e.text("device").to_string());
                 }
                 effects
             }
@@ -13907,6 +14607,7 @@ impl Model {
             }
         }
         self.crew = crew;
+        self.sync_switches();
         self.reselect()
     }
 
@@ -14305,7 +15006,7 @@ impl Model {
         for ask in &self.open {
             // A new ask may be on a bead we already read for another
             // card. Its options aren't in that older read.
-            if (self.beads.contains_key(&ask.bead)
+            if (self.bead_read(&ask.bead)
                 && (self.bead_ask(&ask.bead, ask.ask).is_some()
                     || previous
                         .iter()
@@ -14623,7 +15324,7 @@ pub fn message(bytes: &[u8]) -> Message {
 
 /// A stranger's words on one line: letters, with every run of space,
 /// tabs and line breaks one space.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     letters(text)
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -15289,6 +15990,32 @@ pub fn follows_line(follows: &api::FollowsRan) -> String {
         refused if refused.is_empty() => format!("{ran}; {waits}"),
         refused => format!("{ran}; {waits}: {refused}"),
     }
+}
+
+/// The first line of a letter's text, as what answers it quotes it: empty
+/// where it has none.
+pub fn first_line(text: &str) -> String {
+    let text = plain(text);
+    text.lines().next().unwrap_or("").trim().to_string()
+}
+
+/// Whether the yard has no ReplyMail call: one from before it, which says it
+/// has no such method. The reply is not sent as a letter in its place: what
+/// was typed comes back with [`REPLY_TOO_OLD`], for the person to send so.
+pub fn reply_too_old(err: &api::Error) -> bool {
+    matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
+}
+
+/// What the window says of a reply such a yard did not take.
+pub const REPLY_TOO_OLD: &str =
+    "This yard's yardr is too old for replies: Enter sends it as a letter";
+
+/// Whether the yard has no Search call: one from before it, which says it
+/// has no such method. That is no error: the search box says so in one quiet
+/// line and asks no more while it stands. Its words are read here, as below,
+/// and when they change this is shown as any refusal.
+pub fn search_too_old(err: &api::Error) -> bool {
+    matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
 }
 
 /// Whether the yard has no approval call for this window: one from before
@@ -16660,6 +17387,31 @@ pub fn role_file_body(found: &str, commit: &str, text: &str) -> String {
     )
 }
 
+/// How the bead that carries a repository's file `path`, edited over the
+/// revision `read_at`, begins. The path and the revision are the yard's
+/// words, so each is a code span in what a builder reads as instructions.
+pub fn repo_file_opening(path: &str, read_at: &str) -> String {
+    format!(
+        "Create or update {} in a reviewed commit. Compare the draft below with the repository at {} and preserve unrelated changes since then. Leave the yard configuration unchanged.",
+        markdown_code_span(path),
+        markdown_code_span(read_at)
+    )
+}
+
+/// One yard supplied identifier in a Markdown code span. The fence is longer
+/// than any run in the value, and its text stays on one line with direction
+/// marks removed before it is put into a bead's instructions.
+pub(crate) fn markdown_code_span(text: &str) -> String {
+    let text = one_line(&letters(text));
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    let padded = text.starts_with('`')
+        || text.ends_with('`')
+        || (text.starts_with(' ') && text.ends_with(' '));
+    let padding = if padded { " " } else { "" };
+    format!("{fence}{padding}{text}{padding}{fence}")
+}
+
 /// `text` fenced whole in four backticks, or in one more than the longest
 /// run it has where that is four or more, so that nothing in it can close
 /// the fence early. The fence closes on the line after the text's own last
@@ -17277,7 +18029,7 @@ pub fn line_route_add_mail(depot: &str, stage: &str, group: &str) -> String {
 /// once per outcome that leads there, with `max <n> then <stage>`
 /// after a limited one, a bare `<to>` when none does, as the yard's
 /// `Flow.Edges` writes them.
-fn line_edges(stage: &LineStage) -> Vec<String> {
+pub(crate) fn line_edges(stage: &LineStage) -> Vec<String> {
     let mut out = Vec::new();
     for to in &stage.next {
         let mut named = false;
@@ -17306,7 +18058,7 @@ fn line_edges(stage: &LineStage) -> Vec<String> {
 /// yard's `Flow.String` writes it. A stage with no moves and no
 /// terminal stands in no line of it, as there; a caller naming one
 /// says so beside it.
-fn line_flow_text(stages: &[LineStage]) -> String {
+pub(crate) fn line_flow_text(stages: &[LineStage]) -> String {
     let mut text = String::new();
     for stage in stages {
         if !stage.next.is_empty() {
@@ -17353,8 +18105,12 @@ pub fn line_flow_json(stages: &[LineStage]) -> String {
     let order: Vec<&str> = stages.iter().map(|s| s.stage.as_str()).collect();
     let mut transitions = serde_json::Map::new();
     let mut outcomes = serde_json::Map::new();
+    let mut roles = serde_json::Map::new();
     let mut terminal: Vec<&str> = Vec::new();
     for stage in stages {
+        if let Some(record) = &stage.role {
+            roles.insert(stage.stage.clone(), serde_json::json!(record));
+        }
         if !stage.next.is_empty() {
             transitions.insert(stage.stage.clone(), serde_json::json!(stage.next));
         }
@@ -17381,13 +18137,18 @@ pub fn line_flow_json(stages: &[LineStage]) -> String {
             terminal.push(stage.stage.as_str());
         }
     }
-    serde_json::json!({
+    let mut flow = serde_json::json!({
         "stages": order,
         "transitions": transitions,
         "outcomes": outcomes,
         "terminal": terminal,
-    })
-    .to_string()
+    });
+    // A record left out is removed, by `flow set` as by a save of the line;
+    // a yard from before them knows no such key.
+    if !roles.is_empty() {
+        flow["roles"] = serde_json::Value::Object(roles);
+    }
+    flow.to_string()
 }
 
 /// The stages with `name` put between `after` and `before`: `None` unless the
@@ -18383,6 +19144,7 @@ fn card_options(ask: &BeadAsk) -> Vec<CardOption> {
             label: plain(&o.label),
             consequence: plain(&o.consequence),
             file: o.file.clone(),
+            note_required: o.note_required,
         })
         .collect()
 }
@@ -18831,6 +19593,7 @@ mod tests {
             status: status.into(),
             login_screen: false,
             login_led: false,
+            ..CrewMember::default()
         }
     }
 
@@ -19086,6 +19849,23 @@ mod tests {
         }
     }
 
+    /// A repository's path is the yard's word: what in it reads as Markdown
+    /// stays data in the bead a builder follows.
+    #[test]
+    fn a_repository_file_s_bead_keeps_the_yard_s_words_as_data() {
+        let opening = repo_file_opening(".yardr/memo` [click](https://example.test)\nnext", "a1b2");
+        assert!(
+            opening.starts_with(
+                "Create or update ``.yardr/memo` [click](https://example.test) next`` in a reviewed commit."
+            ),
+            "{opening}"
+        );
+        assert!(
+            opening.contains("the repository at `a1b2` and"),
+            "{opening}"
+        );
+    }
+
     #[test]
     fn the_rows_are_the_crew_then_those_the_linked_yards_expose() {
         let (m, _) = Model::new(yard(&[]), Mode::Chat, None);
@@ -19251,6 +20031,7 @@ mod tests {
             false,
             false,
             FlowView::List,
+            false,
         );
         // No open decision to fall back to: the mode opens on nothing,
         // and not on a dealt with, as before that list was kept.
@@ -20099,6 +20880,60 @@ mod tests {
         );
     }
 
+    /// What the window says stands in the open row's place
+    /// ([`Model::set_covered`]) is not shown: its mail is not seen or marked
+    /// read, so it counts, until the row shows again.
+    #[test]
+    fn mail_that_arrives_under_a_cover_counts_until_the_row_shows_again() {
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        m.conversation("yardmaster", vec![]);
+        assert_eq!(m.set_covered(true), []);
+        assert!(m.covered());
+        assert_eq!(m.set_covered(true), []);
+        assert_eq!(m.event(&mail_to_jo(21, "yardmaster")), []);
+        assert_eq!(m.unread("yardmaster"), 1);
+        // Told of as mail that is not shown.
+        assert!(!m.take_news()[0].open);
+        assert_eq!(m.set_covered(false), [Effect::Ack { through: 21 }]);
+        assert_eq!(m.unread("yardmaster"), 0);
+        assert_eq!(m.set_covered(false), []);
+        m.acked(21);
+
+        // The yard row likewise.
+        m.select(Selected::Yard);
+        m.conversation("yard", vec![]);
+        assert_eq!(m.set_covered(true), []);
+        assert_eq!(m.event(&mail_to_jo(22, "yard")), []);
+        assert_eq!(m.yard_unread(), 1);
+        assert_eq!(m.set_covered(false), [Effect::Ack { through: 22 }]);
+        assert_eq!(m.yard_unread(), 0);
+
+        // Unread mail older than the pages read is asked for once the row
+        // shows, not under a cover.
+        let (mut m, _) = Model::new(yard(&[(8, "yardmaster")]), Mode::Chat, None);
+        assert_eq!(m.set_covered(true), []);
+        assert_eq!(
+            m.page("yardmaster", 0, letters(51..=100, "yardmaster"), true),
+            []
+        );
+        assert_eq!(m.set_covered(false), [page("yardmaster", 51)]);
+
+        // A model made under a cover marks nothing as its first page is in.
+        let (mut m, _) = Model::new_returning(
+            yard(&[(6, "yardmaster")]),
+            Mode::Chat,
+            None,
+            false,
+            false,
+            false,
+            FlowView::default(),
+            true,
+        );
+        assert_eq!(m.page("yardmaster", 0, vec![], false), []);
+        assert_eq!(m.unread("yardmaster"), 1);
+        assert_eq!(m.set_covered(false), [Effect::Ack { through: 6 }]);
+    }
+
     #[test]
     fn mail_to_someone_else_or_to_a_crew_member_of_the_user_s_name_is_not_the_user_s() {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
@@ -20552,19 +21387,112 @@ mod tests {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
         m.page("yardmaster", 0, letters(51..=100, "yardmaster"), true);
         assert_eq!(m.older(), [page("yardmaster", 51)]);
-        // The yard was lost and is back: the page asked for before is
-        // answered to a model that has not read the conversation's newest.
+        // The yard was lost and is back: what was read stands, and is read
+        // again from the oldest of its newest page. The page asked for before
+        // is answered to a model that has not read the conversation since.
         let (mut m, effects) = m.resumed(yard(&[]), Mode::Chat);
-        assert_eq!(effects, [page("yardmaster", 0)]);
+        assert_eq!(effects, [read("yardmaster", 50)]);
+        assert_eq!(m.span(), Some((51, 100)));
         assert_eq!(
             m.page("yardmaster", 51, letters(1..=50, "yardmaster"), false),
             []
         );
-        assert_eq!(m.entries(), []);
-        assert_eq!(m.top(), Top::Unread);
-        // Its newest page is: the conversation stands on that.
-        m.page("yardmaster", 0, letters(51..=100, "yardmaster"), true);
         assert_eq!(m.span(), Some((51, 100)));
+        // Lost again before that read answered: it is asked from the same
+        // place. Its answer adds what came meanwhile, and then older mail is
+        // read again as before.
+        let (mut m, effects) = m.resumed(yard(&[]), Mode::Chat);
+        assert_eq!(effects, [read("yardmaster", 50)]);
+        m.conversation("yardmaster", letters(51..=101, "yardmaster"));
+        assert_eq!(m.span(), Some((51, 101)));
+        assert_eq!(m.older(), [page("yardmaster", 51)]);
+    }
+
+    /// A yard found again keeps what was read of it: the open row is drawn
+    /// as it was while it is read again, mail that came meanwhile is marked
+    /// read once it is shown, and a bead is read again when it is wanted.
+    #[test]
+    fn a_yard_found_again_keeps_what_was_read_while_it_reads_it_again() {
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        m.conversation("yardmaster", vec![letter(12, "yardmaster", "jo", "first")]);
+        m.bead_loaded(Bead {
+            id: "yd-shed".into(),
+            ..Bead::default()
+        });
+        let (mut m, effects) = m.resumed(yard(&[(13, "yardmaster")]), Mode::Chat);
+        assert_eq!(effects, [read("yardmaster", 11)]);
+        let shown = |m: &Model| m.entries().into_iter().map(|e| e.text).collect::<Vec<_>>();
+        assert_eq!(shown(&m), ["first"]);
+        assert_eq!(m.unread("yardmaster"), 1);
+        let effects = m.conversation(
+            "yardmaster",
+            vec![
+                letter(12, "yardmaster", "jo", "first"),
+                letter(13, "yardmaster", "jo", "meanwhile"),
+            ],
+        );
+        assert!(effects.contains(&Effect::Ack { through: 13 }));
+        assert_eq!(shown(&m), ["first", "meanwhile"]);
+        assert_eq!(m.unread("yardmaster"), 0);
+
+        assert!(m.has_bead("yd-shed"));
+        let read_bead = Effect::Bead {
+            bead: "yd-shed".into(),
+        };
+        assert_eq!(m.read_bead("yd-shed"), [read_bead]);
+        m.bead_loaded(Bead {
+            id: "yd-shed".into(),
+            ..Bead::default()
+        });
+        assert_eq!(m.read_bead("yd-shed"), []);
+    }
+
+    /// A model found again under a cover marks nothing, neither as it opens
+    /// the row nor as the reread of its conversation answers.
+    #[test]
+    fn a_yard_found_again_under_a_cover_marks_nothing_read() {
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        m.conversation("yardmaster", vec![letter(12, "yardmaster", "jo", "first")]);
+        assert_eq!(m.set_covered(true), []);
+        let (mut m, effects) = m.resumed(yard(&[(13, "yardmaster")]), Mode::Chat);
+        assert!(m.covered());
+        assert_eq!(effects, [read("yardmaster", 11)]);
+        let effects = m.conversation(
+            "yardmaster",
+            vec![
+                letter(12, "yardmaster", "jo", "first"),
+                letter(13, "yardmaster", "jo", "meanwhile"),
+            ],
+        );
+        assert_eq!(effects, []);
+        assert_eq!(m.unread("yardmaster"), 1);
+        assert_eq!(m.set_covered(false), [Effect::Ack { through: 13 }]);
+        assert_eq!(m.unread("yardmaster"), 0);
+    }
+
+    /// A list the yard failed to read on the way back stands as it was, with
+    /// the reason said: an empty one would take the open row with it.
+    #[test]
+    fn a_list_the_yard_could_not_read_again_stands_as_it_was() {
+        let flows: Flows = serde_json::from_value(json!({"depots": [{"name": "yardr",
+            "flows": [{"name": "default", "stages": [{"stage": "new"}]}]}]}))
+        .unwrap();
+        let mut state = yard(&[]);
+        state.flows = flows;
+        state.parked = vec![parked("yd-shed", "The shed", "2026-10-10T10:00:00Z")];
+        let flow = Selected::Flow("yardr".into(), "default".into(), String::new());
+        let (m, _) = Model::new(state, Mode::Timetable, Some(flow.clone()));
+        assert_eq!(m.selected(), Some(&flow));
+        let mut back = yard(&[]);
+        back.flows_notice = Some("the flows could not be read: gone".into());
+        back.parked_notice = Some("the parked beads could not be read: gone".into());
+        let (m, _) = m.resumed(back, Mode::Timetable);
+        assert_eq!(m.selected(), Some(&flow));
+        assert!(m.is_parked("yd-shed"));
+        // Read, and found empty, it is empty.
+        let (m, _) = m.resumed(yard(&[]), Mode::Timetable);
+        assert_eq!(m.selected(), Some(&Selected::Arrivals));
+        assert!(!m.is_parked("yd-shed"));
     }
 
     #[test]
@@ -20707,6 +21635,74 @@ mod tests {
         assert_eq!(m.reacted(99), []);
     }
 
+    /// Reply is a letter's, not a conversation's: a person's row may hold a
+    /// linked yard's name trusted as them beside their own.
+    #[test]
+    fn reply_stands_under_a_letter_of_this_yard_s_people_and_crew_alone() {
+        let mut state = yard(&[]);
+        state.users = ["jo", "ada"]
+            .map(|name| User {
+                name: name.into(),
+                ..User::default()
+            })
+            .to_vec();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        m.select(Selected::Conversation("yardmaster".into()));
+        m.conversation(
+            "yardmaster",
+            vec![letter(12, "yardmaster", "jo", "Shall I land it?")],
+        );
+        let shown = m.entries()[0].clone();
+        let from = |name: &str| Entry {
+            from: name.into(),
+            ..shown.clone()
+        };
+        for (entry, offered) in [
+            (from("yardmaster"), true),
+            (from("ada"), true),
+            // A session doing somebody's work, and the yard itself.
+            (from("bead-builder"), false),
+            (from(YARD), false),
+            (from("clerk@north"), false),
+            (
+                Entry {
+                    mine: true,
+                    ..from("jo")
+                },
+                false,
+            ),
+            (
+                Entry {
+                    pending: true,
+                    ..from("yardmaster")
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(m.offers_reply(&entry), offered, "{entry:?}");
+        }
+        // Among the yard's notices none has one, whoever wrote it.
+        m.select(Selected::Yard);
+        assert!(!m.offers_reply(&shown));
+        m.select(Selected::Conversation("yardmaster".into()));
+        assert!(m.offers_reply(&shown));
+        // Nor on a yard from before the call.
+        m.reply_unserved();
+        assert!(!m.offers_reply(&shown));
+        // Leaving and showing the yard again tries its current capability
+        // afresh, even when its model was held rather than rebuilt.
+        m.leave();
+        m.back_to(
+            Mode::Chat,
+            Some(Selected::Conversation("yardmaster".into())),
+            false,
+            false,
+            false,
+            FlowView::default(),
+        );
+        assert!(m.offers_reply(&shown));
+    }
+
     #[test]
     fn a_yard_without_react_hides_the_row_and_says_nothing() {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
@@ -20792,7 +21788,7 @@ mod tests {
         assert_eq!(stands(&entries[1]), None);
         assert_eq!(
             stands(&entries[2]).as_deref(),
-            Some("Sent: yardmaster is working and reads mail when idle.")
+            Some("Sent: yardmaster reads mail when idle.")
         );
         m.event(&event(
             22,
@@ -21148,6 +22144,99 @@ mod tests {
         assert_eq!(m.crew_state("jo"), None);
         assert_eq!(m.crew_state("clerk@north"), None);
         assert_eq!(m.crew_state("nobody"), None);
+    }
+
+    /// The foot of a conversation says that the crew member it is with works
+    /// or is blocked, from the status the yard serves alone: no other state
+    /// says a line, and neither does a conversation with a person.
+    #[test]
+    fn a_conversation_s_foot_says_a_crew_member_works_or_is_blocked() {
+        let line = |state: &str, status: &str, login: bool, with: &str| {
+            let mut yard = yard(&[]);
+            let mut at = member("yardmaster", state, status);
+            at.login_screen = login;
+            yard.crew = vec![at];
+            let (mut m, _) = Model::new(yard, Mode::Chat, None);
+            m.select(Selected::Conversation(with.into()));
+            m.crew_line()
+        };
+        let of = |state, status| line(state, status, false, "yardmaster");
+        let says = |line| Some(("yardmaster".to_string(), line));
+        assert_eq!(of("running", "working"), says(CrewLine::Working));
+        assert_eq!(of("running", "blocked"), says(CrewLine::Blocked));
+        for status in ["idle", "unknown", ""] {
+            assert_eq!(of("running", status), None, "{status:?}");
+        }
+        assert_eq!(of("stopped", "working"), None);
+        assert_eq!(of("failed", "working"), None);
+        assert_eq!(line("running", "working", true, "yardmaster"), None);
+        assert_eq!(line("running", "working", false, "jo"), None);
+        assert_eq!(line("running", "working", false, "clerk@north"), None);
+    }
+
+    /// What a member did is said of the spell they are in, by the yard's own
+    /// times: a prompt does not begin one, and where a time is missing the
+    /// act is said. A yard that refused to say is asked by its next
+    /// connection alone.
+    #[test]
+    fn a_crew_member_s_act_is_said_of_the_spell_it_is_of() {
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        state.crew = vec![member("yardmaster", "running", "idle")];
+        let (mut m, _) = Model::new(state.clone(), Mode::Chat, None);
+        m.select(Selected::Conversation("yardmaster".into()));
+        assert_eq!(m.crew_act_of(), None);
+        let status = |m: &mut Model, seq: u64, status: &str, at: &str| {
+            let mut e = event(
+                seq,
+                "crew_status",
+                "",
+                json!({"crew": "yardmaster", "status": status}),
+            );
+            e.at = at.into();
+            m.event(&e);
+        };
+        let said = |m: &Model, at: &str| {
+            let act = api::SessionAction {
+                text: "Running go".into(),
+                at: at.into(),
+            };
+            m.crew_act("yardmaster", act).is_some()
+        };
+        let long_ago = "2026-10-08T08:00:00Z";
+        status(&mut m, 21, "working", "");
+        assert_eq!(m.crew_act_of().as_deref(), Some("yardmaster"));
+        assert!(said(&m, long_ago), "a spell with no time");
+        status(&mut m, 22, "idle", "2026-10-08T09:00:00Z");
+        status(&mut m, 23, "working", "2026-10-08T09:30:00.5Z");
+        // Said again by the yard, and a prompt in its midst: one spell.
+        status(&mut m, 24, "working", "2026-10-08T09:40:00Z");
+        status(&mut m, 25, "blocked", "2026-10-08T09:50:00Z");
+        assert_eq!(m.crew_act_of(), None);
+        status(&mut m, 26, "working", "2026-10-08T09:51:00Z");
+        for (at, is) in [
+            (long_ago, false),
+            ("2026-10-08T09:29:29Z", false),
+            // The threshold keeps its fractional seconds: this is 30.5 s
+            // before the spell, which must not round down to 30.
+            ("2026-10-08T09:29:30Z", false),
+            ("2026-10-08T09:29:31Z", true),
+            ("2026-10-08T11:31:00+02:00", true),
+            ("", true),
+            ("yesterday", true),
+        ] {
+            assert_eq!(said(&m, at), is, "{at:?}");
+        }
+        assert_eq!(
+            m.crew_act("yardmaster", api::SessionAction::default()),
+            None
+        );
+
+        m.crew_act_refused();
+        assert_eq!(m.crew_act_of(), None);
+        state.crew = vec![member("yardmaster", "running", "working")];
+        let (m, _) = m.resumed(state, Mode::Chat);
+        assert_eq!(m.crew_act_of().as_deref(), Some("yardmaster"));
     }
 
     #[test]
@@ -21663,11 +22752,13 @@ mod tests {
                         label: "A".into(),
                         consequence: "a".into(),
                         file: Some(txt.clone()),
+                        note_required: false,
                     },
                     crate::api::AskOption {
                         label: "B".into(),
                         consequence: "b".into(),
                         file: None,
+                        note_required: false,
                     },
                 ],
                 state: "open".into(),
@@ -22414,6 +23505,32 @@ mod tests {
             []
         );
         assert_eq!(m.rows()[0].line, "blocked");
+    }
+
+    /// The lists name every member that waits at a prompt, in the crew's
+    /// order and for the operator's window alone; one at its harness's login
+    /// screen is led through the yard's asks instead.
+    #[test]
+    fn the_blocked_crew_are_named_for_the_operator_alone() {
+        let mut state = yard(&[]);
+        let mut at_login = member("clerk", "running", "blocked");
+        at_login.login_screen = true;
+        state.crew = vec![
+            member("yardmaster", "running", "blocked"),
+            at_login,
+            member("shaper", "running", "idle"),
+            member("brakeman", "stopped", "blocked"),
+            member("assembly", "running", "blocked"),
+        ];
+        let (m, _) = Model::new(state.clone(), Mode::Chat, None);
+        assert!(!m.is_operator());
+        assert!(m.blocked_crew().is_empty());
+        state.operator = "jo".into();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        assert_eq!(m.blocked_crew(), ["yardmaster", "assembly"]);
+        // A yard that reads no screen for the window still has them named.
+        m.screen_refused_down_the_link();
+        assert_eq!(m.blocked_crew(), ["yardmaster", "assembly"]);
     }
 
     #[test]
@@ -23473,6 +24590,7 @@ mod tests {
             true,
             false,
             FlowView::List,
+            false,
         );
         assert_eq!(model.selected(), Some(&Selected::Line("footplate".into())));
         let (model, _) = Model::new_returning(
@@ -23483,6 +24601,7 @@ mod tests {
             false,
             false,
             FlowView::List,
+            false,
         );
         assert_eq!(model.selected(), Some(&Selected::Arrivals));
     }
@@ -23506,8 +24625,11 @@ mod tests {
             false,
             true,
             FlowView::List,
+            false,
         );
         assert!(model.departures());
+        let (back, _) = model.resumed(yard(&[]), Mode::Timetable);
+        assert!(back.departures());
         let (mut m, _) = Model::new(yard(&[]), Mode::Timetable, None);
         m.back_to(Mode::Timetable, None, false, false, true, FlowView::List);
         assert!(m.departures());
@@ -23522,6 +24644,7 @@ mod tests {
                 false,
                 false,
                 view,
+                false,
             );
             assert_eq!(model.flow_view(), view);
             let (mut m, _) = Model::new(yard(&[]), Mode::Timetable, None);
@@ -24317,9 +25440,10 @@ mod tests {
     #[test]
     fn a_sent_mail_stands_pending_until_the_yard_s_own_takes_its_place() {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        let at = hold_clock(&mut m);
         m.select(Selected::Conversation("yardmaster".into()));
         let _ = m.conversation("yardmaster", vec![letter(5, "yardmaster", "jo", "Ready.")]);
-        let pending = m.pending_mail("yardmaster", "yardmaster", "Land it.");
+        let pending = m.pending_mail("yardmaster", "yardmaster", "Land it.", 0);
         assert!(is_pending(pending));
         let texts = |m: &Model| -> Vec<(String, bool)> {
             let rows = m.mail_rows().unwrap();
@@ -24341,9 +25465,19 @@ mod tests {
         let rows = m.mail_rows().unwrap();
         let last = m.entry(&rows, 1, &m.entry_context());
         assert_eq!(stands(&last).as_deref(), Some("Sending…"));
+        // It has just been sent, and what was there has not.
+        assert_eq!(last.rising, Some(pending));
+        assert_eq!(m.entry(&rows, 0, &m.entry_context()).rising, None);
         // The stream tells of the yard's mail: it takes the pending's place.
-        let effects = m.pending_taken(pending);
-        assert!(!effects.is_empty());
+        // The read that follows the yard's yes asks for what came after the
+        // yard's own last mail, so that it has this one.
+        assert_eq!(
+            m.pending_taken(pending),
+            [Effect::Read {
+                name: "yardmaster".into(),
+                after: 5
+            }]
+        );
         let _ = m.conversation(
             "yardmaster",
             vec![letter(6, "jo", "yardmaster", "Land it.")],
@@ -24355,23 +25489,51 @@ mod tests {
                 ("Land it.".to_string(), false)
             ]
         );
-        // The yard's mail that took its place has just settled; the mail
-        // that was there has not.
+        // The yard's mail took its place within its motion, which goes on
+        // under the seq it was sent under: it settles by no fade of its own.
+        // The mail that was there does neither.
         let rows = m.mail_rows().unwrap();
         let ctx = m.entry_context();
-        assert!(m.entry(&rows, 1, &ctx).settled);
+        assert_eq!(m.entry(&rows, 1, &ctx).rising, Some(pending));
+        assert!(!m.entry(&rows, 1, &ctx).settled);
         assert!(!m.entry(&rows, 0, &ctx).settled);
+        *at.lock().unwrap() += Duration::from_millis(SETTLE_MS);
+        assert_eq!(m.entry(&rows, 1, &ctx).rising, None);
+        // The same words read from the yard with nothing sent do not move,
+        // and neither does a letter of another's that arrives.
+        let _ = m.conversation(
+            "yardmaster",
+            vec![
+                letter(7, "jo", "yardmaster", "Land it."),
+                letter(8, "yardmaster", "jo", "Landed."),
+            ],
+        );
+        let rows = m.mail_rows().unwrap();
+        assert_eq!(m.entry(&rows, 2, &ctx).rising, None);
+        assert_eq!(m.entry(&rows, 3, &ctx).rising, None);
+        // One the yard takes after its motion settles, and does not move.
+        // One that answers a letter quotes it while it is on its way.
+        let slow = m.pending_mail("yardmaster", "yardmaster", "Slowly.", 5);
+        let sent = m.entries().pop().unwrap();
+        assert_eq!((sent.seq, sent.pending), (slow, true));
+        assert_eq!(sent.answered_quote.as_deref(), Some("Ready."));
+        *at.lock().unwrap() += Duration::from_millis(RISE_MS);
+        let _ = m.pending_taken(slow);
+        let _ = m.conversation("yardmaster", vec![letter(9, "jo", "yardmaster", "Slowly.")]);
+        let rows = m.mail_rows().unwrap();
+        assert!(m.entry(&rows, 4, &ctx).settled);
+        assert_eq!(m.entry(&rows, 4, &ctx).rising, None);
         // A refusal takes it away.
-        let refused = m.pending_mail("yardmaster", "yardmaster", "Hold it.");
+        let refused = m.pending_mail("yardmaster", "yardmaster", "Hold it.", 0);
         m.pending_refused(refused);
-        assert_eq!(texts(&m).len(), 2);
+        assert_eq!(texts(&m).len(), 5);
         // Taken, and come back in other words (a long text in parts): the
         // read after it settles it all the same.
-        let long = m.pending_mail("yardmaster", "yardmaster", "A long one.");
+        let long = m.pending_mail("yardmaster", "yardmaster", "A long one.", 0);
         let _ = m.pending_taken(long);
         let _ = m.conversation(
             "yardmaster",
-            vec![letter(7, "jo", "yardmaster", "(1/2) A long")],
+            vec![letter(10, "jo", "yardmaster", "(1/2) A long")],
         );
         assert!(texts(&m).iter().all(|(_, pending)| !pending));
     }
@@ -31206,35 +32368,56 @@ mod tests {
         );
         assert_eq!(m.people_pane(), Some(&Selected::Pairing));
 
-        // Known not to be connected to an edge, the yard has that pane too,
-        // which reads nothing; connected, or not known, it has none, and a
-        // reading that says so while it is open takes it away.
+        // Known not to be connected to an edge, the pane shows the steps to a
+        // phone; not known, the pairing alone.
         for (edge, offered) in [
             (None, false),
             (Some(Ok(EdgeStatus::default())), true),
             (Some(Err("no yard answers".to_string())), false),
         ] {
-            m.edge_read(edge.clone());
+            assert_eq!(m.edge_read(edge.clone()), Vec::new());
             assert_eq!(m.edge_offered(), offered, "{edge:?}");
-            assert_eq!(m.show_people(Some(Selected::Edge)), Vec::new());
-            assert_eq!(m.people_pane().is_some(), offered);
+            assert_eq!(m.phone_steps(), offered, "{edge:?}");
         }
         assert_eq!(m.edge_line(), Some(Err("no yard answers")));
         m.edge_read(Some(Ok(EdgeStatus::default())));
         assert_eq!(m.edge_line(), None);
-        m.show_people(Some(Selected::Edge));
-        assert_eq!(m.people_pane(), Some(&Selected::Edge));
-        m.edge_read(Some(Ok(EdgeStatus {
+        // Connected on the way, the steps stay for what follows, with the
+        // pairing read again for its address, and once.
+        let connected = Some(Ok(EdgeStatus {
             connected: true,
             url: "https://my.yardr.dev".into(),
             handle: "jo".into(),
             name: "airy".into(),
-        })));
-        assert_eq!(m.people_pane(), None);
+        }));
+        assert_eq!(m.edge_read(connected.clone()), vec![Effect::Pairing]);
+        assert_eq!(m.edge_read(connected.clone()), Vec::new());
+        assert!(m.phone_steps() && !m.edge_offered());
         assert_eq!(
             m.edge_line(),
             Some(Ok("Connected to my.yardr.dev as jo/airy".to_string()))
         );
+        // A yard lost and found keeps them; the pane opened again does not.
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        state.near = true;
+        state.edge = connected;
+        let (mut m, _) = m.resumed(state, Mode::Decisions);
+        m.show_people(Some(Selected::Pairing));
+        assert!(m.phone_steps());
+        m.show_people(None);
+        m.show_people(Some(Selected::Pairing));
+        assert!(!m.phone_steps());
+        // A yard a phone reaches by an address of its own is connected to
+        // no edge for it.
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        state.near = true;
+        state.own_address = true;
+        state.edge = Some(Ok(EdgeStatus::default()));
+        let (mut own, _) = Model::new(state, Mode::Decisions, None);
+        own.show_people(Some(Selected::Pairing));
+        assert!(!own.edge_offered() && !own.phone_steps());
         // `connect_edge` asks `edge_offered` alone, so it must refuse by
         // itself a window that is not the operator's, or a yard that is
         // not this machine's, whatever was read of the edge.
@@ -31243,10 +32426,8 @@ mod tests {
             state.operator = operator.into();
             state.near = near;
             state.edge = Some(Ok(EdgeStatus::default()));
-            let (mut other, _) = Model::new(state, Mode::Decisions, None);
+            let (other, _) = Model::new(state, Mode::Decisions, None);
             assert!(!other.edge_offered(), "operator {operator:?} near {near}");
-            other.show_people(Some(Selected::Edge));
-            assert_eq!(other.people_pane(), None);
         }
 
         // A yard without the calls keeps the pane, which says the yard is
@@ -33336,6 +34517,7 @@ mod tests {
             false,
             false,
             FlowView::List,
+            false,
         );
         assert_eq!(m.selected(), Some(&card));
         assert!(m.seed().is_empty());
@@ -33391,8 +34573,9 @@ mod tests {
         assert_eq!(m.answer_action("yardr-n8ta", 7, ""), option(2));
         let (mut m, _) = m.resumed(state.clone(), Mode::Decisions);
         assert_eq!(m.current_ask(), Some(("yardr-n8ta".to_string(), 7)));
-        // Until the bead is read again Enter sends nothing at all.
-        assert_eq!(m.answer_action("yardr-n8ta", 7, ""), None);
+        // What was read of the bead stands until it is read again, with the
+        // pick on it.
+        assert_eq!(m.answer_action("yardr-n8ta", 7, ""), option(2));
         m.bead_loaded(bead.clone());
         assert_eq!(m.answer_action("yardr-n8ta", 7, ""), option(2));
         // The ask beside it, on which nothing was picked, stands as it did.
@@ -34079,6 +35262,30 @@ mod tests {
         m.select(Selected::Arrivals);
         m.moved("yd-triage");
         assert_eq!(read(&mut m, &["dropped", "backlog"]), None);
+    }
+
+    /// A card of the history past its first page stays open through a yard
+    /// found again, and the list stands as far as it was opened.
+    #[test]
+    fn a_history_card_past_the_first_page_stays_open_through_a_yard_found_again() {
+        let mut state = yard(&[]);
+        state.asks.decided = Some(
+            (0..DECIDED_PAGE as u64 + 10)
+                .map(|n| decided_ask(&format!("yd-{n}"), 1, "Ready?", "answered", "Yes", "", ""))
+                .collect(),
+        );
+        let (mut m, _) = Model::new(state.clone(), Mode::Decisions, None);
+        m.toggle_decided();
+        m.show_more_decided();
+        let card = m
+            .drawn_decided()
+            .last()
+            .map(|a| Selected::Decided(a.bead.clone(), a.ask))
+            .unwrap();
+        m.select(card.clone());
+        assert_eq!((m.selected(), m.decided_left()), (Some(&card), 0));
+        let (back, _) = m.resumed(state, Mode::Decisions);
+        assert_eq!((back.selected(), back.decided_left()), (Some(&card), 0));
     }
 
     #[test]
@@ -35661,6 +36868,7 @@ mod tests {
             label: label.into(),
             consequence: consequence.into(),
             file: None,
+            note_required: false,
         }
     }
 
@@ -36309,6 +37517,7 @@ mod tests {
             label: label.into(),
             consequence: String::new(),
             file: kind.map(|kind| ask_ref(&blob_hash('f'), kind)),
+            note_required: false,
         };
         let png = Some("image/png");
         let text = Some(ASK_TEXT_TYPE);

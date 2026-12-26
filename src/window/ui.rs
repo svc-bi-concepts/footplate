@@ -49,7 +49,7 @@ pub(crate) fn mono_words(
     let said = div()
         .debug_selector(move || selector.clone())
         .text_size(rems(size))
-        .child(select::verbatim(key, words, selection));
+        .child(select::whole(key, words, selection));
     match select::mono(cx) {
         Some(mono) => said.font_family(mono),
         None => said,

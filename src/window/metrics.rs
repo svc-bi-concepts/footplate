@@ -7,10 +7,19 @@ use gpui::{Div, Pixels, div, prelude::*, px, rems};
 use super::providers;
 use crate::titlebar;
 
-/// How high an image of a mail stands in the conversation, whatever its own
-/// size: the room is there before the image is, so nothing moves under the
-/// reader when it comes.
+/// How high an image of a note or an ask stands, whatever its own size: the
+/// room is there before the image is, so nothing moves under the reader when
+/// it comes.
 pub(crate) const IMAGE_HEIGHT: f32 = 240.;
+
+/// The side of the square tile each picture of a mail stands in, whatever its
+/// own shape, and so before the picture is there: three to a row at the
+/// window's usual width.
+pub(crate) const PICTURE_TILE: f32 = 144.;
+
+/// The room between a tile's edge and its picture, each side, so that the
+/// tile's rounded corners cut nothing of a picture that fills it.
+pub(crate) const PICTURE_TILE_PAD: f32 = 6.;
 
 /// The margin an image open over the window leaves out, each side, in
 /// rems: what its fit is short of the window by.
@@ -174,6 +183,13 @@ pub(crate) fn rail_tile_h(high: f32, tiles: usize) -> f32 {
         true => RAIL_TILE_H,
         false => RAIL_TILE_LOW,
     }
+}
+
+/// Whether the rail has room for the search's tile over its other `tiles` in
+/// a window `high` pixels high, each at its lowest.
+pub(crate) fn rail_has_search(high: f32, tiles: usize) -> bool {
+    let room = high - PANE_HEAD - RAIL_PAD_TOP - RAIL_PAD_FOOT;
+    (tiles + 2) as f32 * RAIL_TILE_LOW <= room
 }
 
 pub(crate) const RAIL_FILL_X: f32 = 6.;
@@ -589,9 +605,9 @@ pub(crate) const MAIL_NEAR_TOP: usize = 12;
 /// goes.
 pub(crate) const LETTER_ACTIONS: f32 = 26.;
 
-/// The trailing gutter of another's letter, in rems: Copy, the two thumbs and
-/// the time stand in it under the pointer, over no word of the letter.
-pub(crate) const LETTER_TRAIL: f32 = 8.;
+/// The trailing gutter of another's letter, in rems: Copy, Reply, the two
+/// thumbs and the time stand in it under the pointer, over no word of the letter.
+pub(crate) const LETTER_TRAIL: f32 = 10.;
 
 /// The least the words keep beside that gutter, in rems.
 const LETTER_WORDS: f32 = 30.;
@@ -681,8 +697,8 @@ mod tests {
     #[test]
     fn a_letter_s_gutter_is_given_only_beside_its_words() {
         for rem in [16., 18., 20.] {
-            assert!(letter_trail_fits(38. * rem, rem));
-            assert!(!letter_trail_fits(38. * rem - 1., rem));
+            assert!(letter_trail_fits(40. * rem, rem));
+            assert!(!letter_trail_fits(40. * rem - 1., rem));
             assert!(letter_trail_fits(letters_column(2000., rem), rem));
         }
         // Beside one's own bubble there is room far sooner, but not in a

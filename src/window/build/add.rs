@@ -8,6 +8,8 @@ use gpui_kit::component::checkbox::Checkbox;
 
 pub(super) const NEW: &str = "New Group…";
 
+const FLOW_CHANGED: &str = "The flow changed. Open it again.";
+
 pub(crate) struct BuildPlus {
     pub(super) depot: String,
     pub(super) flow: String,
@@ -357,7 +359,7 @@ impl WorkerFields {
         let new = self.worker == NEW;
         if new {
             check_name(group)?;
-            if groups.iter().any(|g| g.name == group) {
+            if groups.iter().any(|g| g.name == group) || m.drafts_group(group) {
                 return Err(format!("There is already a group called {group}."));
             }
         } else if !groups
@@ -602,7 +604,13 @@ impl BuildPlus {
             return Err(format!("There is already a stage called {name}."));
         }
         let group = self.chosen(m, cx);
+        // A role the flow names can work it instead, which its panel sets.
+        let by_role = line_draft::saves_whole(flow) && group.is_empty();
+        if by_role && self.fields.worker != NEW {
+            return self.between(flow).map(|()| Vec::new());
+        }
         self.fields.validate(m, &group, cx)?;
+        self.between(flow)?;
         let groups = m.groups().unwrap_or_default();
         // One store flow may serve several bead types in the same depot.
         // Check every binding before creating even the first group or route.
@@ -613,11 +621,13 @@ impl BuildPlus {
         let mut current = false;
         for depot in m.depots() {
             let mut needs_route = false;
-            for binding in depot
-                .flows
-                .iter()
-                .filter(|f| f.source == "store" && f.name == self.flow)
-            {
+            // A flow of a repository is that depot's alone.
+            for binding in depot.flows.iter().filter(|f| match flow.in_store() {
+                true => f.source == "store" && f.name == self.flow,
+                false => {
+                    depot.name == self.depot && f.name == self.flow && f.flow_type == self.flow_type
+                }
+            }) {
                 current |= depot.name == self.depot && binding.flow_type == self.flow_type;
                 let mut covered = false;
                 for r in self.routes(m, &name, &depot.name, &binding.flow_type) {
@@ -636,16 +646,23 @@ impl BuildPlus {
                 missing.push(depot.name.clone());
             }
         }
-        if !current
-            || !flow.stages.windows(2).any(|pair| {
-                pair[0].stage == self.after
-                    && pair[1].stage == self.before
-                    && pair[0].next.contains(&self.before)
-            })
-        {
-            return Err("The flow changed. Open it again.".into());
+        match current {
+            true => Ok(missing),
+            false => Err(FLOW_CHANGED.into()),
         }
-        Ok(missing)
+    }
+
+    /// Whether the two stages the form stands between still follow each other.
+    fn between(&self, flow: &LineFlow) -> Result<(), String> {
+        let stands = flow.stages.windows(2).any(|pair| {
+            pair[0].stage == self.after
+                && pair[1].stage == self.before
+                && pair[0].next.contains(&self.before)
+        });
+        match stands {
+            true => Ok(()),
+            false => Err(FLOW_CHANGED.into()),
+        }
     }
 
     // Clone the stages and serialize both versions only on Add.
@@ -656,7 +673,7 @@ impl BuildPlus {
         let new = self.fields.worker == NEW;
         let options = self.fields.options(m, cx)?;
         let stages = model::insert_stage(&flow.stages, &self.after, &name, &self.before)
-            .ok_or("The flow changed. Open it again.")?;
+            .ok_or(FLOW_CHANGED)?;
         let mut message = format!("{name} added between {} and {}", self.after, self.before);
         if new {
             message.push_str(&format!(", worked by {group}"));
@@ -831,7 +848,7 @@ impl Footplate {
             .and_then(|l| {
                 l.flows
                     .iter()
-                    .find(|f| f.name == flow && f.flow_type == ty && f.in_store())
+                    .find(|f| f.name == flow && f.flow_type == ty && self.flow_changes(f).is_some())
             })
             .and_then(|f| {
                 f.stages
@@ -914,14 +931,20 @@ impl Footplate {
         let Some(flow) = m.line_read_for(&p.depot).and_then(|l| {
             l.flows
                 .iter()
-                .find(|f| f.name == p.flow && f.flow_type == p.flow_type && f.in_store())
+                .find(|f| f.name == p.flow && f.flow_type == p.flow_type)
         }) else {
+            return;
+        };
+        let Some(changes) = self.flow_changes(flow) else {
             return;
         };
         let Ok(add) = p.prepare(m, flow, cx) else {
             return;
         };
-        if self.line_asked() {
+        if changes == LineChanges::Draft {
+            return self.build_add_draft(add, cx);
+        }
+        if changes == LineChanges::Asked {
             let Some(p) = self.build_plus.take() else {
                 return;
             };
@@ -947,6 +970,50 @@ impl Footplate {
             move |client| add.apply(&cli, client),
             cx,
         );
+    }
+
+    /// Puts the stage of the form on the track, to wait for the line's save:
+    /// who works it is made with that, or asked of the yardmaster then.
+    fn build_add_draft(&mut self, add: Addition, cx: &mut Context<Self>) {
+        let (Some(p), Some(m)) = (&self.build_plus, &self.model) else {
+            return;
+        };
+        let group = (add.edit.added.as_ref()).map_or(String::new(), |of| of.group.clone());
+        let stage = add.edit.stage.clone();
+        let asked = match group.is_empty() {
+            true => String::new(),
+            false => model::LineAsked::StageWorked {
+                line: &p.flow,
+                stage: &stage,
+                worker: p.fields.asked(m, &group, cx),
+            }
+            .words(),
+        };
+        let step = line_draft::Step::Added {
+            stage: stage.clone(),
+            after: p.after.clone(),
+            before: p.before.clone(),
+            works: Box::new(line_draft::Works {
+                route: draft::drafted_route(m, &group, p.fields.new_runner()),
+                group,
+                options: add.options,
+                depots: add.depots,
+                asked,
+            }),
+        };
+        let pick = BuildPick {
+            depot: p.depot.clone(),
+            flow: p.flow.clone(),
+            flow_type: p.flow_type.clone(),
+            stage,
+        };
+        self.build_plus = None;
+        self.draft_take(&pick.depot, &pick.flow_type, step, cx);
+        self.build_pick = Some(pick);
+        let (focus, handle) = (self.focus.clone(), self.handle);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, w, cx| w.focus(&focus, cx));
+        });
     }
 
     /// The fields of `form`, where it stands.
@@ -1169,7 +1236,14 @@ impl Footplate {
         }
         Some(
             block
-                .child(self.build_naming_foot(says, p.fields.sending, add, palette, cx))
+                .child(self.build_naming_foot(
+                    says,
+                    p.fields.sending,
+                    self.flow_act(flow, "Add"),
+                    add,
+                    palette,
+                    cx,
+                ))
                 .children(self.build_ready_list(palette, cx)),
         )
     }

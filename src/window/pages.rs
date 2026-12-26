@@ -92,6 +92,10 @@ pub(crate) const EMPTY: &str = "An agent publishes one with yardr page publish."
 /// as it started gives it one.
 pub(crate) const FIRST_TIME: &str = "The first time, open the address yardr web serve printed.";
 
+/// The two lines as they stand beside a button that does it.
+const FIRST_TIME_HERE: &str = "The first time, the browser has to be let in to the yard’s view.";
+const VIEW_DOWN: &str = "The yard’s web view is not running.";
+
 /// What a page the yard does not answer for the window's user says: one
 /// private to another is missing to them, as one that is not there.
 pub(crate) const MISSING: &str = "This page is missing.";
@@ -968,6 +972,7 @@ impl Footplate {
     /// as; one sheet stands at a time, so the settings and the Yard view
     /// shut.
     pub(crate) fn toggle_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         self.shut_menu();
         let opening = !self.pages_shown();
         if opening && (self.model.is_none() || self.down.is_some()) {
@@ -1242,6 +1247,7 @@ impl Footplate {
     /// it, and reads it: one the yard does not answer for the window's user
     /// shows as missing.
     pub(crate) fn open_page(&mut self, id: String, cx: &mut Context<Self>) {
+        self.screen_open = None;
         let stayed = std::mem::take(&mut self.pages.stayed);
         if self.pages.picked.as_ref() != Some(&id) || stayed.version {
             self.pages.version = None;
@@ -1661,6 +1667,12 @@ impl Footplate {
             || self.show_keys
             || self.about.is_some()
             || self.form_over()
+            || self.feedback.is_some()
+            || self.search.is_some()
+            || self
+                .dialog_left
+                .upgrade()
+                .is_some_and(|left| left.borrow().is_some())
             || self.providers_menu.is_some()
             || self.open_menu.is_some()
             || self.usage_shown()
@@ -2017,12 +2029,23 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let list = self.pages_list(palette, cx);
         vec![
-            self.column_sized(AGENTS_LIST, list, palette, top, window, cx)
-                .into_any_element(),
+            self.pages_column(palette, top, window, cx),
             self.page_pane(palette, window, cx).into_any_element(),
         ]
+    }
+
+    /// The sheet's list column alone.
+    pub(crate) fn pages_column(
+        &self,
+        palette: Palette,
+        top: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let list = self.pages_list(palette, cx);
+        self.column_sized(AGENTS_LIST, list, palette, top, window, cx)
+            .into_any_element()
     }
 
     /// The list column's body: a row for each page, newest first, its title
@@ -2394,7 +2417,7 @@ impl Footplate {
         for file in &note.files {
             files = files.child(match page_file(file) {
                 true => self
-                    .page_open_row(file, engine, self.page_host_url(&page.id), palette)
+                    .page_open_row(file, engine, self.page_host_url(&page.id), palette, cx)
                     .into_any_element(),
                 false => self
                     .picture(file, false, false, palette, cx)
@@ -3025,11 +3048,12 @@ impl Footplate {
     /// Where the system's web view is held back (a Mac's or Windows'
     /// build not proved, Linux's WPE missing, old, unsandboxed or not
     /// proved) the sentence that says so stands under it; for a window not
-    /// the operator's that sentence stands alone, since such a window has no
+    /// the operator's, where the page has no address of its own, a sentence stands alone, since such a window has no
     /// way to the page in a browser.
     ///
     /// Where the page's row has a host (`host`, its address), Open in Browser
-    /// goes there, with neither line nor sentence: the view is not needed.
+    /// goes there, in any window, with no line: the view is not needed. The
+    /// sentence under it still says why the page is not drawn here.
     ///
     /// A deck has Present after it: the same address at its first slide, so
     /// that the two never disagree about where the page opens.
@@ -3039,11 +3063,12 @@ impl Footplate {
         engine: &Engine,
         host: Option<String>,
         palette: Palette,
+        cx: &mut Context<Self>,
     ) -> Div {
         let hash = file.hash.clone();
         let named = |id: &str| format!("{id} {hash}");
         let build = match engine {
-            Engine::Held(held) if host.is_none() => Some(held),
+            Engine::Held(held) => Some(held),
             _ => None,
         };
         let row = div()
@@ -3055,7 +3080,7 @@ impl Footplate {
             .flex_col()
             .gap_1();
         let operator = self.model.as_ref().is_some_and(Model::is_operator);
-        if let Some(build) = build.filter(|_| !operator) {
+        if let Some(build) = build.filter(|_| host.is_none() && !operator) {
             return row.child(setting_note(
                 &named("page no fallback"),
                 no_fallback(build),
@@ -3069,10 +3094,29 @@ impl Footplate {
         let unset = host.is_none() && self.view_base().is_none();
         let url = host.or_else(|| self.page_open_url(&hash));
         let present = is_deck(file).then(|| url.as_ref().map(|url| format!("{url}#s1")));
-        let line = match &gate {
-            Some(Ok(())) => Some((named("page first time"), FIRST_TIME.to_string())),
-            Some(Err(why)) => Some((named("page held"), why.clone())),
-            None => None,
+        // What a person would else run for it on the yard's machine.
+        let mend = match (&gate, &self.pages.view_as) {
+            (Some(Ok(())), _) => self.mend_button(
+                named("page let in"),
+                "Let This Browser In",
+                super::mend::Mend::Browser,
+                cx,
+            ),
+            // One that answers as nobody's runs already.
+            (Some(Err(_)), ViewAs::Read(_, None)) => self.mend_button(
+                named("page start view"),
+                "Start",
+                super::mend::Mend::WebView,
+                cx,
+            ),
+            _ => None,
+        };
+        let line = match (&gate, mend.is_some()) {
+            (Some(Ok(())), true) => Some((named("page first time"), FIRST_TIME_HERE.to_string())),
+            (Some(Ok(())), false) => Some((named("page first time"), FIRST_TIME.to_string())),
+            (Some(Err(_)), true) => Some((named("page held"), VIEW_DOWN.to_string())),
+            (Some(Err(why)), false) => Some((named("page held"), why.clone())),
+            (None, _) => None,
         };
         let (name, said) = file_words(file);
         let button = |id: &str, label: &'static str, url: Option<String>| {
@@ -3121,6 +3165,7 @@ impl Footplate {
             build.map(|build| setting_note(&named("page held back"), held_back(build), palette)),
         )
         .children(line.map(|(selector, line)| setting_note(&selector, line, palette)))
+        .children(mend.map(|button| div().flex().child(in_row(button))))
         .when(unset, |el| {
             el.child(div().ml(rems(-0.5)).child(
                 in_row(button_plain(named("page set address"), "Set Web Address…")).on_click(
@@ -3322,8 +3367,8 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
 
 /// What the Pages shots pose the engine as, on any system: a Mac's WebKit
 /// not proved for the deck's row, and for Linux's own check the build being
-/// checked, or a check that could not run because `/dev/net/tun` is not
-/// open. None for any other shot. A debug build's
+/// checked, or a check that could not run until the computer restarts.
+/// None for any other shot. A debug build's
 /// alone.
 #[cfg(debug_assertions)]
 pub(crate) fn shot_engine() -> Option<Engine> {
@@ -3333,7 +3378,7 @@ pub(crate) fn shot_engine() -> Option<Engine> {
         Ok("pages-checking") => Some(Engine::Held(Held::Checking("2.54.6".into()))),
         Ok("pages-check-failed") => Some(Engine::Held(Held::CheckBlocked(
             "2.54.6".into(),
-            crate::wpe::Blocked::TunClosed,
+            crate::wpe::Blocked::Restart,
         ))),
         _ => None,
     }
@@ -3546,6 +3591,12 @@ mod tests {
                 Some(Held::CheckBlocked("2.54.6".into(), Blocked::TunClosed)),
                 format!("{could_not}: /dev/net/tun is not open to you, so the page opens in your browser."),
                 format!("{could_not}: /dev/net/tun is not open to you, {operator_only}."),
+            ),
+            (
+                Proving::Ended(ProofEnd::Blocked(Blocked::Restart)),
+                Some(Held::CheckBlocked("2.54.6".into(), Blocked::Restart)),
+                format!("{could_not}: the computer needs a restart to finish a system update, so the page opens in your browser."),
+                format!("{could_not}: the computer needs a restart to finish a system update, {operator_only}."),
             ),
             (
                 Proving::Ended(ProofEnd::Blocked(Blocked::UsernsOff)),

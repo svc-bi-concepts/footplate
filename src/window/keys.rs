@@ -50,6 +50,9 @@ pub(crate) fn extra(mac: bool) -> Vec<Extra> {
         all("secondary-k", super::GoTo),
         // A painted page keeps the keys it had.
         at("secondary-k", gpui::NoAction, PAGE_WEB_CONTEXT),
+        // Not the key of Go to…, which was there first.
+        all("secondary-shift-f", super::SearchYard),
+        at("secondary-shift-f", gpui::NoAction, PAGE_WEB_CONTEXT),
         all("secondary-n", super::NewYard),
         at("secondary-n", gpui::NoAction, PAGE_WEB_CONTEXT),
         all("secondary-j", super::NextWaiting),
@@ -126,6 +129,23 @@ pub(crate) const KEYS_CONTEXT: &str = "FootplateKeys";
 /// card itself takes the pick and approval keys.
 pub(crate) const THREAD_CONTEXT: &str = "FootplateThread";
 pub(crate) const INLINE_CONTEXT: &str = "FootplateInline";
+
+/// The popover of a crew member's switch, over its conversation: Tab and the
+/// arrows walk its Selects, each of which has its own keys while it is
+/// focused, and Enter is Switch. The window's esc shuts it.
+pub(crate) const CREW_RUN_CONTEXT: &str = "FootplateCrewRun";
+
+/// The key of what a crew member runs on, where it may be switched.
+pub(crate) const RUN_KEY: &str = "secondary-shift-m";
+
+/// [`RUN_KEY`]'s row of the sheet.
+pub(super) fn run_keys(mac: bool) -> Vec<Row> {
+    vec![row(
+        RUN_KEY,
+        "what the crew member runs on: its model, effort and harness",
+        mac,
+    )]
+}
 
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = footplate, no_json)]
@@ -373,7 +393,8 @@ pub(crate) enum KeysView {
     Grants,
     Teammates,
     Pairing,
-    Edge,
+    /// Pair a phone while it shows "Use It From Your Phone".
+    Phone,
     Yard,
     Timetable,
     /// Build, which draws no list: no row is stepped, and the yardmaster's
@@ -567,12 +588,18 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ("escape", "back to what was open"),
             ("?", "show these shortcuts"),
         ],
-        KeysView::Edge => vec![
-            ("enter", "connect, or open the page to approve on"),
+        KeysView::Phone => vec![
+            (
+                "enter",
+                "the filled button: make an account, connect, or open the page to approve on",
+            ),
             (
                 "escape",
                 "stop a connect that waits, then back to what was open",
             ),
+            ("h", "you have the account, then the app"),
+            ("i", "type the phone's name in"),
+            ("s", "start the yard with this computer"),
             ("tab · shift-tab", "next, previous page"),
             ("pageup · pagedown", "scroll by a page"),
             ("?", "show these shortcuts"),
@@ -669,7 +696,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             | KeysView::Grants
             | KeysView::Teammates
             | KeysView::Pairing
-            | KeysView::Edge
+            | KeysView::Phone
             | KeysView::Pages
             | KeysView::PagesHosted
             | KeysView::PagesFallback
@@ -743,7 +770,7 @@ mod tests {
         KeysView::Grants,
         KeysView::Teammates,
         KeysView::Pairing,
-        KeysView::Edge,
+        KeysView::Phone,
         KeysView::Yard,
         KeysView::Timetable,
         KeysView::Build,

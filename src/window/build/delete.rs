@@ -152,6 +152,7 @@ impl Footplate {
                     this.select(at.clone(), window, cx);
                     this.set_flow_view(FlowView::Build, cx);
                 }),
+                more: super::super::agents::MenuMore::default(),
             },
             MenuEntry {
                 selector: format!("{key} menu delete"),
@@ -164,6 +165,7 @@ impl Footplate {
                     this.next_act();
                     this.build_delete_line(&gone, cx);
                 }),
+                more: super::super::agents::MenuMore::default(),
             },
         ];
         // A line of the repository's has its name there.
@@ -179,6 +181,7 @@ impl Footplate {
                     act: Box::new(move |this, window, cx| {
                         this.build_rename_line_in(named.clone(), window, cx);
                     }),
+                    more: super::super::agents::MenuMore::default(),
                 },
             );
         }

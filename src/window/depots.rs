@@ -358,6 +358,7 @@ impl Footplate {
             danger: word == "remove",
             disabled,
             act,
+            more: super::agents::MenuMore::default(),
         };
         let [edited, shown, removed] = [name; 3].map(str::to_string);
         Some(vec![

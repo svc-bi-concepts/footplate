@@ -41,8 +41,8 @@ pub(crate) enum Layer {
     Assign,
     /// What is asked or done about a bead of All Yards, in its dialog.
     Triage,
-    /// A session's screen.
-    Screen,
+    /// The search box, in its dialog.
+    Search,
     /// A ⋯ menu, or one at the pointer.
     Menu,
     /// A picture at its full size.
@@ -54,6 +54,10 @@ pub(crate) enum Layer {
     GoTo,
     /// The usage panel at the rail's foot.
     Usage,
+    /// A session's screen, in the place of the pane.
+    Screen,
+    /// What a crew member is to run on, over its conversation.
+    CrewRun,
     /// The form of a new line, in Build or over Lines' Overview.
     NewLine,
     /// The form of Build's "+".
@@ -111,6 +115,8 @@ impl Layer {
                 | Layer::BuildRename
                 | Layer::BuildEditor
                 | Layer::GroupPrompt
+                // Beside Build alone: over a conversation it has its place.
+                | Layer::Screen
         )
     }
 }
@@ -118,7 +124,7 @@ impl Layer {
 impl Footplate {
     /// Each layer and whether it stands, the nearest to the person first: the
     /// order Esc leaves them in (`leave_step`).
-    pub(crate) fn layers_standing(&self) -> [(Layer, bool); 40] {
+    pub(crate) fn layers_standing(&self) -> [(Layer, bool); 42] {
         let yard = self.agents_shown() && !self.settings_open;
         let on = |entry| yard && self.yard_entry() == entry;
         let away = self.down.is_some() && !self.reconnecting();
@@ -142,7 +148,7 @@ impl Footplate {
             (Layer::NewGroup, self.new_group.is_some()),
             (Layer::Assign, self.assign.is_some()),
             (Layer::Triage, self.triage.form.is_some()),
-            (Layer::Screen, self.screen_open.is_some()),
+            (Layer::Search, self.search.is_some()),
             (
                 Layer::Menu,
                 self.open_menu.is_some() || self.picture_menu.is_some(),
@@ -152,6 +158,8 @@ impl Footplate {
             (Layer::Switcher, self.switching.is_some()),
             (Layer::GoTo, self.going.is_some()),
             (Layer::Usage, self.usage_shown()),
+            (Layer::Screen, self.screen_open.is_some()),
+            (Layer::CrewRun, self.crew_run.is_some()),
             (Layer::NewLine, in_view && self.new_line_form().is_some()),
             (
                 Layer::BuildPlus,
@@ -268,7 +276,9 @@ impl Footplate {
             | Layer::NewGroup
             | Layer::Assign
             | Layer::Triage
+            | Layer::Search
             | Layer::Screen
+            | Layer::CrewRun
             | Layer::Menu
             | Layer::Image
             | Layer::StopQuestion
@@ -321,6 +331,8 @@ impl Footplate {
             super::Approve, super::Decline, super::Dismiss, super::DismissAll,
             super::AskAbout, super::Expand, super::FocusWords, super::OpenMenu,
         );
+        // Its own menu is shut by the key that opened it.
+        let root = only!(root, [None, Some(Menu)] => super::ShowRun);
         macro_rules! beside {
             ($root:expr => $($act:ty),* $(,)?) => {
                 $root$(.capture_action(cx.listener(|this, _: &$act, window, cx| {

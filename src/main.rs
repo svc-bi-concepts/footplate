@@ -46,6 +46,9 @@ mod e2e;
 mod fake;
 mod feedback;
 mod fetch;
+mod grid;
+mod line_draft;
+mod line_repo;
 mod log;
 mod markdown;
 mod model;
@@ -58,6 +61,7 @@ mod plugins;
 mod netns;
 mod notify;
 mod pake;
+mod release;
 mod save;
 mod select;
 mod session;
@@ -181,6 +185,7 @@ gpui_kit::assets::icon_assets!(
         Link,
         MessageCircle,
         Paperclip,
+        Reply,
         Scan,
         UserPlus,
         ZoomIn,

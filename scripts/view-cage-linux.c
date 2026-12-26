@@ -3,6 +3,7 @@
 // Return zero for access and errno for failure. Fork is informational.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -63,6 +64,41 @@ static int shell(int *fork_error) {
     return count == sizeof(error) && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? error : -1;
 }
 
+// The Vulkan devices this cage offers a view, as "type name; ...", through
+// the loader wgpu opens. The few Vulkan types are declared here, so the
+// proof needs no Vulkan headers.
+static void vulkan_devices(char *out, size_t size) {
+    static const char *types[] = {"other", "integrated", "discrete", "virtual", "software"};
+    // VkInstanceCreateInfo, structure type 1, asking for nothing.
+    struct { int type; const void *next; int flags; const void *app; unsigned layers;
+             const void *layer; unsigned extensions; const void *extension; } info = { .type = 1 };
+    snprintf(out, size, "none");
+    void *library = dlopen("libvulkan.so.1", RTLD_NOW);
+    if (!library) return;
+    int (*create)(const void *, const void *, void **) = dlsym(library, "vkCreateInstance");
+    int (*list)(void *, unsigned *, void **) = dlsym(library, "vkEnumeratePhysicalDevices");
+    void (*describe)(void *, void *) = dlsym(library, "vkGetPhysicalDeviceProperties");
+    void *instance, *devices[8];
+    unsigned count = 8;
+    if (!create || !list || !describe || create(&info, NULL, &instance) != 0 ||
+        list(instance, &count, devices) < 0) return;
+    size_t used = 0;
+    for (unsigned i = 0; i < count; i++) {
+        // VkPhysicalDeviceProperties: four ids, the type and the name, then
+        // limits the driver fills in and the probe does not read.
+        struct { unsigned ids[4], type; char name[256]; _Alignas(8) char limits[4096]; }
+            device = {0};
+        describe(devices[i], &device);
+        // Only what a JSON string can hold as it is.
+        for (char *p = device.name; p < device.name + sizeof(device.name) && *p; p++)
+            if (*p < ' ' || *p > '~' || *p == '"' || *p == '\\') *p = ' ';
+        int wrote = snprintf(out + used, size - used, "%s%s %.80s", used ? "; " : "",
+            types[device.type < 5 ? device.type : 0], device.name);
+        if (wrote < 0 || (size_t)wrote >= size - used) return;
+        used += wrote;
+    }
+}
+
 static int line(FILE *file, char *path) {
     if (!fgets(path, PATH_MAX, file) || !strchr(path, '\n')) return 0;
     path[strcspn(path, "\n")] = 0;
@@ -94,16 +130,17 @@ int main(void) {
 #else
     int userns = ENOSYS; // The Mac gate builds the probe. This cannot pass the proof.
 #endif
-    char header[512];
+    char vulkan[768], header[1536];
+    vulkan_devices(vulkan, sizeof(vulkan));
     int length = snprintf(header, sizeof(header),
         "{\"api\":\"lines-v1\",\"id\":1,\"size\":[1,1],\"probe\":{"
         "\"tcp\":%d,\"home\":%d,\"runtime\":%d,\"x11_dir\":%d,\"x11\":%d,"
         "\"wayland\":%d,\"write\":%d,\"fork\":%d,\"shell\":%d,\"render\":%d,"
-        "\"device\":%d,\"outside\":%d,\"userns\":%d}}",
+        "\"device\":%d,\"outside\":%d,\"userns\":%d,\"vulkan\":\"%s\"}}",
         network, access_file(home, O_RDONLY), access_file(runtime, O_RDONLY),
         access_file("/tmp/.X11-unix", O_RDONLY), display(x11), display(wayland),
         access_file("/view/write-test", O_CREAT | O_EXCL | O_WRONLY),
-        fork_error, shell_error, render, device_error, outside_error, userns);
+        fork_error, shell_error, render, device_error, outside_error, userns, vulkan);
     if (length <= 0 || (size_t)length >= sizeof(header)) return 1;
     unsigned char prefix[] = {length & 255, (length >> 8) & 255, 0, 0};
     unsigned char pixel[] = {0, 0, 0, 255};

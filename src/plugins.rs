@@ -2,7 +2,7 @@
 //! the install proofs. A package must match its signed catalog entry
 //! before any of its files are expanded.
 
-use crate::{api::Address, fetch};
+use crate::{api::Address, fetch, release};
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -17,21 +17,12 @@ use tempfile::{NamedTempFile, TempDir};
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const RELEASE: &str = "RWSzUPGBbv7MDqH+nnbNmYdOm20UTkuk7eC5e6XuVtYRwZtaEZRlV/WB";
 pub(crate) const MAX: u64 = 25 * 1024 * 1024;
 const INDEX: u64 = 256 * 1024;
 const SIGNATURE: u64 = 8192;
 pub(crate) const UNPACKED: u64 = 128 * 1024 * 1024;
 pub(crate) const FILES: usize = 512;
 pub(crate) const RENDER: &str = "Render.app/Contents/MacOS/render";
-
-fn key() -> &'static str {
-    #[cfg(debug_assertions)]
-    if let Some(k) = option_env!("FOOTPLATE_DEMO_PLUGIN_KEY") {
-        return k;
-    }
-    RELEASE
-}
 
 #[cfg(not(target_os = "linux"))]
 const NO_LAUNCHER: &str = "This build has no launcher for views on this system";
@@ -197,12 +188,11 @@ fn compatible(platform: &str, os: &str, arch: &str) -> bool {
 }
 
 fn verify(data: &[u8], sig: &[u8], pin: &str) -> Result<Vec<Entry>> {
-    use minisign_verify::{PublicKey, Signature};
-    let signature =
-        Signature::decode(std::str::from_utf8(sig)?).map_err(|_| "Invalid view signature.")?;
-    PublicKey::from_base64(pin)?
-        .verify(data, &signature, false)
-        .map_err(|_| "Could not verify the view signature.")?;
+    release::minisign(data, sig, pin).map_err(|refused| match refused {
+        release::Refusal::Other(why) => why,
+        release::Refusal::Signature => "Invalid view signature.".into(),
+        release::Refusal::Unverified => "Could not verify the view signature.".into(),
+    })?;
     let c: Catalog = serde_json::from_slice(data)?;
     let mut seen = HashSet::new();
     if c.catalog != 1
@@ -226,7 +216,7 @@ pub fn available() -> Result<Vec<Entry>> {
     let list = verify(
         &get("catalog.json", INDEX, NO_CATALOG)?,
         &get("catalog.json.minisig", SIGNATURE, NO_CATALOG)?,
-        key(),
+        release::key(),
     )?;
     Ok(list
         .into_iter()
@@ -281,7 +271,13 @@ pub(crate) fn checked<'a>(
 }
 
 pub fn inspect(path: &Path) -> Result<Entry> {
-    Ok(checked(&read(path, MAX)?, key(), env::consts::OS, env::consts::ARCH)?.0)
+    Ok(checked(
+        &read(path, MAX)?,
+        release::key(),
+        env::consts::OS,
+        env::consts::ARCH,
+    )?
+    .0)
 }
 
 /// The names a package may hold. Linux's are the executable and its
@@ -427,7 +423,7 @@ struct Packages<'a> {
 
 fn packages() -> Packages<'static> {
     Packages {
-        pin: key(),
+        pin: release::key(),
         os: env::consts::OS,
         arch: env::consts::ARCH,
     }
@@ -957,6 +953,7 @@ pub(crate) fn shot_view() -> Arc<Plugin> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::release::RELEASE;
 
     #[test]
     fn a_failed_fetch_names_the_list_or_the_view() {
@@ -1265,7 +1262,26 @@ pub(crate) mod tests {
     }
     #[test]
     fn rejects_tampering_wrong_signer_and_unsafe_paths() {
-        assert!(checked(NEW, RELEASE, "linux", "x86_64").is_err());
+        // The check is release's, and the words for it are a view's.
+        assert_eq!(
+            verify(b"{}", b"no signature", TEST)
+                .unwrap_err()
+                .to_string(),
+            "Invalid view signature."
+        );
+        // One that is not text keeps the words of what read it.
+        assert!(
+            verify(b"{}", &[0xff], TEST)
+                .unwrap_err()
+                .to_string()
+                .starts_with("invalid utf-8")
+        );
+        assert_eq!(
+            checked(NEW, RELEASE, "linux", "x86_64")
+                .unwrap_err()
+                .to_string(),
+            "Could not verify the view signature."
+        );
         for i in [0, 10, 15, 19, 45, NEW.len() - 1] {
             let mut bad = NEW.to_vec();
             bad[i] ^= 1;

@@ -1496,7 +1496,7 @@ impl Footplate {
                 block = block.child(self.picture(file, false, once, p, cx));
             }
             if once {
-                block = block.child(self.note_view_sentence(ix, p));
+                block = block.child(self.note_view_sentence(ix, p, cx));
             }
             body = body.child(timeline_item(block, first, last, false, full, p));
         }

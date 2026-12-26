@@ -251,14 +251,13 @@ impl Footplate {
         self.build_start_rename(pick, window, cx);
     }
 
-    /// The store flow `pick` names, as the line read it, where this window
-    /// may change it from Build (`line_changes`).
+    /// The flow `pick` names, as the line shows it, where this window may
+    /// change its stages from Build (`flow_changes`).
     pub(super) fn renamable(&self, pick: &BuildPick) -> Option<&LineFlow> {
         let model = self.model.as_ref()?;
-        self.line_changes()?;
-        model.line_read_for(&pick.depot)?.flows.iter().find(|flow| {
-            flow.name == pick.flow && flow.flow_type == pick.flow_type && flow.in_store()
-        })
+        (model.line_read_for(&pick.depot)?.flows.iter())
+            .find(|flow| flow.name == pick.flow && flow.flow_type == pick.flow_type)
+            .filter(|flow| self.flow_changes(flow).is_some())
     }
 
     /// Rename on the picked stage's name, or on the line's: opens the field
@@ -466,7 +465,21 @@ impl Footplate {
             return;
         }
         let pick = open.pick.clone();
-        if self.line_asked() {
+        let changes = (self.renamable(&pick)).and_then(|flow| self.flow_changes(flow));
+        if changes == Some(LineChanges::Draft) {
+            self.build_rename = None;
+            window.focus(&self.focus.clone(), cx);
+            let step = line_draft::Step::Renamed {
+                from: pick.stage.clone(),
+                to: typed.clone(),
+            };
+            self.draft_take(&pick.depot, &pick.flow_type, step, cx);
+            if let Some(open) = self.build_pick.as_mut().filter(|now| **now == pick) {
+                open.stage = typed;
+            }
+            return;
+        }
+        if changes == Some(LineChanges::Asked) {
             self.build_rename = None;
             let asked = model::LineAsked::StageRenamed {
                 line: &pick.flow,
@@ -643,7 +656,12 @@ impl Footplate {
                     .justify_end()
                     .gap_2()
                     .children(self.build_foot_in_view())
-                    .children(rename_buttons(open, self.line_act("Rename"), waits, cx)),
+                    .children(rename_buttons(
+                        open,
+                        self.flow_act(flow, "Rename"),
+                        waits,
+                        cx,
+                    )),
             )
     }
 

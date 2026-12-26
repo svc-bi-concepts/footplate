@@ -122,9 +122,9 @@ machine has (Menlo first, Courier New last), picked by `select::mono`; no
 other face is set anywhere. It is for what is typed or copied as it
 stands: a command, a file, a model, an id. The name of a group, a provider
 or a route is in the window's own face. It is set at the question's size
-for a code alone, the sign-in code of a code card or of the first run's
-login, or the one that connects the yard to its edge, the text the person
-reads off the window and types on another page: the mono face at the code role
+for the value of a code card (a sign-in code or a link's address), for the first run's
+login code and for the one that connects the yard to its edge, the text the person
+reads off the window and types or pastes on another page: the mono face at the code role
 would be small for that, and the question's size is the scale's large one.
 
 The rail's labels are 11 pixels at the usual text size and grow with it
@@ -192,6 +192,11 @@ and the frame stay in pixels.
 - A thread picture stands in a 156 by 96 frame (`THREAD_PIC_W`,
   `THREAD_PIC_H`), the control's radius, the strong border, the side
   ground, the image scaled inside it.
+- A mail's pictures stand as square tiles 144 a side (`PICTURE_TILE`),
+  three to a row at the window's usual width, 8 between, on the side
+  ground (the window's, in the person's own bubble) with the control's
+  radius; each picture whole and centred inside, 6 in from the edge,
+  never larger than its own size.
 - An ask's file side by side with others (a context picture or text, an
   option's tile) takes its share of the card and no less than 200
   (`ASK_TILE_MIN`); a picture stands in a frame 160 high (`ASK_PIC_H`)
@@ -369,10 +374,16 @@ each of them alone in the shot state `pieces` (`gallery`).
   wide, a route's 600), over its row: a title, a line for each setting, and
   a foot that says what Save changes (`4 → 6`), what the yard said and what
   the change weighs, over Cancel and Save.
-- **The About card and the Feedback form are the kit's Dialog.** Each is
+- **The About card, the Feedback form and the search box are the kit's Dialog.** Each is
   modal, takes focus while open and restores it on close, and shuts on
   Esc, its Close or Cancel button, or a press on the backdrop, which shuts
-  Feedback only while nothing is typed in it or once it is sent.
+  Feedback only while nothing is typed in it or once it is sent. The search box
+  is the kit's Command inside it, with no button and no list of footplate's
+  own; what it opens takes the focus, so it restores none. The window behind
+  any of the three is dimmed by one colour, `Palette::dim` (black at 50% in
+  dark, at 30% in light), which the kit has as its `overlay`. Each of the three
+  leaves by fading where it stands: it keeps its size, its place and what it
+  held until it is gone.
 - **A yard is added, paired and signed in to in one Dialog**
   (`src/window/add_yard.rs`), 480 wide (`FORM_WIDE`), over whatever shows. The
   ways to add one are the segmented control at its top; under it each field
@@ -435,6 +446,14 @@ look these two fills are the same.
   colour with whose and when quiet after it. A fold of look-alikes
   (same day, asker and outcome, questions differing only in numbers)
   stands in the same shape, its count (`×4`) at its end.
+
+The search box's row is one line. A bead's mark (`status_mark`) is filled in
+`text` where the bead is open and a hollow ring in `disabled` where it is done:
+no green and no accent, since neither runs nor waits on anyone by being found.
+Its title is `text` where open and `faint` where done, with the words typed in
+it in semibold and `text`; then the depot, the stage's name and the short id,
+quiet, each in a column of its own. The other kinds keep the mark's room, so
+that every name starts at one edge.
 
 A group's head in a list is its title in the meta role, semibold and
 quiet, with its count as a plain numeral after it and, where the group
@@ -522,10 +541,15 @@ The first run has the window to itself and keeps the rule: one column of 440
 with its step (`Step 3 of 7`), its title, its body, which scrolls, and its
 foot, where Finish Later stands at the left and the step's one filled button
 at the right, with Back and the step's other acts before it. The step of what
-the machine needs is a group of a row each, with Install, Open Website or,
+the machine needs asks first which agent the person has, a bezel for each, four
+to a row and all of one size: the name people know in the body role, semibold,
+its program under it in the meta role and `faint`, and `Installed` under that
+where it is. The chosen one is filled with `open`, its edge in `faint`, and
+none is chosen before a press. One that cannot be used is off, with the
+sentence why under the four. Under them is a group of a row each, with Install, Open Website or,
 where yardr names the command to paste, Copy at the row's end. Copy puts that
-command alone on the clipboard. Continue is the filled button once git, herdr
-and a harness are found, and off until then with Check Again beside it.
+command alone on the clipboard. Continue is the filled button once herdr
+and the agent are found, and off until then with Check Again beside it.
 
 ## Lines
 
@@ -741,6 +765,17 @@ with the text) the panel is a page in the track's place, under a quiet button
 with the flow's name that leads back, with where the line is read from at its
 right.
 
+On a yard that takes a line whole, the changes that wait are one row under the
+line's source in the body role: their count, Undo and Discard, both plain, and
+Review…, the view's filled button until a form with an act of its own stands.
+A change that went by itself is said under it in `warn`. A stage that changes
+has its mark (`New`, `Renamed`, `Changed`) as a quiet word after its name. The
+review is a sheet of Build's (`build_layer`), each text a title with its count
+over its lines, and its weight and buttons at the foot. How the yard's line
+stands to the repository's is one more quiet row in the head, with plain
+buttons. Role, At once and Pace are three facts of the panel, in the same rows
+as the others, with Pace a segmented choice.
+
 The panel is on the pane's ground, at the reading width, with 24 of padding
 and 24 between its sections, each under a hairline. Its heading is the
 stage's name in the question role, semibold and whole, with `Stage 3 of 5`
@@ -802,7 +837,7 @@ agents, harness, model, # Agents, permissions and prompt. They are the same
 rows in the panel and in New Group… of Agent Groups. What the yard refuses stands in the form, over its
 buttons, with what was typed. Under them stand the stages of the yard's lines,
 a press on one of which fills in its name and its group. Add writes the stage
-at once. While it stands the stages of the track take no press.
+at once, or puts it with the changes that wait. While it stands the stages of the track take no press.
 
 A new line's form is a card, in the place of the track, of
 All Depots or of the page of a depot with no flow, at that place's own margin:
@@ -962,19 +997,27 @@ A conversation and its composer stand in one centred column of at most 880.
 What another writes is text on the ground, in the read role, with no frame
 and no head where only the two of you write; what the person writes stands at
 the right in a bubble (on `open`, a radius of 14, 16 and 8 of padding)
-no wider than three quarters of the column. A letter's acts (Copy, the thumbs)
+no wider than three quarters of the column. A letter's acts (Copy, Reply, the thumbs)
 and its time stand in the gutter at its right (`LETTER_TRAIL`) under the
 pointer, so that they cover no word and move none; the person's own have
 Copy and the time at the left of the bubble. Where the column has no room
 for them a row under the letter is kept (`LETTER_ACTIONS`). A right press on
-a letter opens them as a menu. A picture in a letter is drawn at its own size
-up to 480 by 240 (`IMAGE_WIDTH`, `IMAGE_HEIGHT`). A day's break is one quiet
+a letter opens them as a menu. A letter's pictures are square tiles; a picture in a
+note is drawn at its own size
+up to 480 by 240 (`IMAGE_WIDTH`, `IMAGE_HEIGHT`). While the member works a
+quiet line at the foot says `Working` after three dots that move, or hold still
+with less motion. A day's break is one quiet
 line in the middle. The composer is one card on `raised` with a radius of 12:
 Attach, the line, and one button, which is voice, send or stop.
 
 A crew member's conversation head carries Context and Screen at its right,
 each a glyph (`button_symbol`), Context on the operator's window alone. While
 the drawer stands on the conversation its button stands selected.
+
+What the member runs on stands in the composer's row, before its button: the
+model in the quiet text and the effort in `faint`, half the row wide at the
+most, cut with an ellipsis. The session's screen has the main area, on the
+terminal's dark ground in either look, with one head of the window's.
 
 The press opens the member's context drawer: the stage drawer's shell
 with two tabs. Its head is a small `crew` chip and `yardmaster's context` in

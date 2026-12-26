@@ -374,9 +374,28 @@ pub struct Settings {
     /// where `general_cards` is.
     #[serde(default)]
     pub auto_upgrade: Option<String>,
+    /// The address the yard's listener stands at, empty where it has none.
+    /// The socket tells it; a device is not told.
+    #[serde(default)]
+    pub hook_addr: String,
 }
 
 impl Settings {
+    /// Whether a phone can reach the yard with no edge between them: its
+    /// listener is off loopback. A public address for its hooks
+    /// (`hook_public_url`) does not say so: what stands there is to pass
+    /// `/hooks/` alone, and a phone pairs at `/user/pair`.
+    pub fn own_address(&self) -> bool {
+        let host = self.hook_addr.rsplit_once(':').map_or("", |(host, _)| host);
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let localhost = host.strip_suffix('.').unwrap_or(host);
+        let loopback = localhost.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback());
+        !self.hook_addr.is_empty() && !loopback
+    }
+
     /// The value of the switch `key`, as [`Client::set_switch`] names it;
     /// `None` where the yard did not tell it.
     pub fn switch(&self, key: &str) -> Option<&str> {
@@ -516,6 +535,107 @@ pub struct CrewMember {
     pub login_screen: bool,
     #[serde(default)]
     pub login_led: bool,
+    /// The harness kind, the model and the effort its config names: each
+    /// empty where it names none, and the yard's default kind or the
+    /// harness's own applies.
+    #[serde(default, deserialize_with = "or_default")]
+    pub kind: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub model: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub effort: String,
+    /// A change of those that not every session of it runs on yet; none
+    /// where none stands, and from a yard from before `PutCrewSettings`.
+    #[serde(default)]
+    pub switch: Option<CrewSwitch>,
+}
+
+/// A change of what a crew member runs on, while its sessions move to it:
+/// when it was made, and by whom.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CrewSwitch {
+    #[serde(default)]
+    pub at: String,
+    #[serde(default)]
+    pub by: String,
+}
+
+/// Everything a session of a crew member runs on, as `PutCrewSettings`
+/// answers it. A text that is empty is not set, or not known to the yard.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CrewRuns {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+    #[serde(default)]
+    pub fallback_model: String,
+    /// The flags the harness starts with, word for word.
+    #[serde(default, deserialize_with = "or_default")]
+    pub args: Vec<String>,
+    /// The kind's permission preset whose flags are exactly `args`; empty
+    /// where none is.
+    #[serde(default)]
+    pub preset: String,
+    /// The subscription it burns, by the word `Providers` has for it.
+    #[serde(default)]
+    pub provider: String,
+    /// The login of each of its sessions, the line session's first.
+    #[serde(default, deserialize_with = "or_default")]
+    pub logins: Vec<CrewLogin>,
+}
+
+/// The login one session of a crew member runs on. It never holds a key.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CrewLogin {
+    /// Whose conversation the session is for; empty for the line session.
+    #[serde(default)]
+    pub user: String,
+    /// How the login reaches the session: `env_file`, `env_command`, `key`
+    /// or `program`; empty where a file that would say cannot be read.
+    #[serde(default)]
+    pub way: String,
+    /// The address it names; empty where that is not known.
+    #[serde(default)]
+    pub account: String,
+}
+
+/// What `PutCrewSettings` answers: what the member's sessions ran on and
+/// what they will. `expect` is the two as the yard wrote them, which a save
+/// gives back: the person confirms the whole of the answer, a field this
+/// window does not know included.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(try_from = "CrewAnswer")]
+pub struct CrewChange {
+    pub was: CrewRuns,
+    pub is: CrewRuns,
+    /// The switch that stands for the change; none for a plan, and where no
+    /// session of the member runs.
+    pub switch: Option<CrewSwitch>,
+    pub expect: Value,
+}
+
+#[derive(Deserialize)]
+struct CrewAnswer {
+    was: Value,
+    is: Value,
+    #[serde(default)]
+    switch: Option<CrewSwitch>,
+}
+
+impl TryFrom<CrewAnswer> for CrewChange {
+    type Error = serde_json::Error;
+
+    fn try_from(answer: CrewAnswer) -> std::result::Result<Self, Self::Error> {
+        Ok(CrewChange {
+            was: CrewRuns::deserialize(&answer.was)?,
+            is: CrewRuns::deserialize(&answer.is)?,
+            switch: answer.switch,
+            expect: json!({"was": answer.was, "is": answer.is}),
+        })
+    }
 }
 
 /// The arrivals board as the yard serves it: the rows in arrival order.
@@ -762,6 +882,17 @@ pub struct LineFlow {
     /// `repo@<commit>`, `repo (directory)`, `pack <name>` or `store`.
     #[serde(default)]
     pub source: String,
+    /// What a save of the flow names as the flow it was read as
+    /// (`PutDepotFlow`'s `read`), to be compared and never taken apart: it
+    /// moves with the flow, with the depot's pointers and with the
+    /// repository's flows. Empty from a yard that saves no flow.
+    #[serde(default)]
+    pub digest: String,
+    /// Every depot and bead type that follows the flow, this one among them:
+    /// a save of it changes them all. Empty from a yard from before the
+    /// field.
+    #[serde(default, deserialize_with = "or_default")]
+    pub governs: Vec<FlowPlace>,
     /// The directory a dir depot's directory flow was read from;
     /// empty on any other flow.
     #[serde(default)]
@@ -800,6 +931,100 @@ impl LineFlow {
     pub fn comes_from(&self, source: &str) -> bool {
         self.source == source || source == "store" && self.in_store()
     }
+}
+
+/// One place a flow governs: a depot's own beads, or with a `type` its beads
+/// of that type.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct FlowPlace {
+    pub depot: String,
+    #[serde(default, rename = "type", deserialize_with = "or_default")]
+    pub bead_type: String,
+}
+
+/// What a flow says of a stage beside its moves: the role that works it, and
+/// how many of its beads run at once and at what pace. A save of a flow
+/// carries the record of every stage, and one left out of it is removed: so
+/// what a later yard adds to a record is kept in `more` and goes back as it
+/// came.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StageRole {
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub role: String,
+    /// How many of the stage's beads run at once; none where it sets no
+    /// number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u64>,
+    /// `off` where the stage waives its seats' conditions; empty where it
+    /// says nothing, which holds the stage to them.
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub pace: String,
+    /// What is said otherwise for some beads, in order, as the yard wrote it.
+    #[serde(
+        default,
+        rename = "for",
+        deserialize_with = "or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub entries: Vec<RoleEntry>,
+    #[serde(flatten)]
+    pub more: Map<String, Value>,
+}
+
+/// One `for` entry of a stage's record: which beads it is of, and the role
+/// and pace it sets for them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoleEntry {
+    pub when: String,
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub role: String,
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub pace: String,
+    #[serde(flatten)]
+    pub more: Map<String, Value>,
+}
+
+/// What one save of a line sends in `PutDepotFlow`: the place it is of, the
+/// flow whole where its moves, stages or roles change, and the stage texts
+/// that change with it. Neither of the two is the call that goes back: with no
+/// type every flow of the depot that has a file in its repository follows that
+/// file again, and with one its beads follow the depot's own flow.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FlowSave {
+    pub depot: String,
+    /// The bead type whose flow it is; empty for the depot's own.
+    pub bead_type: String,
+    /// The digest of the flow as the `Line` gave it, or `none`.
+    pub read: String,
+    /// The flow in the JSON the yard reads; none where the texts alone are
+    /// saved.
+    pub flow: Option<Value>,
+    pub files: Vec<FlowText>,
+}
+
+/// One stage text of a [`FlowSave`], whole, with the digest it was read at:
+/// `none` where the stage had no text, empty from a yard that named none.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FlowText {
+    pub stage: String,
+    pub text: String,
+    pub read: String,
 }
 
 /// The repository file a store flow stands in front of, as the yard reads
@@ -847,6 +1072,17 @@ pub struct LineStage {
     /// The stage's file, or its lack of one, reads other than the repository's.
     #[serde(default)]
     pub differs_from_repo: bool,
+    /// What the flow says of who works the stage; absent where it says
+    /// nothing.
+    #[serde(default)]
+    pub role: Option<StageRole>,
+    /// The depot's own number for the stage, which is in force before the
+    /// flow's; absent where it has none.
+    #[serde(default)]
+    pub depot_max: Option<u64>,
+    /// The depot's own pace for it, likewise.
+    #[serde(default, deserialize_with = "or_default")]
+    pub depot_pace: String,
 }
 
 /// How work in a stage can end, as the flow offers it.
@@ -1366,6 +1602,31 @@ pub struct ProviderKind {
     /// with no list and a yard from before it kept lists.
     #[serde(default)]
     pub models_earlier: String,
+    /// The reasoning efforts the kind takes, lowest first; empty for a kind
+    /// that takes none. None from a yard from before it was sent, which is
+    /// one from before `PutCrewSettings`: the two came together.
+    #[serde(default)]
+    pub efforts: Option<Vec<String>>,
+    /// The permission presets of the kind, in the order a menu shows them.
+    #[serde(default, deserialize_with = "or_default")]
+    pub presets: Vec<ProviderPreset>,
+    /// The models the kind's harness file offers, in use or not: what a
+    /// menu shows where `models` is empty.
+    #[serde(default, deserialize_with = "or_default")]
+    pub offers: Vec<String>,
+}
+
+/// A permission preset of a harness kind: what a session started with it may
+/// do.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderPreset {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    /// Such a session never stops to ask. It says nothing more of what the
+    /// session may do.
+    #[serde(default)]
+    pub strong: bool,
 }
 
 /// A group or a crew member on a kind, with the model it asks for and the
@@ -1691,9 +1952,13 @@ impl GroupConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Route {
     pub id: String,
-    /// The stage whose beads the route takes.
-    #[serde(default)]
+    /// The stage whose beads the route takes; empty where it is a seat's.
+    #[serde(default, deserialize_with = "or_default")]
     pub stage: String,
+    /// The role whose work the route takes, where it is a seat: such a route
+    /// names no stage, and serves each stage whose flow names the role.
+    #[serde(default, deserialize_with = "or_default")]
+    pub role: String,
     /// The bead type it takes; none takes any.
     #[serde(default, rename = "type")]
     pub bead_type: Option<String>,
@@ -2160,6 +2425,18 @@ pub struct Secret {
 pub struct SessionScreen {
     #[serde(default)]
     pub screen: String,
+}
+
+/// What `SessionAction` answers: the latest thing the agent of a running
+/// session did, in the yard's one line, and when. Both are empty where the
+/// yard has nothing to say.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SessionAction {
+    #[serde(default)]
+    pub text: String,
+    /// When the act was written (RFC 3339, as the yard gives it).
+    #[serde(default)]
+    pub at: String,
 }
 
 /// What `TelemetryShow` answers: the switch, the install id, and the exact
@@ -2806,6 +3083,10 @@ pub struct AskOption {
     /// between; none on `You decide`, and on an ask with no files.
     #[serde(default)]
     pub file: Option<BlobRef>,
+    /// The pick needs words with it, as a [`Move`] may need a note; false
+    /// from a yard that does not say.
+    #[serde(default)]
+    pub note_required: bool,
 }
 
 /// One bead an ask is about, a step away from the card.
@@ -2965,6 +3246,59 @@ pub struct BeadNote {
     /// on the whole page and on every other note.
     #[serde(default)]
     pub on: Option<PageAt>,
+}
+
+/// What `Search` found the words in, best first, at most so many of each
+/// kind: `more` beads matched beyond those here. `cut` is a read of the
+/// bodies and notes that the yard ended before it had read every bead.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Found {
+    #[serde(default, deserialize_with = "or_default")]
+    pub beads: Vec<FoundBead>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub depots: Vec<FoundName>,
+    /// The flows that govern a depot: an operator's alone.
+    #[serde(default, deserialize_with = "or_default")]
+    pub lines: Vec<FoundLine>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub crew: Vec<FoundName>,
+    #[serde(default)]
+    pub more: u64,
+    #[serde(default)]
+    pub cut: bool,
+}
+
+/// A bead a search found. `inside` is where a word stands that only the
+/// full read found, `text` for the body and `note` for a note, and empty
+/// where the rest of the bead has every word.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct FoundBead {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub depot: String,
+    #[serde(default)]
+    pub stage: String,
+    /// `open` or `closed`.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default, rename = "in")]
+    pub inside: String,
+}
+
+/// A depot or a crew member a search found.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct FoundName {
+    pub name: String,
+}
+
+/// A flow a search found, and the depot it governs.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct FoundLine {
+    pub name: String,
+    #[serde(default)]
+    pub depot: String,
 }
 
 /// A published page as `Pages` lists it: the page bead's handle and title,
@@ -5870,6 +6204,47 @@ impl Client {
         self.answer("PutStageFile", args)
     }
 
+    /// Saves the flow of a depot or of one of its bead types, the stage texts
+    /// that change with it, or the texts alone, in one write that is in force
+    /// at once, and answers the flow as it now stands, which has another name
+    /// where the place had none of its own before. Anything of it that moved
+    /// since it was read is refused in the yard's words, with nothing
+    /// written. `weighed` is the client's word that its person saw the
+    /// change's weight and passed its gate: the yard refuses a write without
+    /// it. Not a read: a timeout on it may have saved the flow.
+    pub fn put_depot_flow(
+        &self,
+        save: &FlowSave,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<Option<LineFlow>> {
+        let mut args = json!({
+            "depot": save.depot,
+            "read": save.read,
+            "actor": actor,
+        });
+        if !save.bead_type.is_empty() {
+            args["type"] = json!(save.bead_type);
+        }
+        if let Some(flow) = &save.flow {
+            args["flow"] = flow.clone();
+        }
+        if !save.files.is_empty() {
+            let file = |file: &FlowText| {
+                let mut sent = json!({"stage": file.stage, "text": file.text});
+                if !file.read.is_empty() {
+                    sent["read"] = json!(file.read);
+                }
+                sent
+            };
+            args["files"] = save.files.iter().map(file).collect();
+        }
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("PutDepotFlow", args)
+    }
+
     /// Changes a group at once, with no card, as `yardr group set` does on
     /// the yard's machine: `set` writes config keys (`model`, `effort`,
     /// `login_for`) and `unset` removes them; `limit`, where given, is how
@@ -5913,6 +6288,51 @@ impl Client {
             args["weighed"] = json!(true);
         }
         self.answer("PutGroupSettings", args)
+    }
+
+    /// Changes what a crew member runs on, with no card: `set` writes keys
+    /// (`kind`, `model`, `effort`, `provider`), `unset` removes them, and
+    /// `preset` names the permission preset a new kind starts with. With no
+    /// `expect` it is the plan, which saves nothing and answers what the
+    /// member's sessions run on and what they would. With `expect`, that
+    /// answer given back ([`CrewChange::expect`]), it saves, and the yard
+    /// refuses it where anything of the answer reads otherwise by then. More
+    /// than an effort alone is weighty, and a save of it is refused without
+    /// `weighed`. Each running session writes its handoff once it is idle,
+    /// and the next starts on the new settings. Not a read: a timeout on a
+    /// save may have changed the member.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_crew_settings(
+        &self,
+        crew: &str,
+        set: &[(&str, &str)],
+        unset: &[&str],
+        preset: Option<&str>,
+        expect: Option<&Value>,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<CrewChange> {
+        let mut args = json!({ "crew": crew, "actor": actor });
+        if !set.is_empty() {
+            let set: Map<String, Value> = set
+                .iter()
+                .map(|(key, value)| (key.to_string(), json!(value)))
+                .collect();
+            args["set"] = Value::Object(set);
+        }
+        if !unset.is_empty() {
+            args["unset"] = json!(unset);
+        }
+        if let Some(preset) = preset {
+            args["preset"] = json!(preset);
+        }
+        if let Some(expect) = expect {
+            args["expect"] = expect.clone();
+        }
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("PutCrewSettings", args)
     }
 
     /// Sets, adds or removes a yard-default route at once, with no card, as
@@ -6065,6 +6485,15 @@ impl Client {
     /// anywhere.
     pub fn session_screen(&self, session: &str) -> Result<SessionScreen> {
         self.answer("SessionScreen", json!({ "session": session }))
+    }
+
+    /// The latest thing the agent of a running session did: `session` is
+    /// what [`Client::session_screen`] takes. The words are the agent's
+    /// own, so it is the operator's to read, as a screen is, and is drawn
+    /// and never written anywhere. The yard reads it from the harness's
+    /// file at each call, and asks for ten seconds between two.
+    pub fn session_action(&self, session: &str) -> Result<SessionAction> {
+        self.answer("SessionAction", json!({ "session": session }))
     }
 
     /// The yard's telemetry switch with the install id and the exact next
@@ -6359,6 +6788,18 @@ impl Client {
         self.list("OwnBeads", json!({ "user": user, "actor": user }))
     }
 
+    /// The beads, depots, lines and crew members that every one of `words`
+    /// is found in, as `viewer` may read them. With `full` the bodies and
+    /// notes are looked through too, of the open beads and those closed of
+    /// late, and with `all` beside it of every bead. The yard keeps the
+    /// words in no log, and neither does this.
+    pub fn search(&self, words: &str, full: bool, all: bool, viewer: &str) -> Result<Found> {
+        self.answer(
+            "Search",
+            json!({ "words": words, "full": full, "all": all, "viewer": viewer }),
+        )
+    }
+
     /// The published pages `viewer` may read, newest publication first, as
     /// the yard lists them. Over the network, through the edge too, the yard
     /// serves the device's own user and refuses a `viewer` that names
@@ -6619,6 +7060,20 @@ impl Client {
         }
     }
 
+    /// Answers the mail `seq`, one of the user's own, as mail to whoever
+    /// wrote it, with `files` as [`Client::mail`] carries them: the yard reads
+    /// the recipient from the letter and records which one it answers. The
+    /// text is never empty, whatever files go with it. The call has no `on`,
+    /// and the yard refuses an argument it does not know, so none is sent. A
+    /// yard from before the call says it has no such method.
+    pub fn reply_mail(&self, seq: u64, text: &str, actor: &str, files: &[BlobFile]) -> Result<()> {
+        let mut args = json!({ "mail": seq, "message": text, "actor": actor });
+        if !files.is_empty() {
+            args["files"] = json!(files);
+        }
+        self.call("ReplyMail", args).map(drop)
+    }
+
     /// Gives the yard a file: any bytes under the cap, for mail or a note
     /// to carry. What it is the yard reads from the bytes; its name goes
     /// on the mail or the note, not here. A file of up to
@@ -6827,40 +7282,56 @@ impl Client {
     /// [`Error::Silent`] and may be read on, and one that stops in the
     /// middle of an event has ended.
     pub fn events(&self, after: u64, quiet: Duration) -> Result<Events> {
+        self.lines(&format!("/events?after={after}"), quiet, true)
+    }
+
+    /// The stream of a session's screen: the whole of it, then what changes,
+    /// as it changes (docs/api.md of the yardr repository, "A session's pane,
+    /// live"). `session` is as [`Client::session_screen`] takes it, and so
+    /// is who may read it. The yard waits for the first frame before it
+    /// answers, so its answer is waited for [`SCREEN_QUIET`] long and asked
+    /// for once: a yard that does not serve the stream, for whatever reason,
+    /// has the screen read by the call, and a second wait would only hold
+    /// that up.
+    pub fn screen_stream(&self, session: &str) -> Result<ScreenLines> {
+        let path = format!("/screen?session={}", query_value(session));
+        self.lines(&path, SCREEN_QUIET, false)
+    }
+
+    /// Opens the stream at `path`, whose every line is one `T`. Where
+    /// `again`, one the yard is slow to answer is asked for once more.
+    fn lines<T>(&self, path: &str, quiet: Duration, again: bool) -> Result<Lines<T>> {
         if self.sealed() {
-            return self.sealed_events(after, quiet);
+            return self.sealed_lines(path, quiet);
         }
-        let path = format!("/events?after={after}");
-        let (status, body) = self.send(
-            "GET",
-            &path,
-            "Accept: application/x-ndjson\r\n",
-            "",
-            Some(quiet),
-            true,
-        )?;
+        let headers = "Accept: application/x-ndjson\r\n";
+        let (status, body) = match again {
+            true => self.send("GET", path, headers, "", Some(quiet), true)?,
+            false => self
+                .send_once("GET", path, headers, "", Some(quiet), true)
+                .map_err(|err| slow_error(err, true))?,
+        };
         let request = body.request.clone();
         let sent = Sent {
             verb: "GET",
-            path: &path,
+            path,
             limit: Some(quiet),
             request: request.as_deref(),
             status: Some(status),
         };
-        self.events_of(status, body).map_err(|err| sent.failed(err))
+        self.lines_of(status, body).map_err(|err| sent.failed(err))
     }
 
-    /// The events stream of a sealed yard: one marked outer call,
+    /// The stream at `path` of a sealed yard: one marked outer call,
     /// whose answer's records are opened against its call as they
-    /// cross, each event a line of the joined plaintext after its
+    /// cross, each value a line of the joined plaintext after its
     /// sealed head. The stream is waited for as a plain one is, and
     /// a silence, a gap and a truncation are told as a plain one's
     /// are.
-    fn sealed_events(&self, after: u64, quiet: Duration) -> Result<Events> {
-        let path = format!("/events?after={after}");
+    fn sealed_lines<T>(&self, path: &str, quiet: Duration) -> Result<Lines<T>> {
         // A session the yard forgot is founded again once, at once, and
-        // the stream opened on it after the same seq, as a call is sent
-        // again ([`Client::sealed_exchange`]).
+        // the same stream opened on it, as a call is sent again
+        // ([`Client::sealed_exchange`]).
         let mut again = true;
         let (session, call, binding, status, refuser, body) = loop {
             let (session, fresh) = self.sealed_session()?;
@@ -6901,24 +7372,24 @@ impl Client {
         }
         let stop = body.conn.get_ref().event_stop()?;
         let lines = SealedRead::open(body, session, &call, &binding)?;
-        Ok(Events {
-            lines: BufReader::new(Box::new(lines)),
-            line: String::new(),
-            stop,
-        })
+        Ok(Lines::new(Box::new(lines), stop))
     }
 
     /// The stream, from the answer that opens it: its head read, or why it
     /// is none.
-    fn events_of(&self, status: u16, mut body: Body) -> Result<Events> {
+    fn lines_of<T>(&self, status: u16, mut body: Body) -> Result<Lines<T>> {
         // Through the edge, a 403 is the router's noYard where no yard
-        // is ready, not this call's own refusal; of any other shape
-        // today's arm runs, on the status alone.
-        if self.hosted() && status == 403 {
+        // is ready, and a 503, a 504 or a 429 may be its own for the link,
+        // not this call's own refusal; of any other shape today's arm runs,
+        // on the status alone.
+        if self.hosted() && matches!(status, 403 | 429 | 503 | 504) {
+            let refusal = body.refusal.clone();
             let mut bytes = Vec::new();
             body.read_to_end(&mut bytes)
                 .map_err(|err| slow_or_down(err, true))?;
-            if let Some(edge) = no_yard(status, &bytes) {
+            if let Some(edge) = no_yard(status, &bytes)
+                .or_else(|| edge_call_refusal(status, refusal.as_deref(), &bytes))
+            {
                 return Err(edge);
             }
         }
@@ -6928,11 +7399,7 @@ impl Client {
             )));
         }
         let stop = body.conn.get_ref().event_stop()?;
-        Ok(Events {
-            lines: BufReader::new(Box::new(body)),
-            line: String::new(),
-            stop,
-        })
+        Ok(Lines::new(Box::new(body), stop))
     }
 
     /// Which of `me`'s beads were added or closed after `after`
@@ -7261,21 +7728,88 @@ impl Read for SealedRead {
     }
 }
 
-/// The events of a stream, one a line, until it ends.
-pub struct Events {
+/// What a stream says, one `T` a line, until it ends.
+pub struct Lines<T> {
     lines: BufReader<Box<dyn Read + Send>>,
-    /// What is read of the next event: kept over a silence, so that one
+    /// What is read of the next one: kept over a silence, so that one
     /// that stopped mid-line is told from one between two lines.
     line: String,
     stop: EventStop,
+    of: std::marker::PhantomData<fn() -> T>,
 }
 
-impl Events {
+/// The events of the yard's log, as they happen.
+pub type Events = Lines<Event>;
+
+/// The frames of a session's screen, as it changes.
+pub type ScreenLines = Lines<ScreenLine>;
+
+/// How long the stream of a session's screen may say nothing, before its
+/// answer and between two lines: three of the yard's beats, one every five
+/// seconds on a screen that stands still.
+pub const SCREEN_QUIET: Duration = Duration::from_secs(15);
+
+/// One line of the stream of a session's screen: a frame, a beat with none,
+/// or the last, which says why there are no more.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct ScreenLine {
+    /// The yard's milliseconds since the stream's first line. None on the
+    /// last.
+    #[serde(default)]
+    pub at: Option<u64>,
+    /// The size of the whole screen, on a frame that draws all of it.
+    #[serde(default)]
+    pub cols: usize,
+    #[serde(default)]
+    pub rows: usize,
+    /// The frame draws the whole screen, and not what changed.
+    #[serde(default)]
+    pub full: bool,
+    /// The terminal's bytes, in base64. None on a beat.
+    #[serde(default)]
+    frame: Option<String>,
+    /// The session is over, or shows no more, and why, for a person.
+    #[serde(default)]
+    pub ended: Option<String>,
+}
+
+impl ScreenLine {
+    /// The frame's bytes, where the line carries one that can be read.
+    pub fn frame(&self) -> Option<Vec<u8>> {
+        BASE64.decode(self.frame.as_deref()?).ok()
+    }
+}
+
+/// `value` as it stands in a request's query: what is no letter, digit or one
+/// of `-._~` goes as its bytes in hex.
+fn query_value(value: &str) -> String {
+    let mut said = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                said.push(char::from(byte));
+            }
+            _ => said.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    said
+}
+
+impl<T> Lines<T> {
+    fn new(lines: Box<dyn Read + Send>, stop: EventStop) -> Lines<T> {
+        Lines {
+            lines: BufReader::new(lines),
+            line: String::new(),
+            stop,
+            of: std::marker::PhantomData,
+        }
+    }
+
     pub fn stop_handle(&self) -> EventStop {
         self.stop.clone()
     }
 
-    /// Waits `quiet` long for each event from here on, in place of what
+    /// Waits `quiet` long for each line from here on, in place of what
     /// the stream was opened with.
     pub fn set_quiet(&self, quiet: Duration) -> io::Result<()> {
         match self.stop.0.as_ref() {
@@ -7286,8 +7820,8 @@ impl Events {
     }
 }
 
-impl Iterator for Events {
-    type Item = Result<Event>;
+impl<T: DeserializeOwned> Iterator for Lines<T> {
+    type Item = Result<T>;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
@@ -7300,7 +7834,7 @@ impl Iterator for Events {
                     }
                     return Some(
                         serde_json::from_str(&line)
-                            .map_err(|err| Error::Protocol(format!("an event: {err}"))),
+                            .map_err(|err| Error::Protocol(format!("a stream's line: {err}"))),
                     );
                 }
                 Err(err) if timed_out(&err) && self.line.is_empty() => {
@@ -7364,6 +7898,7 @@ const READS: &[&str] = &[
     "ReadyStages",
     "SourceGrants",
     "SessionScreen",
+    "SessionAction",
     "TelemetryShow",
     "Teammates",
     "Prime",
@@ -7376,6 +7911,7 @@ const READS: &[&str] = &[
     "Bead",
     "Conversation",
     "Pages",
+    "Search",
 ];
 
 /// Whether the call `method` only reads.
@@ -7741,6 +8277,34 @@ impl Read for Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A listener off loopback is one a phone can reach; a public address
+    /// for the yard's hooks says nothing of that.
+    #[test]
+    fn a_yard_has_an_address_of_its_own_where_a_phone_could_reach_it() {
+        for (settings, own) in [
+            (json!({}), false),
+            (json!({"hook_addr": "127.0.0.1:8790"}), false),
+            (json!({"hook_addr": "[::1]:8790"}), false),
+            (json!({"hook_addr": "localhost:8790"}), false),
+            (json!({"hook_addr": "LOCALHOST:8790"}), false),
+            (json!({"hook_addr": "localhost.:8790"}), false),
+            (json!({"hook_addr": "100.64.0.7:8790"}), true),
+            (json!({"hook_addr": ":8790"}), true),
+            (
+                json!({"hook_public_url": "https://yard.example.com"}),
+                false,
+            ),
+            (
+                json!({"hook_addr": "127.0.0.1:8790",
+                    "hook_public_url": "https://yard.example.com"}),
+                false,
+            ),
+        ] {
+            let read: Settings = serde_json::from_value(settings.clone()).unwrap();
+            assert_eq!(read.own_address(), own, "{settings}");
+        }
+    }
 
     #[cfg(windows)]
     #[test]
@@ -9917,6 +10481,31 @@ mod tests {
             let event = events.next().unwrap().unwrap();
             assert_eq!(event.seq, 1);
             assert!(edge.beated() >= 1);
+
+            // So does a session's screen, down the same kind of stream: a
+            // frame larger than one record's plaintext, a beat, and the
+            // yard's last word. The edge sees no session's name.
+            let whole = "x".repeat(70_000);
+            yard.screen(&[
+                crate::fake::screen_frame(0, Some((400, 120)), &whole),
+                r#"{"at": 5000}"#.to_string(),
+            ]);
+            let mut lines = client.screen_stream("signal box").unwrap();
+            let first = lines.next().unwrap().unwrap();
+            assert_eq!((first.cols, first.rows, first.full), (400, 120, true));
+            assert_eq!(first.frame().unwrap(), whole.as_bytes());
+            let beat = lines.next().unwrap().unwrap();
+            assert_eq!((beat.at, beat.frame()), (Some(5000), None));
+            yard.screen_says(r#"{"ended": "the pane closed"}"#);
+            let last = lines.next().unwrap().unwrap();
+            assert_eq!(last.ended.as_deref(), Some("the pane closed"));
+            assert_eq!(yard.screens_asked(), ["signal box"]);
+            for head in edge.seen("POST /user/e2e ") {
+                assert!(!head.contains("signal"), "{head}");
+            }
+            // The yard's refusal comes back sealed, and is no stream.
+            yard.refuse_screen(409, "too many screens are watched\n");
+            assert!(client.screen_stream("signal box").is_err());
         }
     }
 
@@ -12156,6 +12745,34 @@ mod tests {
     }
 
     #[test]
+    fn session_action_asks_by_session_and_answers_the_latest_act() {
+        // A yard from before the call says so, as of any method.
+        let old = Yard::start();
+        let err = old.client().session_action("yardmaster").unwrap_err();
+        assert_eq!(err.to_string(), "no such method SessionAction");
+        assert!(!err.passes());
+        let yard = Yard::start();
+        yard.answer(
+            "SessionAction",
+            r#"{"result": {"text": "Editing quota.go", "at": "2026-10-08T09:30:00Z"}}"#,
+        );
+        let act = yard.client().session_action("yardmaster").unwrap();
+        assert_eq!(
+            yard.asked("SessionAction"),
+            vec![json!({"session": "yardmaster"})]
+        );
+        assert_eq!(act.text, "Editing quota.go");
+        assert_eq!(act.at, "2026-10-08T09:30:00Z");
+        // An act whose time does not read, and nothing to say.
+        yard.answer("SessionAction", r#"{"result": {"text": "Running go"}}"#);
+        let act = yard.client().session_action("yardmaster").unwrap();
+        assert_eq!((act.text.as_str(), act.at.as_str()), ("Running go", ""));
+        yard.answer("SessionAction", r#"{"result": {}}"#);
+        let act = yard.client().session_action("yardmaster").unwrap();
+        assert_eq!(act, SessionAction::default());
+    }
+
+    #[test]
     fn telemetry_show_asks_empty_and_answers_the_switch_the_id_and_the_next_request() {
         // A yard from before the call says so, as of any method.
         let old = Yard::start();
@@ -12427,6 +13044,111 @@ mod tests {
         assert!(group.card);
     }
 
+    /// A flow is saved in one call, by name on the socket and at an address
+    /// alike: the place, the flow whole, the texts that go with it, each over
+    /// what was read, and the operator, with the client's word that its person
+    /// passed the gate only where it is said. A text alone goes with no flow,
+    /// and a depot's own flow with no type. The yard answers the flow as it
+    /// now stands, and says no in its own words, whole.
+    #[test]
+    fn a_depot_s_flow_is_put_by_name_over_what_was_read() {
+        let digest = "d1".repeat(32);
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            let flow = json!({"stages": ["new", "done"], "transitions": {"new": ["done"]},
+                "terminal": ["done"], "roles": {"new": {"role": "builder"}}});
+            let mut save = FlowSave {
+                depot: "web".into(),
+                bead_type: "design".into(),
+                read: "aa-bb-cc".into(),
+                flow: Some(flow.clone()),
+                files: vec![
+                    FlowText {
+                        stage: "new".into(),
+                        text: "Go.\n".into(),
+                        read: digest.clone(),
+                    },
+                    FlowText {
+                        stage: "done".into(),
+                        text: "Say so.\n".into(),
+                        read: String::new(),
+                    },
+                ],
+            };
+            // A yard from before the call says so, as of any method.
+            let err = client.put_depot_flow(&save, "jo", true).unwrap_err();
+            assert_eq!(err.to_string(), "no such method PutDepotFlow", "{way}");
+            yard.answer(
+                "PutDepotFlow",
+                &json!({"result": {"name": "web.design", "type": "design", "source": "store",
+                    "digest": "ee-ff-00", "governs": [{"depot": "web", "type": "design"}],
+                    "stages": [{"stage": "new", "next": ["done"], "terminal": false,
+                        "role": {"role": "builder", "max": 1, "pace": "off",
+                            "for": [{"when": "label eyes", "role": "designer", "why": "it shows"}]},
+                        "depot_max": 2, "depot_pace": "off"}]}})
+                .to_string(),
+            );
+            let saved = client.put_depot_flow(&save, "jo", true).unwrap().unwrap();
+            assert_eq!(
+                yard.asked("PutDepotFlow").last(),
+                Some(
+                    &json!({"depot": "web", "type": "design", "read": "aa-bb-cc", "flow": flow,
+                    "files": [{"stage": "new", "text": "Go.\n", "read": digest},
+                        {"stage": "done", "text": "Say so.\n"}],
+                    "actor": "jo", "weighed": true})
+                ),
+                "{way}"
+            );
+            assert_eq!(
+                (saved.name.as_str(), saved.digest.as_str()),
+                ("web.design", "ee-ff-00"),
+                "{way}"
+            );
+            assert_eq!(saved.governs[0].bead_type, "design", "{way}");
+            let stage = &saved.stages[0];
+            assert_eq!(
+                (stage.depot_max, stage.depot_pace.as_str()),
+                (Some(2), "off")
+            );
+            // A record goes back as it came, with what this window does not
+            // know of it.
+            assert_eq!(
+                serde_json::to_value(stage.role.as_ref().unwrap()).unwrap(),
+                json!({"role": "builder", "max": 1, "pace": "off",
+                    "for": [{"when": "label eyes", "role": "designer", "why": "it shows"}]}),
+                "{way}"
+            );
+            // The texts alone, on the depot's own flow, with the client's
+            // word left out where it is not said.
+            save.bead_type.clear();
+            save.flow = None;
+            save.files.truncate(1);
+            client.put_depot_flow(&save, "jo", false).unwrap();
+            assert_eq!(
+                yard.asked("PutDepotFlow").last(),
+                Some(&json!({"depot": "web", "read": "aa-bb-cc", "actor": "jo",
+                    "files": [{"stage": "new", "text": "Go.\n", "read": digest}]})),
+                "{way}"
+            );
+            // A write is no read: a timeout on it may have saved the flow.
+            assert!(!reads("PutDepotFlow"), "{way}");
+            // The yard says no, in its words, whole.
+            let refusal = "the flow of web is not as it was read: a pointer to a flow changed since, so nothing is saved: read the Line again";
+            yard.answer(
+                "PutDepotFlow",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            let err = client.put_depot_flow(&save, "jo", true).unwrap_err();
+            assert_eq!(err.to_string(), refusal, "{way}");
+            // The yard went away over the call: no reply, and no word on
+            // whether it wrote.
+            yard.answer_nothing("PutDepotFlow");
+            let err = client.put_depot_flow(&save, "jo", true).unwrap_err();
+            assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
+        }
+    }
+
     /// A stage file is written in its own call, by name on the socket and
     /// at an address alike (the yard has no positional form of it): the
     /// flow, the stage, the text whole, the file it was read over and the
@@ -12612,6 +13334,63 @@ mod tests {
             );
             assert_eq!(rm().unwrap_err().to_string(), refusal, "{way}");
         }
+    }
+
+    /// `PutCrewSettings` with no `expect` is the plan; the save gives the
+    /// plan's answer back whole, what this window does not know of it
+    /// included.
+    #[test]
+    fn a_crew_members_switch_is_planned_then_saved_as_it_was_planned() {
+        let yard = Yard::start();
+        let client = yard.client();
+        let was = json!({"kind": "claude", "model": "opus", "args": ["--skip"], "preset": "",
+            "logins": [{"user": "", "way": "program", "account": ""}], "newer": 1});
+        let is = json!({"kind": "codex", "model": "", "args": null, "logins": null});
+        yard.answer(
+            "PutCrewSettings",
+            &json!({"result": {"was": was, "is": is, "switch": null}}).to_string(),
+        );
+        let set = [("kind", "codex")];
+        let plan = client
+            .put_crew_settings(
+                "yardmaster",
+                &set,
+                &[],
+                Some("full access"),
+                None,
+                "jo",
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            yard.asked("PutCrewSettings").last(),
+            Some(
+                &json!({"crew": "yardmaster", "actor": "jo", "set": {"kind": "codex"},
+                "preset": "full access"})
+            )
+        );
+        assert_eq!(plan.was.logins[0].way, "program");
+        assert!(plan.is.args.is_empty() && plan.is.logins.is_empty());
+        assert_eq!((plan.is.kind.as_str(), &plan.switch), ("codex", &None));
+        assert_eq!(plan.expect, json!({"was": was, "is": is}));
+        client
+            .put_crew_settings(
+                "yardmaster",
+                &[],
+                &["model"],
+                None,
+                Some(&plan.expect),
+                "jo",
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            yard.asked("PutCrewSettings").last(),
+            Some(
+                &json!({"crew": "yardmaster", "actor": "jo", "unset": ["model"],
+                "expect": {"was": was, "is": is}, "weighed": true})
+            )
+        );
     }
 
     /// A group's settings are written in their own call, by name on the
@@ -14171,6 +14950,37 @@ mod tests {
         }
     }
 
+    /// A reply names the letter it answers and no recipient, and carries its
+    /// files as mail does. What the yard refuses of it is its answer.
+    #[test]
+    fn a_reply_names_the_letter_it_answers() {
+        let yard = Yard::start();
+        yard.answer(
+            "ReplyMail",
+            r#"{"result": {"to": "yardmaster", "reply_to": 14}}"#,
+        );
+        let client = yard.client();
+        client.reply_mail(14, "Land it.", "jo", &[]).unwrap();
+        let file = BlobFile {
+            hash: HASH.into(),
+            name: "fence.png".into(),
+        };
+        client.reply_mail(14, "Like this.", "jo", &[file]).unwrap();
+        assert_eq!(
+            yard.asked("ReplyMail"),
+            vec![
+                json!({"mail": 14, "message": "Land it.", "actor": "jo"}),
+                json!({"mail": 14, "message": "Like this.", "actor": "jo",
+                    "files": [{"hash": HASH, "name": "fence.png"}]}),
+            ]
+        );
+
+        // A yard from before the call has no such method.
+        let old = Yard::start();
+        let err = old.client().reply_mail(14, "Yes.", "jo", &[]).unwrap_err();
+        assert_eq!(err.to_string(), "no such method ReplyMail");
+    }
+
     #[test]
     fn a_reaction_is_put_and_taken_away() {
         let yard = Yard::start();
@@ -15525,6 +16335,48 @@ mod tests {
         // The server goes away: the stream ends, and nothing panics.
         yard.stop();
         assert!(events.next().is_none());
+    }
+
+    #[test]
+    fn the_stream_gives_only_what_is_after_the_seq() {
+        let yard = Yard::start();
+        yard.emit(r#"{"seq": 3, "kind": "mail"}"#);
+        yard.emit(r#"{"seq": 4, "kind": "mail"}"#);
+        let mut events = yard.client().events(3, QUIET).unwrap();
+        assert_eq!(events.next().unwrap().unwrap().seq, 4);
+    }
+
+    /// A session's screen as the yard streams it: the frames' bytes, a beat
+    /// that brings none, and why it ended, with the session's name as it is
+    /// and not as the query carries it.
+    #[test]
+    fn a_session_s_screen_is_streamed_until_it_says_why_it_ended() {
+        let yard = Yard::start();
+        yard.screen(&[
+            crate::fake::screen_frame(0, Some((400, 120)), "\u{1b}[1;1H❯"),
+            r#"{"at": 5000}"#.to_string(),
+        ]);
+        let mut lines = yard.client().screen_stream("a b/c&d=é").unwrap();
+        let first = lines.next().unwrap().unwrap();
+        assert_eq!(
+            (first.at, first.cols, first.rows, first.full),
+            (Some(0), 400, 120, true)
+        );
+        assert_eq!(first.frame().unwrap(), "\u{1b}[1;1H❯".as_bytes());
+        let beat = lines.next().unwrap().unwrap();
+        assert_eq!((beat.at, beat.frame()), (Some(5000), None));
+        yard.screen_says(&crate::fake::screen_frame(5200, None, "x"));
+        let change = lines.next().unwrap().unwrap();
+        assert!(!change.full);
+        assert_eq!(change.frame().unwrap(), b"x");
+        yard.screen_says(r#"{"ended": "the pane closed"}"#);
+        let last = lines.next().unwrap().unwrap();
+        assert_eq!(
+            (last.at, last.ended.as_deref()),
+            (None, Some("the pane closed"))
+        );
+        assert!(lines.next().is_none());
+        assert_eq!(yard.screens_asked(), ["a b/c&d=é"]);
     }
 
     /// How long a test's stream is read with nothing said: long enough

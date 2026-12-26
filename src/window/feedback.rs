@@ -18,6 +18,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::ask::SEND_WORDS;
 use super::chrome::fault_line;
+use super::state::Left;
 use super::ui::{
     button_bezel, button_filled, input as kit_input, set_input_value, set_textarea_value,
     textarea as kit_textarea,
@@ -153,16 +154,15 @@ impl Footplate {
     }
 
     /// Shuts the form, and the focus goes back where it was before it
-    /// opened. What was typed goes with it. A send that is on its way is
-    /// not recalled; its answer finds the form gone and tells no one.
+    /// opened. What was typed goes with the last frame of its fade. A send
+    /// that is on its way is not recalled; its answer finds the form gone and
+    /// tells no one.
     pub(crate) fn shut_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(form) = self.feedback.take()
-            && window.focused(cx).is_none()
-        {
-            match form.back {
-                Some(back) => window.focus(&back, cx),
-                None => window.focus(&self.focus.clone(), cx),
+        if let Some(form) = self.feedback.take() {
+            if window.focused(cx).is_none() {
+                window.focus(form.back.as_ref().unwrap_or(&self.focus), cx);
             }
+            self.leave_dialog(Left::Feedback(form));
         }
         cx.notify();
     }

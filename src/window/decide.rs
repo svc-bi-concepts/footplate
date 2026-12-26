@@ -89,6 +89,7 @@ pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
                 let card = card.clone();
                 Box::new(move |this, _, cx| this.decide_menu_act(&card, "show", cx))
             },
+            more: super::agents::MenuMore::default(),
         },
         MenuEntry {
             selector: format!("{prefix} copy"),
@@ -100,6 +101,7 @@ pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
                 let card = card.clone();
                 Box::new(move |this, _, cx| this.decide_menu_act(&card, "copy", cx))
             },
+            more: super::agents::MenuMore::default(),
         },
     ];
     // One that ran out would come back as dead as it went.
@@ -112,6 +114,7 @@ pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
             danger: false,
             disabled: false,
             act: Box::new(move |this, _, cx| this.decide_menu_act(&card, "aside", cx)),
+            more: super::agents::MenuMore::default(),
         });
     }
     entries
@@ -801,6 +804,7 @@ impl Footplate {
     /// over a card of theirs that stands there.
     pub(crate) fn show_decide(&mut self, section: DecideSection, cx: &mut Context<Self>) {
         self.decide_section = section;
+        self.screen_open = None;
         self.providers_menu = None;
         self.decide_opened.set(None);
         self.decide_parked_all = false;
@@ -1636,6 +1640,7 @@ impl Footplate {
     /// window's own switch, so that what is typed stays with the row or the
     /// ask it was typed for.
     pub(crate) fn open_decide(&mut self, card: DecideCard, cx: &mut Context<Self>) {
+        self.screen_open = None;
         self.providers_menu = None;
         self.decide_note = None;
         // An answer still waited for does not take the person from here.
@@ -1658,7 +1663,7 @@ impl Footplate {
     /// Whether ↑↓ step Decide's cards: its pane shows the waiting cards, or
     /// that nothing waits.
     pub(crate) fn decide_steps(&self) -> bool {
-        !self.sheet_open()
+        !self.row_covered()
             && self.decide_section == DecideSection::Waiting
             && self.model.as_ref().is_some_and(|m| {
                 matches!(
@@ -1871,6 +1876,7 @@ impl Footplate {
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.decide_section = DecideSection::Waiting;
+            this.screen_open = None;
             let open = open.clone();
             this.change(cx, |m| m.select(open));
             this.card_opened();

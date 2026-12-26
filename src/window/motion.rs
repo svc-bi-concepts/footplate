@@ -11,8 +11,8 @@
 
 use super::Footplate;
 use gpui::{
-    Animation, AnimationElement, AnimationExt, App, Context, ElementId, Rgba, Window,
-    ease_out_quint, prelude::*, px,
+    Animation, AnimationElement, AnimationExt, App, Context, ElementId, Window, ease_out_quint,
+    prelude::*, px,
 };
 use std::time::Duration;
 
@@ -107,23 +107,6 @@ pub(crate) fn enter<E: IntoElement + Styled + 'static>(
             true => el.opacity(at),
             false => el,
         }
-    })
-}
-
-/// `layer`, the ground a [`Kind::Drop`] stands on, darkening to `ground` as
-/// that comes: it does not travel, and what stands on it fades by itself.
-pub(crate) fn darken<E: IntoElement + Styled + 'static>(
-    layer: E,
-    id: impl Into<ElementId>,
-    ground: Rgba,
-    cx: &App,
-) -> AnimationElement<E> {
-    let spec = spec(Kind::Drop, cx.reduce_motion());
-    layer.with_animation(id, run(spec), move |layer, at| {
-        layer.bg(Rgba {
-            a: ground.a * at.clamp(0., 1.),
-            ..ground
-        })
     })
 }
 

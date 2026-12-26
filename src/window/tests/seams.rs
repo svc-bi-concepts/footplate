@@ -752,9 +752,9 @@ fn a_session_s_screen_goes_with_its_yard(cx: &mut TestAppContext) {
         drawn(cx, "talk screen yardmaster")
     });
     click_on(cx, "talk screen yardmaster");
-    wait(cx, "the screen", |cx| drawn(cx, "screen overlay"));
+    wait(cx, "the screen", |cx| drawn(cx, "screen pane yardmaster"));
     to_second(&view, cx);
-    assert!(!drawn(cx, "screen overlay"));
+    assert!(!drawn(cx, "screen pane yardmaster"));
     assert!(line_focused(&view, cx));
     assert!(second.asked("SessionScreen").is_empty());
     // It does not come back over the first yard either.
@@ -762,7 +762,7 @@ fn a_session_s_screen_goes_with_its_yard(cx: &mut TestAppContext) {
     wait(cx, "this machine's yard again", |cx| {
         texts(&view, cx) == ["Shall I land it?"]
     });
-    assert!(!drawn(cx, "screen overlay"));
+    assert!(!drawn(cx, "screen pane yardmaster"));
     // Nor does a picture stay open over the next yard, or the menu on it.
     view.update(cx, |v, cx| {
         v.image_open = Some(ImageOpen {

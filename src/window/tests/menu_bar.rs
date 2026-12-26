@@ -178,7 +178,7 @@ fn every_bound_action_is_listed_or_unlisted(cx: &mut TestAppContext) {
         KeysView::Grants,
         KeysView::Teammates,
         KeysView::Pairing,
-        KeysView::Edge,
+        KeysView::Phone,
         KeysView::Yard,
         KeysView::Timetable,
         KeysView::Build,
@@ -190,6 +190,7 @@ fn every_bound_action_is_listed_or_unlisted(cx: &mut TestAppContext) {
         }
         let mut rows = commands::everywhere(mac);
         rows.extend(keys::inline_keys(mac));
+        rows.extend(keys::run_keys(mac));
         rows.extend(keys::line_view_keys(mac));
         for view in VIEWS {
             rows.extend(keys::rows(view, false, mac));

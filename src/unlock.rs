@@ -61,6 +61,15 @@ pub fn flow_file_reason(flow: &str, depot: &str, yard: &str) -> String {
     }
 }
 
+/// What the system shows with its prompt for a change of a line: which one,
+/// and in which yard.
+pub fn line_reason(line: &str, yard: &str) -> String {
+    match line.is_empty() {
+        true => format!("change a line in {yard}"),
+        false => format!("change the line {line} in {yard}"),
+    }
+}
+
 /// Whether the system offers the gate: macOS with a policy the person
 /// can pass, Linux with polkit answering and footplate's action
 /// installed, nothing elsewhere. Asked where a weighty card is drawn, and

@@ -1,6 +1,6 @@
 [package]
 name = "footplate"
-version = "0.12.0"
+version = "0.14.0"
 edition = "2024"
 description = "A native window onto a yardr yard: talk with the crew, and with the crew a linked yard exposes"
 publish = false
@@ -43,6 +43,10 @@ async-channel = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Where a character ends, for the line that is typed in.
 unicode-segmentation = "1"
+# How many cells of a terminal a character takes, for a session's live
+# screen (grid.rs): herdr places what follows by that. In gpui's tree
+# already.
+unicode-width = "0.2"
 # A yard that is not on this machine is reached over TLS, trusted by the
 # system's roots; socket2 sets the keepalive std has no call for, its
 # retries behind the feature `all` (api.rs). rustls and rustls-native-certs
@@ -141,9 +145,11 @@ getrandom04 = { package = "getrandom", version = "0.4", features = ["sys_rng"] }
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 cpal = "=0.18.2"
 
-# build.rs itself is built for the host even when checking another
-# target on a Mac. Only a Mac target builds the Mach helper.
-[build-dependencies]
+# build.rs names cc on a Mac host alone, so other hosts would report it unused.
+# For build dependencies cargo reads this condition against the host, where
+# build.rs is built and run, not the target: a Mac has cc even when checking
+# another target, and only a Mac target builds the Mach helper.
+[target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"
 
 # gpui's window options have no icon: on macOS the dock's is set on the
@@ -171,7 +177,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # gpui's tree already; the framework's bindings are the one crate footplate
 # adds, of the same family as those above.
 block2 = "0.6"
-objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 # A weighty approval passes the Mac's unlock first (unlock.rs): Touch ID,
 # a paired watch or the login password, through LocalAuthentication. The
 # context alone, with its policy and the blocks its answers come to: no

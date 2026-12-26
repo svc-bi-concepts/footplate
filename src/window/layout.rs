@@ -230,11 +230,6 @@ impl Footplate {
             self.menu_at_layer(window, cx)
                 .map(IntoElement::into_any_element),
         );
-        // A session's screen over the image, where one is: Esc shuts the
-        // top one first.
-        if let Some(open) = &self.screen_open {
-            layers.push(self.screen_layer(open, window, cx).into_any_element());
-        }
         // The cheatsheet stands over the window (About and Feedback stand in
         // the kit's Dialog layer, synced at the start of the frame).
         if self.show_keys {
@@ -374,6 +369,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .child(head)
+            .children(self.blocked_rows(palette, cx))
             .children(
                 self.first_run
                     .clone()
@@ -393,6 +389,33 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         self.yard_place(Some(model), palette, top, window, cx)
+    }
+
+    /// A session's screen where the pane of what is open would be, whatever
+    /// that is, beside the list that stood there with it, or the yardmaster's
+    /// column beside Build. The settings' list goes with them, since each of
+    /// its rows is a page of theirs.
+    pub(crate) fn screen_place(
+        &self,
+        model: &Model,
+        open: &super::screen::ScreenOpen,
+        palette: Palette,
+        top: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let rail = self.rail(palette, top, cx).into_any_element();
+        let list = self.list_stands().then(|| {
+            if self.agents_shown() {
+                self.yard_list(Some(model), palette, top, window, cx)
+            } else if self.pages_shown() {
+                self.pages_column(palette, top, window, cx)
+            } else {
+                self.list(model, palette, top, window, cx)
+            }
+        });
+        let pane = self.screen_pane(open, window, cx).into_any_element();
+        [rail].into_iter().chain(list).chain([pane]).collect()
     }
 
     /// Whether the open pane's own head names the yard where no list does: a
