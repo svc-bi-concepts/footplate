@@ -717,6 +717,17 @@ fn a_far_yard_makes_a_type_its_own_flow(cx: &mut TestAppContext) {
     });
     wait(cx, "its name", |cx| drawn(cx, "new line given yardr.bug"));
 
+    // A chosen flow that disappeared is not a request for the smallest line.
+    view.update(cx, |v, _| {
+        v.build_new_line.as_mut().unwrap().copy = "gone".into();
+    });
+    click_on(cx, "new line make");
+    wait(cx, "the missing copy", |cx| drawn(cx, "new line refused"));
+    assert!(yard.asked("PutDepotFlow").is_empty());
+    view.update(cx, |v, _| {
+        v.build_new_line.as_mut().unwrap().copy = "default".into();
+    });
+
     let mut flows: Value = serde_json::from_str(&board()).unwrap();
     let own = &mut flows["result"]["depots"][0]["flows"];
     let mut of_bugs = own[0].clone();

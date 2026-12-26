@@ -219,6 +219,10 @@ fn far_line(client: &Client, wanted: &Wanted, from: Option<&str>) -> Result<Flow
     let governs = line.flows.iter().find(|flow| flow.flow_type.is_empty());
     let over = governs.map_or("none".to_string(), |flow| flow.digest.clone());
     let (text, files) = match from {
+        // The board may have lost the selected copy while the form stood.
+        None if !wanted.copy.is_empty() => {
+            return Err(format!("No depot follows {} now", wanted.copy));
+        }
         None => (model::smallest_flow_json(), Vec::new()),
         Some(from) => {
             let other = (from != depot).then(|| read(from)).transpose()?;
