@@ -5,8 +5,8 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, MouseButton, ScrollHandle, SharedString, Stateful,
-    Window, div, prelude::*, px, relative, rems, rgba,
+    AnyElement, App, Context, Div, FontWeight, MouseButton, Pixels, ScrollHandle, SharedString,
+    Stateful, Window, div, prelude::*, px, relative, rems, rgba,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -21,7 +21,7 @@ use super::metrics::{
     BACKLOG_TITLES, BUILD_ACTS, BUILD_ACTS_CHAT, BoardColumns, CONTEXT_WIDTH, CONTROL_H,
     CONTROL_ROW_H, FLOW_EDIT, FLOW_ID, HEAD_INSET, LINE_COLUMN, LINE_DOTS, LINE_HEAD, LINES_SIDE,
     LIST_INSET, PANE_SIDE, QUIET_NAME, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP,
-    ROW_SIDE, SUB_ROW_INDENT, TABLE_MAX, board_columns, flow_head_fits, grown,
+    ROW_SIDE, SUB_ROW_INDENT, TABLE_MAX, board_columns, flow_head_fits, flow_meta, grown,
     panel_head_chip_fits, words_wide,
 };
 use super::panel::{
@@ -3151,6 +3151,7 @@ impl Footplate {
                             .child("No beads on this line."),
                     )
                 } else {
+                    let meta_most = px(flow_meta(pane_width, rem));
                     let mut groups = div().flex_none().flex().flex_col().pb_4();
                     for stage in held {
                         groups = groups.child(self.flow_group(
@@ -3159,6 +3160,7 @@ impl Footplate {
                             flow,
                             stage,
                             &now,
+                            meta_most,
                             mono.clone(),
                             palette,
                             cx,
@@ -3502,6 +3504,7 @@ impl Footplate {
         flow: &Flow,
         stage: &FlowStage,
         now: &chrono::DateTime<chrono::Utc>,
+        meta_most: Pixels,
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -3591,7 +3594,17 @@ impl Footplate {
                 .when(i > 0, |row| row.border_t_1().border_color(palette.line))
         };
         for (i, bead) in stage.beads.iter().enumerate() {
-            let row = self.flow_bead_row(model, flow, stage, bead, now, mono.clone(), palette, cx);
+            let row = self.flow_bead_row(
+                model,
+                flow,
+                stage,
+                bead,
+                now,
+                meta_most,
+                mono.clone(),
+                palette,
+                cx,
+            );
             group = group.child(inset(row, i));
         }
         if has_landings {
@@ -3603,6 +3616,7 @@ impl Footplate {
                     outcome_glyph(model::Outcome::Approved, 14., palette.faint).into_any_element(),
                     landing.title.clone().into_any_element(),
                     landed_age(&model::waits(&landing.landed_at, now)).into_any_element(),
+                    meta_most,
                     mono.clone(),
                     palette,
                     cx,
@@ -3625,6 +3639,7 @@ impl Footplate {
         stage: &FlowStage,
         bead: &FlowBead,
         now: &chrono::DateTime<chrono::Utc>,
+        meta_most: Pixels,
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -3697,6 +3712,7 @@ impl Footplate {
             mark.unwrap_or_else(|| div().into_any_element()),
             text_measured(&title_at, bead.title.clone()),
             waits_text(&meta_at, meta, palette),
+            meta_most,
             mono,
             palette,
             cx,
@@ -3712,8 +3728,9 @@ impl Footplate {
     }
 
     /// The row of one bead in a line's list, whatever brought it there: its
-    /// mark, its short id, its title and what is said of it at the right. A
-    /// press shows the bead in the sidebar, and another shuts it.
+    /// mark, its short id, its title and what is said of it at the right, no
+    /// wider than `meta_most` ([`flow_meta`]). A press shows the bead in the
+    /// sidebar, and another shuts it.
     #[allow(clippy::too_many_arguments)]
     fn flow_line(
         &self,
@@ -3722,6 +3739,7 @@ impl Footplate {
         mark: AnyElement,
         title: AnyElement,
         meta: AnyElement,
+        meta_most: Pixels,
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -3774,7 +3792,7 @@ impl Footplate {
                 div()
                     .debug_selector(move || meta_at.clone())
                     .min_w_0()
-                    .max_w(relative(0.45))
+                    .max_w(meta_most)
                     .truncate()
                     .overflow_hidden()
                     .text_size(rems(TYPE_META))

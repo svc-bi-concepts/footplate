@@ -655,7 +655,8 @@ impl Yard {
     /// the names table, two that read the same among them, and beads that
     /// stand still there, each for another reason: in `Flows`, or with `told`
     /// in the events before the head (20), as yardr logs them. An older yard
-    /// tells of no seats either.
+    /// tells of no seats either. The usage limit of `sh-quota` ends with the
+    /// day of `waits::now`, and that of `sh-week` three days later.
     pub fn standing_still(&self, told: bool) {
         use serde_json::json;
         let group = |name: &str, runner: &str, limit: u32| {
@@ -760,6 +761,11 @@ impl Yard {
             (
                 "starter.default",
                 "new",
+                row("sh-week", "Order the timber", none()),
+            ),
+            (
+                "starter.default",
+                "new",
                 row("sh-seat", "Sand the chair legs", none()),
             ),
             (
@@ -850,7 +856,12 @@ impl Yard {
         }
         let load = "machine's load window is 91% used, the route asks under 80";
         let used = "claude's 5h window is 97% used, the route asks under 90";
-        let resets = (now + chrono::Duration::hours(2)).to_rfc3339();
+        let used_week = "claude's weekly window is 98% used, the route asks under 90";
+        let resets = |days: u64| {
+            let day = crate::waits::now().date_naive() + chrono::Days::new(days);
+            let end = day.and_hms_opt(23, 59, 0).unwrap();
+            (end.and_local_timezone(chrono::Local).latest().unwrap()).to_rfc3339()
+        };
         let passed = |reason: &str| json!([{"group": "builders", "reason": reason}]);
         for (seq, kind, bead, data) in [
             (
@@ -864,7 +875,14 @@ impl Yard {
                 "quota_wait",
                 "sh-quota",
                 json!({"stage": "new", "cause": "quota", "reason": used, "passed": passed(used),
-                    "resets_at": resets}),
+                    "resets_at": resets(0)}),
+            ),
+            (
+                16,
+                "quota_wait",
+                "sh-week",
+                json!({"stage": "new", "cause": "quota", "reason": used_week,
+                    "passed": passed(used_week), "resets_at": resets(3)}),
             ),
             (
                 13,

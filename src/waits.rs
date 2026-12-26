@@ -6,9 +6,11 @@
 
 use std::collections::HashMap;
 
+use chrono::{DateTime, Local, TimeZone};
 use serde_json::Value;
 
 use crate::api::Event;
+use crate::model;
 
 /// How far back the events are read as a yard comes up: a wait is logged once,
 /// and its bead may have stood since before the window was opened.
@@ -160,6 +162,43 @@ impl Wait {
 /// taken where the yard says.
 pub type Seats = (usize, Option<usize>);
 
+/// The time a wait's end is told against.
+pub fn now() -> DateTime<Local> {
+    #[cfg(test)]
+    if let Some(held) = HELD.get() {
+        return held;
+    }
+    Local::now()
+}
+
+#[cfg(test)]
+thread_local! {
+    static HELD: std::cell::Cell<Option<DateTime<Local>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Holds [`now`] of this test's thread at `at`, so that what a test reads does
+/// not go by the hour it runs at.
+#[cfg(test)]
+pub fn hold_now(at: DateTime<Local>) {
+    HELD.set(Some(at));
+}
+
+/// When a limit resets, as a row says it at `now`: the time of day alone where
+/// it is today, else after its day, with no year, since no limit is that far
+/// off. Empty where that is past or was not told.
+pub fn reset<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let zone = now.timezone();
+    match DateTime::parse_from_rfc3339(at).map(|at| at.with_timezone(&zone)) {
+        Ok(end) if end <= *now => String::new(),
+        Ok(end) if end.date_naive() == now.date_naive() => model::clock_time(at, &zone),
+        Ok(_) => model::clock(at, &zone),
+        Err(_) => String::new(),
+    }
+}
+
 /// What is said of a wait that ends with nobody's doing, so that nobody
 /// nudges it.
 pub const BY_ITSELF: &str = "starts by itself";
@@ -306,6 +345,35 @@ mod tests {
         assert!(!outlasts("quota_wait", passed("builders")));
         assert!(outlasts("quota_wait", passed("spares")));
         assert!(!outlasts("limits_wait", json!({})));
+    }
+
+    #[test]
+    fn a_reset_has_its_day_where_it_is_not_today() {
+        let now = |at: &str| DateTime::parse_from_rfc3339(at).unwrap();
+        for (at, end, said) in [
+            ("2026-12-26T12:00:00Z", "2026-12-26T23:59:00Z", "23:59"),
+            (
+                "2026-12-26T23:55:00Z",
+                "2026-12-27T00:13:00Z",
+                "27 Dec 00:13",
+            ),
+            ("2026-12-27T00:05:00Z", "2026-12-27T00:13:00Z", "00:13"),
+            // The day is the reader's own, and a new year is not named.
+            (
+                "2026-12-26T23:30:00+01:00",
+                "2026-12-26T23:13:00Z",
+                "27 Dec 00:13",
+            ),
+            (
+                "2026-12-30T12:00:00Z",
+                "2027-01-02T09:00:00Z",
+                "2 Jan 09:00",
+            ),
+            ("2026-12-26T12:00:00Z", "2026-12-26T12:00:00Z", ""),
+            ("2026-12-26T12:00:00Z", "", ""),
+        ] {
+            assert_eq!(reset(end, &now(at)), said, "{end} at {at}");
+        }
     }
 
     /// The wait was logged once, and what the group is now may be another.

@@ -252,6 +252,22 @@ pub(crate) const QUIET_NAME: f32 = 150.;
 /// with room past it, so the titles start at one place.
 pub(crate) const FLOW_ID: f32 = 44.;
 
+/// The share of such a row that what is said of the bead takes at the most,
+/// at its right, where the row is narrow.
+const FLOW_META: f32 = 0.45;
+
+/// What such a row keeps for its mark, its id and its title, in rems, before
+/// what is said of the bead takes more than its share: a wait's whole reason
+/// stands in the row of a window as it opens.
+const FLOW_TITLE: f32 = 25.;
+
+/// The most that what is said of a bead takes in its row of a flow's list, in
+/// pixels, in a pane `pane` pixels wide.
+pub(crate) fn flow_meta(pane: f32, rem: f32) -> f32 {
+    let row = pane - 2. * PANE_SIDE;
+    (row * FLOW_META).max(row - FLOW_TITLE * rem)
+}
+
 /// Whether a track head has room for its source or type chip beside its flow
 /// name: the chip yields when the room it leaves the name is narrower than
 /// both the name itself and four readable chars with an ellipsis, since the
@@ -841,6 +857,16 @@ mod tests {
         // Its head's first item clears the traffic lights and stands over
         // the rows' words, the row's inset and its padding.
         assert_eq!(HEAD_INSET, 20.);
+    }
+
+    /// The title keeps its room first, and the reason takes what is over.
+    #[test]
+    fn a_reason_has_more_of_its_row_only_where_the_title_has_its_room() {
+        let most = |window: f32| flow_meta(pane_width(px(window), 16., true), 16.);
+        let row = |window: f32| pane_width(px(window), 16., true) - 2. * PANE_SIDE;
+        assert_eq!(most(1280.), row(1280.) - 400.);
+        assert_eq!(most(960.), row(960.) * 0.45);
+        assert_eq!(most(WINDOW_MIN), row(WINDOW_MIN) * 0.45);
     }
 
     #[test]

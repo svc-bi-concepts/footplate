@@ -1047,7 +1047,8 @@ the sidebar and on its page, where the yard tells it:
 - `waits for a session to end, starts by itself`: the yard runs as many
   sessions as it may, over all its groups
 - `waits for the machine, starts by itself` and `waits for a usage limit until
-  16:07, starts by itself`: a condition of its route is not met
+  16:07, starts by itself`: a condition of its route is not met. A limit that
+  ends on another day has the day before the time (`until 29 Dec 16:07`)
 - `waits for its route’s condition, starts by itself` where the yard tells this
   device no more than that, and `waits for the usage limits to be read, starts
   by itself`

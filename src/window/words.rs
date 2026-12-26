@@ -197,13 +197,7 @@ pub(crate) fn stands_still(
     let told = (model.wait_of(&bead.bead, &stage.stage))
         .filter(|wait| !paused || wait.outlasts_pause(&stage.group));
     if let Some(wait) = told {
-        let now = chrono::Local::now();
-        let ahead = chrono::DateTime::parse_from_rfc3339(&wait.resets_at)
-            .is_ok_and(|at| at.with_timezone(&chrono::Local) > now);
-        let reset = match ahead {
-            true => super::providers::when(&wait.resets_at, &now),
-            false => String::new(),
-        };
+        let reset = waits::reset(&wait.resets_at, &waits::now());
         return Some(Still {
             words: waits::words(wait, |group| model.seats_of(group), &reset),
             why: model::plain(&wait.why),

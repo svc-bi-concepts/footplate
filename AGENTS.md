@@ -1575,7 +1575,8 @@ The window, its state and the yard:
   functions. `Model::read_waits` has the past ones read once as a yard comes
   up (`Effect::Waits`, `Client::waits_told`), and `words.rs`'s `stands_still`
   is the one place that joins them with what `Flows` says of the group's
-  seats. What the yard does not tell is no reason.
+  seats. What the yard does not tell is no reason. `now` is the time a wait's
+  end is told against, which a test holds (`hold_now`).
 - `src/api.rs`: the yard's socket API (calls, event stream, their JSON), by
   socket (unix alone) or at an address over TCP+TLS; HTTP hand-written, no
   client library. `docs/yards.md` has a row for each call: when it is made,

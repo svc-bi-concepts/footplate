@@ -2,7 +2,8 @@
 //! where the bead is, which stay in view, and three tabs (Description,
 //! Activity, Details), each with a scroll of its own.
 use super::ui::{
-    button_plain, button_symbol, in_row, kit_link, outcome_glyph, tip_of, tip_words, tipped,
+    button_plain, button_symbol, in_row, kit_link, outcome_glyph, text_measured, tip_of, tip_words,
+    tipped,
 };
 use super::{Footplate, MAC, expanded_text_key, keys::spell, metrics};
 use crate::{
@@ -157,8 +158,16 @@ pub(super) fn still_line(still: &super::words::Still, bead: &str, p: Palette) ->
     div()
         .flex()
         .flex_col()
-        .debug_selector(move || at.clone())
-        .child(quiet(p, super::words::capital(&still.words)).text_color(p.text))
+        .debug_selector({
+            let at = at.clone();
+            move || at.clone()
+        })
+        .child(
+            div()
+                .text_size(rems(TYPE_META))
+                .text_color(p.text)
+                .child(text_measured(&at, super::words::capital(&still.words))),
+        )
         .when(!still.why.is_empty(), |el| {
             el.child(quiet(p, super::words::begun(&still.why)))
         })

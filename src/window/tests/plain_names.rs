@@ -20,12 +20,21 @@ fn writes(yard: &Yard) -> Vec<String> {
         .collect()
 }
 
-/// A yard whose beads stand still, and the window on its Lines.
+/// A time of day on 26 December 2026 or `days` after it, in this machine's
+/// zone, for `waits::hold_now`.
+fn at(days: u64, hour: u32, minute: u32) -> chrono::DateTime<chrono::Local> {
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap() + chrono::Days::new(days);
+    let time = day.and_hms_opt(hour, minute, 0).unwrap();
+    time.and_local_timezone(chrono::Local).latest().unwrap()
+}
+
+/// A yard whose beads stand still, and the window on its Lines, at noon.
 fn on_shop<'a>(
     yard: &Yard,
     told: bool,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    crate::waits::hold_now(at(0, 12, 0));
     yard.standing_still(told);
     let (view, cx) = opened(yard, &["Shall I land it?"], cx);
     cx.simulate_resize(gpui::size(px(1280.), px(1400.)));
@@ -131,9 +140,24 @@ fn a_bead_that_stands_still_says_why(cx: &mut TestAppContext) {
         let row = row_says(cx, bead);
         assert!(row.contains(words), "{bead}: {row}");
     }
-    let quota = row_says(cx, "sh-quota");
-    assert!(quota.contains("waits for a usage limit until "), "{quota}");
-    assert!(quota.ends_with(", starts by itself"), "{quota}");
+    // A limit that ends today, and one that ends on another day, whatever the
+    // hour is.
+    for (now, quota, week) in [
+        (at(0, 12, 0), " until 23:59", " until 29 Dec 23:59"),
+        (at(0, 23, 55), " until 23:59", " until 29 Dec 23:59"),
+        (at(1, 0, 5), "", " until 29 Dec 23:59"),
+        (at(3, 0, 5), "", " until 23:59"),
+    ] {
+        crate::waits::hold_now(now);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        for (bead, until) in [("sh-quota", quota), ("sh-week", week)] {
+            let row = row_says(cx, bead);
+            let words = format!("waits for a usage limit{until}, starts by itself");
+            assert!(row.ends_with(&words), "{bead} at {now}: {row}");
+        }
+    }
+    crate::waits::hold_now(at(0, 12, 0));
     let you = row_says(cx, "sh-you");
     assert!(you.contains("waits for you"), "{you}");
     let work = row_says(cx, "sh-work");
@@ -244,7 +268,8 @@ fn routing_reads_by_name_and_copies_the_id(cx: &mut TestAppContext) {
 }
 
 /// At the window's floor the longest names stand inside their row, and a
-/// bead's reason still begins in view.
+/// bead's reason still begins in view, and is whole under the pointer and
+/// beside the page.
 #[gpui::test]
 fn the_longest_names_stand_in_the_narrowest_window(cx: &mut TestAppContext) {
     let yard = super::menus_at::a_yard_of_bands();
@@ -263,7 +288,7 @@ fn the_longest_names_stand_in_the_narrowest_window(cx: &mut TestAppContext) {
     let head = inside(cx, "flow group starter.default review-security");
     let name = measured_text("flow group starter.default review-security name").1;
     assert!(name.right() <= head.right(), "{name:?} {head:?}");
-    for bead in ["sh-route", "sh-quota", "sh-load"] {
+    for bead in ["sh-route", "sh-quota", "sh-week", "sh-load"] {
         let row = inside(cx, &format!("flow row {bead}"));
         let (title, meta) = (
             inside(cx, &format!("flow row {bead} title")),
@@ -275,6 +300,16 @@ fn the_longest_names_stand_in_the_narrowest_window(cx: &mut TestAppContext) {
         );
         assert!(meta.right() <= row.right(), "{bead}: {meta:?} {row:?}");
     }
+    let whole = "Waits for a usage limit until 29 Dec 23:59, starts by itself";
+    let cut = row_says(cx, "sh-week");
+    assert!(cut.contains("waits for"), "{cut}");
+    assert!(cut.ends_with('…'), "{cut}");
+    let tip = said(cx, "flow row sh-week");
+    assert!(tip.contains(whole), "{tip}");
+    click_on(cx, "flow row sh-week");
+    wait(cx, "why it stands", |cx| drawn(cx, "bead still sh-week"));
+    assert_eq!(measured_text("bead still sh-week").0, whole);
+    cx.simulate_keystrokes("escape");
     open(&view, flow("it-ship", "release"), cx);
     inside(cx, "flow head shop it-ship");
     inside(cx, "flow group it-ship land");
