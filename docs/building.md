@@ -948,7 +948,8 @@ and down, its time), `reactions-zoom`
 (that row with the pointer on a thumb), `letters` (a long letter of the
 person's and a short one), `letters-working` and `letters-blocked` (that
 conversation with the yardmaster at work and blocked, as the line at its
-foot says; working includes elapsed seconds), `letters-pictures` (letters
+foot says; working includes elapsed seconds and what the yardmaster did
+last), `letters-working-cut` (the same with an act too long for the line), `letters-pictures` (letters
 with one picture, three of mixed shapes and seven; shoot it at
 `SHOT_SIZE=960x1100`), `letters-picture-failed` (the same, with one picture
 unavailable), `letters-sent` (that

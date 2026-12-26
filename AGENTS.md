@@ -290,7 +290,12 @@ The window, its state and the yard:
     position and opacity, on `Entry::rising`), and `crew_line`, at the end of
     the last row, says `Working` with the seconds since footplate first saw
     that status, or that the member is blocked (`Model::crew_line`;
-    `sync_crew_line` in `chrome.rs` keeps the view at the foot for it). The
+    `sync_crew_line` in `chrome.rs` keeps the view at the foot for it), and
+    ends a working line with what the member did last (`Footplate::crew_act`,
+    a `CrewAct` of `state.rs`, apart from the line since the line's change
+    restarts its count; `ask_crew_act` asks `Client::session_action` by the
+    line's own clock, `Model::crew_act` leaves out an act from before the
+    spell). The
     row under a hovered letter (`letter_actions`) has Reply where
     `Model::offers_reply` says and no voice session stands: `reply` names the
     letter in the conversation's draft (`draft::Answering`), `answering_line`

@@ -445,6 +445,7 @@ pub const STATES: &[&str] = &[
     "reactions-zoom",
     "letters",
     "letters-working",
+    "letters-working-cut",
     "letters-blocked",
     "letters-pictures",
     "letters-picture-failed",
@@ -4729,6 +4730,7 @@ fn populate(yard: &Yard, state: &str) {
         }
         "letters"
         | "letters-working"
+        | "letters-working-cut"
         | "letters-blocked"
         | "letters-pictures"
         | "letters-picture-failed"
@@ -4746,7 +4748,7 @@ fn populate(yard: &Yard, state: &str) {
                 r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
             );
             let status = match state {
-                "letters-working" => "working",
+                "letters-working" | "letters-working-cut" => "working",
                 "letters-blocked" => "blocked",
                 _ => "idle",
             };
@@ -4757,6 +4759,18 @@ fn populate(yard: &Yard, state: &str) {
                     {"name": "yardmaster", "enabled": true, "state": "running", "status": status},
                 ]})
                 .to_string(),
+            );
+            // What the yardmaster did last, which ends the line: a short act,
+            // and one of the yard's 120 characters, which no width holds.
+            let act = match state {
+                "letters-working" => "Reading window.rs",
+                _ => {
+                    "Check that the gate passed on the branch as it lands and that no other bead of the release still waits on a review of it"
+                }
+            };
+            yard.answer(
+                "SessionAction",
+                &json!({"result": {"text": act, "at": "2026-10-08T09:45:00Z"}}).to_string(),
             );
             yard.converse("yardmaster", shot_letters(yard, state));
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
@@ -9721,6 +9735,7 @@ mod tests {
                 }
                 "letters"
                 | "letters-working"
+                | "letters-working-cut"
                 | "letters-blocked"
                 | "letters-pictures"
                 | "letters-picture-failed"
@@ -9752,11 +9767,16 @@ mod tests {
                         assert_eq!(letters[3].text, "Thanks", "{state}");
                     }
                     let says = match *state {
-                        "letters-working" => "working",
+                        "letters-working" | "letters-working-cut" => "working",
                         "letters-blocked" => "blocked",
                         _ => "idle",
                     };
                     assert_eq!(status, says, "{state}");
+                    let act = yard.client().session_action("yardmaster").unwrap();
+                    assert!(act.text.len() <= 120, "{state}");
+                    if *state == "letters-working-cut" {
+                        assert_eq!(act.text.len(), 120, "{state}");
+                    }
                 }
                 "reply" | "replying" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");

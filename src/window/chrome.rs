@@ -69,7 +69,7 @@ use super::search::close_dialog;
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
 use super::state::{
-    About, Adding, Anchor, Away, Counts, Held, MailSeen, NOT_OPENED, Place, SwitchBusy,
+    About, Adding, Anchor, Away, Counts, CrewAct, Held, MailSeen, NOT_OPENED, Place, SwitchBusy,
     rail_counts, waiting,
 };
 use super::ui::{
@@ -182,6 +182,10 @@ fn mail_splice(old: &MailRows, new: &MailRows) -> (Range<usize>, usize) {
         now - front - back,
     )
 }
+
+/// How long after an answer the yard is asked again what the open crew member
+/// did last: it reads a file for each, and asks for no more than this.
+const ACT_AGAIN: Duration = Duration::from_secs(10);
 
 /// The yard row's name in the list: what the yard did, one entry an event,
 /// and the mail of anyone with no row of their own.
@@ -1238,6 +1242,9 @@ impl Footplate {
         // An open screen is asked for again by itself, and the yard shown
         // next may have a session of the same name.
         self.screen_open = None;
+        // Nor is the line at the foot, or the act it ends with, this yard's.
+        self.crew_line = None;
+        self.crew_act = CrewAct::default();
         self.switching = None;
         // What was found, and the words, are of the yard that is left.
         self.leave_search();
@@ -2867,7 +2874,8 @@ impl Footplate {
     /// Reads what the foot of the open conversation says of its crew member,
     /// where the yard answers, and keeps the view for it: the line takes its
     /// room in the last row, so a view that stood at the newest stands there
-    /// again in the same frame, and one scrolled up is not moved.
+    /// again in the same frame, and one scrolled up is not moved. What the
+    /// member did last is asked for as the line begins and by its clock.
     fn sync_crew_line(&mut self, cx: &mut Context<Self>) {
         let line = self
             .model
@@ -2877,11 +2885,27 @@ impl Footplate {
         let changed = line != self.crew_line;
         if changed {
             self.crew_line = line;
+            self.crew_act.words = None;
+            self.crew_act.line += 1;
+            self.crew_act.due = None;
             self.crew_working_since = self
                 .crew_line
                 .as_ref()
                 .is_some_and(|(_, state)| *state == model::CrewLine::Working)
                 .then(Instant::now);
+        }
+
+        // An operator change can leave the line itself unchanged. The act
+        // is private to the operator's window, so discard it as soon as the
+        // model no longer offers that session's action.
+        let can_show_act = self
+            .model
+            .as_ref()
+            .filter(|model| model.crew_line() == self.crew_line)
+            .and_then(Model::crew_act_of)
+            .is_some();
+        if !can_show_act {
+            self.crew_act.words = None;
         }
 
         let working = self
@@ -2903,6 +2927,7 @@ impl Footplate {
                             // next frame takes the view for one above the
                             // newest, and shows the jump control.
                             cx.notify();
+                            this.ask_crew_act(cx);
                             true
                         } else {
                             this.crew_clock = None;
@@ -2921,6 +2946,7 @@ impl Footplate {
         if !changed {
             return;
         }
+        self.ask_crew_act(cx);
         let items = self.mail.item_count();
         if !self.mail_open() || items == 0 {
             return;
@@ -2930,6 +2956,58 @@ impl Footplate {
         if follow {
             self.mail_to_newest();
         }
+    }
+
+    /// Asks the yard what the open crew member did last, where the line at
+    /// the foot says they work and the time to ask has come: as the line
+    /// begins, and [`ACT_AGAIN`] after each answer, while the window can be
+    /// seen. A call that failed says nothing and leaves the line without an
+    /// act; one the yard refused is not made again on this connection.
+    fn ask_crew_act(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if self.crew_act.asking
+            || self.pages.window_hidden
+            || self.client.is_none()
+            || self.crew_act.due.is_some_and(|due| now < due)
+        {
+            return;
+        }
+        // The line is the last frame's, and the model may have moved on: the
+        // next frame changes the line, and asks for what it then says.
+        let Some(name) = self
+            .model
+            .as_ref()
+            .filter(|model| model.crew_line() == self.crew_line)
+            .and_then(Model::crew_act_of)
+        else {
+            return;
+        };
+        self.crew_act.asking = true;
+        let line = self.crew_act.line;
+        let session = name.clone();
+        self.ask(
+            cx,
+            move |client, _| client.session_action(&session),
+            move |this, answer, cx| {
+                this.crew_act.asking = false;
+                let Some(model) = this.model.as_mut() else {
+                    return;
+                };
+                if answer.as_ref().is_err_and(|err| !err.passes()) {
+                    model.crew_act_refused();
+                }
+                if this.crew_act.line != line {
+                    return;
+                }
+                if model.crew_act_of().as_deref() != Some(name.as_str()) {
+                    this.crew_act.words = None;
+                    return;
+                }
+                this.crew_act.words = answer.ok().and_then(|act| model.crew_act(&name, act));
+                this.crew_act.due = Some(cx.background_executor().now() + ACT_AGAIN);
+                cx.notify();
+            },
+        );
     }
 
     /// The window keeps what it knows of the scroll beyond the model's

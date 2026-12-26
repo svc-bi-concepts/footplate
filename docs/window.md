@@ -228,7 +228,13 @@ where the system asks for reduced motion), faint and breathing (`sending…`), u
 place; one the yard refused goes, and its words come back to the line. While
 the crew member's session works, a quiet line at the foot of the mail says so,
 with three moving dots, `Working` and the seconds since footplate first saw that
-status: it works, which may or may not be on your answer. While it is blocked a
+status: it works, which may or may not be on your answer. In the operator's window
+the line ends with the latest thing the member did, in the yard's words (`Working
+67s · Reading window.rs`), read again every 10 seconds, each act in place of the
+one before; one too long for the line ends in an ellipsis. Where the yard has
+nothing to say of it (a harness whose acts it does not read, a member that has done
+nothing yet since it began, a yard from before it said so) the line ends with
+the seconds. While it is blocked a
 still line says that instead, in the colour of its dot in the list (`mayor is
 blocked`). No other state has a line, and the dots hold still where the system
 asks for reduced motion. Under your last mail alone a line says where it stands

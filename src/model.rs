@@ -383,6 +383,11 @@ pub enum CrewLine {
     Blocked,
 }
 
+/// How long before a spell of work an act may have been written and still be
+/// of it, in seconds: the yard sees a member's status some seconds after the
+/// member began.
+const ACT_BEFORE_SPELL: i64 = 30;
+
 /// A crew member's state for the dot beside their name in the list: what
 /// runs, what rests, what waits, what stopped, what failed. A session at
 /// its harness's login screen waits, for a person.
@@ -2925,6 +2930,14 @@ pub struct Model {
     /// The seq of the last `crew_status` applied to each crew member: a
     /// read of the yard that is older does not put an older status back.
     status_at: HashMap<String, u64>,
+    /// When each crew member's spell of work began, as the yard dates the
+    /// `crew_status` event that said so; a prompt in its midst does not end
+    /// it. None for a spell the window did not see begin.
+    working_from: HashMap<String, String>,
+    /// The yard refused to say what a session did last, as one from before
+    /// the call does. [`Model::resumed`] leaves it behind, so a yard found
+    /// again is asked anew.
+    acts_refused: bool,
     /// The newest event seq applied, from the head the yard was read at.
     events_seen: u64,
     /// The person's beads added or closed since they last had
@@ -9844,6 +9857,35 @@ impl Model {
         Some((name, line))
     }
 
+    /// The session whose latest act [`Model::crew_line`] ends with, by the
+    /// name the yard is asked by: the member's own while the line says it
+    /// works. The operator's alone, as its screen is, and none once the yard
+    /// has refused to say.
+    pub fn crew_act_of(&self) -> Option<String> {
+        match self.crew_line()? {
+            (name, CrewLine::Working) if !self.acts_refused => self.screen_for_crew(&name),
+            _ => None,
+        }
+    }
+
+    /// The words of what the member `name` did last, where there are any and
+    /// they are of the spell the member is in. Both times are the yard's,
+    /// and where either is missing the act is taken for one of the spell.
+    pub fn crew_act(&self, name: &str, act: api::SessionAction) -> Option<String> {
+        let time = |at: &str| DateTime::parse_from_rfc3339(at).ok();
+        let began = self.working_from.get(name).and_then(|at| time(at));
+        let earlier = time(&act.at)
+            .zip(began)
+            .is_some_and(|(did, began)| began - did > chrono::Duration::seconds(ACT_BEFORE_SPELL));
+        (!act.text.is_empty() && !earlier).then_some(act.text)
+    }
+
+    /// The yard refused to say what a session did last: it is not asked
+    /// again on this connection.
+    pub fn crew_act_refused(&mut self) {
+        self.acts_refused = true;
+    }
+
     /// The hash of every image shown, each once: the open conversation's
     /// or the open yard row's mail's, the yard row's hook deliveries', then
     /// the open row's expanded cards' notes'. One this yard did not take,
@@ -12166,7 +12208,11 @@ impl Model {
                     .iter_mut()
                     .find(|r| r.name == name && r.state == "running")
                 {
-                    r.status = e.text("status").to_string();
+                    let status = e.text("status").to_string();
+                    let was = std::mem::replace(&mut r.status, status);
+                    if r.status == "working" && !matches!(was.as_str(), "working" | "blocked") {
+                        self.working_from.insert(name.clone(), e.at.clone());
+                    }
                     self.status_at.insert(name, e.seq);
                     self.sync_switches();
                 }
@@ -21048,6 +21094,71 @@ mod tests {
         assert_eq!(line("running", "working", true, "yardmaster"), None);
         assert_eq!(line("running", "working", false, "jo"), None);
         assert_eq!(line("running", "working", false, "clerk@north"), None);
+    }
+
+    /// What a member did is said of the spell they are in, by the yard's own
+    /// times: a prompt does not begin one, and where a time is missing the
+    /// act is said. A yard that refused to say is asked by its next
+    /// connection alone.
+    #[test]
+    fn a_crew_member_s_act_is_said_of_the_spell_it_is_of() {
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        state.crew = vec![member("yardmaster", "running", "idle")];
+        let (mut m, _) = Model::new(state.clone(), Mode::Chat, None);
+        m.select(Selected::Conversation("yardmaster".into()));
+        assert_eq!(m.crew_act_of(), None);
+        let status = |m: &mut Model, seq: u64, status: &str, at: &str| {
+            let mut e = event(
+                seq,
+                "crew_status",
+                "",
+                json!({"crew": "yardmaster", "status": status}),
+            );
+            e.at = at.into();
+            m.event(&e);
+        };
+        let said = |m: &Model, at: &str| {
+            let act = api::SessionAction {
+                text: "Running go".into(),
+                at: at.into(),
+            };
+            m.crew_act("yardmaster", act).is_some()
+        };
+        let long_ago = "2026-10-08T08:00:00Z";
+        status(&mut m, 21, "working", "");
+        assert_eq!(m.crew_act_of().as_deref(), Some("yardmaster"));
+        assert!(said(&m, long_ago), "a spell with no time");
+        status(&mut m, 22, "idle", "2026-10-08T09:00:00Z");
+        status(&mut m, 23, "working", "2026-10-08T09:30:00.5Z");
+        // Said again by the yard, and a prompt in its midst: one spell.
+        status(&mut m, 24, "working", "2026-10-08T09:40:00Z");
+        status(&mut m, 25, "blocked", "2026-10-08T09:50:00Z");
+        assert_eq!(m.crew_act_of(), None);
+        status(&mut m, 26, "working", "2026-10-08T09:51:00Z");
+        for (at, is) in [
+            (long_ago, false),
+            ("2026-10-08T09:29:29Z", false),
+            // The threshold keeps its fractional seconds: this is 30.5 s
+            // before the spell, which must not round down to 30.
+            ("2026-10-08T09:29:30Z", false),
+            ("2026-10-08T09:29:31Z", true),
+            ("2026-10-08T11:31:00+02:00", true),
+            ("", true),
+            ("yesterday", true),
+        ] {
+            assert_eq!(said(&m, at), is, "{at:?}");
+        }
+        assert_eq!(
+            m.crew_act("yardmaster", api::SessionAction::default()),
+            None
+        );
+
+        m.crew_act_refused();
+        assert_eq!(m.crew_act_of(), None);
+        state.crew = vec![member("yardmaster", "running", "working")];
+        let (m, _) = m.resumed(state, Mode::Chat);
+        assert_eq!(m.crew_act_of().as_deref(), Some("yardmaster"));
     }
 
     #[test]

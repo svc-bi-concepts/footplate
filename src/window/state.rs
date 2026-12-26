@@ -20,6 +20,23 @@ use crate::settings;
 use crate::setup;
 use crate::voice::{Caption, Queue, Speaking, State, Voice};
 
+/// What the open crew member did last, which the line at the foot of their
+/// conversation ends with, and when the yard is asked for it again. It
+/// stands apart from the line: the line's own change starts the count of
+/// seconds again, and an act replaced by the next must not.
+#[derive(Default)]
+pub(crate) struct CrewAct {
+    pub(crate) words: Option<String>,
+    /// Which line the act is of, counted as the line changes: an answer to
+    /// what was asked for an earlier one is dropped.
+    pub(crate) line: u64,
+    /// A call is out, for this line or an earlier one: there is never a
+    /// second beside it.
+    pub(crate) asking: bool,
+    /// When the yard is asked next; none is as soon as may be.
+    pub(crate) due: Option<Instant>,
+}
+
 /// A pairing's code as it was typed where the yard's address is known
 /// already: what a pairing's QR code holds may be given for it, and is
 /// its code — the second of its fields, with a yard and a channel key

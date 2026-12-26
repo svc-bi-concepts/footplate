@@ -3338,11 +3338,13 @@ impl Footplate {
 
     /// The line at the foot of a crew member's conversation, under its last
     /// letter: three quiet dots that move beside `Working` and the seconds
-    /// since footplate first saw the status, or a still dot of the list's
-    /// colour beside the member's name and `blocked`. Nothing for any other
-    /// state. The dots move by their opacity alone, and a few times a second:
-    /// a member may work for hours, and each step draws the window. gpui holds
-    /// them still where the system asks for less motion.
+    /// since footplate first saw the status, then what the member did last
+    /// where the yard says it, cut where the line has no more room; or a
+    /// still dot of the list's colour beside the member's name and
+    /// `blocked`. Nothing for any other state. The dots move by their opacity
+    /// alone, and a few times a second: a member may work for hours, and each
+    /// step draws the window. gpui holds them still where the system asks for
+    /// less motion.
     fn crew_line(&self, palette: Palette) -> Option<Div> {
         let (name, line) = self.crew_line.as_ref()?;
         let row = div()
@@ -3376,13 +3378,30 @@ impl Footplate {
                             },
                         ),
                     )
+                    // The act stands by the words with no gap of the row's
+                    // between, since its own dot parts the two.
                     .child(
                         div()
-                            .debug_selector(|| "crew working words".to_string())
-                            .child(text_measured(
-                                "crew working words",
-                                format!("Working {seconds}s"),
-                            )),
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .child(
+                                div()
+                                    .debug_selector(|| "crew working words".to_string())
+                                    .flex_none()
+                                    .child(text_measured(
+                                        "crew working words",
+                                        format!("Working {seconds}s"),
+                                    )),
+                            )
+                            .children(self.crew_act.words.as_ref().map(|act| {
+                                div()
+                                    .debug_selector(|| "crew act".to_string())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(text_measured("crew act", format!(" · {act}")))
+                            })),
                     )
             }
             CrewLine::Blocked => row

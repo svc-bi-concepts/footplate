@@ -2303,6 +2303,18 @@ pub struct SessionScreen {
     pub screen: String,
 }
 
+/// What `SessionAction` answers: the latest thing the agent of a running
+/// session did, in the yard's one line, and when. Both are empty where the
+/// yard has nothing to say.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SessionAction {
+    #[serde(default)]
+    pub text: String,
+    /// When the act was written (RFC 3339, as the yard gives it).
+    #[serde(default)]
+    pub at: String,
+}
+
 /// What `TelemetryShow` answers: the switch, the install id, and the exact
 /// next request the daemon would send from the current state, without
 /// sending it or advancing anything. What `yardr telemetry show` prints.
@@ -6276,6 +6288,15 @@ impl Client {
         self.answer("SessionScreen", json!({ "session": session }))
     }
 
+    /// The latest thing the agent of a running session did: `session` is
+    /// what [`Client::session_screen`] takes. The words are the agent's
+    /// own, so it is the operator's to read, as a screen is, and is drawn
+    /// and never written anywhere. The yard reads it from the harness's
+    /// file at each call, and asks for ten seconds between two.
+    pub fn session_action(&self, session: &str) -> Result<SessionAction> {
+        self.answer("SessionAction", json!({ "session": session }))
+    }
+
     /// The yard's telemetry switch with the install id and the exact next
     /// request, as `yardr telemetry show` prints them: what the operator
     /// sees in the Yard view's Telemetry entry. The operator's to read: on
@@ -7600,6 +7621,7 @@ const READS: &[&str] = &[
     "ReadyStages",
     "SourceGrants",
     "SessionScreen",
+    "SessionAction",
     "TelemetryShow",
     "Teammates",
     "Prime",
@@ -12405,6 +12427,34 @@ mod tests {
             vec![json!({"session": "yardmaster"})]
         );
         assert_eq!(screen.screen, "\x1b[1mYardr yardmaster\x1b[0m\n❯ ");
+    }
+
+    #[test]
+    fn session_action_asks_by_session_and_answers_the_latest_act() {
+        // A yard from before the call says so, as of any method.
+        let old = Yard::start();
+        let err = old.client().session_action("yardmaster").unwrap_err();
+        assert_eq!(err.to_string(), "no such method SessionAction");
+        assert!(!err.passes());
+        let yard = Yard::start();
+        yard.answer(
+            "SessionAction",
+            r#"{"result": {"text": "Editing quota.go", "at": "2026-10-08T09:30:00Z"}}"#,
+        );
+        let act = yard.client().session_action("yardmaster").unwrap();
+        assert_eq!(
+            yard.asked("SessionAction"),
+            vec![json!({"session": "yardmaster"})]
+        );
+        assert_eq!(act.text, "Editing quota.go");
+        assert_eq!(act.at, "2026-10-08T09:30:00Z");
+        // An act whose time does not read, and nothing to say.
+        yard.answer("SessionAction", r#"{"result": {"text": "Running go"}}"#);
+        let act = yard.client().session_action("yardmaster").unwrap();
+        assert_eq!((act.text.as_str(), act.at.as_str()), ("Running go", ""));
+        yard.answer("SessionAction", r#"{"result": {}}"#);
+        let act = yard.client().session_action("yardmaster").unwrap();
+        assert_eq!(act, SessionAction::default());
     }
 
     #[test]

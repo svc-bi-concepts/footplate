@@ -86,8 +86,8 @@ pub(crate) use metrics::{RADIUS_CARD, RADIUS_CONTROL, WINDOW_MIN, WINDOW_MIN_H};
 use rail::{AskText, ImageOpen, Picture, PictureMenu, SavedCopy, ViewUp};
 use screen::ScreenOpen;
 use state::{
-    About, Adding, Anchor, ApprovalPairing, Away, EdgeConnecting, Held, MailSeen, OperatorBusy,
-    PhoneSteps, Piece, Place, SwitchBusy, SwitchFor, Talk,
+    About, Adding, Anchor, ApprovalPairing, Away, CrewAct, EdgeConnecting, Held, MailSeen,
+    OperatorBusy, PhoneSteps, Piece, Place, SwitchBusy, SwitchFor, Talk,
 };
 use words::count_words;
 
@@ -504,11 +504,14 @@ pub struct Footplate {
     /// What the foot of the open conversation said of its crew member in
     /// the last frame, and their name: see [`Footplate::sync_crew_line`].
     crew_line: Option<(String, model::CrewLine)>,
+    /// What that member did last, beside the line and not in it.
+    crew_act: CrewAct,
     /// When the open crew member first showed `working` in this window.
     crew_working_since: Option<Instant>,
     /// Wakes the window once a second while the open crew member works, so
-    /// the elapsed time at the thread's foot can advance. Dropping it stops
-    /// the clock when that line goes away.
+    /// the elapsed time at the thread's foot can advance and the yard is
+    /// asked what the member did last. Dropping it stops the clock when that
+    /// line goes away.
     crew_clock: Option<Task<()>>,
     /// How many items the list has asked for since the window opened: what
     /// a test reads to hold that a frame makes the rows in view and no more.
@@ -1523,6 +1526,7 @@ impl Footplate {
             mail: ListState::new(0, ListAlignment::Top, gpui::px(MAIL_OVERDRAW)),
             mail_seen: RefCell::new(None),
             crew_line: None,
+            crew_act: CrewAct::default(),
             crew_working_since: None,
             crew_clock: None,
             #[cfg(test)]
@@ -14004,8 +14008,13 @@ yardr.dev
 
     /// The yard says what the yardmaster's session does, as it changes.
     fn crew_status(yard: &Yard, seq: u64, status: &str) {
+        crew_status_at(yard, seq, status, "");
+    }
+
+    /// As [`crew_status`], with the time the yard gives the event.
+    fn crew_status_at(yard: &Yard, seq: u64, status: &str, at: &str) {
         yard.emit(
-            &json!({"seq": seq, "kind": "crew_status",
+            &json!({"seq": seq, "kind": "crew_status", "at": at,
                     "data": {"crew": "yardmaster", "status": status}})
             .to_string(),
         );
@@ -14199,6 +14208,246 @@ yardr.dev
         });
         assert_eq!(offset_of(&view, cx), place);
         assert!(!at_bottom(&view, cx));
+    }
+
+    /// The yard's answer to what the yardmaster's session did last.
+    fn did_last(yard: &Yard, text: &str, at: &str) {
+        yard.answer(
+            "SessionAction",
+            &json!({"result": {"text": text, "at": at}}).to_string(),
+        );
+    }
+
+    /// The window's clock goes on by `seconds`, one at a time, and no second
+    /// of it shows the jump control.
+    fn seconds_pass(cx: &mut VisualTestContext, seconds: usize) {
+        for second in 1..=seconds {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("jump newest").is_none(), "second {second}");
+        }
+    }
+
+    /// The working line at the foot ends with what the member did last, one
+    /// act in place of the one before, asked of the yard as the line begins
+    /// and ten seconds after each answer. The line counts on over it, keeps
+    /// its one line and leaves the view at the newest; an act of an earlier
+    /// spell is not said, and nothing is asked while nobody can see it.
+    #[gpui::test]
+    fn a_working_line_ends_with_what_the_crew_member_did_last(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        did_last(&yard, "Reading window.rs", "2026-10-08T09:30:00Z");
+        let full = ["A long enough letter to make the conversation scroll."; 30];
+        mails(&yard, &full);
+        let (view, cx) = opened(&yard, &full, cx);
+        let asked = || yard.asked("SessionAction").len();
+        let act = || measured_text("crew act").0;
+        // A member that idles is asked nothing of.
+        seconds_pass(cx, 12);
+        assert_eq!(asked(), 0);
+
+        // The spell began a little after the act, as the yard dates the two.
+        crew_status_at(&yard, 61, "working", "2026-10-08T09:30:20Z");
+        wait(cx, "the act", |cx| drawn(cx, "crew act"));
+        assert_eq!(act(), " · Reading window.rs");
+        assert_eq!(
+            yard.asked("SessionAction"),
+            [json!({"session": "yardmaster"})]
+        );
+        assert!(at_bottom(&view, cx));
+        let row = bounds_of(cx, "crew working");
+
+        // The next act takes its place ten seconds after the answer and not
+        // before; the seconds are not counted anew.
+        did_last(&yard, "Editing window.rs", "2026-10-08T09:30:40Z");
+        view.update(cx, |v, _| {
+            v.crew_working_since = Some(Instant::now() - Duration::from_secs(67));
+        });
+        seconds_pass(cx, 9);
+        assert_eq!((asked(), act().as_str()), (1, " · Reading window.rs"));
+        seconds_pass(cx, 2);
+        assert_eq!((asked(), act().as_str()), (2, " · Editing window.rs"));
+        let words = measured_text("crew working words").0;
+        assert!(words.starts_with("Working 6"), "{words}");
+        assert!(at_bottom(&view, cx));
+        assert_eq!(bounds_of(cx, "crew working"), row);
+
+        // One too long for the line is cut, and it alone.
+        let long = "Check that the gate passed on the branch ".repeat(3);
+        let long = &long[..120];
+        did_last(&yard, long, "2026-10-08T09:30:50Z");
+        seconds_pass(cx, 11);
+        assert_eq!(asked(), 3);
+        assert_eq!(bounds_of(cx, "crew working"), row);
+        let (cut, at) = measured_text("crew act");
+        assert!(
+            cut.starts_with(" · Check that") && cut.ends_with('…') && cut.len() < long.len(),
+            "{cut}"
+        );
+        assert!(at.right() <= row.right(), "{at:?} past {row:?}");
+        let (words, at) = measured_text("crew working words");
+        assert!(words.ends_with('s'), "{words}");
+        assert!(at.right() <= bounds_of(cx, "crew act").left());
+        assert!(at_bottom(&view, cx));
+
+        // Nothing to say takes it away.
+        yard.answer("SessionAction", r#"{"result": {}}"#);
+        seconds_pass(cx, 11);
+        assert_eq!(asked(), 4);
+        assert!(!drawn(cx, "crew act"));
+        assert_eq!(bounds_of(cx, "crew working"), row);
+
+        // A prompt in its midst does not end the spell: the yard is asked as
+        // the line comes back, and an act from before the prompt is said.
+        did_last(&yard, "Running go", "2026-10-08T09:31:00Z");
+        crew_status_at(&yard, 62, "blocked", "2026-10-08T09:35:00Z");
+        wait(cx, "the line blocked", |cx| drawn(cx, "crew blocked"));
+        assert!(!drawn(cx, "crew act"));
+        seconds_pass(cx, 12);
+        assert_eq!(asked(), 4);
+        crew_status_at(&yard, 63, "working", "2026-10-08T09:36:00Z");
+        wait(cx, "the act from before the prompt", |cx| {
+            drawn(cx, "crew act")
+        });
+        assert_eq!((asked(), act().as_str()), (5, " · Running go"));
+
+        // A rest does: the next spell says nothing of the one before.
+        crew_status_at(&yard, 64, "idle", "2026-10-08T09:37:00Z");
+        wait(cx, "no line at the foot", |cx| !drawn(cx, "crew working"));
+        crew_status_at(&yard, 65, "working", "2026-10-08T09:40:00Z");
+        wait(cx, "the line again", |cx| drawn(cx, "crew working"));
+        assert_eq!(asked(), 6);
+        assert!(!drawn(cx, "crew act"));
+        did_last(&yard, "Reading model.rs", "2026-10-08T09:40:05Z");
+        seconds_pass(cx, 11);
+        assert_eq!((asked(), act().as_str()), (7, " · Reading model.rs"));
+
+        // Out of view it is not asked for, and is as soon as the window
+        // shows again.
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        seconds_pass(cx, 25);
+        assert_eq!(asked(), 7);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        seconds_pass(cx, 1);
+        assert_eq!(asked(), 8);
+
+        // Nor for a conversation with a person, though the member works on.
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Conversation("jo".into()), window, cx)
+        });
+        wait(cx, "the person's conversation", |cx| {
+            !drawn(cx, "crew working")
+        });
+        seconds_pass(cx, 12);
+        assert_eq!(asked(), 8);
+
+        // Losing the operator role clears a cached act even though the
+        // member's working line does not change, and asks no more.
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Conversation("yardmaster".into()), window, cx)
+        });
+        wait(cx, "the yardmaster's line again", |cx| {
+            drawn(cx, "crew act")
+        });
+        assert_eq!(asked(), 9);
+        yard.emit(
+            r#"{"seq": 70, "kind": "setting_changed", "actor": "jo", "data": {"key": "operator", "value": "ada"}}"#,
+        );
+        wait(cx, "the act after the operator changed", |cx| {
+            drawn(cx, "crew working") && !drawn(cx, "crew act")
+        });
+        seconds_pass(cx, 12);
+        assert_eq!(asked(), 9);
+    }
+
+    /// Where the yard does not say what the member did, the line is as it is
+    /// without: a yard that refuses is asked once, one that is not reached
+    /// is asked again in its turn, and a window that is not the operator's
+    /// asks nothing.
+    #[gpui::test]
+    fn a_yard_that_says_no_act_leaves_the_working_line_as_it_is(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        // The member works already as the window opens: no event says since
+        // when, so whatever the yard says is said.
+        yard.answer(
+            "Crew",
+            r#"{"result": [{"name": "yardmaster", "enabled": true, "state": "running", "status": "working"}]}"#,
+        );
+        did_last(&yard, "Reading window.rs", "2020-01-01T00:00:00Z");
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        let asked = || yard.asked("SessionAction").len();
+        wait(cx, "the act", |cx| drawn(cx, "crew act"));
+        assert_eq!(asked(), 1);
+
+        yard.answer_nothing("SessionAction");
+        seconds_pass(cx, 11);
+        assert_eq!(asked(), 2);
+        assert!(drawn(cx, "crew working") && !drawn(cx, "crew act"));
+        seconds_pass(cx, 11);
+        assert_eq!(asked(), 3);
+        yard.answer(
+            "SessionAction",
+            r#"{"error": {"code": "error", "message": "no such method SessionAction"}}"#,
+        );
+        seconds_pass(cx, 11);
+        assert_eq!(asked(), 4);
+        assert!(drawn(cx, "crew working") && !drawn(cx, "crew act"));
+        assert_eq!(notice(&view, cx), "");
+        // Refused, it is asked no more, in this spell or the next.
+        seconds_pass(cx, 25);
+        for (seq, status) in [(61, "idle"), (62, "working")] {
+            crew_status(&yard, seq, status);
+            wait(cx, "the line gone, and back", |cx| {
+                drawn(cx, "crew working") == (status == "working")
+            });
+        }
+        seconds_pass(cx, 12);
+        assert_eq!(asked(), 4);
+    }
+
+    #[gpui::test]
+    fn a_window_that_is_not_the_operator_s_asks_for_no_act(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Settings", r#"{"result": {"operator": "ada"}}"#);
+        did_last(&yard, "Reading window.rs", "2026-10-08T09:30:00Z");
+        let (_, cx) = opened(&yard, &["Shall I land it?"], cx);
+        crew_status(&yard, 61, "working");
+        wait(cx, "the line", |cx| drawn(cx, "crew working"));
+        seconds_pass(cx, 12);
+        assert!(!drawn(cx, "crew act"));
+        assert!(yard.asked("SessionAction").is_empty());
+    }
+
+    /// Two yards may each have a yardmaster at work: the act said is the one
+    /// of the yard that is open.
+    #[gpui::test]
+    fn a_yard_switched_to_says_no_act_of_the_yard_left(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        a_yard_of_jo(&near);
+        let second = Yard::start();
+        a_second_yard_of_jo(&second);
+        for yard in [&near, &second] {
+            yard.answer(
+                "Crew",
+                r#"{"result": [{"name": "assembly", "enabled": true, "state": "stopped"},
+                               {"name": "yardmaster", "enabled": true, "state": "running", "status": "working"}]}"#,
+            );
+        }
+        did_last(&near, "Reading window.rs", "2026-10-08T09:30:00Z");
+        second.answer("SessionAction", r#"{"result": {}}"#);
+        let told = Told::new();
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+        wait(cx, "the act", |cx| drawn(cx, "crew act"));
+        cx.simulate_keystrokes("secondary-2");
+        wait(cx, "the second home's line", |cx| {
+            open_yard(&view, cx) == "second home" && drawn(cx, "crew working")
+        });
+        assert!(!drawn(cx, "crew act"));
+        assert_eq!(second.asked("SessionAction").len(), 1);
     }
 
     /// A crew member that waits at a prompt in its pane is named at the top
