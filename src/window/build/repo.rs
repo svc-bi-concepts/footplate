@@ -241,7 +241,11 @@ impl Footplate {
                         // That the line changed holds of what stands now.
                         sheet.said.take_if(|said| said != LINE_CHANGED);
                     }
-                    Err(err) => sheet.said = Some(format!("Not read: {err}")),
+                    Err(err) => {
+                        // A previous preview cannot authorize Take after a failed refresh.
+                        list.view = None;
+                        sheet.said = Some(format!("Not read: {err}"));
+                    }
                 }
                 cx.notify();
             },

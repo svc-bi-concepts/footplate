@@ -631,6 +631,20 @@ fn a_flow_goes_to_the_repository_and_back(cx: &mut TestAppContext) {
     wait(cx, "what it changes", |cx| {
         drawn(cx, "build change Instructions of review, yardr")
     });
+    // A failed refresh must not leave Take enabled on the old preview.
+    let why = json!({"error": {"code": "error", "message": "repository offline"}});
+    yard.answer_once_status("DepotFile", 200, &why.to_string());
+    reread(&view, cx);
+    wait(cx, "the failed refresh", |cx| {
+        sheet_says(&view, cx).contains("repository offline")
+    });
+    click_on(cx, "build line sheet go");
+    assert!(!drawn(cx, "build change Instructions of review, yardr"));
+    assert!(yard.asked("PutDepotFlow").is_empty());
+    reread(&view, cx);
+    wait(cx, "the fresh preview", |cx| {
+        drawn(cx, "build change Instructions of review, yardr")
+    });
     click_on(cx, "build line sheet go");
     wait(cx, "gone back", |_| yard.asked("PutDepotFlow").len() == 1);
     let call = &yard.asked("PutDepotFlow")[0];
