@@ -55,7 +55,9 @@ PATH="$tmp/bin:$PATH"
 export PATH
 
 # shoot <mode> <exit> <words> [arguments]: a run in that mode ends so and
-# says that.
+# says that. A variable for one run is exported in a subshell around it, never
+# put in front of the call: a Mac's sh keeps one set in front of a function for
+# every run after it. `|| exit 1` ends the test with a check that failed there.
 shoot() {
     echo "$1" > "$tmp/bin/footplate.mode"
     want=$2
@@ -82,9 +84,9 @@ nothing_left() {
 # Refused before anything runs.
 shoot draw 2 'no such state: nowhere' nowhere dark "$tmp/shot.png"
 shoot draw 2 'light or dark' plain grey "$tmp/shot.png"
-SHOT_SIZE=wide shoot draw 2 'WIDTHxHEIGHT' plain dark "$tmp/shot.png"
+(export SHOT_SIZE=wide; shoot draw 2 'WIDTHxHEIGHT' plain dark "$tmp/shot.png") || exit 1
 shoot draw 2 'whole number of milliseconds' plain dark "$tmp/shot.png" 2.5s
-VK_ICD_FILENAMES=$tmp/none.json shoot draw 1 'mesa-vulkan-drivers' plain dark "$tmp/shot.png"
+(export VK_ICD_FILENAMES="$tmp/none.json"; shoot draw 1 'mesa-vulkan-drivers' plain dark "$tmp/shot.png") || exit 1
 # A PATH with what the script needs up to there, and no cargo in it.
 mkdir "$tmp/few"
 for tool in sh dirname basename sed tr grep; do
@@ -98,7 +100,7 @@ case "$said" in *'cargo is not on PATH'*) ;; *) fail "a shot with no cargo said:
 [ ! -e "$tmp/bin/footplate.log" ] || fail "a refused shot ran the binary"
 
 # A picture: what the run is given, on each system.
-SHOT_SIZE=1280x860 shoot draw 0 "$tmp/shot.png" plain dark "$tmp/shot.png" 40
+(export SHOT_SIZE=1280x860; shoot draw 0 "$tmp/shot.png" plain dark "$tmp/shot.png" 40) || exit 1
 [ -f "$tmp/shot.png" ] || fail "no picture"
 noted 'asked=plain dark 1280x860 40'
 noted "driver=$tmp/lvp_icd.json"
@@ -106,7 +108,7 @@ noted 'settings={"look": "dark"}'
 noted 'manager="manager": "systemd"'
 noted 'yard='
 nothing_left 'a picture'
-MOCK_SYSTEM=Darwin VK_ICD_FILENAMES='' shoot draw 0 "$tmp/shot.png" plain light "$tmp/shot.png"
+(export MOCK_SYSTEM=Darwin VK_ICD_FILENAMES=''; shoot draw 0 "$tmp/shot.png" plain light "$tmp/shot.png") || exit 1
 noted 'driver='
 noted 'manager="manager": "launchd"'
 nothing_left 'a picture on a Mac'
