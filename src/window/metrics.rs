@@ -262,9 +262,10 @@ const FLOW_META: f32 = 0.45;
 const FLOW_TITLE: f32 = 25.;
 
 /// The most that what is said of a bead takes in its row of a flow's list, in
-/// pixels, in a pane `pane` pixels wide.
+/// pixels, in a pane `pane` pixels wide: the row stands a rem in from each of
+/// its edges.
 pub(crate) fn flow_meta(pane: f32, rem: f32) -> f32 {
-    let row = pane - 2. * PANE_SIDE;
+    let row = pane - 2. * rem;
     (row * FLOW_META).max(row - FLOW_TITLE * rem)
 }
 
@@ -863,7 +864,7 @@ mod tests {
     #[test]
     fn a_reason_has_more_of_its_row_only_where_the_title_has_its_room() {
         let most = |window: f32| flow_meta(pane_width(px(window), 16., true), 16.);
-        let row = |window: f32| pane_width(px(window), 16., true) - 2. * PANE_SIDE;
+        let row = |window: f32| pane_width(px(window), 16., true) - 32.;
         assert_eq!(most(1280.), row(1280.) - 400.);
         assert_eq!(most(960.), row(960.) * 0.45);
         assert_eq!(most(WINDOW_MIN), row(WINDOW_MIN) * 0.45);

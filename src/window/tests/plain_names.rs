@@ -304,6 +304,13 @@ fn the_longest_names_stand_in_the_narrowest_window(cx: &mut TestAppContext) {
     let cut = row_says(cx, "sh-week");
     assert!(cut.contains("waits for"), "{cut}");
     assert!(cut.ends_with('…'), "{cut}");
+    // The row is as wide as it is drawn, and the reason has its whole share.
+    let (row, meta) = (
+        inside(cx, "flow row sh-week"),
+        inside(cx, "flow row sh-week meta"),
+    );
+    let share = f32::from(meta.size.width) / f32::from(row.size.width);
+    assert!((share - 0.45).abs() < 0.005, "{meta:?} {row:?}");
     let tip = said(cx, "flow row sh-week");
     assert!(tip.contains(whole), "{tip}");
     click_on(cx, "flow row sh-week");

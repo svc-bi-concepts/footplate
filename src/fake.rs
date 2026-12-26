@@ -878,13 +878,6 @@ impl Yard {
                     "resets_at": resets(0)}),
             ),
             (
-                16,
-                "quota_wait",
-                "sh-week",
-                json!({"stage": "new", "cause": "quota", "reason": used_week,
-                    "passed": passed(used_week), "resets_at": resets(3)}),
-            ),
-            (
                 13,
                 "unrouted",
                 "sh-route",
@@ -902,6 +895,13 @@ impl Yard {
                 "capped",
                 "sh-cap",
                 json!({"stage": "new", "reason": "max_sessions is 0 (paused); the bead starts when the setting is raised (yardr settings set max_sessions <n>)"}),
+            ),
+            (
+                16,
+                "quota_wait",
+                "sh-week",
+                json!({"stage": "new", "cause": "quota", "reason": used_week,
+                    "passed": passed(used_week), "resets_at": resets(3)}),
             ),
         ] {
             let event = json!({"seq": seq, "at": since, "kind": kind, "bead": bead, "data": data});
