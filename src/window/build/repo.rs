@@ -9,7 +9,7 @@
 //! following the depot's own flow, goes back (`PutDepotFlow` with neither a
 //! flow nor a text). All stand in the sheet of `draft.rs`, and none of them
 //! asks for a command in a terminal.
-use super::draft::{LineSheet, SheetFor, save_failed_words};
+use super::draft::{LINE_CHANGED, LineSheet, SheetFor, save_failed_words};
 use super::*;
 use crate::api::{Client, Error, Line};
 use crate::line_draft::{self, Part};
@@ -238,7 +238,8 @@ impl Footplate {
                 match read {
                     Ok(view) => {
                         list.view = Some(view);
-                        sheet.said = None;
+                        // That the line changed holds of what stands now.
+                        sheet.said.take_if(|said| said != LINE_CHANGED);
                     }
                     Err(err) => sheet.said = Some(format!("Not read: {err}")),
                 }
@@ -300,12 +301,12 @@ impl Footplate {
         }
     }
 
-    /// Whether what going back changes is still being read: it is seen before
-    /// it is pressed.
+    /// Whether what going back changes is still being read, or was not read:
+    /// it is seen before it is pressed.
     pub(super) fn repo_reads(&self) -> bool {
         (self.line_sheet.as_ref()).is_some_and(|sheet| {
             matches!(sheet.of, SheetFor::Back(GoBack::Take))
-                && sheet.list.as_ref().is_none_or(|list| list.reading)
+                && (sheet.list.as_ref()).is_none_or(|list| list.reading || list.view.is_none())
         })
     }
 

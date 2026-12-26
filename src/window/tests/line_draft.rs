@@ -343,9 +343,65 @@ fn a_line_that_changed_is_seen_before_it_is_saved_over(cx: &mut TestAppContext) 
     click_on(cx, "build line sheet go");
     assert!(sheet_says(&view, cx).starts_with("The line changed"));
     assert!(yard.asked("PutDepotFlow").is_empty());
+
+    // So is one that changed while the system's prompt stood.
+    let prompt = declines::unlock_stands(&view, cx);
+    click_on(cx, "build line sheet go");
+    line["result"]["flows"][0]["digest"] = json!("d-3");
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    view.update(cx, |v, cx| v.change(cx, |m| m.reread_line("yardr")));
+    wait(cx, "the line read again", |cx| {
+        view.read_with(cx, |v, _| {
+            let read = v.model.as_ref().unwrap().flow_as_read("yardr", "");
+            read.unwrap().digest == "d-3"
+        })
+    });
+    declines::passes(&prompt, cx);
+    assert!(sheet_says(&view, cx).starts_with("The line changed"));
+    assert!(yard.asked("PutDepotFlow").is_empty());
+    assert!(says(cx, "1 change, not saved"));
+
+    unlock_as(&view, cx, true, true);
     click_on(cx, "build line sheet go");
     wait(cx, "saved", |_| yard.asked("PutDepotFlow").len() == 1);
-    assert_eq!(yard.asked("PutDepotFlow")[0]["read"], "d-2");
+    assert_eq!(yard.asked("PutDepotFlow")[0]["read"], "d-3");
+}
+
+/// A new stage that takes the name a renamed one gave up keeps the route made
+/// for it: only the renamed stage's own moves. Until that is saved no other
+/// stage is added under the name.
+#[gpui::test]
+fn a_name_that_was_given_up_keeps_its_new_route(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, program, cx) = in_build(&yard, dir.path(), &whole_line(), cx);
+    add_approve(cx);
+    click_on(cx, "build stage review");
+    rename("check", cx);
+
+    click_on(cx, "build plus 1");
+    wait(cx, "the form", |cx| drawn(cx, "build naming field"));
+    cx.simulate_input("review");
+    click_on(cx, "build naming add");
+    assert!(!drawn(cx, "build stage review"));
+    click_on(cx, "build naming cancel");
+
+    click_on(cx, "build stage approve");
+    rename("review", cx);
+    let route = |id: &str, group: &str| json!({"id": id, "stage": "review", "depot": "yardr", "group": group});
+    let routes = json!({"result": [route("r1", "reviewers"), route("made", "assembly")]});
+    yard.answer("Routes", &routes.to_string());
+    save(cx);
+    wait(cx, "saved", |cx| {
+        notice(&view, cx) == "Saved. In force for yardr now."
+    });
+    let adds = told(&program, "[route] [add]");
+    assert_eq!(adds.len(), 2, "{adds:?}");
+    assert!(adds[0].contains("[review]") && adds[0].contains("[assembly]"));
+    assert!(adds[1].contains("[check]") && adds[1].contains("[reviewers]"));
+    let gone = told(&program, "[route] [rm]");
+    assert_eq!(gone.len(), 1, "{gone:?}");
+    assert!(gone[0].contains("[r1]"));
 }
 
 /// Where the system has no unlock the line's name is typed back first.

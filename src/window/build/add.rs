@@ -603,6 +603,14 @@ impl BuildPlus {
         if flow.stages.iter().any(|s| s.stage == name) {
             return Err(format!("There is already a stage called {name}."));
         }
+        // The routes under that name are the renamed stage's until the save.
+        if (m.draft(&self.depot, &self.flow_type))
+            .is_some_and(|draft| draft.renames(flow).iter().any(|(was, _)| *was == name))
+        {
+            return Err(format!(
+                "A stage was called {name}. Save its new name before the name is used again."
+            ));
+        }
         let group = self.chosen(m, cx);
         // A role the flow names can work it instead, which its panel sets.
         let by_role = line_draft::saves_whole(flow) && group.is_empty();

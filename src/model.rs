@@ -3532,6 +3532,8 @@ pub struct Picks {
     /// The writes whose call ended with no answer: never a value of a secret,
     /// which a give is not held by.
     unsure: HashMap<(String, u64), Held>,
+    /// The changes of lines that wait for a save.
+    drafts: Vec<LineDraft>,
 }
 
 impl Picks {
@@ -4812,6 +4814,8 @@ impl Model {
             // call had ended.
             held.sending = Sending::Unsure { after: 0 };
         }
+        self.drafts = std::mem::take(&mut picks.drafts);
+        self.lay_drafts();
         self.carry_picks(picks);
         let mut reads = self.unsure_reads();
         reads.retain(|read| self.seeded || !matches!(read, Effect::Asks(_)));
@@ -4890,6 +4894,7 @@ impl Model {
             .filter(|(_, held)| held.unsure())
             .map(|(at, held)| (at.clone(), held.clone()))
             .collect();
+        picks.drafts = self.drafts.clone();
         picks
     }
 
@@ -7757,6 +7762,7 @@ impl Model {
         roles.dedup();
         roles
     }
+
     /// Takes one more change of that flow, to wait for its save.
     pub fn draft_take(&mut self, depot: &str, kind: &str, step: Step) {
         let at = self
@@ -34788,8 +34794,12 @@ mod tests {
         m.choose("yardr-n8ta", 7, 2);
         m.begin_decline("yardr-3msx", 4);
         m.choose_move("yd-many", 2);
+        let stage = "review".to_string();
+        m.draft_take("yardr", "", Step::Removed { stage });
 
         let mut anew = made_anew(&m, state, links);
+        assert_eq!(anew.draft("yardr", ""), m.draft("yardr", ""));
+        assert!(anew.drafts_wait());
         assert_eq!(anew.current_ask(), Some(("yardr-n8ta".to_string(), 7)));
         assert!(anew.declines("yardr-3msx", 4));
         assert_eq!(anew.move_to_make("yd-many").unwrap().0.to, "review");

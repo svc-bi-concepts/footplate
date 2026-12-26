@@ -295,9 +295,21 @@ impl LineDraft {
     /// leave the line as the yard has it.
     pub fn lay(&mut self, read: &LineFlow) -> LineFlow {
         if self.went(read) {
+            // What is written around a save did not follow this one.
+            let mut names: Vec<String> = (self.works().into_iter())
+                .filter(|(_, works)| !works.group.is_empty())
+                .map(|(stage, _)| stage)
+                .collect();
+            names.extend(self.renames(read).into_iter().map(|(_, to)| to));
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let mut said = "The save that got no answer went.".to_string();
+            if !names.is_empty() {
+                let names = model::build_names(&names);
+                said.push_str(&format!(" Check in the panel who works {names}."));
+            }
             self.sent = None;
             self.steps.clear();
-            self.dropped = vec!["The save that got no answer went.".to_string()];
+            self.dropped = vec![said];
             return read.clone();
         }
         let mut shown = read.clone();
@@ -387,12 +399,21 @@ impl LineDraft {
     }
 
     /// The stages of the yard's own that have another name here, each as it was
-    /// and as it is, whose routes go with them.
+    /// and as it is, whose routes go with them. One whose new name is the old
+    /// one of another comes after that, so that the name is free by then.
     pub fn renames(&self, shown: &LineFlow) -> Vec<(String, String)> {
-        (shown.stages.iter())
+        let mut left: Vec<(String, String)> = (shown.stages.iter())
             .filter_map(|at| Some((self.read_as(&at.stage)?, at.stage.clone())))
             .filter(|(was, is)| was != is)
-            .collect()
+            .collect();
+        let mut renames = Vec::new();
+        while !left.is_empty() {
+            let free = |(_, to): &(String, String)| !left.iter().any(|(was, _)| was == to);
+            // Two that change names with each other are never free.
+            let next = left.iter().position(free).unwrap_or(0);
+            renames.push(left.remove(next));
+        }
+        renames
     }
 
     /// The one call that saves the changes: the flow whole where its stages,
@@ -753,6 +774,51 @@ mod tests {
         assert_eq!(
             also_changes(&read, "web", "").as_deref(),
             Some("Also changes bug beads in api.")
+        );
+    }
+
+    /// A name that one stage gives up and another takes is free before it is
+    /// taken: the routes of the two are never taken for each other's.
+    #[test]
+    fn a_name_is_given_up_before_another_stage_takes_it() {
+        let named = |from: &str, to: &str| Step::Renamed {
+            from: from.into(),
+            to: to.into(),
+        };
+        let pair = |was: &str, is: &str| (was.to_string(), is.to_string());
+        let mut draft = LineDraft::of("web", "");
+        draft.take(named("review", "check"));
+        draft.take(named("new", "review"));
+        let shown = draft.lay(&flow());
+        assert_eq!(
+            draft.renames(&shown),
+            [pair("review", "check"), pair("new", "review")]
+        );
+        let mut swapped = LineDraft::of("web", "");
+        swapped.take(named("review", "held"));
+        swapped.take(named("new", "review"));
+        swapped.take(named("held", "new"));
+        let shown = swapped.lay(&flow());
+        assert_eq!(swapped.renames(&shown).len(), 2);
+    }
+
+    /// Where a save with no answer is seen to have gone, what it did not take
+    /// along is named: who works a stage that was renamed or put in.
+    #[test]
+    fn a_save_seen_to_have_gone_names_whose_workers_to_check() {
+        let mut draft = LineDraft::of("web", "");
+        draft.take(added("test", "new", "review"));
+        draft.take(Step::Renamed {
+            from: "new".into(),
+            to: "build".into(),
+        });
+        let shown = draft.lay(&flow());
+        draft.sent = Some(draft.save(&flow(), &shown));
+        draft.lay(&shown);
+        assert!(draft.steps.is_empty());
+        assert_eq!(
+            draft.dropped,
+            ["The save that got no answer went. Check in the panel who works test and build."]
         );
     }
 

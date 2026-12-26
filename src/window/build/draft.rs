@@ -125,16 +125,18 @@ impl Saving {
                 });
             }
         };
-        let left = (self.cli.as_ref()).and_then(|cli| self.move_routes(cli, client).err());
+        let left = (self.cli.as_ref()).and_then(|cli| self.move_routes(cli, client, &routes).err());
         Ok(Saved { flow, left })
     }
 
     /// Each route of a depot's own that names a renamed stage is made anew for
-    /// the name it has now, and the old one removed.
-    fn move_routes(&self, cli: &Yardr, client: &Client) -> Result<(), String> {
-        if self.renames.is_empty() {
+    /// the name it has now, and the old one removed. They are read once, before
+    /// the first moves, so that none moves on with a stage that takes the name
+    /// of another; those `made` with the save have their stage's name already.
+    fn move_routes(&self, cli: &Yardr, client: &Client, made: &[String]) -> Result<(), String> {
+        let Some((_, first)) = self.renames.first() else {
             return Ok(());
-        }
+        };
         let stays = |to: &str, why: String| {
             format!(
                 "Who works {to} was not carried over: {}. Choose it in the stage’s panel.",
@@ -142,8 +144,9 @@ impl Saving {
             )
         };
         let followers: Vec<&str> = self.followers.iter().map(String::as_str).collect();
+        let mut routes = (client.routes()).map_err(|err| stays(first, err.to_string()))?;
+        routes.retain(|route| !made.contains(&route.id));
         for (from, to) in &self.renames {
-            let routes = (client.routes()).map_err(|err| stays(to, err.to_string()))?;
             for route in model::build_rename_routes(&routes, &followers, from) {
                 cli.restate_route(route, to)
                     .and_then(|_| cli.remove_route(&route.id))
@@ -164,6 +167,22 @@ pub(super) fn save_failed_words(err: &Error) -> String {
 
 /// What a save of a line weighs.
 const LINE_WEIGHT: &str = "changes the line that every bead in it follows";
+
+/// What the sheet says where the line is no more the one it was opened over.
+pub(super) const LINE_CHANGED: &str =
+    "The line changed since this was opened. Look at it again, then press once more.";
+
+/// The line as the yard has it that a sheet was looked at over: the flow by its
+/// digest, and every flow of the depot where all of them go back.
+fn sheet_over(model: &Model, depot: &str, kind: &str, of: SheetFor) -> Option<String> {
+    let read = model.flow_as_read(depot, kind)?;
+    Some(match of {
+        SheetFor::Back(GoBack::Take) => (model.line_as_read(depot)?.flows.iter())
+            .map(|flow| format!("{} {}\n", flow.flow_type, flow.digest))
+            .collect(),
+        _ => read.digest.clone(),
+    })
+}
 
 impl Footplate {
     /// How the operator changes `flow` from this window, if they can: as a
@@ -396,10 +415,10 @@ impl Footplate {
             return;
         };
         let (depot, kind) = (depot.clone(), kind.clone());
-        let Some(read) = (self.model.as_ref()).and_then(|m| m.flow_as_read(&depot, &kind)) else {
+        let Some(over) = (self.model.as_ref()).and_then(|m| sheet_over(m, &depot, &kind, of))
+        else {
             return;
         };
-        let over = read.digest.clone();
         let typeback = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(
             &typeback,
@@ -483,15 +502,13 @@ impl Footplate {
             return;
         }
         let (depot, kind, of) = (sheet.depot.clone(), sheet.kind.clone(), sheet.of);
-        let now = (model.flow_as_read(&depot, &kind)).map(|flow| flow.digest.clone());
+        let now = sheet_over(model, &depot, &kind, of);
+        let over = sheet.over.clone();
         let mut said = None;
-        if now.as_ref() != Some(&sheet.over) {
+        if now.as_ref() != Some(&over) {
             // What stands in the sheet by now is the changed line: it is seen
             // before it is saved over.
-            said = Some(
-                "The line changed since this was opened. Look at it again, then press once more."
-                    .to_string(),
-            );
+            said = Some(LINE_CHANGED.to_string());
         }
         let typed = !self.unlock_available();
         if said.is_none() && typed && sheet.typeback.read(cx).value().trim() != name {
@@ -511,10 +528,17 @@ impl Footplate {
         sheet.said = None;
         self.line_filing = true;
         cx.notify();
-        let go = move |this: &mut Self, session: u64, cx: &mut Context<Self>| match of {
-            SheetFor::Save => this.save_draft_in(session, depot, kind, cx),
-            SheetFor::Back(back) => this.go_back_in(session, depot, kind, back, cx),
-            SheetFor::Apply => {}
+        let go = move |this: &mut Self, session: u64, cx: &mut Context<Self>| {
+            // The line may have been read anew while the system's prompt stood.
+            let now = (this.model_in(session)).and_then(|m| sheet_over(m, &depot, &kind, of));
+            if now.as_ref() != Some(&over) {
+                return this.line_moved_on(session, now.unwrap_or_default(), cx);
+            }
+            match of {
+                SheetFor::Save => this.save_draft_in(session, depot, kind, cx),
+                SheetFor::Back(back) => this.go_back_in(session, depot, kind, back, cx),
+                SheetFor::Apply => {}
+            }
         };
         let session = self.session;
         if typed {
@@ -524,6 +548,24 @@ impl Footplate {
         self.unlock_then(session, None, reason, cx, go, move |this, session, cx| {
             this.line_filed(session, None, cx);
         });
+    }
+
+    /// The line is another by the time the unlock is passed: nothing is sent,
+    /// and the sheet shows it as it is `now`, for one more press.
+    fn line_moved_on(&mut self, session: u64, now: String, cx: &mut Context<Self>) {
+        let told = self.line_filed(session, Some(Err(LINE_CHANGED.to_string())), cx);
+        if self.session == session
+            && let Some(sheet) = self.line_sheet.as_mut()
+        {
+            sheet.over = now;
+            let depot = sheet.depot.clone();
+            // It was read while the sheet waited, which that let pass.
+            self.line_sheet_read(&depot, cx);
+        }
+        if !told {
+            let why = "Not saved: the line changed meanwhile. Look at it again.";
+            self.say_in(session, model::Notice::fault(why.to_string()), cx);
+        }
     }
 
     /// A write of the sheet's has its answer: the line may be written again,
