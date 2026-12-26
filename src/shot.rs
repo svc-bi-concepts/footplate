@@ -413,6 +413,7 @@ pub const STATES: &[&str] = &[
     "about-missing",
     "feedback",
     "search",
+    "search-done",
     "search-none",
     "search-old",
     "agents",
@@ -2792,9 +2793,10 @@ pub(crate) fn view_refused() -> bool {
     )
 }
 
-/// What the search shot's yard finds of "notes": beads open and closed, one
-/// with a title too long for its row, a depot, a line and a crew member,
-/// and more beads than it answers.
+/// What the search shot's yard finds of "notes": twelve beads of three depots,
+/// open and closed mixed as the yard orders them, one with a title too long
+/// for its row, a depot, a line and a crew member, and more beads than it
+/// answers.
 fn search_found() -> String {
     let bead = |id: &str, title: &str, depot: &str, stage: &str, status: &str| {
         json!({"id": id, "title": title, "depot": depot, "stage": stage,
@@ -2802,12 +2804,26 @@ fn search_found() -> String {
     };
     json!({"result": {
         "beads": [
-            bead("yd-notes", "Publish the release notes", "yardr", "review", "open"),
-            bead("yd-winter", "Proof the winter notes against the printed timetable, \
+            bead("yd-n0te", "Publish the release notes with the build", "yardr", "review", "open"),
+            bead("yd-2xfz", "Notes keep the order they were written in", "yardr", "merged",
+                 "closed"),
+            bead("footplate-ios-87qs", "Draw a bead's notes under its asks", "footplate-ios",
+                 "merged", "closed"),
+            bead("yd-w1nt", "Proof the winter notes against the printed timetable, \
                   the fares table and the list of stations closed for the works",
-                 "notes", "proof", "open"),
-            bead("footplate-n0te", "A bead's notes lose their pictures", "footplate", "new", "open"),
-            bead("yd-autumn", "Proof the autumn notes", "notes", "published", "closed"),
+                 "yardr", "siding", "open"),
+            bead("footplate-nm79", "A bead's notes lose their pictures", "footplate", "merged",
+                 "closed"),
+            bead("yd-7d0y", "Let notes carry a file", "yardr", "merged", "closed"),
+            bead("yd-51rc", "Read a session's notes at its start", "yardr", "merged", "closed"),
+            bead("footplate-a509", "Say who wrote each of the notes", "footplate", "new", "open"),
+            bead("yd-ex1b", "Release notes name the beads they are of", "yardr", "merged",
+                 "closed"),
+            bead("footplate-ios-pb2m", "Notes read aloud with their author", "footplate-ios",
+                 "merged", "closed"),
+            bead("yd-89zs", "Ack notes by their number", "yardr", "merged", "closed"),
+            bead("footplate-ycjv", "Notes past the fold stay folded", "footplate", "merged",
+                 "closed"),
         ],
         "depots": [{"name": "notes"}],
         "lines": [{"name": "default", "depot": "notes"}],
@@ -2821,7 +2837,7 @@ fn search_found() -> String {
 /// nothing has, and words a yard from before the call refuses.
 pub(crate) fn search_words() -> Option<&'static str> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-        Ok("search" | "search-old") => Some("notes"),
+        Ok("search" | "search-done" | "search-old") => Some("notes"),
         Ok("search-none") => Some("funicular"),
         _ => None,
     }
@@ -3359,6 +3375,7 @@ fn populate(yard: &Yard, state: &str) {
         | "about-missing"
         | "feedback"
         | "search"
+        | "search-done"
         | "search-none"
         | "search-old"
         | "agents"
@@ -3439,7 +3456,7 @@ fn populate(yard: &Yard, state: &str) {
             }
             // The search shots' answers. The old yard is given none, and
             // says it has no such method.
-            if state == "search" {
+            if matches!(state, "search" | "search-done") {
                 yard.answer("Search", &search_found());
             }
             if state == "search-none" {
@@ -8431,6 +8448,7 @@ mod tests {
                 | "about-missing"
                 | "feedback"
                 | "search"
+                | "search-done"
                 | "search-none"
                 | "search-old"
                 | "agents"

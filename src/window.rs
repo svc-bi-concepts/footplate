@@ -29186,8 +29186,9 @@ yardr.dev
     }
 
     /// Each kind opens the place it has, from Work and from under a sheet;
-    /// a line of a folded quiet depot too. What this window has no place for
-    /// keeps the box, which says so.
+    /// a line of a folded quiet depot too. Search rows align, and Enter opens
+    /// the picked row across both bead groups. What this window has no place
+    /// for keeps the box, which says so.
     #[gpui::test]
     fn what_the_search_finds_opens_in_its_place(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -29291,6 +29292,111 @@ yardr.dev
         assert!(searching(&view, cx));
         assert!(drawn(cx, "search said"));
         assert_eq!(open_row(&view, cx), row);
+
+        // Every name starts at one edge, whatever its row has before it or
+        // after. What follows a bead's title stands in columns, which a long
+        // title ends before.
+        let long = "Proof the late timetable against the fares table and the closures".repeat(3);
+        let mut answer = found(
+            &[
+                ("yd-zulu", "Zulu's late turn", "closed"),
+                ("footplate-android-ycjv", &long, "open"),
+                ("yd-lima", "Lima ran late", "closed"),
+                ("yd-alpha", "Late, Alpha moves", "open"),
+            ],
+            &["latimer"],
+            &[("late", "yardr")],
+            &["plater"],
+        );
+        answer["result"]["beads"][1]["depot"] = json!("footplate-android");
+        answer["result"]["beads"][2]["in"] = json!("note");
+        yard.answer("Search", &answer.to_string());
+        yard.answer_for(
+            "Search",
+            "words",
+            "yd-lima",
+            &found(
+                &[
+                    ("yd-lima", "Lima ran late", "closed"),
+                    ("yd-alpha", "After yd-lima", "open"),
+                ],
+                &[],
+                &[],
+                &[],
+            )
+            .to_string(),
+        );
+        // The no-results case above leaves the dialog open.
+        cx.simulate_keystrokes("escape");
+        let search = |cx: &mut VisualTestContext, words: &str| {
+            cx.simulate_keystrokes("secondary-k");
+            cx.simulate_input(words);
+            search_paused(cx);
+        };
+        let rows = ["footplate-android-ycjv", "yd-alpha", "yd-zulu", "yd-lima"];
+        search(cx, "late");
+        wait(cx, "the rows", |cx| drawn(cx, "search bead yd-zulu"));
+
+        let edge = bounds_of(cx, "search name latimer").left();
+        for name in [
+            &long,
+            "Late, Alpha moves",
+            "Zulu's late turn",
+            "Lima ran late",
+            "late",
+            "plater",
+        ] {
+            let name = bounds_of(cx, &format!("search name {name}"));
+            assert_eq!(name.left(), edge);
+            assert!(name.size.width > px(100.), "{name:?}");
+        }
+        for column in ["depot", "stage", "id"] {
+            let at = |cx: &mut VisualTestContext, id: &str| {
+                let at = bounds_of(cx, &format!("search {column} of {id}"));
+                (at.left(), at.right())
+            };
+            let first = at(cx, rows[0]);
+            for id in rows {
+                assert_eq!(at(cx, id), first, "{column} of {id}");
+            }
+        }
+        let depot = bounds_of(cx, "search depot of yd-zulu").left();
+        assert!(bounds_of(cx, &format!("search name {long}")).right() < depot);
+        assert_eq!(bounds_of(cx, "search depot of late").left(), depot);
+        cx.simulate_keystrokes("escape");
+
+        for (down, id) in rows.into_iter().enumerate() {
+            search(cx, "late");
+            wait(cx, "the rows", |cx| drawn(cx, "search bead yd-zulu"));
+            for _ in 0..down {
+                cx.simulate_keystrokes("down");
+            }
+            let row = bounds_of(cx, &format!("search bead {id}"));
+            assert!(
+                row.contains(&bounds_of(cx, "search picked").center()),
+                "{id}"
+            );
+            cx.simulate_keystrokes("enter");
+            assert!(!searching(&view, cx), "{id}");
+            assert_eq!(view.read_with(cx, |v, _| v.drawer.clone()), Some(id.into()));
+        }
+
+        // With its row on screen, and ahead of the answer.
+        for ahead in [false, true] {
+            view.update(cx, |v, _| v.drawer = None);
+            cx.simulate_keystrokes("secondary-k");
+            cx.simulate_input("yd-lima");
+            if !ahead {
+                search_paused(cx);
+                wait(cx, "the bead named", |cx| drawn(cx, "search bead yd-lima"));
+            }
+            cx.simulate_keystrokes("enter");
+            wait(cx, "the bead named, open", |cx| {
+                view.read_with(cx, |v, _| v.drawer.is_some())
+            });
+            let open = view.read_with(cx, |v, _| v.drawer.clone());
+            assert_eq!(open.as_deref(), Some("yd-lima"), "ahead {ahead}");
+        }
     }
 
     /// The last row looks inside the beads, and then inside every one, and is

@@ -295,6 +295,13 @@ in the mono face at the code size, or a count in quiet words.
   colour with whose and when quiet after it. A fold of look-alikes
   (same day, asker and outcome, questions differing only in numbers)
   stands in the same shape, its count (`×4 ▸`) where the id stands.
+- The search box's row is one line. A bead's lamp is filled in `text` where
+  the bead is open and a hollow ring in `disabled` where it is done: no
+  green and no accent, since neither runs nor waits on anyone by being
+  found. Its title is `text` where open and `faint` where done, with the
+  words typed in it in semibold and `text`; then the depot, the stage and
+  the short id, quiet, each in a column of its own. The other kinds keep the
+  lamp's room, so that every name starts at one edge.
 
 The open row is filled with `open`; a row under the pointer is told by
 its hairline alone, so exactly one row ever reads open. A section head

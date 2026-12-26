@@ -6,12 +6,14 @@
 //! and in no log: they go with the box, once it has faded.
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EntityId, FocusHandle, Focusable as _, MouseButton,
-    SharedString, WeakEntity, Window, div, prelude::*, px, rems,
+    AnyElement, App, Context, Entity, EntityId, FocusHandle, Focusable as _, FontWeight,
+    HighlightStyle, MouseButton, SharedString, StyledText, WeakEntity, Window, div, prelude::*, px,
+    rems,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Root;
@@ -25,7 +27,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::keys::SECONDARY;
-use super::metrics::RAIL_TILE;
+use super::metrics::{RAIL_TILE, ROW_LAMP};
 use crate::api::{self, Found, FoundBead, FoundLine};
 use crate::model::{self, Model, Selected};
 use crate::select;
@@ -36,6 +38,11 @@ pub(crate) const SEARCH_PAUSE: Duration = Duration::from_millis(150);
 
 /// The box's width, and the most its list takes of the window's height.
 const SEARCH_WIDE: f32 = 40.;
+/// The columns after a row's name, in rems: the depot, the stage and a bead's
+/// short id. The name has the rest.
+const DEPOT_WIDE: f32 = 7.;
+const STAGE_WIDE: f32 = 5.5;
+const ID_WIDE: f32 = 3.;
 const LIST_MOST: f32 = 26.;
 const LIST_SHARE: f32 = 0.6;
 
@@ -155,7 +162,7 @@ impl Search {
     fn groups(&self) -> Vec<(Option<&'static str>, Vec<Row>)> {
         self.shown
             .as_ref()
-            .map(|shown| groups(&shown.found, shown.depth))
+            .map(|shown| groups(&shown.found, shown.depth, &shown.words))
             .unwrap_or_default()
     }
 
@@ -176,25 +183,79 @@ impl Search {
     }
 }
 
-/// The rows of an answer under their heads, best first, with no head for a
-/// kind nothing was found of, and the row that looks further last.
-fn groups(found: &Found, depth: Depth) -> Vec<(Option<&'static str>, Vec<Row>)> {
+/// The rows of an answer to `words` under their heads, best first, with no
+/// head for a kind nothing was found of, and the row that looks further last.
+/// Open beads stand before done ones, but for a bead found by its id: its
+/// group stands first, so that Enter opens the bead that was named.
+fn groups(found: &Found, depth: Depth, words: &str) -> Vec<(Option<&'static str>, Vec<Row>)> {
     let names = |names: &[api::FoundName], row: fn(String) -> Row| {
         names.iter().map(|n| row(n.name.clone())).collect()
     };
-    let beads = found.beads.iter().cloned().map(Row::Bead).collect();
+    let beads = |is_done: bool| {
+        let beads = found.beads.iter().filter(|bead| done(bead) == is_done);
+        beads.cloned().map(Row::Bead).collect()
+    };
     let lines = found.lines.iter().cloned().map(Row::Line).collect();
     let mut groups: Vec<(Option<&'static str>, Vec<Row>)> = vec![
-        (Some("Beads"), beads),
+        (Some("Open beads"), beads(false)),
+        (Some("Done beads"), beads(true)),
         (Some("Depots"), names(&found.depots, Row::Depot)),
         (Some("Lines"), lines),
         (Some("Crew"), names(&found.crew, Row::Crew)),
     ];
+    if (found.beads.first()).is_some_and(|bead| done(bead) && found_by_id(bead, words)) {
+        groups.swap(0, 1);
+    }
     if let Some((depth, words)) = depth.further() {
         groups.push((None, vec![Row::Further(depth, words)]));
     }
     groups.retain(|(_, rows)| !rows.is_empty());
     groups
+}
+
+fn done(bead: &FoundBead) -> bool {
+    bead.status == "closed"
+}
+
+/// Whether the words are the bead's id or its end, by the yard's own rule,
+/// which answers such a bead first.
+fn found_by_id(bead: &FoundBead, words: &str) -> bool {
+    let words: Vec<_> = words.split_whitespace().collect();
+    let end = words.join(" ").to_lowercase();
+    end.chars().count() >= 3 && bead.id.to_lowercase().ends_with(&end)
+}
+
+/// Where the words stand in `text`, each everywhere and in any case, as
+/// ranges of its bytes, in order and apart. A character is compared by the
+/// first of its lower case, as the yard compares it, so that each stands for
+/// one: `İ` has two in lower case, and more bytes.
+fn marks(text: &str, words: &str) -> Vec<Range<usize>> {
+    let fold = |text: &str| -> Vec<char> {
+        let first = |c: char| c.to_lowercase().next().unwrap_or(c);
+        text.chars().map(first).collect()
+    };
+    let chars = fold(text);
+    let mut marked = vec![false; chars.len()];
+    for word in words.split_whitespace().map(fold) {
+        for at in 0..chars.len() {
+            if chars[at..].starts_with(&word) {
+                marked[at..at + word.len()].fill(true);
+            }
+        }
+    }
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    for ((at, c), _) in text
+        .char_indices()
+        .zip(marked)
+        .filter(|(_, marked)| *marked)
+    {
+        let end = at + c.len_utf8();
+        match ranges.last_mut() {
+            Some(last) if last.end == at => last.end = end,
+            _ => ranges.push(at..end),
+        }
+    }
+    ranges
 }
 
 /// What is said of an answer beside its rows: that it has none, how many
@@ -541,6 +602,16 @@ impl Footplate {
         let field = state.read(cx).focus_handle(cx);
         let corner = cx.theme().radius_lg;
         let groups = search.groups();
+        let words: SharedString = (search.shown.as_ref())
+            .map(|shown| shown.words.clone())
+            .unwrap_or_default()
+            .into();
+        // Read here, since a row is drawn while the kit draws the state. Rows
+        // that are new have none picked yet: the kit picks the first of them
+        // as it draws them.
+        let chosen = (state.read(cx).selected_index())
+            .filter(|at| (groups.get(at.section)).is_some_and(|(_, rows)| at.row < rows.len()))
+            .unwrap_or_default();
         // The field's own rule is the one over them where no row stands.
         let ruled = !groups.is_empty();
         let lines: Rc<[String]> = search.lines(self.search_away()).into();
@@ -562,7 +633,7 @@ impl Footplate {
                 let (typed, picked) = (weak.clone(), weak.clone());
                 let (cancel, enter) = (weak.clone(), weak.clone());
                 let (lines, field) = (lines.clone(), field.clone());
-                let command = groups.iter().fold(
+                let command = groups.iter().enumerate().fold(
                     Command::new(&state)
                         .filterable(false)
                         .bordered(false)
@@ -581,17 +652,20 @@ impl Footplate {
                                 picked.update(cx, |this, cx| this.search_picked(at, window, cx));
                         })
                         .footer(move |_, _, _| said(&lines, ruled, palette)),
-                    |command, (head, rows)| {
+                    |command, (section, (head, rows))| {
                         let group = match head {
                             Some(head) => CommandGroup::new().label(*head),
                             None => CommandGroup::new(),
                         };
-                        command.group(group.items(rows.iter().cloned().map(|row| {
-                            let mono = mono.clone();
-                            CommandItem::new()
-                                .label(label(&row))
-                                .child(move |_, _| drawn_row(&row, mono.clone(), palette))
-                        })))
+                        command.group(group.items(rows.iter().cloned().enumerate().map(
+                            |(at, row)| {
+                                let (words, mono) = (words.clone(), mono.clone());
+                                let picked = chosen == IndexPath::new(at).section(section);
+                                CommandItem::new().label(label(&row)).child(move |_, _| {
+                                    drawn_row(&row, &words, picked, mono.clone(), palette)
+                                })
+                            },
+                        )))
                     },
                 );
                 content.child(
@@ -646,6 +720,32 @@ impl Footplate {
             self.search_typed(words, cx);
         }
     }
+
+    /// The debug build's shot of a done row picked: the third of them, once
+    /// the kit has the rows of the answer.
+    #[cfg(all(debug_assertions, unix))]
+    pub(crate) fn shot_search_done(&self, cx: &mut Context<Self>) {
+        let Some(state) = self.search.as_ref().map(|search| search.state.clone()) else {
+            return;
+        };
+        let handle = self.handle;
+        cx.spawn(async move |_, cx| {
+            let at = IndexPath::new(2).section(1);
+            while state.read_with(cx, |state, _| state.selected_index()) != Some(at) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let _ = handle.update(cx, |_, window, cx| {
+                    state.update(cx, |state, cx| {
+                        if state.matched_count() > 0 {
+                            state.set_selected_index(Some(at), window, cx)
+                        }
+                    })
+                });
+            }
+        })
+        .detach();
+    }
 }
 
 /// What a row is called to a screen reader.
@@ -658,9 +758,17 @@ fn label(row: &Row) -> String {
     }
 }
 
-/// A row's own: its name, cut at its end, and what tells it from another of
-/// the name after it, quiet. A closed bead is quieter than an open one.
-fn drawn_row(row: &Row, mono: Option<SharedString>, palette: Palette) -> AnyElement {
+/// A row's own: its name from one left edge in every row, cut at its end and
+/// with the words that found it marked, then what tells it from another of
+/// the name, quiet and in columns. A bead has a lamp before its title, filled
+/// where it is open and hollow where it is done, and its short id last.
+fn drawn_row(
+    row: &Row,
+    words: &str,
+    picked: bool,
+    mono: Option<SharedString>,
+    palette: Palette,
+) -> AnyElement {
     let quiet = |words: String| {
         div()
             .flex_none()
@@ -669,15 +777,39 @@ fn drawn_row(row: &Row, mono: Option<SharedString>, palette: Palette) -> AnyElem
             .text_color(palette.faint)
             .child(words)
     };
-    let name = |words: String, color| {
+    let column = |selector: String, wide: f32, words: String| {
+        quiet(words)
+            .debug_selector(move || selector.clone())
+            .w(rems(wide))
+            .truncate()
+    };
+    let name = |text: &str, words: &str, color| {
+        let mark = HighlightStyle {
+            color: Some(palette.text.into()),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..Default::default()
+        };
+        let marks = marks(text, words).into_iter().map(|at| (at, mark));
+        let selector = format!("search name {text}");
         div()
+            .debug_selector(move || selector.clone())
             .flex_1()
             .min_w_0()
-            .overflow_hidden()
             .truncate()
             .text_size(rems(TYPE_LABEL))
+            .font_weight(FontWeight::MEDIUM)
             .text_color(color)
-            .child(words)
+            .child(StyledText::new(text.to_string()).with_highlights(marks))
+    };
+    // Every row has the lamp's room, and a bead alone the lamp.
+    let lamp = || {
+        div()
+            .flex_none()
+            .size(px(ROW_LAMP))
+            .rounded_full()
+            .when(picked, |el| {
+                el.debug_selector(|| "search picked".to_string())
+            })
     };
     let line = |selector: String| {
         div()
@@ -690,32 +822,53 @@ fn drawn_row(row: &Row, mono: Option<SharedString>, palette: Palette) -> AnyElem
     };
     match row {
         Row::Bead(bead) => {
-            let color = match bead.status == "closed" {
-                true => palette.faint,
-                false => palette.text,
+            let (lamp, color) = match done(bead) {
+                true => (
+                    lamp().border_1().border_color(palette.disabled),
+                    palette.faint,
+                ),
+                false => (lamp().bg(palette.text), palette.text),
             };
-            line(format!("search bead {}", bead.id))
+            let at = |column: &str| format!("search {column} {}", bead.id);
+            let id = match picked {
+                true => palette.faint,
+                false => palette.disabled,
+            };
+            line(at("bead"))
+                .child(lamp)
+                .child(name(&bead.title, words, color))
+                .children(inside(bead).map(|words| quiet(words.to_string())))
+                .child(column(at("depot of"), DEPOT_WIDE, bead.depot.clone()))
+                .child(column(at("stage of"), STAGE_WIDE, bead.stage.clone()))
                 .child(
-                    quiet(bead.id.clone())
+                    column(at("id of"), ID_WIDE, model::short_bead(&bead.id))
+                        .text_right()
                         .text_size(rems(TYPE_CODE))
+                        .text_color(id)
                         .when_some(mono, |el, mono| el.font_family(mono)),
                 )
-                .child(name(bead.title.clone(), color))
-                .children(inside(bead).map(|words| quiet(words.to_string())))
-                .children((!bead.depot.is_empty()).then(|| quiet(bead.depot.clone())))
-                .child(quiet(bead.stage.clone()))
         }
-        Row::Depot(depot) => {
-            line(format!("search depot {depot}")).child(name(depot.clone(), palette.text))
-        }
+        Row::Depot(depot) => line(format!("search depot {depot}"))
+            .child(lamp())
+            .child(name(depot, words, palette.text)),
         Row::Line(found) => line(format!("search line {} {}", found.depot, found.name))
-            .child(name(found.name.clone(), palette.text))
-            .child(quiet(found.depot.clone())),
-        Row::Crew(crew) => {
-            line(format!("search crew {crew}")).child(name(crew.clone(), palette.text))
-        }
-        Row::Further(_, words) => {
-            line("search further".to_string()).child(name(words.to_string(), palette.text))
+            .child(lamp())
+            .child(name(&found.name, words, palette.text))
+            .child(column(
+                format!("search depot of {}", found.name),
+                DEPOT_WIDE,
+                found.depot.clone(),
+            ))
+            .child(div().flex_none().w(rems(STAGE_WIDE)))
+            .child(div().flex_none().w(rems(ID_WIDE))),
+        Row::Crew(crew) => line(format!("search crew {crew}"))
+            .child(lamp())
+            .child(name(crew, words, palette.text)),
+        // Its words are the window's own: none of them is what was found.
+        Row::Further(_, own) => {
+            line("search further".to_string())
+                .child(lamp())
+                .child(name(own, "", palette.text))
         }
     }
     .into_any_element()
@@ -759,14 +912,14 @@ mod tests {
             ..Default::default()
         };
         let heads = |found: &Found, depth| {
-            groups(found, depth)
+            groups(found, depth, "")
                 .iter()
                 .map(|(head, rows)| (*head, rows.iter().map(label).collect::<Vec<_>>().join("|")))
                 .collect::<Vec<_>>()
         };
         let further = |words: &str| (None, words.to_string());
         let kinds = [
-            (Some("Beads"), "yd-1 ".to_string()),
+            (Some("Open beads"), "yd-1 ".to_string()),
             (Some("Crew"), "assembly".to_string()),
         ];
         for (depth, last) in [
@@ -781,6 +934,86 @@ mod tests {
             );
             assert_eq!(heads(&Found::default(), depth), last);
         }
+    }
+
+    /// Open beads stand before done ones, each in the yard's order. A done
+    /// bead leads where the words are its id or an end of it, long enough
+    /// for the yard to have answered it first for that.
+    #[test]
+    fn open_beads_stand_before_done_ones_but_for_one_found_by_its_id() {
+        let heads = |beads: &[(&str, &str)], words| {
+            let beads = beads.iter().map(|(id, status)| FoundBead {
+                id: id.to_string(),
+                status: status.to_string(),
+                ..Default::default()
+            });
+            let found = Found {
+                beads: beads.collect(),
+                ..Default::default()
+            };
+            groups(&found, Depth::Every, words)
+                .iter()
+                .map(|(head, rows)| {
+                    let ids: Vec<_> = rows.iter().map(|row| label(row).trim().into()).collect();
+                    (head.unwrap(), ids)
+                })
+                .collect::<Vec<(_, Vec<String>)>>()
+        };
+        let of = |head, ids: &[&str]| (head, ids.iter().map(|id| id.to_string()).collect());
+        let open = of("Open beads", &["yd-b2k7", "yd-d4m9"]);
+        let done = of("Done beads", &["Yd-a1x3", "yd-c3f8"]);
+        let mixed = [
+            ("Yd-a1x3", "closed"),
+            ("yd-b2k7", "open"),
+            ("yd-c3f8", "closed"),
+            ("yd-d4m9", "open"),
+        ];
+        for (words, done_leads) in [
+            ("yd-a1x3", true),
+            (" YD-A1X3 ", true),
+            ("1x3", true),
+            ("x3", false),
+            ("a1x", false),
+            ("yd a1x3", false),
+            // Another bead's than the yard's first.
+            ("yd-c3f8", false),
+            ("", false),
+        ] {
+            let want = match done_leads {
+                true => [done.clone(), open.clone()],
+                false => [open.clone(), done.clone()],
+            };
+            assert_eq!(heads(&mixed, words), want, "{words:?}");
+        }
+        assert_eq!(heads(&mixed[..1], "x"), [of("Done beads", &["Yd-a1x3"])]);
+        assert_eq!(heads(&mixed[1..2], "x"), [of("Open beads", &["yd-b2k7"])]);
+    }
+
+    #[test]
+    fn the_words_are_marked_wherever_they_stand() {
+        for (text, words, want) in [
+            ("Proof the notes", "notes proof", &["Proof", "notes"][..]),
+            ("Notes on notes", "notes", &["Notes", "notes"]),
+            // One in the other, one over the other's end, and side by side.
+            ("The timetable", "timetable table", &["timetable"]),
+            ("The timetable", "timet metab", &["timetab"]),
+            ("The timetable", "time table", &["timetable"]),
+            ("ANANAS", "ana", &["ANANA"]),
+            ("Über die Brücke", "über CKE", &["Über", "cke"]),
+            // Its lower case is two characters and a byte more.
+            ("İstanbul line", "istanbul", &["İstanbul"]),
+            ("Aİ line", "line", &["line"]),
+            ("駅の案内", "案", &["案"]),
+            ("Proof the notes", "funicular", &[]),
+            ("no", "notes", &[]),
+            ("Proof the notes", " ", &[]),
+            ("", "notes", &[]),
+        ] {
+            let ranges = marks(text, words);
+            let marked: Vec<_> = ranges.iter().map(|at| &text[at.clone()]).collect();
+            assert_eq!(marked, want, "{words:?} in {text:?}");
+        }
+        assert_eq!(marks("Aİ line", "line").first(), Some(&(4..8)));
     }
 
     #[test]

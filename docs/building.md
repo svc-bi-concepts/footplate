@@ -855,7 +855,8 @@ naming footplate's version and the yardr's, with its path), `about-missing`
 the yardmaster's conversation, with a message typed, against a capture of
 this machine's that stands in for PostHog), `search` (the search box open over
 the yardmaster's conversation, with "notes" typed and beads, a depot, a line
-and a crew member found), `search-none` (that box with nothing found and the
+and a crew member found), `search-done` (that box with a done bead's row
+picked), `search-none` (that box with nothing found and the
 row that looks inside beads), `search-old` (that box over a yard from before
 the call), `agents` (the yardmaster's
 conversation with the rail's foot as an operator's window has it: Yard

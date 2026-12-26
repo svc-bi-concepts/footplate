@@ -2277,7 +2277,12 @@ impl Footplate {
                     let (handle, entity) = (self.handle, cx.entity());
                     cx.defer(move |cx| {
                         let _ = handle.update(cx, |_, window, cx| {
-                            entity.update(cx, |this, cx| this.shot_search(words, window, cx))
+                            entity.update(cx, |this, cx| {
+                                this.shot_search(words, window, cx);
+                                if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("search-done") {
+                                    this.shot_search_done(cx);
+                                }
+                            })
                         });
                     });
                 }

@@ -870,8 +870,12 @@ chip and Work on the rail, opens a box over whatever the window shows. Type
 some words, and once they stand still for 150 ms the yard is asked for what
 every one of them is found in: beads (by id, title, label, flow, assignee,
 stage or depot), depots, lines and crew members, each under its head, best
-first. A bead's row has its id, its title, its depot and its stage, and a
-closed bead's is quieter. A quiet line says how many more beads match than
+first. Beads have two heads, "Open beads" and "Done beads" under it; where
+you type a done bead's id, or its last three characters or more, that bead
+is the first row all the same. A bead's row has a lamp, filled where the bead
+is open and hollow where it is done, then its title, its depot, its stage and
+the end of its id; a done bead's title is quieter. The words you typed stand
+out in the titles and names. A quiet line says how many more beads match than
 the box shows. What was found stays while the next answer is on its way.
 
 The arrows move and Enter opens; so does a click. A bead opens in the drawer
