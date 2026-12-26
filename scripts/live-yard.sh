@@ -46,9 +46,9 @@ resolved() {
 default_home=$(resolved "$HOME/.yardr")
 named_home=$(resolved "${YARDR_HOME:-$HOME/.yardr}")
 refuse_real() {
-    for real in "$default_home" "$named_home"; do
+    for real_home in "$default_home" "$named_home"; do
         case "$1/" in
-            "$real"/*) fail "$1 is in a real yard's home ($real)" ;;
+            "$real_home"/*) fail "$1 is in a real yard's home ($real_home)" ;;
         esac
     done
 }
