@@ -509,8 +509,11 @@ fn a_far_yard_takes_the_save_and_its_yardmaster_the_rest(cx: &mut TestAppContext
     let yard = Yard::start_tcp();
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = far_build(&yard, dir.path(), &whole_line(), cx);
+    add_approve(cx);
     click_on(cx, "build stage review");
     rename("check", cx);
+    click_on(cx, "build stage approve");
+    rename("release", cx);
     save(cx);
     wait(cx, "the request", |cx| !typed(&view, cx).is_empty());
     let asked = LineAsked::StageRoutes {
@@ -518,7 +521,15 @@ fn a_far_yard_takes_the_save_and_its_yardmaster_the_rest(cx: &mut TestAppContext
         stage: "review",
         to: "check",
     };
-    assert_eq!(typed(&view, cx), asked.words());
+    let worker = LineAsked::StageWorked {
+        line: "default",
+        stage: "release",
+        worker: crate::model::WorkerAsked::Group("assembly"),
+    };
+    assert_eq!(
+        typed(&view, cx),
+        format!("{}\n\n{}", asked.words(), worker.words())
+    );
     assert_eq!(yard.asked("PutDepotFlow").len(), 1);
     assert!(yard.asked("Mail").is_empty());
 }

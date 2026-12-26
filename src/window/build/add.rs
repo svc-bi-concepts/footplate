@@ -990,12 +990,7 @@ impl Footplate {
         let stage = add.edit.stage.clone();
         let asked = match group.is_empty() {
             true => String::new(),
-            false => model::LineAsked::StageWorked {
-                line: &p.flow,
-                stage: &stage,
-                worker: p.fields.asked(m, &group, cx),
-            }
-            .words(),
+            false => p.fields.asked(m, &group, cx).action(),
         };
         let step = line_draft::Step::Added {
             stage: stage.clone(),

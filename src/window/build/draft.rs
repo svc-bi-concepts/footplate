@@ -50,6 +50,7 @@ struct Saved {
     flow: Option<LineFlow>,
     /// What went wrong after it, which leaves the save standing.
     left: Option<String>,
+    asks: Vec<String>,
 }
 
 /// A save that did not go: why, whether it may have gone all the same, and the
@@ -76,7 +77,7 @@ impl Saving {
     /// of the renamed ones. A stage nobody reaches yet is no harm, and one
     /// that beads reach with nobody to work it is, so the routes stand first;
     /// a refusal takes them away again.
-    fn run(self, client: &Client, me: &str) -> Result<Saved, NotSaved> {
+    fn run(self, client: &Client, me: &str, previous: &str) -> Result<Saved, NotSaved> {
         let (mut routes, mut made) = (Vec::new(), Vec::new());
         let back = |cli: &Yardr, routes: &[String]| -> String {
             let left: Vec<&String> = (routes.iter())
@@ -126,7 +127,27 @@ impl Saving {
             }
         };
         let left = (self.cli.as_ref()).and_then(|cli| self.move_routes(cli, client, &routes).err());
-        Ok(Saved { flow, left })
+        // What the yardmaster of another machine's yard is asked for once the
+        // line stands.
+        let mut asks: Vec<String> = Vec::new();
+        if self.cli.is_none() {
+            let line = flow.as_ref().map_or(previous, |flow| flow.name.as_str());
+            asks.extend(self.renames.iter().map(|(from, to)| {
+                model::LineAsked::StageRoutes {
+                    line,
+                    stage: from,
+                    to,
+                }
+                .words()
+            }));
+            // Move old routes before assigning a newly freed name.
+            for (stage, works) in &self.works {
+                if !works.asked.is_empty() {
+                    asks.push(model::stage_worked(line, stage, &works.asked));
+                }
+            }
+        }
+        Ok(Saved { flow, left, asks })
     }
 
     /// Each route of a depot's own that names a renamed stage is made anew for
@@ -623,21 +644,7 @@ impl Footplate {
             .map(str::to_string)
             .collect();
         let line = read.name.clone();
-        // What the yardmaster of another machine's yard is asked for once the
-        // line stands.
-        let mut asks: Vec<String> = Vec::new();
-        if cli.is_none() {
-            asks.extend(works.iter().map(|(_, works)| works.asked.clone()));
-            asks.extend(renames.iter().map(|(from, to)| {
-                model::LineAsked::StageRoutes {
-                    line: &line,
-                    stage: from,
-                    to,
-                }
-                .words()
-            }));
-            asks.retain(|words| !words.is_empty());
-        }
+        let read_name = line.clone();
         let saving = Saving {
             save: save.clone(),
             works,
@@ -648,8 +655,8 @@ impl Footplate {
         self.ask_in(
             session,
             cx,
-            move |client, me| saving.run(client, me),
-            move |this, result, cx| this.draft_saved(session, line, (save, asks), result, cx),
+            move |client, me| saving.run(client, me, &line),
+            move |this, result, cx| this.draft_saved(session, read_name, save, result, cx),
         );
     }
 
@@ -657,7 +664,7 @@ impl Footplate {
         &mut self,
         session: u64,
         line: String,
-        (save, asks): (FlowSave, Vec<String>),
+        save: FlowSave,
         result: Result<Saved, NotSaved>,
         cx: &mut Context<Self>,
     ) {
@@ -667,10 +674,11 @@ impl Footplate {
             Err(refused) => Err(refused.why.clone()),
         };
         let told = self.line_filed(session, Some(said), cx);
-        let went = result.is_ok();
+        let mut asks = Vec::new();
         self.change_in(session, cx, |m| {
             match result {
                 Ok(saved) => {
+                    asks = saved.asks;
                     m.draft_drop(&depot, &kind);
                     let flow = saved.flow.as_ref();
                     if let Some(flow) = flow.filter(|flow| flow.name != line) {
@@ -700,7 +708,7 @@ impl Footplate {
             effects.extend(m.reread_groups());
             effects
         });
-        if went && self.session == session && !asks.is_empty() {
+        if self.session == session && !asks.is_empty() {
             self.ask_line_words(asks.join("\n\n"), cx);
         }
     }

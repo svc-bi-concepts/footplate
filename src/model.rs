@@ -1954,10 +1954,10 @@ pub enum WorkerAsked<'a> {
 }
 
 impl WorkerAsked<'_> {
-    /// What is asked for so that `what` is worked by it.
-    fn words(&self, what: &str) -> String {
+    /// The worker request without its target, which may be renamed before Save.
+    pub fn action(&self) -> String {
         let (group, made) = match self {
-            WorkerAsked::Group(group) => return format!("have {group} work {what}"),
+            WorkerAsked::Group(group) => return format!("have {group} work"),
             WorkerAsked::Agents {
                 group,
                 harness,
@@ -1981,8 +1981,12 @@ impl WorkerAsked<'_> {
             }
             WorkerAsked::Command { group, cmd } => (group, format!("the command `{cmd}`")),
         };
-        format!("make a new group {group} ({made}) and have it work {what}")
+        format!("make a new group {group} ({made}) and have it work")
     }
+}
+
+pub fn stage_worked(line: &str, stage: &str, action: &str) -> String {
+    format!("Please {action} the stage {stage} of the line {line}, in every depot that follows it.")
 }
 
 impl LineAsked<'_> {
@@ -2004,8 +2008,8 @@ impl LineAsked<'_> {
                 worker,
             } => format!(
                 "Please add the stage {stage} to the line {line}, between {after} and {before}, \
-                 and {}.",
-                worker.words("it")
+                 and {} it.",
+                worker.action()
             ),
             LineAsked::StageRemoved { line, stage, onto } => format!(
                 "Please remove the stage {stage} from the line {line}: beads that would come to \
@@ -2024,10 +2028,7 @@ impl LineAsked<'_> {
                 line,
                 stage,
                 worker,
-            } => format!(
-                "Please {}, in every depot that follows it.",
-                worker.words(&format!("the stage {stage} of the line {line}"))
-            ),
+            } => stage_worked(line, stage, &worker.action()),
             LineAsked::Command { group, cmd } => {
                 format!("Please have the group {group} run this command from now on: `{cmd}`")
             }
