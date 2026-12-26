@@ -237,12 +237,13 @@ from there:
 
 - `build` refuses a bad title, a version that is not `Cargo.toml`'s, an
   existing release or tag, a dirty tree, or a checkout that is not the
-  remote's `main`; builds the seven archives and `checksums.txt` with
-  `scripts/release.sh` (six without the Windows zip when
-  `FOOTPLATE_RELEASE_WINDOWS=off` is in the group's environment); tags the
-  base commit, pushes the tag, and makes the GitHub release; notes on the
-  bead whether the macOS apps and disk images came out signed and notarized
-  or ad hoc and unsigned, and the five signing commands.
+  remote's `main`; builds the seven archives and `checksums.txt` with that
+  commit's `scripts/release.sh`, in a worktree of its own (six archives
+  without the Windows zip when `FOOTPLATE_RELEASE_WINDOWS=off` is in the
+  group's environment); tags the base commit, pushes the tag, and makes the
+  GitHub release; notes on the bead whether the macOS apps and disk images
+  came out signed and notarized or ad hoc and unsigned, and the five signing
+  commands.
 - `sign` asks mckean whether `checksums.txt.minisig` is uploaded. Run the
   five commands from the build's note, in a directory of their own, then
   Done. Each names the version, so a stale file or a wrong release shows
@@ -262,6 +263,17 @@ from there:
   the release bead is `published`.
 
 Anything failed or questioned waits in `decide` for a person.
+
+The build takes the better part of an hour, and a landing meanwhile
+fast-forwards the depot's checkout, so it does not run there: it runs in a
+git worktree at `target/release-src` of the depot, detached at the commit
+being released, and every archive is built from the commit that is tagged.
+The first release makes the worktree and the later ones move it, so that
+each finds the build trees of the last: cargo's, under it, and the Linux
+volume's, which `scripts/release.sh` names by the worktree's path.
+`cargo clean` in the depot takes the worktree with it, and the next release
+makes it again; a build that cannot make or move it fails with git's words,
+and nothing is tagged.
 
 Once, the yardmaster adds one exec group and four routes; from then on a
 release bead cuts the release:
