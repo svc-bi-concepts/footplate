@@ -35,6 +35,11 @@ only reporting it. `<base>` below is the depot's base (`yardr depot list`).
    Run a build or test run that takes longer than a few seconds
    as `yardr compute -- <command>`, so it waits for a ticket beside the
    other sessions' builds; the depot's gate takes its own.
+   A container (`docker run`, `docker build`), an emulator and a simulator
+   count too, however short. The ticket goes back when the command exits, so
+   put the whole job in one command under one `yardr compute --`: start it,
+   use it, read the result, stop it (a script, or `sh -ec '...'`), never
+   detached and left running. Run several one after another, not side by side.
    Do not run the whole suite as a matter of course: the bead is
    tested once more where it lands, on exactly what lands. The builder's
    note ends with a test line (the command, the commit, the result).

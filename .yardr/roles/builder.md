@@ -30,9 +30,15 @@ closing, or holding).
    you ran. Beyond it, run the tests of what you changed, as you judge.
    Run any build, test run, baseline or burn of your own that runs longer
    than a few seconds as `yardr compute -- <command>`, so it waits for a
-   ticket beside the other sessions' builds on this machine. Do not wrap the
-   depot's test command where it is a gate script that takes its own ticket
-   (it prints a `compute:` line): a nested one shares the ticket anyway.
+   ticket beside the other sessions' builds on this machine. A container
+   (`docker run`, `docker build`), an emulator and a simulator count too,
+   however short. The ticket goes back when the command exits, so put the
+   whole job in one command under one `yardr compute --`: start it, use it,
+   read the result, stop it (a script, or `sh -ec '...'`), never detached and
+   left running. Run several one after another, not side by side.
+   Do not wrap the depot's test command where it is a gate script that
+   takes its own ticket (it prints a `compute:` line): a nested one shares
+   the ticket anyway.
    The bead is tested once more where it lands, after review, on exactly the
    commit that lands, and a red run there comes back to you. That run sets
    `YARDR_LANDING=1`, and a depot's test command may do more with it than
