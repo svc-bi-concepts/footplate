@@ -394,7 +394,10 @@ The window, its state and the yard:
     `Model::blocked_crew`), with `screen.rs`'s `screen_control`.
     `told` takes in what the yard says, and `Footplate::run_in`
     performs the `Effect`s the model asks for, each a call by the yard's
-    client. `change`, `change_in`, `keep_place`, `sync_mail`, `reach_top` and
+    client. `select` opens a row chosen in the view that is up; `show_row`,
+    one asked for from outside it (a notification, the search box), leaves
+    the Work page, a bead in full and a plugin's view first.
+    `change`, `change_in`, `keep_place`, `sync_mail`, `reach_top` and
     `jump` are the plumbing that applies a change of the model to the view:
     `sync_mail` tells the conversation's list at the start of each frame what
     its rows are now (a splice of what changed, or a reset for another

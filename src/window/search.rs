@@ -466,13 +466,7 @@ impl Footplate {
         self.image_open = None;
         match (row, place) {
             (Row::Bead(bead), _) => self.open_bead(bead.id, window, cx),
-            (_, Some(sel)) => {
-                self.home_open = false;
-                self.drawer = None;
-                self.bead_full = false;
-                self.panel.leave();
-                self.select(sel, window, cx);
-            }
+            (_, Some(sel)) => self.show_row(sel, window, cx),
             _ => {}
         }
         cx.notify();

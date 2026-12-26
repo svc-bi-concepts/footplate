@@ -887,7 +887,7 @@ impl Footplate {
                     if let Some(row) = row
                         && this.yard == yard
                     {
-                        this.select(row, window, cx);
+                        this.show_row(row, window, cx);
                     }
                 })
             });
@@ -5108,6 +5108,19 @@ impl Footplate {
         self.repo_sheet = None;
         self.change_in_window(Some(window), cx, |m| m.select(sel));
         self.focus_row(window, cx);
+    }
+
+    /// Selects a row asked for from outside the view that is up, as a
+    /// notification or the search box asks: the Work page, a bead in full
+    /// with its drawer and a plugin's view go first, so that the row shows.
+    /// [`Footplate::select`] is for a row chosen in the view that is up,
+    /// where a drawer beside the conversation stays.
+    pub(crate) fn show_row(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
+        self.home_open = false;
+        self.drawer = None;
+        self.bead_full = false;
+        self.panel.leave();
+        self.select(sel, window, cx);
     }
 
     /// What is typed goes to a conversation. Elsewhere the window holds

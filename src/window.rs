@@ -40919,6 +40919,49 @@ yardr.dev
             )]
         );
 
+        // Activating one shows its row, whatever stood over it. The Work page
+        // goes, though the row is the one open under it, and the mail is read.
+        let activate = |cx: &mut VisualTestContext| {
+            let open = view.read_with(cx, |v, _| v.yard.clone());
+            told.activated
+                .0
+                .try_send((open, Selected::Conversation("assembly".into())))
+                .unwrap();
+            cx.run_until_parked();
+        };
+        let shows_assembly = |cx: &mut VisualTestContext| {
+            assert_eq!(
+                open_row(&view, cx),
+                Some(Selected::Conversation("assembly".into()))
+            );
+            assert!(drawn(cx, "talk context assembly"));
+        };
+        activate(cx);
+        assert!(!drawn(cx, "work page"));
+        shows_assembly(cx);
+        wait(cx, "the mail read", |cx| {
+            unread_of(&view, cx, "assembly") == 0
+                && yard.asked("AckUserInbox").last() == Some(&json!({"name": "jo", "through": 40}))
+        });
+        // So it does where another row is open under it.
+        click_on(cx, "row yardmaster");
+        click_on(cx, "rail home");
+        activate(cx);
+        assert!(!drawn(cx, "work page"));
+        shows_assembly(cx);
+        // A bead in full goes too, and the drawer it stands in.
+        click_on(cx, "row yardmaster");
+        view.update(cx, |v, cx| {
+            v.drawer = Some("yd-zulu".into());
+            v.bead_full = true;
+            cx.notify();
+        });
+        assert!(drawn(cx, "expanded bead"));
+        activate(cx);
+        assert!(!drawn(cx, "expanded bead"));
+        assert_eq!(drawer_of(&view, cx), None);
+        shows_assembly(cx);
+
         // Kept on, the next start asks the system at once.
         let (again, cx) = {
             let (client, file, told) = (yard.client(), file.clone(), told.clone());
