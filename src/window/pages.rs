@@ -1339,7 +1339,7 @@ impl Footplate {
             || self.feedback.is_some()
             || self.search.is_some()
             || self
-                .search_left
+                .dialog_left
                 .upgrade()
                 .is_some_and(|left| left.borrow().is_some())
             || self.providers_menu.is_some()

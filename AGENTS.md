@@ -817,8 +817,10 @@ The window, its state and the yard:
     `search_again` asks once more when the yard is back. The kit's `Cancel`
     and `Confirm` are taken by `capture_action`, ahead of the Command's own.
     A box that is shut leaves what it held to its dialog's builder
-    (`leave_search`, `Left`; the view has a `Weak` to it, `search_left`),
-    which draws it while it fades and drops it with the last frame.
+    (`leave_search`), which draws it while it fades and drops it with the last
+    frame, as the About card and the Feedback form do (`agents.rs`'s
+    `leave_dialog`, `state.rs`'s `Left`; the view has a `Weak` to it,
+    `dialog_left`).
     What is typed goes in no log. The rows, the lines and the words marked in
     a name are plain functions (`groups`, `found_lines`, `marks`), tested with
     no screen.

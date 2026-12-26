@@ -5,7 +5,6 @@
 //! (`Search`), asked once the words stand still. The words are kept nowhere
 //! and in no log: they go with the box, once it has faded.
 
-use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -28,6 +27,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::keys::SECONDARY;
 use super::metrics::{RAIL_TILE, ROW_LAMP};
+use super::state::Left;
 use crate::api::{self, Found, FoundBead, FoundLine};
 use crate::model::{self, Model, Selected};
 use crate::select;
@@ -95,10 +95,6 @@ struct Shown {
 /// One ask of the yard: the box it is of, since the next box counts from
 /// nought again, and its count in it.
 pub(super) type Ask = (EntityId, u64);
-
-/// What a box that was shut had in it, for the kit to draw while it fades.
-/// The dialog's builder holds it, and drops it as the fade ends.
-pub(super) type Left = RefCell<Option<Search>>;
 
 /// The box while it stands open.
 pub(crate) struct Search {
@@ -347,10 +343,10 @@ impl Footplate {
     }
 
     /// The box is open no more, and what it held is its dialog's, to fade
-    /// with. Where no dialog stands it goes at once.
+    /// with.
     pub(super) fn leave_search(&mut self) {
-        if let (Some(search), Some(left)) = (self.search.take(), self.search_left.upgrade()) {
-            left.replace(Some(search));
+        if let Some(search) = self.search.take() {
+            self.leave_dialog(Left::Search(search));
         }
     }
 

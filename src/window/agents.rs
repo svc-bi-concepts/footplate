@@ -59,6 +59,7 @@ use super::providers::{
     counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
     quiet, when,
 };
+use super::state::Left;
 use super::ui::{Choice, Picker, input as kit_input, select as kit_select};
 use super::yard::{YardEntry, step};
 use crate::api::{
@@ -4187,20 +4188,31 @@ impl Footplate {
                     let search = self.search.as_ref()?;
                     Some(search.state.read(cx).focus_handle(cx))
                 });
-            let left = std::rc::Rc::new(super::search::Left::default());
-            self.search_left = std::rc::Rc::downgrade(&left);
+            let left = Rc::new(RefCell::new(None));
+            self.dialog_left = Rc::downgrade(&left);
             window.open_dialog(cx, move |dialog, window, cx| {
                 let Some(view) = weak.upgrade() else {
                     return dialog;
                 };
                 let palette = Palette::now(window, cx);
                 let this = view.read(cx);
-                // The kit builds a dialog on each frame of its closing too. A
-                // search box that was shut is drawn as it was, and fades where
-                // it stands: the kit's own way out slides up.
-                if let Some(search) = left.borrow().as_ref() {
-                    this.search_dialog(dialog, search, weak.clone(), palette, window, cx)
-                        .entrance(DialogEntrance::Fade)
+                // The kit builds a dialog on each frame of its closing too.
+                // What was shut is drawn as it was, and fades where it stands:
+                // the kit's own way out slides up.
+                if let Some(left) = left.borrow().as_ref() {
+                    let weak = weak.clone();
+                    match left {
+                        Left::About(about) => {
+                            this.about_dialog(dialog, about, weak, palette, window)
+                        }
+                        Left::Feedback(form) => {
+                            this.feedback_dialog(dialog, form, weak, palette, window, cx)
+                        }
+                        Left::Search(search) => {
+                            this.search_dialog(dialog, search, weak, palette, window, cx)
+                        }
+                    }
+                    .entrance(DialogEntrance::Fade)
                 } else if let Some(about) = this.about.as_ref() {
                     this.about_dialog(dialog, about, weak.clone(), palette, window)
                 } else if let Some(form) = this.feedback.as_ref() {
@@ -4219,6 +4231,24 @@ impl Footplate {
             if window.focused(cx).is_none() {
                 window.focus(&self.focus, cx);
             }
+        } else if want
+            && let Some(left) = self.dialog_left.upgrade()
+            && left.take().is_some()
+        {
+            // Something opened before the frame that closes the dialog of what
+            // was shut: the dialog stands on, with the new one in it.
+            cx.notify();
+        }
+    }
+
+    /// What a dialog held is shut, and is that dialog's to fade with. Not
+    /// where another of the three still stands: the About card shut over the
+    /// Feedback form leaves the dialog to the form. Where no dialog stands it
+    /// goes at once.
+    pub(super) fn leave_dialog(&self, left: Left) {
+        let stands = self.about.is_some() || self.feedback.is_some() || self.search.is_some();
+        if !stands && let Some(slot) = self.dialog_left.upgrade() {
+            slot.replace(Some(left));
         }
     }
 }

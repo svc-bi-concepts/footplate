@@ -12,6 +12,8 @@ use std::time::Instant;
 use gpui::{Pixels, Task};
 
 use super::count_words;
+use super::feedback::Feedback;
+use super::search::Search;
 use crate::api::{self, Client};
 use crate::fetch::Seen;
 use crate::model::{FlowView, MailKey, MailPart, MailRows, Mode, Model, Outcome, Selected};
@@ -294,6 +296,14 @@ pub(crate) enum OperatorBusy {
 #[derive(Debug)]
 pub(crate) struct About {
     pub(crate) seen: Option<Seen>,
+}
+
+/// What a dialog that was shut had in it, for the kit to draw while it fades.
+/// The dialog's builder holds it, and drops it as the fade ends.
+pub(crate) enum Left {
+    About(About),
+    Feedback(Feedback),
+    Search(Search),
 }
 
 /// What the status row at the list's head is for the open yard.

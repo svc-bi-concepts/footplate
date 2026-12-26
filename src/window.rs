@@ -716,8 +716,9 @@ pub struct Footplate {
     feedback: Option<Feedback>,
     /// The search box stands over the window, with the words typed in it.
     search: Option<search::Search>,
-    /// What the box held once it is shut, for as long as its dialog fades.
-    search_left: std::rc::Weak<search::Left>,
+    /// What the card, the form or the box held once it is shut, for as long
+    /// as its dialog fades.
+    dialog_left: std::rc::Weak<RefCell<Option<state::Left>>>,
     /// The rail's mode icon the pointer stands on, if any: its glyph
     /// brightens, as quiet text does.
     rail_hover: Option<views::View>,
@@ -1601,7 +1602,7 @@ impl Footplate {
             about: None,
             feedback: None,
             search: None,
-            search_left: std::rc::Weak::new(),
+            dialog_left: std::rc::Weak::new(),
             rail_hover: None,
             panel: Default::default(),
             installed: crate::plugins::installed(),
@@ -29318,6 +29319,55 @@ yardr.dev
         assert!(drawn(cx, "about close"));
     }
 
+    /// A frame drawn `ms` later: where the kit's surface and `what` in it
+    /// stand, if they do.
+    fn dialog_frame(
+        cx: &mut VisualTestContext,
+        what: &'static str,
+        ms: u64,
+    ) -> Option<[Bounds<Pixels>; 2]> {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+        drawn_untick(cx, what).then(|| ["dialog-0", what].map(|at| cx.debug_bounds(at).unwrap()))
+    }
+
+    /// Where a dialog that was opened stands once its way in is over.
+    fn dialog_at_rest(cx: &mut VisualTestContext, what: &'static str) -> [Bounds<Pixels>; 2] {
+        dialog_frame(cx, what, 0);
+        dialog_frame(cx, what, 400).unwrap()
+    }
+
+    /// A press beside whatever dialog stands.
+    fn press_outside(cx: &mut VisualTestContext) {
+        let at = bounds_of(cx, "rail").bottom_right() + gpui::point(px(20.), px(-4.));
+        cx.simulate_click(at, gpui::Modifiers::default());
+    }
+
+    /// Follows a dialog that was shut to its last frame: it fades with `what`
+    /// in it, both where they stood at `rest`, and what it held goes with it.
+    fn fades_in_place(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+        shut: &str,
+        what: &'static str,
+        rest: [Bounds<Pixels>; 2],
+        still: impl Fn(&mut VisualTestContext),
+    ) {
+        let mut frames = 0;
+        while let Some(now) = dialog_frame(cx, what, 20) {
+            assert_eq!(now, rest, "{what}, {shut}, frame {frames}");
+            still(cx);
+            frames += 1;
+            assert!(frames < 50, "{what}, {shut}: it never went");
+        }
+        assert!(
+            frames > 3,
+            "{what}, {shut}: {frames} frames, which is no fade"
+        );
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.dialog_left.upgrade().is_none()));
+    }
+
     /// Whichever way the box is shut, with rows in it and with none, it fades
     /// where it stands: its size and its place are the same in every frame of
     /// it. What it held goes with the last one, and a box opened meanwhile is
@@ -29333,13 +29383,6 @@ yardr.dev
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.update(|_, cx| cx.set_reduce_motion(false));
-        // A frame drawn `ms` later: the kit's surface and the box in it.
-        let frame = |cx: &mut VisualTestContext, ms: u64| {
-            cx.executor().advance_clock(Duration::from_millis(ms));
-            cx.run_until_parked();
-            drawn_untick(cx, "search box")
-                .then(|| ["dialog-0", "search box"].map(|at| cx.debug_bounds(at).unwrap()))
-        };
         let open = |cx: &mut VisualTestContext, rows: bool| {
             cx.simulate_keystrokes("secondary-k");
             if rows {
@@ -29347,9 +29390,7 @@ yardr.dev
                 search_paused(cx);
                 wait(cx, "the row", |cx| drawn(cx, "search bead yd-zulu"));
             }
-            // Its way in is over.
-            frame(cx, 0);
-            frame(cx, 400).unwrap()
+            dialog_at_rest(cx, "search box")
         };
         for (shut, rows) in [
             ("escape", true),
@@ -29361,10 +29402,7 @@ yardr.dev
         ] {
             let rest = open(cx, rows);
             match shut {
-                "outside" => {
-                    let at = bounds_of(cx, "rail").bottom_right() + gpui::point(px(20.), px(-4.));
-                    cx.simulate_click(at, gpui::Modifiers::default());
-                }
+                "outside" => press_outside(cx),
                 "yard left" => view.update(cx, |v, cx| {
                     v.leave_search();
                     cx.notify();
@@ -29372,29 +29410,143 @@ yardr.dev
                 keys => cx.simulate_keystrokes(keys),
             }
             assert!(view.read_with(cx, |v, _| v.search.is_none()), "{shut}");
-            let mut frames = 0;
-            while let Some(now) = frame(cx, 20) {
-                assert_eq!(now, rest, "{shut}, rows {rows}, frame {frames}");
-                assert_eq!(cx.debug_bounds("search bead yd-zulu").is_some(), rows);
-                frames += 1;
-                assert!(frames < 50, "{shut}: the box never went");
-            }
-            assert!(frames > 3, "{shut}: {frames} frames, which is no fade");
-            cx.run_until_parked();
-            assert!(view.read_with(cx, |v, _| v.search_left.upgrade().is_none()));
+            fades_in_place(&view, cx, shut, "search box", rest, |cx| {
+                assert_eq!(cx.debug_bounds("search bead yd-zulu").is_some(), rows)
+            });
         }
 
         open(cx, true);
         cx.simulate_keystrokes("escape");
-        frame(cx, 20).unwrap();
+        dialog_frame(cx, "search box", 20).unwrap();
         cx.simulate_keystrokes("secondary-k");
-        assert!(frame(cx, 20).is_some());
+        assert!(dialog_frame(cx, "search box", 20).is_some());
         view.read_with(cx, |v, cx| {
             let search = v.search.as_ref().unwrap();
             assert_eq!(search.state.read(cx).query(cx), "");
         });
-        frame(cx, 400).unwrap();
+        dialog_frame(cx, "search box", 400).unwrap();
         assert!(!drawn(cx, "search bead yd-zulu"));
+    }
+
+    /// Whichever way the About card or the Feedback form is shut, it fades
+    /// where it stands with what it held, and what was typed goes with the
+    /// last frame. Nothing pressed meanwhile sends the form, and a card shut
+    /// over the form leaves the dialog to the form.
+    #[gpui::test]
+    fn the_about_card_and_the_feedback_form_keep_their_size_and_place_as_they_fade(
+        cx: &mut TestAppContext,
+    ) {
+        let posthog = Posthog::start();
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        view.update(cx, |v, _| {
+            v.means.machine = Machine::default();
+            v.means.feedback = feedback_to(&posthog);
+        });
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        // More lines than an empty message has, so that the form's height is
+        // that of its words.
+        let words = "one\ntwo\nthree\nfour\nfive";
+        let open = |cx: &mut VisualTestContext, what: &'static str| {
+            match what {
+                "about card" => {
+                    cx.dispatch_action(OpenAbout);
+                    wait(cx, "the card, told of the yardr", |cx| {
+                        view.read_with(cx, |v, _| {
+                            v.about.as_ref().is_some_and(|a| a.seen.is_some())
+                        })
+                    });
+                }
+                _ => {
+                    view.update_in(cx, |v, window, cx| v.show_feedback(window, cx));
+                    cx.run_until_parked();
+                    for (at, line) in words.split('\n').enumerate() {
+                        if at > 0 {
+                            cx.simulate_keystrokes("shift-enter");
+                        }
+                        cx.simulate_input(line);
+                    }
+                    assert_eq!(form_of(&view, cx).unwrap().0, words);
+                }
+            }
+            dialog_at_rest(cx, what)
+        };
+        for (what, button) in [
+            ("about card", "about close"),
+            ("feedback card", "feedback cancel"),
+        ] {
+            for shut in ["escape", "outside", "its button"] {
+                let rest = open(cx, what);
+                match shut {
+                    "outside" => press_outside(cx),
+                    "its button" => click_on(cx, button),
+                    keys => cx.simulate_keystrokes(keys),
+                }
+                view.read_with(cx, |v, _| {
+                    assert!(v.about.is_none() && v.feedback.is_none(), "{what}, {shut}")
+                });
+                fades_in_place(&view, cx, shut, what, rest, |cx| {
+                    view.read_with(cx, |v, cx| {
+                        let left = v
+                            .dialog_left
+                            .upgrade()
+                            .expect("the fading dialog keeps its slot");
+                        match left.borrow().as_ref() {
+                            Some(state::Left::About(about)) => {
+                                assert!(about.seen.is_some(), "{what}, {shut}");
+                            }
+                            Some(state::Left::Feedback(form)) => {
+                                assert_eq!(form.message.read(cx).value(), words, "{shut}");
+                            }
+                            _ => panic!("{what}, {shut}: the dialog content is gone"),
+                        }
+                    });
+                });
+            }
+        }
+
+        // Enter, and a press on Send, while the form fades.
+        let rest = open(cx, "feedback card");
+        let send = bounds_of(cx, "feedback send").center();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(dialog_frame(cx, "feedback card", 20), Some(rest));
+        cx.simulate_keystrokes("enter");
+        cx.simulate_click(send, gpui::Modifiers::default());
+        fades_in_place(&view, cx, "enter", "feedback card", rest, |_| {});
+        assert!(posthog.sent().is_empty());
+
+        // The card over the form: the form is there in every frame, with its
+        // words, and the card in none. The press outside is the kit's way
+        // out, as Esc is, which does not reach the card here
+        // (footplate-qj4d).
+        for shut in ["outside", "its button"] {
+            open(cx, "feedback card");
+            open(cx, "about card");
+            match shut {
+                "outside" => press_outside(cx),
+                _ => click_on(cx, "about close"),
+            }
+            for ms in [0, 20, 20, 400, 20] {
+                assert!(dialog_frame(cx, "feedback card", ms).is_some(), "{shut}");
+                assert!(cx.debug_bounds("about card").is_none(), "{shut}");
+                assert!(drawn(cx, "feedback message"), "{shut}, {ms} ms");
+                assert_eq!(form_of(&view, cx).unwrap().0, words, "{shut}, {ms} ms");
+            }
+            assert_eq!(form_of(&view, cx).unwrap().0, words, "{shut}");
+            press_outside(cx);
+            dialog_frame(cx, "feedback card", 0);
+            dialog_frame(cx, "feedback card", 400);
+        }
+
+        // The form opened before a frame closed the card's dialog.
+        open(cx, "about card");
+        view.update_in(cx, |v, window, cx| {
+            v.shut_about(cx);
+            v.show_feedback(window, cx);
+        });
+        assert!(drawn(cx, "feedback card"));
+        assert!(!drawn(cx, "about card"));
     }
 
     /// The yard is asked once the words stand still, once, and an answer to

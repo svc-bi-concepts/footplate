@@ -6175,7 +6175,9 @@ impl Footplate {
 
     /// Shuts the About card.
     pub(crate) fn shut_about(&mut self, cx: &mut Context<Self>) {
-        self.about = None;
+        if let Some(about) = self.about.take() {
+            self.leave_dialog(super::state::Left::About(about));
+        }
         cx.notify();
     }
 
