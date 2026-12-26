@@ -614,6 +614,246 @@ impl Yard {
         }
     }
 
+    /// A yard with one depot, `shop`, whose two lines have stages and flows of
+    /// the names table, two that read the same among them, and beads that
+    /// stand still there, each for another reason: in `Flows`, or with `told`
+    /// in the events before the head (20), as yardr logs them. An older yard
+    /// tells of no seats either.
+    pub fn standing_still(&self, told: bool) {
+        use serde_json::json;
+        let group = |name: &str, runner: &str, limit: u32| {
+            json!({"name": name, "runner": runner, "limit": limit, "members": ["jo"],
+                   "config": {"kind": "claude"}})
+        };
+        let groups = json!([
+            group("builders", "herdr", 2),
+            group("reviewers", "herdr", 0),
+            group("elders", "manual", 1),
+            group("lander", "exec", 1)
+        ]);
+        let route = |id: &str, stage: &str, group: &str| {
+            json!({"id": id, "stage": stage, "depot": "shop", "group": group,
+                   "originator": "any", "now": [{"group": group, "state": "takes"}]})
+        };
+        let mut routes = vec![
+            json!({"id": "w-decide", "stage": "decide", "group": "elders", "originator": "any",
+                   "now": [{"group": "elders", "state": "takes"}]}),
+            route("r-new", "new", "builders"),
+            route("r-review", "review", "reviewers"),
+            route("r-approved", "approved", "lander"),
+            route("r-clear", "clear", "elders"),
+            route("r-merge", "merge", "builders"),
+            route("r-land", "land", "lander"),
+        ];
+        // A person approves what is released, where a script merges the rest.
+        let mut ours = route("r-release", "approved", "elders");
+        ours["type"] = json!("release");
+        routes.insert(0, ours);
+        let lines: RoutedDepot<'_> = (
+            "shop",
+            &[
+                (
+                    "starter.default",
+                    "",
+                    &[
+                        "backlog",
+                        "decide",
+                        "new",
+                        "review",
+                        "review-security",
+                        "approved",
+                        "merge",
+                        "merged!",
+                    ],
+                ),
+                (
+                    "it-ship",
+                    "release",
+                    &["new", "review", "clear", "approved", "land", "closed!"],
+                ),
+            ],
+        );
+        self.routed(&groups, &[lines], &json!(routes));
+
+        let now = chrono::Utc::now();
+        let since = (now - chrono::Duration::minutes(50)).to_rfc3339();
+        let row = |bead: &str, title: &str, more: Value| {
+            let mut row = json!({"bead": bead, "title": title, "working": false,
+                                 "remark": "", "tone": "none", "entered_stage_at": since});
+            for (key, value) in more.as_object().unwrap() {
+                row[key] = value.clone();
+            }
+            row
+        };
+        let none = || json!({});
+        let beads = [
+            (
+                "starter.default",
+                "backlog",
+                row("sh-later", "Sort the shelves", none()),
+            ),
+            (
+                "starter.default",
+                "decide",
+                row(
+                    "sh-you",
+                    "Pick a colour for the door",
+                    json!({"remark": "waits for jo"}),
+                ),
+            ),
+            (
+                "starter.default",
+                "new",
+                row(
+                    "sh-work",
+                    "Oil the hinges",
+                    json!({"working": true, "worker": "builders-1", "group": "builders"}),
+                ),
+            ),
+            (
+                "starter.default",
+                "new",
+                row("sh-load", "Plane the tabletop", none()),
+            ),
+            (
+                "starter.default",
+                "new",
+                row("sh-quota", "Write the price list", none()),
+            ),
+            (
+                "starter.default",
+                "new",
+                row("sh-seat", "Sand the chair legs", none()),
+            ),
+            (
+                "starter.default",
+                "new",
+                row(
+                    "sh-block",
+                    "Varnish the tabletop",
+                    json!({"remark": "blocked by sh-load", "tone": "red"}),
+                ),
+            ),
+            (
+                "starter.default",
+                "review",
+                row("sh-pause", "Fit the drawers", none()),
+            ),
+            (
+                "starter.default",
+                "review-security",
+                row("sh-route", "Change the locks", none()),
+            ),
+            (
+                "starter.default",
+                "approved",
+                row(
+                    "sh-held",
+                    "Hang the sign",
+                    json!({"remark": "held by yardmaster", "tone": "red"}),
+                ),
+            ),
+            (
+                "it-ship",
+                "new",
+                row("sh-asks", "Print the catalogue", none()),
+            ),
+            ("it-ship", "new", row("sh-cap", "Fold the flyers", none())),
+            (
+                "it-ship",
+                "land",
+                row("sh-quiet", "Open the web shop", none()),
+            ),
+        ];
+        let mut state = self.shared.state.lock().unwrap();
+        let flows = state.answers.get_mut("Flows").unwrap();
+        let mut answer: Value = serde_json::from_str(&flows.body).unwrap();
+        answer["result"]["travelling"] = json!(beads.len() - 1);
+        let depot = &mut answer["result"]["depots"][0];
+        depot["travelling"] = json!(beads.len() - 1);
+        for flow in depot["flows"].as_array_mut().unwrap() {
+            let name = flow["name"].clone();
+            for stage in flow["stages"].as_array_mut().unwrap() {
+                let at = (beads.iter()).filter(|(of, at, _)| name == *of && stage["stage"] == *at);
+                let at: Vec<Value> = at.map(|(_, _, row)| row.clone()).collect();
+                stage["beads"] = json!(at);
+                let seats = match stage["group"].as_str() {
+                    Some("builders") => (2, 2),
+                    Some("reviewers") => (0, 0),
+                    Some("lander") => (1, 0),
+                    _ => continue,
+                };
+                if told {
+                    (stage["limit"], stage["taken"]) = (json!(seats.0), json!(seats.1));
+                }
+            }
+        }
+        flows.body = answer.to_string();
+        drop(state);
+        let ask = json!({"ask": 7, "to": "jo", "asker": "yardmaster", "since": since,
+            "bead": "sh-asks", "bead_title": "Print the catalogue", "question": "How many copies?",
+            "context": [], "options": [], "state": "open"});
+        for (_, stage, row) in &beads {
+            let asks = match row["bead"] == ask["bead"] {
+                true => vec![ask.clone()],
+                false => Vec::new(),
+            };
+            let bead = json!({"result": {"id": row["bead"], "title": row["title"], "body": "",
+                "depot": "shop", "stage": stage, "status": "open", "labels": [], "notes": [],
+                "asks": asks}});
+            let id = row["bead"].as_str().unwrap();
+            self.answer_for("Bead", "bead", id, &bead.to_string());
+        }
+        self.answer(
+            "UserAsks",
+            &json!({"result": {"open": [ask], "decided": []}}).to_string(),
+        );
+        if !told {
+            return;
+        }
+        let load = "machine's load window is 91% used, the route asks under 80";
+        let used = "claude's 5h window is 97% used, the route asks under 90";
+        let resets = (now + chrono::Duration::hours(2)).to_rfc3339();
+        let passed = |reason: &str| json!([{"group": "builders", "reason": reason}]);
+        for (seq, kind, bead, data) in [
+            (
+                11,
+                "quota_wait",
+                "sh-load",
+                json!({"stage": "new", "cause": "machine", "reason": load, "passed": passed(load)}),
+            ),
+            (
+                12,
+                "quota_wait",
+                "sh-quota",
+                json!({"stage": "new", "cause": "quota", "reason": used, "passed": passed(used),
+                    "resets_at": resets}),
+            ),
+            (
+                13,
+                "unrouted",
+                "sh-route",
+                json!({"stage": "review-security", "reason": "no route for stage \"review-security\" type \"task\""}),
+            ),
+            // A route came for this one while the yard was paused.
+            (
+                14,
+                "unrouted",
+                "sh-cap",
+                json!({"stage": "new", "reason": "no route for stage \"new\" type \"release\""}),
+            ),
+            (
+                15,
+                "capped",
+                "sh-cap",
+                json!({"stage": "new", "reason": "max_sessions is 0 (paused); the bead starts when the setting is raised (yardr settings set max_sessions <n>)"}),
+            ),
+        ] {
+            let event = json!({"seq": seq, "at": since, "kind": kind, "bead": bead, "data": data});
+            self.emit(&event.to_string());
+        }
+    }
+
     /// What the yard answers to a file of `size` bytes put in parts of
     /// `part` bytes, as `PutBlobPart` answers: each part by its offset, with
     /// how many bytes the yard then holds, and the last with the file as
@@ -1473,6 +1713,7 @@ fn sealed_stream(
     state.streams.push(after);
     let opened = state.streams.len() - 1;
     let mut sent = 0;
+    let mut last = last_event(&state, after);
     loop {
         while sent < state.events.len() {
             let event = state.events[sent].clone();
@@ -1491,6 +1732,13 @@ fn sealed_stream(
                 state = shared.state.lock().unwrap();
                 state.events_sent += 1;
             }
+        }
+        if let Some(event) = last.take() {
+            let run = sealer
+                .seal(format!("{event}\n").as_bytes())
+                .unwrap_or_default();
+            conn.write_all(&run)?;
+            conn.flush()?;
         }
         let removed = !state.devices.contains(&token.to_string());
         // A session the yard forgot takes the stream it carried with it.
@@ -3414,6 +3662,7 @@ fn stream(
     let opened = state.streams.len();
     state.streams.push(after);
     let mut sent = 0;
+    let mut last = last_event(&state, after);
     loop {
         while sent < state.events.len() {
             let event = &state.events[sent];
@@ -3429,6 +3678,11 @@ fn stream(
                 state.events_sent += 1;
             }
         }
+        if let Some(event) = last.take() {
+            let line = format!("{event}\n");
+            write!(conn, "{:x}\r\n{line}\r\n", line.len())?;
+            conn.flush()?;
+        }
         // Cut off, as a server that is killed cuts it: no last chunk. So is
         // the stream of a device that was removed.
         let removed = device.as_ref().is_some_and(|d| !state.devices.contains(d));
@@ -3440,6 +3694,20 @@ fn stream(
             return Ok(());
         }
     }
+}
+
+/// The event at the yard's head, for a stream opened before it: a yard has
+/// one of each seq up to its head, where a test scripts a head alone. None
+/// where the events scripted reach it, and on a yard whose streams bring
+/// nothing.
+fn last_event(state: &State, after: u64) -> Option<String> {
+    let head = serde_json::from_str::<Value>(&state.answers.get("Head")?.body).ok()?;
+    let head = head["result"].as_u64().filter(|head| *head > after)?;
+    let reached = (state.events.iter())
+        .filter_map(|event| serde_json::from_str::<Value>(event).ok()?["seq"].as_u64())
+        .any(|seq| seq >= head);
+    let muted = state.muted > 0 || state.ended > 0;
+    (!reached && !muted).then(|| serde_json::json!({"seq": head, "kind": "told"}).to_string())
 }
 
 /// The session token a stand-in edge lets in, in the tests and the

@@ -22,8 +22,10 @@ use crate::api::{
     SourceGrant, Teammate, TelemetryPreview, Uninvited, User,
 };
 use crate::markdown;
+use crate::names;
 use crate::select;
 use crate::setup::EdgeStatus;
+use crate::waits::{self, Seats, Wait, Waits};
 
 /// The kind of message a link must carry out for mail to be written.
 const PEER_MAIL: &str = "mail";
@@ -1083,7 +1085,7 @@ pub struct BeadSpot<'a> {
 pub struct BeadTold<'a> {
     pub bead: &'a str,
     pub title: &'a str,
-    pub about: [&'a str; 5],
+    pub about: [&'a str; 6],
 }
 
 /// How many of `cards` are asks: they stand first, the parked beads after,
@@ -1459,6 +1461,8 @@ pub struct Route {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteStage {
     pub name: String,
+    /// What it is called in its line ([`names::stage`]).
+    pub shown: String,
     pub human: bool,
 }
 
@@ -2757,6 +2761,10 @@ pub enum Effect {
     /// Which of the person's beads were added or closed after `from`
     /// through `until`, by bead; answered to [`Model::timetable_seeded`].
     Timetable { from: u64, until: u64 },
+    /// Why beads stood still, from the events after `from` through `until`;
+    /// answered to [`Model::waits_heard`]. A read that fails is said nowhere:
+    /// the rows then give no reason, as of a yard that tells none.
+    Waits { from: u64, until: u64 },
     /// `Bead` with `bead`; answered to [`Model::bead_loaded`] or
     /// [`Model::bead_failed`].
     Bead { bead: String },
@@ -4013,6 +4021,8 @@ pub struct Model {
     status_at: HashMap<String, u64>,
     /// The newest event seq applied, from the head the yard was read at.
     events_seen: u64,
+    /// Why beads stand still, as the events told.
+    waits: Waits,
     /// The person's beads added or closed since they last had
     /// Timetable open, by bead: the rail's Lines badge counts them. By
     /// bead and not by event, so a bead added and closed counts once,
@@ -4169,6 +4179,7 @@ impl Model {
             departures,
             flow_view,
             events_seen: state.head,
+            waits: Waits::default(),
             ..Model::default()
         };
         m.set_users(state.users);
@@ -4460,6 +4471,8 @@ impl Model {
         // over, and what changed meanwhile is caught up with.
         m.timetable_news = self.timetable_news.clone();
         m.timetable_looked = self.timetable_looked;
+        // Why beads stood still stands too, until a newer word of them.
+        m.waits = self.waits.clone();
         if self.events_seen < head {
             effects.push(Effect::Timetable {
                 from: self.events_seen,
@@ -6531,6 +6544,7 @@ impl Model {
                             .iter()
                             .map(|s| RouteStage {
                                 name: s.stage.clone(),
+                                shown: names::stage(&flow.stages, &s.stage),
                                 human: s.human,
                             })
                             .collect(),
@@ -6735,30 +6749,49 @@ impl Model {
         let asked = (self.waits()).map(|ask| BeadTold {
             bead: &ask.bead,
             title: &ask.bead_title,
-            about: [&ask.question, "", "", "", ""],
+            about: [&ask.question, "", "", "", "", ""],
         });
         let parked = self.parked.iter().map(|row| BeadTold {
             bead: &row.bead,
             title: &row.title,
-            about: [&row.depot, &row.stage, "", "", &row.group],
+            about: [
+                &row.depot,
+                &row.stage,
+                names::alone(&row.stage),
+                "",
+                "",
+                &row.group,
+            ],
         });
-        fn of<'a>(bead: &'a FlowBead, depot: &'a str, stage: &'a str) -> BeadTold<'a> {
+        fn of<'a>(
+            bead: &'a FlowBead,
+            depot: &'a str,
+            (stage, shown): (&'a str, &'a str),
+        ) -> BeadTold<'a> {
             BeadTold {
                 bead: &bead.bead,
                 title: &bead.title,
-                about: [depot, stage, &bead.remark, &bead.worker, &bead.group],
+                about: [depot, stage, shown, &bead.remark, &bead.worker, &bead.group],
             }
         }
         let mut told: Vec<BeadTold<'_>> = asked.chain(parked).collect();
         for depot in &self.flows.depots {
-            for stage in depot.flows.iter().flat_map(|flow| &flow.stages) {
-                let beads = stage.beads.iter();
-                told.extend(beads.map(|bead| of(bead, &depot.name, &stage.stage)));
+            for flow in &depot.flows {
+                for (at, stage) in flow.stages.iter().enumerate() {
+                    let named = (stage.stage.as_str(), names::by_line(&flow.stages, at));
+                    let beads = stage.beads.iter();
+                    told.extend(beads.map(|bead| of(bead, &depot.name, named)));
+                }
             }
             let beads = depot.elsewhere.iter();
-            told.extend(beads.map(|bead| of(bead, &depot.name, "")));
+            told.extend(beads.map(|bead| of(bead, &depot.name, ("", ""))));
         }
-        told.extend(self.flows.unassigned.iter().map(|bead| of(bead, "", "")));
+        told.extend(
+            self.flows
+                .unassigned
+                .iter()
+                .map(|bead| of(bead, "", ("", ""))),
+        );
         told
     }
 
@@ -13288,6 +13321,7 @@ impl Model {
         // than what changed: the notices are read again.
         let mut effects = Vec::new();
         self.events_seen = self.events_seen.max(e.seq);
+        self.waits.hear(e);
         // That the person read something is no news of the yard.
         if !matches!(e.kind.as_str(), "mail_read" | "notifications_read") {
             self.heard = self.heard.max(stamp(&e.at));
@@ -14050,6 +14084,68 @@ impl Model {
         match self.seeded {
             true => Vec::new(),
             false => vec![Effect::Asks(Width::Whole)],
+        }
+    }
+
+    /// The read of why beads stand still, as a yard comes up, where one of
+    /// them stands with nothing said of it: the stream begins at the yard's
+    /// head, and a wait is logged once.
+    pub fn read_waits(&self) -> Vec<Effect> {
+        let silent = (self.transit_stages()).any(|(bead, stage)| {
+            (stage.is_some_and(|stage| !stage.human && !stage.terminal))
+                && !bead.working
+                && (bead.remark.is_empty() || is_late(&bead.remark))
+        });
+        let until = self.events_seen;
+        match silent && until > 0 {
+            true => vec![Effect::Waits {
+                from: until.saturating_sub(waits::LOOK_BACK),
+                until,
+            }],
+            false => Vec::new(),
+        }
+    }
+
+    /// What the past events said of why beads stand still.
+    pub fn waits_heard(&mut self, events: &[Event]) {
+        for event in events {
+            self.waits.hear(event);
+        }
+    }
+
+    /// Why the yard could not start the bead at `stage`, as its events told.
+    pub fn wait_of(&self, bead: &str, stage: &str) -> Option<&Wait> {
+        self.waits.at(bead, stage)
+    }
+
+    /// How the seats of a group stand: as the flows say it of a stage it
+    /// works, else its limit alone, which the operator's window has.
+    pub fn seats_of(&self, group: &str) -> Option<Seats> {
+        let stages = (self.flows.depots.iter())
+            .flat_map(|depot| &depot.flows)
+            .flat_map(|flow| &flow.stages);
+        (stages.filter(|stage| stage.group == group))
+            .find_map(|stage| Some((stage.limit?, stage.taken)))
+            .or_else(|| {
+                let group = self.groups()?.iter().find(|read| read.name == group)?;
+                Some((usize::try_from(group.limit).ok()?, None))
+            })
+    }
+
+    /// The flow a bead stands in, or landed in.
+    fn flow_with(&self, bead: &str) -> Option<&Flow> {
+        (self.flows.depots.iter().flat_map(|depot| &depot.flows)).find(|flow| {
+            (flow.stages.iter()).any(|stage| stage.beads.iter().any(|at| at.bead == bead))
+                || flow.landings.iter().any(|at| at.bead == bead)
+        })
+    }
+
+    /// What a stage that a bead stands at, or stood at, is called in the
+    /// bead's line.
+    pub fn stage_shown(&self, bead: &str, stage: &str) -> String {
+        match self.flow_with(bead) {
+            Some(flow) => names::stage(&flow.stages, stage),
+            None => names::alone(stage).to_string(),
         }
     }
 
@@ -15742,6 +15838,11 @@ pub fn line_flow_key(flow: &LineFlow) -> String {
 /// that type: `task · default` beside an untyped `default`.
 pub fn line_flow_heading(flow: &LineFlow) -> String {
     flow_heading(&flow.name, &flow.flow_type)
+}
+
+/// [`line_flow_heading`] as it is read, where nothing of the line is edited.
+pub fn line_flow_shown(flow: &LineFlow) -> String {
+    flow_heading(names::flow(&flow.name), &flow.flow_type)
 }
 
 /// [`line_flow_heading`] over a flow's name and type, for what keeps those

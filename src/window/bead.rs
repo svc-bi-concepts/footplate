@@ -3943,6 +3943,8 @@ impl Footplate {
         // no served stage, and the line keeps it.
         let route = model.route_for(&detail.bead);
         let sub = bead_sub(detail, route.as_ref());
+        let still = (model.bead_spot(&detail.bead))
+            .and_then(|spot| super::words::stands_still(model, spot.bead, spot.stage));
         let labels = detail.labels.join(" · ");
         // Who works it, from the bead's flows row, which is where the
         // yard says so; nothing where no session does. Where the window
@@ -4005,6 +4007,9 @@ impl Footplate {
                     .map(|route| self.route_strip(route, &detail.bead, palette, "bead")),
             )
             .children(away)
+            .children(
+                still.map(|still| super::inspector::still_line(&still, &detail.bead, palette)),
+            )
             .when(remarked || expected.is_some(), |el| {
                 let tone = remark_color(
                     &detail.remark,
@@ -4121,7 +4126,7 @@ impl Footplate {
             out = out.child(self.notes_block(
                 bead_key,
                 &detail.notes,
-                &detail.moves,
+                (&detail.bead, &detail.moves),
                 false,
                 palette,
                 cx,
@@ -4142,7 +4147,7 @@ impl Footplate {
         &self,
         key: u64,
         notes: &[model::CardNote],
-        moves: &[crate::api::StageMove],
+        (bead, moves): (&str, &[crate::api::StageMove]),
         run: bool,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -4154,17 +4159,22 @@ impl Footplate {
                 Happened::Note(ix) => ix,
                 Happened::Move(ix) => {
                     let when = super::providers::when(&moves[ix].at, &now);
+                    let ids = move_words(&moves[ix], str::to_string);
+                    let shown = move_words(&moves[ix], |stage| match self.model.as_ref() {
+                        Some(model) => model.stage_shown(bead, stage),
+                        None => stage.to_string(),
+                    });
                     let words = match when.is_empty() {
-                        true => move_words(&moves[ix]),
-                        false => format!("{} · {when}", move_words(&moves[ix])),
+                        true => shown.clone(),
+                        false => format!("{shown} · {when}"),
                     };
-                    out = out.child(
-                        div()
-                            .debug_selector(move || format!("bead moved {ix}"))
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(words),
-                    );
+                    let line = div()
+                        .debug_selector(move || format!("bead moved {ix}"))
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(words);
+                    let key = format!("bead move {bead} {ix}");
+                    out = out.child(ui::named(line, key, &shown, &ids));
                     continue;
                 }
             };
@@ -4246,18 +4256,28 @@ impl Footplate {
             )));
         }
         if !notes.is_empty() {
-            out = out.child(self.notes_block(card_key, notes, &[], true, palette, cx));
+            out = out.child(self.notes_block(card_key, notes, ("", &[]), true, palette, cx));
         }
         if !about.is_empty() {
             out = out
                 .child(section_label("bead about", "Related Beads", palette))
                 .children(about.iter().map(|bead| {
-                    let line = if bead.title.is_empty() {
-                        format!("{} · {}", bead.id, bead.stage)
-                    } else {
-                        format!("{} · {} · {}", bead.id, bead.title, bead.stage)
+                    let shown = match self.model.as_ref() {
+                        Some(model) => model.stage_shown(&bead.id, &bead.stage),
+                        None => bead.stage.clone(),
                     };
-                    div().text_size(rems(TYPE_BODY)).child(line)
+                    let line = if bead.title.is_empty() {
+                        format!("{} · {shown}", bead.id)
+                    } else {
+                        format!("{} · {} · {shown}", bead.id, bead.title)
+                    };
+                    let line = div().text_size(rems(TYPE_BODY)).child(line);
+                    ui::named(
+                        line,
+                        format!("about stage {}", bead.id),
+                        &shown,
+                        &bead.stage,
+                    )
                 }));
         }
         if !doc.is_empty() {
@@ -4302,18 +4322,19 @@ pub(crate) fn activity_order(
 }
 
 /// One stage change in words: where from and to, by which outcome, and what
-/// the flow would have taken where another was picked.
-pub(crate) fn move_words(moved: &crate::api::StageMove) -> String {
+/// the flow would have taken where another was picked. `called` is what a
+/// stage of the bead's line is called.
+pub(crate) fn move_words(moved: &crate::api::StageMove, called: impl Fn(&str) -> String) -> String {
     let way = match moved.from.is_empty() {
-        true => format!("To {}", moved.to),
-        false => format!("{} → {}", moved.from, moved.to),
+        true => format!("To {}", called(&moved.to)),
+        false => format!("{} → {}", called(&moved.from), called(&moved.to)),
     };
     let mut parts = vec![way];
     if !moved.outcome.is_empty() {
         parts.push(moved.outcome.clone());
     }
     if !moved.instead_of.is_empty() {
-        parts.push(format!("instead of {}", moved.instead_of));
+        parts.push(format!("instead of {}", called(&moved.instead_of)));
     }
     model::plain(&parts.join(" · "))
 }

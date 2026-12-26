@@ -688,7 +688,7 @@ mod tests {
                 let bead = BeadTold {
                     bead: ["it-4k2a", "sa-77", "da-1b"][n],
                     title: ["Fix the login", "Quote for data", "Clean the rows"][n],
-                    about: ["web", "review", "waits for you", "", ""],
+                    about: ["web", "review", "Review", "waits for you", "", ""],
                 };
                 bead_of(&[bead], typed)
             };

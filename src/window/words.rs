@@ -10,10 +10,12 @@ use super::ui;
 use crate::api::{Flow, FlowBead, FlowDepot, FlowStage};
 use crate::fetch::Seen;
 use crate::model::{
-    self, ArrivalDetail, Dot, Mode, Route, Selected, WorkingGroup, WorkingSplit, backlog_count,
-    held_by_you, is_held, waits_on_you,
+    self, ArrivalDetail, Dot, Mode, Model, Route, Selected, WorkingGroup, WorkingSplit,
+    backlog_count, held_by_you, is_held, waits_on_you,
 };
+use crate::names;
 use crate::theme::Palette;
+use crate::waits;
 
 /// What a backlog column's head says waits in it: the number with
 /// "waiting", or that none does. Decide's heads do not use it. The
@@ -149,16 +151,73 @@ pub(crate) fn waits_for_seat(bead: &FlowBead, stage: &FlowStage) -> bool {
 /// the words are the reader's, in the accent. None where the remark says it,
 /// naming them, and where it waits for neither.
 pub(crate) fn bead_waits(
+    model: &Model,
     bead: &FlowBead,
     stage: Option<&FlowStage>,
     you: bool,
-    me: &str,
-) -> Option<(&'static str, bool)> {
-    match you {
-        true => (!names_reader(&bead.remark, me)).then_some(("waits for you", true)),
-        false => (stage.is_some_and(|stage| waits_for_seat(bead, stage)))
-            .then_some(("waits for a seat", false)),
+) -> Option<(String, bool)> {
+    if !you {
+        return Some((stands_still(model, bead, stage)?.words, false));
     }
+    if names_reader(&bead.remark, model.me()) {
+        return None;
+    }
+    let words = match model.asked_beads().contains(bead.bead.as_str()) {
+        true => "waits for your answer",
+        false => "waits for you",
+    };
+    Some((words.to_string(), true))
+}
+
+/// Why a bead stands still where the yard's remark does not say it, and in
+/// the yard's own words what is not met, empty where it sent none.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Still {
+    pub words: String,
+    pub why: String,
+}
+
+/// The reason, where the yard gives one: what its events told of the bead at
+/// this stage, else that the stage's group is paused or has no seat free. None
+/// of a bead that is worked, that its remark speaks of, that stands in a
+/// backlog, at an end or at a person's stage, and none from a yard that tells
+/// nothing of it.
+pub(crate) fn stands_still(
+    model: &Model,
+    bead: &FlowBead,
+    stage: Option<&FlowStage>,
+) -> Option<Still> {
+    let stage = stage.filter(|stage| {
+        !bead.working && !stage.human && !stage.terminal && stage.stage != "backlog"
+    })?;
+    if bead.tone == "red" || !(bead.remark.is_empty() || model::is_late(&bead.remark)) {
+        return None;
+    }
+    let paused = stage.limit == Some(0) && !stage.group.is_empty();
+    let told = (model.wait_of(&bead.bead, &stage.stage))
+        .filter(|wait| !paused || wait.outlasts_pause(&stage.group));
+    if let Some(wait) = told {
+        let now = chrono::Local::now();
+        let ahead = chrono::DateTime::parse_from_rfc3339(&wait.resets_at)
+            .is_ok_and(|at| at.with_timezone(&chrono::Local) > now);
+        let reset = match ahead {
+            true => super::providers::when(&wait.resets_at, &now),
+            false => String::new(),
+        };
+        return Some(Still {
+            words: waits::words(wait, |group| model.seats_of(group), &reset),
+            why: model::plain(&wait.why),
+        });
+    }
+    let words = match (paused, waits_for_seat(bead, stage)) {
+        (true, _) => waits::paused_words(&stage.group),
+        (_, true) => waits::seat_words(),
+        _ => return None,
+    };
+    Some(Still {
+        words,
+        why: String::new(),
+    })
 }
 
 /// Whether a remark names the reader: `held by you`, `waits for you, ada`.
@@ -418,12 +477,12 @@ pub(crate) fn station_node(
 /// A quiet flow's path in one line: its stages but the backlog's in
 /// travel order, the open track first and the ends after it.
 pub(crate) fn flow_path(flow: &Flow) -> String {
-    let mut tread: Vec<&str> = Vec::new();
-    let mut ends: Vec<&str> = Vec::new();
+    let mut tread = Vec::new();
+    let mut ends = Vec::new();
     for stage in flow.stages.iter().filter(|stage| stage.stage != "backlog") {
         match stage.terminal {
-            true => ends.push(stage.stage.as_str()),
-            false => tread.push(stage.stage.as_str()),
+            true => ends.push(names::stage(&flow.stages, &stage.stage)),
+            false => tread.push(names::stage(&flow.stages, &stage.stage)),
         }
     }
     let mut path = tread.join(" › ");
@@ -476,7 +535,7 @@ pub(crate) fn bead_back_name(back: &Selected, departures: bool) -> String {
             false => ALL_DEPOTS.to_string(),
         },
         Selected::Line(line) => line.clone(),
-        Selected::Flow(_, name, _) => name.clone(),
+        Selected::Flow(_, name, _) => names::flow(name).to_string(),
         Selected::NoLine => model::NO_FLOW.to_string(),
         _ => model::ARRIVALS.to_string(),
     }
@@ -488,7 +547,7 @@ pub(crate) fn bead_back_name(back: &Selected, departures: bool) -> String {
 pub(crate) fn bead_sub(detail: &ArrivalDetail, route: Option<&Route>) -> String {
     let mut parts = vec![detail.line.as_str()];
     if route.is_none() {
-        parts.push(detail.stage.as_str());
+        parts.push(names::alone(&detail.stage));
     }
     parts
         .into_iter()

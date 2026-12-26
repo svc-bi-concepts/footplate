@@ -8,12 +8,12 @@ use super::{Footplate, MAC, expanded_text_key, keys::spell, metrics};
 use crate::{
     api,
     model::{self, ArrivalDetail, Model},
-    select,
+    names, select,
     theme::{Palette, TYPE_BODY, TYPE_META, TYPE_TITLE},
 };
 use gpui::{
-    ClipboardItem, Context, Div, Focusable as _, FontWeight, MouseButton, ScrollHandle, Window,
-    div, prelude::*, px, rems,
+    ClipboardItem, Context, Div, Focusable as _, FontWeight, MouseButton, ScrollHandle,
+    SharedString, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Sizable as _, button::Button, tab::TabBar};
@@ -138,6 +138,30 @@ struct StageRead {
     key: StageKey,
     request: std::rc::Rc<()>,
     result: Option<Result<Option<Instructions>, String>>,
+}
+
+/// The stage a bead's head names (`shown`), with its id under the pointer.
+fn stage_told(el: Div, bead: &str, shown: &str, real: &str) -> gpui::AnyElement {
+    if shown == real {
+        return el.into_any_element();
+    }
+    let key = format!("bead status {bead}");
+    let el = el.id(SharedString::from(key.clone()));
+    super::ui::tipped_row(el, &key, tip_words(real.to_string())).into_any_element()
+}
+
+/// Why the bead stands still, under its head, and what the yard says is not
+/// met: both whole, where a row has them under the pointer.
+pub(super) fn still_line(still: &super::words::Still, bead: &str, p: Palette) -> Div {
+    let at = format!("bead still {bead}");
+    div()
+        .flex()
+        .flex_col()
+        .debug_selector(move || at.clone())
+        .child(quiet(p, super::words::capital(&still.words)).text_color(p.text))
+        .when(!still.why.is_empty(), |el| {
+            el.child(quiet(p, super::words::begun(&still.why)))
+        })
 }
 
 pub(super) fn bead_location<'a>(
@@ -712,7 +736,9 @@ impl Footplate {
         let id = &d.bead;
         let mut track = None;
         let mut location = Vec::new();
-        let mut stage = d.stage.clone();
+        let (mut stage, mut stage_id) = (names::alone(&d.stage).to_string(), d.stage.clone());
+        let mut flow_id = "";
+        let mut still = None;
         let mut working = false;
         let mut queued = false;
         let mut done = false;
@@ -723,8 +749,11 @@ impl Footplate {
             for flow in &depot.flows {
                 for (index, step) in flow.stages.iter().enumerate() {
                     if let Some(b) = step.beads.iter().find(|b| b.bead == *id) {
-                        location = vec![depot.name.clone(), flow.name.clone()];
-                        stage = step.stage.clone();
+                        location = vec![depot.name.clone(), names::flow(&flow.name).to_string()];
+                        flow_id = &flow.name;
+                        stage = names::stage(&flow.stages, &step.stage);
+                        stage_id = step.stage.clone();
+                        still = super::words::stands_still(m, b, Some(step));
                         working = b.working;
                         queued =
                             !step.human && !step.terminal && super::words::waits_for_seat(b, step);
@@ -744,7 +773,8 @@ impl Footplate {
                     }
                 }
                 if let Some(b) = flow.landings.iter().find(|b| b.bead == *id) {
-                    location = vec![depot.name.clone(), flow.name.clone()];
+                    location = vec![depot.name.clone(), names::flow(&flow.name).to_string()];
+                    flow_id = &flow.name;
                     done = true;
                     at = &b.landed_at;
                     stage = "Done".to_owned();
@@ -776,7 +806,17 @@ impl Footplate {
         }
         let screen = m.screen_for_bead(id);
         let away = self.away_block(m, id, p, cx);
+        let real = match queued || done {
+            true => None,
+            false => names::real(&stage, &stage_id),
+        };
         let status = if queued { "Queued".to_owned() } else { stage };
+        let real = real.unwrap_or_else(|| status.clone());
+        let place = |el: Div| {
+            let key = format!("bead place {id}");
+            let shown = names::flow(flow_id);
+            super::ui::named(el.child(location.join(" · ")), key, shown, flow_id)
+        };
         let mut time = elapsed(at, &self.dashboard.now());
         let track = track.map(|(stages, index, window, width)| {
             self.work_track(id, stages, index, time.take(), width, p, window, cx)
@@ -797,9 +837,7 @@ impl Footplate {
             let mut meta = row()
                 .flex_wrap()
                 .gap_2()
-                .when(!location.is_empty(), |el| {
-                    el.child(quiet(p, location.join(" · ")))
-                })
+                .when(!location.is_empty(), |el| el.child(place(quiet(p, ""))))
                 .when(has_worker && !location.is_empty(), |el| {
                     el.child(quiet(p, "·"))
                 })
@@ -832,7 +870,12 @@ impl Footplate {
                         .when(done, |el| {
                             el.child(outcome_glyph(model::Outcome::Approved, 16., p.ok))
                         })
-                        .child(quiet(p, status).text_color(p.text)),
+                        .child(stage_told(
+                            quiet(p, status.clone()).text_color(p.text),
+                            id,
+                            &status,
+                            &real,
+                        )),
                 );
             } else {
                 meta = meta.child(div().flex_1());
@@ -882,9 +925,7 @@ impl Footplate {
                             &self.selection,
                         )),
                 )
-                .when(!location.is_empty(), |el| {
-                    el.child(quiet(p, location.join(" · ")))
-                })
+                .when(!location.is_empty(), |el| el.child(place(quiet(p, ""))))
                 .when(!status.is_empty(), |el| {
                     el.child(
                         row()
@@ -908,14 +949,17 @@ impl Footplate {
                             .when(done, |el| {
                                 el.child(outcome_glyph(model::Outcome::Approved, 16., p.ok))
                             })
-                            .child(
+                            .child(stage_told(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(status),
-                            )
+                                    .child(status.clone()),
+                                id,
+                                &status,
+                                &real,
+                            ))
                             .children(clock),
                     )
                 })
@@ -959,6 +1003,9 @@ impl Footplate {
                 m.me(),
                 p,
             )));
+        }
+        if let Some(still) = &still {
+            head = head.child(still_line(still, id, p));
         }
         let full = page.is_some();
         let active = self.inspector.tabs(full).tab;
@@ -1065,7 +1112,7 @@ impl Footplate {
     ) -> Option<Div> {
         match self.inspector.tabs(self.bead_full).tab {
             BeadTab::Description => None,
-            BeadTab::Activity => Some(self.inspector_activity(d, p, cx)),
+            BeadTab::Activity => Some(self.inspector_activity(m, d, p, cx)),
             BeadTab::Details => Some(self.inspector_details(m, d, p, cx)),
         }
     }
@@ -1106,7 +1153,12 @@ impl Footplate {
         let flow_row = m.flow_bead(&d.bead).map(|(b, _)| b);
         let stage = location.map_or(d.stage.as_str(), |(_, _, s)| s);
         if !stage.is_empty() && flow_row.is_some_and(|b| !b.working) {
-            guide.push(field("Stage", value(stage)));
+            let shown = m.stage_shown(&d.bead, stage);
+            let key = format!("bead stage {}", d.bead);
+            guide.push(field(
+                "Stage",
+                div().child(super::ui::named(value(&shown), key, &shown, stage)),
+            ));
         }
         if let Some(read) = &self.inspector.stage {
             match &read.result {
@@ -1143,18 +1195,23 @@ impl Footplate {
                     if !info.outcomes.is_empty() {
                         let transitions =
                             column().gap_1p5().children(info.outcomes.iter().map(|out| {
+                                let to = m.stage_shown(&d.bead, &out.to);
+                                let key = format!("bead outcome {} {}", d.bead, out.name);
                                 let mut route = row()
                                     .flex_wrap()
                                     .gap_1p5()
                                     .child(value(&out.name))
                                     .child(quiet(p, "→"))
-                                    .child(value(&out.to));
+                                    .child(super::ui::named(value(&to), key, &to, &out.to));
                                 if let Some(max) = out.max
                                     && !out.then_stage.is_empty()
                                 {
                                     route = route.child(quiet(
                                         p,
-                                        format!("After {max} rounds → {}", out.then_stage),
+                                        format!(
+                                            "After {max} rounds → {}",
+                                            m.stage_shown(&d.bead, &out.then_stage)
+                                        ),
                                     ));
                                 }
                                 route
@@ -1253,7 +1310,13 @@ impl Footplate {
             }))
     }
 
-    fn inspector_activity(&self, d: &ArrivalDetail, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn inspector_activity(
+        &self,
+        m: &Model,
+        d: &ArrivalDetail,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let full = self.bead_full;
         let entries = timeline(&d.notes, &d.moves);
         let mut body = div()
@@ -1289,23 +1352,34 @@ impl Footplate {
                 Entry::Note(ix) => ix,
                 Entry::Move(ix) => {
                     let movement = &d.moves[ix];
-                    let mut words = format!("{} → {}", movement.from, movement.to);
-                    if !movement.outcome.is_empty() {
-                        words.push_str(&format!(" · {}", movement.outcome));
-                    }
-                    if !movement.instead_of.is_empty() {
-                        words.push_str(&format!(" · instead of {}", movement.instead_of));
-                    }
+                    let words = |called: &dyn Fn(&str) -> String| {
+                        let (from, to) = (called(&movement.from), called(&movement.to));
+                        let mut words = format!("{from} → {to}");
+                        if !movement.outcome.is_empty() {
+                            words.push_str(&format!(" · {}", movement.outcome));
+                        }
+                        if !movement.instead_of.is_empty() {
+                            let kept = called(&movement.instead_of);
+                            words.push_str(&format!(" · instead of {kept}"));
+                        }
+                        model::plain(&words)
+                    };
+                    let ids = words(&str::to_string);
+                    let words = words(&|stage| m.stage_shown(&d.bead, stage));
+                    let key = format!("bead moved {} {ix}", d.bead);
                     let block = row()
                         .flex_1()
                         .items_start()
                         .pb_4()
                         .when(full, |el| el.pb_6())
-                        .child(
-                            quiet(p, model::plain(&words))
+                        .child(super::ui::named(
+                            quiet(p, words.clone())
                                 .min_w_0()
                                 .when(!full, |el| el.flex_1()),
-                        )
+                            key,
+                            &words,
+                            &ids,
+                        ))
                         .children(at);
                     body = body.child(timeline_item(block, first, last, true, full, p));
                     continue;

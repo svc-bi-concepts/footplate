@@ -596,6 +596,20 @@ pub(crate) fn tipped_row(row: Stateful<Div>, id: &str, tip: Tip) -> Stateful<Div
     row.aria_description(said).tooltip(tip.build())
 }
 
+/// `el`, which says a stage or a flow by its name (`shown`), with the `id` that
+/// name stands for under the pointer where it is another word.
+pub(crate) fn named(el: Div, key: String, shown: &str, id: &str) -> AnyElement {
+    match crate::names::real(shown, id) {
+        Some(real) => tipped_row(
+            el.id(SharedString::from(key.clone())),
+            &key,
+            tip_words(real),
+        )
+        .into_any_element(),
+        None => el.into_any_element(),
+    }
+}
+
 /// The five buttons of the window, each over the kit's own, at the height of
 /// a control in a head or a form ([`CONTROL_H`]); [`in_row`] makes any of
 /// them a row's. A view has at most one filled button, and it is what Return

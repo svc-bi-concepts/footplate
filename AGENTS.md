@@ -1435,6 +1435,18 @@ The window, its state and the yard:
   (`window_used_up`, held against the time it is asked at), then a kind whose
   agent lists no models. The Yard tile's dot, the entry's and the rows all
   read it; a paused group is none, since the person paused it.
+- `src/names.rs`: what a stage and a flow are called where they are only shown:
+  one table for each (`STAGES`, `FLOWS`) and one function (`stage`, in its line;
+  `flow`), with `alone` for a stage of no known line and `wide` for the
+  yard-wide routes. An id with no entry is shown as it is. `ui::named` and
+  `arrivals.rs`'s `names_id` put the id under the pointer (`real`). Selectors,
+  accessibility names, all of Build, forms, mail and what is copied keep the id.
+- `src/waits.rs`: why a bead stands still, from the dispatcher's events
+  (`Waits`, the newest word of each bead, at its stage alone), as plain
+  functions. `Model::read_waits` has the past ones read once as a yard comes
+  up (`Effect::Waits`, `Client::waits_told`), and `words.rs`'s `stands_still`
+  is the one place that joins them with what `Flows` says of the group's
+  seats. What the yard does not tell is no reason.
 - `src/api.rs`: the yard's socket API (calls, event stream, their JSON), by
   socket (unix alone) or at an address over TCP+TLS; HTTP hand-written, no
   client library. `docs/yards.md` has a row for each call: when it is made,
@@ -1912,6 +1924,9 @@ Setup, release and tests:
   gives a depot's repository its files at a commit, for `DepotFile` to read
   and save, each save a commit that the scripted `Line` reads then; a depot
   given none has no such call.
+  `Yard::standing_still` makes a depot of named lines whose beads each stand
+  still for another reason, for `src/window/tests/plain_names.rs` and the
+  `names-…` shots.
   `Yard::code` scripts a code card's sign-in code, and `Yard::lose_code` the
   yard's refusal where it holds none;
   `Yard::live` has the demo's yard take what is written to it: mail stands in

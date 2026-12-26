@@ -120,7 +120,7 @@ fn snapshot(depot: &FlowDepot, focus: Option<&Flow>) -> Option<Snapshot> {
             })
             .collect();
         flows.push(json!({
-            "name": flows.len().to_string(), "label": Footplate::flow_label(depot, flow),
+            "name": flows.len().to_string(), "label": Footplate::flow_shown(depot, flow),
             "stages": stages, "landings": landings
         }));
     }
@@ -618,7 +618,7 @@ impl Footplate {
         let panel = &self.panel;
         let selected = selection(model);
         let title = match selected {
-            Some((d, Some(f))) => format!("{} › {}", d.name, Self::flow_label(d, f)),
+            Some((d, Some(f))) => format!("{} › {}", d.name, Self::flow_shown(d, f)),
             Some((d, None)) => d.name.clone(),
             None => panel.plugin.as_ref().unwrap().label.clone(),
         };

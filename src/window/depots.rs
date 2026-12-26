@@ -40,6 +40,7 @@ use super::yard::YardEntry;
 use super::{Footplate, MAC};
 use crate::api::FlowDepot;
 use crate::model::{self, Mode, Model, Notice, NoticeAct, Undo};
+use crate::names;
 use crate::setup::{Depot, Yardr};
 use crate::theme::Palette;
 
@@ -777,7 +778,13 @@ impl Footplate {
                 at(3),
                 match flow_of(model.depot(&name)) {
                     None => quiet("flow", "None"),
-                    Some(flow) => told("flow", flow),
+                    Some(flow) => ui::named(
+                        said(format!("depot {name} flow"), names::flow(flow).to_string())
+                            .truncate(),
+                        format!("depot {name} flow called"),
+                        names::flow(flow),
+                        flow,
+                    ),
                 },
                 Vec::new(),
                 palette,
@@ -905,10 +912,13 @@ impl Footplate {
                     _ => "Repository",
                 };
                 let flow = flow_of(Some(depot)).unwrap_or("None");
+                let line = said(format!("depot {name} flow"), names::flow(flow).to_string());
+                let key = format!("depot {name} flow called");
+                let line = ui::named(line, key, names::flow(flow), flow);
                 let cells = vec![
                     told(0, "name", name.clone()),
                     told(1, "kind", kind.to_string()),
-                    told(2, "flow", flow.to_string()),
+                    cell(at(2), line, Vec::new(), palette),
                 ];
                 page_row(
                     format!("depot {name}"),

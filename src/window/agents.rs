@@ -71,6 +71,7 @@ use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
 use crate::model::{self, Model, Need, Notice, NoticeAct, StepCard, Undo};
+use crate::names;
 use crate::select::{self, Tooltip};
 use crate::settings::Section;
 use crate::theme::{
@@ -2920,12 +2921,12 @@ impl Footplate {
 
     /// A stage's row under "Routing", set in under its entry: the mark of
     /// who takes a plain task there now (none from a yard before `now`),
-    /// which the row says in words under the pointer, the stage's name as the
-    /// flows have it, and how many routes it has; filled where it is the
+    /// which the row says in words under the pointer, what the stage is called
+    /// (`called`), and how many routes it has; filled where it is the
     /// stage shown, and a press shows it.
     pub(crate) fn stage_row(
         &self,
-        stage: &str,
+        (stage, called): (&str, &str),
         routes: &[&Route],
         shown: bool,
         palette: Palette,
@@ -2937,11 +2938,14 @@ impl Footplate {
         let answer = plain_task(routes, self.model.as_ref().map_or("", Model::operator));
         let picked = stage.to_string();
         let row = row_shell(id.clone(), shown, palette);
-        let row = match &answer {
-            Some((answer, everyones)) => {
-                tipped_row(row, &id, tip_words(capital(&answer.words(*everyones))))
+        let row = match (&answer, names::real(called, stage)) {
+            (Some((answer, everyones)), _) => {
+                let tip = tip_words(capital(&answer.words(*everyones)));
+                let tip = super::arrivals::names_id(tip, called, stage);
+                tipped_row(row, &id, tip)
             }
-            None => row,
+            (None, Some(real)) => tipped_row(row, &id, tip_words(real)),
+            (None, None) => row,
         };
         row.pl(px(STAGE_INDENT))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -2958,7 +2962,7 @@ impl Footplate {
                     .min_w_0()
                     .truncate()
                     .text_size(rems(TYPE_LABEL))
-                    .child(stage.to_string()),
+                    .child(called.to_string()),
             )
             .child(
                 div()
@@ -3186,8 +3190,14 @@ impl Footplate {
                 Some(RoutingAt::Wide(stage)) => {
                     let stages = routed(model);
                     let routes = stages.iter().find(|(name, _)| name == stage);
+                    let ids: Vec<&str> = stages.iter().map(|(name, _)| *name).collect();
+                    let called = (ids.iter().position(|name| name == stage))
+                        .map(|at| names::wide(model.depots(), &ids).swap_remove(at))
+                        .unwrap_or_else(|| stage.clone());
+                    let lead = crumbs(&[entry.title(), "Yard-Wide", &called], palette);
+                    let key = "agents head called".to_string();
                     head = ui::pane_head("agents", "", palette)
-                        .lead(crumbs(&[entry.title(), "Yard-Wide", stage], palette))
+                        .lead(ui::named(lead, key, &called, stage))
                         .quiet(stage_words(
                             routes.map_or(&[], |(_, routes)| routes),
                             model.operator(),

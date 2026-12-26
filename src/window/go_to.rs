@@ -28,6 +28,7 @@ use super::ui::{self, Level};
 use super::views::View;
 use super::yard::YardEntry;
 use crate::model::{Mode, Selected};
+use crate::names;
 use crate::settings::Section;
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE};
 
@@ -117,6 +118,9 @@ struct Row {
     kind: Kind,
     title: String,
     quiet: String,
+    /// Its title by its ids, where that is another: found by what is typed
+    /// too, and said under the pointer.
+    id: String,
     to: To,
 }
 
@@ -209,7 +213,7 @@ fn matching(rows: &[Row], typed: &str) -> Vec<usize> {
     }
     let mut found: Vec<(u8, usize)> = (rows.iter().enumerate())
         .filter_map(|(n, row)| {
-            let others = [row.quiet.as_str(), row.kind.place()];
+            let others = [row.quiet.as_str(), row.kind.place(), row.id.as_str()];
             Some((rank(&row.title, &others, typed)?, n))
         })
         .collect();
@@ -492,6 +496,7 @@ impl Footplate {
             kind,
             title: title.to_string(),
             quiet: quiet.to_string(),
+            id: String::new(),
             to,
         };
         let mut rows = Vec::new();
@@ -530,10 +535,15 @@ impl Footplate {
             rows.push(row(Kind::Crew, YARD_LOG, "", To::Select(Selected::Yard)));
             for depot in model.depots() {
                 for flow in &depot.flows {
-                    let name = format!("{} › {}", depot.name, Self::flow_label(depot, flow));
+                    let name = format!("{} › {}", depot.name, Self::flow_shown(depot, flow));
+                    let id = match names::flow(&flow.name) == flow.name {
+                        true => String::new(),
+                        false => format!("{} › {}", depot.name, Self::flow_label(depot, flow)),
+                    };
                     let flow = (flow.name.clone(), flow.flow_type.clone());
                     let to = Selected::Flow(depot.name.clone(), flow.0, flow.1);
-                    rows.push(row(Kind::Line, &name, "", To::Select(to)));
+                    let row = row(Kind::Line, &name, "", To::Select(to));
+                    rows.push(Row { id, ..row });
                 }
             }
         }
@@ -696,8 +706,12 @@ impl Footplate {
                 .collect::<Vec<_>>()
                 .join(" · "),
         };
-        let selector = format!("go row {}", row.title);
-        let shell = super::chrome::row_shell(selector, at == going.at, palette)
+        let id = match row.id.is_empty() {
+            true => &row.title,
+            false => &row.id,
+        };
+        let selector = format!("go row {id}");
+        let shell = super::chrome::row_shell(selector.clone(), at == going.at, palette)
             .flex_none()
             .py_0()
             .when(at == going.at, |el| {
@@ -736,6 +750,10 @@ impl Footplate {
                         .child(quiet),
                 )
             });
+        let shell = match names::real(&row.title, id) {
+            Some(real) => ui::tipped_row(shell, &selector, ui::tip_words(real)),
+            None => shell,
+        };
         // Two rows may have one title: each is known by its place.
         div().id(("go place", at)).child(shell).into_any_element()
     }
@@ -794,6 +812,7 @@ mod tests {
             kind,
             title: title.into(),
             quiet: quiet.into(),
+            id: String::new(),
             to: To::Settings,
         }
     }

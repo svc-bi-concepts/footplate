@@ -7,6 +7,7 @@ use super::words::ALL_DEPOTS;
 use super::{Footplate, metrics};
 use crate::api::{FlowDepot, FlowStage};
 use crate::model::{Outcome, waits};
+use crate::names;
 use crate::theme::{Palette, TYPE_BODY, TYPE_META, TYPE_TITLE};
 use chrono::{DateTime, Duration, Local};
 use gpui::{AnyElement, ListAlignment, ListState, SharedString, relative};
@@ -848,6 +849,9 @@ impl Footplate {
         // Leave a short connector between each pair of stops. Try the whole
         // route at both spacings before dropping any of its labels.
         let len = stages.len();
+        let shown: Vec<String> = (stages.iter())
+            .map(|stage| names::stage(stages, &stage.stage))
+            .collect();
         let halo_inset = if current == 0 { 4. } else { 0. };
         let timer = timer.map(|(span, tip)| {
             let duration = if span == "now" {
@@ -857,7 +861,7 @@ impl Footplate {
             };
             (
                 format!("· {duration}"),
-                format!("Entered {} · {tip}", stages[current].stage),
+                format!("Entered {} · {tip}", shown[current]),
             )
         });
         let clock_width = timer.as_ref().map_or(0., |(label, _)| {
@@ -866,15 +870,14 @@ impl Footplate {
         let width = width - halo_inset - clock_width;
         let mut all_labels = 0.;
         let mut near_labels = 0.;
-        for (i, stage) in stages.iter().enumerate() {
+        for (i, stage) in shown.iter().enumerate() {
             let weight = if i == current {
                 FontWeight::SEMIBOLD
             } else {
                 FontWeight::NORMAL
             };
-            let label = text_width(w, &stage.stage, TYPE_META, weight)
-                + f32::from(w.rem_size()) * 0.375
-                + 1.;
+            let label =
+                text_width(w, stage, TYPE_META, weight) + f32::from(w.rem_size()) * 0.375 + 1.;
             all_labels += label;
             if i.abs_diff(current) <= 1 {
                 near_labels += label;
@@ -992,7 +995,12 @@ impl Footplate {
                     )
                     .child(div().size_full().rounded_full().bg(p.ok).opacity(light));
             }
-            let tip = format!("{} of {} · {}", i + 1, len, stage.stage);
+            let tip = super::arrivals::names_id(
+                tip_words(format!("{} of {} · {}", i + 1, len, shown[i])),
+                &shown[i],
+                &stage.stage,
+            );
+            let hidden = compact || shown[i] != stage.stage;
             line = line.child(
                 row()
                     .gap_1p5()
@@ -1001,7 +1009,7 @@ impl Footplate {
                     .child(stop)
                     .when(i.abs_diff(current) <= 1 || !compact, |el| {
                         el.child(
-                            faint(p, stage.stage.clone())
+                            faint(p, shown[i].clone())
                                 .truncate()
                                 .min_w_0()
                                 .when(active, |el| {
@@ -1021,7 +1029,7 @@ impl Footplate {
                         })
                     })
                     .id(SharedString::from(format!("station-{id}-{i}")))
-                    .when(compact, |el| el.tooltip(tip_words(tip.clone()).build())),
+                    .when(hidden, |el| el.tooltip(tip.build())),
             );
         }
         if end < len {
@@ -1183,7 +1191,10 @@ impl Footplate {
                 };
                 time_width = measure(&label, TYPE_META, FontWeight::NORMAL) + 8.;
                 let event = if active {
-                    format!("Entered {}", flow.stages[s.unwrap()].stage)
+                    {
+                        let at = &flow.stages[s.unwrap()].stage;
+                        format!("Entered {}", names::stage(&flow.stages, at))
+                    }
                 } else {
                     "Done".to_owned()
                 };
@@ -1204,7 +1215,7 @@ impl Footplate {
             info.push(depot.name.clone());
         }
         if !flow.name.is_empty() {
-            info.push(flow.name.clone());
+            info.push(names::flow(&flow.name).to_string());
         }
         if !group.is_empty() {
             info.push(group.to_owned());

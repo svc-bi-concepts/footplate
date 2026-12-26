@@ -191,6 +191,8 @@ pub(crate) enum Act {
 #[derive(Clone, Debug, Default)]
 struct Standing {
     remark: String,
+    /// Why it stands still, where its remark does not say it.
+    still: String,
     held: bool,
     stalled: bool,
     /// The session that works it.
@@ -247,7 +249,7 @@ fn held_back(at: &Standing, said: &Said) -> Vec<String> {
         } else if remark.starts_with("waits for ") {
             Some(remark.to_string())
         } else {
-            None
+            (!at.still.is_empty()).then(|| at.still.clone())
         };
         lines.push(match cause {
             Some(cause) => format!("Can’t be moved now: {cause}"),
@@ -449,7 +451,7 @@ fn make(client: &Client, me: &str, bead: &str, job: &Job) -> Came {
                     Ok(whole) if !how.to.is_empty() && whole.stage == how.to => return Came::Done,
                     Ok(whole) => format!(
                         "The yard did not answer. The bead has changed, and is at {}.",
-                        whole.stage
+                        crate::names::alone(&whole.stage)
                     ),
                 };
                 Came::Not(said, Some(now))
@@ -791,6 +793,8 @@ impl Footplate {
             .map(|ask| ask.ask);
         Some(Standing {
             remark: model::you_first(&bead.remark, model.me()),
+            still: super::words::stands_still(model, bead, spot.stage)
+                .map_or_else(String::new, |still| still.words),
             held: model::is_held(&bead.remark),
             stalled: !bead.working && !bead.is_away() && failed(&bead.remark, &bead.tone),
             worker: match bead.working && !bead.worker.is_empty() {
@@ -1470,6 +1474,15 @@ mod tests {
         assert_eq!(
             why(worked.clone(), &none),
             ["Can’t be moved now: worked by build-2"]
+        );
+        // What the yard's events told, where the remark says nothing.
+        let still = Standing {
+            still: "waits for the machine, starts by itself".into(),
+            ..at("")
+        };
+        assert_eq!(
+            why(still, &none),
+            ["Can’t be moved now: waits for the machine, starts by itself"]
         );
         let away = Standing {
             away: Some("At shop".into()),

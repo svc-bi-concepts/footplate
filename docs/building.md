@@ -864,7 +864,12 @@ folded to its head: its count and words stay, its chevron turns right, and the
 stages after it stand where its rows were), `lines-tree` (that tree with yardr open on
 contributors.pr, a flow with 17 in its backlog and three with nothing in them,
 yardr.dev under it with one bead on jo, No Flow and Quiet Depots; shot at
-`SHOT_SIZE=624x800`), `lines-board-wide` (that flow's
+`SHOT_SIZE=624x800`), `names-flow` (a line whose stages and flow read by name,
+with a bead for each reason one stands still; `SHOT_SIZE=624x800` shoots it in
+a narrow window), `names-stage` (its Build stage's drawer beside it),
+`names-all-yards` (that yard in All Yards, over two more), `names-routing`
+(its depot's page of Routing, with two stages that read the same),
+`lines-board-wide` (that flow's
 Board, with more stages than the pane holds), `lines-view-failed` (Stops, a
 Lines view that failed on a system that can run it, with Try Again),
 `lines-view-refused` (Stops on yardr's default flow with the Linux user

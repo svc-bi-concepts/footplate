@@ -36,16 +36,17 @@ use super::ui::{
     yard_mark,
 };
 use super::words::{
-    ALL_DEPOTS, ALL_YARDS, backlog_words, bead_waits, bead_words, chip_you, decide_move_words,
-    depot_lamp, flow_origin_words, flow_path, flow_status, headcode_color, lamp_dot, landed_age,
-    line_counts, moving_tip, next_stage, node_words, on_you_words, panel_beads, plural,
-    remark_color, stage_group_words, stage_lamp, station_node, waiting_words, waits_for_seat,
-    who_words, your_turn_tip,
+    ALL_DEPOTS, ALL_YARDS, backlog_words, bead_waits, bead_words, capital, chip_you,
+    decide_move_words, depot_lamp, flow_origin_words, flow_path, flow_status, headcode_color,
+    lamp_dot, landed_age, line_counts, moving_tip, next_stage, node_words, on_you_words,
+    panel_beads, plural, remark_color, stage_group_words, stage_lamp, stands_still, station_node,
+    waiting_words, who_words, your_turn_tip,
 };
 use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowLanding, FlowStage};
 use crate::model::{
     self, FlowView, Mode, Model, OverviewFilter, Selected, short_bead, stage_age, you_first,
 };
+use crate::names;
 use crate::select;
 use crate::settings;
 use crate::theme::{
@@ -112,21 +113,55 @@ pub(crate) fn depots_head(plus: Option<Button>, palette: Palette) -> impl IntoEl
 /// What a flow's name says under the pointer: what a flow is, then its type
 /// and where it comes from.
 fn flow_tip(flow: &Flow) -> Tip {
-    let tip = tip_words("A flow is the way a bead goes, stage by stage.");
+    let tip = names_id(
+        tip_words("A flow is the way a bead goes, stage by stage."),
+        names::flow(&flow.name),
+        &flow.name,
+    );
     match flow_origin_words(flow) {
         about if about.is_empty() => tip,
         about => tip.help(about),
     }
 }
 
-/// What a stage's head says under the pointer: what a stage is, then
-/// `about` it.
-fn stage_tip(about: String) -> Tip {
+/// What the head of the stage `id`, called `shown`, says under the pointer.
+fn stage_tip(shown: &str, id: &str) -> Tip {
     let tip = tip_words("A stage is one step of a flow, worked by one group.");
-    match about.is_empty() {
-        true => tip,
-        false => tip.help(about),
+    names_id(tip, shown, id)
+}
+
+/// `tip` with the id of what is called `shown`, where that is another word.
+pub(crate) fn names_id(tip: Tip, shown: &str, id: &str) -> Tip {
+    match names::real(shown, id) {
+        Some(real) => tip.rows(vec![real.into()]),
+        None => tip,
     }
+}
+
+/// What a bead's row says under the pointer: why it stands still, whole, with
+/// what the yard says is not met, and the id of the stage the row names
+/// (`named`). None where it says neither.
+fn bead_tip(
+    model: &Model,
+    bead: &FlowBead,
+    stage: Option<&FlowStage>,
+    named: Option<(&FlowStage, &str)>,
+) -> Option<Tip> {
+    let still = stands_still(model, bead, stage);
+    let real = named.and_then(|(stage, shown)| names::real(shown, &stage.stage));
+    let tip = match (still, real) {
+        (None, None) => return None,
+        (None, Some(real)) => tip_words(real),
+        (Some(still), real) => {
+            let tip = tip_words(super::words::capital(&still.words));
+            let tip = tip.rows(real.into_iter().map(Into::into).collect());
+            match still.why.is_empty() {
+                true => tip,
+                false => tip.help(super::words::begun(&still.why)),
+            }
+        }
+    };
+    Some(tip)
 }
 
 /// The pane where nothing is under way: what would stand here, in the words
@@ -311,6 +346,7 @@ fn column_press(id: String, palette: Palette) -> Stateful<Div> {
 /// words at the foot, so that the rules stand level across the columns.
 fn column_head(flow: &Flow, stage: &FlowStage, lamp: &'static str, palette: Palette) -> Div {
     let at = format!("column {} {}", flow.name, stage.stage);
+    let shown = names::stage(&flow.stages, &stage.stage);
     let of = |part: &str| {
         let at = format!("{at} {part}");
         move || at.clone()
@@ -328,7 +364,7 @@ fn column_head(flow: &Flow, stage: &FlowStage, lamp: &'static str, palette: Pale
                 .truncate()
                 .text_size(rems(TYPE_SECTION))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(stage.stage.clone()),
+                .child(shown.clone()),
         );
     let words = div().text_size(rems(TYPE_META)).text_color(palette.faint);
     let words = match stage.terminal {
@@ -362,7 +398,7 @@ fn column_head(flow: &Flow, stage: &FlowStage, lamp: &'static str, palette: Pale
                     .child(tipped_row(
                         name,
                         &format!("{at} name"),
-                        stage_tip(String::new()),
+                        stage_tip(&shown, &stage.stage),
                     ))
                     .child(words),
             ),
@@ -682,8 +718,18 @@ impl Footplate {
     }
 
     /// A flow's name, disambiguated where its depot serves that name
-    /// for more than one type. An empty type is the depot's own flow.
+    /// for more than one type. An empty type is the depot's own flow. It is
+    /// the id, for selectors and where a line is edited.
     pub(super) fn flow_label(depot: &FlowDepot, flow: &Flow) -> String {
+        Self::flow_called(depot, flow, &flow.name)
+    }
+
+    /// That label as it is read, by the flow's name of [`names::flow`].
+    pub(super) fn flow_shown(depot: &FlowDepot, flow: &Flow) -> String {
+        Self::flow_called(depot, flow, names::flow(&flow.name))
+    }
+
+    fn flow_called(depot: &FlowDepot, flow: &Flow, name: &str) -> String {
         let same_name = depot
             .flows
             .iter()
@@ -691,13 +737,13 @@ impl Footplate {
             .count()
             > 1;
         if !same_name {
-            return flow.name.clone();
+            return name.to_string();
         }
         let kind = match flow.flow_type.is_empty() {
             true => "depot flow".to_string(),
             false => format!("type {}", flow.flow_type),
         };
-        format!("{} · {kind}", flow.name)
+        format!("{name} · {kind}")
     }
 
     /// A flow's element id includes its type: a depot can serve two
@@ -967,7 +1013,7 @@ impl Footplate {
                     .min_w_0()
                     .truncate()
                     .text_size(rems(TYPE_LABEL))
-                    .child(label),
+                    .child(Self::flow_shown(depot, flow)),
             )
             .child(
                 div()
@@ -1081,7 +1127,7 @@ impl Footplate {
                     .when_some(mono, |el, mono| el.font_family(mono))
                     .child(short_bead(&row.bead)),
             );
-        let stage = cell("platform", row.platform.clone());
+        let stage = cell("platform", model.stage_shown(&row.bead, &row.platform));
         let line = cell(
             "line",
             match row.line.is_empty() {
@@ -1614,7 +1660,11 @@ impl Footplate {
         };
         let columns = [
             longest("Expected", &|row| row.expected.chars().count()),
-            longest("Stage", &|row| row.platform.chars().count()),
+            longest("Stage", &|row| {
+                (model.stage_shown(&row.bead, &row.platform))
+                    .chars()
+                    .count()
+            }),
             longest("Depot", &|row| match row.line.is_empty() {
                 true => "no flow".len(),
                 false => row.line.chars().count(),
@@ -2003,6 +2053,9 @@ impl Footplate {
                 (n, label)
             })
             .collect();
+        let shown: Vec<String> = (stages.iter())
+            .map(|stage| names::stage(&flow.stages, &stage.stage))
+            .collect();
         let widths: Vec<_> = stages
             .iter()
             .enumerate()
@@ -2023,7 +2076,7 @@ impl Footplate {
                 } else {
                     0.
                 };
-                (priority, count, measure(&stage.stage) + rem * 0.375 + 2.)
+                (priority, count, measure(&shown[i]) + rem * 0.375 + 2.)
             })
             .collect();
         let size = |i: usize, level: usize| {
@@ -2136,7 +2189,8 @@ impl Footplate {
             true => String::new(),
             false => format!("· {}", quiet.join(" · ")),
         };
-        let name_len = flow.name.chars().count();
+        let name = names::flow(&flow.name);
+        let name_len = name.chars().count();
         // The name identifies where the chip classifies: where showing the
         // chip leaves the name narrower than both itself and four readable
         // chars with an ellipsis, the chip yields.
@@ -2194,7 +2248,7 @@ impl Footplate {
                     .overflow_hidden()
                     .text_size(rems(TYPE_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(text_measured(&name_selector, flow.name.clone())),
+                    .child(text_measured(&name_selector, name.to_string())),
             )
             .when(show_chip, |el| el.child(part("chip", format!("· {chip}"))))
             .child(div().flex_1())
@@ -2272,15 +2326,20 @@ impl Footplate {
                 model.worked_by(bead)
             }
         } else if you {
-            "Your turn".into()
+            match model.asked_beads().contains(bead.bead.as_str()) {
+                true => "Waits for your answer".into(),
+                false => "Your turn".into(),
+            }
+        } else if let Some(still) = stands_still(model, bead, stage) {
+            super::words::capital(&still.words)
         } else if !bead.remark.is_empty() {
             super::words::begun(&you_first(&bead.remark, model.me()))
-        } else if stage.is_some_and(|stage| waits_for_seat(bead, stage)) {
-            "Waiting for a seat".into()
         } else {
             "Waiting".into()
         };
-        if (you || bead.working) && model::is_late(&bead.remark) {
+        // A late mark is said after what is not its own words.
+        let own = (stands_still(model, bead, stage)).is_none() && !you && !bead.working;
+        if !own && model::is_late(&bead.remark) {
             status.push_str(&format!(" · {}", bead.remark));
         }
         (status, you)
@@ -2303,6 +2362,13 @@ impl Footplate {
         p: Palette,
         cx: &App,
     ) -> Stateful<Div> {
+        let shown = stage.map(|stage| model.stage_shown(&bead.bead, &stage.stage));
+        let tip = bead_tip(
+            model,
+            bead,
+            stage,
+            stage.zip(shown.as_deref()).filter(|_| yard.is_some()),
+        );
         let age = model::waits(&bead.entered_stage_at, now);
         let (mut status, you) = Self::bead_status(model, stage, bead, asked);
         let (yard, said) = yard.unzip();
@@ -2342,9 +2408,8 @@ impl Footplate {
         let identity = super::home::bead_identity(&bead.bead, p, cx)
             .text_size(rems(TYPE_META))
             .text_color(p.faint)
-            .when_some(stage.filter(|_| yard.is_some()), |el, stage| {
-                el.child("·")
-                    .child(div().flex_none().child(stage.stage.clone()))
+            .when_some(shown.filter(|_| yard.is_some()), |el, shown| {
+                el.child("·").child(div().flex_none().child(shown))
             })
             .child("·")
             .child(
@@ -2370,10 +2435,17 @@ impl Footplate {
             .child(identity.flex_1())
             .children(of_yard);
         let content = super::home::bead_lines(title, identity).py_2();
-        super::home::compact_bead_row(mark, content, p)
+        let row = super::home::compact_bead_row(mark, content, p)
             .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .hover(|el| el.text_color(p.link))
+            .debug_selector({
+                let selector = selector.clone();
+                move || selector.clone()
+            })
+            .hover(|el| el.text_color(p.link));
+        match tip {
+            Some(tip) => tipped_row(row, &selector, tip),
+            None => row,
+        }
     }
 
     /// One stage of a track: its dot and its name, and how many beads stand at
@@ -2402,6 +2474,7 @@ impl Footplate {
             "{:?}",
             (&depot.name, &flow.name, &flow.flow_type, &stage.stage)
         ));
+        let shown = names::stage(&flow.stages, &stage.stage);
         let node = station_node(stage, asked, model.me(), model.waiting_too_old());
         let filter = model
             .overview_filter()
@@ -2455,12 +2528,12 @@ impl Footplate {
             stage.stage.clone(),
         );
         let tip = match (stage.terminal, stage.group.is_empty()) {
-            (true, _) => format!("{s} · End of flow"),
-            (_, true) => format!("{s} · Stage details"),
-            _ => format!("{s} · {}", stage_group_words(stage)),
+            (true, _) => format!("{shown} · End of flow"),
+            (_, true) => format!("{shown} · Stage details"),
+            _ => format!("{shown} · {}", stage_group_words(stage)),
         };
         // The mark's colour in words.
-        let tip = tip_words(tip).help(node_words(node));
+        let tip = names_id(tip_words(tip), &shown, &s).help(node_words(node));
         let show = move |this: &mut Footplate,
                          _: &gpui::ClickEvent,
                          _: &mut Window,
@@ -2488,7 +2561,7 @@ impl Footplate {
                         .min_w_0()
                         .truncate()
                         .when(total > 0, |el| el.font_weight(FontWeight::SEMIBOLD))
-                        .child(panel_stage_name(&stage.stage, false)),
+                        .child(panel_stage_name(&shown, false)),
                 )
             });
         let label = tipped_row(label, &press_tip, tip);
@@ -2512,7 +2585,7 @@ impl Footplate {
                 .iter()
                 .filter(|b| !b.working && model::is_held(&b.remark))
                 .count();
-            let mut summary = stage_name;
+            let mut summary = shown.clone();
             for (n, label) in [
                 (working, "working"),
                 (total - working - held, "waiting"),
@@ -2550,7 +2623,11 @@ impl Footplate {
                 .active(|style| style.bg(p.open))
                 .on_click(cx.listener(show))
                 .child(count_text.clone());
-            let trigger = tipped_row(count, &count_id, tip_words(summary));
+            let trigger = tipped_row(
+                count,
+                &count_id,
+                names_id(tip_words(summary), &shown, &stage.stage),
+            );
             station = station.child(trigger);
         }
         station
@@ -2639,7 +2716,11 @@ impl Footplate {
                             .truncate()
                             .overflow_hidden()
                             .text_size(rems(TYPE_LABEL))
-                            .child(format!("{} / {label}", depot.name)),
+                            .child(format!(
+                                "{} / {}",
+                                depot.name,
+                                Self::flow_shown(depot, flow)
+                            )),
                     )
                     .child(
                         div()
@@ -3124,7 +3205,7 @@ impl Footplate {
             true => (BUILD_PICKER + build_flow_wide(picked.chars().count()) + 1.) * rem,
             false => {
                 let chars =
-                    depot.chars().count() + Self::flow_label(data, flow).chars().count() + 3;
+                    depot.chars().count() + Self::flow_shown(data, flow).chars().count() + 3;
                 words_wide(chars, rem) + 1.5 * rem
             }
         };
@@ -3151,7 +3232,7 @@ impl Footplate {
         let here = match building {
             true => self.build_flow_picker(picked).into_any_element(),
             false => tipped_row(
-                crumb_here(format!("flow head {at}"), Self::flow_label(data, flow)),
+                crumb_here(format!("flow head {at}"), Self::flow_shown(data, flow)),
                 &format!("flow head {at}"),
                 flow_tip(flow),
             )
@@ -3427,7 +3508,8 @@ impl Footplate {
     ) -> impl IntoElement + use<> {
         let has_landings = Model::flow_has_landings_at(flow, &stage.stage);
         let count = stage.beads.len() + if has_landings { flow.landings.len() } else { 0 };
-        let stage_name = stage.stage.clone();
+        let stage_name = names::stage(&flow.stages, &stage.stage);
+        let tip = stage_tip(&stage_name, &stage.stage);
         let group_words = if stage.terminal || has_landings {
             String::new()
         } else {
@@ -3478,7 +3560,7 @@ impl Footplate {
                     .max_w(relative(0.5))
                     .truncate()
                     .overflow_hidden()
-                    .child(stage_name),
+                    .child(text_measured(&format!("{id} name"), stage_name)),
             )
             .child(count_chip(count, palette).flex_none().debug_selector({
                 let key = format!("flow group count {} {} {count}", flow.name, stage.stage);
@@ -3499,11 +3581,8 @@ impl Footplate {
                     .text_color(palette.faint)
                     .child(group_words),
             );
-        let mut group = (div().flex_none().flex().flex_col().pt_2()).child(tipped_row(
-            head,
-            &id,
-            stage_tip(String::new()),
-        ));
+        let mut group =
+            (div().flex_none().flex().flex_col().pt_2()).child(tipped_row(head, &id, tip));
         if folded {
             return group.into_any_element();
         }
@@ -3557,7 +3636,7 @@ impl Footplate {
         let meta = match backlog {
             true => (
                 next_stage(flow)
-                    .map(|next| format!("→ {next}"))
+                    .map(|next| format!("→ {}", names::stage(&flow.stages, next)))
                     .unwrap_or_default(),
                 None,
             ),
@@ -3575,7 +3654,9 @@ impl Footplate {
                 // The row has one line: a remark that names the reader is
                 // said in it, since their dot never stands without words.
                 let remark = you_first(&bead.remark, me);
-                let waits = match bead_waits(bead, Some(stage), you, me) {
+                let still = bead_waits(model, bead, Some(stage), you);
+                let still = still.as_ref().map(|(words, you)| (words.as_str(), *you));
+                let waits = match still {
                     // What else the yard remarks, such as that it is late, is
                     // said before that it waits for the reader.
                     Some(waits) if you && parts.is_empty() && !remark.is_empty() => {
@@ -3583,7 +3664,11 @@ impl Footplate {
                         Some(waits)
                     }
                     None if you => Some((remark.as_str(), true)),
-                    None if parts.is_empty() && !remark.is_empty() => {
+                    // Why it stands still, in the yard's words. That it is late
+                    // is no reason, and is said where nothing else is.
+                    None if !remark.is_empty()
+                        && (parts.is_empty() || !bead.working && !model::is_late(&remark)) =>
+                    {
                         Some((remark.as_str(), false))
                     }
                     waits => waits,
@@ -3606,7 +3691,7 @@ impl Footplate {
             format!("flow row {name} title"),
             format!("flow row {name} meta"),
         );
-        self.flow_line(
+        let row = self.flow_line(
             format!("flow row {name}"),
             &name,
             mark.unwrap_or_else(|| div().into_any_element()),
@@ -3615,7 +3700,15 @@ impl Footplate {
             mono,
             palette,
             cx,
-        )
+        );
+        // A remark can be cut in the row's one line, and is whole here.
+        let remark = you_first(&bead.remark, me);
+        let tip = bead_tip(model, bead, Some(stage), None)
+            .or_else(|| (!remark.is_empty()).then(|| tip_words(capital(&remark))));
+        match tip {
+            Some(tip) => tipped_row(row, &format!("flow row {name}"), tip),
+            None => row,
+        }
     }
 
     /// The row of one bead in a line's list, whatever brought it there: its
@@ -3702,7 +3795,7 @@ impl Footplate {
         let now = self.dashboard.now().to_utc();
         let mut column = grown(LINE_COLUMN).flex_none().flex().flex_col();
         for bead in &depot.elsewhere {
-            column = column.child(self.bead_card(bead, None, &now, mono.clone(), palette, cx));
+            column = column.child(self.bead_card(bead, None, "", &now, mono.clone(), palette, cx));
         }
         div()
             .flex()
@@ -3789,6 +3882,7 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let shown = names::stage(&flow.stages, &stage.stage);
         let mut column = column_head(flow, stage, lamp, palette);
         // What landed stands under the landed station alone — the
         // stage the list stands it under — and any other column
@@ -3798,8 +3892,15 @@ impl Footplate {
             false => &[],
         };
         for bead in &stage.beads {
-            column =
-                column.child(self.bead_card(bead, Some(stage), now, mono.clone(), palette, cx));
+            column = column.child(self.bead_card(
+                bead,
+                Some(stage),
+                &shown,
+                now,
+                mono.clone(),
+                palette,
+                cx,
+            ));
         }
         for landing in landings {
             column = column.child(self.landing_row(flow, stage, landing, now, palette, cx));
@@ -3910,15 +4011,17 @@ impl Footplate {
     /// title, then who works it, how long it has stood at its stage and that
     /// it waits for the reader or for an agent, each where it holds,
     /// the expected arrival in mono, and the remark in its tone.
-    /// `stage` names where it stands; Elsewhere's cards stand in none,
+    /// `stage` is where it stands, called `shown`; Elsewhere's cards stand in none,
     /// and read `elsewhere card` for the tests where a stage's reads
     /// `card`. A press opens the bead's details, and under the pointer a
     /// worked card says which session works it, with its group, kind and
     /// model.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn bead_card(
         &self,
         row: &FlowBead,
         stage: Option<&FlowStage>,
+        shown: &str,
         now: &chrono::DateTime<chrono::Utc>,
         mono: Option<SharedString>,
         palette: Palette,
@@ -3931,7 +4034,10 @@ impl Footplate {
         let bead = row.bead.clone();
         let (to, on_board) = (row.bead.clone(), stage.is_some());
         let model = self.model.as_ref();
-        let tip = model.and_then(|model| Some(who_words(model, row)?.0));
+        let tip = model.and_then(|model| match who_words(model, row) {
+            Some((who, _)) => Some(tip_words(who)),
+            None => bead_tip(model, row, stage, None),
+        });
         let me = self.model.as_ref().map(Model::me).unwrap_or_default();
         let color = remark_color(&row.remark, &row.tone, &row.held_by, me, palette);
         let you = self
@@ -3943,13 +4049,15 @@ impl Footplate {
             let away = model.and_then(|model| model.away_words(row));
             meta.push(away.unwrap_or_else(|| format!("worked by {}", row.worker)));
         }
-        if let Some(stage) = stage
+        if stage.is_some()
             && !row.entered_stage_at.is_empty()
-            && let Some(age) = stage_age(&row.entered_stage_at, &stage.stage, now)
+            && let Some(age) = stage_age(&row.entered_stage_at, shown, now)
         {
             meta.push(age);
         }
-        let meta = waits_joined(meta, bead_waits(row, stage, you, me));
+        let waits = model.and_then(|model| bead_waits(model, row, stage, you));
+        let waits = waits.as_ref().map(|(words, you)| (words.as_str(), *you));
+        let meta = waits_joined(meta, waits);
         // One line of the card, named for the tests by the part it is.
         let line = |part: &str| {
             let at = format!("{which} {part} {bead}");
@@ -4020,7 +4128,7 @@ impl Footplate {
                 el.child(part("remark", you_first(&row.remark, me)).text_color(color))
             });
         match tip {
-            Some(tip) => tipped_row(card, &id, tip_words(tip)),
+            Some(tip) => tipped_row(card, &id, tip),
             None => card,
         }
     }

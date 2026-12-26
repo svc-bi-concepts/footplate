@@ -258,6 +258,10 @@ pub const STATES: &[&str] = &[
     "lines-folded",
     "lines-board-wide",
     "lines-tree",
+    "names-flow",
+    "names-stage",
+    "names-all-yards",
+    "names-routing",
     "lines-view-refused",
     "lines-view-failed",
     "settings-view-refused",
@@ -405,6 +409,7 @@ pub const OWN_SETTINGS: &[&str] = &[
     "lines-all-yards-filter",
     "switcher-member",
     "member-pair",
+    "names-all-yards",
     "lines-away",
     "build-far",
     "screen-hosted",
@@ -440,7 +445,7 @@ fn own_settings(state: &str) -> Option<OwnSettings> {
         | "yard-shell-cards-far-confirm"
         | "yard-shell-cards-far-on" => Some(OwnSettings::Far),
         "switcher" | "switcher-shut" | "switcher-many" | "decide-next" | "lines-away"
-        | "lines-all-yards" => Some(OwnSettings::Switcher),
+        | "lines-all-yards" | "names-all-yards" => Some(OwnSettings::Switcher),
         state if state.starts_with("lines-all-yards-") => Some(OwnSettings::Switcher),
         "demo" => Some(OwnSettings::Demo),
         "switcher-member" => Some(OwnSettings::Member),
@@ -2322,7 +2327,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
             opens_here();
         }
         // Beads of their own in both, for All Yards over them.
-        if state.starts_with("lines-all-yards") {
+        if state.starts_with("lines-all-yards") || state == "names-all-yards" {
             for (yard, of) in [(&adventuretime, 0), (&plantime, 2)] {
                 let (_, _, mail, asks, minutes, beads) = &DEMO_YARDS[of];
                 demo_yard(yard, *mail, *asks, *minutes, beads);
@@ -4033,6 +4038,10 @@ fn populate(yard: &Yard, state: &str) {
         | "lines-all-yards-ask"
         | "lines-all-yards-withdraw"
         | "lines-all-yards-filter"
+        | "names-flow"
+        | "names-stage"
+        | "names-all-yards"
+        | "names-routing"
         | "switcher-member"
         | "member-pair"
         | "about"
@@ -7183,6 +7192,9 @@ fn populate(yard: &Yard, state: &str) {
             ]})
             .to_string(),
         );
+    }
+    if state.starts_with("names-") {
+        yard.standing_still(true);
     }
     serve_board_beads(yard);
 }
@@ -11055,6 +11067,12 @@ mod tests {
                     assert_eq!(telling.text("undelivered"), "m1", "{state}");
                     assert_eq!(telling.number("limit"), 30, "{state}");
                     assert!(!telling.text("until").is_empty(), "{state}");
+                }
+                "names-flow" | "names-stage" | "names-all-yards" | "names-routing" => {
+                    let flows = &loaded.flows.depots[0].flows;
+                    assert_eq!(flows[0].name, "starter.default", "{state}");
+                    let told = yard.client().waits_told(0, 20).unwrap();
+                    assert_eq!(told.len(), 5, "{state}");
                 }
                 "waiting" | "waiting-end" | "lines-waiting" | "lines-waiting-end"
                 | "lines-panel" | "lines-panel-moving" | "lines-panel-turn"

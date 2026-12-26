@@ -529,6 +529,13 @@ and a harness are found, and off until then with Check Again beside it.
 
 ## Lines
 
+A stage and a flow are shown by their plain names (`src/names.rs`,
+[the table](window.md#names)), in Title Case, with the id as a tooltip's quiet
+line; the id itself stands in every field, copied command and piece of Build.
+Why a bead stands still ends its quiet line, in `faint` as any wait and in the
+accent only where it waits on the reader. It is never a colour of failure, and
+one that ends by itself says so.
+
 With several yards All Yards is the first row, over the Depots head, with the
 beads in transit of all of them. Its pane has a head for each yard, its mark
 (`yard_mark`) and its name with the switcher's waiting number, over rows of the
@@ -837,7 +844,7 @@ Instructions.
 Beads has who works the stage, quiet, over a row for each bead there
 (`compact_bead_row`), those that wait for the reader first: its mark, its
 title with how long it has stood, and under them its id and what it is at
-(`Your turn`, the session that works it, `Waiting for a seat`). A press opens
+(`Your turn`, the session that works it, `Waits for a seat, starts by itself`). A press opens
 the bead. The tab is the board's: it stands for a window that is not the
 operator's, and with the line unread.
 
