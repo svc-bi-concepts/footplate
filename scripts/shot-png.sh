@@ -64,6 +64,10 @@ if [ -n "$size" ] && ! printf '%s\n' "$size" | grep -E -q '^[1-9][0-9]*x[1-9][0-
     echo "shot-png.sh: SHOT_SIZE must be WIDTHxHEIGHT using positive integers" >&2
     exit 2
 fi
+if ! printf '%s\n' "$wait_ms" | grep -E -q '^(0|[1-9][0-9]*)$'; then
+    echo "shot-png.sh: the wait must be a whole number of milliseconds" >&2
+    exit 2
+fi
 case "$out" in /*) ;; *) out=$caller/$out ;; esac
 cd "$(dirname "$0")/.."
 root=$PWD

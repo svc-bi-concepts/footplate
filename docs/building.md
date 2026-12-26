@@ -511,17 +511,17 @@ It makes the same isolated run, and starts one ignored test of the test
 binary in it (`shot::picture::a_shot_state_is_drawn_to_a_png`, which it
 builds with `cargo test --no-run` unless `SHOT_BIN` names it): the real
 window, drawn by gpui's headless renderer (Metal on a Mac, Vulkan on Linux)
-with the system's own text system and read back to a PNG at twice its size,
-as a Retina display has it. Nothing is put on the screen and no pointer is moved, so several run
-side by side, and a whole set takes minutes. `SHOT_SIZE` is taken as
-above, and a fourth word is how many milliseconds the window stands
+with the system's own text system and read back to a PNG at twice its size, as
+a Retina display has it. Nothing is put on the screen and no pointer is moved,
+so several run side by side, and a whole set takes minutes. `SHOT_SIZE` is
+taken as above, and a fourth word is how many milliseconds the window stands
 before the picture (2500), which is then taken once two frames in a row are
-the same. A picture that is not there two minutes later is an error, and a
-run leaves no process and no folder behind, also when it is interrupted. On a
-Mac the picture has the title bar's band as a Mac's window has it and the three traffic lights painted in where the system
-stands them; what the system draws itself is not in it (the real lights,
-a web view's page, a native menu), and a state that poses the pointer has
-no pointer.
+the same. A picture that is not there two minutes later is an error, and a run
+leaves no process and no folder behind, also when it is interrupted. On a Mac
+the picture has the title bar's band as a Mac's window has it and the three
+traffic lights painted in where the system stands them; what the system draws
+itself is not in it (the real lights, a web view's page, a native menu), and a
+state that poses the pointer has no pointer.
 
 On Linux the script draws in software with Mesa's Vulkan driver, lavapipe
 (Debian's `mesa-vulkan-drivers`, beside `libvulkan1` and a font), or with the

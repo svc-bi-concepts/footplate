@@ -83,6 +83,7 @@ nothing_left() {
 shoot draw 2 'no such state: nowhere' nowhere dark "$tmp/shot.png"
 shoot draw 2 'light or dark' plain grey "$tmp/shot.png"
 SHOT_SIZE=wide shoot draw 2 'WIDTHxHEIGHT' plain dark "$tmp/shot.png"
+shoot draw 2 'whole number of milliseconds' plain dark "$tmp/shot.png" 2.5s
 VK_ICD_FILENAMES=$tmp/none.json shoot draw 1 'mesa-vulkan-drivers' plain dark "$tmp/shot.png"
 # A PATH with what the script needs up to there, and no cargo in it.
 mkdir "$tmp/few"
