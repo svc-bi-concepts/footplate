@@ -65,6 +65,7 @@ use super::rail::{
     PROBE_AGAIN, Picture, Probe, SavedCopy, Unsent, ViewUp, reaches, run_address_of,
 };
 use super::screen::screen_control;
+use super::search::close_dialog;
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
 use super::state::{
@@ -849,6 +850,13 @@ impl Footplate {
     /// asks, it is on the yard as the switcher opens it
     /// ([`Footplate::switch_to`]): on the row it was left on, or the yard's
     /// own where that is gone. With neither it is on whatever is open.
+    ///
+    /// Where the window is on the yard asked for, what stands over it in
+    /// passing goes: the search box, the About card, a full-size picture with
+    /// its menu, the switcher's list and the cheatsheet. The Feedback form,
+    /// which may hold words, stays and keeps the focus it had, with what was
+    /// asked for behind it. With neither a yard nor a row, or a yard the
+    /// window does not switch to, nothing is shut here.
     pub(crate) fn forward(
         &mut self,
         yard: Option<String>,
@@ -881,13 +889,43 @@ impl Footplate {
                     let Some(yard) = yard else {
                         return;
                     };
+                    // Kept before anything moves it: what a person goes on
+                    // typing into the form must not reach the line behind.
+                    // Under the About card the card has the focus, and the
+                    // form takes it as it opens again.
+                    let in_form = (this.feedback.is_some() && this.about.is_none())
+                        .then(|| window.focused(cx))
+                        .flatten();
                     if row.is_none() || this.yard != yard {
                         this.switch_to(&yard, window, cx);
                     }
-                    if let Some(row) = row
-                        && this.yard == yard
-                    {
+                    // The window did not switch, to a yard listed no longer
+                    // or while one is paired: what stands stays.
+                    if this.yard != yard {
+                        return;
+                    }
+                    this.shut_search(window, cx);
+                    // The card's dialog closes now: left to the next frame, it
+                    // would hand the focus back after the row took it. A
+                    // Feedback form under the card has the same dialog, which
+                    // that frame opens again.
+                    if this.about.is_some() {
+                        this.shut_about(cx);
+                        close_dialog(window, cx);
+                    }
+                    this.shut_picture_menu(cx);
+                    this.shut_image(window, cx);
+                    this.switching = None;
+                    this.show_keys = false;
+                    if let Some(row) = row {
                         this.show_row(row, window, cx);
+                    } else if !this.pairing {
+                        // Again, as `switch_to` did: shutting the box or a
+                        // picture gave the focus to what had it before them.
+                        window.focus(&this.line.focus_handle(cx), cx);
+                    }
+                    if let Some(focus) = in_form {
+                        window.focus(&focus, cx);
                     }
                 })
             });

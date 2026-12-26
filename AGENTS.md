@@ -403,7 +403,11 @@ The window, its state and the yard:
     performs the `Effect`s the model asks for, each a call by the yard's
     client. `select` opens a row chosen in the view that is up; `show_row`,
     one asked for from outside it (a notification, the search box), leaves
-    the Work page, a bead in full and a plugin's view first.
+    the Work page, a bead in full and a plugin's view first. `forward`, the
+    way in for a notification and for the menu bar's item, first shuts what
+    stands over the window in passing, where it is on the yard asked for: the
+    search box, the About card, a full-size picture with its menu, the
+    switcher's list and the cheatsheet.
     `change`, `change_in`, `keep_place`, `sync_mail`, `reach_top` and
     `jump` are the plumbing that applies a change of the model to the view:
     `sync_mail` tells the conversation's list at the start of each frame what

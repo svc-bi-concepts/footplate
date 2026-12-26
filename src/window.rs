@@ -27681,6 +27681,68 @@ yardr.dev
         assert!(drawn(cx, "about card"));
         cx.simulate_keystrokes("escape");
         assert_eq!(kept_of(&view, cx), None);
+
+        // A notification, or the yard chosen in the menu bar's item, takes
+        // the card away, and the line has the focus, though the card was
+        // opened with the focus on the window. A Feedback form stands on
+        // and keeps the focus, under the card or alone.
+        let posthog = Posthog::start();
+        view.update(cx, |v, _| {
+            v.means.machine = Machine::default();
+            v.means.feedback = feedback_to(&posthog);
+        });
+        let here = view.read_with(cx, |v, _| v.yard.clone());
+        for row in [Some(Selected::Conversation("assembly".into())), None] {
+            view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+            cx.dispatch_action(OpenAbout);
+            assert!(drawn(cx, "about close"), "{row:?}");
+            view.update(cx, |v, cx| v.forward(Some(here.clone()), row.clone(), cx));
+            cx.run_until_parked();
+            assert_eq!(kept_of(&view, cx), None, "{row:?}");
+            assert!(!drawn(cx, "about close"), "{row:?}");
+            assert!(line_focused(&view, cx), "{row:?}");
+        }
+        view.update_in(cx, |v, window, cx| v.show_feedback(window, cx));
+        cx.simulate_input("half written");
+        cx.dispatch_action(OpenAbout);
+        assert!(drawn(cx, "about close"));
+        view.update(cx, |v, cx| v.forward(Some(here.clone()), None, cx));
+        cx.run_until_parked();
+        assert!(!drawn(cx, "about close"));
+        assert!(drawn(cx, "feedback card"));
+        assert_eq!(form_of(&view, cx).unwrap().0, "half written");
+        assert_eq!(form_focus(&view, cx), "message");
+
+        // Alone, what is typed on goes into it, not to the line behind, and
+        // the row asked for opens under it, or the one that was open stays.
+        let mut written = "half written".to_string();
+        for (row, open, more) in [
+            (Some("yardmaster"), "yardmaster", ", then more"),
+            (None, "yardmaster", " and more"),
+        ] {
+            let row = row.map(|name| Selected::Conversation(name.into()));
+            view.update(cx, |v, cx| v.forward(Some(here.clone()), row, cx));
+            cx.run_until_parked();
+            cx.simulate_input(more);
+            written += more;
+            assert_eq!(form_of(&view, cx).unwrap().0, written, "{open}");
+            assert_eq!(view.read_with(cx, |v, cx| v.line.read(cx).value()), "");
+            assert_eq!(
+                open_row(&view, cx),
+                Some(Selected::Conversation(open.into()))
+            );
+        }
+        // In its email, the focus stays there.
+        cx.simulate_keystrokes("tab");
+        view.update(cx, |v, cx| {
+            let row = Some(Selected::Conversation("assembly".into()));
+            v.forward(Some(here), row, cx)
+        });
+        cx.run_until_parked();
+        cx.simulate_input("jo@example.net");
+        assert_eq!(form_focus(&view, cx), "email");
+        assert_eq!(form_of(&view, cx).unwrap().1, "jo@example.net");
+        assert_eq!(view.read_with(cx, |v, cx| v.line.read(cx).value()), "");
     }
 
     /// The project a test sends feedback to: the stand-in's, with a key and
@@ -41448,6 +41510,90 @@ yardr.dev
         activate(cx);
         assert!(!drawn(cx, "expanded bead"));
         assert_eq!(drawer_of(&view, cx), None);
+        shows_assembly(cx);
+
+        // Nor does anything passing stay over it: the search box, a picture
+        // full size with its menu, the switcher's list, the cheatsheet, the
+        // About card. Each
+        // is opened with the focus on the window, so that shutting it alone
+        // would leave it there and not on the line.
+        let standing = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                [
+                    v.search.is_some(),
+                    v.image_open.is_some(),
+                    v.picture_menu.is_some(),
+                    v.switching.is_some(),
+                    v.show_keys,
+                    v.about.is_some(),
+                ]
+            })
+        };
+        let focus_window = |cx: &mut VisualTestContext| {
+            view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+        };
+        for (cover, up) in [
+            ("the search box", [true, false, false, false, false, false]),
+            ("a picture", [false, true, true, false, false, false]),
+            ("the switcher", [false, false, false, true, false, false]),
+            ("the cheatsheet", [false, false, false, false, true, false]),
+            ("the About card", [false, false, false, false, false, true]),
+        ] {
+            click_on(cx, "row yardmaster");
+            focus_window(cx);
+            view.update_in(cx, |v, window, cx| match cover {
+                "the search box" => v.toggle_search(window, cx),
+                "a picture" => {
+                    v.open_image("0".repeat(64), 100, String::new(), window, cx);
+                    let at = gpui::point(px(40.), px(40.));
+                    v.open_picture_menu("0".repeat(64), String::new(), at, cx);
+                }
+                "the switcher" => v.toggle_switcher(window, cx),
+                "the cheatsheet" => v.toggle_keys(cx),
+                _ => v.show_about(window, cx),
+            });
+            cx.run_until_parked();
+            assert_eq!(standing(cx), up, "{cover}");
+            activate(cx);
+            assert_eq!(standing(cx), [false; 6], "{cover}");
+            shows_assembly(cx);
+            assert!(line_focused(&view, cx), "{cover}");
+        }
+        // A yard alone, as its row in the menu bar's item asks, takes them
+        // away too, and the line has the focus, but not while a yard is
+        // being paired: then it stays where shutting them left it.
+        let here = view.read_with(cx, |v, _| v.yard.clone());
+        for pairing in [false, true] {
+            focus_window(cx);
+            view.update_in(cx, |v, window, cx| {
+                v.pairing = pairing;
+                v.toggle_search(window, cx);
+                v.toggle_keys(cx);
+            });
+            view.update(cx, |v, cx| v.forward(Some(here.clone()), None, cx));
+            cx.run_until_parked();
+            assert_eq!(standing(cx), [false; 6], "pairing {pairing}");
+            assert_eq!(line_focused(&view, cx), !pairing, "pairing {pairing}");
+        }
+        // A yard that is not listed leaves the window as it is.
+        let gone = |cx: &mut VisualTestContext| {
+            told.activated
+                .0
+                .try_send(("gone".into(), Selected::Conversation("yardmaster".into())))
+                .unwrap();
+            cx.run_until_parked();
+        };
+        view.update_in(cx, |v, window, cx| {
+            v.pairing = false;
+            v.toggle_search(window, cx);
+            v.toggle_keys(cx);
+        });
+        gone(cx);
+        assert_eq!(standing(cx), [true, false, false, false, true, false]);
+        // The card, which the box does not open under, shuts the box.
+        view.update_in(cx, |v, window, cx| v.show_about(window, cx));
+        gone(cx);
+        assert_eq!(standing(cx), [false, false, false, false, true, true]);
         shows_assembly(cx);
 
         // Kept on, the next start asks the system at once.

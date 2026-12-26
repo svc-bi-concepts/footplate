@@ -309,7 +309,7 @@ fn line_row(model: &Model, line: &FoundLine) -> Selected {
 /// Shuts the kit's dialog now, not at the next frame: closing it hands the
 /// focus back, which must come before the focus of what opens. A window
 /// with no kit `Root` has none.
-fn close_dialog(window: &mut Window, cx: &mut App) {
+pub(super) fn close_dialog(window: &mut Window, cx: &mut App) {
     if window.root::<Root>().flatten().is_some() && window.has_active_dialog(cx) {
         window.close_dialog(cx);
     }
