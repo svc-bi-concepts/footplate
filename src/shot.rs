@@ -449,6 +449,7 @@ pub const STATES: &[&str] = &[
     "letters-picture-failed",
     "letters-sent",
     "reply",
+    "replying",
     "notice",
     "drawer",
     "delivery",
@@ -4743,13 +4744,15 @@ fn populate(yard: &Yard, state: &str) {
             yard.converse("yardmaster", shot_letters(yard, state));
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
         }
-        "reply" => {
+        "reply" | "replying" => {
             // The yardmaster's conversation with two replies among its
             // mails: jo's answer to the question names it, 12, and the
             // yardmaster's to that names jo's, 14. The mail between the
             // question and its follow-up reads under one head, as ever;
             // the last answers none, and heads its own without a mark,
-            // since the head above it says one.
+            // since the head above it says one. In the replying state the
+            // pointer is on that last one, whose Reply was pressed
+            // (`chrome.rs`).
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
@@ -9737,7 +9740,7 @@ mod tests {
                     };
                     assert_eq!(status, says, "{state}");
                 }
-                "reply" => {
+                "reply" | "replying" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     // Five mails: the yardmaster's two, jo's answer to the
                     // first, the yardmaster's to that, and a last that

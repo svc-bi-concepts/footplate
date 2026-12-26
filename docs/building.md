@@ -942,7 +942,9 @@ unavailable), `letters-sent` (that
 conversation as the window sends two letters itself, five seconds in and a
 second and a half later, for a film of their motion), `reply` (the conversation
 with replies among its mails, each quoting the mail it answers where
-that is not the one just above), `notice` (the
+that is not the one just above), `replying` (that conversation with the
+pointer on its last letter, whose row of actions shows Reply, and the line
+over the box naming that letter), `notice` (the
 conversation with the notice a flows view that did not answer
 leaves under the mail), `drawer` (the conversation with the
 bead its chip names open in the drawer beside it, on its Activity tab,

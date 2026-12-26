@@ -781,6 +781,8 @@ pub enum Target {
     Crew(String),
     /// `MailPeer` to one of a linked yard.
     Peer { name: String, peer: String },
+    /// `ReplyMail` to the letter `seq`, which `name` of this yard wrote.
+    Reply { name: String, seq: u64 },
 }
 
 /// What the left list has open: a bead with open asks, a bead parked for
@@ -2685,6 +2687,9 @@ pub struct Model {
     /// the reactions are tapped on is hidden, and no notice is raised.
     /// A reaction answered clears it.
     react_too_old: bool,
+    /// The yard has no ReplyMail call: Reply is on no letter until the yard
+    /// is opened anew.
+    reply_too_old: bool,
     /// The timetable row a travelling bead was opened from: the board, a
     /// line or No line. The list's open row and the details' back link
     /// while the bead is open.
@@ -3134,6 +3139,9 @@ impl Model {
     /// on with the yard; what went wrong last was said while it showed.
     pub fn leave(&mut self) {
         self.selected = None;
+        // A held yard is opened anew when it is shown again. Its next
+        // ReplyMail call can be tried then, as a fresh visit to the yard.
+        self.reply_too_old = false;
         // A yard that is held is not on the screen, and its card with it:
         // no sign-in code is kept for the window's return.
         self.login_codes.clear();
@@ -9810,12 +9818,7 @@ impl Model {
             .filter_map(|name| self.convo.get(name))
             .flat_map(|c| c.iter())
             .find(|l| l.seq == seq)?;
-        let first = plain(&l.text)
-            .lines()
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        let first = first_line(&l.text);
         let cut: String = first.chars().take(48).collect();
         Some(match cut.len() < first.len() {
             true => format!("{}…", cut.trim_end()),
@@ -11723,6 +11726,28 @@ impl Model {
         }
     }
 
+    /// Whether Reply stands under the letter `entry` of the conversation the
+    /// window shows. Asked of the letter and not of the conversation, since a
+    /// person's row may also hold mail of a linked yard's name trusted as
+    /// them: a reply goes to a user or a crew member of this yard alone, never
+    /// to the person themselves, the yard's notices or a party of a linked
+    /// yard, and never to a yard without the call. A voice session standing
+    /// in the conversation is the window's to say.
+    pub fn offers_reply(&self, entry: &Entry) -> bool {
+        !self.reply_too_old
+            && !entry.mine
+            && !entry.pending
+            && matches!(self.thread(), Some(Selected::Conversation(_)))
+            && !entry.from.contains('@')
+            && (self.is_crew(&entry.from) || self.users.contains(&entry.from))
+    }
+
+    /// A reply was refused by a yard from before the call: none is offered
+    /// from here on.
+    pub fn reply_unserved(&mut self) {
+        self.reply_too_old = true;
+    }
+
     /// How many mails the window holds, of every conversation.
     fn letters_held(&self) -> usize {
         self.convo.values().map(Vec::len).sum()
@@ -11769,10 +11794,11 @@ impl Model {
     }
 
     /// Puts a mail of the person's, on its way to the yard, at the end of
-    /// the conversation of `row`, written to `to`, and answers its seq: it
+    /// the conversation of `row`, written to `to` in answer to the mail
+    /// `answered` (0 where it answers none), and answers its seq: it
     /// shows at once, faint, until the yard's own mail takes its place
     /// ([`Model::pending_taken`], [`Model::pending_refused`]).
-    pub fn pending_mail(&mut self, row: &str, to: &str, text: &str) -> u64 {
+    pub fn pending_mail(&mut self, row: &str, to: &str, text: &str, answered: u64) -> u64 {
         self.next_pending += 1;
         let seq = PENDING_SEQ + self.next_pending;
         let letter = Letter {
@@ -11782,6 +11808,7 @@ impl Model {
             to: to.to_string(),
             text: text.to_string(),
             read: true,
+            answered,
             ..Letter::default()
         };
         self.pending.insert(
@@ -13849,6 +13876,24 @@ pub fn follows_line(follows: &api::FollowsRan) -> String {
         refused => format!("{ran}; {waits}: {refused}"),
     }
 }
+
+/// The first line of a letter's text, as what answers it quotes it: empty
+/// where it has none.
+pub fn first_line(text: &str) -> String {
+    let text = plain(text);
+    text.lines().next().unwrap_or("").trim().to_string()
+}
+
+/// Whether the yard has no ReplyMail call: one from before it, which says it
+/// has no such method. The reply is not sent as a letter in its place: what
+/// was typed comes back with [`REPLY_TOO_OLD`], for the person to send so.
+pub fn reply_too_old(err: &api::Error) -> bool {
+    matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
+}
+
+/// What the window says of a reply such a yard did not take.
+pub const REPLY_TOO_OLD: &str =
+    "this yard's yardr is too old for replies: enter sends it as a letter";
 
 /// Whether the yard has no Search call: one from before it, which says it
 /// has no such method. That is no error: the search box says so in one quiet
@@ -20491,6 +20536,74 @@ mod tests {
         assert_eq!(m.reacted(99), []);
     }
 
+    /// Reply is a letter's, not a conversation's: a person's row may hold a
+    /// linked yard's name trusted as them beside their own.
+    #[test]
+    fn reply_stands_under_a_letter_of_this_yard_s_people_and_crew_alone() {
+        let mut state = yard(&[]);
+        state.users = ["jo", "ada"]
+            .map(|name| User {
+                name: name.into(),
+                ..User::default()
+            })
+            .to_vec();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        m.select(Selected::Conversation("yardmaster".into()));
+        m.conversation(
+            "yardmaster",
+            vec![letter(12, "yardmaster", "jo", "Shall I land it?")],
+        );
+        let shown = m.entries()[0].clone();
+        let from = |name: &str| Entry {
+            from: name.into(),
+            ..shown.clone()
+        };
+        for (entry, offered) in [
+            (from("yardmaster"), true),
+            (from("ada"), true),
+            // A session doing somebody's work, and the yard itself.
+            (from("bead-builder"), false),
+            (from(YARD), false),
+            (from("clerk@north"), false),
+            (
+                Entry {
+                    mine: true,
+                    ..from("jo")
+                },
+                false,
+            ),
+            (
+                Entry {
+                    pending: true,
+                    ..from("yardmaster")
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(m.offers_reply(&entry), offered, "{entry:?}");
+        }
+        // Among the yard's notices none has one, whoever wrote it.
+        m.select(Selected::Yard);
+        assert!(!m.offers_reply(&shown));
+        m.select(Selected::Conversation("yardmaster".into()));
+        assert!(m.offers_reply(&shown));
+        // Nor on a yard from before the call.
+        m.reply_unserved();
+        assert!(!m.offers_reply(&shown));
+        // Leaving and showing the yard again tries its current capability
+        // afresh, even when its model was held rather than rebuilt.
+        m.leave();
+        m.back_to(
+            Mode::Chat,
+            Some(Selected::Conversation("yardmaster".into())),
+            false,
+            false,
+            false,
+            FlowView::default(),
+        );
+        assert!(m.offers_reply(&shown));
+    }
+
     #[test]
     fn a_yard_without_react_hides_the_row_and_says_nothing() {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
@@ -24112,7 +24225,7 @@ mod tests {
         let at = hold_clock(&mut m);
         m.select(Selected::Conversation("yardmaster".into()));
         let _ = m.conversation("yardmaster", vec![letter(5, "yardmaster", "jo", "Ready.")]);
-        let pending = m.pending_mail("yardmaster", "yardmaster", "Land it.");
+        let pending = m.pending_mail("yardmaster", "yardmaster", "Land it.", 0);
         assert!(is_pending(pending));
         let texts = |m: &Model| -> Vec<(String, bool)> {
             let rows = m.mail_rows().unwrap();
@@ -24181,7 +24294,11 @@ mod tests {
         assert_eq!(m.entry(&rows, 2, &ctx).rising, None);
         assert_eq!(m.entry(&rows, 3, &ctx).rising, None);
         // One the yard takes after its motion settles, and does not move.
-        let slow = m.pending_mail("yardmaster", "yardmaster", "Slowly.");
+        // One that answers a letter quotes it while it is on its way.
+        let slow = m.pending_mail("yardmaster", "yardmaster", "Slowly.", 5);
+        let sent = m.entries().pop().unwrap();
+        assert_eq!((sent.seq, sent.pending), (slow, true));
+        assert_eq!(sent.answered_quote.as_deref(), Some("Ready."));
         *at.lock().unwrap() += Duration::from_millis(RISE_MS);
         let _ = m.pending_taken(slow);
         let _ = m.conversation("yardmaster", vec![letter(9, "jo", "yardmaster", "Slowly.")]);
@@ -24189,12 +24306,12 @@ mod tests {
         assert!(m.entry(&rows, 4, &ctx).settled);
         assert_eq!(m.entry(&rows, 4, &ctx).rising, None);
         // A refusal takes it away.
-        let refused = m.pending_mail("yardmaster", "yardmaster", "Hold it.");
+        let refused = m.pending_mail("yardmaster", "yardmaster", "Hold it.", 0);
         m.pending_refused(refused);
         assert_eq!(texts(&m).len(), 5);
         // Taken, and come back in other words (a long text in parts): the
         // read after it settles it all the same.
-        let long = m.pending_mail("yardmaster", "yardmaster", "A long one.");
+        let long = m.pending_mail("yardmaster", "yardmaster", "A long one.", 0);
         let _ = m.pending_taken(long);
         let _ = m.conversation(
             "yardmaster",

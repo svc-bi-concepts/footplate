@@ -243,6 +243,23 @@ a hook delivery's notice, which shows the delivery whole where the notice carrie
 500 characters (as a mapping card's held messages are, below); or a bead's open
 asks, each as its card.
 
+While the pointer is on a letter the row under it has Copy, Reply, the two
+thumbs and the time. **Reply** stands under a letter of a crew member or a
+user of this yard, and not under your own, the yard's notices or one from a
+linked yard, nor while a voice session stands in the conversation. A press
+has the line answer that letter: a quiet line over the box names it (`Reply
+to yardmaster · Shall I land it?`), the keys go to the box, and what you send,
+files with it, goes to whoever wrote the letter as a reply to it, which the
+yard records. Another letter's Reply names that one instead. The × at the
+line's right, or `esc`, drops the letter and keeps your words and files. The
+letter named is kept with the conversation's draft while you are elsewhere,
+and not when footplate quits. A reply needs words: with files alone nothing
+is sent and the window says so. One the yard refused comes back whole, the
+letter named again. A yard whose yardr is too old for replies says so once,
+and Reply is gone until you open that yard again: Enter then sends what came
+back as a letter. A letter that answers another quotes its first words over
+its own, where that is not the letter just above it.
+
 The line's frame ends in one button at its bottom right, an icon alone
 with its tooltip, as Claude's composer draws it (a mark chosen for the
 composer on footplate-ybr5, past yardr-design's rule that keeps icon-only
@@ -823,6 +840,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `x`, on an open card | puts the ask aside |
 | `d`, on an open card | declines the ask with words; with an empty line the next Enter sends them. A secret ask is declined at once, with none |
 | `e`, on a card | expands it to the bead whole, or folds it again |
+| `esc`, in the line of a conversation that names a letter to answer | drops the letter and keeps what is typed and attached |
 | `esc`, on a card | leaves a decline asked for words, shuts the bead drawer where one is open, the words for the card's keys, the pick, then the words; in the field of a secret, the field, and what was typed is gone; in the number field, leaves it and keeps the number. On a parked bead's card: the bead drawer, the line, the pick, then the note; on its details in Lines: the line, the pick, then the note |
 | a click on a bead's chip in a mail | opens the bead in the drawer beside what is open, which stays as it was; the drawer's Open shows the bead whole, and `esc` shuts the drawer |
 | a click on an image in a mail or a note | shows it full size over the window; Save, beside the ×, writes it to your Downloads folder ([Saving an image](yards.md#what-it-talks-to)), and `esc`, the × or a click outside it shuts it |

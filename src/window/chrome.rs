@@ -2319,10 +2319,27 @@ impl Footplate {
                     let unsent = Unsent {
                         text: "Here is the screen where the build stops.".to_string(),
                         files,
+                        answering: None,
                         at: Some(id),
                         why,
+                        no_replies: false,
                     };
                     self.unsent(&yard, to, to, unsent, cx);
+                }
+                // The replying shot poses what a press on Reply under the
+                // yardmaster's last letter leaves: the line over the box that
+                // names it, a few words typed, and the pointer still on the
+                // letter. A debug build's alone, as above.
+                #[cfg(debug_assertions)]
+                if fresh && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("replying") {
+                    let letter = draft::Answering {
+                        seq: 16,
+                        from: "yardmaster".to_string(),
+                        line: "The next release has no blockers.".to_string(),
+                    };
+                    self.answer("yardmaster", Some(letter), cx);
+                    self.set_line("Then cut it on Monday.".to_string(), cx);
+                    self.react_hover = Some((16, super::state::Piece::Body));
                 }
                 // The yard answers: what a start could not start is
                 // healed, whatever turn of the follower this is.
@@ -2675,7 +2692,7 @@ impl Footplate {
 
     /// The list of the conversation stands past its last row, as for the
     /// newest, at once.
-    fn mail_to_newest(&self) {
+    pub(crate) fn mail_to_newest(&self) {
         self.mail.scroll_to(ListOffset {
             item_ix: self.mail.item_count(),
             offset_in_item: px(0.),
@@ -5064,7 +5081,8 @@ impl Footplate {
     /// Nothing of a draft is lost to a failed send: what did not go is back
     /// where it was, in the conversation `to` of `yard`, before what was
     /// typed and attached since, the attachment that kept it is marked,
-    /// and the window says why `at`, whom it was written to, did not get
+    /// the letter it answered is named again unless another was since, and
+    /// the window says why `at`, whom it was written to, did not get
     /// it. It is written to nobody else instead, and where another yard is
     /// open by now it is in no line of that one: it waits in its own.
     pub(crate) fn unsent(
@@ -5080,6 +5098,15 @@ impl Footplate {
         self.drafts.restore(to, unsent.files);
         if let Some(id) = unsent.at {
             self.drafts.refuse(id, &unsent.why);
+        }
+        // Not to a yard that takes no reply, nor under a voice session,
+        // where nothing typed answers a letter.
+        if let Some(letter) = unsent.answering
+            && !unsent.no_replies
+            && !(here && self.voiced(to))
+            && self.drafts.answering(to).is_none()
+        {
+            self.answer(to, Some(letter), cx);
         }
         let shown = self.model.as_ref().and_then(|m| m.thread_name()) == Some(to);
         if here && shown {
@@ -5294,8 +5321,8 @@ impl Footplate {
     }
 
     /// Esc leaves what it can: the cheatsheet, the About card, the Feedback
-    /// form, a picture's menu, the image over the window, a decline asked
-    /// for words, the field of a stage file's or a prompt's editor (with
+    /// form, a picture's menu, the image over the window, the letter the
+    /// line answers (with the words kept), a decline asked for words, the field of a stage file's or a prompt's editor (with
     /// the text kept), the words for the card's keys, the pick, then the
     /// words.
     pub(crate) fn leave(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
@@ -5384,17 +5411,30 @@ impl Footplate {
         // A menu or confirmation owns Esc first. Dismissing a toast
         // must still let Esc leave a field and forget any secret, but
         // must not also discard a card's pick or draft.
+        // A letter the line answers waits for the next Esc, as a refused
+        // reply has both.
+        let answering = self
+            .open()
+            .map(|(with, _)| with)
+            .filter(|with| self.drafts.answering(with).is_some())
+            .filter(|_| self.line.focus_handle(cx).is_focused(window));
         if self
             .model
             .as_ref()
             .is_some_and(|m| m.notice.fault && !m.notice.text.is_empty())
         {
             self.notice(String::new(), cx);
+            if answering.is_some() {
+                return;
+            }
             if !self.secret.focus_handle(cx).is_focused(window)
                 && !self.line.focus_handle(cx).is_focused(window)
             {
                 return;
             }
+        }
+        if let Some(with) = answering {
+            return self.answer(&with, None, cx);
         }
         if self.settings_open {
             return self.toggle_settings(window, cx);

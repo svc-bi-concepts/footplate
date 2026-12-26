@@ -291,6 +291,13 @@ The window, its state and the yard:
     the last row, says `Working` with the seconds since footplate first saw
     that status, or that the member is blocked (`Model::crew_line`;
     `sync_crew_line` in `chrome.rs` keeps the view at the foot for it). The
+    row under a hovered letter (`letter_actions`) has Reply where
+    `Model::offers_reply` says and no voice session stands: `reply` names the
+    letter in the conversation's draft (`draft::Answering`), `answering_line`
+    draws it over the box, `answer` changes or drops it with the view kept at
+    the newest, and `send` then posts to `Target::Reply` (`ReplyMail`), never
+    files alone. What did not go comes back with its letter (`unsent`), but
+    not from a yard from before the call (`Model::reply_unserved`). The
     thread's mail is gpui's `list` (`Footplate::mail`, a `ListState`), whose items are the line above the oldest mail and then
     the conversation's rows (a day's break, a head, a body: `MailRows`),
     made by `mail_item` for the rows in view alone: what a frame costs does
@@ -1181,7 +1188,9 @@ The window, its state and the yard:
   yard says `no such method PutBlobPart`. The edge's 413 for a call past 1
   MiB reads as a refusal with the code `too_large` (`Error::too_large`,
   `edge_too_large`), which `src/window/rail.rs` puts in the words of
-  `model::over_edge` for the attachment it marks. `Client::mail` takes the
+  `model::over_edge` for the attachment it marks. `Client::reply_mail`
+  answers one letter by its seq, with no recipient and no `on`.
+  `Client::mail` takes the
   `on` line a window says of what it showed (`model::on_line` joins its
   parts: the view's name, then depot, flow, stage and bead, empty ones left
   out) and sends it as `Mail`'s `on`; a yard from before the argument

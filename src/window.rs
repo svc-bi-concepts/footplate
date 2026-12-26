@@ -3299,7 +3299,7 @@ mod tests {
                 std::slice::from_ref(&shot),
                 ""
             ),
-            Err((Some(1), reason.to_string()))
+            Err((Some(1), reason.to_string(), false))
         );
         assert_eq!(
             post_note(
@@ -3339,7 +3339,7 @@ mod tests {
                 &[pasted(1)],
                 ""
             ),
-            Err((None, NO_FILES.to_string()))
+            Err((None, NO_FILES.to_string(), false))
         );
         // The mail was asked for once and nothing else went: none to the
         // crew, and the text not on its own.
@@ -4315,6 +4315,264 @@ mod tests {
         cx.run_until_parked();
         assert!(!drawn(cx, "react 13 👍"));
         assert!(drawn(cx, "copy 13"));
+    }
+
+    /// The letter the open conversation's line answers, by its seq and the
+    /// line that names it.
+    fn answering(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<(u64, String)> {
+        view.read_with(cx, |v, _| {
+            let with = v.model.as_ref().unwrap().selected_conversation().unwrap();
+            let letter = v.drafts.answering(with)?;
+            Some((letter.seq, letter.line.clone()))
+        })
+    }
+
+    /// The conversation the reply tests stand on: the yardmaster's question,
+    /// jo's own word, and a second letter of the yardmaster's.
+    const ANSWERABLE: [&str; 3] = [
+        "Shall I land it?\nThe gate passed.",
+        "Wait.",
+        "And the docs?",
+    ];
+
+    fn answerable(yard: &Yard) {
+        a_yard_of_jo(yard);
+        yard.converse("yardmaster", answerable_mails());
+        yard.converse("assembly", vec![]);
+        yard.answer(
+            "ReplyMail",
+            r#"{"result": {"to": "yardmaster", "reply_to": 12}}"#,
+        );
+        yard.answer(
+            "PutBlob",
+            &json!({"result": {"hash": HASH, "type": "image/png", "bytes": 70}}).to_string(),
+        );
+    }
+
+    fn answerable_mails() -> Vec<Value> {
+        ANSWERABLE
+            .iter()
+            .zip([
+                ("yardmaster", "jo"),
+                ("jo", "yardmaster"),
+                ("yardmaster", "jo"),
+            ])
+            .zip(12..)
+            .map(|((text, (from, to)), seq)| {
+                json!({"seq": seq, "at": mailed(seq - 12), "from": from, "to": to,
+                    "text": text, "read": true})
+            })
+            .collect()
+    }
+
+    /// Reply stands in the row under another's letter and not under one's
+    /// own. A press names the letter over the box and gives the box the
+    /// keys, another's press names that one, and Esc or the line's close
+    /// drops it with the words kept. What is sent then is the reply alone,
+    /// and it quotes the letter it answers at once.
+    #[gpui::test]
+    fn reply_names_a_letter_over_the_box_and_what_is_sent_answers_it(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        answerable(&yard);
+        let (view, cx) = opened(&yard, &ANSWERABLE, cx);
+        hover_on(cx, "text 13");
+        assert!(drawn(cx, "copy 13"));
+        assert!(!drawn(cx, "reply 13"));
+        assert!(!drawn(cx, "reply 12"));
+        hover_on(cx, "text 12");
+        let (copy, reply, thumb) = (
+            bounds_of(cx, "copy 12"),
+            bounds_of(cx, "reply 12"),
+            bounds_of(cx, "react 12 👍"),
+        );
+        assert!(copy.right() <= reply.left() && reply.right() <= thumb.left());
+        assert!(!drawn(cx, "answering"));
+
+        cx.simulate_input("Land");
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        // A key pressed takes the hover away until the pointer moves.
+        hover_on(cx, "text 12");
+        click_on(cx, "reply 12");
+        assert!(drawn(cx, "answering"));
+        assert_eq!(
+            answering(&view, cx),
+            Some((12, "Shall I land it?".to_string()))
+        );
+        // The keys are in the line, after what was typed.
+        cx.simulate_input(" it.");
+        assert_eq!(typed(&view, cx), "Land it.");
+        assert!(bounds_of(cx, "answering").bottom() <= bounds_of(cx, "send button").top());
+
+        // Another letter's Reply names that one instead.
+        hover_on(cx, "text 14");
+        click_on(cx, "reply 14");
+        assert_eq!(
+            answering(&view, cx),
+            Some((14, "And the docs?".to_string()))
+        );
+
+        // Esc drops it and keeps the words, and so does the line's close.
+        cx.simulate_keystrokes("escape");
+        assert_eq!(answering(&view, cx), None);
+        assert!(!drawn(cx, "answering"));
+        assert_eq!(typed(&view, cx), "Land it.");
+        hover_on(cx, "text 12");
+        click_on(cx, "reply 12");
+        click_on(cx, "answering close");
+        assert_eq!(answering(&view, cx), None);
+        assert_eq!(typed(&view, cx), "Land it.");
+
+        // The letter named stands with its own conversation's draft.
+        hover_on(cx, "text 12");
+        click_on(cx, "reply 12");
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Conversation("assembly".into()), window, cx)
+        });
+        assert_eq!(answering(&view, cx), None);
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Conversation("yardmaster".into()), window, cx)
+        });
+        assert_eq!(typed(&view, cx), "Land it.");
+        assert_eq!(answering(&view, cx).map(|(seq, _)| seq), Some(12));
+
+        // The yard's own letter comes with the read after it, quoting what it
+        // answers, as one that was sent from a phone does.
+        let mut mails = answerable_mails();
+        mails.push(
+            json!({"seq": 15, "at": mailed(3), "from": "jo", "to": "yardmaster",
+            "text": "Land it.", "read": false, "answered": 12}),
+        );
+        yard.converse("yardmaster", mails);
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the reply", |_| {
+            yard.asked("ReplyMail") == [json!({"mail": 12, "message": "Land it.", "actor": "jo"})]
+        });
+        assert_eq!(answering(&view, cx), None);
+        assert_eq!(typed(&view, cx), "");
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        wait(cx, "the yard's letter", |cx| {
+            view.read_with(cx, |v, _| {
+                let entries = v.model.as_ref().unwrap().entries();
+                let last = entries.last().unwrap();
+                last.seq == 15 && last.answered_quote.as_deref() == Some("Shall I land it?")
+            })
+        });
+        assert!(drawn(cx, "answers 15"));
+        // The next letter answers none.
+        cx.simulate_input("Thanks.");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the letter", |_| yard.asked("Mail").len() == 1);
+        assert_eq!(yard.asked("ReplyMail").len(), 1);
+    }
+
+    /// Files go with a reply as with a letter, but never alone: the yard
+    /// takes no reply without words. One it refused comes back whole, and
+    /// Esc then takes the notice before the letter. A yard from before the
+    /// call offers no reply from there on, and what comes back is a letter's.
+    #[gpui::test]
+    fn a_reply_carries_files_with_words_and_one_refused_comes_back(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        answerable(&yard);
+        let (view, cx) = opened(&yard, &ANSWERABLE, cx);
+        hover_on(cx, "text 12");
+        click_on(cx, "reply 12");
+        cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+            ImageFormat::Png,
+            png(),
+        )));
+        cx.simulate_keystrokes("secondary-v");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(notice(&view, cx), crate::draft::REPLY_NEEDS_WORDS);
+        assert_eq!(attached(&view, cx).len(), 1);
+        assert_eq!(answering(&view, cx).map(|(seq, _)| seq), Some(12));
+        cx.run_until_parked();
+        for call in ["PutBlob", "Mail", "ReplyMail"] {
+            assert_eq!(yard.asked(call), Vec::<Value>::new(), "{call}");
+        }
+
+        // The yard's refusal: the words, the file and the letter are back.
+        yard.answer(
+            "ReplyMail",
+            r#"{"error": {"code": "error", "message": "I can't find message 12 among your mail"}}"#,
+        );
+        let reply = json!({"mail": 12, "message": "Like this.", "actor": "jo",
+            "files": [{"hash": HASH, "name": PASTED}]});
+        cx.simulate_input("Like this.");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the refusal", |cx| {
+            notice(&view, cx) == "not sent to yardmaster: I can't find message 12 among your mail"
+        });
+        assert_eq!(yard.asked("ReplyMail"), [reply]);
+        assert_eq!(typed(&view, cx), "Like this.");
+        assert_eq!(attached(&view, cx).len(), 1);
+        assert_eq!(answering(&view, cx).map(|(seq, _)| seq), Some(12));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(notice(&view, cx), "");
+        assert_eq!(answering(&view, cx).map(|(seq, _)| seq), Some(12));
+
+        // A yard from before the call.
+        yard.answer(
+            "ReplyMail",
+            r#"{"error": {"code": "error", "message": "no such method ReplyMail"}}"#,
+        );
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the yard too old", |cx| {
+            notice(&view, cx) == format!("not sent to yardmaster: {}", model::REPLY_TOO_OLD)
+        });
+        assert_eq!(typed(&view, cx), "Like this.");
+        assert_eq!(attached(&view, cx).len(), 1);
+        assert_eq!(answering(&view, cx), None);
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        hover_on(cx, "text 12");
+        assert!(drawn(cx, "copy 12"));
+        assert!(!drawn(cx, "reply 12"));
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the letter in its place", |_| {
+            yard.asked("Mail").len() == 1
+        });
+        assert_eq!(yard.asked("Mail")[0]["text"], "Like this.");
+        assert_eq!(yard.asked("ReplyMail").len(), 2);
+    }
+
+    /// The line over the box takes its room from the mail: a view at the
+    /// newest stays there as it comes and goes, with no jump control, and one
+    /// scrolled up is not moved.
+    #[gpui::test]
+    fn the_line_that_names_a_letter_moves_no_mail(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let full = ["A long enough letter to make the conversation scroll."; 30];
+        mails(&yard, &full);
+        let (view, cx) = opened(&yard, &full, cx);
+        frames(cx);
+        assert!(at_bottom(&view, cx));
+        let ends = |cx: &mut VisualTestContext| {
+            bounds_of(cx, "composer").top() - bounds_of(cx, "text 41").bottom()
+        };
+        let apart = ends(cx);
+        let tall = bounds_of(cx, "composer").size.height;
+        hover_on(cx, "text 41");
+        click_on(cx, "reply 41");
+        assert!(bounds_of(cx, "composer").size.height > tall);
+        assert!(near(ends(cx), apart), "{:?} for {apart:?}", ends(cx));
+        assert!(at_bottom(&view, cx) && !shows_jump(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(answering(&view, cx), None);
+        frames(cx);
+        assert!(near(ends(cx), apart), "{:?} for {apart:?}", ends(cx));
+        assert!(at_bottom(&view, cx) && !shows_jump(&view, cx));
+
+        scroll_up(&view, cx);
+        let place = offset_of(&view, cx);
+        hover_on(cx, "text 39");
+        click_on(cx, "reply 39");
+        frames(cx);
+        assert_eq!(answering(&view, cx).map(|(seq, _)| seq), Some(39));
+        assert_eq!(offset_of(&view, cx), place);
+        cx.simulate_keystrokes("escape");
+        frames(cx);
+        assert_eq!(answering(&view, cx), None);
+        assert_eq!(offset_of(&view, cx), place);
     }
 
     /// The yardmaster's mails 12 and 13 form one group, the first with the
@@ -13787,7 +14045,7 @@ yardr.dev
         };
         let pending = view.update(cx, |v, _| {
             let model = v.model.as_mut().unwrap();
-            model.pending_mail("yardmaster", "yardmaster", "One more.")
+            model.pending_mail("yardmaster", "yardmaster", "One more.", 0)
         });
         let small = ground(cx, pending);
         cx.executor().advance_clock(Duration::from_millis(100));
@@ -20055,9 +20313,16 @@ yardr.dev
         assert_eq!(button_of(&view, cx), Button::Voice);
 
         // A session stands: Stop, with the box empty or not. Enter sends what
-        // is typed all the same, and the session goes on.
+        // is typed all the same, and the session goes on. What is typed then
+        // answers no letter: the one named goes, and Reply is not offered.
+        hover_on(cx, "text 12");
+        click_on(cx, "reply 12");
+        assert!(answering(&view, cx).is_some());
         let live = talk_to(&view, &voicing, cx);
         assert_eq!(button_of(&view, cx), Button::Stop);
+        assert_eq!(answering(&view, cx), None);
+        hover_on(cx, "text 12");
+        assert!(drawn(cx, "copy 12") && !drawn(cx, "reply 12"));
         cx.simulate_input("Typed while talking.");
         assert_eq!(button_of(&view, cx), Button::Stop);
         cx.simulate_keystrokes("enter");

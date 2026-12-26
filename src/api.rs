@@ -6790,6 +6790,20 @@ impl Client {
         }
     }
 
+    /// Answers the mail `seq`, one of the user's own, as mail to whoever
+    /// wrote it, with `files` as [`Client::mail`] carries them: the yard reads
+    /// the recipient from the letter and records which one it answers. The
+    /// text is never empty, whatever files go with it. The call has no `on`,
+    /// and the yard refuses an argument it does not know, so none is sent. A
+    /// yard from before the call says it has no such method.
+    pub fn reply_mail(&self, seq: u64, text: &str, actor: &str, files: &[BlobFile]) -> Result<()> {
+        let mut args = json!({ "mail": seq, "message": text, "actor": actor });
+        if !files.is_empty() {
+            args["files"] = json!(files);
+        }
+        self.call("ReplyMail", args).map(drop)
+    }
+
     /// Gives the yard a file: any bytes under the cap, for mail or a note
     /// to carry. What it is the yard reads from the bytes; its name goes
     /// on the mail or the note, not here. A file of up to
@@ -14413,6 +14427,37 @@ mod tests {
             assert_eq!(err.to_string(), message);
             assert_eq!(yard.asked("Mail").len() - before, calls, "{message}");
         }
+    }
+
+    /// A reply names the letter it answers and no recipient, and carries its
+    /// files as mail does. What the yard refuses of it is its answer.
+    #[test]
+    fn a_reply_names_the_letter_it_answers() {
+        let yard = Yard::start();
+        yard.answer(
+            "ReplyMail",
+            r#"{"result": {"to": "yardmaster", "reply_to": 14}}"#,
+        );
+        let client = yard.client();
+        client.reply_mail(14, "Land it.", "jo", &[]).unwrap();
+        let file = BlobFile {
+            hash: HASH.into(),
+            name: "fence.png".into(),
+        };
+        client.reply_mail(14, "Like this.", "jo", &[file]).unwrap();
+        assert_eq!(
+            yard.asked("ReplyMail"),
+            vec![
+                json!({"mail": 14, "message": "Land it.", "actor": "jo"}),
+                json!({"mail": 14, "message": "Like this.", "actor": "jo",
+                    "files": [{"hash": HASH, "name": "fence.png"}]}),
+            ]
+        );
+
+        // A yard from before the call has no such method.
+        let old = Yard::start();
+        let err = old.client().reply_mail(14, "Yes.", "jo", &[]).unwrap_err();
+        assert_eq!(err.to_string(), "no such method ReplyMail");
     }
 
     #[test]

@@ -231,7 +231,9 @@
 # conversation with the bar of reactions to tap floating over one mail),
 # `reactions-zoom` (that bar with the pointer on one emoji),
 # `reply` (the conversation with replies among its mails, each head
-# saying which mail it answers), `notice` (the conversation with the notice a flows view that did not
+# saying which mail it answers), `replying` (that conversation with the
+# pointer on its last letter and the line over the box naming it, as Reply
+# leaves it), `notice` (the conversation with the notice a flows view that did not
 # answer leaves under the mail), `drawer` (the conversation with the
 # bead its chip names open in the drawer beside it), `delivery` (the
 # yard row open on a hook delivery whose photo the yard holds, with a

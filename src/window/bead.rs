@@ -51,7 +51,7 @@ use super::{ChoiceDown, ChoiceUp, Footplate, Next, PageDown, PageUp, Previous};
 #[cfg(not(target_os = "macos"))]
 use super::{JumpNewest, JumpOldest};
 use crate::api::{self, Address, BlobRef, Event, Reach};
-use crate::draft::{self, Attachment, Found};
+use crate::draft::{self, Answering, Attachment, Found};
 use crate::model::{
     self, ArrivalDetail, AskPreview, CrewLine, Dot, Entry, EntryContext, Kind, MailPart, MailRows,
     Model, News, Outcome, Selected, Target, Top,
@@ -319,6 +319,8 @@ impl Footplate {
 
     /// Sends the draft of the open conversation as one mail: what is typed,
     /// and what is attached. A draft with a marked attachment is not sent.
+    /// One that names a letter goes as a reply to it, which the yard takes
+    /// with words alone or with files beside them, and never files alone.
     /// On a card Enter sends the pick with the line's words, or the words
     /// alone.
     pub(crate) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -352,15 +354,26 @@ impl Footplate {
                 cx,
             );
         }
+        if text.is_empty() && self.drafts.answering(&to).is_some() {
+            return self.notice(draft::REPLY_NEEDS_WORDS.to_string(), cx);
+        }
         // The draft is empty while the mail is on its way, so that Enter
         // again does not send it again.
         let files = self.drafts.take(&to);
+        let answering = self.drafts.answer(&to, None);
+        let target = match &answering {
+            Some(letter) => Target::Reply {
+                name: letter.from.clone(),
+                seq: letter.seq,
+            },
+            None => target,
+        };
         self.set_line_in_window(String::new(), Some(window), cx);
         self.notice(String::new(), cx);
         // Whom it was written to, which in the row of a user of this yard
         // may be a name trusted as them: a refusal names that one.
         let at = match &target {
-            Target::Crew(name) => name.clone(),
+            Target::Crew(name) | Target::Reply { name, .. } => name.clone(),
             Target::Peer { name, peer } => format!("{name}@{peer}"),
         };
         let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
@@ -372,9 +385,10 @@ impl Footplate {
             (true, 1) => "1 file".to_string(),
             (true, n) => format!("{n} files"),
         };
+        let answered = answering.as_ref().map_or(0, |letter| letter.seq);
         let mut pending = 0;
         self.change(cx, |m| {
-            pending = m.pending_mail(&to, &at, &shown);
+            pending = m.pending_mail(&to, &at, &shown, answered);
             Vec::new()
         });
         // The voice session standing in this conversation, if one does: a
@@ -393,12 +407,14 @@ impl Footplate {
             cx,
             move |client, me| match post(client, me, &target, &text, &files, &on) {
                 Ok(blobs) => Ok(files.iter().map(|a| a.id).zip(blobs).collect::<Vec<_>>()),
-                Err((at, why)) => Err(Unsent {
+                Err((at, why, no_replies)) => Err(Box::new(Unsent {
                     text,
                     files,
+                    answering,
                     at,
                     why,
-                }),
+                    no_replies,
+                })),
             },
             move |this, sent, cx| match sent {
                 Ok(sent) => {
@@ -446,9 +462,12 @@ impl Footplate {
                     // come back to the line.
                     this.change_in(session, cx, |m| {
                         m.pending_refused(pending);
+                        if unsent.no_replies {
+                            m.reply_unserved();
+                        }
                         Vec::new()
                     });
-                    this.unsent(&yard, &to, &at, unsent, cx)
+                    this.unsent(&yard, &to, &at, *unsent, cx)
                 }
             },
         );
@@ -511,6 +530,9 @@ impl Footplate {
         }
         self.voices += 1;
         let id = self.voices;
+        // What is typed under a session awaits its answer in the voice: it
+        // answers no letter, and none is named while the session stands.
+        self.answer(&with, None, cx);
         let updates = cx.spawn(async move |this, cx| {
             while let Ok(heard) = fed.recv().await {
                 if this
@@ -706,7 +728,7 @@ impl Footplate {
             move |client, me| {
                 post(client, me, &target, &text, &[], "")
                     .map(|_| ())
-                    .map_err(|(_, why)| why)
+                    .map_err(|(_, why, _)| why)
             },
             move |this, sent, cx| match sent {
                 // It went in the yard it was spoken in, whose model has it
@@ -1160,6 +1182,77 @@ impl Footplate {
                 }),
             },
         );
+    }
+
+    /// The draft for `with` answers `letter` from here on, or none, with its
+    /// words and files as they are. The line that names the letter takes its
+    /// room from the mail, so a view that stands at the newest is put there
+    /// again in the same frame, and one scrolled up is not moved.
+    pub(crate) fn answer(&mut self, with: &str, letter: Option<Answering>, cx: &mut Context<Self>) {
+        self.drafts.answer(with, letter);
+        if self.mail_open() && self.at_bottom() && self.anchor.is_none() {
+            self.mail_to_newest();
+        }
+        cx.notify();
+    }
+
+    /// Whether a voice session stands in the conversation with `with`.
+    pub(crate) fn voiced(&self, with: &str) -> bool {
+        self.voice.as_ref().is_some_and(|talk| talk.with == with)
+    }
+
+    /// Reply was pressed under `letter`: the line answers it, in place of
+    /// the one named before, and has the keys.
+    fn reply(&mut self, letter: Answering, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((with, _)) = self.open() else {
+            return;
+        };
+        self.answer(&with, Some(letter), cx);
+        window.focus(&self.line.focus_handle(cx), cx);
+    }
+
+    /// The line over the box that names the letter the draft for `with`
+    /// answers, one line high: who wrote it and its first words, under the
+    /// rule a quote has, and at its right the control that drops it.
+    fn answering_line(
+        &self,
+        with: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let letter = self.drafts.answering(with)?;
+        let said = match letter.line.is_empty() {
+            true => format!("Reply to {}", letter.from),
+            false => format!("Reply to {} · {}", letter.from, letter.line),
+        };
+        let with = with.to_string();
+        Some(
+            div()
+                .debug_selector(|| "answering".to_string())
+                .pl_2()
+                .border_l_2()
+                .border_color(palette.line)
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .text_color(palette.faint)
+                .child(div().flex_1().min_w_0().truncate().child(said))
+                .child(
+                    KitButton::new("answering close")
+                        .debug_selector(|| "answering close".to_string())
+                        .icon(IconName::Close)
+                        .ghost()
+                        .xsmall()
+                        .text_color(palette.faint)
+                        .accessibility_label("Clear reply")
+                        .tooltip("Clear reply  ·  Esc")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.answer(&with, None, cx);
+                            window.focus(&this.line.focus_handle(cx), cx);
+                        })),
+                ),
+        )
     }
 
     /// Attaches what was pasted or dropped to the draft for `with`. An
@@ -2917,8 +3010,9 @@ impl Footplate {
 
     /// The row under a letter: its room always kept, so that nothing moves
     /// as it shows. While the pointer is on the letter, left to right: Copy,
-    /// which copies the letter's words; a thumb up and a thumb down on
-    /// another's letter, the yard's 👍 and 👎, the one the person gave
+    /// which copies the letter's words; Reply, which has the line below answer
+    /// it, where the model offers one ([`Model::offers_reply`]) and no voice
+    /// session stands here; a thumb up and a thumb down on another's letter, the yard's 👍 and 👎, the one the person gave
     /// standing chosen and taken back by a second tap; and the time it was
     /// written. The person's own letter has Copy and its time alone, at its
     /// bubble's right; one on its way has its time alone. With the pointer
@@ -2990,6 +3084,15 @@ impl Footplate {
             return row.children(kept).children(others);
         }
         let text = entry.text.clone();
+        let reply = self
+            .model
+            .as_ref()
+            .filter(|m| m.offers_reply(entry) && !m.thread_name().is_some_and(|w| self.voiced(w)))
+            .map(|_| Answering {
+                seq,
+                from: entry.from.clone(),
+                line: model::first_line(&entry.text),
+            });
         row.child(
             KitButton::new(SharedString::from(format!("copy {seq}")))
                 .debug_selector(move || format!("copy {seq}"))
@@ -3002,6 +3105,18 @@ impl Footplate {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
                 }),
         )
+        .children(reply.map(|letter| {
+            KitButton::new(SharedString::from(format!("reply {seq}")))
+                .debug_selector(move || format!("reply {seq}"))
+                .icon(IconName::Reply)
+                .ghost()
+                .xsmall()
+                .text_color(palette.faint)
+                .tooltip("Reply")
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.reply(letter.clone(), window, cx)),
+                )
+        }))
         .when(reacts, |el| {
             el.child(thumb("👍", IconName::ThumbsUp, "Good", cx))
                 .child(thumb("👎", IconName::ThumbsDown, "Not good", cx))
@@ -3461,6 +3576,7 @@ impl Footplate {
                 .pt_1()
                 .children(attached.iter().map(|a| self.attachment(a, palette, cx)))
         });
+        let answering = self.answering_line(with, palette, cx);
         let reasons = self.drafts.reasons(with);
         let button = self.composer_button(model, with, cx);
         // The flow's pane carries the strip of a yard reconnecting, where the
@@ -3513,6 +3629,7 @@ impl Footplate {
                                 window.focus(&focus, cx);
                                 window.prevent_default();
                             })
+                            .children(answering)
                             .children(attached)
                             // Why a marked attachment cannot go, by the line it
                             // keeps from being sent.
