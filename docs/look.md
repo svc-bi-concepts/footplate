@@ -79,10 +79,10 @@ in it set the size (`src/window/metrics.rs`). Gaps and paddings inside
 a view are gpui's spacing scale (the kit's), in rems; heights, widths
 and the frame stay in pixels.
 
-- The window opens at 960×640; its floor is 624×389 (560 and the
+- The window opens at 960×640; its floor is 624×418 (560 and the
   rail, and the 360 the rail's foot held Feedback and the gear in, with
-  the 29 the Yard tile takes between them), and the rail is 64 wide
-  with 52-wide tiles.
+  the 29 the Pages tile and the Yard tile each take between them), and
+  the rail is 64 wide with 52-wide tiles.
 - The list is 288 wide at the usual text size, in Crew, Decide and Lines
   alike, capped so the pane beside it keeps 290: at 960 the pane is 608,
   and at the floor the list narrows to 270 to keep the pane.

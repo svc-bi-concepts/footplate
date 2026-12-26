@@ -1832,8 +1832,9 @@ same dot stands at the right end of the "Providers" entry, where the same is
 so; the other entries have none. Both dots follow the yard as its events
 arrive, with the view shut or open. While the yard is away the item stays
 live, since Agents & you and Connection still open, but has no dot, and its tooltip says the
-yard is away after its name and key. The item's tile takes 29 pixels of the
-rail's foot, so the window's least height is 389 pixels where it was 360.
+yard is away after its name and key. The item's tile and the Pages tile take
+29 pixels of the rail's foot each, so the window's least height is 418 pixels
+where it was 360.
 
 "Connection" is the yard's web view of {yard}, the base address through which
 a note's pages open in the browser, and its run base of {yard}, through which

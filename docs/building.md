@@ -430,7 +430,7 @@ removed footplate's):
     scripts/shot-mac.sh <state> <light|dark> "$shot"
 
 It opens the real window on this Mac, at its usual 960 by 640 or at
-`SHOT_SIZE=<width>x<height>` (the window's floor is 624 by 389), against a
+`SHOT_SIZE=<width>x<height>` (the window's floor is 624 by 418), against a
 fake yard serving the
 state, isolated from the session it is run from (its own home and temp,
 the canned yardr), takes the picture with `screencapture` and quits it;
@@ -465,7 +465,7 @@ light; `SHOT_LOOK=dark` or `SHOT_LOOK=light` in the environment draws it
 in that look instead. `scripts/shot-mac.sh` takes the look as its second
 argument, as above, so the two scripts differ.
 `SHOT_SIZE=<width>x<height>` sets the size, which is 1280 by 800 without
-it (the window's floor is 624 by 389). `SHOT_TEXT=<11 to 20>` sets the
+it (the window's floor is 624 by 418). `SHOT_TEXT=<11 to 20>` sets the
 text size, which is 14 without it; the states that write their own
 settings (`OWN_SETTINGS` in `src/shot.rs`), which carry no text size,
 refuse it. For dark at 1200 by 800:
@@ -783,18 +783,18 @@ default flow at new, its serving picker open with a group marked),
 `build-rest` (yardr's default flow open from that tree in Build: its line of
 five stages as a track of discs and the way back from review to new, with
 the yardmaster's
-conversation in the list's column; `SHOT_SIZE=624x389` shoots it without the
+conversation in the list's column; `SHOT_SIZE=624x418` shoots it without the
 column, which the floor has no room for), `build-depots` (that pane with
 Build's depot picker list open under its field), `build-twelve` (that pane
 with a line of twelve stages, whose runs the pane has no room for folded
 into two stops, a way on from approved to decide, and the same other
-flows; `SHOT_SIZE=624x389` shoots either at the window's floor),
+flows; `SHOT_SIZE=624x418` shoots either at the window's floor),
 `build-agent` (that five-stage line with review picked, which agents work:
 its panel under the track, its stage file folded at eight of its twelve
 lines and the reviewers' prompt beside it), `build-agent-edit` (that panel's
 stage file open in the editor, in its sheet under the line's name, with a
 bullet put in, the yardmaster's column readable beside it;
-`SHOT_SIZE=624x389` shoots either of the two at the floor),
+`SHOT_SIZE=624x418` shoots either of the two at the floor),
 `build-command` (the same line with merged picked, which a script works: its
 command whole), `build-command-edit` (that script's Edit pressed, with the
 kit's `scripts/land` typed in the field in the panel) and `build-command-proposed`
@@ -847,7 +847,7 @@ row that looks inside beads), `search-old` (that box over a yard from before
 the call), `agents` (the yardmaster's
 conversation with the rail's foot as an operator's window has it: Yard
 right above the gear, under Feedback's place, with its dot, since the yard says Claude
-Code's sign-in was lost and Codex's 5h window used up; `SHOT_SIZE=624x389`
+Code's sign-in was lost and Codex's 5h window used up; `SHOT_SIZE=624x418`
 shoots it at the window's floor), `agents-pane` (that window with the
 Yard view open in place of the list and the conversation, the open yard's
 head over its list, on its

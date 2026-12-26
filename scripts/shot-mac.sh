@@ -20,7 +20,7 @@
 #   seconds  how long the window stands before the picture (default 4)
 #
 # SHOT_SIZE=<width>x<height> in the environment opens the window at that size
-# in pixels (the window's floor is 624x389; 1200x800 is the other usual one).
+# in pixels (the window's floor is 624x418; 1200x800 is the other usual one).
 # The window sizes itself, since a shot here drives no pointer to drag it
 # larger; empty is its usual 960x640. Every shot moves the real pointer beside
 # the window (never a corner or the Dock) so gpui-pre does not hover under
