@@ -65,7 +65,7 @@ maybe_skip_uncompiled() {
             scripts/shot-*|scripts/test-shot-*|scripts/test-shots.sh|scripts/linux-container.sh)
                 shots_changed=1
                 ;;
-            src/*|assets/*|vendor/gpui-pre-apple/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh)
+            src/*|assets/*|vendor/gpui-pre-apple/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh|scripts/check-windows.sh)
                 compiled="$path"
                 break
                 ;;
@@ -208,19 +208,19 @@ fi
 # held for days) would pass the gate as the copy's tree and not as itself.
 # Cleaning the package leaves cargo no build of it to trust, so it compiles
 # footplate from these sources whatever their times; the dependencies stay
-# cached. The steps below build the host's debug and check its release, but such
-# a copy is the whole target of a worktree that passed, with the other builds of
-# footplate that worktree left: a release (before scripts/bundle-mac.sh) and
-# builds for a target (the Windows cross-check, the release's two Macs), each in
-# a directory of its own. A build of those outside the steps below would finish
-# at once on that tree's, so each directory the copy has is cleaned. Cargo is
-# asked to clean each, and no find deletes their fingerprints: a layout cargo
-# does not know is an error that shows, where a pattern that stopped matching
-# would keep the stale builds quietly. This target is the worktree's own, so no
-# lock is held. A target built here is fresh by its own sources, and nothing is
-# cleaned before it is built. --locked as in the steps below: cargo clean would
-# otherwise write a stale Cargo.lock out and hide it from them. A clean that
-# fails drops the seed.
+# cached. The steps below build the host's debug, check its release and check
+# Windows, but such a copy is the whole target of a worktree that passed, with
+# the other builds of footplate that worktree left: a release (before
+# scripts/bundle-mac.sh) and builds for a target (that Windows check, the
+# release's two Macs), each in a directory of its own. A build of those outside
+# the steps below would finish at once on that tree's, so each directory the
+# copy has is cleaned. Cargo is asked to clean each, and no find deletes their
+# fingerprints: a layout cargo does not know is an error that shows, where a
+# pattern that stopped matching would keep the stale builds quietly. This target
+# is the worktree's own, so no lock is held. A target built here is fresh by its
+# own sources, and nothing is cleaned before it is built. --locked as in the
+# steps below: cargo clean would otherwise write a stale Cargo.lock out and hide
+# it from them. A clean that fails drops the seed.
 # scripts/test-gate.sh holds the gate to all of this.
 if [ -n "$seeded" ]; then
     clean_footplate_everywhere || rm -rf target
@@ -236,6 +236,13 @@ cargo clippy --all-targets --locked -- -D warnings
 # beside their debug builds: in a seeded worktree it is a pass over footplate's
 # own sources, where with no metadata in the copy it is one over the whole tree.
 cargo clippy --release --locked -- -D warnings
+# The steps above compile for the Mac alone, so a name that only unix has, as in
+# a test, would break Windows unseen: this type-checks the tree for it. The
+# throwaway crates of scripts/test-gate.sh have no scripts/ directory, so it is
+# not run in them.
+if [ -f scripts/check-windows.sh ]; then
+    sh scripts/check-windows.sh
+fi
 cargo test --locked
 cargo build --locked
 # The throwaway crates used by scripts/test-gate.sh have no scripts/ directory,
@@ -258,7 +265,7 @@ if [ -z "$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR" ]; then
     if clean_footplate_everywhere && warm_lock; then
         rm -rf "$warm.tmp" || true
         if mkdir -p "$warm.tmp" 2>/dev/null && warm_copy target "$warm.tmp/target" 2>/dev/null; then
-            rm -rf "$warm.tmp/target/debug/incremental" || true
+            rm -rf "$warm.tmp/target/debug/incremental" "$warm.tmp"/target/*/debug/incremental || true
             # This mark only says the copy is complete. It no longer feeds a path rewrite.
             printf '%s' "$PWD" > "$warm.tmp/from" || true
             if [ -f "$warm.tmp/from" ]; then

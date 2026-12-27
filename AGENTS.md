@@ -18,13 +18,16 @@ Before changing what the window shows, and when reviewing such a change, read `.
 Top level: `src/` the program, `vendor/gpui-pre-apple/` the pinned Apple
 renderer with BGRA surface support (see `vendor/README.md`), `build.rs` (the Windows stack size and
 the Mac Lines Mach helper), `rust-toolchain.toml` (Rust 1.100.1, which gpui-pre needs),
-`scripts/` release, screenshot, hand-out/back and shell-test helpers,
+`scripts/` release, screenshot, hand-out/back, the gate's Windows check and
+shell-test helpers,
 `assets/` icons, the Linux polkit action and the Linux desktop entry, `docs/`
 the manual, `docs/design/` the decision notes, `.yardr/` the yard's gate and,
 in `security_paths`, the paths whose change always has the security review,
-and `.github/` the Windows jobs (build and test, which the gate does not try,
-and the release's Windows zip), the Linux job (build and test, which the gate
-does not try either, or the Linux page cage proof where a run asks) and the AUR's (`aur.yml`), `packaging/arch/` the Arch
+and `.github/` the Windows jobs (build and test, of which the gate does only
+the type check for Windows, `scripts/check-windows.sh`: nothing linked, no
+test run there; and the release's Windows zip), the Linux job (build and test,
+which the gate does not try, or the Linux page cage proof where a run asks)
+and the AUR's (`aur.yml`), `packaging/arch/` the Arch
 packages (`footplate-bin` from a release, `footplate-git` from the newest
 commit; its `README.md` says how they are bumped and published), `spikes/`
 throwaway programs that try a provider or a dependency before the product
@@ -1957,19 +1960,24 @@ Setup, release and tests:
   reason in a comment above the gate.
 - Gate: `.yardr/test` (`cargo fmt --check`, `clippy -D warnings` on all
   targets of the debug profile and on the lib and bins of the release one,
-  where what only debug builds and tests use is dead, `cargo test`,
-  `cargo build`). When nothing compiled changed since `$YARDR_BASE` (else
-  `origin/main`): nothing under `src/`, `assets/`, `vendor/gpui-pre-apple/`
-  or `.cargo/`, none of `build.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.yardr/test`
-  or `scripts/test-gate.sh`, no file named in `src/` or `build.rs`, and no
-  deleted file, it prints a skip line and exits 0 without seeding, running
-  cargo or writing the cache (a missing base, git failure or empty diff runs
-  in full). A pass ends by cleaning footplate out of the worktree's
-  `target` (build again before you run a binary there), and the warm cache
-  keeps the dependencies only. Landing runs the base copy of that script,
-  not yours. It runs on a Mac; `.github/workflows/windows.yml` runs `cargo
-  build` and `cargo test` on Windows, and builds the release's Windows zip
-  there; `.github/workflows/linux.yml` runs the two on Debian 13. Neither
+  where what only debug builds and tests use is dead,
+  `scripts/check-windows.sh`, `cargo test`, `cargo build`). When nothing
+  compiled changed since `$YARDR_BASE` (else `origin/main`): nothing under
+  `src/`, `assets/`, `vendor/gpui-pre-apple/` or `.cargo/`, none of
+  `build.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
+  `.yardr/test`, `scripts/test-gate.sh` or `scripts/check-windows.sh`, no
+  file named in `src/` or `build.rs`, and no deleted file, it prints a skip
+  line and exits 0 without seeding, running cargo or writing the cache (a
+  missing base, git failure or empty diff runs in full). A pass ends by
+  cleaning footplate out of the worktree's `target` (build again before you
+  run a binary there), and the warm cache keeps the dependencies only.
+  Landing runs the base copy of that script, not yours. It runs on a Mac;
+  `check-windows.sh` is a `cargo check` for Windows, tests included, so a
+  compile error there fails the gate, though nothing is linked, no test runs
+  there and no warning is shown.
+  `.github/workflows/windows.yml` runs `cargo build` and `cargo test` on
+  Windows, and builds the release's Windows zip there;
+  `.github/workflows/linux.yml` runs the two on Debian 13. Neither
   runs on a push: `docs/building.md` has the command that starts one and
   `.yardr/depot.md` says when a run is due.
 

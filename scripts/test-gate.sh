@@ -11,6 +11,8 @@
 # Before seeding or calling cargo, the gate skips when nothing compiled changed
 # since the base ($YARDR_BASE, else origin/main), and runs in full when a named
 # file changed or the base cannot be resolved.
+# It type-checks the tree for Windows too, by scripts/check-windows.sh, and a
+# target's incremental files are not copied into the cache.
 # The gate is run for real in worktrees of a throwaway crate named footplate
 # (the package the gate cleans) with a dependency of its own to stand for
 # gpui's tree, and in a home of its own: nothing here compiles gpui, and the
@@ -336,6 +338,9 @@ said i "Compiling footplate " || fail "a seeded worktree did not compile footpla
 ! said i "Compiling dep " || fail "a seeded worktree compiled the dependency of an old cache again"
 dependencies_only "$cache/target" "the cache that replaces an old one"
 dependencies_only "$tmp/i/target" "a worktree seeded from an old cache"
+# The copy drops a target's incremental files too, not the host's debug alone.
+[ -d "$tmp/i/target/$host/debug/incremental" ] || fail "no target's incremental files to drop"
+[ ! -e "$cache/target/$host/debug/incremental" ] || fail "the cache keeps a target's incremental files"
 ok "a worktree seeded from a cache that holds footplate tests itself"
 
 # Cargo goes by the same rule for each of those directories, so a build of them
@@ -448,6 +453,82 @@ said named "yardr compute --class landing --why footplate-gate -- sh $gate" \
 said named "Compiling footplate " || fail "a change to an include_str! file did not compile footplate"
 said named "test tests::first ... ok" || fail "a change to an include_str! file did not run tests"
 ok "a change to a file named by include_str! runs the gate in full"
+
+# The gate runs a tree's scripts/check-windows.sh after the release check and
+# before the tests, fails where it fails, and runs in full for a change to it
+# alone.
+make_git_tree "$tmp/win"
+mkdir "$tmp/win/scripts"
+printf 'echo "the Windows check ran"\nexit 1\n' > "$tmp/win/scripts/check-windows.sh"
+if (cd "$tmp/win" && YARDR_BASE=main sh "$gate") > "$tmp/winred.log" 2>&1; then
+    fail "the gate passed a red Windows check"
+fi
+said winred "test: full run (compiled change since main: scripts/check-windows.sh)" \
+    || fail "a change to the Windows check alone did not run the gate in full"
+said winred "the Windows check ran" || fail "the gate failed, but not on the Windows check"
+! said winred "test tests::first" || fail "the gate ran the tests after a red Windows check"
+printf 'echo "the Windows check ran"\n' > "$tmp/win/scripts/check-windows.sh"
+(YARDR_BASE=main gate_in win win)
+# The line of $tmp/win.log that says $1 first.
+at() {
+    grep -n -m 1 -F -- "$1" "$tmp/win.log" | cut -d: -f1
+}
+[ "$(at 'Finished `release`')" -lt "$(at 'the Windows check ran')" ] \
+    && [ "$(at 'the Windows check ran')" -lt "$(at 'test tests::first')" ] \
+    || fail "the Windows check did not run between the release check and the tests"
+ok "the gate runs the Windows check after the release check, and fails where it fails"
+
+# The Windows check itself, with stand-ins for uname, rustc and cargo in a home
+# of their own, which it puts first on PATH. Off a Mac, or where the toolchain
+# has no Windows target, it says that it skipped and runs nothing. Else cargo
+# is asked to check the tree and its tests for Windows, with C tools named by
+# bare names, which the cargo here works as build scripts do, and which go with
+# the run; cargo's failure is the script's.
+cw=$tmp/cw
+mkdir -p "$cw/.cargo/bin" "$cw/libdir" "$cw/out"
+printf '#!/bin/sh\necho "$CW_UNAME"\n' > "$cw/.cargo/bin/uname"
+printf '#!/bin/sh\necho "$CW_LIBDIR"\n' > "$cw/.cargo/bin/rustc"
+cat > "$cw/.cargo/bin/cargo" <<'EOF'
+#!/bin/sh
+set -e
+echo "$*" > "$CW_OUT/args"
+for tool in "$CC_x86_64_pc_windows_msvc" "$CXX_x86_64_pc_windows_msvc" \
+    "$AR_x86_64_pc_windows_msvc" "$RC_x86_64_pc_windows_msvc"; do
+    case $tool in */*) echo "a path for a tool: $tool" >&2; exit 9 ;; esac
+    command -v "$tool" >> "$CW_OUT/tools"
+done
+"$CC_x86_64_pc_windows_msvc" -nologo -c x.c -Fo"$CW_OUT/x.o"
+"$CC_x86_64_pc_windows_msvc" -E x.c
+"$CXX_x86_64_pc_windows_msvc" '-?'
+"$AR_x86_64_pc_windows_msvc" -out:"$CW_OUT/x.lib" -nologo "$CW_OUT/x.o"
+"$RC_x86_64_pc_windows_msvc" -V '/?' | grep -q 'Resource Converter'
+"$RC_x86_64_pc_windows_msvc" /fo "$CW_OUT/r.lib" /C 65001 -- r.rc
+exit "${CW_EXIT:-0}"
+EOF
+chmod +x "$cw"/.cargo/bin/*
+check_windows() {
+    HOME=$cw CW_OUT=$cw/out CW_LIBDIR=$cw/libdir sh "$root/scripts/check-windows.sh"
+}
+says=$(CW_UNAME=Linux check_windows) || fail "the Windows check failed off a Mac"
+[ "$says" = "check-windows: skipped (not a Mac)" ] || fail "off a Mac the check said: $says"
+says=$(CW_UNAME=Darwin check_windows) || fail "the Windows check failed without the target"
+[ "$says" = "check-windows: skipped (no x86_64-pc-windows-msvc target for the pinned toolchain)" ] \
+    || fail "without the target the check said: $says"
+[ ! -e "$cw/out/args" ] || fail "a skipped Windows check ran cargo"
+: > "$cw/libdir/libstd-0.rlib"
+(CW_UNAME=Darwin check_windows) || fail "the Windows check failed with a cargo that passes"
+[ "$(cat "$cw/out/args")" = "check --target x86_64-pc-windows-msvc --all-targets --locked" ] \
+    || fail "cargo was not asked for the Windows check: $(cat "$cw/out/args")"
+for made in x.o x.lib r.lib; do
+    [ -e "$cw/out/$made" ] || fail "a stand-in did not make $made"
+done
+while read -r tool; do
+    [ ! -e "$tool" ] || fail "the Windows check left $tool behind"
+done < "$cw/out/tools"
+if (CW_UNAME=Darwin CW_EXIT=101 check_windows); then
+    fail "the Windows check passed a cargo that fails"
+fi
+ok "the Windows check skips off a Mac or without the target, and else runs cargo with stand-ins"
 
 # When YARDR_BASE names no commit here, even a docs-only change runs the gate
 # in full and the first line says why.

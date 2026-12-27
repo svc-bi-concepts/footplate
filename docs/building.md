@@ -38,7 +38,14 @@ what gpui needs of the system:
   `GPUI_FXC_PATH` names if the build does not find it. The jobs in
   `.github/workflows/windows.yml` run `cargo build` and `cargo test` on a
   `windows-latest` runner when a release asks, or by hand, and build the
-  release's zip there (below); the gate runs on a Mac and tries no Windows.
+  release's zip there (below). The gate runs on a Mac and builds nothing for
+  Windows, but `scripts/check-windows.sh` type-checks the tree for it, tests
+  included (`cargo check --target x86_64-pc-windows-msvc --all-targets
+  --locked`, with stand-ins for the C tools a Mac lacks), so a compile error
+  there fails the gate. It links nothing, runs no test and shows no warning, so
+  a change under `cfg(windows)` still needs a run of the workflow. Off a Mac,
+  and where the pinned toolchain has no such target (`rustup target add
+  x86_64-pc-windows-msvc`), it says that it skipped.
 
 gpui is gpui-pre 0.3.15, a weekly snapshot of Zed's gpui on crates.io, named
 `gpui` in `Cargo.toml` and pinned exactly there, as gpui-kit 0.12.0 pins it;
@@ -55,10 +62,11 @@ there. Deleting the cache loses nothing but time: the next gate run builds
 from nothing and leaves a fresh copy behind it. When nothing compiled changed
 since `$YARDR_BASE` (else `origin/main`): nothing under `src/`, `assets/`,
 `vendor/gpui-pre-apple/` or `.cargo/`, none of `build.rs`, `Cargo.toml`, `Cargo.lock`,
-`rust-toolchain.toml`, `.yardr/test` or `scripts/test-gate.sh`, no file named
-in `src/` or `build.rs`, and no deleted file, `.yardr/test` prints a skip line
-and exits 0 without seeding, running cargo or writing the cache (a missing
-base, git failure or empty diff runs in full).
+`rust-toolchain.toml`, `.yardr/test`, `scripts/test-gate.sh` or
+`scripts/check-windows.sh`, no file named in `src/` or `build.rs`, and no
+deleted file, `.yardr/test` prints a skip line and exits 0 without seeding,
+running cargo or writing the cache (a missing base, git failure or empty diff
+runs in full).
 
 The gate also runs `sh scripts/test-view-stage.sh` on a full run and when
 only the view flow or its scripts changed. It uses git, jq and Python 3
