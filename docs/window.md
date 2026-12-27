@@ -1772,11 +1772,14 @@ has no Microsoft Edge WebView2 Runtime to draw a page in, so the page opens in
 your browser.": footplate installs none. On Linux footplate looks for the
 system's own WPE WebKit (Arch's `wpewebkit`, an optional dependency of its AUR
 packages) as it starts, loads it without linking it, and names its build by a
-hash of the files that hold a page off the network; footplate's log keeps a
-line of what it found (the version, whether WPEPlatform is there, the system,
-the sandbox and the hash). Two builds are on Linux's list (Arch's on x86_64
-and Debian sid's on aarch64, each named by its packages), and where the page
-does not draw, the sentence says which of these holds, the first that does:
+hash of the files that hold a page off the network. Among them are the programs
+WebKit starts, which footplate looks for where WebKit was built to start them: a
+folder beside the library on Arch and Debian, one in `/usr/libexec` on openSUSE.
+footplate's log keeps a line of what it found (the version, whether WPEPlatform
+is there, the system, the sandbox and the hash). Two builds are on Linux's list
+(Arch's on x86_64 and Debian sid's on aarch64, each named by its packages), and
+where the page does not draw, the sentence says which of these holds, the first
+that does:
 
 | Where | The sentence |
 |---|---|

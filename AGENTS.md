@@ -1480,7 +1480,9 @@ Platform surface:
   (`INSPECTOR_VARIABLES`, `inspector_on`), and `build_hash`, a SHA-256 over the files that carry the cage as the
   loader resolved them (`hashed_paths`: WebKit, its processes and injected
   bundle, libsoup, libgio, and the `bwrap` and `xdg-dbus-proxy` WebKit was
-  built to start, `built_path`), none where a file cannot be read; the log
+  built to start, `built_path`; the processes are in the folder it was built
+  to start them from, `built_folder`, else in `wpe-webkit-2.0` beside the
+  library, where the bundle always is), none where a file cannot be read; the log
   keeps a line of it (`found_line`). `wpe_allowed` matches a hash against a
   list given (`PROVED_WPE`: `ProvedWpe`, a build, its packages' `label`, the
   bead and the link's two residue counts, which `proved_wpe_line` prints)

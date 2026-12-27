@@ -226,7 +226,14 @@ fn packages() -> String {
             .filter(|out| out.status.success())
             .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    let packages = read(
+    package_label(&os, arch, &package_lines(read))
+}
+
+/// What the first package manager that `read` gets an answer from says of
+/// the five packages: Arch's, Debian's, then openSUSE's, each under its own
+/// names.
+fn package_lines(read: impl Fn(&str, &[&str]) -> Option<String>) -> String {
+    read(
         "pacman",
         &[
             "-Q",
@@ -252,8 +259,23 @@ fn packages() -> String {
             ],
         )
     })
-    .unwrap_or_default();
-    package_label(&os, arch, &packages)
+    // rpm's own form of a package has no space in it, which the label needs.
+    .or_else(|| {
+        read(
+            "rpm",
+            &[
+                "-q",
+                "--qf",
+                "%{NAME} %{VERSION}-%{RELEASE}\\n",
+                "libWPEWebKit-2_0-1",
+                "libsoup-3_0-0",
+                "libglib-2_0-0",
+                "bubblewrap",
+                "xdg-dbus-proxy",
+            ],
+        )
+    })
+    .unwrap_or_default()
 }
 
 /// `os arch: name version, …` from a package manager's lines of a name and
@@ -690,6 +712,16 @@ mod tests {
         assert_eq!(
             package_label("", "aarch64", ""),
             "linux aarch64: packages not read"
+        );
+        // openSUSE has rpm alone of the three, asked for a name, a space and
+        // a version on each line.
+        let suse = package_lines(|program, args| {
+            (program == "rpm" && args.contains(&"%{NAME} %{VERSION}-%{RELEASE}\\n"))
+                .then(|| "libWPEWebKit-2_0-1 2.54.5-1.1\nbubblewrap 0.13.1-1.1\n".to_string())
+        });
+        assert_eq!(
+            package_label("opensuse-tumbleweed", "aarch64", &suse),
+            "opensuse-tumbleweed aarch64: libWPEWebKit-2_0-1 2.54.5-1.1, bubblewrap 0.13.1-1.1"
         );
     }
 }

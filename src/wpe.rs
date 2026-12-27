@@ -602,10 +602,13 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The files the hash is over, in its order, from where the loader found
-/// WebKit, libsoup and libgio and the paths WebKit was built with for
-/// `bwrap` and `xdg-dbus-proxy`.
+/// WebKit, libsoup and libgio, the folder WebKit starts its processes from
+/// (`built_folder`; where it names none, `wpe-webkit-2.0` beside the
+/// library) and the paths it was built with for `bwrap` and
+/// `xdg-dbus-proxy`. The injected bundle is beside the library either way.
 pub(crate) fn hashed_paths(
     webkit: &Path,
+    processes: Option<&Path>,
     soup: &Path,
     gio: &Path,
     bwrap: &Path,
@@ -615,11 +618,12 @@ pub(crate) fn hashed_paths(
         .parent()
         .unwrap_or(Path::new("/"))
         .join("wpe-webkit-2.0");
+    let processes = processes.unwrap_or(&beside);
     vec![
         webkit.to_path_buf(),
-        beside.join("WPEWebProcess"),
-        beside.join("WPENetworkProcess"),
-        beside.join("WPEGPUProcess"),
+        processes.join("WPEWebProcess"),
+        processes.join("WPENetworkProcess"),
+        processes.join("WPEGPUProcess"),
         beside.join("injected-bundle/libWPEInjectedBundle.so"),
         soup.to_path_buf(),
         gio.to_path_buf(),
@@ -646,21 +650,35 @@ pub(crate) fn mapped_path(maps: &str, address: usize) -> Option<PathBuf> {
     })
 }
 
+/// The absolute paths the library's bytes hold as strings of their own,
+/// which is how a path it was built with stands in them.
+fn built_strings(library: &[u8]) -> impl Iterator<Item = &str> {
+    library
+        .split(|byte| *byte == 0)
+        .filter(|text| text.starts_with(b"/") && text.iter().all(u8::is_ascii_graphic))
+        .filter_map(|text| std::str::from_utf8(text).ok())
+}
+
 /// The absolute path ending in `/<program>` that the library's bytes hold
 /// as a string of their own, which is where WebKit was built to start it
 /// (`BWRAP_EXECUTABLE`, `DBUS_PROXY_EXECUTABLE`); `/usr/bin/<program>`
 /// where they hold none.
 pub(crate) fn built_path(library: &[u8], program: &str) -> PathBuf {
     let tail = format!("/{program}");
-    library
-        .split(|byte| *byte == 0)
-        .find(|text| {
-            text.starts_with(b"/")
-                && text.ends_with(tail.as_bytes())
-                && text.iter().all(|byte| byte.is_ascii_graphic())
-        })
-        .map(|text| PathBuf::from(String::from_utf8_lossy(text).into_owned()))
+    built_strings(library)
+        .find(|text| text.ends_with(&tail))
+        .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/usr/bin").join(program))
+}
+
+/// The folder WebKit was built to start its processes from: the first
+/// absolute path the library's bytes hold as a string of their own that
+/// `holds` says has them, None where it says so of none. Arch and Debian
+/// keep them beside the library, openSUSE in `/usr/libexec`.
+pub(crate) fn built_folder(library: &[u8], holds: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    built_strings(library)
+        .map(PathBuf::from)
+        .find(|folder| holds(folder))
 }
 
 /// `ID` of an os-release file's text, unquoted; empty where it has none.
@@ -1666,10 +1684,18 @@ mod system {
         let soup = at(c"soup_session_new")?;
         let gio = at(c"g_simple_proxy_resolver_new")?;
         let bytes = std::fs::read(&webkit).ok()?;
+        let processes = built_folder(&bytes, |folder| folder.join("WPEWebProcess").is_file());
         let bwrap = built_path(&bytes, "bwrap");
         let dbus_proxy = built_path(&bytes, "xdg-dbus-proxy");
         drop(bytes);
-        build_hash(&hashed_paths(&webkit, &soup, &gio, &bwrap, &dbus_proxy))
+        build_hash(&hashed_paths(
+            &webkit,
+            processes.as_deref(),
+            &soup,
+            &gio,
+            &bwrap,
+            &dbus_proxy,
+        ))
     }
 }
 
@@ -4371,14 +4397,21 @@ pub mod page {
 mod tests {
     use super::*;
 
-    fn stand_ins(dir: &Path) -> Vec<PathBuf> {
+    /// The nine files as stand-ins under `dir`, the processes beside the
+    /// library or in `folder`.
+    fn stand_ins(dir: &Path, folder: Option<&str>) -> Vec<PathBuf> {
         let lib = dir.join("lib");
         let bin = dir.join("bin");
+        let processes = folder.map(|folder| dir.join(folder));
         std::fs::create_dir_all(lib.join("wpe-webkit-2.0/injected-bundle")).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
+        if let Some(processes) = &processes {
+            std::fs::create_dir_all(processes).unwrap();
+        }
         let webkit = lib.join(LIBRARY);
         let paths = hashed_paths(
             &webkit,
+            processes.as_deref(),
             &lib.join("libsoup-3.0.so.0"),
             &lib.join("libgio-2.0.so.0"),
             &bin.join("bwrap"),
@@ -4393,7 +4426,7 @@ mod tests {
     #[test]
     fn the_build_hash_names_the_files_bytes_and_none_where_one_is_missing() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = stand_ins(dir.path());
+        let paths = stand_ins(dir.path(), None);
         assert_eq!(paths.len(), 9);
         assert!(paths.iter().any(|p| p.ends_with("bin/xdg-dbus-proxy")));
         assert!(
@@ -4406,7 +4439,42 @@ mod tests {
         // The same bytes, the same hash; and elsewhere too.
         assert_eq!(build_hash(&paths).as_deref(), Some(first.as_str()));
         let other = tempfile::tempdir().unwrap();
-        assert_eq!(build_hash(&stand_ins(other.path())), Some(first.clone()));
+        assert_eq!(
+            build_hash(&stand_ins(other.path(), None)),
+            Some(first.clone())
+        );
+        // Where the processes are in a folder of libexec, as openSUSE has
+        // them, they are read there and the bundle still beside the library,
+        // the nine in the same order: the same bytes are the same build.
+        let names = |paths: &[PathBuf]| -> Vec<String> {
+            paths
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        let order = [
+            LIBRARY,
+            "WPEWebProcess",
+            "WPENetworkProcess",
+            "WPEGPUProcess",
+            "libWPEInjectedBundle.so",
+            "libsoup-3.0.so.0",
+            "libgio-2.0.so.0",
+            "bwrap",
+            "xdg-dbus-proxy",
+        ];
+        let suse = tempfile::tempdir().unwrap();
+        let moved = stand_ins(suse.path(), Some("libexec/libWPEWebKit-2_0-1"));
+        assert_eq!(names(&paths), order);
+        assert_eq!(names(&moved), order);
+        for path in &moved[1..4] {
+            assert_eq!(
+                path.parent(),
+                Some(suse.path().join("libexec/libWPEWebKit-2_0-1").as_path())
+            );
+        }
+        assert!(moved[4].ends_with("lib/wpe-webkit-2.0/injected-bundle/libWPEInjectedBundle.so"));
+        assert_eq!(build_hash(&moved), Some(first.clone()));
         // One changed byte of any of them, xdg-dbus-proxy's among them,
         // names another build.
         for path in &paths {
@@ -5082,7 +5150,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sandbox_s_programs_are_where_webkit_was_built_to_start_them() {
+    fn the_programs_webkit_starts_are_where_it_was_built_to_start_them() {
         let library = b"\x7fELF\0bwrap\0--ro-bind\0/opt/wk/bin/bwrap\0/usr/bin/xdg-dbus-proxy\0/x/bwrap-not\0";
         assert_eq!(
             built_path(library, "bwrap"),
@@ -5102,6 +5170,40 @@ mod tests {
         assert_eq!(
             built_path(b"", "xdg-dbus-proxy"),
             PathBuf::from("/usr/bin/xdg-dbus-proxy")
+        );
+        // The processes' folder, among the library's other strings: Arch's
+        // and Debian's beside the library, openSUSE's in libexec. The bundle's
+        // folder is a string too, but the processes are not in it.
+        for folder in [
+            "/usr/lib/wpe-webkit-2.0",
+            "/usr/lib/aarch64-linux-gnu/wpe-webkit-2.0",
+            "/usr/libexec/libWPEWebKit-2_0-1",
+        ] {
+            let library = format!(
+                "\x7fELF\0/usr/share\0{folder}/injected-bundle\0wpe-webkit-2.0\0{folder}\0/usr/bin/bwrap\0"
+            );
+            assert_eq!(
+                built_folder(library.as_bytes(), |asked| asked == Path::new(folder)),
+                Some(PathBuf::from(folder)),
+                "{folder}"
+            );
+        }
+        // The first of two is taken; a library that names no folder with
+        // them has none, and only a whole absolute path is asked about.
+        let library = b"\0/usr/a\0/usr/b\0usr/c\0/usr/my d\0";
+        assert_eq!(
+            built_folder(library, |_| true),
+            Some(PathBuf::from("/usr/a"))
+        );
+        let asked = std::cell::RefCell::new(Vec::new());
+        let none = built_folder(library, |folder| {
+            asked.borrow_mut().push(folder.to_path_buf());
+            false
+        });
+        assert_eq!(none, None);
+        assert_eq!(
+            asked.into_inner(),
+            [PathBuf::from("/usr/a"), PathBuf::from("/usr/b")]
         );
     }
 
