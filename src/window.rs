@@ -63,6 +63,7 @@ mod search;
 mod shellcards;
 mod stagefile;
 mod state;
+mod typing;
 mod ui;
 mod updates;
 mod views;
@@ -78,7 +79,7 @@ use firstrun::{FirstRun, Means};
 pub(crate) use keys::key;
 use keys::{
     AGENTS_CONTEXT, APPROVE_FIELD_CONTEXT, APPROVE_KEY, CONTEXT, DECIDE_HISTORY_CONTEXT,
-    NO_LINE_CONTEXT, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT,
+    NO_LINE_CONTEXT, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT, TYPING_CONTEXT,
 };
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 use yard::YardEntry;
@@ -177,6 +178,7 @@ actions!(
         PageOpenAsked,
         PageDismissAsked,
         PageReload,
+        TypeInPane,
         ShowRun,
         RunNext,
         RunPrevious,
@@ -402,6 +404,8 @@ pub fn bind_keys(cx: &mut App) {
     // with the modifier, since a plain digit is a card's pick.
     cx.bind_keys([
         key("secondary-k", SearchYard, None, cx),
+        // An open screen's Type and Stop: never the pane's own key.
+        key("secondary-shift-k", TypeInPane, None, cx),
         key("secondary-y", SwitchYards, None, cx),
         key("secondary-1", Yard1, None, cx),
         key("secondary-2", Yard2, None, cx),
@@ -814,6 +818,8 @@ pub struct Footplate {
     /// The attachments that are images, by id, as they are drawn.
     thumbs: HashMap<u64, Arc<Image>>,
     focus: FocusHandle,
+    /// The keys are a pane's (`typing.rs`): it has the focus while they are.
+    pane_focus: FocusHandle,
     /// The board's waits banner's focus: a click takes it, and Enter
     /// with it opens the decisions mode.
     waits_focus: FocusHandle,
@@ -1425,7 +1431,8 @@ impl Footplate {
         // and the system tells of the rest.
         cx.observe_window_activation(window, |this, window, cx| {
             this.front = window.is_window_active();
-            if this.home_open || this.panel.plugin.is_some() {
+            // A pane typed into says whether the window has the keys.
+            if this.home_open || this.panel.plugin.is_some() || this.typing_on() {
                 cx.notify();
             }
         })
@@ -1438,7 +1445,7 @@ impl Footplate {
             this.pages.window_hidden = !visibility.is_visible();
             // An open screen is not followed or read while nobody can see it.
             match this.pages.window_hidden {
-                true => this.screen_out_of_view(),
+                true => this.screen_out_of_view(cx),
                 false => this.screen_in_view(cx),
             }
             if this.pages.window_hidden
@@ -1646,6 +1653,7 @@ impl Footplate {
             refused: HashMap::new(),
             thumbs: HashMap::new(),
             focus: cx.focus_handle(),
+            pane_focus: cx.focus_handle(),
             waits_focus: cx.focus_handle(),
             handle: window.window_handle(),
             icon: Arc::new(Image::from_bytes(ImageFormat::Png, ICON.to_vec())),
@@ -1893,6 +1901,7 @@ impl Render for Footplate {
         self.sync_phone();
         // The first screens have the keys as they come to stand.
         self.sync_welcome(window, cx);
+        self.sync_typing(window, cx);
         // Agents & you asks yardr as it comes to show, however it came to.
         self.sync_operator(cx);
         // Telemetry's read-only sentence asks whether the web view answers.
@@ -1921,8 +1930,9 @@ impl Render for Footplate {
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
+            _ if self.typing_on() => TYPING_CONTEXT,
             // A session's screen stands where the pane does, a sheet's too,
-            // and its keys go nowhere.
+            // and its keys go nowhere until they are the pane's, above.
             _ if self.screen_open.is_some() => CONTEXT,
             // The editor's field takes the letters, and none of them is for
             // the row it stands in the place of.
@@ -2135,6 +2145,9 @@ impl Render for Footplate {
             .on_action(cx.listener(Self::focus_words))
             .on_action(cx.listener(Self::focus_filter))
             .on_action(cx.listener(Self::leave))
+            .on_action(
+                cx.listener(|this, _: &TypeInPane, window, cx| this.toggle_typing(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &ShowKeys, _, cx| this.toggle_keys(cx)))
             .on_action(cx.listener(|this, _: &Pull, _, cx| {
                 if this.agents_shown() {
@@ -13900,6 +13913,456 @@ yardr.dev
         wait(cx, "the screen again", |cx| {
             screen_standing(&view, cx).0 == "live"
         });
+    }
+
+    /// The program that a test's pane runs.
+    const PROGRAM: &str = "4711.4720";
+
+    /// The window on the yardmaster's screen, live, with `lines` and
+    /// [`PROGRAM`] in front, and the system's unlock passed by itself.
+    #[cfg(unix)]
+    fn opened_to_type<'a>(
+        yard: &Yard,
+        lines: &[&str],
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        let lines: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
+        yard.screen(&[crate::fake::screen_program(&whole_screen(&lines), PROGRAM)]);
+        yard.answer("TypeSession", r#"{"result": {}}"#);
+        let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+        unlock_as(&view, cx, true, true);
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the button", |cx| drawn(cx, "screen type"));
+        (view, cx)
+    }
+
+    /// Turns typing on, and lets the rows stand long enough to go with a key.
+    #[cfg(unix)]
+    fn type_on(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes("secondary-shift-k");
+        assert!(typing(view, cx));
+        assert!(drawn(cx, "screen ring"));
+        cx.executor().advance_clock(Duration::from_millis(400));
+    }
+
+    #[cfg(unix)]
+    fn typing(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.typing_on())
+    }
+
+    /// What the head says of typing that was stopped.
+    #[cfg(unix)]
+    fn type_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            let open = v.screen_open.as_ref();
+            open.and_then(|open| open.said.clone()).unwrap_or_default()
+        })
+    }
+
+    /// The keys of each call that typed, once there are `calls` of them: a
+    /// text as it is, a key in angle brackets.
+    #[cfg(unix)]
+    fn typed_calls(yard: &Yard, calls: usize, cx: &mut VisualTestContext) -> Vec<String> {
+        wait(cx, "the keys sent", |cx| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            yard.asked("TypeSession").len() >= calls
+        });
+        yard.asked("TypeSession")
+            .iter()
+            .map(|call| {
+                let keys = call["typing"]["keys"].as_array().unwrap().iter();
+                keys.map(|key| match key["text"].as_str() {
+                    Some(text) => text.to_string(),
+                    None => format!("<{}>", key["key"].as_str().unwrap()),
+                })
+                .collect()
+            })
+            .collect()
+    }
+
+    // The typing tests are on the yard's socket: the stand-in yard has none on
+    // Windows, where its device is not sealed and may not type.
+    /// While typing is on the window's keys are the pane's, whatever they do
+    /// in footplate, and theirs again after it.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn typing_gives_the_pane_the_window_s_keys(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_to_type(&yard, &["Proceed?", "❯ 1. Yes"], cx);
+        // Not before typing is on.
+        cx.simulate_keystrokes("x up enter");
+        assert!(!typing(&view, cx) && !drawn(cx, "screen ring"));
+        click_on(cx, "screen type");
+        assert!(typing(&view, cx));
+        cx.executor().advance_clock(Duration::from_millis(400));
+
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("ctrl-k tab shift-tab up ctrl-c alt-l backspace");
+        cx.simulate_input("ls é");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            typed_calls(&yard, 2, cx),
+            [
+                "<esc>",
+                "<ctrl+k><tab><shift+tab><up><ctrl+c><alt+l><backspace>ls é<enter>"
+            ]
+        );
+        assert!(typing(&view, cx));
+        assert_eq!(overlay_screen(&view, cx), Some("yardmaster".into()));
+        assert!(view.read_with(cx, |v, _| v.search.is_none()));
+        let call = &yard.asked("TypeSession")[0];
+        assert_eq!(call["session"], "yardmaster");
+        assert_eq!(call["typing"]["kind"], "key");
+        assert_eq!(call["typing"]["program"], PROGRAM);
+        // The two rows stood long enough.
+        assert_eq!(call["typing"]["rows"].as_array().unwrap().len(), 2);
+
+        // A press in the pane leaves it the keys. The same key takes them
+        // back, and Esc is the window's again.
+        click_on(cx, "screen body yardmaster");
+        assert!(typing(&view, cx));
+        cx.simulate_keystrokes("secondary-shift-k");
+        assert!(!typing(&view, cx) && !drawn(cx, "screen ring"));
+        cx.simulate_keystrokes("x");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(overlay_screen(&view, cx), None);
+        assert!(line_focused(&view, cx));
+        assert_eq!(yard.asked("TypeSession").len(), 2);
+    }
+
+    /// One call is out at a time, and what is pressed meanwhile goes in the
+    /// next, but a paste, which goes alone in its place.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn keys_wait_for_the_call_before_them(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_to_type(&yard, &["$ "], cx);
+        type_on(&view, cx);
+        let paste = match cfg!(target_os = "macos") {
+            true => "cmd-v",
+            false => "ctrl-shift-v",
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("one line".into()));
+        // No turn of the executor, so the first call stays out.
+        cx.update(|window, cx| {
+            for key in ["a", "b", "enter", paste, "c"] {
+                window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+            }
+        });
+        view.read_with(cx, |v, _| assert!(v.screen_open.as_ref().unwrap().type_out));
+        assert_eq!(
+            typed_calls(&yard, 4, cx),
+            ["a", "b<enter>", "one line", "c"]
+        );
+        let kinds: Vec<Value> = (yard.asked("TypeSession").iter())
+            .map(|call| call["typing"]["kind"].clone())
+            .collect();
+        assert_eq!(kinds, ["key", "key", "sentence", "key"]);
+
+        // A paste of two lines, and one too long, are not sent, and typing
+        // stays on.
+        for (text, words) in [
+            (
+                "two\nlines".to_string(),
+                "Only one line can be pasted here.",
+            ),
+            ("a\tb".to_string(), "Only one line can be pasted here."),
+            ("x".repeat(8193), "That is too long to paste here."),
+        ] {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            cx.simulate_keystrokes(paste);
+            assert_eq!(type_said(&view, cx), words);
+            assert!(typing(&view, cx));
+        }
+        assert_eq!(yard.asked("TypeSession").len(), 4);
+
+        // Stopping and starting again does not reset the 100 ms spacing.
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.simulate_keystrokes("d");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("TypeSession").len(), 5);
+        cx.simulate_keystrokes("secondary-shift-k");
+        assert!(!typing(&view, cx));
+        cx.simulate_keystrokes("secondary-shift-k");
+        assert!(typing(&view, cx));
+        cx.simulate_keystrokes("e");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("TypeSession").len(), 5);
+        cx.executor().advance_clock(Duration::from_millis(99));
+        cx.run_until_parked();
+        assert_eq!(yard.asked("TypeSession").len(), 5);
+        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.run_until_parked();
+        assert_eq!(yard.asked("TypeSession").len(), 6);
+    }
+
+    /// A key goes with the rows that had stood 0.4 seconds as it was pressed,
+    /// not with those that came up under the finger.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_key_goes_with_the_rows_the_person_had_read(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_to_type(&yard, &["Proceed?"], cx);
+        let rows = |call: usize| {
+            let call = yard.asked("TypeSession")[call].clone();
+            call["typing"]["rows"].as_array().unwrap().clone()
+        };
+        cx.simulate_keystrokes("secondary-shift-k");
+        assert!(typing(&view, cx));
+        cx.simulate_keystrokes("1");
+        typed_calls(&yard, 1, cx);
+        assert!(rows(0).is_empty());
+
+        cx.executor().advance_clock(Duration::from_millis(400));
+        yard.screen_says(&crate::fake::screen_frame(40, None, "\u{1b}[1;1HDelete? "));
+        wait(cx, "the new question", |cx| {
+            screen_text(&view, cx)[0].starts_with("Delete?")
+        });
+        cx.simulate_keystrokes("1");
+        typed_calls(&yard, 2, cx);
+        let before = rows(1);
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.simulate_keystrokes("1");
+        typed_calls(&yard, 3, cx);
+        assert_eq!(before.len(), 1);
+        assert_eq!(rows(2).len(), 1);
+        assert_ne!(before, rows(2));
+    }
+
+    /// Text in progress is kept in the window, where the keys at work on it
+    /// stay too, and goes once, when it is finished.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn composed_text_goes_once_it_is_finished(cx: &mut TestAppContext) {
+        use gpui::EntityInputHandler as _;
+
+        let yard = Yard::start();
+        let (view, cx) = opened_to_type(&yard, &["$ "], cx);
+        type_on(&view, cx);
+        let text = view.read_with(cx, |v, _| {
+            let open = v.screen_open.as_ref().unwrap();
+            open.typing.as_ref().unwrap().text.clone()
+        });
+        text.update_in(cx, |text, window, cx| {
+            text.replace_and_mark_text_in_range(None, "ni", None, window, cx)
+        });
+        assert!(drawn(cx, "screen composing"));
+        // Also over a program that hides its cursor.
+        yard.screen_says(&crate::fake::screen_frame(40, None, "\u{1b}[?25l"));
+        wait(cx, "the cursor hidden", |cx| !drawn(cx, "screen cursor"));
+        assert!(drawn(cx, "screen composing"));
+        cx.simulate_keystrokes("escape up");
+        assert_eq!(overlay_screen(&view, cx), Some("yardmaster".into()));
+        assert!(yard.asked("TypeSession").is_empty());
+        text.update_in(cx, |text, window, cx| {
+            text.replace_text_in_range(None, "你", window, cx);
+            text.unmark_text(window, cx);
+        });
+        assert!(!drawn(cx, "screen composing"));
+        assert_eq!(typed_calls(&yard, 1, cx), ["你"]);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(typed_calls(&yard, 2, cx), ["你", "<esc>"]);
+    }
+
+    /// What the yard does not type drops what waits behind it. A call with no
+    /// answer is made once, and ends typing, as a program that ended does.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_refused_key_drops_what_waits(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_to_type(&yard, &["$ "], cx);
+        type_on(&view, cx);
+        let keys = |cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.update(|window, cx| {
+                for key in ["a", "b", "c"] {
+                    window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+                }
+            });
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.run_until_parked();
+        };
+        let refused = |word: &str| json!({"result": {"refused": word, "says": "No."}}).to_string();
+        yard.answer("TypeSession", &refused("question_changed"));
+        keys(cx);
+        assert_eq!(
+            type_said(&view, cx),
+            "Not sent: the screen asks something new. Look, then press again."
+        );
+        assert!(typing(&view, cx));
+        assert_eq!(typed_calls(&yard, 1, cx), ["a"]);
+        yard.answer("TypeSession", &refused("another"));
+        keys(cx);
+        assert_eq!(type_said(&view, cx), "No.");
+        assert!(typing(&view, cx));
+
+        // The next that goes through takes the words away.
+        yard.answer("TypeSession", r#"{"result": {}}"#);
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.simulate_keystrokes("d");
+        assert_eq!(typed_calls(&yard, 3, cx), ["a", "a", "d"]);
+        assert_eq!(type_said(&view, cx), "");
+
+        yard.answer("TypeSession", &refused("program_ended"));
+        keys(cx);
+        assert!(!typing(&view, cx));
+        assert!(type_said(&view, cx).starts_with("The program in this pane has ended."));
+        assert_eq!(yard.asked("TypeSession").len(), 4);
+
+        type_on(&view, cx);
+        assert_eq!(type_said(&view, cx), "");
+        yard.answer_nothing("TypeSession");
+        keys(cx);
+        assert!(!typing(&view, cx));
+        assert_eq!(
+            type_said(&view, cx),
+            "The yard did not answer. Look at the pane before you type again."
+        );
+        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.run_until_parked();
+        assert_eq!(yard.asked("TypeSession").len(), 5);
+    }
+
+    /// Each thing that ends typing, without a word where the person did it.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn typing_ends_when_the_pane_is_another_or_out_of_sight(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_to_type(&yard, &["$ "], cx);
+        let beat = |program: Option<&str>| match program {
+            Some(program) => json!({"at": 50, "program": program}).to_string(),
+            None => json!({"at": 50}).to_string(),
+        };
+        // A frame says nothing of the program, and a beat with the same one
+        // changes nothing.
+        type_on(&view, cx);
+        yard.screen_says(&crate::fake::screen_frame(40, None, "more"));
+        yard.screen_says(&beat(Some(PROGRAM)));
+        wait(cx, "the frame", |cx| {
+            screen_text(&view, cx)[0].contains("more")
+        });
+        assert!(typing(&view, cx));
+        // Another program, or none.
+        for program in [Some("4711.9"), None] {
+            yard.screen_says(&beat(program));
+            wait(cx, "typing ended", |cx| !typing(&view, cx));
+            assert!(type_said(&view, cx).starts_with("The program in this pane has ended."));
+            assert_eq!(drawn(cx, "screen type"), program.is_some());
+            yard.screen_says(&beat(Some(PROGRAM)));
+            wait(cx, "the program back", |cx| {
+                view.read_with(cx, |v, _| {
+                    v.screen_open.as_ref().unwrap().typeable() == Some(PROGRAM)
+                })
+            });
+            type_on(&view, cx);
+        }
+
+        // Ten minutes without a key, and no less.
+        cx.executor().advance_clock(typing::IDLE / 2);
+        cx.simulate_keystrokes("a");
+        cx.executor()
+            .advance_clock(typing::IDLE - Duration::from_secs(1));
+        assert!(typing(&view, cx));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        assert!(!typing(&view, cx));
+
+        // The keys to the search box, whose own they are.
+        type_on(&view, cx);
+        view.update_in(cx, |v, window, cx| v.toggle_search(window, cx));
+        assert!(!typing(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(overlay_screen(&view, cx), Some("yardmaster".into()));
+
+        // The stream lost, and the window hidden.
+        type_on(&view, cx);
+        yard.cut_screens();
+        wait(cx, "the cut", |cx| !typing(&view, cx));
+        assert!(!drawn(cx, "screen type"));
+        cx.executor().advance_clock(screen::READ_AGAIN);
+        wait(cx, "the stream again", |cx| drawn(cx, "screen type"));
+        type_on(&view, cx);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        assert!(!typing(&view, cx));
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        wait(cx, "the stream once more", |cx| drawn(cx, "screen type"));
+
+        // The screen shut.
+        type_on(&view, cx);
+        click_on(cx, "screen close");
+        assert_eq!(overlay_screen(&view, cx), None);
+        assert!(line_focused(&view, cx));
+        cx.simulate_input("mine");
+        assert_eq!(typed_calls(&yard, 1, cx), ["a"]);
+    }
+
+    /// Typing is offered where the stream names a program, begins once the
+    /// system's unlock is passed, and says why it does not on a device whose
+    /// channel is not sealed.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn typing_begins_past_the_unlock_alone(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_to_type(&yard, &["$ "], cx);
+        unlock_as(&view, cx, true, false);
+        cx.simulate_keystrokes("secondary-shift-k");
+        assert!(!typing(&view, cx));
+        cx.simulate_keystrokes("x enter");
+        assert!(yard.asked("TypeSession").is_empty());
+
+        // With no unlock on the system the name is typed back.
+        unlock_as(&view, cx, false, false);
+        click_on(cx, "screen type");
+        assert!(!typing(&view, cx) && drawn(cx, "screen type name"));
+        cx.simulate_input("yard");
+        cx.simulate_keystrokes("enter");
+        assert!(!typing(&view, cx));
+        assert_eq!(
+            type_said(&view, cx),
+            "That is not the name. Type yardmaster."
+        );
+        // Esc shuts the field and leaves the screen.
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "screen type name"));
+        assert_eq!(overlay_screen(&view, cx), Some("yardmaster".into()));
+        click_on(cx, "screen type");
+        cx.simulate_input("yardmaster");
+        cx.simulate_keystrokes("enter");
+        assert!(typing(&view, cx) && !drawn(cx, "screen type name"));
+        assert!(yard.asked("TypeSession").is_empty());
+        cx.simulate_keystrokes("x");
+        assert_eq!(typed_calls(&yard, 1, cx), ["x"]);
+
+        // A yard from before the call names no program, and has no button.
+        yard.screen(&[whole_screen(&["$ ".into()])]);
+        view.update_in(cx, |v, window, cx| {
+            v.open_screen("assembly".into(), window, cx)
+        });
+        wait(cx, "assembly's screen", |cx| {
+            screen_standing(&view, cx).0 == "live"
+        });
+        assert!(!drawn(cx, "screen type"));
+        cx.simulate_keystrokes("secondary-shift-k");
+        assert!(!typing(&view, cx));
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_device_that_is_not_sealed_is_told_why_it_may_not_type(cx: &mut TestAppContext) {
+        let far = Yard::start_tcp();
+        let (view, cx) = opened_to_type(&far, &["$ "], cx);
+        click_on(cx, "screen type");
+        assert!(!typing(&view, cx));
+        assert_eq!(
+            type_said(&view, cx),
+            "Typing needs a sealed device. Pair this one again with the yard's QR code."
+        );
+        cx.simulate_keystrokes("x");
+        assert!(far.asked("TypeSession").is_empty());
     }
 
     /// Whatever stood in the main area gives way to a session's screen and
@@ -28139,6 +28602,7 @@ yardr.dev
         let window = [
             format!("{SECONDARY}+[ · {SECONDARY}+]"),
             format!("{SECONDARY}+k"),
+            format!("{SECONDARY}+shift+k"),
             format!("{SECONDARY}+y"),
             format!("{SECONDARY}+1–9"),
             format!("{SECONDARY}+,"),
@@ -43034,6 +43498,21 @@ yardr.dev
         click_on(cx, "talk screen yardmaster");
         wait(cx, "the screen", |cx| drawn(cx, "screen pane yardmaster"));
         under(cx, 24, "a session's screen", &|cx| {
+            click_on(cx, "screen close")
+        });
+        yard.screen(&[crate::fake::screen_program(
+            &whole_screen(&["$ ".into()]),
+            PROGRAM,
+        )]);
+        unlock_as(&view, cx, true, true);
+        click_on(cx, "talk screen yardmaster");
+        // The stand-in yard on Windows is one that no key goes to.
+        if cfg!(unix) {
+            wait(cx, "the button", |cx| drawn(cx, "screen type"));
+            click_on(cx, "screen type");
+            assert!(drawn(cx, "screen ring"));
+        }
+        under(cx, 25, "a screen typed into", &|cx| {
             click_on(cx, "screen close")
         });
     }

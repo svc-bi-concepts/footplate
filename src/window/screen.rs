@@ -5,6 +5,7 @@
 //! `SessionScreen`, parsed by [`crate::ansi`], wherever that stream does not
 //! open.
 
+use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 
 use super::Footplate;
 use super::agents::mono_share;
+use super::typing::{Naming, Typing, typing_words};
 use crate::ansi::{self, Color, Span};
 use crate::api;
 use crate::grid::Grid;
@@ -83,6 +85,24 @@ pub(crate) struct ScreenOpen {
     /// any more. A wait that ended with the window out of view stays here
     /// until it is in view again.
     next: Option<Task<()>>,
+    /// What this one screen is known by to what comes back to it later: one
+    /// opened or refreshed since is another.
+    pub(super) same: Rc<()>,
+    /// The program in front in the pane, by the stream's last word of it.
+    pub(super) program: Option<String>,
+    /// The keys are the pane's, while they are.
+    pub(super) typing: Option<Typing>,
+    /// The name is asked for, or the system's unlock, before they are.
+    pub(super) naming: Option<Naming>,
+    pub(super) unlocking: bool,
+    /// Keys are with the yard, from typing that may have ended since: no more
+    /// are sent until it answers.
+    pub(super) type_out: bool,
+    /// The last call's start, even if typing was stopped while it was out.
+    /// The next call starts at least 100 ms after it.
+    pub(super) type_started: Option<Instant>,
+    /// What the head says of typing that was stopped or not begun.
+    pub(super) said: Option<String>,
 }
 
 impl ScreenOpen {
@@ -100,7 +120,27 @@ impl ScreenOpen {
             live: None,
             grid: Grid::default(),
             next: None,
+            same: Rc::default(),
+            program: None,
+            typing: None,
+            naming: None,
+            unlocking: false,
+            type_out: false,
+            type_started: None,
+            said: None,
         }
+    }
+
+    pub(super) fn is(&self, same: &Rc<()>) -> bool {
+        Rc::ptr_eq(&self.same, same)
+    }
+
+    /// The program keys may go to now: the one the stream names, while the
+    /// screen is followed.
+    pub(super) fn typeable(&self) -> Option<&str> {
+        (self.live.is_some() && self.standing == Standing::Live)
+            .then_some(self.program.as_deref())
+            .flatten()
     }
 
     /// Whether this answer is to the newest thing asked of this open screen.
@@ -169,6 +209,8 @@ impl Drop for Live {
 
 /// What the stream's thread tells the window.
 enum Told {
+    /// The program in front in the pane, or that none may be typed to.
+    Program(Option<String>),
     /// A frame, with the screen's columns and rows where it draws all of it.
     Frame(Option<(usize, usize)>, Vec<u8>),
     /// The session ended, in the yard's words.
@@ -198,12 +240,21 @@ impl Pace {
 }
 
 /// Reads the stream until it ends or the window lets it go, and tells what
-/// comes. A beat has nothing to show: it says that the stream lives, and how
-/// late it is.
+/// comes. A beat has nothing to show: it says that the stream lives, how
+/// late it is and, as the first line does, which program is in front.
 fn follow(lines: api::ScreenLines, tell: &async_channel::Sender<Told>) {
     let opened = Instant::now();
     let mut pace = Pace::default();
+    let mut first = true;
     for line in lines {
+        if let Ok(line) = &line
+            && (std::mem::take(&mut first) || line.beat())
+            && tell
+                .send_blocking(Told::Program(line.program.clone()))
+                .is_err()
+        {
+            return;
+        }
         let told = match line {
             Ok(api::ScreenLine {
                 ended: Some(why), ..
@@ -405,6 +456,7 @@ impl Footplate {
     /// yard that refused a screen as a request come down the link from its
     /// edge is not asked again: the pane says where the screen is read.
     pub(crate) fn read_screen(&mut self, cx: &mut Context<Self>) {
+        self.end_typing(None, cx);
         let on_the_yard = self.model.as_ref().is_some_and(|m| m.screen_on_the_yard());
         let Some(open) = self.screen_open.as_mut() else {
             return;
@@ -436,7 +488,8 @@ impl Footplate {
     /// The window is out of view: its stream is let go, open or only asked
     /// for, and asked for again when the window is seen again. What is shown
     /// stands.
-    pub(crate) fn screen_out_of_view(&mut self) {
+    pub(crate) fn screen_out_of_view(&mut self, cx: &mut Context<Self>) {
+        self.end_typing(None, cx);
         let Some(open) = self
             .screen_open
             .as_mut()
@@ -447,6 +500,7 @@ impl Footplate {
         if open.live.take().is_some() {
             open.ask = Ask::Again;
         }
+        open.program = None;
         open.asking = false;
         self.screen_read = self.screen_read.wrapping_add(1);
         open.request = self.screen_read;
@@ -566,8 +620,13 @@ impl Footplate {
             return;
         };
         let (mut drew, mut over) = (false, None);
+        let mut programs = Vec::new();
         for told in told {
             match told {
+                Told::Program(program) => {
+                    programs.push(program);
+                    continue;
+                }
                 Told::Frame(Some((cols, rows)), bytes) => open.grid.full(cols, rows, &bytes),
                 Told::Frame(None, bytes) => open.grid.frame(&bytes),
                 last => {
@@ -587,10 +646,17 @@ impl Footplate {
             open.ask = Ask::Again;
             self.stand_screen(screen, cx);
         }
+        for program in programs {
+            self.program_told(program, cx);
+        }
+        if over.is_some() {
+            self.end_typing(None, cx);
+        }
         let Some(open) = self.screen_open.as_mut().filter(|_| over.is_some()) else {
             return;
         };
         open.live = None;
+        open.program = None;
         match over {
             Some(Told::Ended(why)) => {
                 open.standing = Standing::Ended(why);
@@ -616,7 +682,7 @@ impl Footplate {
                 cx.notify();
                 self.ask_screen_later(cx);
             }
-            Some(Told::Frame(..)) | None => {}
+            Some(Told::Program(_) | Told::Frame(..)) | None => {}
         }
     }
 
@@ -640,6 +706,9 @@ impl Footplate {
             scroll.scroll_to_bottom();
         }
         open.shown = Shown::Here(screen);
+        if let Some(typing) = open.typing.as_mut() {
+            typing.fresh = true;
+        }
         cx.notify();
     }
 
@@ -746,11 +815,19 @@ impl Footplate {
             false => self.reconnect_head(dark, cx),
         };
         let session = open.session.clone();
-        div()
+        let body = div()
             .debug_selector({
                 let session = session.clone();
-                move || format!("screen pane {session}")
+                move || format!("screen body {session}")
             })
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .p_4()
+            .flex()
+            .child(self.screen_lines(open, dark, window, cx));
+        self.typing_focus(open, div())
+            .debug_selector(move || format!("screen pane {session}"))
             .flex_1()
             .min_w_0()
             .h_full()
@@ -760,34 +837,42 @@ impl Footplate {
             .text_color(dark.text)
             .child(self.screen_head(open, dark, cx))
             .children(reconnecting)
-            .child(
-                div()
-                    .debug_selector(move || format!("screen body {session}"))
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .p_4()
-                    .flex()
-                    .child(self.screen_lines(open, dark, window, cx)),
-            )
+            .child(self.typing_body(open, dark, body, cx))
     }
 
-    /// The head: the name, what [`Standing`] says, Refresh where the screen
-    /// is not followed, and the close button last.
+    /// The head: the name, what is said of typing or else what [`Standing`]
+    /// says, Type where the pane takes keys, Refresh where the screen is not
+    /// followed, and the close button last.
     fn screen_head(&self, open: &ScreenOpen, dark: Palette, cx: &mut Context<Self>) -> Div {
         let session = open.session.clone();
         let mut said = div().flex_1().min_w_0();
-        if let Some((words, why)) = open.standing.words() {
-            // In a narrow window the words are cut before the name is: the
+        let standing = open.standing.words();
+        let words = match (&open.said, &open.typing) {
+            // That the screen is not the pane's now is said before it.
+            (Some(said), _) => Some(match standing {
+                Some((words, why)) if open.standing != Standing::Live => {
+                    (format!("{words}  ·  {said}"), why, dark.warn)
+                }
+                _ => (said.clone(), None, dark.warn),
+            }),
+            (None, Some(_)) => Some((typing_words(), None, dark.text)),
+            (None, None) => standing.map(|(words, why)| (words.to_string(), why, dark.faint)),
+        };
+        if let Some((words, why, color)) = words {
+            // In a narrow window the words are cut before the name is, those of
+            // typing after two lines, which the head has the height for: the
             // pointer has them whole.
-            let tip = why.unwrap_or(words).to_string();
+            let tip = why.unwrap_or(&words).to_string();
             said = said.child(
                 div()
                     .id("screen standing")
                     .debug_selector(|| "screen standing".to_string())
-                    .truncate()
+                    .map(|words| match open.said.is_some() {
+                        true => words.line_clamp(2).text_ellipsis(),
+                        false => words.truncate(),
+                    })
                     .text_sm()
-                    .text_color(dark.faint)
+                    .text_color(color)
                     .tooltip(move |window, cx| {
                         Tooltip::new(tip.clone())
                             .max_w(rems(TIP_MAX))
@@ -816,6 +901,7 @@ impl Footplate {
                     .child(open.session.clone()),
             )
             .child(said)
+            .children(self.typing_controls(open, dark, cx))
             .when(open.standing != Standing::Live, |head| {
                 head.child(
                     div()
@@ -892,6 +978,9 @@ impl Footplate {
                     .into_any_element();
             }
         };
+        Self::typing_caret_gone(open, cx);
+        // Solid, as a terminal draws the cursor of a window that has the keys.
+        let solid = open.typing.is_some() && self.front;
         let mut face = window.text_style();
         let mono = select::mono(cx);
         if let Some(mono) = mono.as_ref() {
@@ -919,6 +1008,9 @@ impl Footplate {
                 row = row.child(StyledText::new(" ").with_runs(vec![face.to_run(1)]));
             }
             for span in line {
+                let mut span = span.clone();
+                span.style.inverse ^= solid && span.style.cursor;
+                let span = &span;
                 let (fg, bg) = tints(span, &dark);
                 let mut cell = div().flex_none();
                 if let Some(bg) = bg {
@@ -934,14 +1026,16 @@ impl Footplate {
                 // does not have the keys. It takes no room, so the row is
                 // as wide with it as without.
                 if span.style.cursor {
-                    cell = cell.relative().child(
-                        div()
-                            .debug_selector(|| "screen cursor".to_string())
-                            .absolute()
-                            .inset_0()
-                            .border_1()
-                            .border_color(fg),
-                    );
+                    cell = cell
+                        .relative()
+                        .child(
+                            div()
+                                .debug_selector(|| "screen cursor".to_string())
+                                .absolute()
+                                .inset_0()
+                                .when(!solid, |cursor| cursor.border_1().border_color(fg)),
+                        )
+                        .children(Self::typing_cursor(open, dark, cx));
                 }
                 row = row.child(cell);
             }
@@ -1016,6 +1110,8 @@ mod tests {
         lines.set_quiet(Duration::from_millis(50)).unwrap();
         let (tell, told) = async_channel::unbounded();
         follow(lines, &tell);
+        // Its first line names no program, as an older yard's.
+        assert!(matches!(told.try_recv(), Ok(Told::Program(None))));
         assert!(matches!(
             told.try_recv(),
             Ok(Told::Frame(Some((80, 24)), bytes)) if bytes == b"hi"

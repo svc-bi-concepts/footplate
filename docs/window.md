@@ -371,7 +371,8 @@ The rail and the list stay beside it and can be used; a bead opened at full
 width and the Work page have no list, and the screen has all the room. Its
 close button, at the top right, and `esc` shut it, and what stood there
 before stands again, with the keys where they were. Choosing another row or
-view shuts it too. No key goes to the pane. A crew member that waits at a prompt in its pane is named at the
+view shuts it too. No key goes to the pane until you
+[turn typing on](#typing-into-the-pane). A crew member that waits at a prompt in its pane is named at the
 top of the list, whichever list is open, and over the first run, which has no
 list, once the yard answers: `yardmaster waits at a prompt in its pane`, with Screen at its
 right. The row cannot be put away: it goes when the member waits no longer,
@@ -379,7 +380,8 @@ and none stands while the yard is away.
 
 The screen is live where the yard streams it (`GET /user/screen`): each change
 shows as the pane makes it, the cursor is a hollow box, and the head says
-`Watching live. Keys go nowhere`. The yard streams every pane as 400 columns
+`Watching live. Keys go nowhere`, or while you type `Your keys go to the pane`
+over a solid cursor. The yard streams every pane as 400 columns
 by 120 rows, and what the session never wrote to is not drawn. Where the yard
 does not stream it (an older yard, one that watches as many as it will, a
 refusal of any kind) the pane is read by `SessionScreen` instead, again two
@@ -415,6 +417,43 @@ the screen is read on the yard's machine, in no red, and is asked no more;
 the Screen goes from the window. The yard's other refusals are shown as they
 come, in red, wrapped to the pane's width and scrolled where the window is
 too short for them.
+
+##### Typing into the pane
+
+While the Screen is live and the yard names the program in the pane, its head
+has **Type** (`cmd+shift+k`, `ctrl+shift+k` on Linux). It asks for the system's
+unlock once; where the system has none, a field in the head asks for the name
+the head shows, and Enter begins. Then a ring stands round the screen and every
+key goes to the pane, Esc, Tab, the arrows and Ctrl with a letter too, until
+you press **Stop** or the same key. Text goes as you finish composing it, an
+input method's and an accent's alike. On a Mac Option types the sign behind the
+key where that is a plain one (`@`, `[`, `|`) and is Alt for the rest, and the
+keys with Cmd stay the window's. Paste is `cmd+v` (`ctrl+shift+v` on Linux), one
+line of up to 8 KiB, sent whole.
+
+Typing also ends, and what was not sent yet is dropped, when the Screen shuts,
+the window is hidden, the stream is lost, the program in the pane ends or gives
+way to another, something else in footplate takes the keys (the search box), or
+ten minutes pass without a key. Another application in front of footplate does
+not end it: the ring goes quiet and the cursor hollow until you are back.
+
+The yard looks at the pane before it types, and refuses a key pressed on a
+question that came up in the last moment. The head says what was not sent and
+why, and drops the keys behind it:
+
+- `Not sent: the screen asks something new. Look, then press again.`
+- `Not sent: the program is not taking keys.`
+- `Write to them by mail: it is kept there.`: text for a crew member goes as
+  mail, and the pane takes answers to what it asks.
+- `Only one line can be pasted here.` and `That is too long to paste here.`
+- `The program in this pane has ended. Some of your text may be on the shell's
+  line.` Typing is off.
+- `The yard did not answer. Look at the pane before you type again.` Typing is
+  off, and nothing is sent again by itself.
+
+A device paired without the sealed channel has the button too, and a press
+says: `Typing needs a sealed device. Pair this one again with the yard's QR
+code.` A yard from before typing names no program, so its Screen has no button.
 
 A conversation opens on its newest fifty mails. Towards its top the fifty
 before are read and put in above, and the mail in view stays where it is;
@@ -909,6 +948,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `⌘O` (`Ctrl+O` on Linux and Windows), where **Open ↗** stands in a proved Pages pane and the note box is not focused | opens the selected kept page at its host in the system browser |
 | `cmd+shift+m` (`ctrl+shift+m` on Linux), a click on the model beside the line, in a crew member's conversation, in the operator's window | opens the menu of [what the member runs on](#switching-what-a-crew-member-runs-on): the arrows move, Enter picks or opens a list, `esc` leaves. In the popover of a pick, Enter is Switch and `esc` cancels; Tab goes to its fields and on from one to the next, and Enter or an arrow on a field opens its list |
 | `cmd+shift+y` (`ctrl+shift+y` on Linux), "Config" in the menu of the yard's chip, in every window with a yard open | opens [the yard's Config](#config) on the entry last shown and asks the yard again. Click any other rail item or use its key to go straight there. `esc` or the key again goes back |
+| `cmd+shift+k` (`ctrl+shift+k` on Linux), a click on "Type" or "Stop", in an open Screen that is live | turns [typing into the pane](#typing-into-the-pane) on, and off again |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
 | `cmd+q` (`ctrl+q` on Linux) | quits. On macOS closing the window hides footplate while the menu bar item is on, and quits while it is off; under sway or i3 closing keeps the window in the scratchpad while the tray's item is on and a tray draws it, and quits else; on any other Linux desktop closing quits too ([Closing the window](#closing-the-window)) |

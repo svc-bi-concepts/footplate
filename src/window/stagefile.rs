@@ -1096,6 +1096,7 @@ impl Footplate {
     /// The person goes elsewhere: a session's screen that stands in the main
     /// area shuts, and the editor is put away.
     pub(crate) fn leave_main(&mut self, cx: &mut Context<Self>) {
+        self.end_typing(None, cx);
         self.screen_open = None;
         self.put_editor_away(cx);
     }

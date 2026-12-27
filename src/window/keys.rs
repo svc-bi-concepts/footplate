@@ -19,6 +19,11 @@ pub(crate) fn key<A: Action>(keys: &str, action: A, context: Option<&str>, cx: &
 
 pub(crate) const CONTEXT: &str = "Footplate";
 
+/// While the keys are a pane's (`typing.rs`): nothing is bound here, so a key
+/// that is let through, as text or as an input method's own, does nothing of
+/// the window's.
+pub(crate) const TYPING_CONTEXT: &str = "FootplateTyping";
+
 /// The first run, inside the window's own context: Enter is its step's
 /// filled button. The code's field and a focused control have it first.
 pub(crate) const SETUP_CONTEXT: &str = "FootplateSetup";
@@ -555,6 +560,10 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         (
             format!("{SECONDARY}+k"),
             "searches beads, depots, lines and crew".into(),
+        ),
+        (
+            super::typing::typing_key(),
+            "types into the pane of an open Screen, and takes the keys back".into(),
         ),
         (
             format!("{SECONDARY}+y"),

@@ -814,7 +814,7 @@ The window, its state and the yard:
     asks whether the row's pane is in view asks it (whether the row's mail
     is marked read asks `row_covered`). The yard's stream is
     asked for first (`ask_screen`, `Client::screen_stream`): a thread reads it
-    (`follow`) into a bounded channel, `Live` holds it and ends it when
+    (`follow`, which tells the program in front too, `Told::Program`) into a bounded channel, `Live` holds it and ends it when
     dropped, `src/grid.rs` keeps its cells, and `Pace` says when its lines
     come too late, where another is asked for. Where the stream does not open
     the pane is read by `SessionScreen`, which `src/ansi.rs` parses, and again
@@ -982,6 +982,26 @@ The window, its state and the yard:
   - `src/window/state.rs`: what the window keeps beside the model: where a
     yard stood when it was left, what waits in the yards it follows, and
     what the switch and the settings are asking or doing.
+  - `src/window/typing.rs`: typing into the pane an open Screen shows
+    (`toggle_typing`, `TypeInPane` on `secondary-shift-k`, an application
+    action): `unlock_then` with `unlock::type_reason`, or the name typed back
+    in the head (`ask_name`, `ScreenOpen::naming`), then `begin_typing`, where
+    the Screen is the same (`ScreenOpen::same`) and still tells the program it
+    told at the press (`typeable`). While `ScreenOpen::typing` is some the
+    window's keys are the pane's: `Footplate::pane_focus` has the focus, the
+    root's context is `keys::TYPING_CONTEXT`, which binds nothing, an
+    interceptor of all keystrokes takes the named keys and those with Ctrl or
+    Alt (`key_typed`, by the plain rule `taken`, whose names are the yard's),
+    and text comes by the input handler `PaneText`, whose text in progress is
+    drawn at the cursor. `send_typed` sends what waits (`Waiting`) by
+    `Client::type_session`: one call out at a time, `BETWEEN` apart, a paste
+    alone, with the marks (`mark`, the yard's `RowMark`, held to
+    `src/fixtures/type-rows.json`) of the rows that had stood `SHOWN_BEFORE`
+    as the first key was pressed (`Seen`, noted by `sync_typing` at a frame's
+    start). `stopped` is the head's words for each answer, kept in
+    `ScreenOpen::said`. `end_typing` is the one ending; whatever lets the
+    stream go, shuts the Screen or takes the focus calls it or is seen by
+    `sync_typing`. What is typed has no `Debug` and goes in no log.
   - `src/window/ui.rs`: the small pieces the window draws with: glyphs (the
     rail's icons and the menu's by `line_glyph`, in one line of `RAIL_LINE`), the
     band of its top (`ui::band`), a code or key to type elsewhere
@@ -1786,7 +1806,8 @@ Setup, release and tests:
   `Yard::prune` a hook event's stored body, base64 as Go writes bytes, or
   its being gone; a call nothing was scripted for says `no such method`, as
   the listener says to a caller that is not the operator.
-- `src/fixtures/`: `shot-page.png`, the terminal screens and
+- `src/fixtures/`: `shot-page.png`, the terminal screens, yardr's rows with
+  their marks (`type-rows.json`, copied from its repository) and
   `page-cage.html`, the page cage proof's fixture.
 
 ## Where to start

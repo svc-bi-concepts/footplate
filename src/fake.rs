@@ -257,6 +257,14 @@ pub fn screen_frame(at: u64, full: Option<(usize, usize)>, text: &str) -> String
     line.to_string()
 }
 
+/// `line` of that stream with the program in front in the pane, as the yard
+/// names it on the first line and on each beat (a line with `at` alone).
+pub fn screen_program(line: &str, program: &str) -> String {
+    let mut line: Value = serde_json::from_str(line).unwrap();
+    line["program"] = program.into();
+    line.to_string()
+}
+
 /// A typed code's redemption under way, as the yard holds it between the
 /// steps: the id it answered the start with, its half of the run, and
 /// whether the device's confirmation held.

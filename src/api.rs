@@ -7436,6 +7436,33 @@ impl Client {
         self.lines(&path, SCREEN_QUIET, false)
     }
 
+    /// Types into the pane of a running session, as the operator, who passed
+    /// the system's unlock as typing was turned on. One try, whatever comes of
+    /// it: a yard that replaces itself is not asked again as [`Client::call`]
+    /// asks, since a key typed twice may answer twice, and one that got no
+    /// answer may have been typed. No error of this call repeats what was
+    /// typed or answered.
+    pub fn type_session(&self, session: &str, typed: &PaneKeys) -> Result<PaneTyped> {
+        let keys: Vec<Value> = typed
+            .keys
+            .iter()
+            .map(|key| match key {
+                PaneKey::Text(text) => json!({ "text": text }),
+                PaneKey::Key(key) => json!({ "key": key }),
+            })
+            .collect();
+        let args = json!({ "session": session, "typing": {
+            "kind": if typed.sentence { "sentence" } else { "key" },
+            "unlocked": true,
+            "program": typed.program,
+            "rows": &*typed.rows,
+            "keys": keys,
+        }});
+        let reply = self.call_once("TypeSession", &args, TYPE_TIMEOUT)?;
+        serde_json::from_value(reply.result.unwrap_or_else(|| json!({})))
+            .map_err(|_| Error::Protocol("TypeSession: the answer cannot be read".into()))
+    }
+
     /// Opens the stream at `path`, whose every line is one `T`. Where
     /// `again`, one the yard is slow to answer is asked for once more.
     fn lines<T>(&self, path: &str, quiet: Duration, again: bool) -> Result<Lines<T>> {
@@ -7860,6 +7887,10 @@ pub type ScreenLines = Lines<ScreenLine>;
 /// seconds on a screen that stands still.
 pub const SCREEN_QUIET: Duration = Duration::from_secs(15);
 
+/// How long the yard's answer to keys typed into a pane is waited for: it may
+/// wait two seconds itself for the program to read what came before.
+const TYPE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// One line of the stream of a session's screen: a frame, a beat with none,
 /// or the last, which says why there are no more.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -7882,13 +7913,55 @@ pub struct ScreenLine {
     /// The session is over, or shows no more, and why, for a person.
     #[serde(default)]
     pub ended: Option<String>,
+    /// The program in front in the pane, which [`Client::type_session`] names,
+    /// on the first line and on a beat ([`ScreenLine::beat`]). None there
+    /// says that nothing may be typed into the pane now, and a yard from
+    /// before the call never names one.
+    #[serde(default)]
+    pub program: Option<String>,
 }
 
 impl ScreenLine {
+    /// Whether the line is a beat, which says what program is in front, or
+    /// that none may be typed to. A frame past the first says neither.
+    pub fn beat(&self) -> bool {
+        self.frame.is_none() && self.ended.is_none()
+    }
+
     /// The frame's bytes, where the line carries one that can be read.
     pub fn frame(&self) -> Option<Vec<u8>> {
         BASE64.decode(self.frame.as_deref()?).ok()
     }
+}
+
+/// What [`Client::type_session`] types, and what the window showed as it was
+/// typed (docs/api.md of the yardr repository, "Typing into a session's
+/// pane"). It has no `Debug`, nor has [`PaneKey`]: what a person types is
+/// written nowhere.
+pub struct PaneKeys {
+    /// A text written first and sent whole, and not keys as they are pressed.
+    pub sentence: bool,
+    /// The program that was in front as typing began.
+    pub program: String,
+    /// The mark of each row the window showed a moment before the first key.
+    pub rows: Arc<[String]>,
+    pub keys: Vec<PaneKey>,
+}
+
+/// One thing to type: a run of text, or a key by the yard's name for it.
+pub enum PaneKey {
+    Text(String),
+    Key(String),
+}
+
+/// What became of the keys: none refused, or the check that stopped them, in
+/// the yard's word and in words for a person.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct PaneTyped {
+    #[serde(default)]
+    pub refused: Option<String>,
+    #[serde(default)]
+    pub says: Option<String>,
 }
 
 /// `value` as it stands in a request's query: what is no letter, digit or one
@@ -12967,6 +13040,56 @@ mod tests {
         assert_eq!(pairing.expires.as_str(), "2026-10-30T12:30:00Z");
         // An opening names no QR string: the state is read for it.
         assert_eq!(pairing.qr, None);
+    }
+
+    /// The call says what docs/api.md asks, is made once whatever comes of it,
+    /// a yard that replaces itself too, and what cannot be read of its answer
+    /// is not quoted.
+    #[test]
+    fn type_session_is_asked_once() {
+        let yard = Yard::start();
+        let typed = |sentence| PaneKeys {
+            sentence,
+            program: "4711.4720".into(),
+            rows: vec![String::new(), "9f86".to_string()].into(),
+            keys: vec![PaneKey::Text("ls".into()), PaneKey::Key("enter".into())],
+        };
+        yard.answer("TypeSession", r#"{"result": {}}"#);
+        let answer = yard.client().type_session("yardmaster", &typed(false));
+        assert_eq!(answer.unwrap(), PaneTyped::default());
+        assert_eq!(
+            yard.asked("TypeSession"),
+            [
+                json!({"session": "yardmaster", "typing": {"kind": "key", "unlocked": true,
+                "program": "4711.4720", "rows": ["", "9f86"],
+                "keys": [{"text": "ls"}, {"key": "enter"}]}})
+            ]
+        );
+        yard.answer(
+            "TypeSession",
+            r#"{"result": {"refused": "crew_text", "says": "by mail"}}"#,
+        );
+        let answer = yard.client().type_session("yardmaster", &typed(true));
+        let answer = answer.unwrap();
+        assert_eq!(answer.refused.as_deref(), Some("crew_text"));
+        assert_eq!(answer.says.as_deref(), Some("by mail"));
+        assert_eq!(yard.asked("TypeSession")[1]["typing"]["kind"], "sentence");
+
+        yard.answer_status(
+            "TypeSession",
+            503,
+            r#"{"error": {"code": "replacing", "message": "the yard is replacing itself"}}"#,
+        );
+        let answer = yard.client().type_session("yardmaster", &typed(false));
+        assert!(matches!(answer, Err(Error::Refused { .. })), "{answer:?}");
+        assert_eq!(yard.asked("TypeSession").len(), 3);
+        yard.answer("TypeSession", r#"{"result": {"refused": ["rm -rf"]}}"#);
+        let answer = yard.client().type_session("yardmaster", &typed(false));
+        assert!(!answer.unwrap_err().to_string().contains("rm"));
+        yard.answer_nothing("TypeSession");
+        let answer = yard.client().type_session("yardmaster", &typed(false));
+        assert!(crate::model::answer_lost(&answer.unwrap_err()));
+        assert_eq!(yard.asked("TypeSession").len(), 5);
     }
 
     #[test]

@@ -1224,6 +1224,7 @@ impl Footplate {
         self.opening += 1;
         // An open screen is asked for again by itself, and the yard shown
         // next may have a session of the same name.
+        self.end_typing(None, cx);
         self.screen_open = None;
         // Nor is the line at the foot, or the act it ends with, this yard's.
         self.crew_line = None;
@@ -2228,7 +2229,8 @@ impl Footplate {
                 // shows in red. The screen-stopped shot's yard answers
                 // the first read and refuses the next, which the
                 // window makes by itself, and the screen-live one's
-                // streams it. The screen-wide shot opens it
+                // streams it, for the two of typing too, which shot_typing
+                // poses. The screen-wide shot opens it
                 // too, whose
                 // pane is wider than the window, and which stands it
                 // scrolled to the end of its lines, as a swipe to the
@@ -2244,6 +2246,8 @@ impl Footplate {
                         | Ok("screen-stopped")
                         | Ok("screen-wide")
                         | Ok("screen-live")
+                        | Ok("screen-typing")
+                        | Ok("screen-typing-refused")
                 ) {
                     self.screen_open = Some(super::screen::ScreenOpen::new(
                         crate::shot::SCREEN_OPEN.to_string(),
@@ -2253,7 +2257,11 @@ impl Footplate {
                         self.screen_scroll
                             .set_offset(gpui::point(px(-1_000_000.), px(0.)));
                     }
+                    // Before the conversation's mail is read, which else is at
+                    // times marked read ahead of the first frame.
+                    self.sync_covered(cx);
                     self.read_screen(cx);
+                    self.shot_typing(cx);
                 }
                 // The yard answers: the away screen's details are shut,
                 // for the next time it is away.
@@ -5538,8 +5546,12 @@ impl Footplate {
         }
         // A session's screen stands in the place of all that follows, and
         // under what is above.
-        if self.screen_open.is_some() {
-            return self.shut_screen(window, cx);
+        if let Some(open) = &self.screen_open {
+            // A name asked for in its head is asked for no more first.
+            return match open.naming.is_some() {
+                true => self.end_typing(None, cx),
+                false => self.shut_screen(window, cx),
+            };
         }
         // The editor stands there too, under a refusal's words. Esc in its
         // field leaves the field, and what is typed stays: Cancel is what

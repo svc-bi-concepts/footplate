@@ -64,6 +64,12 @@ pub fn repo_file_reason(path: &str, depot: &str, yard: &str) -> String {
     format!("commit {path} to the repository of {depot} in {yard}")
 }
 
+/// What the system shows with its prompt for typing into a session's pane:
+/// whose, by the name the screen's head has, and in which yard.
+pub fn type_reason(name: &str, yard: &str) -> String {
+    format!("type into the pane of {name} in {yard}")
+}
+
 /// Whether the system offers the gate: macOS with a policy the person
 /// can pass, Linux with polkit answering and footplate's action
 /// installed, nothing elsewhere. Asked where a weighty card is drawn, and
@@ -357,6 +363,14 @@ mod mac {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_is_named_with_whose_pane_and_which_yard() {
+        assert_eq!(
+            type_reason("yardmaster", "home"),
+            "type into the pane of yardmaster in home"
+        );
+    }
 
     #[test]
     fn the_system_s_prompt_names_what_is_approved_and_in_which_yard() {

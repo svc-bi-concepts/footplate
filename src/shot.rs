@@ -479,6 +479,8 @@ pub const STATES: &[&str] = &[
     "screen-stopped",
     "screen-wide",
     "screen-live",
+    "screen-typing",
+    "screen-typing-refused",
 ];
 
 /// The states that write their own settings file, and refuse one that
@@ -3510,7 +3512,9 @@ fn populate(yard: &Yard, state: &str) {
         | "screen-refused"
         | "screen-stopped"
         | "screen-wide"
-        | "screen-live" => {
+        | "screen-live"
+        | "screen-typing"
+        | "screen-typing-refused" => {
             // The conversation reads over two days, with a mail in each
             // sender's group: the yardmaster shot shows the column, the
             // grouping and the separators.
@@ -3572,13 +3576,22 @@ fn populate(yard: &Yard, state: &str) {
                 );
             }
             // The same pane streamed, 400 columns by 120 rows as the yard
-            // streams any, and no more said of it.
-            if state == "screen-live" {
+            // streams any, with the program in front, and no more said of it.
+            // The refused one's yard types none of its keys.
+            if matches!(
+                state,
+                "screen-live" | "screen-typing" | "screen-typing-refused"
+            ) {
                 let mut text = String::from("\u{1b}[2J");
                 for (row, line) in SCREEN_SHOT.lines().enumerate() {
                     text.push_str(&format!("\u{1b}[{};1H{line}", row + 1));
                 }
-                yard.screen(&[crate::fake::screen_frame(0, Some((400, 120)), &text)]);
+                let frame = crate::fake::screen_frame(0, Some((400, 120)), &text);
+                yard.screen(&[crate::fake::screen_program(&frame, "4711.4720")]);
+                yard.answer(
+                    "TypeSession",
+                    r#"{"result": {"refused": "question_changed"}}"#,
+                );
             }
             // That pane read once, and its session ended by the next read,
             // which the window makes by itself.
@@ -10316,7 +10329,7 @@ mod tests {
                     assert_eq!(parsed.lines.len(), 51, "{state}");
                     assert!(parsed.width > 0, "{state}");
                 }
-                "screen-live" => {
+                "screen-live" | "screen-typing" | "screen-typing-refused" => {
                     // The same pane streamed: the frame it opens with draws
                     // as many lines as the read of it.
                     let mut lines = yard.client().screen_stream(SCREEN_OPEN).unwrap();
@@ -10324,6 +10337,7 @@ mod tests {
                     let mut grid = crate::grid::Grid::default();
                     grid.full(first.cols, first.rows, &first.frame().unwrap());
                     assert_eq!(grid.screen().lines.len(), 51, "{state}");
+                    assert!(first.program.is_some(), "{state}");
                 }
                 "screen-hosted" => {
                     // The yardmaster's six mails, as the window opens
