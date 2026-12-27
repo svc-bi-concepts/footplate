@@ -5779,6 +5779,40 @@ impl Footplate {
                         })
                     },
                 ),
+                Effect::Closes { from, until } => self.ask_in(
+                    session,
+                    cx,
+                    move |client, _| client.closes_told(from, until),
+                    move |this, told, cx| {
+                        this.change_in(session, cx, |m| {
+                            match told {
+                                Ok(told) => m.finished_mut().events_told(&told),
+                                Err(_) => m.finished_mut().events_failed(from, until),
+                            }
+                            Vec::new()
+                        })
+                    },
+                ),
+                Effect::FinishedBeads { beads } => self.ask_in(
+                    session,
+                    cx,
+                    move |client, _| {
+                        (beads.into_iter())
+                            .map(|id| {
+                                let read = client.bead(&id).ok();
+                                (id, read)
+                            })
+                            .collect::<Vec<_>>()
+                    },
+                    move |this, read, cx| {
+                        this.change_in(session, cx, |m| {
+                            for (id, bead) in &read {
+                                m.finished_mut().bead_told(id, bead.as_ref());
+                            }
+                            Vec::new()
+                        })
+                    },
+                ),
                 Effect::Timetable { from, until } => self.ask_in(
                     session,
                     cx,
@@ -6620,6 +6654,9 @@ impl Footplate {
         }
         self.shut_sheets();
         self.home_open = true;
+        if let Some(model) = &mut self.model {
+            model.finished_mut().refresh();
+        }
         self.bead_full = false;
         self.depot_panel = None;
         self.sheet_changed(cx);

@@ -21,6 +21,7 @@ use crate::api::{
     Peer, PrimeInputs, ProviderKind, ProviderStatus, Providers, Ran, Reaction, ReadyStage, Run,
     Secret, SourceGrant, Teammate, TelemetryPreview, Uninvited, User,
 };
+use crate::finished::{self, Finished};
 use crate::line_draft::{LineDraft, Step, place_words, saves_whole, stages_change};
 use crate::markdown;
 use crate::names;
@@ -2717,6 +2718,12 @@ pub enum Effect {
     /// `AckUserInbox` through a seq; answered to [`Model::acked`] or
     /// [`Model::ack_failed`].
     Ack { through: u64 },
+    /// The events after `from` through `until`, for the beads that closed;
+    /// answered to [`Finished::events_told`] or [`Finished::events_failed`].
+    Closes { from: u64, until: u64 },
+    /// `Bead` for each of these closed beads; answered to
+    /// [`Finished::bead_told`].
+    FinishedBeads { beads: Vec<String> },
     /// `Head`, then `Crew`; answered to [`Model::listed`].
     Crew,
     /// `Peers`; answered to [`Model::linked`].
@@ -4128,6 +4135,8 @@ pub struct Model {
     events_seen: u64,
     /// Why beads stand still, as the events told.
     waits: Waits,
+    /// The beads that closed without landing, for Work.
+    finished: Finished,
     /// The person's beads added or closed since they last had
     /// Timetable open, by bead: the rail's Lines badge counts them. By
     /// bead and not by event, so a bead added and closed counts once,
@@ -4301,6 +4310,7 @@ impl Model {
             flow_view,
             events_seen: state.head,
             waits: Waits::default(),
+            finished: Finished::from_head(state.head),
             ..Model::default()
         };
         m.sync_switches();
@@ -4639,6 +4649,10 @@ impl Model {
         m.timetable_looked = self.timetable_looked;
         // Why beads stood still stands too, until a newer word of them.
         m.waits = self.waits.clone();
+        // So does what was read of the closed beads, but for another history.
+        if head >= self.events_seen {
+            m.finished = self.finished.resumed(self.events_seen, head);
+        }
         if self.events_seen < head {
             effects.push(Effect::Timetable {
                 from: self.events_seen,
@@ -7174,6 +7188,7 @@ impl Model {
         self.flows = board;
         self.flows_too_old = false;
         self.flows_refused = None;
+        self.finished.refresh();
         let mut effects = self.follow_line_name();
         effects.extend(self.reselect());
         effects.extend(self.trailing(Read::Flows));
@@ -14021,6 +14036,7 @@ impl Model {
         let mut effects = Vec::new();
         self.events_seen = self.events_seen.max(e.seq);
         self.waits.hear(e);
+        self.finished.hear(e);
         // That the person read something is no news of the yard.
         if !matches!(e.kind.as_str(), "mail_read" | "notifications_read") {
             self.heard = self.heard.max(stamp(&e.at));
@@ -14824,6 +14840,32 @@ impl Model {
     /// Why the yard could not start the bead at `stage`, as its events told.
     pub fn wait_of(&self, bead: &str, stage: &str) -> Option<&Wait> {
         self.waits.at(bead, stage)
+    }
+
+    /// The reads Work needs for the beads that closed without landing, asked
+    /// as it shows: once for each refresh, which a new `Flows` and an opening
+    /// of Work are.
+    pub fn ask_finished(&mut self, now: DateTime<Utc>) -> Vec<Effect> {
+        let flows = &self.flows;
+        let landed = |bead: &str| {
+            (flows.depots.iter().flat_map(|depot| &depot.flows))
+                .any(|flow| flow.landings.iter().any(|at| at.bead == bead))
+        };
+        match self.finished.wanted(landed, now) {
+            Some(finished::Wanted::Events { from, until }) => {
+                vec![Effect::Closes { from, until }]
+            }
+            Some(finished::Wanted::Beads(beads)) => vec![Effect::FinishedBeads { beads }],
+            None => Vec::new(),
+        }
+    }
+
+    pub fn finished(&self) -> &Finished {
+        &self.finished
+    }
+
+    pub fn finished_mut(&mut self) -> &mut Finished {
+        &mut self.finished
     }
 
     /// How the seats of a group stand: as the flows say it of a stage it

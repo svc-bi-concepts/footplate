@@ -1106,3 +1106,53 @@ fn work_s_search_of_many_depots_takes_every_letter(cx: &mut TestAppContext) {
         "dxaine"
     );
 }
+
+/// `Flows` lists what landed alone, so a picked deliverable is read from the
+/// yard's `closed` events, and one given up is not done work.
+#[gpui::test]
+fn work_lists_what_landed_and_what_closed_in_another_final_stage(cx: &mut TestAppContext) {
+    let at = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
+    let stage = |name: &str, terminal: bool| json!({"stage": name, "terminal": terminal});
+    let flows = json!({"result": {"depots": [{"name": "demo-work", "flows": [
+        {"name": "code", "stages": [stage("new", false), stage("merged", true)],
+         "landings": [{"bead": "demo-work-land", "title": "Landed", "landed_at": at}]},
+        {"name": "deliverable", "type": "deliverable",
+         "stages": [stage("new", false), stage("picked", true), stage("dropped", true)]}
+    ]}]}});
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Head", r#"{"result": 40}"#);
+    yard.answer("Arrivals", &arrivals_board());
+    yard.answer("Flows", &flows.to_string());
+    for (seq, bead, stage) in [
+        (11, "demo-work-land", "merged"),
+        (12, "demo-work-pick", "picked"),
+        (13, "demo-work-drop", "dropped"),
+    ] {
+        yard.answer_for(
+            "Bead",
+            "bead",
+            bead,
+            &json!({"result": {
+                "id": bead, "title": bead, "stage": stage, "status": "closed"
+            }})
+            .to_string(),
+        );
+        yard.emit(
+            &json!({"seq": seq, "kind": "closed", "bead": bead, "at": at,
+                    "data": {"reason": stage}})
+            .to_string(),
+        );
+    }
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(1100.)));
+    cx.update(|window, cx| view.update(cx, |v, cx| v.show_work(window, cx)));
+    wait(cx, "the picked deliverable", |cx| {
+        drawn(cx, "work demo-work-pick")
+    });
+    assert!(drawn(cx, "work demo-work-land"));
+    assert!(!drawn(cx, "work demo-work-drop"));
+    // The landed one stood in `Flows`, so it was not read again.
+    let read = yard.asked("Bead");
+    assert_eq!(read.len(), 2, "{read:?}");
+}

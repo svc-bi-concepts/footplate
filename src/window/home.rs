@@ -5,7 +5,8 @@
 use super::ui::{Choice, Picker, SEARCH_AT, pane_head, select as kit_select, tip_words};
 use super::words::ALL_DEPOTS;
 use super::{Footplate, metrics};
-use crate::api::{FlowDepot, FlowStage};
+use crate::api::{FlowDepot, FlowLanding, FlowStage};
+use crate::finished::Done;
 use crate::model::{Outcome, waits};
 use crate::names;
 use crate::theme::{Palette, TYPE_BODY, TYPE_META, TYPE_TITLE};
@@ -675,6 +676,10 @@ enum Row {
 
 pub(super) struct Dashboard {
     depots: Vec<FlowDepot>,
+    /// What `depots` was made of: the yard's own, and the beads that closed
+    /// without landing, which stand in it beside the landings.
+    told: Vec<FlowDepot>,
+    finished: Vec<Done>,
     columns: [ListState; 2],
     rows: [Vec<Row>; 2],
     pub(super) filter: String,
@@ -699,6 +704,8 @@ impl Default for Dashboard {
     fn default() -> Self {
         Self {
             depots: vec![],
+            told: vec![],
+            finished: vec![],
             columns: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, px(60.))),
             rows: Default::default(),
             filter: String::new(),
@@ -722,14 +729,29 @@ impl Dashboard {
         }
     }
 
-    fn sync(&mut self, depots: &[FlowDepot], wide: bool) {
+    fn sync(&mut self, depots: &[FlowDepot], finished: Vec<Done>, wide: bool) {
         // A depot that is gone, or another yard's, is no filter.
         if !depots.is_empty() && !depots.iter().any(|depot| depot.name == self.filter) {
             self.filter.clear();
         }
-        if self.depots == depots && self.wide == wide && !self.rows[0].is_empty() {
+        if self.told == depots
+            && self.finished == finished
+            && self.wide == wide
+            && !self.rows[0].is_empty()
+        {
             return;
         }
+        self.told = depots.to_vec();
+        let mut depots = depots.to_vec();
+        for done in &finished {
+            let landings = &mut depots[done.depot].flows[done.flow].landings;
+            landings.push(FlowLanding {
+                bead: done.bead.clone(),
+                title: done.title.clone(),
+                landed_at: done.at.clone(),
+            });
+        }
+        self.finished = finished;
         let changed_layout = self.wide != wide || self.rows[0].is_empty();
         self.wide = wide;
         let mut sections: [Vec<Row>; 3] = Default::default();
@@ -803,7 +825,7 @@ impl Dashboard {
         sections[0].extend(running.into_iter().map(|(_, row)| row));
         recent.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         sections[2].extend(recent.into_iter().map(|(_, r)| r));
-        self.depots = depots.to_vec();
+        self.depots = depots;
         self.rows = Default::default();
         for (kind, items) in [Kind::Running, Kind::Queued, Kind::Done]
             .into_iter()
@@ -1300,6 +1322,10 @@ impl Footplate {
         };
         let entry = entry
             .id(SharedString::from(format!("work-{id}")))
+            .debug_selector({
+                let selector = format!("work {id}");
+                move || selector
+            })
             .when(selected, |el| {
                 el.text_color(p.link)
                     .when(active, |el| el.border_color(p.link))
@@ -1336,6 +1362,11 @@ impl Footplate {
             return;
         }
         let wide = self.work_width(window) >= 45. * f32::from(window.rem_size());
+        let now = chrono::Utc::now();
+        if let Some(model) = &mut self.model {
+            let effects = model.ask_finished(now);
+            self.run(effects, cx);
+        }
         let Some(model) = &self.model else {
             return;
         };
@@ -1353,7 +1384,8 @@ impl Footplate {
                 }
             });
         }
-        self.dashboard.sync(model.depots(), wide);
+        let finished = model.finished().done(model.depots(), now);
+        self.dashboard.sync(model.depots(), finished, wide);
         let mut names: Vec<_> = model.depots().iter().map(|d| d.name.clone()).collect();
         names.sort_unstable();
         let searchable = names.len() > SEARCH_AT;
