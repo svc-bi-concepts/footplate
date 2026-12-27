@@ -266,8 +266,8 @@
 # (docs/design/2026-12-16-footplate-fpfs-linux-page-view.md). Such an image
 # also gets bubblewrap for WebKit's sandbox, the docker profile that lets
 # bubblewrap make its namespaces (seccomp, AppArmor and the masked /proc
-# relaxed) and /dev/net/tun for the Linux page cage proof, and builds in a
-# volume of its own, so its build never lands in Debian 13's tree.
+# relaxed), and builds in a volume of its own, so its build never lands in
+# Debian 13's tree.
 set -e
 
 caller=$PWD
@@ -422,7 +422,7 @@ else
     image_tag=$(printf '%s' "$image" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
     name=${SHOT_CONTAINER:-footplate-shot-$suffix-$image_tag}
     target_vol=footplate-shot-target-$image_tag
-    docker_opts="--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined --device /dev/net/tun"
+    docker_opts="--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined"
     image_pkgs=" bubblewrap"
     image_bins=" bwrap"
 fi

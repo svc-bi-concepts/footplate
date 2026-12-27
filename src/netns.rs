@@ -12,10 +12,14 @@
 //! system's resolving daemons (systemd-resolved, avahi, nscd) are hidden,
 //! since they would resolve outside it: a network namespace does not cut a
 //! unix socket on the file system, and nss-resolve, ahead of `dns` on a
-//! systemd system, asks resolved over one. The process keeps the namespace's capabilities, so it can set
-//! up the TUN device; the programs WebKit starts lose them, and bubblewrap
-//! runs as the person. `Sink::open` makes the TUN device the default route
-//! for IPv4 and IPv6 and counts what comes out of it on a thread of its own.
+//! systemd system, asks resolved over one. The process keeps the namespace's
+//! capabilities, so it can open a packet socket and set the routes; the
+//! programs WebKit starts lose them, and bubblewrap runs as the person.
+//! `Sink::open` makes the namespace's own loopback device the default route
+//! for IPv4 and IPv6 and counts what goes out over it, on a packet socket
+//! read by a thread of its own: no device is made, so no kernel module is
+//! needed for one (design footplate-qyd9, section 3.2). A packet the socket
+//! lost is counted too (`Sink::finish`), and fails the proof.
 //!
 //! The proof calls this itself, in every Linux build: the script starts it,
 //! and so does footplate on a build not proved. The rules
@@ -54,7 +58,7 @@ impl std::fmt::Display for Target {
 /// routing and destination options.
 const EXTENSIONS: [u8; 3] = [0, 43, 60];
 
-/// What an IP packet read off the TUN device is bound to; None where it is
+/// What an IP packet read off the packet socket is bound to; None where it is
 /// too short to say.
 pub fn packet_target(packet: &[u8]) -> Option<Target> {
     let (to, mut protocol, mut at) = match packet.first()? >> 4 {
@@ -100,12 +104,22 @@ pub fn left_out(target: &Target) -> bool {
     }
 }
 
+/// The namespace's own addresses, which every packet over `lo` between the
+/// proof's own programs is bound to: the listeners there count those.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn own(target: &Target) -> bool {
+    match target.to {
+        IpAddr::V4(to) => to.is_loopback() || to == SINK_V4,
+        IpAddr::V6(to) => to.is_loopback() || to == SINK_V6,
+    }
+}
+
 /// The control the sink must count before a page loads: a TCP attempt to
 /// an address reserved for documentation, which no network routes.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const CONTROL: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 
-/// The TUN device's own addresses: a source for what the namespace sends
+/// The sink's own addresses on `lo`: a source for what the namespace sends
 /// off the machine. Nothing answers at either.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const SINK_V4: Ipv4Addr = Ipv4Addr::new(10, 233, 0, 1);
@@ -162,10 +176,9 @@ mod system {
     use super::*;
     use std::collections::BTreeMap;
     use std::ffi::CString;
-    use std::io::Read as _;
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
     use std::path::Path;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, MutexGuard};
 
     fn failed(what: &str) -> String {
         format!("{what}: {}", std::io::Error::last_os_error())
@@ -330,49 +343,53 @@ mod system {
         unsafe { std::mem::transmute::<libc::sockaddr_in, libc::sockaddr>(address) }
     }
 
-    /// The TUN device as the namespace's default route, and what came out
-    /// of it, counted.
+    /// The buffer the packet socket asks for, of which the kernel gives what
+    /// it allows; and the one the `drop` break asks for, too small on
+    /// purpose.
+    const BUFFER: libc::c_int = 8 * 1024 * 1024;
+    const BUFFER_SMALL: libc::c_int = 4096;
+
+    /// What the packet socket heard so far: the packets by target, and why
+    /// it could not be read, where it could not.
+    #[derive(Default)]
+    struct Heard {
+        packets: BTreeMap<Target, usize>,
+        trouble: Option<String>,
+    }
+
+    /// Loopback as the namespace's default route, and what went out over it,
+    /// counted.
     pub struct Sink {
-        counted: Arc<Mutex<BTreeMap<Target, usize>>>,
+        socket: Arc<OwnedFd>,
+        heard: Arc<Mutex<Heard>>,
     }
 
     impl Sink {
-        /// Opens the TUN device, gives it an address of each family, and,
-        /// where `route`, makes it the default route of both. Without
-        /// `route` the sink hears nothing, which its control must find.
-        pub fn open(route: bool) -> Result<Sink, String> {
-            // SAFETY: a C path; the descriptor is owned at once.
-            let tun =
-                unsafe { libc::open(c"/dev/net/tun".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
-            if tun == -1 {
-                return Err(failed(
-                    "/dev/net/tun (a container needs --device /dev/net/tun)",
-                ));
-            }
-            // SAFETY: the descriptor just opened.
-            let tun = unsafe { OwnedFd::from_raw_fd(tun) };
-            let name = c"cagesink";
-            let mut request = ifreq(name);
-            request.ifr_ifru.ifru_flags = (libc::IFF_TUN | libc::IFF_NO_PI) as libc::c_short;
-            // SAFETY: TUNSETIFF over a request naming the device.
-            if unsafe { libc::ioctl(tun.as_raw_fd(), libc::TUNSETIFF, &request) } != 0 {
-                return Err(failed("the TUN device could not be made"));
-            }
+        /// Opens a packet socket on `lo`, gives `lo` an address of each
+        /// family, and, where `route`, makes it the default route of both.
+        /// Without `route` the sink hears nothing, which its control must
+        /// find. Where `lossy`, its buffer is too small and a burst is sent
+        /// before anything reads it, so that packets are lost, which
+        /// `finish` must say.
+        pub fn open(route: bool, lossy: bool) -> Result<Sink, String> {
+            let name = c"lo";
             let inet = socket(libc::AF_INET)?;
             let mut request = ifreq(name);
+            // SAFETY: the kernel fills the index of the device named.
+            if unsafe { libc::ioctl(inet.as_raw_fd(), libc::SIOCGIFINDEX, &mut request) } != 0 {
+                return Err(failed("the index of lo"));
+            }
+            // SAFETY: the union's index, which the call set.
+            let index = unsafe { request.ifr_ifru.ifru_ifindex };
+            // Before any route: nothing goes out that it does not hear.
+            let heard_by = packet_socket(index, if lossy { BUFFER_SMALL } else { BUFFER })?;
+            // An alias, so that lo keeps 127.0.0.1, where the listeners are.
+            let mut request = ifreq(c"lo:1");
             request.ifr_ifru.ifru_addr = v4(SINK_V4);
             // SAFETY: the request names the device and carries its address.
             if unsafe { libc::ioctl(inet.as_raw_fd(), libc::SIOCSIFADDR, &request) } != 0 {
                 return Err(failed("the sink's IPv4 address"));
             }
-            up(name)?;
-            let mut request = ifreq(name);
-            // SAFETY: the kernel fills the index of the device named.
-            if unsafe { libc::ioctl(inet.as_raw_fd(), libc::SIOCGIFINDEX, &mut request) } != 0 {
-                return Err(failed("the sink's index"));
-            }
-            // SAFETY: the union's index, which the call set.
-            let index = unsafe { request.ifr_ifru.ifru_ifindex };
             let inet6 = socket(libc::AF_INET6)?;
             let address = In6Ifreq {
                 addr: libc::in6_addr {
@@ -406,7 +423,10 @@ mod system {
                     src_len: 0,
                     metric: 1,
                     info: 0,
-                    flags: libc::RTF_UP as u32,
+                    // Without RTF_LOCAL the kernel makes an IPv6 route over
+                    // lo one that rejects: the packet is counted nowhere,
+                    // and its sender is told of no error.
+                    flags: u32::from(libc::RTF_UP) | libc::RTF_LOCAL,
                     ifindex: index,
                 };
                 // SAFETY: a route over the device by its index.
@@ -414,48 +434,195 @@ mod system {
                     return Err(failed("the IPv6 default route"));
                 }
             }
-            let counted: Arc<Mutex<BTreeMap<Target, usize>>> = Arc::default();
-            let kept = counted.clone();
-            let mut tun = std::fs::File::from(tun);
+            if lossy {
+                burst().map_err(|err| format!("the burst to lose: {err}"))?;
+            }
+            let sink = Sink {
+                socket: Arc::new(heard_by),
+                heard: Arc::default(),
+            };
+            let (socket, heard) = (sink.socket.clone(), sink.heard.clone());
             std::thread::Builder::new()
                 .name("footplate sink".into())
                 .spawn(move || {
-                    let mut packet = [0u8; 65536];
-                    // Read and never written: nothing leaves the namespace.
-                    while let Ok(n) = tun.read(&mut packet) {
-                        let Some(target) = packet_target(&packet[..n]) else {
-                            continue;
-                        };
-                        if left_out(&target) {
-                            continue;
+                    let mut ready = libc::pollfd {
+                        fd: socket.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    // Waited for outside the lock, read under it: whoever
+                    // holds the lock finds no packet read and not counted.
+                    loop {
+                        // SAFETY: one descriptor, which this thread holds.
+                        unsafe { libc::poll(&mut ready, 1, -1) };
+                        let mut heard = held(&heard);
+                        drain(&socket, &mut heard);
+                        if heard.trouble.is_some() {
+                            return;
                         }
-                        *kept
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .entry(target)
-                            .or_default() += 1;
                     }
                 })
                 .map_err(|e| format!("the sink's thread: {e}"))?;
-            Ok(Sink { counted })
+            Ok(sink)
         }
 
         /// What the sink counted so far, by target.
         pub fn counted(&self) -> BTreeMap<Target, usize> {
-            self.counted
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
+            held(&self.heard).packets.clone()
         }
 
         /// Forgets what was counted: the controls' packets are not the
-        /// page's.
+        /// page's. What was lost by then is not forgotten: the kernel keeps
+        /// that count until `finish` reads it.
         pub fn clear(&self) {
-            self.counted
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clear();
+            let mut heard = held(&self.heard);
+            drain(&self.socket, &mut heard);
+            heard.packets.clear();
         }
+
+        /// Ends the run: reads what is left, and answers what was counted
+        /// since `clear`, by target, and how many packets the socket lost
+        /// since it was opened. An error where either could not be read,
+        /// since the count is then not known to be whole.
+        pub fn finish(self) -> Result<(BTreeMap<Target, usize>, usize), String> {
+            let mut heard = held(&self.heard);
+            drain(&self.socket, &mut heard);
+            if let Some(trouble) = heard.trouble.take() {
+                return Err(trouble);
+            }
+            // The kernel's count starts from zero at each read, and this is
+            // the only one.
+            Ok((std::mem::take(&mut heard.packets), lost(&self.socket)?))
+        }
+    }
+
+    fn held(heard: &Mutex<Heard>) -> MutexGuard<'_, Heard> {
+        heard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A packet socket that hears the device of `index` alone, each packet
+    /// from its IP header on, with a buffer of `buffer` bytes asked for.
+    fn packet_socket(index: libc::c_int, buffer: libc::c_int) -> Result<OwnedFd, String> {
+        let every = (libc::ETH_P_ALL as u16).to_be();
+        // SAFETY: a plain socket, owned at once.
+        let fd = unsafe {
+            libc::socket(
+                libc::AF_PACKET,
+                libc::SOCK_DGRAM | libc::SOCK_CLOEXEC,
+                every.into(),
+            )
+        };
+        if fd == -1 {
+            return Err(failed("a packet socket"));
+        }
+        // SAFETY: the descriptor just made.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        // SAFETY: an int's address and its size.
+        let asked = unsafe {
+            libc::setsockopt(
+                fd.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_RCVBUF,
+                (&raw const buffer).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if asked != 0 {
+            return Err(failed("the packet socket's buffer"));
+        }
+        // SAFETY: a plain C struct, zero where it is not set.
+        let mut at: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
+        at.sll_family = libc::AF_PACKET as libc::sa_family_t;
+        at.sll_protocol = every;
+        at.sll_ifindex = index;
+        // SAFETY: the address and its size.
+        let bound = unsafe {
+            libc::bind(
+                fd.as_raw_fd(),
+                (&raw const at).cast(),
+                size_of::<libc::sockaddr_ll>() as libc::socklen_t,
+            )
+        };
+        match bound {
+            0 => Ok(fd),
+            _ => Err(failed("the packet socket on lo")),
+        }
+    }
+
+    /// Reads every packet waiting at the socket and counts it, and never
+    /// writes one: nothing leaves the namespace.
+    fn drain(socket: &OwnedFd, heard: &mut Heard) {
+        let mut packet = [0u8; 65536];
+        loop {
+            // SAFETY: a plain C struct, zero where it is not set.
+            let mut from: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
+            let mut len = size_of::<libc::sockaddr_ll>() as libc::socklen_t;
+            // SAFETY: the kernel fills the buffer and the address, each
+            // within the size given.
+            let n = unsafe {
+                libc::recvfrom(
+                    socket.as_raw_fd(),
+                    packet.as_mut_ptr().cast(),
+                    packet.len(),
+                    libc::MSG_DONTWAIT,
+                    (&raw mut from).cast(),
+                    &mut len,
+                )
+            };
+            let Ok(n) = usize::try_from(n) else {
+                let err = std::io::Error::last_os_error();
+                match err.kind() {
+                    std::io::ErrorKind::Interrupted => continue,
+                    std::io::ErrorKind::WouldBlock => {}
+                    _ => {
+                        heard.trouble = Some(format!("the packet socket could not be read: {err}"))
+                    }
+                }
+                return;
+            };
+            // Each packet is heard going out and again coming in.
+            if from.sll_pkttype != libc::PACKET_OUTGOING {
+                continue;
+            }
+            let Some(target) = packet_target(&packet[..n]) else {
+                continue;
+            };
+            if left_out(&target) || own(&target) {
+                continue;
+            }
+            *heard.packets.entry(target).or_default() += 1;
+        }
+    }
+
+    /// How many packets the kernel dropped for want of room in the socket's
+    /// buffer since this was last read.
+    fn lost(socket: &OwnedFd) -> Result<usize, String> {
+        // SAFETY: a plain C struct of two counts.
+        let mut stats: libc::tpacket_stats = unsafe { std::mem::zeroed() };
+        let mut len = size_of::<libc::tpacket_stats>() as libc::socklen_t;
+        // SAFETY: the kernel fills the struct, within the size given.
+        let read = unsafe {
+            libc::getsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_PACKET,
+                libc::PACKET_STATISTICS,
+                (&raw mut stats).cast(),
+                &mut len,
+            )
+        };
+        match read {
+            0 => Ok(stats.tp_drops as usize),
+            _ => Err(failed("the count of lost packets could not be read")),
+        }
+    }
+
+    /// More datagrams off the machine than the small buffer holds.
+    fn burst() -> std::io::Result<()> {
+        let from = std::net::UdpSocket::bind("0.0.0.0:0")?;
+        for _ in 0..200 {
+            from.send_to(b"lost", "203.0.113.7:9")?;
+        }
+        Ok(())
     }
 }
 
@@ -529,6 +696,38 @@ mod tests {
             nsswitch("passwd: files\n"),
             "passwd: files\nhosts: files dns\n"
         );
+    }
+
+    #[test]
+    fn the_namespace_s_own_addresses_are_left_to_its_listeners() {
+        let to = |to: &str| Target {
+            to: to.parse().unwrap(),
+            protocol: 6,
+            port: 443,
+        };
+        for address in [
+            "127.0.0.1",
+            "127.0.0.53",
+            "10.233.0.1",
+            "::1",
+            "fd00:233::1",
+        ] {
+            assert!(own(&to(address)), "{address}");
+        }
+        for address in [
+            "203.0.113.7",
+            "10.233.0.2",
+            "10.0.0.5",
+            "0.0.0.0",
+            "224.0.0.251",
+            "2001:db8::1",
+            "fd00:233::2",
+            "fe80::1",
+            "::",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(!own(&to(address)), "{address}");
+        }
     }
 
     #[test]

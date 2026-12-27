@@ -3,10 +3,10 @@
 # src/fixtures/page-cage.html in footplate's WPE page view under the kept
 # page's cage, with no window, and counts everything that got out. footplate
 # does the work itself (src/cage_proof/linux.rs, src/netns.rs): it enters a
-# user, network and mount namespace of its own, makes a TUN device the
-# default route of both families and counts every packet bound off the
-# machine, answers every lookup on 127.0.0.1:53, hears each counter's
-# control first, and runs the layout check: scripts/page-layout.c compiled
+# user, network and mount namespace of its own, makes the namespace's own
+# loopback device the default route of both families and counts every packet
+# bound off the machine, answers every lookup on 127.0.0.1:53, hears each
+# counter's control first, and runs the layout check: scripts/page-layout.c compiled
 # against the installed WPE headers must print what `footplate
 # --page-layout` prints of footplate's copies. This starts it as `footplate
 # --page-proof`, the flag footplate itself runs on a build not proved (it
@@ -19,10 +19,10 @@
 # PAGE_CAGE_PROFILE=release runs a release build: the proof is the same.
 #
 # On Linux it needs WPE WebKit 2.54 with its headers, bubblewrap, a C
-# compiler, pkg-config, /dev/net/tun and unprivileged user namespaces. On a
-# Mac it runs itself in a debian:sid container (PAGE_CAGE_IMAGE names
-# another Debian image) started with what bubblewrap needs and the TUN
-# device, and copies the shot out. .github/workflows/linux.yml (page_cage)
+# compiler, pkg-config, unprivileged user namespaces and a kernel with packet
+# sockets. On a Mac it runs itself in a debian:sid container (PAGE_CAGE_IMAGE
+# names another Debian image) started with what bubblewrap needs, and copies
+# the shot out. .github/workflows/linux.yml (page_cage)
 # runs it in archlinux on x86_64.
 #
 # Prints what was read of WPE and the packages, the self-checks and every
@@ -30,7 +30,8 @@
 # zero but the link's residue (ask 41785), which it records at the link
 # rows' listeners and at the dead proxy apart, with the line to add to
 # PROVED_WPE in src/wpe.rs. FOOTPLATE_PAGE_CAGE_BREAK takes belts off to show
-# the proof failing without them (proxy, route, download-policy, download).
+# the proof failing without them (proxy, route, drop,
+# download-policy, download).
 set -e
 cd "$(dirname "$0")/.."
 
@@ -51,7 +52,7 @@ Darwin)
     target_dir=/target/page-cage-$suffix
     platform=""
     cpus=${PAGE_CAGE_CPUS:-6}
-    docker_opts="--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined --device /dev/net/tun"
+    docker_opts="--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined"
     extra_bins="bwrap xdg-dbus-proxy"
     extra_pkgs="libwpewebkit-2.0-1 libwpewebkit-2.0-dev libgles2 bubblewrap xdg-dbus-proxy"
     trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT

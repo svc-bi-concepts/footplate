@@ -95,8 +95,7 @@ jobs:
   # prints the line to add there, and the run keeps what it said. The proof
   # enters user namespaces, which Ubuntu's runner refuses an unconfined
   # program until its AppArmor restriction is lifted; it runs in a container
-  # of the image, started with the profile bubblewrap needs and the TUN
-  # device, as a plain user.
+  # of the image, started with the profile bubblewrap needs, as a plain user.
   page-cage:
     if: ${{ inputs.page_cage != '' }}
     runs-on: ubuntu-latest
@@ -122,7 +121,7 @@ jobs:
           mkdir -p out
           docker run --rm --init \
             --security-opt seccomp=unconfined --security-opt systempaths=unconfined \
-            --security-opt apparmor=unconfined --device /dev/net/tun \
+            --security-opt apparmor=unconfined \
             -v "$PWD:/src:ro" -v "$PWD/out:/out" \
             -e FOOTPLATE_PAGE_CAGE_BREAK="$BREAKS" \
             "$IMAGE" sh -euc '

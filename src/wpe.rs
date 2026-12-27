@@ -294,7 +294,7 @@ pub fn state_folder() -> Option<PathBuf> {
 }
 
 /// What was read of what the proof needs on this system before it is
-/// started: the kernel's switches for a user namespace, the TUN device,
+/// started: the kernel's switches for a user namespace, its packet sockets,
 /// and the compiler and headers of the layout check.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProofRead {
@@ -306,11 +306,12 @@ pub struct ProofRead {
     pub max_user_namespaces: Option<String>,
     /// `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` (Ubuntu
     /// 24.04 and later): `1` gives a program with no profile of its own a
-    /// user namespace with no capabilities in it, where no TUN device can
-    /// be made.
+    /// user namespace with no capabilities in it, where no packet socket
+    /// opens.
     pub apparmor_userns: Option<String>,
-    /// `/dev/net/tun`.
-    pub tun: Tun,
+    /// Whether the kernel that runs has no packet sockets, on which the
+    /// proof counts, until the computer restarts (`packet_gone`).
+    pub restart: bool,
     /// Whether `cc` answers.
     pub compiler: bool,
     /// Whether `pkg-config` knows `wpe-platform-2.0`, the headers the
@@ -318,32 +319,18 @@ pub struct ProofRead {
     pub headers: bool,
 }
 
-/// `/dev/net/tun`, as the person can use it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tun {
-    #[default]
-    Missing,
-    /// There, and not both readable and writable by the person (`0600` and
-    /// root's).
-    Closed,
-    /// There, and its driver gone: a system update took away the running
-    /// kernel's modules, `tun` among them, so none loads until a restart.
-    Replaced,
-    /// It opens, or fails in a way only the proof's own run can name.
-    Open,
-}
-
-/// `/dev/net/tun` as an open of it ended: the errno, None where it opened.
-/// `modules_gone` is whether the system keeps kernel modules and has none
-/// for the kernel that runs. `cfg(unix)` as the errnos' names are libc's.
+/// Whether the kernel that runs has lost its packet sockets to a system
+/// update, from how a program with no rights of its own was answered when it
+/// asked for one: the errno, None where it got one. `EPERM` is an ordinary
+/// user's answer where the kernel has them, and asking loads their module
+/// where its file is there. With the running kernel's modules gone
+/// (`modules_gone`: the system keeps kernel modules and has none for it)
+/// none loads until a restart. Anything else is left to the proof's own run,
+/// which says its line. `cfg(unix)` as the errnos' names are libc's.
 #[cfg(unix)]
-pub fn tun_opened(errno: Option<i32>, modules_gone: bool) -> Tun {
-    match errno {
-        Some(libc::ENOENT) => Tun::Missing,
-        Some(libc::EACCES | libc::EPERM) => Tun::Closed,
-        Some(libc::ENODEV) if modules_gone => Tun::Replaced,
-        _ => Tun::Open,
-    }
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn packet_gone(errno: Option<i32>, modules_gone: bool) -> bool {
+    modules_gone && errno == Some(libc::EAFNOSUPPORT)
 }
 
 /// Why the proof cannot run on this system, as read before it starts.
@@ -351,15 +338,13 @@ pub fn tun_opened(errno: Option<i32>, modules_gone: bool) -> Tun {
 pub enum Blocked {
     UsernsOff,
     AppArmorUserns,
-    NoTun,
-    TunClosed,
     Restart,
     NoCompiler,
     NoHeaders,
 }
 
 /// What keeps the proof from running, from what was read: the kernel's
-/// switches first, then the device, then the layout check's tools. None
+/// switches first, then its packet sockets, then the layout check's tools. None
 /// where nothing read does; the run may still fail.
 pub fn proof_blocked(read: &ProofRead) -> Option<Blocked> {
     let is = |value: &Option<String>, want: &str| value.as_deref().map(str::trim) == Some(want);
@@ -369,11 +354,8 @@ pub fn proof_blocked(read: &ProofRead) -> Option<Blocked> {
     if is(&read.apparmor_userns, "1") {
         return Some(Blocked::AppArmorUserns);
     }
-    match read.tun {
-        Tun::Missing => return Some(Blocked::NoTun),
-        Tun::Closed => return Some(Blocked::TunClosed),
-        Tun::Replaced => return Some(Blocked::Restart),
-        Tun::Open => {}
+    if read.restart {
+        return Some(Blocked::Restart);
     }
     if !read.compiler {
         return Some(Blocked::NoCompiler);
@@ -395,8 +377,6 @@ impl Blocked {
             Blocked::AppArmorUserns => {
                 "AppArmor gives footplate no user namespace it can use (kernel.apparmor_restrict_unprivileged_userns is 1)"
             }
-            Blocked::NoTun => "this system has no /dev/net/tun",
-            Blocked::TunClosed => "/dev/net/tun is not open to you",
             Blocked::Restart => "the computer needs a restart to finish a system update",
             Blocked::NoCompiler => "the check needs a C compiler (cc), and none answered",
             Blocked::NoHeaders => {
@@ -1304,15 +1284,18 @@ pub enum Proving {
 #[cfg(target_os = "linux")]
 pub fn proof_read() -> ProofRead {
     let sysctl = |path: &str| std::fs::read_to_string(path).ok();
-    // Opened, not asked with `access`: the node outlives its driver, which
-    // only an open finds missing. No interface is made without TUNSETIFF,
-    // and the file is closed at once.
-    let errno = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .open("/dev/net/tun")
-        .err()
-        .and_then(|err| err.raw_os_error());
+    // Of no protocol, so that it hears nothing where it opens, and closed at
+    // once.
+    // SAFETY: a plain socket.
+    let asked = unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
+    let errno = match asked {
+        -1 => std::io::Error::last_os_error().raw_os_error(),
+        fd => {
+            // SAFETY: the descriptor just made, held nowhere else.
+            unsafe { libc::close(fd) };
+            None
+        }
+    };
     let modules = Path::new("/lib/modules");
     let modules_gone = modules.is_dir()
         && sysctl("/proc/sys/kernel/osrelease")
@@ -1321,7 +1304,7 @@ pub fn proof_read() -> ProofRead {
         userns_clone: sysctl("/proc/sys/kernel/unprivileged_userns_clone"),
         max_user_namespaces: sysctl("/proc/sys/user/max_user_namespaces"),
         apparmor_userns: sysctl("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"),
-        tun: tun_opened(errno, modules_gone),
+        restart: packet_gone(errno, modules_gone),
         compiler: tool_answers(Path::new("cc"), &["--version"], PROOF_TOOL_DEADLINE),
         headers: tool_answers(
             Path::new("pkg-config"),
@@ -4197,7 +4180,7 @@ mod tests {
             userns_clone: Some("1\n".into()),
             max_user_namespaces: Some("63429\n".into()),
             apparmor_userns: Some("0\n".into()),
-            tun: Tun::Open,
+            restart: false,
             compiler: true,
             headers: true,
         };
@@ -4206,10 +4189,9 @@ mod tests {
             change(&mut read);
             proof_blocked(&read)
         };
-        let table: [(&str, Option<Blocked>); 15] = [
+        let table: [(&str, Option<Blocked>); 11] = [
             ("all there", with(&|_| {})),
-            // The three expected to fail (read, not measured).
-            ("tun 0600", with(&|r| r.tun = Tun::Closed)),
+            // The two expected to fail (read, not measured).
             (
                 "userns_clone 0",
                 with(&|r| r.userns_clone = Some("0\n".into())),
@@ -4218,7 +4200,6 @@ mod tests {
                 "apparmor 1",
                 with(&|r| r.apparmor_userns = Some("1\n".into())),
             ),
-            ("no tun", with(&|r| r.tun = Tun::Missing)),
             (
                 "no namespaces",
                 with(&|r| r.max_user_namespaces = Some("0".into())),
@@ -4233,60 +4214,43 @@ mod tests {
                     r.apparmor_userns = None;
                 }),
             ),
-            // The kernel first, then the device, then the tools.
+            // The namespace's switches first, then the packet sockets, then
+            // the tools.
+            ("restart", with(&|r| r.restart = true)),
             (
-                "kernel and tun",
+                "kernel and restart",
                 with(&|r| {
                     r.userns_clone = Some("0".into());
-                    r.tun = Tun::Closed;
+                    r.restart = true;
                     r.compiler = false;
                 }),
             ),
             (
-                "apparmor and tun",
+                "apparmor and restart",
                 with(&|r| {
                     r.apparmor_userns = Some("1".into());
-                    r.tun = Tun::Missing;
+                    r.restart = true;
                 }),
             ),
             (
-                "tun and cc",
+                "restart and cc",
                 with(&|r| {
-                    r.tun = Tun::Closed;
-                    r.headers = false;
-                }),
-            ),
-            ("tun replaced", with(&|r| r.tun = Tun::Replaced)),
-            (
-                "kernel and tun replaced",
-                with(&|r| {
-                    r.userns_clone = Some("0".into());
-                    r.tun = Tun::Replaced;
-                }),
-            ),
-            (
-                "tun replaced and cc",
-                with(&|r| {
-                    r.tun = Tun::Replaced;
+                    r.restart = true;
                     r.compiler = false;
                 }),
             ),
         ];
         let want = [
             None,
-            Some(Blocked::TunClosed),
             Some(Blocked::UsernsOff),
             Some(Blocked::AppArmorUserns),
-            Some(Blocked::NoTun),
             Some(Blocked::UsernsOff),
             Some(Blocked::NoCompiler),
             Some(Blocked::NoHeaders),
             None,
-            Some(Blocked::UsernsOff),
-            Some(Blocked::AppArmorUserns),
-            Some(Blocked::TunClosed),
             Some(Blocked::Restart),
             Some(Blocked::UsernsOff),
+            Some(Blocked::AppArmorUserns),
             Some(Blocked::Restart),
         ];
         for ((case, got), want) in table.into_iter().zip(want) {
@@ -4294,13 +4258,11 @@ mod tests {
         }
         // One sentence each, and each says what was read.
         for (blocked, says) in [
-            (Blocked::TunClosed, "/dev/net/tun is not open to you"),
             (Blocked::UsernsOff, "kernel.unprivileged_userns_clone"),
             (
                 Blocked::AppArmorUserns,
                 "kernel.apparmor_restrict_unprivileged_userns is 1",
             ),
-            (Blocked::NoTun, "no /dev/net/tun"),
             (
                 Blocked::Restart,
                 "the computer needs a restart to finish a system update",
@@ -4314,22 +4276,20 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_tun_device_is_read_from_how_its_open_ended() {
+    fn lost_packet_sockets_are_read_from_how_asking_for_one_ended() {
         for (errno, modules_gone, want) in [
-            (None, false, Tun::Open),
-            (None, true, Tun::Open),
-            (Some(libc::ENOENT), false, Tun::Missing),
-            (Some(libc::ENOENT), true, Tun::Missing),
-            (Some(libc::EACCES), false, Tun::Closed),
-            (Some(libc::EPERM), true, Tun::Closed),
-            (Some(libc::ENODEV), true, Tun::Replaced),
-            // The modules there, or kept where footplate does not look: the
-            // proof runs and says its own line.
-            (Some(libc::ENODEV), false, Tun::Open),
-            (Some(libc::EBUSY), true, Tun::Open),
+            (Some(libc::EAFNOSUPPORT), true, true),
+            // The modules there, or kept where footplate does not look, and
+            // still none: the proof runs and says its own line.
+            (Some(libc::EAFNOSUPPORT), false, false),
+            // An ordinary user's answer where the kernel has them.
+            (Some(libc::EPERM), false, false),
+            (Some(libc::EPERM), true, false),
+            (None, false, false),
+            (None, true, false),
         ] {
             assert_eq!(
-                tun_opened(errno, modules_gone),
+                packet_gone(errno, modules_gone),
                 want,
                 "{errno:?} {modules_gone}"
             );

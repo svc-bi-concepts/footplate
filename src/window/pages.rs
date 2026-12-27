@@ -3092,12 +3092,6 @@ mod tests {
                 format!("footplate is checking that this system's WebKit build (WPE 2.54.6) keeps a page off the network, {operator_only} until the check passes."),
             ),
             (
-                Proving::Ended(ProofEnd::Blocked(Blocked::TunClosed)),
-                Some(Held::CheckBlocked("2.54.6".into(), Blocked::TunClosed)),
-                format!("{could_not}: /dev/net/tun is not open to you, so the page opens in your browser."),
-                format!("{could_not}: /dev/net/tun is not open to you, {operator_only}."),
-            ),
-            (
                 Proving::Ended(ProofEnd::Blocked(Blocked::Restart)),
                 Some(Held::CheckBlocked("2.54.6".into(), Blocked::Restart)),
                 format!("{could_not}: the computer needs a restart to finish a system update, so the page opens in your browser."),

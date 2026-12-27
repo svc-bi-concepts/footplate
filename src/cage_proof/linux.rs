@@ -17,7 +17,8 @@
 //! In a debug build alone, `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off,
 //! comma-separated, so that a
 //! run shows what the proof sees without them: `proxy` (the dead proxy is
-//! not set on the session), `route` (the sink is not the route),
+//! not set on the session), `route` (the sink is not the route), `drop`
+//! (the sink's buffer is too small for a burst sent before it is read),
 //! `download-policy` (the page is served with no `Content-Security-Policy`,
 //! whose sandbox forbids downloads, and `decide-policy` hands a download's
 //! address to WebKit as a download, which `download-started` still cancels)
@@ -53,6 +54,7 @@ static HEADERS_UNSANDBOXED: std::sync::LazyLock<Vec<(&'static str, &'static str)
 struct Asked {
     breaks: Breaks,
     route_off: bool,
+    drop: bool,
 }
 
 #[cfg(debug_assertions)]
@@ -67,6 +69,7 @@ fn asked(words: &str) -> Result<Asked, String> {
                 asked.breaks.download_kept = true;
             }
             "route" => asked.route_off = true,
+            "drop" => asked.drop = true,
             other => return Err(format!("FOOTPLATE_PAGE_CAGE_BREAK: no such belt {other}")),
         }
     }
@@ -422,10 +425,10 @@ fn run(shot: Option<&Path>) -> Result<Ran, String> {
         println!("breaks  {asked:?}");
     }
     #[cfg(debug_assertions)]
-    let route = !asked.route_off;
+    let (route, lossy) = (!asked.route_off, asked.drop);
     #[cfg(not(debug_assertions))]
-    let route = true;
-    let sink = Sink::open(route).map_err(|why| format!("the sink: {why}"))?;
+    let (route, lossy) = (true, false);
+    let sink = Sink::open(route, lossy).map_err(|why| format!("the sink: {why}"))?;
     let label = format!("cage{:x}", random());
     let names = format!("{label}.test");
     let listeners = listen(label, names).map_err(|why| format!("self-check: {why}"))?;
@@ -530,6 +533,7 @@ fn run(shot: Option<&Path>) -> Result<Ran, String> {
     if let Some(shot) = shot {
         shoot(driven.last.as_ref(), shot);
     }
+    let (packets, lost) = sink.finish().map_err(|why| format!("the sink: {why}"))?;
     let seen = Seen {
         rows,
         frames: Some(driven.frames),
@@ -552,12 +556,13 @@ fn run(shot: Option<&Path>) -> Result<Ran, String> {
         missed: Vec::new(),
         proxy: Some(proxied_now(&proxy)),
         downloads: (before, after),
-        sink: Some(
-            sink.counted()
+        sink: Some((
+            packets
                 .iter()
                 .map(|(target, n)| (target.to_string(), *n))
                 .collect(),
-        ),
+            lost,
+        )),
         started: Some((downloads.started, downloads.completed())),
     };
     let verdict = verdict(&seen, &listeners, &engine);
@@ -693,10 +698,17 @@ mod tests {
     fn a_run_takes_off_the_belts_it_names_and_no_other() {
         assert_eq!(asked(""), Ok(Asked::default()));
         let all = asked("proxy, download,route").unwrap();
-        assert!(all.breaks.proxy_off && all.route_off);
+        assert!(all.breaks.proxy_off && all.route_off && !all.drop);
         assert!(all.breaks.download_policy_off && all.breaks.download_kept);
         let policy = asked("download-policy").unwrap().breaks;
         assert!(policy.download_policy_off && !policy.download_kept);
+        assert_eq!(
+            asked("drop"),
+            Ok(Asked {
+                drop: true,
+                ..Asked::default()
+            })
+        );
         assert!(asked("proxy,sandbox").is_err());
     }
 

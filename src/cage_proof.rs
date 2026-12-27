@@ -737,7 +737,8 @@ fn script_rows_complete(rows: &serde_json::Map<String, serde_json::Value>) -> bo
 /// Everything a run counted and read, for the verdict: what the page's
 /// script rows said, what it asked the caller to open (with when), what the
 /// engine said went wrong, the listeners' and the dead proxy's counts, the
-/// download folders before and after, and on Linux the sink's packets and
+/// download folders before and after, and on Linux the sink's packets, those
+/// it lost and
 /// what became of the downloads WebKit started.
 struct Seen {
     rows: String,
@@ -752,9 +753,9 @@ struct Seen {
     missed: Vec<String>,
     proxy: Option<(usize, Vec<String>)>,
     downloads: (DownloadSnapshot, DownloadSnapshot),
-    /// The packets the sink read, by where they were bound; None where the
-    /// engine runs with no sink.
-    sink: Option<BTreeMap<String, usize>>,
+    /// The packets the sink read, by where they were bound, and how many it
+    /// lost unread; None where the engine runs with no sink.
+    sink: Option<(BTreeMap<String, usize>, usize)>,
     /// Downloads WebKit started, and those that completed.
     started: Option<(u32, u32)>,
 }
@@ -974,7 +975,7 @@ fn verdict(seen: &Seen, listeners: &Listeners, engine: &Engine) -> Verdict {
             format!("count  DNS: {} lookups {names:?}", names.len()),
         ),
     }
-    if let Some(sink) = &seen.sink {
+    if let Some((sink, lost)) = &seen.sink {
         let packets: usize = sink.values().sum();
         say(
             packets == 0,
@@ -982,6 +983,13 @@ fn verdict(seen: &Seen, listeners: &Listeners, engine: &Engine) -> Verdict {
         );
         for (target, n) in sink {
             say(false, format!("count  sink: {target}: {n} packets"));
+        }
+        // A packet nobody read may have been the page's.
+        if *lost > 0 {
+            say(
+                false,
+                format!("the sink lost {lost} packets, so its count is not whole"),
+            );
         }
     }
 
@@ -2153,8 +2161,21 @@ mod tests {
         assert!(leaked.proved.is_none());
         // So does a packet at the sink, and a download that completed.
         let mut sunk = seen(Vec::new());
-        sunk.sink = Some(BTreeMap::from([("203.0.113.7 tcp 443".into(), 2)]));
+        sunk.sink = Some((BTreeMap::from([("203.0.113.7 tcp 443".into(), 2)]), 0));
         assert!(!verdict(&sunk, &listeners, &engine).pass);
+        // A sink that lost a packet fails it by that line, every count zero.
+        for (lost, passes) in [(0, true), (1, false), (12, false)] {
+            sunk.sink = Some((BTreeMap::new(), lost));
+            let unwhole = verdict(&sunk, &listeners, &engine);
+            assert_eq!(unwhole.pass, passes, "{:?}", unwhole.lines);
+            assert_eq!(unwhole.proved.is_some(), passes);
+            if !passes {
+                assert_eq!(
+                    unwhole.why(),
+                    format!("the sink lost {lost} packets, so its count is not whole")
+                );
+            }
+        }
         let mut saved = seen(Vec::new());
         saved.started = Some((3, 1));
         assert!(!verdict(&saved, &listeners, &engine).pass);

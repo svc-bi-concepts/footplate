@@ -1487,8 +1487,9 @@ Platform surface:
   build on neither is proved by `proof_here`, which `prove_if_unproved`
   starts on `main`'s thread after `here` (or logs the kept pass), once a run
   on a thread of its own: `proof_read` reads what the proof needs (the kernel's user-namespace
-  switches, `/dev/net/tun` by opening it (`tun_opened`: no such device with the
-  running kernel's modules gone is a restart to make), `cc`, the
+  switches, its packet sockets by asking for one (`packet_gone`: a family the
+  kernel does not know, with the running kernel's modules gone, is a restart
+  to make), `cc`, the
   `wpe-platform-2.0` headers),
   `proof_blocked` says the first that is missing (`Blocked`, its `words`),
   else `footplate --page-proof --keep <folder>` (`PAGE_PROOF`) runs as a
@@ -1648,16 +1649,19 @@ Platform surface:
   (`wpe::keep`); any other end prints `wpe::PROOF_WHY` and the verdict's first
   failing line (`Verdict::why`) or the error last. A debug build's
   `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off
-  (`proxy`, `route`, `download-policy`, `download`) to show it fail.
+  (`proxy`, `route`, `drop`, `download-policy`, `download`) to show it fail.
   `.github/workflows/linux.yml`'s `page-cage` job runs the script in a
   container of the image a run names (`page_cage`, Arch's for x86_64).
 - `src/netns.rs` (Linux builds, and tests): the namespace the Linux
   proof runs in (`enter`: user, network and mount, `lo` up, `resolv.conf`
   naming `127.0.0.1`, `nsswitch.conf`'s `hosts:` made `HOSTS_LINE`, `files
   dns`, by `nsswitch`, the system's resolvers' sockets hidden) and its sink
-  (`Sink`: a TUN device the default route of both families, which reads and
-  counts each packet by where it was bound, `packet_target`, and never
-  answers), with the control address the sink must count (`CONTROL`).
+  (`Sink`: `lo` the default route of both families and a packet socket on it,
+  which counts each outgoing packet by where it was bound, `packet_target`,
+  but the kernel's chatter, `left_out`, and what is bound to the namespace's
+  `own` addresses, and never answers; `finish` ends it with the counts and
+  how many packets the socket lost, any of which fails the proof), with the
+  control address the sink must count (`CONTROL`).
 - `src/log.rs`: what footplate says on stderr, kept as well in a file in the
   platform's log directory, with the time, where an app started by the
   Finder or launchd has no stderr to find it on; the path rules as plain

@@ -427,11 +427,11 @@ run that draws a kept page needs sid's (2.54). Such an image also gets
 `bubblewrap`, which WebKit puts its web process in, is started with the
 docker profile bubblewrap needs to make its namespaces (`--security-opt
 seccomp=unconfined --security-opt systempaths=unconfined --security-opt
-apparmor=unconfined`) and with `/dev/net/tun` for the Linux page cage proof,
-and keeps its build in a volume of its own (`footplate-shot-target-<image>`),
-so a sid build never lands in Debian 13's tree. `scripts/linux-container.sh`
-takes the image and those options as `image` and `docker_opts`;
-`scripts/release.sh` sets neither and builds on Debian 13.
+apparmor=unconfined`), and keeps its build in a volume of its own
+(`footplate-shot-target-<image>`), so a sid build never lands in Debian 13's
+tree. `scripts/linux-container.sh` takes the image and those options as
+`image` and `docker_opts`; `scripts/release.sh` sets neither and builds on
+Debian 13.
 
 A look the Linux container cannot draw — on macOS the content reaches
 into the title bar and the traffic lights stand over the rail — is shot
@@ -1215,9 +1215,16 @@ the release build's, which carries the same proof), and the proof does the
 rest itself, the same way whoever starts it: footplate on a build not on the
 list starts it too, in a release, and keeps a pass (docs/window.md, "A page
 drawn in the window, on Linux"). It enters a user, network and mount
-namespace of its own (`src/netns.rs`): a TUN device is the default route of
-IPv4 and IPv6 and counts every packet bound off the machine (but the kernel's
-own router solicitations to `ff02::/16`), `resolv.conf` names `127.0.0.1`,
+namespace of its own (`src/netns.rs`): the namespace's own loopback device is
+the default route of IPv4 and IPv6, and a packet socket on it counts every
+packet bound off the machine as it goes out (but the kernel's own router
+solicitations to `ff02::/16`; those to the namespace's own addresses are the
+listeners' to count), so no device is made and no kernel module needed for
+one. Packet sockets are the kernel's: Arch, Manjaro, Debian, Kali and openSUSE
+Tumbleweed have them in their default state, openSUSE as a module, which it
+can lose to an update until it restarts. A packet the socket lost for want of
+room fails the run (`the sink lost 12 packets, so its count is not whole`), as
+does a count of them that cannot be read. `resolv.conf` names `127.0.0.1`,
 where footplate answers and counts every lookup, `nsswitch.conf` resolves a
 host by `files dns` alone (no `resolve`, `mdns` or `myhostname`, which answer
 outside it; the folders of systemd-resolved's, avahi's and nscd's sockets
@@ -1243,8 +1250,8 @@ file beside it and moved over it); any end but a pass says why on its last
 line, `why  <line>`, which the pane shows.
 
 On a Mac the script runs itself in a `debian:sid` container
-(`PAGE_CAGE_IMAGE` names another) with bubblewrap's profile and
-`/dev/net/tun`, and copies the shot out; that proves sid's aarch64 build. An
+(`PAGE_CAGE_IMAGE` names another) with bubblewrap's profile, and copies the
+shot out; that proves sid's aarch64 build. An
 x86_64 build is proved by the `page-cage` job of `.github/workflows/linux.yml`,
 in a container of the image asked, Arch's by default:
 
@@ -1253,7 +1260,9 @@ in a container of the image asked, Arch's by default:
 It keeps the output and the shot as the run's `page-cage-linux` artifact.
 `FOOTPLATE_PAGE_CAGE_BREAK` (the job's `page_cage_breaks`), a debug build's
 alone, takes belts off to show the proof failing without them: `proxy` (the lookups and packets reach
-the resolver and the sink), `route` (the sink's control is not heard),
+the resolver and the sink), `route` (the sink's control is not heard), `drop`
+(the sink's buffer is too small for a burst sent before it is read, and the
+run fails on the packets lost),
 `download-policy` (served with no CSP, `decide-policy` hands a download to
 WebKit, and `download-started` cancels it: the download rows hold, the
 engine is not proved) and `download` (nothing cancels it: files land and the
@@ -1386,7 +1395,7 @@ options have no icon, so the program sees to it when it starts
 | `src/wpe.rs` | Linux: the system's WPE WebKit, opened at run time by `dlopen`: what it is (version, WPEPlatform, the build's hash) and the page thread that paints a kept page into memory under the page cage through a display, view and toplevel of footplate's own, frames out as bytes; `--page-check`, run as a child (`run_child`) before WebKit starts in footplate's own process; the rules (the frame's copy, the policy decision, where the rules compile, the hash) as plain functions |
 | `src/cage_proof.rs` | debug builds: the page cage's proof, the fixture drawn in the web view and every lookup, connection and datagram counted, and the verdict; on macOS and Windows in a gpui window (scripts/test-page-cage.sh) |
 | `src/cage_proof/linux.rs` | Linux, debug builds: the proof in WPE with no window, in a namespace of its own, with its resolver, folders and breaks (scripts/test-page-cage-linux.sh) |
-| `src/netns.rs` | Linux, debug builds: the namespace the proof runs in, its TUN sink counting each packet by where it was bound |
+| `src/netns.rs` | Linux: the namespace the proof runs in, its sink on loopback counting each packet by where it was bound, and those it lost |
 | `src/notify.rs` | the system's notifications: what is told of, that a burst is one and whether it sounds, as plain functions; then macOS's notification center and Linux's `notify-send` |
 | `src/fake.rs` | a yard for the tests: a unix socket in a temp dir (what a test starts with, except on Windows, which has no socket), or a TCP port of this machine with tokens and a pairing (what a test starts with on Windows), that answers the documented JSON; a stand-in edge in front of it with the login flow, which can turn a path away as the yard's web gateway does, and with member sessions: it opens a member's pairing as the router would and refuses the code in any other session; and a stand-in for PostHog's capture, which keeps each request whole |
 
