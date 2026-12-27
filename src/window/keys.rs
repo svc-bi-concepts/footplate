@@ -441,6 +441,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
                 ("[ · ]", "the version before, after"),
                 ("c", "open or shut the comments"),
                 ("f", "open or shut the version's words and files"),
+                ("a", "list the slides or frames a comment can point at"),
                 (
                     "o",
                     "open what the page asked to, in the browser, a second after it asked",

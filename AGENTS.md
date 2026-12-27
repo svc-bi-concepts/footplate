@@ -729,8 +729,13 @@ The window, its state and the yard:
     newest first (`newest_first`), and the page shown beside it, read by
     `Client::page` as the window's user, so that a page not theirs reads as
     missing. A page's `versions` are its notes with files and its `comments`
-    its notes with none; the note box sends `AddNote` (`send_comment`), and
-    what is typed in it is the shown page's own (`sync_page_draft`;
+    its notes with none; the note box sends `AddNote`, or `CommentPage` where
+    a slide or frame of the shown file (`BlobRef::anchors`) is chosen in
+    "Comment on" (`send_comment`; a kit Select kept by `sync_comment_on`,
+    whose choice is of one version and whose open list, `Pages::choosing`,
+    hides a native page as a layer does; a comment's place is `BeadNote::on`,
+    said by `on_words`), and what is typed in it is the shown page's own
+    (`sync_page_draft`;
     `page_drafts` is all of them, for a yard that is left). While it stands
     the yard's events read the list and the page again (`pages_hear`, at most
     once in `READ_INTERVAL`), and the page being read stays shown.

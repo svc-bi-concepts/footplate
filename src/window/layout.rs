@@ -83,6 +83,8 @@ impl Footplate {
             {
                 PAGE_WEB_CONTEXT
             }
+            // The open "Comment on" list and its search take the letters.
+            _ if self.pages_shown() && self.pages.choosing => CONTEXT,
             // The Pages sheet's web view has its own keys, but for its note
             // box. Elsewhere its pane keeps the keys it had before the view.
             _ if self.pages_shown()

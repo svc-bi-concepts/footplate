@@ -876,7 +876,7 @@ table says so.
 | `left`, `right`, `enter`, `=`, `-`, `0`, `shift` with an arrow, on a [Lines view](line-views.md) | the bead before, after; opens it; closer; further; the whole line; moves the picture |
 | `up`, `down`, on the Pages | walk the list of pages, opening each in the pane, stopping at the ends |
 | `alt+up`, `alt+down`, or `[`, `]`, on the Pages | the open page's versions: newer and older with the arrows, the version before and after with the brackets |
-| `c`, `f`, `o`, `x`, `r` on the Pages, with the note box not focused | opens or shuts the comments; the version's words and files; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
+| `c`, `f`, `a`, `o`, `x`, `r` on the Pages, with the note box not focused | opens or shuts the comments; the version's words and files; opens the **Comment on** list, where the version has slides or frames; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
 | `cmd+o`, on the Pages with the note box not focused | opens the page at its host in the system's browser, where **Open in Browser** stands |
 | `cmd+s` | saves the picture shown full size |
 | `cmd+w` on a Mac | closes the window ([Closing the window](#closing-the-window)) |
@@ -1619,6 +1619,14 @@ the yard takes to whoever published it. What you type there is kept with its
 page while you look at another, or have another yard open. What the yard
 refuses stays in that page's box, with its words under it, and where you have
 gone on the notice says it, for a yard you left once you are back there.
+
+Where the version shown is a deck or a board, **Comment on** stands over the
+note box: the whole page, or one of its slides or frames by its first heading
+(its id where it has none). A file with more than the yard lists says so
+beside it (`First 200 of 205`). The choice goes back to the whole page once
+the comment is sent, and on another version; a refused comment keeps it. A
+comment made on a slide or a frame says where under who wrote it, `on B: two
+steps, version 3`, and says the same after later versions.
 
 ### A page drawn in the window, on a Mac
 

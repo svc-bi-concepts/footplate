@@ -131,6 +131,7 @@ const LEDGER: &[(&str, &str, Option<&str>)] = &[
     ("]", "PageNewer", Some("FootplatePages")),
     ("c", "PageComments", Some("FootplatePages")),
     ("f", "PageFiles", Some("FootplatePages")),
+    ("a", "PageCommentOn", Some("FootplatePages")),
     ("secondary-o", "PageOpenHost", Some("FootplatePages")),
     ("o", "PageOpenAsked", Some("FootplatePages")),
     ("x", "PageDismissAsked", Some("FootplatePages")),

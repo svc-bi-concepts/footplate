@@ -340,7 +340,7 @@ impl Footplate {
         );
         only!(root, [Some(Pages)] =>
             super::PageOlder, super::PageNewer, super::VersionUp, super::VersionDown,
-            super::PageComments, super::PageFiles, super::PageOpenAsked,
+            super::PageComments, super::PageFiles, super::PageCommentOn, super::PageOpenAsked,
             super::PageDismissAsked, super::PageReload,
         )
     }
