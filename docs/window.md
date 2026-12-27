@@ -1681,11 +1681,9 @@ back: …`).
 Where the stage's worker can be changed, **Type** is a way into **Group**. A
 press on another type opens the list with that kind's groups alone (agents,
 commands or people); **New Group…** then makes a group of that kind, with what
-it needs: how its agents run, the people in it, or its command. While a new
-group stands there, **Type** says what it will be, and a press changes that.
-**Save** then changes the worker as the list always does. Closing the list with
-nothing picked, or Esc, puts the stage back as it was. A press on the stage's
-own type lists every kind again.
+it needs: how its agents run, the people in it, or its command. **Save** then changes the worker as the list always does.
+Closing the list with nothing picked, or Esc, puts the stage back as it was. A
+press on the stage's own type lists every kind again.
 
 **Discuss** beside the stage file's Edit… opens the yardmaster's conversation
 as Ask Yardmaster does and puts a line in its composer that names the stage, its
