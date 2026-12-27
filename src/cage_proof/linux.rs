@@ -7,9 +7,9 @@
 //! folders of its own in a temporary directory and enters a namespace whose
 //! every route ends at a counting sink (`netns.rs`), with a resolver of its
 //! own on 127.0.0.1. It hears every counter's control, runs the layout
-//! check (`scripts/page-layout.c`, compiled against the installed headers,
-//! against `footplate --page-layout`), opens `wpe.rs`'s page view over the
-//! fixture under `Cage::PAGE` with no window, reads the script rows with
+//! check (`footplate --page-layout`, which asks the installed WPE itself
+//! whether footplate's copies of its structs fit), opens `wpe.rs`'s page view
+//! over the fixture under `Cage::PAGE` with no window, reads the script rows with
 //! `evaluate`, drives the links with posted pointer events, and says the
 //! shared verdict. A pass with `--keep` is kept there (`wpe::keep`); any
 //! end but a pass says why on its last line (`wpe::PROOF_WHY`).
@@ -19,6 +19,7 @@
 //! run shows what the proof sees without them: `proxy` (the dead proxy is
 //! not set on the session), `route` (the sink is not the route), `drop`
 //! (the sink's buffer is too small for a burst sent before it is read),
+//! `layout` (the layout check has two of footplate's slots changed over),
 //! `download-policy` (the page is served with no `Content-Security-Policy`,
 //! whose sandbox forbids downloads, and `decide-policy` hands a download's
 //! address to WebKit as a download, which `download-started` still cancels)
@@ -55,6 +56,7 @@ struct Asked {
     breaks: Breaks,
     route_off: bool,
     drop: bool,
+    layout: bool,
 }
 
 #[cfg(debug_assertions)]
@@ -70,6 +72,7 @@ fn asked(words: &str) -> Result<Asked, String> {
             }
             "route" => asked.route_off = true,
             "drop" => asked.drop = true,
+            "layout" => asked.layout = true,
             other => return Err(format!("FOOTPLATE_PAGE_CAGE_BREAK: no such belt {other}")),
         }
     }
@@ -425,9 +428,9 @@ fn run(shot: Option<&Path>) -> Result<Ran, String> {
         println!("breaks  {asked:?}");
     }
     #[cfg(debug_assertions)]
-    let (route, lossy) = (!asked.route_off, asked.drop);
+    let (route, lossy, changed_over) = (!asked.route_off, asked.drop, asked.layout);
     #[cfg(not(debug_assertions))]
-    let (route, lossy) = (true, false);
+    let (route, lossy, changed_over) = (true, false, false);
     let sink = Sink::open(route, lossy).map_err(|why| format!("the sink: {why}"))?;
     let label = format!("cage{:x}", random());
     let names = format!("{label}.test");
@@ -454,8 +457,7 @@ fn run(shot: Option<&Path>) -> Result<Ran, String> {
         label: label.clone(),
     };
     engine.say();
-    let matched = layout_check(&root.join("tmp"))?;
-    println!("layout  {matched} sizes and offsets match the installed headers");
+    println!("{}", layout_check(changed_over)?);
     // The page check, as a run makes it: in a child, in this namespace.
     if let Some(fault) = wpe::check_failed() {
         return Err(format!("the page check failed: {}", fault.words()));
@@ -578,89 +580,20 @@ fn run(shot: Option<&Path>) -> Result<Ran, String> {
     })
 }
 
-/// The layout check (design section 3.2): `scripts/page-layout.c`,
-/// compiled against the installed WPE headers in `work`, must print what
-/// `footplate --page-layout` prints of footplate's copies, each run as a
-/// child. Answers how many lines matched. No compiler or no headers ends
-/// the proof with no pass: it never passes with the check skipped.
-fn layout_check(work: &Path) -> Result<usize, String> {
-    use std::process::{Command, Stdio};
-    let output = |command: &mut Command| {
-        command
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|err| err.to_string())
-    };
-    let flags = output(Command::new("pkg-config").args([
-        "--cflags",
-        "--libs",
-        "wpe-platform-2.0",
-    ]))
-    .ok()
-    .filter(|out| out.status.success())
-    .ok_or(
-        "the layout check needs WPE WebKit's headers (wpe-platform-2.0), and pkg-config found none",
-    )?;
-    let flags = String::from_utf8_lossy(&flags.stdout).into_owned();
-    let source = work.join("page-layout.c");
-    let program = work.join("page-layout");
-    std::fs::write(&source, wpe::LAYOUT_CHECK)
-        .map_err(|err| format!("{}: {err}", source.display()))?;
-    let compiled = output(
-        Command::new("cc")
-            .arg(&source)
-            .args(flags.split_whitespace())
-            .arg("-o")
-            .arg(&program),
-    )
-    .map_err(|err| format!("the layout check needs a C compiler (cc): {err}"))?;
-    if !compiled.status.success() {
-        let said = String::from_utf8_lossy(&compiled.stderr);
-        let said: Vec<&str> = said.lines().rev().take(3).collect();
-        return Err(format!(
-            "the layout check did not compile against the installed headers: {}",
-            said.into_iter().rev().collect::<Vec<_>>().join(" | ")
-        ));
-    }
-    let headers = output(&mut Command::new(&program))
-        .map_err(|err| format!("the layout check did not run: {err}"))?;
+/// The layout check: `footplate --page-layout` as a child, which asks the
+/// installed WPE whether footplate's copies of its structs fit. Its word that
+/// they do, or its failing line; a child that crashes, as one may where a
+/// slot is elsewhere, fails it. `changed_over` is the `layout` break.
+fn layout_check(changed_over: bool) -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|err| format!("footplate's own path: {err}"))?;
-    let ours = output(Command::new(exe).arg(wpe::PAGE_LAYOUT))
-        .map_err(|err| format!("footplate {}: {err}", wpe::PAGE_LAYOUT))?;
-    if !headers.status.success() || !ours.status.success() {
-        return Err(format!(
-            "the layout check failed: page-layout {}, footplate {} {}",
-            headers.status,
-            wpe::PAGE_LAYOUT,
-            ours.status
-        ));
-    }
-    layout_matches(
-        &String::from_utf8_lossy(&headers.stdout),
-        &String::from_utf8_lossy(&ours.stdout),
-    )
-}
-
-/// Whether footplate's layout lines (`ours`) are the headers' (`headers`),
-/// line for line: how many, or the first that differs. An empty side is no
-/// match.
-fn layout_matches(headers: &str, ours: &str) -> Result<usize, String> {
-    let (headers, ours): (Vec<&str>, Vec<&str>) =
-        (headers.lines().collect(), ours.lines().collect());
-    if headers.is_empty() {
-        return Err("the layout check printed nothing".into());
-    }
-    for at in 0..headers.len().max(ours.len()) {
-        let (want, have) = (headers.get(at), ours.get(at));
-        if want != have {
-            return Err(format!(
-                "footplate's copies of WPE's structs differ from the installed headers: the headers say {:?}, footplate {:?}",
-                want.copied().unwrap_or("nothing"),
-                have.copied().unwrap_or("nothing")
-            ));
-        }
-    }
-    Ok(headers.len())
+    let args = [wpe::PAGE_LAYOUT, wpe::page::CHANGED_OVER];
+    let args = match changed_over {
+        true => &args[..],
+        false => &args[..1],
+    };
+    let ran = wpe::run_child(&exe, args, wpe::CHECK_DEADLINE)
+        .map_err(|err| format!("the layout check did not start: {err}"))?;
+    wpe::layout_ended(&ran).inspect_err(|_| println!("{}", ran.line("the layout check")))
 }
 
 /// The page's last frame as a PNG, at `shot`.
@@ -709,6 +642,13 @@ mod tests {
                 ..Asked::default()
             })
         );
+        assert_eq!(
+            asked("layout"),
+            Ok(Asked {
+                layout: true,
+                ..Asked::default()
+            })
+        );
         assert!(asked("proxy,sandbox").is_err());
     }
 
@@ -735,22 +675,6 @@ mod tests {
         assert!(args(&["--keep", "relative/state"]).is_err());
         assert!(args(&["--break", "proxy"]).is_err());
         assert!(args(&["a.png", "b.png"]).is_err());
-    }
-
-    #[test]
-    fn the_layout_check_passes_on_every_line_alike_and_on_nothing_less() {
-        let headers = "GObject size 24\nWPEViewClass size 512\n";
-        assert_eq!(layout_matches(headers, headers), Ok(2));
-        for ours in [
-            "GObject size 24\nWPEViewClass size 504\n",
-            "GObject size 24\n",
-            "GObject size 24\nWPEViewClass size 512\nmore 1\n",
-            "",
-        ] {
-            assert!(layout_matches(headers, ours).is_err(), "{ours:?}");
-        }
-        // Nothing printed is no check passed.
-        assert!(layout_matches("", "").is_err());
     }
 
     #[test]

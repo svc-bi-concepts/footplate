@@ -1229,13 +1229,26 @@ where footplate answers and counts every lookup, `nsswitch.conf` resolves a
 host by `files dns` alone (no `resolve`, `mdns` or `myhostname`, which answer
 outside it; the folders of systemd-resolved's, avahi's and nscd's sockets
 are hidden as well), and `HOME`, `XDG_DOWNLOAD_DIR` and the rest point into a
-temporary folder. It compiles `scripts/page-layout.c` (carried in footplate)
-with `cc` against the installed WPE headers (`pkg-config --cflags --libs
-wpe-platform-2.0`) and fails where it prints anything other than `footplate
---page-layout` (the sizes and offsets of footplate's copies of WPE's structs,
-the instance sizes read through `g_type_query`); with no compiler or no
-headers it fails too, and never passes with the check skipped. Each counter hears a control of the run's own first, the sink a TCP
-attempt to `192.0.2.1` and `2001:db8::1`. It draws the same fixture in the WPE
+temporary folder. Each counter hears a control of the run's own first, the
+sink a TCP attempt to `192.0.2.1` and `2001:db8::1`.
+
+Then comes the layout check, `footplate --page-layout`, in a child: it asks
+the installed library itself whether footplate's copies of its structs fit,
+so it needs no compiler and no headers. It registers a subclass of each of the
+four WPE types footplate subclasses, with a recorder in every slot, calls
+WPE's own public functions, and holds each of the 11 slots footplate fills to
+the one that was reached: the copy's, once, with the arguments given. GLib's
+structs it asks of GLib: the sizes through `g_type_query`, `GTypeInfo` and
+`GTypeQuery` by a type registered and read back, `GObjectClass.constructed` by
+an object made, `GError` by an error GLib wrote. It prints a line for each
+thing asked and says its failing line last (`this WPE calls
+WPEViewClass.render_buffer otherwise than footplate's copy has it`); a child
+that crashes fails the proof by its signal, and one that asked nothing is no
+pass. A slot footplate fills and does not ask for fails a unit test. It does
+not see the type a function answers with. It can be run by itself, on any
+system with WPE WebKit 2.54.
+
+The proof draws the same fixture in the WPE
 view (`src/cage_proof/linux.rs`), its script rows read by
 `webkit_web_view_evaluate_javascript` and its links pressed by posted pointer
 events, both answered only in a process started as the proof, and passes on
@@ -1262,7 +1275,8 @@ It keeps the output and the shot as the run's `page-cage-linux` artifact.
 alone, takes belts off to show the proof failing without them: `proxy` (the lookups and packets reach
 the resolver and the sink), `route` (the sink's control is not heard), `drop`
 (the sink's buffer is too small for a burst sent before it is read, and the
-run fails on the packets lost),
+run fails on the packets lost), `layout` (the layout check has footplate's
+`render_buffer` and `set_cursor_from_name` changed over, and names the slot),
 `download-policy` (served with no CSP, `decide-policy` hands a download to
 WebKit, and `download-started` cancels it: the download rows hold, the
 engine is not proved) and `download` (nothing cancels it: files land and the

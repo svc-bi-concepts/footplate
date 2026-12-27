@@ -1789,8 +1789,8 @@ does not draw, the sentence says which of these holds, the first that does:
 | WebKit stopped for another reason, or drew nothing in time | "WebKit stopped when footplate tried it on this system, so the page opens in your browser." |
 | A build whose files could not all be read | "This system's WebKit build (WPE <version>) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it." |
 | A build not on the list, while footplate checks it | "footplate is checking that this system's WebKit build (WPE <version>) keeps a page off the network; until it has, the page opens in your browser." |
-| The check cannot run here | "footplate could not check this system's WebKit build (WPE <version>): <why>, so the page opens in your browser.", where why is one of: "the kernel allows no user namespace (kernel.unprivileged_userns_clone or user.max_user_namespaces is 0)", "AppArmor gives footplate no user namespace it can use (kernel.apparmor_restrict_unprivileged_userns is 1)" (Ubuntu 24.04 and later), "the computer needs a restart to finish a system update" (the update replaced the running kernel's modules, and that kernel has no packet sockets left to count on), "the check needs a C compiler (cc), and none answered", "the check needs WPE WebKit's headers (wpe-platform-2.0), and pkg-config could not confirm them" |
-| The check ran and did not pass | "This system's WebKit build (WPE <version>) did not pass footplate's check to keep a page off the network (<the check's first failing line>), so the page opens in your browser." The line names what got out, or, where the check could not count every packet, "the sink lost <n> packets, so its count is not whole" |
+| The check cannot run here | "footplate could not check this system's WebKit build (WPE <version>): <why>, so the page opens in your browser.", where why is one of: "the kernel allows no user namespace (kernel.unprivileged_userns_clone or user.max_user_namespaces is 0)", "AppArmor gives footplate no user namespace it can use (kernel.apparmor_restrict_unprivileged_userns is 1)" (Ubuntu 24.04 and later), "the computer needs a restart to finish a system update" (the update replaced the running kernel's modules, and that kernel has no packet sockets left to count on) |
+| The check ran and did not pass | "This system's WebKit build (WPE <version>) did not pass footplate's check to keep a page off the network (<the check's first failing line>), so the page opens in your browser." The line names what got out, or, where the check could not count every packet, "the sink lost <n> packets, so its count is not whole", or, where this WebKit is laid out otherwise than footplate expects, such as "this WPE calls WPEViewClass.render_buffer otherwise than footplate's copy has it" |
 
 The sentence stands over Open also for a page with an address of its own, in
 any window, and Open goes to that address. On Debian the library most likely
@@ -1805,20 +1805,19 @@ run, in a process of its own (`footplate --page-proof`), as it starts: the
 same proof, fixture, counts and
 layout check that `scripts/test-page-cage-linux.sh` runs (docs/building.md),
 in a user, network and mount namespace of its own whose every route ends at a
-counter. It takes about a minute; until it ends, the pane says the build is
+counter. It takes about 20 seconds; until it ends, the pane says the build is
 being checked and Open stands, and the log says how it ended. Where the build
 passed here before, the log says that instead, and no check runs. It needs what the proof needs: unprivileged
-user namespaces, packet sockets in the kernel (Arch, Debian and openSUSE
-have them in their default state), a C compiler and WPE's headers
-(Arch's `wpewebkit` has them; Debian's are `libwpewebkit-2.0-dev`). A check
+user namespaces and packet sockets in the kernel (Arch, Debian and openSUSE
+have them in their default state). A check
 that cannot run or does not pass is said in the pane and in footplate's log,
 and nothing of it is kept: the next run of footplate checks again.
 
 A pass is kept in `proved-wpe` in footplate's state folder
 (`$XDG_STATE_HOME/footplate`, else `~/.local/state/footplate`, beside the
 log), one line for each build: the format (`wpe1`), the build's hash, the hash
-of the check that passed (its fixture, its layout check, its code, the code
-of the cage it checks and footplate's version), the day, the link's residue at its listeners and at the
+of the check that passed (its fixture, its code, the code of the cage it
+checks and footplate's version), the day, the link's residue at its listeners and at the
 dead proxy, and the packages. From then on the page draws on that build with
 no check, until footplate's version or the check changes, when it checks
 again. A line that does not parse counts for nothing. The kept pass is a cache,

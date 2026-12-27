@@ -221,17 +221,10 @@ fn main() {
         if args.first().map(String::as_str) == Some("--page-draw") {
             std::process::exit(wpe::page::draw(&args[1..]));
         }
-        // The Linux proof's layout check compares this with what the
-        // installed headers say (scripts/page-layout.c), in a child.
+        // The Linux proof's layout check: a child of its own, since a WPE
+        // whose slots stand elsewhere may crash it.
         if args.first().map(String::as_str) == Some(wpe::PAGE_LAYOUT) {
-            match wpe::page::layout() {
-                Ok(lines) => print!("{lines}"),
-                Err(why) => {
-                    eprintln!("footplate: {why}");
-                    std::process::exit(1);
-                }
-            }
-            return;
+            std::process::exit(wpe::page::layout(&args[1..]));
         }
     }
     // In a debug build on a Mac or on Windows, the page cage's proof runs

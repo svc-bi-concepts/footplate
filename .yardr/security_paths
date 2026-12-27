@@ -74,7 +74,6 @@ src/fixtures/page-cage.html
 src/window/pages.rs
 src/window/painted.rs
 scripts/test-page-cage*.sh
-scripts/page-layout.c
 # What a flow's exec group runs unattended: the hand flow's push and fetch.
 scripts/hand-*
 # What judges a bead: the flows, the roles, the gate and this file.

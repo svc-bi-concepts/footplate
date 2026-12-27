@@ -1479,7 +1479,7 @@ Platform surface:
   list given (`PROVED_WPE`: `ProvedWpe`, a build, its packages' `label`, the
   bead and the link's two residue counts, which `proved_wpe_line` prints)
   and the passes this machine's own proof kept (`Kept`, the same with the
-  proof it passed, `proof_hash`: the fixture, `scripts/page-layout.c`, the
+  proof it passed, `proof_hash`: the fixture, the
   proof's and the cage's code (`PROOF_CODE`) and the version, and the day) under the proof that runs now.
   The kept passes are `KEPT_FILE` (`proved-wpe`) in the log's folder
   (`state_folder`), one `kept_line` each, `kept_parse` taking a line whole or
@@ -1489,8 +1489,7 @@ Platform surface:
   on a thread of its own: `proof_read` reads what the proof needs (the kernel's user-namespace
   switches, its packet sockets by asking for one (`packet_gone`: a family the
   kernel does not know, with the running kernel's modules gone, is a restart
-  to make), `cc`, the
-  `wpe-platform-2.0` headers),
+  to make)),
   `proof_blocked` says the first that is missing (`Blocked`, its `words`),
   else `footplate --page-proof --keep <folder>` (`PAGE_PROOF`) runs as a
   child by `run_child` with `PROOF_DEADLINE`, `proof_ended` reads how it
@@ -1554,10 +1553,15 @@ Platform surface:
   which the proof run on this machine takes as well. A debug build's
   `footplate --page-draw <html> <png> <scale>` runs that check, then draws
   the file at 1280 by 800 and writes the last frame as a PNG, and every
-  build's `footplate --page-layout` (`PAGE_LAYOUT`, `page::layout`) prints
-  the sizes and offsets of the copied structs and the instance sizes
-  `g_type_query` reads, which `scripts/page-layout.c` prints from the
-  installed headers. `page::probe` is what the proof asks of a view:
+  build's `footplate --page-layout` (`PAGE_LAYOUT`, `page::layout`) asks the
+  installed library whether the copied structs fit, with no compiler and no
+  headers: a subclass of each WPE type has a `recorder` in every slot, and
+  WPE's public function for each slot of `SLOTS` (every one footplate fills,
+  which a test reads the source for) must reach the copy's, once and with the
+  arguments given (`slot_held`, over the `Call`s noted), and GLib's structs
+  and the class sizes are read back from GLib (`Layout`, `struct_held`). Those
+  rules and `layout_ended`, which reads how the child ended, are plain
+  functions. `page::probe` is what the proof asks of a view:
   `evaluate`, posted pointer events (`pointer`), the dead proxy's listener
   and the downloads' counts, in every build and answered only in a process
   the proof marked (`set_proving`), so a window's page thread evaluates no
@@ -1640,16 +1644,16 @@ Platform surface:
   answered in `src/main.rs` before any thread: `HOME`, `XDG_DOWNLOAD_DIR` and
   the rest in a temporary folder, `src/netns.rs`'s namespace and sink, a
   resolver on `127.0.0.1:53` counting every lookup, each control heard, the
-  layout check (`layout_check`, `layout_matches`: `wpe::LAYOUT_CHECK`
-  compiled by `cc` against `pkg-config`'s flags, against `footplate
-  --page-layout`, each a child; no compiler or headers is no pass), then
+  layout check (`layout_check`: `footplate --page-layout` as a child, whose
+  failing line or signal fails the proof), then
   `wpe::page`'s view with no window, its rows by `probe`'s `evaluate` and its
   links by posted pointer events, the packages' versions (`packages`) and,
   where named, the PNG of its last frame. A pass with `--keep` is kept there
   (`wpe::keep`); any other end prints `wpe::PROOF_WHY` and the verdict's first
   failing line (`Verdict::why`) or the error last. A debug build's
   `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off
-  (`proxy`, `route`, `drop`, `download-policy`, `download`) to show it fail.
+  (`proxy`, `route`, `drop`, `layout`, `download-policy`, `download`) to show
+  it fail.
   `.github/workflows/linux.yml`'s `page-cage` job runs the script in a
   container of the image a run names (`page_cage`, Arch's for x86_64).
 - `src/netns.rs` (Linux builds, and tests): the namespace the Linux
@@ -1756,8 +1760,6 @@ Setup, release and tests:
   the listener says to a caller that is not the operator.
 - `src/fixtures/`: `shot-page.png`, the terminal screens and
   `page-cage.html`, the page cage proof's fixture.
-- `scripts/page-layout.c`: the layout check the Linux proof compiles against
-  the installed WPE headers, printing what `footplate --page-layout` prints.
 
 ## Where to start
 

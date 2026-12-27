@@ -141,7 +141,7 @@ jobs:
                   build-essential curl ca-certificates pkg-config \
                   libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
                   libwayland-dev libxcb1-dev libx11-dev libvulkan-dev libasound2-dev \
-                  libwpewebkit-2.0-1 libwpewebkit-2.0-dev libgles2 bubblewrap xdg-dbus-proxy >/tmp/install.log 2>&1 \
+                  libwpewebkit-2.0-1 libgles2 bubblewrap xdg-dbus-proxy >/tmp/install.log 2>&1 \
                   || { tail -n 30 /tmp/install.log; exit 1; }
                 ;;
               *) echo "no packages known for $ID"; exit 2 ;;
