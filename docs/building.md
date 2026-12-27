@@ -510,7 +510,9 @@ until the yardmaster is idle), `crew-run-models` (that menu with More models
 open, for a yardmaster on opencode at a yard that keeps lists of models: two
 subscriptions, one model with no name, and when the list was read),
 `crew-run-efforts` (the popover on Codex after a model is picked that lacks
-the effort set, with that model's efforts open), `thread` (a long wrapped thread from alternating senders,
+the effort set, with that model's efforts open), `crew-run-other` (the
+popover with the field for a model that no list names, as `Other model…` in
+the menu opens it), `thread` (a long wrapped thread from alternating senders,
 the newest mail holding the whole-text Markdown sample, above one with an
 image), `column` (a long conversation over
 three days, grouped by sender, with short links, a correction and a
@@ -905,7 +907,8 @@ showing the change as before → after with the weight line, Cancel and Save),
 `agents-groups-edit-model` (that panel with its Model's list open, floating
 over the panel's lower lines and foot, which stand where they stood),
 `agents-groups-edit-list` (the same at a yard that keeps lists of models: they
-stand by name),
+stand by name), `agents-groups-edit-other` (that panel with the id of a model
+that no list names typed in its field, and the change in the foot),
 `agents-routing` (the same view on its "Routing" entry: the stages of the
 yard's default routes under the entry in the list column, `new`, `review`,
 `draft` and `review-security`, each with its count, and the page of `new`,

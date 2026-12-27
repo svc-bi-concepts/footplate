@@ -16,7 +16,8 @@
 # its menu, that with the harnesses open, the popover after a new harness,
 # that with nothing known of it, and a switch that waits), `crew-run-models`
 # and `crew-run-efforts` (the menu's list of models and the popover's list of
-# efforts, from a yard that keeps lists of models), `thread`
+# efforts, from a yard that keeps lists of models), `crew-run-other` (the
+# popover with a model's id to type), `thread`
 # (a long wrapped thread from alternating senders,
 # the newest mail with an image), `column` (a long conversation over
 # three days, grouped, with short links, a correction and a code block

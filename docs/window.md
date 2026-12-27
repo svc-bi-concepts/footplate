@@ -318,6 +318,15 @@ where that model names none, with the model's own default marked `the model's
 own`. A model that has one level and runs at it shows no Effort. On a yard too
 old to keep these lists a model stands by its id alone.
 
+Last of the models, whatever the list holds, stands **Other model…**, for one
+that no list names. It opens the popover below with a field in the place of
+its Model list, holding the model now set, selected, so that what you type or
+paste replaces it. Enter takes the id, and so does leaving the field, and the
+list is back with that model picked. An empty field changes nothing, and `esc`
+puts the list back with the model as it was. Going to another window to copy
+an id leaves the field as it stands. The yard judges the id, not footplate.
+The popover's own Model list ends with the same entry.
+
 A pick there changes nothing yet, since a switch makes the member write a
 handoff. It opens a popover with the pick made, where Harness, Model and Effort
 can still be changed. Its Model and Effort list what the menu's do, for the
@@ -337,6 +346,8 @@ yard works it out, with what it was where that changes:
   the login reaches it and its account, or `account not known`.
 
 **Switch** (Enter) saves it; Cancel, `esc` or a press outside changes nothing.
+While a model's id is being typed, Switch and Enter take the id and save
+nothing yet, so that you see what it would run first.
 The yard is held to exactly what the popover showed: if the member changed
 meanwhile it refuses, the popover says why in red and shows what would run now,
 and you press Switch again. If no answer came, the popover says that it may or
@@ -2247,7 +2258,12 @@ group's kind, empty for the harness's own; the yard refuses a level the kind
 lacks, naming those it has. A Select's list floats over the panel, so the panel and
 its foot stay where they stand while it is open; `↑` and `↓` walk it from
 the choice, `⏎` picks, and `esc` or a press outside it shuts the list
-alone, so that a second `esc` or press shuts the panel. Its foot lists each setting changed as it was → as it is,
+alone, so that a second `esc` or press shuts the panel. The Model's list ends
+with `Other model…`, whose field takes the id of a model that no list names as
+[the crew member's](#switching-what-a-crew-member-runs-on) does: the foot shows
+the change while it is typed, `⏎` takes the id and a second `⏎` saves, Save
+does both, and the key hint bar holds `esc back to the list` and `⏎ use this
+model`. Its foot lists each setting changed as it was → as it is,
 and where more than an effort alone or a limit alone changes, the line `code:
 changes what each session the group starts runs`; then Cancel and Save, which
 stands disabled while nothing changed. Save writes at once, with no card, no

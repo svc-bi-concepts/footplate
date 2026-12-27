@@ -49,7 +49,10 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::chrome::row_shell;
-use super::crewrun::{Models, Offer, efforts_for, keeps_effort, list_line, models_for};
+use super::crewrun::{
+    Models, OTHER_MODEL, Offer, ask_model, efforts_for, keeps_effort, list_line, model_field,
+    models_for, models_shown, row_name, typed_model,
+};
 use super::keys::SECONDARY;
 use super::metrics::{RADIUS_CARD, RAIL_DOT, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, ledger_fits};
 use super::providers::{
@@ -616,6 +619,8 @@ pub(crate) struct GroupDraft {
     pub now: Settings,
     pub prompt: String,
     pub open_asked: Option<Pick>,
+    /// Whether a model's id is typed, in a field in its Select's place.
+    pub typing: bool,
     pub sending: bool,
     pub said: Option<(String, bool)>,
 }
@@ -626,10 +631,7 @@ pub(crate) struct GroupDraft {
 /// its row is found by in a test (`agents edit model pick <value>`, `pick
 /// default` for the empty one).
 fn group_choice(pick: Pick, value: &str, words: String) -> Choice {
-    let selector = match value.is_empty() {
-        true => format!("{} pick default", pick.field()),
-        false => format!("{} pick {value}", pick.field()),
-    };
+    let selector = format!("{} pick {}", pick.field(), row_name(value));
     Choice::new(value, words, selector)
 }
 
@@ -644,7 +646,8 @@ fn offered_choice(pick: Pick, offer: Offer) -> Choice {
 
 /// The Edit panel's controls that are the kit's and hold state of their
 /// own: the Model, Effort and Login Selects ([`Picker`]), the field the
-/// effort is typed in at a yard that keeps no lists of models, and
+/// effort is typed in at a yard that keeps no lists of models, the field the
+/// id of a model that no list names is typed in, and
 /// `synced`, the panel whose group's effort the field holds. They are made
 /// once, when a panel is first drawn, since the kit makes its states with
 /// a window.
@@ -653,11 +656,35 @@ pub(crate) struct GroupFields {
     pub level: Picker,
     pub login: Picker,
     pub effort: Entity<InputState>,
+    pub model_id: Entity<InputState>,
     synced: Option<u64>,
 }
 
+/// One of the Edit panel's Selects: a pick sets its setting and hands the
+/// keys back to the window, so that Enter saves and esc shuts the panel as
+/// before the pick; `Other model…` has its id typed.
+fn group_picker(
+    pick: Pick,
+    searchable: bool,
+    window: &mut Window,
+    cx: &mut Context<Footplate>,
+) -> Picker {
+    Picker::new(
+        searchable,
+        move |this, value, window, cx| {
+            if value == OTHER_MODEL {
+                return this.type_group_model(window, cx);
+            }
+            this.pick_setting(pick, value, cx);
+            window.focus(&this.focus, cx);
+        },
+        window,
+        cx,
+    )
+}
+
 impl GroupFields {
-    fn picker(&self, pick: Pick) -> &Picker {
+    pub fn picker(&self, pick: Pick) -> &Picker {
         match pick {
             Pick::Model => &self.model,
             Pick::Effort => &self.level,
@@ -1946,6 +1973,12 @@ impl Footplate {
         if let Some(draft) = self.agents_editing.as_ref() {
             let changed =
                 (self.draft_now(cx)).is_some_and(|now| group_edit(&draft.read, &now).is_some());
+            if draft.typing {
+                return vec![
+                    ("esc", "back to the list".to_string()),
+                    (EDIT_KEY, "use this model".to_string()),
+                ];
+            }
             let mut keys = vec![("esc", "cancel".to_string())];
             if changed {
                 keys.push((EDIT_KEY, "save".to_string()));
@@ -2000,6 +2033,7 @@ impl Footplate {
             read,
             prompt: group.config.prompt.clone(),
             open_asked: None,
+            typing: false,
             sending: false,
             said: None,
         });
@@ -2028,16 +2062,27 @@ impl Footplate {
     }
 
     /// The Edit panel's settings as they stand: the draft's, with the
-    /// effort typed in its field once the field holds this panel's.
+    /// effort typed in its field once the field holds this panel's, and the
+    /// model typed in its own, as a pick of it would leave them.
     fn draft_now(&self, cx: &App) -> Option<Settings> {
         let draft = self.agents_editing.as_ref()?;
         let typed = (self.agents_fields.as_ref())
             .filter(|fields| self.effort_typed() && fields.synced == Some(draft.generation))
             .map(|fields| fields.effort.read(cx).value().to_string());
-        Some(Settings {
-            effort: typed.unwrap_or_else(|| draft.now.effort.clone()),
-            ..draft.now.clone()
-        })
+        let mut now = draft.now.clone();
+        let model = (self.agents_fields.as_ref())
+            .filter(|_| draft.typing)
+            .and_then(|fields| typed_model(&fields.model_id, &now.model, cx));
+        if let Some(model) = model {
+            if !self.model_keeps_effort(&model) {
+                now.effort.clear();
+            }
+            now.model = model;
+        }
+        if let Some(typed) = typed {
+            now.effort = typed;
+        }
+        Some(now)
     }
 
     /// At the start of each frame where a group's Edit panel stands: the
@@ -2051,19 +2096,6 @@ impl Footplate {
         };
         let (generation, effort) = (draft.generation, draft.read.effort.clone());
         let picks = EDIT_PICKS.map(|pick| self.group_pick_choices(pick, cx));
-        let make_pick = |pick: Pick| {
-            move |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
-                Picker::new(
-                    searchable,
-                    move |this, value, window, cx| {
-                        this.pick_setting(pick, value, cx);
-                        window.focus(&this.focus, cx);
-                    },
-                    window,
-                    cx,
-                )
-            }
-        };
         let mut fields = self
             .agents_fields
             .take()
@@ -2078,9 +2110,13 @@ impl Footplate {
             let Some((items, chosen)) = choices else {
                 continue;
             };
-            fields
-                .picker_mut(pick)
-                .sync(items, &chosen, make_pick(pick), window, cx);
+            fields.picker_mut(pick).sync(
+                items,
+                &chosen,
+                move |searchable, window, cx| group_picker(pick, searchable, window, cx),
+                window,
+                cx,
+            );
         }
         // A list asked open opens in the frame that draws its panel, which
         // is one whose ⋯ was drawn before (`kit_hang`).
@@ -2097,25 +2133,11 @@ impl Footplate {
         self.agents_fields = Some(fields);
     }
 
-    /// The kit's controls of the Edit panel, made once: a pick in either
-    /// Select sets its setting and hands the keys back to the window, so
-    /// that Enter saves and esc shuts the panel as before the pick; Enter in
-    /// the Effort field saves, and what is typed there redraws the foot.
+    /// The kit's controls of the Edit panel, made once: Enter in the Effort
+    /// field saves and in the model's takes the id, as leaving that does, and
+    /// what is typed in either redraws the foot.
     fn group_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> GroupFields {
-        let select = |pick: Pick, window: &mut Window, cx: &mut Context<Self>| {
-            Picker::new(
-                false,
-                move |this, value, window, cx| {
-                    this.pick_setting(pick, value, cx);
-                    window.focus(&this.focus, cx);
-                },
-                window,
-                cx,
-            )
-        };
-        let model = select(Pick::Model, window, cx);
-        let level = select(Pick::Effort, window, cx);
-        let login = select(Pick::Login, window, cx);
+        let [model, level, login] = EDIT_PICKS.map(|pick| group_picker(pick, false, window, cx));
         let effort = cx.new(|cx| InputState::new(window, cx).placeholder(HARNESS_DEFAULT));
         cx.subscribe_in(
             &effort,
@@ -2130,11 +2152,31 @@ impl Footplate {
             },
         )
         .detach();
+        let model_id = model_field(window, cx);
+        cx.subscribe_in(
+            &model_id,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } if this.take_group_model(cx) => window.focus(&this.focus, cx),
+                // The field loses the focus with the whole window too, where
+                // the person went to copy an id: it stays as they left it.
+                InputEvent::Blur if window.is_window_active() => {
+                    this.take_group_model(cx);
+                }
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
+        .detach();
         GroupFields {
             model,
             level,
             login,
             effort,
+            model_id,
             synced: None,
         }
     }
@@ -2155,17 +2197,73 @@ impl Footplate {
         if self.agents_editing.take().is_none() {
             return;
         }
-        let focus = self.focus.clone();
-        match window {
-            Some(window) => window.focus(&focus, cx),
-            None => {
-                let handle = self.handle;
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                });
-            }
+        self.give_keys(self.focus.clone(), window, cx);
+        cx.notify();
+    }
+
+    /// Gives `focus` the keys, once this update is done where there is no
+    /// window at hand.
+    pub(crate) fn give_keys(
+        &self,
+        focus: FocusHandle,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(window) = window {
+            return window.focus(&focus, cx);
+        }
+        let handle = self.handle;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
+        });
+    }
+
+    /// `Other model…` in the Edit panel: the field stands in the place of the
+    /// Model's Select.
+    pub(crate) fn type_group_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.agents_editing.as_mut().filter(|draft| !draft.sending) else {
+            return;
+        };
+        draft.typing = true;
+        let model = draft.now.model.clone();
+        let fields = match self.agents_fields.take() {
+            Some(fields) => fields,
+            None => self.group_fields(window, cx),
+        };
+        ask_model(&fields.model_id, &model, window, cx);
+        self.agents_fields = Some(fields);
+        cx.notify();
+    }
+
+    /// Takes the id typed as a pick of the Model and puts its Select back:
+    /// whether the field stood.
+    fn take_group_model(&mut self, cx: &mut Context<Self>) -> bool {
+        let draft = self.agents_editing.as_mut().filter(|draft| draft.typing);
+        let Some((draft, fields)) = draft.zip(self.agents_fields.as_ref()) else {
+            return false;
+        };
+        draft.typing = false;
+        if let Some(typed) = typed_model(&fields.model_id, &draft.now.model, cx) {
+            self.pick_setting(Pick::Model, typed, cx);
         }
         cx.notify();
+        true
+    }
+
+    /// Esc in the model's field, which the window's own way out asks first:
+    /// the Select is back with the model as it was, and the panel stays.
+    pub(crate) fn leave_group_model(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(draft) = self.agents_editing.as_mut().filter(|draft| draft.typing) else {
+            return false;
+        };
+        draft.typing = false;
+        window.focus(&self.focus, cx);
+        cx.notify();
+        true
     }
 
     /// What a picker of the open Edit panel offers, in its list's order,
@@ -2185,7 +2283,11 @@ impl Footplate {
                 .collect()
         };
         Some(match pick {
-            Pick::Model => (offered(self.draft_models(draft, model).rows), now.model),
+            Pick::Model => {
+                let picked = draft.now.model.clone();
+                let rows = self.draft_models(draft, model).rows;
+                (offered(models_shown(rows, &picked)), picked)
+            }
             Pick::Effort if self.effort_typed() => return None,
             Pick::Effort => {
                 // The group's own effort is its own model's.
@@ -2218,20 +2320,23 @@ impl Footplate {
         )
     }
 
+    /// Whether the Edit panel's effort can stay with `value` for its model:
+    /// the group's own does with its own model, whatever the list says.
+    fn model_keeps_effort(&self, value: &str) -> bool {
+        (self.agents_editing.as_ref().zip(self.model.as_ref())).is_none_or(|(draft, model)| {
+            let place = ListFor::Group(draft.group.clone());
+            let own = value == draft.read.model && draft.now.effort == draft.read.effort;
+            let effort = &draft.now.effort;
+            own || keeps_effort(model, self.draft_kind(), &place, value, effort)
+        })
+    }
+
     /// A choice of a picker of the Edit panel: the model, the effort or the
     /// login, empty for the harness's own or the yard's. A model that lacks
     /// the effort now set puts it back to the default. The kit's list shuts
     /// itself.
     pub(crate) fn pick_setting(&mut self, pick: Pick, value: String, cx: &mut Context<Self>) {
-        let keeps = (pick != Pick::Model)
-            || (self.agents_editing.as_ref().zip(self.model.as_ref())).is_none_or(
-                |(draft, model)| {
-                    let place = ListFor::Group(draft.group.clone());
-                    let own = value == draft.read.model && draft.now.effort == draft.read.effort;
-                    let effort = &draft.now.effort;
-                    own || keeps_effort(model, self.draft_kind(), &place, &value, effort)
-                },
-            );
+        let keeps = pick != Pick::Model || self.model_keeps_effort(&value);
         if let Some(draft) = self.agents_editing.as_mut() {
             if !keeps {
                 draft.now.effort.clear();
@@ -2259,8 +2364,12 @@ impl Footplate {
     /// Save on the Edit panel: the changed settings alone, at once, with no
     /// card, no review and no unlock, held to the group as the panel read
     /// it, and `weighed` where the change is weighty, as the foot's line
-    /// says. Nothing while nothing changed or a save is with the yard.
+    /// says. Nothing while nothing changed or a save is with the yard. A model
+    /// whose id is still being typed is taken first, and saved with the rest.
     pub(crate) fn save_group_edit(&mut self, cx: &mut Context<Self>) {
+        if self.take_group_model(cx) {
+            self.give_keys(self.focus.clone(), None, cx);
+        }
         let Some(now) = self.draft_now(cx) else {
             return;
         };
@@ -2380,13 +2489,14 @@ impl Footplate {
     /// changed to the frame's other Claude model, as a press would leave it
     /// (a shot has no pointer); `agents-groups-edit-model` and, on a yard that
     /// keeps lists of models, `agents-groups-edit-list` the same with
-    /// its Model's list open over the panel. Posed once, when the groups
-    /// are first read.
+    /// its Model's list open over the panel; `agents-groups-edit-other` with
+    /// an id typed that no list names. Posed once, when the groups are first
+    /// read.
     #[cfg(debug_assertions)]
     pub(crate) fn shot_group_edit(&mut self, cx: &mut Context<Self>) {
         let state = std::env::var("FOOTPLATE_SHOT");
         let open = match state.as_deref() {
-            Ok("agents-groups-edit") => false,
+            Ok("agents-groups-edit" | "agents-groups-edit-other") => false,
             Ok("agents-groups-edit-model" | "agents-groups-edit-list") => true,
             _ => return,
         };
@@ -2394,6 +2504,22 @@ impl Footplate {
             return;
         }
         self.edit_group("builders", cx);
+        if state.as_deref() == Ok("agents-groups-edit-other") {
+            let handle = self.handle;
+            return cx
+                .spawn(async move |this, cx| {
+                    let _ = cx.update_window(handle, |_, window, cx| {
+                        this.update(cx, |this, cx| {
+                            this.type_group_model(window, cx);
+                            let field = this.agents_fields.as_ref().unwrap().model_id.clone();
+                            field.update(cx, |field, cx| {
+                                field.set_value("claude-opus-5-6", window, cx)
+                            });
+                        })
+                    });
+                })
+                .detach();
+        }
         let model = match state.as_deref() {
             Ok("agents-groups-edit-list") => "claude-sonnet-5-6",
             _ => "claude-opus-5-5",
@@ -3612,6 +3738,12 @@ impl Footplate {
                 .debug_selector(move || selector.to_string())
                 .child(kit_select(fields.picker(pick)))
         };
+        let models = match draft.typing {
+            true => div()
+                .debug_selector(|| "agents edit model typed".to_string())
+                .child(kit_input(&fields.model_id)),
+            false => picker(Pick::Model),
+        };
         // No line at all for a model with nothing to choose.
         let effort = match self.group_pick_choices(Pick::Effort, cx) {
             None => Some(
@@ -3667,7 +3799,7 @@ impl Footplate {
                 false => draft.prompt.clone(),
             });
         let lines = div()
-            .child(edit_line("Model", picker(Pick::Model), palette))
+            .child(edit_line("Model", models, palette))
             .children(read.map(|line| edit_line("", line, palette)))
             .children(effort.map(|effort| edit_line("Effort", effort, palette)))
             .child(edit_line("At once", limit, palette))

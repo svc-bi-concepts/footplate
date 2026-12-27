@@ -13,11 +13,13 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, Context, Div, FocusHandle, Focusable, FontWeight, Window, div, prelude::*, px, rems,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Window, div,
+    prelude::*, px, rems,
 };
 use gpui_kit::component::{
     Selectable, Sizable,
     button::{Button, ButtonVariants},
+    input::{InputEvent, InputState},
 };
 
 use super::Footplate;
@@ -27,7 +29,7 @@ use super::agents::{
 };
 use super::keys::{CREW_RUN_CONTEXT, SECONDARY};
 use super::providers::{ago, label, provider_label};
-use super::ui::{Choice, Picker, select as kit_select, text_measured};
+use super::ui::{Choice, Picker, input as kit_input, select as kit_select, text_measured};
 use crate::api::{
     CrewChange, CrewLogin, CrewMember, CrewRuns, ListFor, ModelRow, ProviderKind, Providers,
 };
@@ -55,6 +57,11 @@ const ACCOUNT_NOT_KNOWN: &str = "account not known";
 const NOT_IN_LIST: &str = "not in the list";
 const OWN_LEVEL: &str = "the model's own";
 const READING: &str = "reading the list\u{2026}";
+
+/// The last choice of every list of models, which asks for the id of one that
+/// no list names. Its value can be no id, and is never a setting's.
+pub(crate) const OTHER_MODEL: &str = "\u{0}other";
+const OTHER_WORDS: &str = "Other model\u{2026}";
 
 /// Presses `keys` for a shot, once the menu or the popover it opened has
 /// taken the keys, as the next frame makes it.
@@ -281,6 +288,56 @@ impl Offer {
             ..self
         }
     }
+}
+
+/// What the selector of a list's row ends in, for the row of `value`.
+pub(crate) fn row_name(value: &str) -> &str {
+    match value {
+        "" => "default",
+        OTHER_MODEL => "other model",
+        value => value,
+    }
+}
+
+/// The rows a list of models shows: `rows`, with `picked` after the default
+/// where a person typed it and none of them has it, and the choice to type
+/// another last. The yard has not said that a list lacks what was typed, so
+/// nothing stands beside it.
+pub(crate) fn models_shown(mut rows: Vec<Offer>, picked: &str) -> Vec<Offer> {
+    if !rows.iter().any(|row| row.value == picked) {
+        rows.insert(rows.len().min(1), Offer::of(picked));
+    }
+    rows.push(Offer {
+        value: OTHER_MODEL.to_string(),
+        words: OTHER_WORDS.to_string(),
+        note: None,
+    });
+    rows
+}
+
+/// The field a model's id is typed in, in the place of its Select.
+pub(crate) fn model_field(window: &mut Window, cx: &mut App) -> Entity<InputState> {
+    cx.new(|cx| InputState::new(window, cx).placeholder("a model's id"))
+}
+
+/// Gives the field the keys, holding the model now set, selected.
+pub(crate) fn ask_model(
+    field: &Entity<InputState>,
+    model: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    field.update(cx, |field, cx| {
+        field.set_value(model.to_string(), window, cx);
+        field.select_all(window, cx);
+        field.focus(window, cx);
+    });
+}
+
+/// The id typed in the field; none where it is empty, or is `stands`.
+pub(crate) fn typed_model(field: &Entity<InputState>, stands: &str, cx: &App) -> Option<String> {
+    let typed = field.read(cx).value().trim().to_string();
+    (!typed.is_empty() && typed != stands).then_some(typed)
 }
 
 /// The models `place` can be given of `kind`, for a crew member's menu and
@@ -660,6 +717,10 @@ pub(crate) struct RunDraft {
     focus: FocusHandle,
     /// The Select the keys walked to last.
     at: Option<RunPick>,
+    /// The model as its field opened with it, while an id is typed there in
+    /// the place of the Select. A plan can move the member's model
+    /// meanwhile, and a field nobody typed in must not put the old one back.
+    typing: Option<String>,
 }
 
 impl RunDraft {
@@ -767,12 +828,32 @@ impl RunDraft {
     }
 }
 
-/// The popover's Selects, made once, when it is first drawn.
-pub(crate) struct RunFields([Picker; 5]);
+/// The popover's Selects and the field a model's id is typed in, made once,
+/// when it is first drawn.
+pub(crate) struct RunFields {
+    pickers: [Picker; 5],
+    pub model: Entity<InputState>,
+}
 
 impl RunFields {
-    fn picker(&self, pick: RunPick) -> &Picker {
-        &self.0[pick as usize]
+    fn new(window: &mut Window, cx: &mut Context<Footplate>) -> RunFields {
+        let model = model_field(window, cx);
+        cx.subscribe_in(&model, window, |this, _, event: &InputEvent, window, cx| {
+            // The field loses the focus with the whole window too, where
+            // the person went to copy an id: it stays as they left it.
+            if matches!(event, InputEvent::Blur) && window.is_window_active() {
+                this.take_run_model(cx);
+            }
+        })
+        .detach();
+        RunFields {
+            pickers: PICKS.map(|pick| run_picker(pick, false, window, cx)),
+            model,
+        }
+    }
+
+    pub fn picker(&self, pick: RunPick) -> &Picker {
+        &self.pickers[pick as usize]
     }
 }
 
@@ -785,6 +866,9 @@ fn run_picker(
     Picker::new(
         searchable,
         move |this, value, window, cx| {
+            if value == OTHER_MODEL {
+                return this.type_run_model(window, cx);
+            }
             // The keys are the popover's again, so that Enter is Switch.
             if let Some(draft) = this.crew_run.as_ref() {
                 window.focus(&draft.focus.clone(), cx);
@@ -825,8 +909,16 @@ impl Footplate {
     }
 
     /// Esc on the menu or the popover, which the window's own way out asks
-    /// first: whether one stood.
+    /// first: whether one stood. In the model's field it puts the Select back,
+    /// with the model as it was, and leaves the popover.
     pub(crate) fn leave_crew_run(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(draft) = self.crew_run.as_mut()
+            && draft.typing.take().is_some()
+        {
+            window.focus(&draft.focus, cx);
+            cx.notify();
+            return true;
+        }
         if self.crew_run.is_some() {
             self.shut_crew_run(Some(window), cx);
             return true;
@@ -884,10 +976,7 @@ impl Footplate {
         let entry = |pick: RunPick, value: &str, words: String, checked: bool| {
             let (crew, value) = (member.name.clone(), value.to_string());
             MenuEntry {
-                selector: match value.is_empty() {
-                    true => format!("{RUN} {} default", pick.label()),
-                    false => format!("{RUN} {} {value}", pick.label()),
-                },
+                selector: format!("{RUN} {} {}", pick.label(), row_name(&value)),
                 label: words,
                 separated: false,
                 danger: false,
@@ -937,7 +1026,8 @@ impl Footplate {
             let words = format!("Effort\u{2003}{}", setting_words(&run.effort));
             entries.push(side(&words, true, efforts));
         }
-        let mut more = list(RunPick::Model, &models.rows, &run.model);
+        let rows = models_shown(models.rows, &run.model);
+        let mut more = list(RunPick::Model, &rows, &run.model);
         more.extend(models.line.map(|words| MenuEntry {
             selector: format!("{RUN} models line"),
             label: words,
@@ -968,7 +1058,8 @@ impl Footplate {
     }
 
     /// A pick in the menu: the popover opens with it made. One that changes
-    /// nothing opens nothing.
+    /// nothing opens nothing, but for [`OTHER_MODEL`], which opens it with the
+    /// model's field standing, over what the member runs on today.
     pub(crate) fn open_crew_run(
         &mut self,
         crew: &str,
@@ -998,16 +1089,50 @@ impl Footplate {
             said: None,
             focus: focus.clone(),
             at: None,
+            typing: None,
         };
-        draft.pick(pick, value);
+        let other = value == OTHER_MODEL;
+        if !other {
+            draft.pick(pick, value);
+        }
         self.crew_run = Some(draft);
         self.settle_crew_run(pick, cx);
-        if (self.crew_run.as_ref()).is_some_and(|draft| draft.now == draft.read) {
+        if !other && (self.crew_run.as_ref()).is_some_and(|draft| draft.now == draft.read) {
             self.crew_run = None;
             return;
         }
         window.focus(&focus, cx);
+        if other {
+            self.type_run_model(window, cx);
+        }
         self.plan_crew_run(cx);
+    }
+
+    /// `Other model…`: the field stands in the place of the Model's Select.
+    fn type_run_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.crew_run.as_mut().filter(|draft| !draft.sending) else {
+            return;
+        };
+        let model = draft.now.model.clone();
+        draft.typing = Some(model.clone());
+        draft.at = Some(RunPick::Model);
+        let fields = (self.crew_run_fields).get_or_insert_with(|| RunFields::new(window, cx));
+        ask_model(&fields.model, &model, window, cx);
+        cx.notify();
+    }
+
+    /// Takes the id typed as a pick of the Model and puts its Select back:
+    /// whether the field stood.
+    fn take_run_model(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = (self.crew_run.as_mut()).and_then(|draft| draft.typing.take());
+        let Some((was, fields)) = was.zip(self.crew_run_fields.as_ref()) else {
+            return false;
+        };
+        if let Some(typed) = typed_model(&fields.model, &was, cx) {
+            self.pick_crew_run(RunPick::Model, typed, cx);
+        }
+        cx.notify();
+        true
     }
 
     /// What a pick brings with it: a model that lacks the effort now set puts
@@ -1140,11 +1265,18 @@ impl Footplate {
     /// Switch: the edit as it was planned, held to the plan whole. A refusal
     /// stays in the popover and the plan is asked again, for the person to
     /// read and press Switch again; a call with no answer says that it may
-    /// or may not have saved, and the crew is read again.
+    /// or may not have saved, and the crew is read again. While a model's id
+    /// is typed it takes that and sends nothing, since the person has not seen
+    /// what it would run.
     pub(crate) fn switch_crew_run(&mut self, cx: &mut Context<Self>) {
+        let typed = self.take_run_model(cx);
         let Some(draft) = self.crew_run.as_mut() else {
             return;
         };
+        if typed {
+            let focus = draft.focus.clone();
+            return self.give_keys(focus, None, cx);
+        }
         let Some((edit, plan)) = draft.ready().cloned() else {
             return;
         };
@@ -1194,16 +1326,7 @@ impl Footplate {
         if self.crew_run.take().is_none() {
             return;
         }
-        let focus = self.line.focus_handle(cx);
-        match window {
-            Some(window) => window.focus(&focus, cx),
-            None => {
-                let handle = self.handle;
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                });
-            }
-        }
+        self.give_keys(self.line.focus_handle(cx), window, cx);
         cx.notify();
     }
 
@@ -1229,13 +1352,15 @@ impl Footplate {
     }
 
     /// Tab and the arrows in the popover: the Select after, or before, the
-    /// one walked to last, round.
+    /// one walked to last, round. From the model's field they take the id
+    /// first, since the Selects that stand go by the model.
     pub(crate) fn step_crew_run(
         &mut self,
         back: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.take_run_model(cx);
         let picks = self.run_picks();
         let Some((draft, fields)) = self.crew_run.as_mut().zip(self.crew_run_fields.as_ref())
         else {
@@ -1260,7 +1385,7 @@ impl Footplate {
     pub(crate) fn run_list_open(&self, cx: &gpui::App) -> bool {
         self.crew_run.is_some()
             && (self.crew_run_fields.as_ref())
-                .is_some_and(|fields| fields.0.iter().any(|picker| picker.is_open(cx)))
+                .is_some_and(|fields| fields.pickers.iter().any(|picker| picker.is_open(cx)))
     }
 
     /// At the start of each frame: a menu or a popover whose conversation is
@@ -1292,9 +1417,9 @@ impl Footplate {
         let mut fields = self
             .crew_run_fields
             .take()
-            .unwrap_or_else(|| RunFields(PICKS.map(|pick| run_picker(pick, false, window, cx))));
+            .unwrap_or_else(|| RunFields::new(window, cx));
         for (pick, choices, chosen) in given {
-            fields.0[pick as usize].sync(
+            fields.pickers[pick as usize].sync(
                 choices,
                 &chosen,
                 move |searchable, window, cx| run_picker(pick, searchable, window, cx),
@@ -1335,6 +1460,9 @@ impl Footplate {
             "crew-run-switch" | "crew-run-unknown" => {
                 self.open_crew_run("yardmaster", RunPick::Harness, "codex".into(), window, cx)
             }
+            "crew-run-other" => {
+                self.open_crew_run("yardmaster", RunPick::Model, OTHER_MODEL.into(), window, cx)
+            }
             _ => {}
         }
     }
@@ -1359,11 +1487,8 @@ impl Footplate {
         let providers = model.providers()?;
         let kind = kind_of(&draft.now.kind, providers);
         let choice = |value: &str, words: String| {
-            let row = match value.is_empty() {
-                true => "default",
-                false => value,
-            };
-            Choice::new(value, words, format!("{} pick {row}", pick.field()))
+            let selector = format!("{} pick {}", pick.field(), row_name(value));
+            Choice::new(value, words, selector)
         };
         let offered = |offers: Vec<Offer>| -> Vec<Choice> {
             (offers.into_iter())
@@ -1390,7 +1515,10 @@ impl Footplate {
                 draft.now.kind.clone(),
             ),
             RunPick::Model => (
-                offered(self.run_models(draft, model).rows),
+                offered(models_shown(
+                    self.run_models(draft, model).rows,
+                    &draft.now.model,
+                )),
                 draft.now.model.clone(),
             ),
             RunPick::Effort => (
@@ -1525,6 +1653,12 @@ impl Footplate {
         };
         let picks = self.run_picks();
         let picker = |pick: RunPick| {
+            if pick == RunPick::Model && draft.typing.is_some() {
+                let field = div()
+                    .debug_selector(|| "crew switch model typed".to_string())
+                    .child(kit_input(&fields.model));
+                return line(pick.label(), field);
+            }
             let selector = pick.field();
             line(
                 pick.label(),
@@ -1846,6 +1980,44 @@ mod tests {
             models("newcomer", ""),
             (vec![row("", HARNESS_DEFAULT, "")], READING.to_string())
         );
+    }
+
+    #[test]
+    fn every_list_ends_with_the_entry_for_a_model_it_does_not_name() {
+        let listing = model_of(listing());
+        let mut older = model_of(Providers::default());
+        older.providers_read(2, providers());
+        let shown = |model: &Model, kind: Option<&str>, name: &str, picked: &str| {
+            let kind = kind.and_then(|kind| kind_of(kind, model.providers()?));
+            let rows = models_for(model, kind, &crew(name), "", &noon()).rows;
+            values(&models_shown(rows, picked)).join(" ")
+        };
+        let opencode = Some("opencode");
+        // A list that was read, one that is empty, one being read, none known
+        // yet and an older yard's.
+        let read = "openai/gpt-5.5 openai/gpt-5.5-pro anthropic/opus";
+        for (model, kind, name, rows) in [
+            (&listing, opencode, "yardmaster", format!(" {read}")),
+            (&listing, opencode, "signalman", " file/one".to_string()),
+            (&listing, opencode, "newcomer", String::new()),
+            (&listing, None, "yardmaster", String::new()),
+            (
+                &older,
+                Some("claude"),
+                "yardmaster",
+                " fable opus".to_string(),
+            ),
+        ] {
+            let shows = |picked: &str| shown(model, kind, name, picked);
+            assert_eq!(shows(""), format!("{rows} {OTHER_MODEL}"), "{name}");
+            // One typed stands after the default, once.
+            let typed = format!(" acme/new{rows} {OTHER_MODEL}");
+            assert_eq!(shows("acme/new"), typed, "{name}");
+        }
+        let named = shown(&listing, opencode, "yardmaster", "anthropic/opus");
+        assert_eq!(named, format!(" {read} {OTHER_MODEL}"));
+        // The yard has not said that the list lacks it.
+        assert_eq!(models_shown(vec![Offer::of("")], "acme/new")[1].note, None);
     }
 
     #[test]

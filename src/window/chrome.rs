@@ -2028,7 +2028,8 @@ impl Footplate {
                         Ok(
                             "agents-groups-edit"
                             | "agents-groups-edit-model"
-                            | "agents-groups-edit-list",
+                            | "agents-groups-edit-list"
+                            | "agents-groups-edit-other",
                         ) => {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::Groups;
@@ -5559,8 +5560,11 @@ impl Footplate {
             return self.shut_invite(Some(window), cx);
         }
         // A group's Edit panel shuts first, with nothing saved, and the view
-        // stays.
+        // stays; before it, the field a model's id is typed in.
         if self.agents_editing.is_some() && self.agents_shown() {
+            if self.leave_group_model(window, cx) {
+                return;
+            }
             return self.shut_group_edit(Some(window), cx);
         }
         // So does a route's, and its Delete popover, sending nothing.

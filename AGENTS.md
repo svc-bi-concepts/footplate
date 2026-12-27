@@ -470,7 +470,12 @@ The window, its state and the yard:
     that says which models and efforts a crew member or a group is offered
     (`Offer`s, and the line under them), for the menu, the popover and
     `agents.rs`'s Edit panel; each asks for its own list as it opens
-    (`Model::ask_model_list`).
+    (`Model::ask_model_list`). `models_shown` ends each list with
+    `OTHER_MODEL` (`Other model…`), which stands a field for an id that no
+    list names in the Model Select's place (`RunDraft::typing` and
+    `type_run_model`, `take_run_model`; the Edit panel's `GroupDraft::typing`
+    and `type_group_model`, `take_group_model`), kept while the window is
+    another's (`InputEvent::Blur` counts in an active window alone).
   - `src/window/decide.rs`: Decide's column and pane. `Model::decide_cards`
     gives a row for each open ask, with beads ordered by their newest ask and
     each bead's asks in yard order, then parked beads newest first;

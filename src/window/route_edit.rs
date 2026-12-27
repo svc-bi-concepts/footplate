@@ -548,16 +548,7 @@ impl Footplate {
         if self.agents_route_editing.take().is_none() {
             return;
         }
-        let focus = self.focus.clone();
-        match window {
-            Some(window) => window.focus(&focus, cx),
-            None => {
-                let handle = self.handle;
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                });
-            }
-        }
+        self.give_keys(self.focus.clone(), window, cx);
         cx.notify();
     }
 

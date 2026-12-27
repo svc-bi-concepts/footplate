@@ -200,6 +200,7 @@ pub const STATES: &[&str] = &[
     "crew-run-waits",
     "crew-run-models",
     "crew-run-efforts",
+    "crew-run-other",
     "thread",
     "column",
     "column-hover",
@@ -440,6 +441,7 @@ pub const STATES: &[&str] = &[
     "agents-groups-edit",
     "agents-groups-edit-model",
     "agents-groups-edit-list",
+    "agents-groups-edit-other",
     "agents-routing",
     "agents-routing-new",
     "agents-routing-edit",
@@ -1861,6 +1863,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-groups-edit"
             | "agents-groups-edit-model"
             | "agents-groups-edit-list"
+            | "agents-groups-edit-other"
             | "agents-routing"
             | "agents-routing-new"
             | "agents-routing-edit"
@@ -3484,6 +3487,7 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-groups-edit"
         | "agents-groups-edit-model"
         | "agents-groups-edit-list"
+        | "agents-groups-edit-other"
         | "agents-routing"
         | "agents-routing-new"
         | "agents-routing-edit"
@@ -3663,7 +3667,8 @@ fn populate(yard: &Yard, state: &str) {
                 | "agents-groups-failed"
                 | "agents-groups-edit"
                 | "agents-groups-edit-model"
-                | "agents-groups-edit-list" => {
+                | "agents-groups-edit-list"
+                | "agents-groups-edit-other" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &routes_shot());
                 }
@@ -8562,6 +8567,7 @@ mod tests {
                 | "agents-groups-edit"
                 | "agents-groups-edit-model"
                 | "agents-groups-edit-list"
+                | "agents-groups-edit-other"
                 | "agents-routing"
                 | "agents-routing-new"
                 | "agents-routing-edit"
@@ -9241,7 +9247,7 @@ mod tests {
                     );
                 }
                 "crew-run" | "crew-run-menu" | "crew-run-harness" | "crew-run-switch"
-                | "crew-run-unknown" | "crew-run-waits" => {
+                | "crew-run-unknown" | "crew-run-waits" | "crew-run-other" => {
                     let member = loaded.crew.iter().find(|m| m.name == "yardmaster").unwrap();
                     assert_eq!(member.model, "claude-opus-5-6", "{state}");
                     assert_eq!(

@@ -1930,13 +1930,15 @@ impl Render for Footplate {
             // The Agents view stands where the card or the notices do, and
             // holds no field: the keys that pick and mark read are not for
             // what is not in view, and its own (space, `r`) are its pages'.
-            // But for the Edit panel's Effort, a route panel's fields, or an
+            // But for the Edit panel's fields, a route panel's, or an
             // open kit Select (whose search input or list takes keys): with
             // one focused or open, single-letter page bindings stand aside.
             _ if self.agents_shown()
                 && ((self.agents_editing.is_some()
                     && (self.agents_fields.as_ref()).is_some_and(|fields| {
-                        fields.effort.focus_handle(cx).is_focused(window)
+                        [&fields.effort, &fields.model_id]
+                            .iter()
+                            .any(|field| field.focus_handle(cx).is_focused(window))
                     }))
                     || self.group_list_open(cx).is_some()
                     || self.route_list_open(cx).is_some()
@@ -32392,6 +32394,7 @@ yardr.dev
             "crew run Model openai/gpt-5.5",
             "crew run Model openai/gpt-5.5-mini",
             "crew run Model anthropic/opus",
+            "crew run Model other model",
             "crew run models line",
         ]
         .map(|row| bounds_of(cx, row).top())
@@ -32448,13 +32451,17 @@ yardr.dev
         };
         pick_run(&view, cx, RunPick::Harness, "codex");
         assert_eq!(line(cx), "reading the list\u{2026}");
-        assert_eq!(view.read_with(cx, |v, _| models(v)), ["harness default"]);
+        let other = "Other model\u{2026}";
+        assert_eq!(
+            view.read_with(cx, |v, _| models(v)),
+            ["harness default", other]
+        );
         wait(cx, "the list", |cx| {
-            view.read_with(cx, |v, _| models(v).len() > 1)
+            view.read_with(cx, |v, _| models(v).len() > 2)
         });
         assert_eq!(
             view.read_with(cx, |v, _| models(v)),
-            ["harness default", "GPT-5.5 Codex"]
+            ["harness default", "GPT-5.5 Codex", other]
         );
         assert!(line(cx).starts_with("list read "));
         assert_eq!(yard.asked("Providers").last(), Some(&ask));
@@ -32465,7 +32472,7 @@ yardr.dev
         pick_run(&view, cx, RunPick::Harness, "codex");
         assert_eq!(
             view.read_with(cx, |v, _| models(v)),
-            ["harness default", "GPT-5.5 Codex"]
+            ["harness default", "GPT-5.5 Codex", other]
         );
         wait(cx, "the list asked again", |_| {
             yard.asked("Providers").len() > asked
@@ -32518,7 +32525,8 @@ yardr.dev
                 "",
                 "openai/gpt-5.5",
                 "openai/gpt-5.5-mini",
-                "anthropic/opus"
+                "anthropic/opus",
+                crewrun::OTHER_MODEL
             ]
         );
         assert_eq!(
@@ -32564,11 +32572,286 @@ yardr.dev
         );
         cx.simulate_keystrokes("down down down");
         assert!(drawn(cx, "crew run Model sonnet"));
+        assert!(drawn(cx, "crew run Model other model"));
         assert!(!drawn(cx, "crew run models line"));
         // A press beside the menu and its list shuts both, picking nothing.
         click_on(cx, "row assembly");
         assert!(!drawn(cx, "crew run Model sonnet"));
         assert!(yard.asked("PutCrewSettings").is_empty());
+    }
+
+    /// `Other model…` in the menu opens the popover with a field in the place
+    /// of the Model's Select, over the plan of no change. Enter, Switch, Tab
+    /// and leaving the field each take the id typed there, with no white space
+    /// at its ends, as a pick, and send nothing: Switch is pressed again over
+    /// the new plan. An empty field and esc change nothing and leave the
+    /// popover, and a window left and come back to finds the field as it was.
+    #[gpui::test]
+    fn a_crew_members_model_is_typed_where_no_list_names_it(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_listing_yard(&yard, json!([]));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        let plans = || yard.asked("PutCrewSettings");
+        let typing = |cx: &mut VisualTestContext| {
+            let field = drawn(cx, "crew switch model typed");
+            assert!(drawn(cx, "crew switch"));
+            assert_eq!(drawn(cx, "crew switch model"), !field);
+            field
+        };
+        let model = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                let now = v.crew_run.as_ref().unwrap().now.model.clone();
+                let fields = v.crew_run_fields.as_ref().unwrap();
+                let select = fields.picker(RunPick::Model).state.read(cx);
+                assert_eq!(select.selected_value(), Some(&now));
+                now
+            })
+        };
+        let planned = |cx: &mut VisualTestContext, set: Value| {
+            wait(cx, "the plan", |cx| run_ready(&view, cx));
+            assert_eq!(plans().last().unwrap()["set"], set);
+        };
+        let ask = |cx: &mut VisualTestContext| {
+            click_on(cx, "crew switch model");
+            click_on(cx, "crew switch model pick other model");
+            assert!(typing(cx));
+        };
+
+        click_on(cx, "crew run");
+        wait(cx, "the list asked for", |_| {
+            yard.asked("Providers").len() > 1
+        });
+        cx.simulate_keystrokes("down down down");
+        click_on(cx, "crew run Model other model");
+        assert!(typing(cx));
+        wait(cx, "today's plan", |cx| {
+            drawn(cx, "crew switch runs permissions")
+        });
+        assert_eq!(plans(), [json!({"crew": "yardmaster", "actor": "jo"})]);
+        assert!(!run_ready(&view, cx));
+        // The model it held was selected, so what is typed is in its place.
+        cx.simulate_input("  acme/new-1 ");
+        cx.simulate_keystrokes("enter");
+        assert!(!typing(cx));
+        planned(cx, json!({"model": "acme/new-1"}));
+        assert_eq!(model(cx), "acme/new-1");
+        assert!(saves(&yard).is_empty());
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the switch", |cx| !drawn(cx, "crew switch"));
+        assert_eq!(saves(&yard).len(), 1);
+        assert_eq!(saves(&yard)[0]["set"], json!({"model": "acme/new-1"}));
+
+        // Over the plan of an earlier pick, which Switch could send.
+        pick_run(&view, cx, RunPick::Effort, "low");
+        planned(cx, json!({"effort": "low"}));
+        ask(cx);
+        assert!(run_ready(&view, cx));
+        cx.simulate_input("acme/new-2");
+        cx.simulate_keystrokes("enter");
+        assert!(!typing(cx));
+        planned(cx, json!({"effort": "low", "model": "acme/new-2"}));
+        ask(cx);
+        cx.simulate_input("acme/new-3");
+        click_on(cx, "crew switch switch");
+        assert!(!typing(cx));
+        planned(cx, json!({"effort": "low", "model": "acme/new-3"}));
+        assert_eq!(saves(&yard).len(), 1);
+
+        // Nothing typed, or the same, and esc: nothing is asked.
+        let asked = plans().len();
+        for (typed, keys) in [
+            ("", "backspace enter"),
+            ("  ", "enter"),
+            (" acme/new-3 ", "enter"),
+            ("acme/no", "escape"),
+        ] {
+            ask(cx);
+            cx.simulate_input(typed);
+            cx.simulate_keystrokes(keys);
+            assert!(!typing(cx), "{typed:?}");
+            assert_eq!(model(cx), "acme/new-3", "{typed:?}");
+        }
+        assert_eq!(plans().len(), asked);
+
+        // Tab takes it too, and goes on to the Select after the Model.
+        ask(cx);
+        cx.simulate_input("acme/new-4");
+        cx.simulate_keystrokes("tab");
+        assert!(!typing(cx));
+        planned(cx, json!({"effort": "low", "model": "acme/new-4"}));
+        let effort = cx.update(|window, cx| {
+            let fields = view.read(cx).crew_run_fields.as_ref().unwrap();
+            let select = &fields.picker(RunPick::Effort).state;
+            select.focus_handle(cx).is_focused(window)
+        });
+        assert!(effort);
+
+        // The window left for another takes nothing.
+        ask(cx);
+        cx.simulate_input("acme/new-");
+        let asked = plans().len();
+        cx.deactivate_window();
+        assert!(!view.read_with(cx, |v, _| v.front));
+        assert!(typing(cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.front) && typing(cx));
+        assert_eq!(plans().len(), asked);
+        cx.simulate_input("5");
+        // A press on the popover beside it leaves the field.
+        click_on(cx, "crew switch words");
+        assert!(!typing(cx));
+        planned(cx, json!({"effort": "low", "model": "acme/new-5"}));
+        assert_eq!(saves(&yard).len(), 1);
+    }
+
+    /// A field untouched while the yard's plan says that the member moved
+    /// leaves the model the yard has: it does not put the old one back.
+    #[gpui::test]
+    fn a_models_field_left_as_it_opened_undoes_no_other_change(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_listing_yard(&yard, json!([]));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        let moved = ("opencode", "openai/gpt-5.5", "high");
+        yard.answer("Crew", &running_crew(moved, "idle", json!({}), Value::Null));
+        pick_run(&view, cx, RunPick::Model, crewrun::OTHER_MODEL);
+        wait(cx, "today's plan", |cx| {
+            drawn(cx, "crew switch runs permissions")
+        });
+        cx.simulate_keystrokes("enter");
+        assert!(drawn(cx, "crew switch model"));
+        view.read_with(cx, |v, _| {
+            let draft = v.crew_run.as_ref().unwrap();
+            assert_eq!(draft.now.model, "openai/gpt-5.5");
+            assert!(draft.edit().is_empty());
+        });
+        assert_eq!(yard.asked("PutCrewSettings").len(), 1);
+    }
+
+    /// The same in a group's Edit panel, where its foot shows the change as it
+    /// is typed, with the effort the model would lose: Enter takes the id and
+    /// the next Enter saves it, Save does both, and a letter there is text and
+    /// no key of the page.
+    #[gpui::test]
+    fn a_groups_model_is_typed_where_no_list_names_it(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_listing_yard(&yard, json!([]));
+        let mut groups: Value = serde_json::from_str(&groups_answer()).unwrap();
+        groups["result"][2]["config"]["effort"] = json!("medium");
+        yard.answer("Groups", &groups.to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && groups_of(&view, cx).is_some()
+        });
+        open_config(cx);
+        click_on(cx, "agents entry groups");
+        let puts = || yard.asked("PutGroupSettings");
+        let panel = |cx: &mut VisualTestContext| drawn(cx, "agents group gpt-reviewers edit");
+        let edit = |cx: &mut VisualTestContext| {
+            click_on(cx, "agents group gpt-reviewers menu");
+            click_on(cx, "agents group gpt-reviewers menu edit");
+            assert!(panel(cx));
+        };
+        let typing = |cx: &mut VisualTestContext| {
+            let field = drawn(cx, "agents edit model typed");
+            assert!(panel(cx));
+            assert_eq!(drawn(cx, "agents edit model"), !field);
+            field
+        };
+        let ask = |cx: &mut VisualTestContext| {
+            click_on(cx, "agents edit model");
+            click_on(cx, "agents edit model pick other model");
+            assert!(typing(cx));
+        };
+        let model = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                let now = v.agents_editing.as_ref().unwrap().now.model.clone();
+                let fields = v.agents_fields.as_ref().unwrap();
+                let select = fields.picker(agents::Pick::Model).state.read(cx);
+                assert_eq!(select.selected_value(), Some(&now));
+                now
+            })
+        };
+
+        wait(cx, "the bands", |cx| {
+            drawn(cx, "agents group gpt-reviewers menu")
+        });
+        edit(cx);
+        ask(cx);
+        assert!(!drawn(cx, "agents edit change Model"));
+        // A space and an `r` are keys of the page elsewhere.
+        cx.simulate_input("  acme/r n ");
+        for row in ["change Model", "change Effort", "weight"] {
+            assert!(drawn(cx, &format!("agents edit {row}")), "{row}");
+        }
+        assert_eq!(
+            bar_words(&view, cx),
+            ["esc back to the list", "\u{23ce} use this model"]
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(!typing(cx) && !drawn(cx, "agents edit change Effort"));
+        assert_eq!(model(cx), "openai/gpt-5.5");
+        ask(cx);
+        cx.simulate_keystrokes("backspace enter");
+        assert!(!typing(cx) && !drawn(cx, "agents edit change Model"));
+
+        ask(cx);
+        cx.simulate_input(" acme/new-");
+        cx.deactivate_window();
+        assert!(!view.read_with(cx, |v, _| v.front) && typing(cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.front) && typing(cx));
+        cx.simulate_input("1 ");
+        cx.simulate_keystrokes("enter");
+        assert!(!typing(cx) && puts().is_empty());
+        assert_eq!(model(cx), "acme/new-1");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the save", |cx| !panel(cx));
+        assert_eq!(
+            puts(),
+            [
+                json!({"group": "gpt-reviewers", "set": {"model": "acme/new-1"},
+                "unset": ["effort"], "actor": "jo", "weighed": true,
+                "expect": {"model": "openai/gpt-5.5", "effort": "medium"}})
+            ]
+        );
+
+        // Save with the field open takes the id and saves it, and a refusal
+        // finds the panel with the Select and the keys back.
+        wait(cx, "the band", |cx| {
+            groups_of(&view, cx).unwrap()[2].config.model == "acme/new-1"
+        });
+        let refusal = json!({"error": {"code": "error", "message": "no such model"}});
+        yard.answer_once_status("PutGroupSettings", 200, &refusal.to_string());
+        edit(cx);
+        ask(cx);
+        cx.simulate_input("acme/new-2");
+        click_on(cx, "agents edit save");
+        wait(cx, "the refusal", |cx| drawn(cx, "agents edit said"));
+        assert!(!typing(cx));
+        assert_eq!(model(cx), "acme/new-2");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the save", |cx| !panel(cx));
+        assert_eq!(puts().len(), 3);
+        assert_eq!(puts()[1], puts()[2]);
+        assert_eq!(puts()[2]["set"], json!({"model": "acme/new-2"}));
+
+        // Another of the panel's Selects opened leaves the field, which takes
+        // the id.
+        edit(cx);
+        ask(cx);
+        cx.simulate_input("acme/new-3");
+        click_on(cx, "agents edit login");
+        assert!(!typing(cx));
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.group_list_open(cx)),
+            Some(agents::Pick::Login)
+        );
+        assert_eq!(model(cx), "acme/new-3");
+        assert_eq!(puts().len(), 3);
     }
 
     /// Where the yard cannot say what a new harness burns, the person says
@@ -32871,10 +33154,7 @@ yardr.dev
             .read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Model, cx))
             .unwrap();
         let choices: Vec<String> = choices.into_iter().map(|choice| choice.value).collect();
-        let row = |choice: &str| match choice.is_empty() {
-            true => "agents edit model pick default".to_string(),
-            false => format!("agents edit model pick {choice}"),
-        };
+        let row = |choice: &str| format!("agents edit model pick {}", crewrun::row_name(choice));
         let (first, last) = (row(&choices[0]), row(choices.last().unwrap()));
         assert!(drawn(cx, &first) && drawn(cx, &last));
         assert_eq!(foot(cx), shut);
@@ -32987,7 +33267,8 @@ yardr.dev
                 vec![
                     String::new(),
                     "gpt-5.5".to_string(),
-                    "gpt-5.5-mini".to_string()
+                    "gpt-5.5-mini".to_string(),
+                    crewrun::OTHER_MODEL.to_string()
                 ],
                 String::new()
             ))
