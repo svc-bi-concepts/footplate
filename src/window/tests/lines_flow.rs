@@ -1155,4 +1155,28 @@ fn work_lists_what_landed_and_what_closed_in_another_final_stage(cx: &mut TestAp
     // The landed one stood in `Flows`, so it was not read again.
     let read = yard.asked("Bead");
     assert_eq!(read.len(), 2, "{read:?}");
+
+    // One that closes while Work is open joins the list, and its row opens
+    // the bead as a landed one does.
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "demo-work-late",
+        &json!({"result": {
+            "id": "demo-work-late", "title": "Late", "stage": "picked", "status": "closed"
+        }})
+        .to_string(),
+    );
+    yard.emit(
+        &json!({"seq": 41, "kind": "closed", "bead": "demo-work-late", "at": at,
+                "data": {"reason": "picked"}})
+        .to_string(),
+    );
+    wait(cx, "the bead that closed meanwhile", |cx| {
+        drawn(cx, "work demo-work-late")
+    });
+    click_on(cx, "work demo-work-pick");
+    wait(cx, "the picked bead's sidebar", |cx| {
+        drawn(cx, "bead title demo-work-pick")
+    });
 }
