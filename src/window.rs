@@ -43072,10 +43072,11 @@ yardr.dev
     fn the_rail_carries_no_count_while_the_yard_is_away(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (view, cx) = no_yard(dir.path(), cx);
-        // Stopped: where none was made the first screens stand, with no rail.
+        // Stopped, by a status where nothing runs: where none was made the
+        // first screens stand, with no rail. Not by yardr's stand-in, which
+        // is unix's alone, and this test is Windows' too.
         view.update(cx, |v, cx| {
-            v.switch_status =
-                Some(serde_json::from_value(crate::setup::standin::status(false, false)).unwrap());
+            v.switch_status = Some(setup::Status::default());
             cx.notify();
         });
         assert!(view.read_with(cx, |v, _| v.model.is_none()));
