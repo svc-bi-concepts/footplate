@@ -117,8 +117,9 @@ pub enum Error {
     /// again first, and a read is read again by the window. Anything else
     /// was asked once, and may have run. A call is a POST whether it reads
     /// or writes, so it is told by the call (`reads`) and not by the verb.
-    /// `sent` says the request went out: a connect that gave up sent
-    /// nothing, so its write is said to be unsent and safe to send again.
+    /// `sent` says the request went out. Where the connect gave up, or the
+    /// handshake a sealed call waits for first, it did not, so its write is
+    /// said to be unsent and safe to send again.
     Slow { idempotent: bool, sent: bool },
     /// The call reached the yard, and the yard said no. `message` is a
     /// sentence for a person: shown, never read.
@@ -6089,7 +6090,9 @@ impl Client {
         let reads_only = verb == "GET" || inner_path.strip_prefix("/user/call/").is_some_and(reads);
         let mut again = reads_only;
         let (session, call, binding, status, refuser, mut body) = loop {
-            let (session, fresh) = self.sealed_session().map_err(|err| sent.failed(err))?;
+            let (session, fresh) = self
+                .sealed_session()
+                .map_err(|err| sent.failed(handshake_error(err)))?;
             let call = e2e::random16().map_err(|why| sent.failed(sealed_refusal(&why)))?;
             let binding = match marked {
                 true => e2e::FirstBinding::marked("long-lived"),
@@ -7651,14 +7654,16 @@ impl Client {
     fn sealed_call_once(&self, method: &str, args: &Value, timeout: Duration) -> Result<Reply> {
         let body = args.to_string();
         let path = format!("/call/{method}");
-        let (status, bytes, request) = self.sealed_exchange(
-            "POST",
-            &format!("/user/call/{method}"),
-            &[("Content-Type", "application/json")],
-            body.as_bytes(),
-            false,
-            timeout,
-        )?;
+        let (status, bytes, request) = self
+            .sealed_exchange(
+                "POST",
+                &format!("/user/call/{method}"),
+                &[("Content-Type", "application/json")],
+                body.as_bytes(),
+                false,
+                timeout,
+            )
+            .map_err(|err| sealed_call_error(err, reads(method)))?;
         let sent = Sent {
             verb: "POST",
             path: &path,
@@ -8136,6 +8141,31 @@ fn slow_error(err: Error, idempotent: bool) -> Error {
     match err {
         Error::Down(err) => slow_or_down(err, idempotent),
         other => other,
+    }
+}
+
+/// The handshake a sealed call waits for first, giving up for its timeout
+/// (connecting, sending or reading): only the handshake went out, so the call
+/// was not sent ([`Error::Slow`]). Anything else passes as it is.
+fn handshake_error(err: Error) -> Error {
+    match slow_error(err, true) {
+        Error::Slow { .. } => Error::Slow {
+            idempotent: true,
+            sent: false,
+        },
+        other => other,
+    }
+}
+
+/// A sealed call that gave up for its timeout, told by whether the call only
+/// reads ([`reads`]), which the exchange that failed does not know. A `Down`
+/// that timed out is the sending, or the wait for the answer's head: past the
+/// connect, so the call went out. A `Slow` says itself whether it went.
+/// Anything else passes as it is.
+fn sealed_call_error(err: Error, idempotent: bool) -> Error {
+    match err {
+        Error::Slow { sent, .. } => Error::Slow { idempotent, sent },
+        other => slow_error(other, idempotent),
     }
 }
 
@@ -17046,6 +17076,51 @@ mod tests {
                 "{method}"
             );
         }
+
+        // A sealed call says the same, by the call, which the exchange under
+        // it does not know. It is asked once: a write that may have run is
+        // never sent again.
+        let yard = Yard::start_tcp();
+        let yard_key = crate::e2e::parse_channel_public(&yard.channel_public()).unwrap();
+        yard.pair("K7QM-2XPD");
+        let edge = Router::start(&yard, SESSION);
+        let device = crate::e2e::ChannelKey::generate().unwrap();
+        let paired = pair_hosted_sealed(
+            &Address::parse(edge.address()).unwrap(),
+            "K7QM-2XPD",
+            SESSION,
+            "",
+            &device.private,
+            &yard_key,
+        )
+        .unwrap();
+        let client = edge.client_sealed(&paired.token, SESSION, device.private, yard_key);
+        for (method, read, words) in [
+            (
+                "Mail",
+                false,
+                "the yard did not answer in time, and the action may or may not have happened",
+            ),
+            ("Flows", true, "the yard is slow to answer; trying again"),
+        ] {
+            yard.stall(&format!("/call/{method}"));
+            let Err(err) = client.call_once(method, &json!({}), Duration::from_millis(100)) else {
+                panic!("sealed {method}: a stalled yard answered");
+            };
+            assert!(
+                matches!(&err, Error::Slow { idempotent, sent: true } if *idempotent == read),
+                "sealed {method}: {err:?}"
+            );
+            assert_eq!(err.to_string(), words, "sealed {method}");
+            assert_eq!(crate::model::answer_lost(&err), !read, "sealed {method}");
+            // The client gave up by its own clock, so the yard may still be
+            // on its way to noting the call.
+            let waiting = Instant::now();
+            while yard.asked(method).is_empty() && waiting.elapsed() < Duration::from_secs(5) {
+                thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(yard.asked(method).len(), 1, "sealed {method}");
+        }
     }
 
     /// A connect that gave up for its timeout sent nothing: a write says
@@ -17099,6 +17174,58 @@ mod tests {
         assert!(matches!(err, Error::Down(_)), "{err:?}");
         let err = connect_error(Error::Protocol("no".into()), false);
         assert!(matches!(err, Error::Protocol(_)), "{err:?}");
+    }
+
+    /// What a sealed call says of a wait that ran out, by where it ran out
+    /// and by whether the call reads: connecting, sending or waiting for the
+    /// answer's head, reading its body, and in the handshake before the call,
+    /// which gives up in the same three ways. What is no timeout passes as it
+    /// is. (No test waits out the connect's or the handshake's own seconds:
+    /// this drives the mappings a sealed call takes.)
+    #[test]
+    fn a_sealed_call_that_gave_up_is_told_by_the_call() {
+        let gave_up = || io::Error::new(io::ErrorKind::TimedOut, "the test gave up");
+        let connecting = || connect_error(Error::Down(gave_up()), true);
+        let waiting = || Error::Down(gave_up());
+        let reading = || slow_or_down(gave_up(), true);
+        for read in [false, true] {
+            // Each as the exchange has it, and whether the call went out.
+            for (row, (err, sent)) in [
+                (connecting(), false),
+                (waiting(), true),
+                (reading(), true),
+                (handshake_error(connecting()), false),
+                (handshake_error(waiting()), false),
+                (handshake_error(reading()), false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let said = sealed_call_error(err, read);
+                assert!(
+                    matches!(said, Error::Slow { idempotent, sent: went } if idempotent == read && went == sent),
+                    "row {row}, read {read}: {said:?}"
+                );
+                // Only a write that went out may have run.
+                assert_eq!(
+                    crate::model::answer_lost(&said),
+                    sent && !read,
+                    "row {row}, read {read}"
+                );
+            }
+        }
+        // What is no timeout is as it was, from the handshake and after it.
+        for err in [
+            Error::Down(io::ErrorKind::ConnectionRefused.into()),
+            Error::Protocol("no".into()),
+            Error::Gateway,
+            Error::NotLetIn,
+            refused("sealed", "the yard refused the handshake"),
+        ] {
+            let was = format!("{err:?}");
+            let said = sealed_call_error(handshake_error(err), false);
+            assert_eq!(format!("{said:?}"), was);
+        }
     }
 
     /// The connection to a yard at an address asks the other end after

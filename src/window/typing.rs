@@ -294,13 +294,7 @@ fn stopped(answer: api::Result<api::PaneTyped>) -> Option<(String, bool)> {
             "program_ended" => (PROGRAM_ENDED, true),
             _ => return Some((says.unwrap_or(word), false)),
         },
-        // A sealed answer that stops coming is said as a read's, whatever the
-        // call was: this one may have run.
-        Err(err)
-            if model::answer_lost(&err) || matches!(err, api::Error::Slow { sent: true, .. }) =>
-        {
-            (NO_ANSWER, true)
-        }
+        Err(err) if model::answer_lost(&err) => (NO_ANSWER, true),
         Err(err) => return Some((err.to_string(), true)),
     };
     Some((words.to_string(), ends))
@@ -1162,7 +1156,7 @@ mod tests {
         }
         let slow = api::Error::Slow {
             sent: true,
-            idempotent: true,
+            idempotent: false,
         };
         assert_eq!(stopped(Err(slow)), Some((NO_ANSWER.into(), true)));
         let unread = api::Error::Protocol("TypeSession".into());

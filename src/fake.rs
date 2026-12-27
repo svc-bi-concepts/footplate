@@ -1383,6 +1383,9 @@ fn plain_e2e(
     if method == "POST"
         && let Some(name) = path.strip_prefix("/user/call/")
     {
+        if held_stalled(shared, &format!("/call/{name}"), inner) {
+            return Ok(());
+        }
         return match call_reply(shared, name, inner, true) {
             Some(reply) => sealed_answer(
                 conn,
@@ -1605,6 +1608,26 @@ fn hold_until_stopped(shared: &Shared) {
     }
 }
 
+/// Whether the request for `target` was stalled, and held until the yard
+/// stopped: read and never answered, so the client's read gives up for its
+/// timeout. A stalled call was still asked.
+fn held_stalled(shared: &Shared, target: &str, body: &[u8]) -> bool {
+    if !stalled(shared, target) {
+        return false;
+    }
+    if let Some(method) = target.strip_prefix("/call/") {
+        let args: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+        shared
+            .state
+            .lock()
+            .unwrap()
+            .asked
+            .push((method.to_string(), args));
+    }
+    hold_until_stopped(shared);
+    true
+}
+
 fn serve_one(conn: Wire, shared: &Shared, listener: bool) -> io::Result<()> {
     conn.set_nonblocking(false)?;
     let mut reader = BufReader::new(conn.try_clone()?);
@@ -1711,20 +1734,7 @@ fn serve_one(conn: Wire, shared: &Shared, listener: bool) -> io::Result<()> {
     // The stream of a device ends when the device is removed.
     let token = token.filter(|_| listener);
 
-    // A stalled request is read and never answered: the connection is held
-    // open until the yard stops, so the client's read gives up for its
-    // timeout. A stalled call was still asked.
-    if stalled(shared, &target) {
-        if let Some(method) = target.strip_prefix("/call/") {
-            let args: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            shared
-                .state
-                .lock()
-                .unwrap()
-                .asked
-                .push((method.to_string(), args));
-        }
-        hold_until_stopped(shared);
+    if held_stalled(shared, &target, &body) {
         return Ok(());
     }
 
