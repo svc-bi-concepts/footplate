@@ -47721,7 +47721,10 @@ yardr.dev
         click_on(cx, "yard pair");
         wait(cx, "the hosted yard", |cx| {
             // Nothing of a yard stands beside a screen before it opens.
-            assert!(!drawn(cx, "welcome pane") || !drawn(cx, "rail"));
+            // Both are read from the one frame `drawn` draws: a second
+            // `drawn` turns the executor and draws another, and the yard
+            // may open between the two.
+            assert!(!drawn(cx, "welcome pane") || cx.debug_bounds("rail").is_none());
             texts(&view, cx) == ["From afar."]
         });
         assert_eq!(open_yard(&view, cx), "south");
