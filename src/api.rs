@@ -159,6 +159,12 @@ impl Error {
         matches!(self, Error::Refused { code, .. } if code == NOT_FOUND)
     }
 
+    /// Whether the edge took the sign-in and refused the email or the
+    /// password, and not that no sign-in could be asked for.
+    pub fn bad_sign_in(&self) -> bool {
+        matches!(self, Error::Refused { code, .. } if code == "bad_sign_in")
+    }
+
     /// Whether the edge answered that the call is larger than it carries
     /// (a 413, which it says before the call reaches a yard): the yard has
     /// said nothing of it, and a call as large is refused again.
@@ -4956,20 +4962,213 @@ pub fn post_json(address: &Address, path: &str, body: &str) -> Result<u16> {
     Ok(status)
 }
 
-/// Asks the edge to make an account named `handle`, whose password is set by
-/// the link it mails to `email`: its sign-up page's own form, which takes no
-/// session. The status is the answer and the page is not read: 200 is made,
-/// or an address that has an account already, which the edge does not tell
-/// apart. It is asked once. A form that went out and got no answer that can
-/// be read may have made the account, however it was lost, so that is
-/// [`Error::Slow`] with `sent`. Neither the handle nor the email is in an
-/// error.
-pub fn sign_up(address: &Address, handle: &str, email: &str) -> Result<u16> {
-    sign_up_with(address, handle, email, CALL_TIMEOUT)
+/// The most that is read of an answer to a sign-up's calls.
+const SIGN_UP_MOST: u64 = 64 * 1024;
+
+/// What the edge answered a sign-up that is started.
+#[derive(Clone, PartialEq)]
+pub enum SignUpStart {
+    /// Taken: a code is mailed, unless the address has an account already,
+    /// which the edge does not tell apart. `signup` is its name of this
+    /// sign-up, and the code is good for `minutes`.
+    Code { signup: String, minutes: u64 },
+    /// Taken by an edge from before the code: it mails a link, whose page
+    /// sets the password.
+    Link,
+    /// The handle or the email has the wrong shape.
+    Shape,
+    /// An account has the handle.
+    Taken,
+    /// Too many tries, and how long to wait where the edge says.
+    TooMany(Option<Duration>),
+    /// It did not finish, and may have been taken all the same.
+    Unfinished,
 }
 
-/// [`sign_up`], waiting `limit` for the answer.
-fn sign_up_with(address: &Address, handle: &str, email: &str, limit: Duration) -> Result<u16> {
+/// The sign-up's name ends it, together with the code: it is in no log and
+/// no error.
+impl fmt::Debug for SignUpStart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SignUpStart::Code { minutes, .. } => f
+                .debug_struct("Code")
+                .field("minutes", minutes)
+                .finish_non_exhaustive(),
+            SignUpStart::Link => f.write_str("Link"),
+            SignUpStart::Shape => f.write_str("Shape"),
+            SignUpStart::Taken => f.write_str("Taken"),
+            SignUpStart::TooMany(wait) => f.debug_tuple("TooMany").field(wait).finish(),
+            SignUpStart::Unfinished => f.write_str("Unfinished"),
+        }
+    }
+}
+
+/// What the edge answered a sign-up that is ended with its code and a
+/// password.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SignUpEnd {
+    /// The account is made: it is signed in to next.
+    Made,
+    /// The code is not six digits, or a part is missing.
+    Shape,
+    WrongCode,
+    /// The code is good no longer, or the account has a password already.
+    Ended,
+    /// The code is right and the password is not taken, in Kratos's words.
+    /// The same code goes with the next one.
+    Password(String),
+    /// Too many tries, and how long to wait where the edge says.
+    TooMany(Option<Duration>),
+    /// A step failed, and the account may be made all the same.
+    Unfinished,
+}
+
+/// Asks the edge to mail a code to `email`, for an account named `handle`.
+/// `last` is the name of the sign-up before this one, where there is one: it
+/// shows that the handle that one holds is the asker's own. An edge from
+/// before the code answers the JSON with a page, and is sent its form
+/// ([`sign_up`]).
+///
+/// Each call of a sign-up is sent once. One that went out and got no answer
+/// that can be read may have been taken, however the answer was lost, so
+/// that is [`Error::Slow`] with `sent`. No error names what was sent.
+pub fn sign_up_start(
+    address: &Address,
+    handle: &str,
+    email: &str,
+    last: Option<&str>,
+) -> Result<SignUpStart> {
+    sign_up_start_with(address, handle, email, last, CALL_TIMEOUT)
+}
+
+/// [`sign_up_start`], waiting `limit` for each answer.
+fn sign_up_start_with(
+    address: &Address,
+    handle: &str,
+    email: &str,
+    last: Option<&str>,
+    limit: Duration,
+) -> Result<SignUpStart> {
+    let mut body = json!({"handle": handle, "email": email});
+    if let Some(last) = last {
+        body["signup"] = json!(last);
+    }
+    let answer = sign_up_call(address, "/signup", &body, limit)?;
+    Ok(match (answer.status, answer.word()) {
+        (200, _) => match (answer.text("signup"), answer.body["minutes"].as_u64()) {
+            (Some(signup), Some(minutes)) => SignUpStart::Code {
+                signup: signup.to_string(),
+                minutes,
+            },
+            _ => return Err(LOST),
+        },
+        (400, _) if answer.body.is_null() => match sign_up(address, handle, email, limit)? {
+            200 => SignUpStart::Link,
+            400 => SignUpStart::Shape,
+            409 => SignUpStart::Taken,
+            // Its page says an hour.
+            429 => SignUpStart::TooMany(Some(Duration::from_secs(60 * 60))),
+            503 => SignUpStart::Unfinished,
+            status => return Err(Error::Protocol(format!("status {status}"))),
+        },
+        (400, _) => SignUpStart::Shape,
+        (409, Some("handle-taken")) => SignUpStart::Taken,
+        (429, _) => SignUpStart::TooMany(answer.wait),
+        (500.., _) => SignUpStart::Unfinished,
+        (status, _) => return Err(Error::Protocol(format!("status {status}"))),
+    })
+}
+
+/// Ends the sign-up the edge calls `signup` with the code it mailed and the
+/// password the account is to have. It gives no session: the account is
+/// signed in to next ([`sign_in`]). Sent as [`sign_up_start`] is.
+pub fn sign_up_end(
+    address: &Address,
+    signup: &str,
+    code: &str,
+    password: &str,
+) -> Result<SignUpEnd> {
+    sign_up_end_with(address, signup, code, password, CALL_TIMEOUT)
+}
+
+/// [`sign_up_end`], waiting `limit` for the answer.
+fn sign_up_end_with(
+    address: &Address,
+    signup: &str,
+    code: &str,
+    password: &str,
+    limit: Duration,
+) -> Result<SignUpEnd> {
+    let body = json!({"signup": signup, "code": code, "password": password});
+    let answer = sign_up_call(address, "/signup/code", &body, limit)?;
+    Ok(match (answer.status, answer.word()) {
+        (200, _) if answer.text("status") == Some("made") => SignUpEnd::Made,
+        (200, _) => return Err(LOST),
+        (400, Some(_)) => SignUpEnd::Shape,
+        (403, Some("wrong-code")) => SignUpEnd::WrongCode,
+        (410, Some("ended")) => SignUpEnd::Ended,
+        (422, Some("password")) => {
+            let why = answer.text("why").and_then(|why| why.lines().next());
+            SignUpEnd::Password(why.unwrap_or_default().trim().to_string())
+        }
+        (429, _) => SignUpEnd::TooMany(answer.wait),
+        (500.., _) => SignUpEnd::Unfinished,
+        (status, _) => return Err(Error::Protocol(format!("status {status}"))),
+    })
+}
+
+/// A call that went out and whose answer was lost.
+const LOST: Error = Error::Slow {
+    idempotent: false,
+    sent: true,
+};
+
+/// The edge's answer to a call of a sign-up. The body is null where it is
+/// not JSON.
+struct SignUpAnswer {
+    status: u16,
+    wait: Option<Duration>,
+    body: Value,
+}
+
+impl SignUpAnswer {
+    fn text(&self, key: &str) -> Option<&str> {
+        let text = self.body[key].as_str()?.trim();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The word a refusal goes by.
+    fn word(&self) -> Option<&str> {
+        self.text("error")
+    }
+}
+
+/// Posts a call of a sign-up, which takes no session, and reads its answer.
+fn sign_up_call(
+    address: &Address,
+    path: &str,
+    body: &Value,
+    limit: Duration,
+) -> Result<SignUpAnswer> {
+    let conn = post_plain(address, path, "application/json", &body.to_string(), limit)?;
+    let (status, reply) = respond(conn).map_err(|_| LOST)?;
+    let wait = reply.wait;
+    let mut bytes = Vec::new();
+    reply
+        .take(SIGN_UP_MOST)
+        .read_to_end(&mut bytes)
+        .map_err(|_| LOST)?;
+    Ok(SignUpAnswer {
+        status,
+        wait,
+        body: serde_json::from_slice(&bytes).unwrap_or_default(),
+    })
+}
+
+/// Posts the sign-up page's own form, for an edge from before the code: the
+/// password is set by the link it mails. The status is the answer and the
+/// page is not read: 200 is made, or an address that has an account already.
+fn sign_up(address: &Address, handle: &str, email: &str, limit: Duration) -> Result<u16> {
     let body = format!(
         "handle={}&email={}",
         encode_name(handle),
@@ -4982,18 +5181,14 @@ fn sign_up_with(address: &Address, handle: &str, email: &str, limit: Duration) -
         &body,
         limit,
     )?;
-    let (status, _) = respond(conn).map_err(|_| Error::Slow {
-        idempotent: false,
-        sent: true,
-    })?;
+    let (status, _) = respond(conn).map_err(|_| LOST)?;
     Ok(status)
 }
 
 /// Sends `body`, of the type `kind`, to `path` at a site that is no yard, or
 /// at the edge's own pages: one request with no token and none of the
-/// headers a yard's or an edge's carry, as [`read`] asks for a file. Its
-/// callers read the status alone, and a redirect is not followed: it is such
-/// a status. The post is asked once, since the site may have taken it when
+/// headers a yard's or an edge's carry, as [`read`] asks for a file. A
+/// redirect is not followed: it is a status like another. The post is asked once, since the site may have taken it when
 /// the answer is slow ([`Error::Slow`] says whether the request went out).
 /// Each step, the answer too, is waited for as long as `limit`.
 fn post_plain(
@@ -7917,6 +8112,7 @@ fn respond_with_location(conn: Conn) -> Result<(u16, Option<String>, Refuser, Bo
     let mut refusal: Option<String> = None;
     let mut bearer = false;
     let mut request = None;
+    let mut wait = None;
     loop {
         line.clear();
         if read_line(&mut conn, &mut line)? == 0 {
@@ -7943,6 +8139,8 @@ fn respond_with_location(conn: Conn) -> Result<(u16, Option<String>, Refuser, Bo
             bearer |= offers_bearer(value);
         } else if name.eq_ignore_ascii_case("x-edge-request") {
             request = edge_request(value);
+        } else if name.eq_ignore_ascii_case("retry-after") {
+            wait = value.parse().ok().map(Duration::from_secs);
         }
     }
     let framing = match (chunked, length) {
@@ -7963,6 +8161,7 @@ fn respond_with_location(conn: Conn) -> Result<(u16, Option<String>, Refuser, Bo
             framing,
             request,
             refusal,
+            wait,
         },
     ))
 }
@@ -7988,6 +8187,9 @@ struct Body {
     /// carried none: a yard reached without an edge, or a 504, which the
     /// edge answers with no refusal header.
     refusal: Option<String>,
+    /// How long to wait before asking again, from a `Retry-After` in
+    /// seconds, as the edge writes it.
+    wait: Option<Duration>,
 }
 
 /// The most bytes of an edge's request id that are kept: its own are 26,
@@ -11041,19 +11243,29 @@ mod tests {
         assert!(yard.requests() > 0);
     }
 
-    /// A sign-up is the edge's form, posted once: its answer is the status,
-    /// and one that is lost says that it went out and not whose it was.
+    /// An edge from before the code answers the JSON with a page, and gets
+    /// its form, posted once: its answer is the status, and one that is lost
+    /// says that it went out and not whose it was.
     #[test]
     fn a_sign_up_is_posted_once_and_no_error_names_who() {
         let yard = Yard::start_tcp();
         let edge = Router::start(&yard, SESSION);
         let address = Address::parse(edge.address()).unwrap();
-        let ask = || sign_up(&address, "joe-2", "jo+yard@example.net");
+        let ask = || sign_up_start(&address, "joe-2", "jo+yard@example.net", None);
 
-        for status in [200, 400, 409, 429, 503] {
+        let hour = Duration::from_secs(60 * 60);
+        for (status, says) in [
+            (200, SignUpStart::Link),
+            (400, SignUpStart::Shape),
+            (409, SignUpStart::Taken),
+            (429, SignUpStart::TooMany(Some(hour))),
+            (503, SignUpStart::Unfinished),
+        ] {
             edge.answer_sign_ups(Some(status));
-            assert_eq!(ask().unwrap(), status);
+            assert_eq!(ask().unwrap(), says);
         }
+        // The JSON came first each time, and nothing of the kind after.
+        assert_eq!(edge.code_posts().len(), 5);
         assert_eq!(
             edge.sign_ups(),
             ["handle=joe-2&email=jo%2Byard%40example.net"; 5]
@@ -11074,7 +11286,7 @@ mod tests {
         let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let waits = Address::parse(&format!("http://{}", quiet.local_addr().unwrap())).unwrap();
         let limit = Duration::from_millis(50);
-        let slow = sign_up_with(&waits, "joe-2", "jo+yard@example.net", limit).unwrap_err();
+        let slow = sign_up(&waits, "joe-2", "jo+yard@example.net", limit).unwrap_err();
         quiet.set_nonblocking(true).unwrap();
         assert!(quiet.accept().is_ok() && quiet.accept().is_err());
         for err in [&hung_up, &slow] {
@@ -11089,6 +11301,126 @@ mod tests {
                 !words.contains("joe") && !words.contains("yard@"),
                 "{words}"
             );
+        }
+        assert_eq!(take_said(), Vec::<String>::new());
+    }
+
+    /// Each row of the edge's two tables is an answer of its own, posted as
+    /// JSON and once, with the wait of a 429 and the words of a 422. An
+    /// answer that is lost says that the call went out, and no error, debug
+    /// line or log line has a word of what was typed or of the sign-up's name.
+    #[test]
+    fn a_sign_up_by_code_tells_the_edge_s_answers_apart() {
+        let yard = Yard::start_tcp();
+        let edge = Router::start(&yard, SESSION);
+        let address = Address::parse(edge.address()).unwrap();
+        let start = |last| sign_up_start(&address, "joe-2", "jo+yard@example.net", last);
+        let end = || sign_up_end(&address, "flow.account", "012345", "pass-words");
+        let wait = |secs| Some(Duration::from_secs(secs));
+        let word = |word: &str| json!({ "error": word });
+
+        let code = SignUpStart::Code {
+            signup: "flow.account".to_string(),
+            minutes: 60,
+        };
+        assert!(!format!("{code:?}").contains("flow.account"));
+        let begun = json!({"signup": "flow.account", "minutes": 60});
+        for (status, retry, body, says) in [
+            (200, None, begun, code),
+            (400, None, word("shape"), SignUpStart::Shape),
+            (409, None, word("handle-taken"), SignUpStart::Taken),
+            (
+                429,
+                Some("90"),
+                word("too-many"),
+                SignUpStart::TooMany(wait(90)),
+            ),
+            (429, None, word("too-many"), SignUpStart::TooMany(None)),
+            (
+                429,
+                Some("soon"),
+                word("too-many"),
+                SignUpStart::TooMany(None),
+            ),
+            (503, None, word("unfinished"), SignUpStart::Unfinished),
+        ] {
+            edge.answer_code("/signup", Some((status, retry, body)));
+            assert_eq!(start(None).unwrap(), says);
+        }
+        start(Some("older.name")).unwrap();
+        let refused = json!({"error": "password", "why": "It is in a breach.\nMore."});
+        let why = SignUpEnd::Password("It is in a breach.".to_string());
+        for (status, retry, body, says) in [
+            (200, None, json!({"status": "made"}), SignUpEnd::Made),
+            (400, None, word("shape"), SignUpEnd::Shape),
+            (403, None, word("wrong-code"), SignUpEnd::WrongCode),
+            (410, None, word("ended"), SignUpEnd::Ended),
+            (422, None, refused, why),
+            (
+                429,
+                Some("7200"),
+                word("too-many"),
+                SignUpEnd::TooMany(wait(7200)),
+            ),
+            (429, None, word("too-many"), SignUpEnd::TooMany(None)),
+            (503, None, word("unfinished"), SignUpEnd::Unfinished),
+        ] {
+            edge.answer_code("/signup/code", Some((status, retry, body)));
+            assert_eq!(end().unwrap(), says);
+        }
+        let head = edge.last_request();
+        assert!(head.starts_with("POST /signup/code HTTP/1.1\r\n"), "{head}");
+        assert!(
+            head.contains("\r\nContent-Type: application/json\r\n"),
+            "{head}"
+        );
+        assert!(!head.to_lowercase().contains("token"), "{head}");
+        let posts = edge.code_posts();
+        assert_eq!(posts.len(), 16);
+        let asked = json!({"handle": "joe-2", "email": "jo+yard@example.net"});
+        assert_eq!(posts[0], ("/signup".to_string(), asked.clone()));
+        let mut again = asked;
+        again["signup"] = json!("older.name");
+        assert_eq!(posts[7].1, again);
+        let ended = json!({"signup": "flow.account", "code": "012345", "password": "pass-words"});
+        assert_eq!(posts[8], ("/signup/code".to_string(), ended));
+
+        // What the edge does not say is no row of its: a page of something
+        // else's in front of it, or a 200 that cannot be read.
+        edge.answer_code("/signup/code", Some((403, None, Value::Null)));
+        let mut errors = vec![end().unwrap_err()];
+        assert!(matches!(errors[0], Error::Protocol(_)), "{errors:?}");
+        // Lost: hung up on, answered past reading, or longer than is waited.
+        let mut lost = Vec::new();
+        for answer in [None, Some((200, None, json!({})))] {
+            edge.answer_code("/signup", answer.clone());
+            edge.answer_code("/signup/code", answer);
+            lost.extend([start(None).unwrap_err(), end().unwrap_err()]);
+        }
+        assert_eq!(edge.code_posts().len(), 21);
+        let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let waits = Address::parse(&format!("http://{}", quiet.local_addr().unwrap())).unwrap();
+        let limit = Duration::from_millis(50);
+        lost.extend([
+            sign_up_start_with(&waits, "joe-2", "jo+yard@example.net", None, limit).unwrap_err(),
+            sign_up_end_with(&waits, "flow.account", "012345", "pass-words", limit).unwrap_err(),
+        ]);
+        quiet.set_nonblocking(true).unwrap();
+        assert!(quiet.accept().is_ok() && quiet.accept().is_ok() && quiet.accept().is_err());
+        for err in &lost {
+            assert!(matches!(err, Error::Slow { sent: true, .. }), "{err:?}");
+        }
+        // No form follows an edge that has the call.
+        assert!(edge.sign_ups().is_empty());
+        edge.stop();
+        errors.extend([start(None).unwrap_err(), end().unwrap_err()]);
+        assert!(matches!(errors[2], Error::Down(_)), "{errors:?}");
+        errors.extend(lost);
+        for err in errors {
+            let words = format!("{err} {err:?}");
+            for typed in ["joe", "yard@", "012345", "pass-words", "flow.account"] {
+                assert!(!words.contains(typed), "{words}");
+            }
         }
         assert_eq!(take_said(), Vec::<String>::new());
     }

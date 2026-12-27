@@ -656,7 +656,12 @@ the composer, and the line holding what was typed; `SHOT_SIZE=624x800`
 shoots it where the sentence wraps),
 `welcome` (the first screen, with no yard made here: the account),
 `welcome-make` (its form that makes an account), `welcome-make-taken` (that
-form with its handle refused), `welcome-mailed` (the sign-in after a sign-up),
+form with its handle refused), `welcome-mailed` (the sign-in after a sign-up
+at an edge that mails a link), `welcome-code` (the mailed code and a password),
+`welcome-code-unsure` (the end's answer was lost, and the same code and
+password will be sent again), `welcome-code-wrong`, `welcome-code-password`
+and `welcome-code-ended` (that with a wrong code, a refused password and a
+code that has ended),
 `welcome-yard` (the next: where the yard runs), `welcome-connect` (the ways to a
 yard that exists), `refusal` (the way there to a yard at an address, with a
 pairing's http address refused under its fields), `undelivered` (the conversation with one of

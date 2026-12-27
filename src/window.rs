@@ -984,6 +984,8 @@ pub struct Footplate {
     code: Entity<InputState>,
     email: Entity<InputState>,
     handle_name: Entity<InputState>,
+    /// The code my.yardr.dev mailed for an account that is made.
+    mail_code: Entity<InputState>,
     password: Entity<InputState>,
     adding: Option<Adding>,
     pairing: bool,
@@ -1291,6 +1293,7 @@ impl Footplate {
         let code = field("K7QM-2XPD", window, cx);
         let email = field("jo@example.net", window, cx);
         let handle_name = field("joan", window, cx);
+        let mail_code = field("123456", window, cx);
         // The password shows marks, as a secret ask's field does: what is
         // typed is in no draft and with no ask's words.
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
@@ -1701,6 +1704,7 @@ impl Footplate {
             code,
             email,
             handle_name,
+            mail_code,
             password,
             adding: None,
             pairing: false,
@@ -47736,10 +47740,11 @@ yardr.dev
         );
     }
 
-    /// An account is made on the first screen: the handle and the email go to
-    /// the edge once, and the sign-in stands with the email kept. What the
-    /// edge does not take is said under the button with what was typed still
-    /// there, and the browser opens for the link to its page alone.
+    /// An account is made on the first screen at an edge from before the
+    /// code: the handle and the email go to it once, and the sign-in stands
+    /// with the email kept. What the edge does not take is said under the
+    /// button with what was typed still there, and the browser opens for the
+    /// link to its page alone.
     #[cfg(unix)]
     #[gpui::test]
     fn an_account_is_made_on_the_first_screen_and_signed_in_to_there(cx: &mut TestAppContext) {
@@ -47819,7 +47824,7 @@ yardr.dev
             assert!(drawn(cx, "welcome said"), "{keys:?}");
             assert_eq!(said(cx), wrong, "{keys:?}");
         }
-        assert!(edge.sign_ups().is_empty());
+        assert!(edge.sign_ups().is_empty() && edge.code_posts().is_empty());
 
         // Esc goes back to the sign-in form, and does nothing there.
         cx.simulate_keystrokes("escape");
@@ -47908,6 +47913,490 @@ yardr.dev
             let text = std::fs::read_to_string(file.unwrap().path()).unwrap_or_default();
             assert!(!text.contains("joe") && !text.contains("jo+yard"), "{text}");
         }
+    }
+
+    /// The first screen's code, at an edge that mails one: the sign-up of
+    /// `joan` was taken there. What was opened in the browser is kept in the
+    /// list.
+    #[cfg(unix)]
+    fn at_the_code<'a>(
+        dir: &std::path::Path,
+        edge: &crate::fake::Router,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Footplate>,
+        Rc<RefCell<Vec<String>>>,
+        &'a mut VisualTestContext,
+    ) {
+        let (view, cx) = no_yard(dir, cx);
+        let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+        let pages = opened.clone();
+        view.update(cx, |v, cx| {
+            v.means.edge = edge.address().to_string();
+            v.means.open = Rc::new(move |url, _| pages.borrow_mut().push(url.to_string()));
+            v.welcome_to(welcome::At::Make, cx);
+        });
+        frames(cx);
+        assert_eq!(
+            ui::measured_text("welcome lede").0,
+            "We mail you a code to type here."
+        );
+        cx.simulate_input(crate::fake::KRATOS_EMAIL);
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("Joan");
+        edge.answer_code("/signup", begun("flow.one"));
+        // One post for two presses.
+        view.update_in(cx, |v, window, cx| {
+            v.submit_account(window, cx);
+            v.submit_account(window, cx);
+        });
+        wait(cx, "the code", |cx| drawn(cx, "welcome code"));
+        frames(cx);
+        assert_eq!(
+            edge.code_posts(),
+            [(
+                "/signup".to_string(),
+                json!({"handle": "joan", "email": crate::fake::KRATOS_EMAIL})
+            )]
+        );
+        (view, opened, cx)
+    }
+
+    /// What the edge answers a sign-up it takes, naming it `signup`.
+    #[cfg(unix)]
+    fn begun(signup: &str) -> Option<(u16, Option<&'static str>, Value)> {
+        Some((200, None, json!({"signup": signup, "minutes": 60})))
+    }
+
+    /// The code and the password that are typed, and which has the keys.
+    #[cfg(unix)]
+    fn code_typed(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+    ) -> ([String; 2], [bool; 2]) {
+        cx.update(|window, cx| {
+            let v = view.read(cx);
+            let fields = [&v.mail_code, &v.password];
+            (
+                fields.map(|field| field.read(cx).value().to_string()),
+                fields.map(|field| field.focus_handle(cx).is_focused(window)),
+            )
+        })
+    }
+
+    /// Types `code`, where one is asked for, and `password`, and presses
+    /// Enter: what is said of it, in view under the button.
+    #[cfg(unix)]
+    fn code_said(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+        code: &str,
+        password: &str,
+    ) -> String {
+        view.update_in(cx, |v, window, cx| {
+            v.mail_code
+                .update(cx, |input, cx| input.set_value(code, window, cx));
+            v.password
+                .update(cx, |input, cx| input.set_value(password, window, cx));
+            window.focus(&v.password.focus_handle(cx), cx);
+        });
+        cx.simulate_keystrokes("enter");
+        account_said(view, cx)
+    }
+
+    /// What the edge's last answer has the first screen say.
+    #[cfg(unix)]
+    fn account_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
+        wait(cx, "what the edge said", |cx| {
+            drawn(cx, "welcome said") && view.read_with(cx, |v, _| !v.asking_account())
+        });
+        frames(cx);
+        let [scroll, column, said] =
+            ["welcome scroll", "welcome column", "welcome said"].map(|part| bounds_of(cx, part));
+        assert!(
+            said.top() >= scroll.top() && said.bottom() <= scroll.bottom(),
+            "{scroll:?} {said:?}"
+        );
+        // A long one goes on in the next line.
+        assert!(said.right() <= column.right(), "{column:?} {said:?}");
+        ui::measured_text("welcome said").0
+    }
+
+    /// An account is made with the code my.yardr.dev mails and a password,
+    /// both typed on the first screen, and is signed in to with no page
+    /// opened. A slip costs no try; a wrong code is typed again beside the
+    /// password that stands; a refused password is typed again with the code
+    /// that was taken; and nothing of it is left in a field or a file.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn an_account_is_made_with_the_mailed_code_and_no_page_opened(cx: &mut TestAppContext) {
+        use crate::fake::{KRATOS_EMAIL, KRATOS_PASSWORD, Router};
+
+        let dir = tempfile::tempdir().unwrap();
+        let far = Yard::start_tcp();
+        let edge = Router::start(&far, "kratos-dev-other");
+        let (view, opened, cx) = at_the_code(dir.path(), &edge, cx);
+        let ends = |edge: &Router| -> Vec<Value> {
+            let posts = edge.code_posts().into_iter();
+            let ends = posts.filter(|(path, _)| path == "/signup/code");
+            ends.map(|(_, body)| body).collect()
+        };
+        assert_eq!(ui::measured_text("welcome step").0, "1 of 3");
+        assert_eq!(ui::measured_text("welcome head").0, "Type the code");
+        assert_eq!(
+            ui::measured_text("welcome lede").0,
+            format!(
+                "If {KRATOS_EMAIL} has no account yet, a code is on its way there. It is good for an hour."
+            )
+        );
+        for part in [
+            "welcome new code",
+            "welcome have one",
+            "welcome not now",
+            "welcome password",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+
+        // The code has the keys, then the password, then the button. The
+        // smallest window has room for what is said.
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(418.)));
+        frames(cx);
+        assert_eq!(code_typed(&view, cx).1, [true, false]);
+        cx.simulate_input("20481");
+        cx.simulate_keystrokes("enter");
+        let slip = "The code is the six digits in the mail.";
+        assert_eq!(account_said(&view, cx), slip);
+        cx.simulate_input("6");
+        cx.simulate_keystrokes("enter");
+        frames(cx);
+        assert_eq!(
+            account_said(&view, cx),
+            "A password is wanted: the new account's."
+        );
+        cx.simulate_keystrokes("tab");
+        assert_eq!(code_typed(&view, cx).1, [false, true]);
+        cx.simulate_keystrokes("tab");
+        assert_eq!(code_typed(&view, cx).1, [false, false]);
+        assert!(ends(&edge).is_empty());
+
+        // A wrong code, pasted with its spaces.
+        edge.answer_code(
+            "/signup/code",
+            Some((403, None, json!({"error": "wrong-code"}))),
+        );
+        assert_eq!(
+            code_said(&view, cx, "204 817 ", "short"),
+            "That is not the code."
+        );
+        let kept = |password: &str| [String::new(), password.to_string()];
+        assert_eq!(code_typed(&view, cx), (kept("short"), [true, false]));
+        let sent = |code: &str, password: &str| json!({"signup": "flow.one", "code": code, "password": password});
+        assert_eq!(ends(&edge), [sent("204817", "short")]);
+
+        // The wait of a 429, and what the edge does not finish.
+        for (answer, says) in [
+            (
+                (429, Some("600"), json!({"error": "too-many"})),
+                "Too many tries. Try again in 10 minutes.",
+            ),
+            (
+                (429, None, json!({"error": "too-many"})),
+                "Too many tries. Try again later.",
+            ),
+            ((400, None, json!({"error": "shape"})), slip),
+        ] {
+            edge.answer_code("/signup/code", Some(answer));
+            assert_eq!(code_said(&view, cx, "204816", "short"), says);
+            assert_eq!(code_typed(&view, cx).0, ["204816", "short"]);
+        }
+
+        // A refused password: the code is asked for no more.
+        let why = "The password must be at least 8 characters long, but got 5.";
+        edge.answer_code(
+            "/signup/code",
+            Some((422, None, json!({"error": "password", "why": why}))),
+        );
+        assert_eq!(code_said(&view, cx, "204816", "short"), why);
+        assert!(!drawn(cx, "welcome code") && !drawn(cx, "welcome new code"));
+        assert_eq!(code_typed(&view, cx), (kept(""), [false, true]));
+        assert_eq!(ui::measured_text("welcome head").0, "Type another password");
+        assert_eq!(
+            ui::measured_text("welcome lede").0,
+            format!("The code for {KRATOS_EMAIL} was right. Only the password was refused.")
+        );
+
+        // The next one goes with the same code, and the account is signed
+        // in to. One post for two presses here too.
+        edge.answer_code("/signup/code", Some((200, None, json!({"status": "made"}))));
+        cx.simulate_input(KRATOS_PASSWORD);
+        let before = ends(&edge).len();
+        view.update_in(cx, |v, window, cx| {
+            v.submit_account(window, cx);
+            v.submit_account(window, cx);
+        });
+        wait(cx, "where the yard runs", |cx| drawn(cx, "way here"));
+        assert_eq!(ends(&edge)[before..], [sent("204816", KRATOS_PASSWORD)]);
+        assert_eq!(edge.code_posts().len() - ends(&edge).len(), 1);
+        assert_eq!(
+            ui::measured_text("welcome step").0,
+            format!("2 of 3 · signed in as {KRATOS_EMAIL}")
+        );
+        assert!(opened.borrow().is_empty() && edge.sign_ups().is_empty());
+        view.read_with(cx, |v, cx| {
+            for field in [&v.email, &v.handle_name, &v.mail_code, &v.password] {
+                assert_eq!(field.read(cx).value(), "");
+            }
+        });
+        let kept = std::fs::read_dir(dir.path().join("footplate"));
+        for file in kept.into_iter().flatten() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap_or_default();
+            for typed in ["joan", KRATOS_EMAIL, "flow.one", "204816", KRATOS_PASSWORD] {
+                assert!(!text.contains(typed), "{text}");
+            }
+        }
+    }
+
+    /// Another code is the start again, with the edge's name of the last
+    /// sign-up: by its link, and from the form that Esc goes back to, where a
+    /// mistyped email is put right. What only the form can put right is said
+    /// there. A yard that answers has all of it forgotten.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn another_code_is_asked_for_with_the_last_sign_up(cx: &mut TestAppContext) {
+        use crate::fake::{KRATOS_EMAIL, Router};
+
+        let dir = tempfile::tempdir().unwrap();
+        let far = Yard::start_tcp();
+        let edge = Router::start(&far, "kratos-dev-other");
+        let (view, opened, cx) = at_the_code(dir.path(), &edge, cx);
+        let start = |email: &str, last: &str| {
+            let body = json!({"handle": "joan", "email": email, "signup": last});
+            ("/signup".to_string(), body)
+        };
+        let name = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.sign_up_name())
+        };
+
+        // The code has ended: its one link stands beside that.
+        edge.answer_code("/signup/code", Some((410, None, json!({"error": "ended"}))));
+        assert_eq!(
+            code_said(&view, cx, "204816", "long enough"),
+            "That code has ended. Ask for a new one."
+        );
+        let [said, link, sign_in] = ["welcome said", "welcome new code", "welcome have one"]
+            .map(|part| bounds_of(cx, part));
+        assert!(link.top() >= said.top() && link.bottom() <= sign_in.top());
+        edge.answer_code("/signup", begun("flow.two"));
+        click_on(cx, "welcome new code");
+        wait(cx, "the new code", |cx| {
+            name(&view, cx).as_deref() == Some("flow.two")
+        });
+        assert_eq!(edge.code_posts()[2], start(KRATOS_EMAIL, "flow.one"));
+        frames(cx);
+        assert!(!drawn(cx, "welcome said"));
+        let kept = [String::new(), "long enough".to_string()];
+        assert_eq!(code_typed(&view, cx), (kept, [true, false]));
+
+        // What the edge says to the next, which leaves the code as it is.
+        for (answer, says) in [
+            (
+                Some((429, Some("72000"), json!({"error": "too-many"}))),
+                "Too many tries. Try again in 20 hours.",
+            ),
+            (
+                None,
+                "my.yardr.dev has not said that it is done. Look for its mail before you try again.",
+            ),
+        ] {
+            edge.answer_code("/signup", answer);
+            click_on(cx, "welcome new code");
+            assert_eq!(account_said(&view, cx), says);
+            assert!(drawn(cx, "welcome code") && !drawn(cx, "welcome web page"));
+            assert_eq!(name(&view, cx).as_deref(), Some("flow.two"));
+        }
+
+        // Back to the form, which holds the email and the handle, and on
+        // with another email under the same handle.
+        cx.simulate_keystrokes("escape");
+        frames(cx);
+        assert!(drawn(cx, "welcome handle") && !drawn(cx, "welcome code"));
+        view.update_in(cx, |v, window, cx| {
+            assert_eq!(v.handle_name.read(cx).value(), "joan");
+            assert_eq!(v.email.read(cx).value(), KRATOS_EMAIL);
+            assert_eq!(v.password.read(cx).value(), "");
+            v.email.update(cx, |input, cx| {
+                input.set_value("jo@example.org", window, cx)
+            });
+        });
+        edge.answer_code("/signup", begun("flow.three"));
+        click_on(cx, "welcome make");
+        wait(cx, "the code again", |cx| drawn(cx, "welcome code"));
+        let posts = edge.code_posts();
+        assert_eq!(posts[posts.len() - 1], start("jo@example.org", "flow.two"));
+        frames(cx);
+        assert!(
+            ui::measured_text("welcome lede")
+                .0
+                .contains("jo@example.org")
+        );
+
+        // The handle went to someone else meanwhile.
+        edge.answer_code(
+            "/signup",
+            Some((409, None, json!({"error": "handle-taken"}))),
+        );
+        click_on(cx, "welcome new code");
+        assert_eq!(
+            account_said(&view, cx),
+            "The handle joan is taken. Choose another."
+        );
+        assert!(drawn(cx, "welcome handle") && !drawn(cx, "welcome code"));
+        assert!(opened.borrow().is_empty() && edge.sign_ups().is_empty());
+
+        // A yard answers.
+        let near = Yard::start_at(&dir.path().join("yard.sock"));
+        a_yard_of_jo(&near);
+        wait(cx, "the yard", beside);
+        frames(cx);
+        assert_eq!(name(&view, cx), None);
+        view.read_with(cx, |v, cx| {
+            for field in [&v.email, &v.handle_name, &v.mail_code, &v.password] {
+                assert_eq!(field.read(cx).value(), "");
+            }
+        });
+    }
+
+    /// An end whose answer was lost may have made the account: the same is
+    /// sent again, and where the edge then says that the code has ended, the
+    /// account is signed in to. Only where that is refused, or the code was
+    /// taken before, is a password set in the browser.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn an_end_that_was_lost_is_followed_by_the_sign_in(cx: &mut TestAppContext) {
+        use crate::fake::{KRATOS_EMAIL, KRATOS_PASSWORD, Router};
+
+        let dir = tempfile::tempdir().unwrap();
+        let far = Yard::start_tcp();
+        let edge = Router::start(&far, "kratos-dev-other");
+        let (view, opened, cx) = at_the_code(dir.path(), &edge, cx);
+        let unsaid = "my.yardr.dev has not said that it is done.";
+        let unset = "Your address is confirmed, and no password is set yet.";
+        let ended = || Some((410, None, json!({"error": "ended"})));
+        let recovery = "https://my.yardr.dev/account/recovery";
+
+        for lost in [None, Some((503, None, json!({"error": "unfinished"})))] {
+            edge.answer_code("/signup/code", lost);
+            assert_eq!(code_said(&view, cx, "204816", "not-the-one"), unsaid);
+            assert_eq!(code_typed(&view, cx).0, ["204816", "not-the-one"]);
+        }
+        edge.answer_code("/signup/code", ended());
+        view.update_in(cx, |v, window, cx| {
+            v.mail_code
+                .update(cx, |input, cx| input.set_value("204816", window, cx));
+            v.password
+                .update(cx, |input, cx| input.set_value("not-the-one", window, cx));
+        });
+        click_on(cx, "welcome make");
+        assert_eq!(account_said(&view, cx), unset);
+        assert!(!drawn(cx, "welcome new code"));
+        click_on(cx, "welcome recovery");
+        assert_eq!(*opened.borrow(), [recovery]);
+
+        // A code that ends after it was taken needs no sign-in to tell.
+        let why = json!({"error": "password", "why": "Too short."});
+        edge.answer_code("/signup/code", Some((422, None, why)));
+        assert_eq!(code_said(&view, cx, "204816", "short"), "Too short.");
+        edge.answer_code("/signup/code", ended());
+        assert_eq!(code_said(&view, cx, "", KRATOS_PASSWORD), unset);
+        view.read_with(cx, |v, _| assert!(v.account.is_none()));
+
+        // The account was made after all. Even if a field's state changed,
+        // an uncertain end retries its exact body and signs in with that
+        // password.
+        edge.answer_code("/signup/code", None);
+        assert_eq!(code_said(&view, cx, "", KRATOS_PASSWORD), unsaid);
+        assert!(drawn(cx, "welcome said"));
+        assert!(!drawn(cx, "welcome new code"));
+        view.update_in(cx, |v, window, cx| {
+            v.mail_code
+                .update(cx, |input, cx| input.set_value("999999", window, cx));
+            v.password.update(cx, |input, cx| {
+                input.set_value("a-different-password", window, cx)
+            });
+        });
+        edge.answer_code("/signup/code", ended());
+        click_on(cx, "welcome make");
+        wait(cx, "where the yard runs", |cx| drawn(cx, "way here"));
+        assert_eq!(
+            edge.code_posts().last().unwrap(),
+            &(
+                "/signup/code".to_string(),
+                json!({
+                    "signup": "flow.one",
+                    "code": "204816",
+                    "password": KRATOS_PASSWORD,
+                }),
+            )
+        );
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.account.as_ref().unwrap().account, KRATOS_EMAIL)
+        });
+        assert_eq!(opened.borrow().len(), 1);
+    }
+
+    /// An account that was made and is not signed in to goes on at the
+    /// sign-in, with its email there and the reason under the button.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_made_account_that_is_not_let_in_is_signed_in_to_by_hand(cx: &mut TestAppContext) {
+        use crate::fake::{KRATOS_EMAIL, Router};
+
+        let dir = tempfile::tempdir().unwrap();
+        let far = Yard::start_tcp();
+        let edge = Router::start(&far, "kratos-dev-other");
+        let (view, opened, cx) = at_the_code(dir.path(), &edge, cx);
+        edge.answer_code("/signup/code", Some((200, None, json!({"status": "made"}))));
+        let said = code_said(&view, cx, "204816", "not-the-one");
+        assert!(said.starts_with("The sign-in failed: "), "{said}");
+        assert!(drawn(cx, "welcome sign in") && !drawn(cx, "welcome code"));
+        assert_eq!(code_typed(&view, cx).0, ["", ""]);
+        assert_eq!(code_typed(&view, cx).1, [false, true]);
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.email.read(cx).value(), KRATOS_EMAIL)
+        });
+        assert!(opened.borrow().is_empty());
+
+        // A refusal that comes once the code was left for the sign-in takes
+        // nothing that is typed there, and is not said.
+        edge.answer_code("/signup", begun("flow.two"));
+        view.update_in(cx, |v, window, cx| {
+            v.welcome_to(welcome::At::Make, cx);
+            v.submit_account(window, cx);
+        });
+        wait(cx, "the code again", |cx| drawn(cx, "welcome code"));
+        let why = json!({"error": "password", "why": "Too short."});
+        edge.answer_code("/signup/code", Some((422, None, why)));
+        view.update_in(cx, |v, window, cx| {
+            v.mail_code
+                .update(cx, |input, cx| input.set_value("204816", window, cx));
+            v.password
+                .update(cx, |input, cx| input.set_value("short", window, cx));
+            v.submit_account(window, cx);
+            v.welcome_to(welcome::At::Account, cx);
+            // After the fields that were left are emptied, which waits for
+            // the window, and before the edge answers.
+            let password = v.password.clone();
+            window.defer(cx, move |window, cx| {
+                password.update(cx, |input, cx| input.set_value("typed since", window, cx))
+            });
+        });
+        wait(cx, "the refusal", |cx| {
+            view.read_with(cx, |v, _| !v.asking_account())
+        });
+        frames(cx);
+        assert_eq!(code_typed(&view, cx).0, ["", "typed since"]);
+        assert!(!drawn(cx, "welcome said"));
     }
 
     /// A hosted yard whose session the edge no longer knows is signed in

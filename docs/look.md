@@ -410,11 +410,14 @@ question each and nothing beside them: the step (`1 of 3`) in the meta role and
 the middle of the window. The ways on "Where should your yard run?" and
 "Connect" are rows: the name in the label role, its line in the meta role and
 `faint`, one button at the right, a hairline under each. The one fill is "Sign
-in", or "Make the account" on the form that stands in its place, then "Make a
-yard here", which gives its place to the lines of getting ready while they run,
-then the button under a way's open fields. "Not now", "Make an account" and the
-"Sign in" that leads back from it, "Make it on the web page" beside a sign-up
-that got no answer, the way back and `▸ details` are links. "Not now" stands
+in", or in its place "Send the code" on the form that makes an account and
+"Make the account" on the code that follows, then "Make a yard here", which
+gives its place to the lines of getting ready while they run, then the button
+under a way's open fields. "Not now", "Make an account" and the "Sign in" that
+leads back from it, "Send a new code", "Make it on the web page" beside a
+sign-up that got no answer, "Choose one in the browser" where a code can set no
+password any more, the way back and `▸ details` are links. The line under a
+head that says where a mail went is in `text`. "Not now" stands
 under a hairline at the foot, outside what scrolls, so that it is in view in
 the smallest window too.
 

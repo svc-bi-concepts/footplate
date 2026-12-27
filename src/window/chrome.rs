@@ -383,7 +383,11 @@ impl Footplate {
             Ok("welcome-connect" | "refusal" | "answered" | "hosted") => {
                 this.welcome.at = At::Connect;
             }
-            Ok(state @ ("welcome-make" | "welcome-make-taken" | "welcome-mailed")) => {
+            Ok(state)
+                if ["welcome-make", "welcome-mailed", "welcome-code"]
+                    .iter()
+                    .any(|posed| state.starts_with(posed)) =>
+            {
                 this.shot_account(state, window, cx);
             }
             _ => {}

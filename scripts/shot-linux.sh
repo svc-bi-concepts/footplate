@@ -94,8 +94,13 @@
 # the yard answered, with the line that esc opens it), `welcome` (the first
 # screen: the account), `welcome-make` (its form that makes an account),
 # `welcome-make-taken` (that form with its handle refused), `welcome-mailed`
-# (the sign-in after a sign-up), `welcome-yard` (where the yard runs), `welcome-connect`
-# (the ways to a yard that exists),
+# (the sign-in after a sign-up at an edge that mails a link), `welcome-code`
+# (the mailed code and a password), `welcome-code-unsure` (the end's answer
+# was lost, and the same code and password will be sent again),
+# `welcome-code-wrong`, `welcome-code-password` and `welcome-code-ended` (that
+# with a wrong code, a refused password and a code that has ended),
+# `welcome-yard` (where the yard
+# runs), `welcome-connect` (the ways to a yard that exists),
 # `setup-login` (the first run's agents, with a device sign-in open under
 # its row: a note, the page's button and the code to type there, with "Copy"),
 # `setup-other` (the agents with a claude on PATH that is not Claude Code, what

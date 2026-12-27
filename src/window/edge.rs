@@ -32,6 +32,8 @@ use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_META, TYPE_QUESTION, TYPE
 pub(crate) const PHONE_TITLE: &str = "Use it from your phone";
 /// Where a free account is made.
 pub(crate) const SIGN_UP: &str = "https://my.yardr.dev/signup";
+/// Where an account that has no password yet, or a forgotten one, gets one.
+pub(crate) const RECOVERY: &str = "https://my.yardr.dev/account/recovery";
 /// What says that a part is done already, the account's and the app's.
 const HAVE_ACCOUNT: &str = "I have one";
 const HAVE_APP: &str = "I have it";

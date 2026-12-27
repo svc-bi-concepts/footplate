@@ -337,11 +337,17 @@ nothing. While it is not known yet whether there is a yard, it says
    any hosted yards; a yard on this computer needs none, so "Not now" goes
    on without it. "Make an account" turns the screen into a form for an email
    and a handle, the name your yard's web addresses have you by. my.yardr.dev
-   mails you a link, whose page in the browser sets the password, and you sign
-   in here afterwards. An email that has an account already gets no mail, and
-   the window cannot tell you so. What was typed is kept in no file. Where
-   my.yardr.dev does not answer, "Make it on the web page" opens
-   `https://my.yardr.dev/signup` instead. The sign-in is held in
+   mails you a code of six digits, good for an hour, which you type on the next
+   screen with a new password, and you are signed in. An email that has an
+   account already gets no mail, and the window cannot tell you so. "Send a new
+   code" mails another, and Esc goes back to the form, where a mistyped email
+   can be put right. A password that is refused is typed again with no new
+   code, for 15 minutes; after that "Choose one in the browser" opens
+   `https://my.yardr.dev/account/recovery`. What was typed is kept in no file.
+   A my.yardr.dev from before the code mails a link instead, whose page sets
+   the password, and you sign in here afterwards. Where it does not answer,
+   "Make it on the web page" opens `https://my.yardr.dev/signup`. The sign-in
+   is held in
    footplate's memory until it quits, in no file and no setting. For a yard on
    this computer it does little yet: "Use it from your phone" starts past its
    account, and the yard is still approved on the web page.

@@ -2959,6 +2959,12 @@ struct EdgeShared {
     sign_up: Mutex<Option<u16>>,
     /// The body of each sign-up, oldest first.
     sign_ups: Mutex<Vec<String>>,
+    /// What each call of a sign-up by code is answered with, by its path
+    /// ([`Router::answer_code`]). One with no word here is an edge's from
+    /// before the call.
+    codes: Mutex<HashMap<&'static str, Option<CodeAnswer>>>,
+    /// The path and the body of each such call, oldest first.
+    code_posts: Mutex<Vec<(String, Value)>>,
     /// The router's refusal past the session check, where one stands in
     /// for every request: no ready yard (403), no live link (503), no
     /// answer in time (504), or past what the link holds (429). None
@@ -2993,6 +2999,11 @@ struct EdgeShared {
     rewrite: Mutex<Option<Arc<PairRewrite>>>,
     stopped: Mutex<bool>,
 }
+
+/// An answer to a call of a sign-up by code: its status, its `Retry-After`
+/// and its JSON, or a page where that is null.
+#[cfg(any(test, debug_assertions))]
+type CodeAnswer = (u16, Option<&'static str>, Value);
 
 /// Turns a pairing request's JSON body (`false`) or the yard's answer's
 /// (`true`) on its way across the edge.
@@ -3051,6 +3062,8 @@ impl Router {
             login_delay: Mutex::new(Duration::ZERO),
             sign_up: Mutex::new(Some(200)),
             sign_ups: Mutex::new(Vec::new()),
+            codes: Mutex::new(HashMap::new()),
+            code_posts: Mutex::new(Vec::new()),
             edge_refusal: Mutex::new(None),
             turned_away: Mutex::new(Vec::new()),
             yard: yard.shared.clone(),
@@ -3158,6 +3171,19 @@ impl Router {
     /// The form of each sign-up that came, as it was sent, oldest first.
     pub fn sign_ups(&self) -> Vec<String> {
         self.shared.sign_ups.lock().unwrap().clone()
+    }
+
+    /// Every call of a sign-up by code to `path` (`/signup` starts one,
+    /// `/signup/code` ends it) is answered with `answer` from now on, or with
+    /// nothing: the edge takes it and hangs up. It makes no account either
+    /// way: the one it knows is signed in to.
+    pub fn answer_code(&self, path: &'static str, answer: Option<CodeAnswer>) {
+        self.shared.codes.lock().unwrap().insert(path, answer);
+    }
+
+    /// The path and the body of each call of a sign-up by code, oldest first.
+    pub fn code_posts(&self) -> Vec<(String, Value)> {
+        self.shared.code_posts.lock().unwrap().clone()
     }
 
     /// The edge knows this session from now on.
@@ -3343,9 +3369,10 @@ impl Drop for Router {
 }
 
 /// One request at the edge: under `/kratos` the login API flow, and at
-/// `/signup` the sign-up form, which take no session, else refused with the edge's own 401 where the
-/// session is none it knows, else proxied to the yard with the credential
-/// stripped and the yard's answer relayed byte for byte.
+/// `/signup` the sign-up form and the calls of one by code, which take no
+/// session, else refused with the edge's own 401 where the session is none it
+/// knows, else proxied to the yard with the credential stripped and the
+/// yard's answer relayed byte for byte.
 #[cfg(any(test, debug_assertions))]
 fn serve_edge(conn: TcpStream, target: &str, origin: &str, shared: &EdgeShared) -> io::Result<()> {
     // The listener is nonblocking so it can be stopped, and what it
@@ -3385,19 +3412,40 @@ fn serve_edge(conn: TcpStream, target: &str, origin: &str, shared: &EdgeShared) 
     {
         return serve_kratos(conn, origin, &asked, &body, shared);
     }
-    // The sign-up page's form, which takes no session: the status is what
-    // tells, and the page is the edge's own.
-    if asked.starts_with("POST /signup ") {
-        let form = String::from_utf8_lossy(&body).into_owned();
-        shared.sign_ups.lock().unwrap().push(form);
-        let Some(status) = *shared.sign_up.lock().unwrap() else {
-            return Ok(());
+    // A sign-up takes no session. One of JSON is by code; the page's form is
+    // told by its status, and the page is the edge's own.
+    let path = asked.split_whitespace().nth(1).unwrap_or_default();
+    if asked.starts_with("POST ") && matches!(path, "/signup" | "/signup/code") {
+        let (status, retry, says) = if head.contains("Content-Type: application/json\r\n") {
+            let call = serde_json::from_slice(&body).unwrap_or_default();
+            let mut posts = shared.code_posts.lock().unwrap();
+            posts.push((path.to_string(), call));
+            match shared.codes.lock().unwrap().get(path) {
+                Some(Some(answer)) => answer.clone(),
+                Some(None) => return Ok(()),
+                None if path == "/signup" => (400, None, Value::Null),
+                None => (404, None, Value::Null),
+            }
+        } else {
+            let form = String::from_utf8_lossy(&body).into_owned();
+            shared.sign_ups.lock().unwrap().push(form);
+            match *shared.sign_up.lock().unwrap() {
+                Some(status) => (status, None, Value::Null),
+                None => return Ok(()),
+            }
         };
-        let page = "<!doctype html><title>Sign up for yardr</title>";
+        let (kind, says) = match says.is_null() {
+            true => (
+                "text/html; charset=utf-8",
+                "<!doctype html><title>Sign up for yardr</title>".to_string(),
+            ),
+            false => ("application/json", says.to_string()),
+        };
+        let retry = retry.map_or_else(String::new, |wait| format!("Retry-After: {wait}\r\n"));
         write!(
             conn,
-            "HTTP/1.1 {status} Reply\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-            page.len()
+            "HTTP/1.1 {status} Reply\r\n{retry}Content-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{says}",
+            says.len()
         )?;
         return conn.flush();
     }

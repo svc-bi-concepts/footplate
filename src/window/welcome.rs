@@ -9,9 +9,14 @@
 //! The account that is signed in to is held in memory for this run of
 //! footplate, and its session is sent to the edge it came from alone. It
 //! goes into a file only as a hosted yard is added with it, that yard's own.
-//! One that is made here is asked for by a handle and an email, which are
-//! kept nowhere: the edge mails a link, and the page it opens sets the
-//! password.
+//! One that is made here is asked for by a handle and an email. The edge
+//! mails a code, which is typed here with a password, and the account is
+//! signed in to with that. What was typed and the edge's name of the sign-up
+//! stand in memory alone, until the account is signed in to or a yard
+//! answers. An edge from before the code mails a link, whose page sets the
+//! password, and the sign-in is typed here after.
+
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
@@ -25,13 +30,13 @@ use gpui_kit::component::{
     link::Link,
 };
 
-use super::edge::SIGN_UP;
+use super::edge::{RECOVERY, SIGN_UP};
 use super::firstrun::{COLUMN, Step, waiting};
 use super::providers::meta_line;
 use super::state::Adding;
 use super::ui::{band, input as kit_input, kit_link, set_input_value, text_measured};
 use super::{AwayDetails, Footplate, GoOn, keys};
-use crate::api::{self, Address, SignedIn};
+use crate::api::{self, Address, SignUpEnd, SignUpStart, SignedIn};
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_QUESTION};
 
 /// The width of the account's column, in rems: a form of two fields.
@@ -44,6 +49,8 @@ pub(crate) enum At {
     Account,
     /// The same step's other form: an account is made.
     Make,
+    /// The code that was mailed for it, and its password.
+    Code,
     /// Where the yard runs.
     Yard,
     /// The ways to a yard that exists.
@@ -64,18 +71,70 @@ pub(crate) enum First {
 #[derive(Clone, Debug, PartialEq)]
 struct Said {
     why: String,
-    /// Whether the edge's own page is offered beside it, where it is not
-    /// known that this form gets through.
-    page: bool,
+    /// What is offered beside it.
+    way: Option<Way>,
+}
+
+/// The way on beside what the account's button came to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// The edge's own page, where it is not known that this form gets
+    /// through.
+    Page,
+    /// Another code, where the one that was mailed is good no longer.
+    Code,
+    /// The edge's page that sets a password, where the code can set none.
+    Recovery,
 }
 
 impl Said {
     fn plain(why: impl Into<String>) -> Said {
         Said {
             why: why.into(),
-            page: false,
+            way: None,
         }
     }
+
+    fn with(why: impl Into<String>, way: Way) -> Said {
+        Said {
+            why: why.into(),
+            way: Some(way),
+        }
+    }
+}
+
+/// A sign-up whose code was mailed. It has no debug line: the edge's name of
+/// it and the code end it together.
+struct SignUp {
+    handle: String,
+    email: String,
+    /// The edge's name of it. A new code and a corrected email are asked for
+    /// with it, since it holds the handle.
+    name: String,
+    /// How long the code is good for.
+    minutes: u64,
+    /// The code, once the edge took it and refused the password: it goes
+    /// with the next one.
+    taken: Option<String>,
+    /// An answer to its end was lost, so the account may be made.
+    unsure: bool,
+    /// The last end call, kept so a retry is the same call and can sign in
+    /// with the password it may have made the account with.
+    attempt: Option<EndAttempt>,
+}
+
+/// What an end call carried while its answer is uncertain. It has no debug
+/// line: both parts are secret until the account is signed in to.
+struct EndAttempt {
+    code: String,
+    password: String,
+}
+
+/// The call of a sign-up that is on its way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Call {
+    Start,
+    End,
 }
 
 /// The handle and the email as the edge takes them, or what is wrong with
@@ -105,25 +164,73 @@ fn sign_up_form(handle: &str, email: &str) -> Result<(String, String), &'static 
     Ok((handle, email.to_string()))
 }
 
-/// What the edge's answer to a sign-up says to the person, or none where it
-/// was taken. Where the form went out and it is not known what came of it,
-/// the account may be there: that is no refusal.
-fn sign_up_refused(answer: api::Result<u16>, handle: &str) -> Option<Said> {
-    let page = |why: &str| Said {
-        why: why.to_string(),
-        page: true,
+/// The code as the edge takes it, or none: six digits, whatever spaces were
+/// pasted with them.
+fn six_digits(typed: &str) -> Option<String> {
+    let code: String = typed.chars().filter(|c| !c.is_whitespace()).collect();
+    (code.len() == 6 && code.chars().all(|c| c.is_ascii_digit())).then_some(code)
+}
+
+const NOT_ASKED: &str = "my.yardr.dev could not be asked.";
+const NOT_SAID: &str = "my.yardr.dev has not said that it is done.";
+const NO_PASSWORD: &str = "Your address is confirmed, and no password is set yet.";
+
+/// How long to wait before another try: in minutes up to an hour, in hours
+/// past it, and never less than the edge asks for.
+fn too_many(wait: Option<Duration>) -> Said {
+    let when = match wait.map(|wait| wait.as_secs().div_ceil(60)) {
+        None => "later".to_string(),
+        Some(0 | 1) => "in a minute".to_string(),
+        Some(60) => "in an hour".to_string(),
+        Some(minutes @ ..60) => format!("in {minutes} minutes"),
+        Some(minutes) => format!("in {} hours", minutes.div_ceil(60)),
     };
+    Said::plain(format!("Too many tries. Try again {when}."))
+}
+
+/// What the edge's answer to the start of a sign-up says to the person, or
+/// none where it was taken. Where the call went out and it is not known what
+/// came of it, the account may be there: that is no refusal.
+fn start_refused(answer: &api::Result<SignUpStart>, handle: &str) -> Option<Said> {
     Some(match answer {
-        Ok(200) => return None,
-        Ok(400) => Said::plain("The handle or the email was not taken. Check both."),
-        Ok(409) => Said::plain(format!("The handle {handle} is taken. Choose another.")),
-        Ok(429) => Said::plain("Too many tries. Try again in an hour."),
-        Ok(503) | Err(api::Error::Slow { sent: true, .. }) => page(
-            "my.yardr.dev has not said that it is done. Look for its mail before you try again.",
+        Ok(SignUpStart::Code { .. } | SignUpStart::Link) => return None,
+        Ok(SignUpStart::Shape) => Said::plain("The handle or the email was not taken. Check both."),
+        Ok(SignUpStart::Taken) => {
+            Said::plain(format!("The handle {handle} is taken. Choose another."))
+        }
+        Ok(SignUpStart::TooMany(wait)) => too_many(*wait),
+        Ok(SignUpStart::Unfinished) | Err(api::Error::Slow { sent: true, .. }) => Said::with(
+            format!("{NOT_SAID} Look for its mail before you try again."),
+            Way::Page,
         ),
-        _ => page("my.yardr.dev could not be asked."),
+        Err(_) => Said::with(NOT_ASKED, Way::Page),
     })
 }
+
+/// What the edge's answer to the end of a sign-up says to the person, or
+/// none where the account is made. `taken` is whether the edge took the code
+/// before this answer.
+fn end_refused(answer: &api::Result<SignUpEnd>, taken: bool) -> Option<Said> {
+    Some(match answer {
+        Ok(SignUpEnd::Made) => return None,
+        Ok(SignUpEnd::Shape) => Said::plain(NO_CODE),
+        Ok(SignUpEnd::WrongCode) => Said::plain("That is not the code."),
+        Ok(SignUpEnd::Ended) if taken => Said::with(NO_PASSWORD, Way::Recovery),
+        Ok(SignUpEnd::Ended) => Said::with("That code has ended. Ask for a new one.", Way::Code),
+        Ok(SignUpEnd::Password(why)) if why.is_empty() => {
+            Said::plain("That password was not taken. Choose another.")
+        }
+        Ok(SignUpEnd::Password(why)) => Said::plain(why.clone()),
+        Ok(SignUpEnd::TooMany(wait)) => too_many(*wait),
+        Ok(SignUpEnd::Unfinished) | Err(api::Error::Slow { sent: true, .. }) => {
+            Said::plain(NOT_SAID)
+        }
+        Err(_) => Said::plain(NOT_ASKED),
+    })
+}
+
+/// What is wrong with a code that is no code.
+const NO_CODE: &str = "The code is the six digits in the mail.";
 
 /// Where the first screens stand.
 pub(crate) struct Welcome {
@@ -131,9 +238,11 @@ pub(crate) struct Welcome {
     /// Why the account is not signed in to, or not made.
     said: Option<Said>,
     /// The edge is asked to make an account, and has not answered yet.
-    making: bool,
-    /// The email a sign-up was taken for: its link comes by mail, and the
-    /// sign-in is next.
+    making: Option<Call>,
+    /// The sign-up whose code was mailed last.
+    sign_up: Option<SignUp>,
+    /// The email a sign-up was taken for by an edge from before the code: its
+    /// link comes by mail, and the sign-in is next.
     mailed: Option<String>,
     /// The hosted yard that was added on Connect, whose device is paired
     /// there next: it is the open one by then.
@@ -156,7 +265,8 @@ impl Welcome {
         Welcome {
             at: At::default(),
             said: None,
-            making: false,
+            making: None,
+            sign_up: None,
             mailed: None,
             pairs: None,
             opens: false,
@@ -236,8 +346,8 @@ impl Footplate {
         }
         if self.down.is_none() {
             self.welcome.pairs = None;
-            self.welcome.mailed = None;
             self.welcome.at = At::default();
+            self.forget_sign_up(cx);
         }
         let covered = self.sheet_open()
             || self.about.is_some()
@@ -250,7 +360,8 @@ impl Footplate {
         }
         let at = self.asks(cx);
         // A way's fields that the settings opened are not these screens'.
-        if matches!(at, Some(At::Account | At::Make | At::Yard)) && self.adding.is_some() {
+        if matches!(at, Some(At::Account | At::Make | At::Code | At::Yard)) && self.adding.is_some()
+        {
             self.adding = None;
             self.yard_said = None;
         }
@@ -261,16 +372,25 @@ impl Footplate {
         let email = self.email.focus_handle(cx);
         match at {
             // The email stands from the sign-up: the password is wanted.
-            Some(At::Account) if self.welcome.mailed.is_some() => {
+            Some(At::Account) if self.welcome.mailed.is_some() || self.welcome.said.is_some() => {
                 window.focus(&self.password.focus_handle(cx), cx)
             }
             Some(At::Account | At::Make) => window.focus(&email, cx),
+            Some(At::Code) if self.code_taken() => {
+                window.focus(&self.password.focus_handle(cx), cx)
+            }
+            Some(At::Code) => window.focus(&self.mail_code.focus_handle(cx), cx),
             // A way's fields have them while they stand open.
             Some(_) if self.adding.is_some() => {}
             Some(_) => window.focus(&self.welcome.focus.clone(), cx),
             None if was.is_none() || self.first_run.is_some() => {}
             None => {
-                let fields = [&self.email, &self.handle_name, &self.password];
+                let fields = [
+                    &self.email,
+                    &self.handle_name,
+                    &self.mail_code,
+                    &self.password,
+                ];
                 if fields
                     .iter()
                     .any(|field| field.focus_handle(cx).is_focused(window))
@@ -305,10 +425,43 @@ impl Footplate {
         set_input_value(self.handle, &self.password, String::new(), cx);
     }
 
-    /// Goes to the question `at`. What was typed as a password does not
-    /// stay behind.
+    /// Forgets a sign-up and what was typed for it, as the account is signed
+    /// in to or a yard answers. The fields of a yard that is added are its
+    /// own by then, but for the two that are no yard's.
+    fn forget_sign_up(&mut self, cx: &mut Context<Self>) {
+        self.welcome.sign_up = None;
+        self.welcome.mailed = None;
+        let ours = self.adding.is_none();
+        for (field, ours) in [
+            (&self.handle_name, true),
+            (&self.mail_code, true),
+            (&self.email, ours),
+            (&self.password, ours),
+        ] {
+            if ours && !field.read(cx).value().is_empty() {
+                set_input_value(self.handle, field, String::new(), cx);
+            }
+        }
+    }
+
+    /// Whether the edge took the code that was mailed, and a password is all
+    /// that is wanted.
+    fn code_taken(&self) -> bool {
+        (self.welcome.sign_up.as_ref()).is_some_and(|sign_up| sign_up.taken.is_some())
+    }
+
+    /// The code's field is empty, and has the keys at the next frame, or the
+    /// password's where the code was taken.
+    fn empty_code(&mut self, cx: &mut Context<Self>) {
+        set_input_value(self.handle, &self.mail_code, String::new(), cx);
+        self.welcome.hold_again();
+    }
+
+    /// Goes to the question `at`. What was typed as a password or a code
+    /// does not stay behind.
     pub(crate) fn welcome_to(&mut self, at: At, cx: &mut Context<Self>) {
         self.forget_password(cx);
+        self.empty_code(cx);
         self.welcome.at = at;
         self.welcome.scroll.set_offset(gpui::Point::default());
         self.welcome.said = None;
@@ -323,6 +476,7 @@ impl Footplate {
         match self.first_screen(cx) {
             None => return false,
             Some(First::At(At::Connect)) => self.welcome_to(At::Yard, cx),
+            Some(First::At(At::Code)) => self.welcome_to(At::Make, cx),
             Some(First::At(At::Yard | At::Make)) => self.welcome_to(At::Account, cx),
             Some(_) => {}
         }
@@ -344,7 +498,7 @@ impl Footplate {
 
     /// Enter in a field of the account, where that is what is asked.
     pub(crate) fn submit_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.asks(cx), Some(At::Account | At::Make)) {
+        if matches!(self.asks(cx), Some(At::Account | At::Make | At::Code)) {
             self.welcome_enter(window, cx);
         }
     }
@@ -354,14 +508,13 @@ impl Footplate {
         match self.asks(cx) {
             Some(At::Account) => self.sign_in_account(window, cx),
             Some(At::Make) => self.sign_up_account(cx),
+            Some(At::Code) => self.end_sign_up(cx),
             Some(At::Yard) => self.set_up_here(window, cx),
             _ => {}
         }
     }
 
-    /// Signs in to the account, and goes on to where the yard runs. What
-    /// the edge answers is held here and written nowhere; the password is
-    /// sent and then stands nowhere.
+    /// Signs in to the account that is typed.
     fn sign_in_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pairing || self.signing_in {
             return;
@@ -371,6 +524,26 @@ impl Footplate {
             Ok(typed) => typed,
             Err(why) => return self.account_refused(Said::plain(why)),
         };
+        self.sign_in_with(email, password, cx, |this, err, cx| {
+            this.forget_password(cx);
+            // Its form may have been left meanwhile.
+            if this.welcome.at == At::Account {
+                this.account_refused(Said::plain(err.to_string()));
+            }
+        });
+    }
+
+    /// Signs in to the account, and goes on to where the yard runs. What
+    /// the edge answers is held here and written nowhere; the password is
+    /// sent and then stands nowhere. `failed` hears why it was not signed in
+    /// to.
+    fn sign_in_with(
+        &mut self,
+        email: String,
+        password: String,
+        cx: &mut Context<Self>,
+        failed: impl FnOnce(&mut Self, api::Error, &mut Context<Self>) + 'static,
+    ) {
         self.welcome.said = None;
         self.signing_in = true;
         let edge = self.means.edge.clone();
@@ -378,28 +551,22 @@ impl Footplate {
             let answer = cx
                 .background_executor()
                 .spawn(async move {
-                    let edge = Address::parse(&edge)?;
-                    api::sign_in(&edge, &email, &password).map_err(|err| err.to_string())
+                    let edge = Address::parse(&edge).map_err(api::Error::Protocol)?;
+                    api::sign_in(&edge, &email, &password)
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.signing_in = false;
                 cx.notify();
-                this.forget_password(cx);
                 match answer {
                     Ok(signed) => {
-                        set_input_value(this.handle, &this.email, String::new(), cx);
+                        this.forget_sign_up(cx);
                         this.account = Some(signed);
-                        this.welcome.mailed = None;
-                        if matches!(this.welcome.at, At::Account | At::Make) {
+                        if matches!(this.welcome.at, At::Account | At::Make | At::Code) {
                             this.welcome_to(At::Yard, cx);
                         }
                     }
-                    Err(why) if this.welcome.at == At::Account => {
-                        this.account_refused(Said::plain(why))
-                    }
-                    // Its form was left meanwhile.
-                    Err(_) => {}
+                    Err(err) => failed(this, err, cx),
                 }
             })
             .ok();
@@ -407,11 +574,21 @@ impl Footplate {
         .detach();
     }
 
-    /// Asks the edge to make the account that is typed, once, and goes back
-    /// to the sign-in where it was taken: the edge mails a link, and the page
-    /// that opens sets the password. What was typed stays where it was not.
+    /// Whether the edge has not answered what the account's forms asked last:
+    /// nothing more is asked until it has.
+    pub(crate) fn asking_account(&self) -> bool {
+        self.welcome.making.is_some() || self.signing_in
+    }
+
+    /// The edge's name of the sign-up whose code was mailed last.
+    #[cfg(test)]
+    pub(crate) fn sign_up_name(&self) -> Option<String> {
+        (self.welcome.sign_up.as_ref()).map(|sign_up| sign_up.name.clone())
+    }
+
+    /// Asks the edge for the account that is typed.
     fn sign_up_account(&mut self, cx: &mut Context<Self>) {
-        if self.welcome.making {
+        if self.asking_account() {
             return;
         }
         cx.notify();
@@ -427,33 +604,80 @@ impl Footplate {
         if *self.handle_name.read(cx).value() != name {
             set_input_value(self.handle, &self.handle_name, name.clone(), cx);
         }
+        self.start_sign_up(name, email, cx);
+    }
+
+    /// Asks for another code, for the account the last one was for.
+    fn new_code(&mut self, cx: &mut Context<Self>) {
+        if self.asking_account() {
+            return;
+        }
+        if let Some(sign_up) = &self.welcome.sign_up {
+            let (handle, email) = (sign_up.handle.clone(), sign_up.email.clone());
+            self.start_sign_up(handle, email, cx);
+        }
+    }
+
+    /// Asks the edge to make an account, once, and goes on to its code where
+    /// it was taken, or to the sign-in where an older edge mails a link.
+    /// What was typed stays where it was not.
+    fn start_sign_up(&mut self, handle: String, email: String, cx: &mut Context<Self>) {
+        cx.notify();
         self.welcome.said = None;
-        self.welcome.making = true;
+        self.welcome.making = Some(Call::Start);
         let edge = self.means.edge.clone();
+        let last = (self.welcome.sign_up.as_ref()).map(|sign_up| sign_up.name.clone());
         cx.spawn(async move |this, cx| {
-            let form = (name.clone(), email.clone());
+            let form = (handle.clone(), email.clone());
             let answer = cx
                 .background_executor()
                 .spawn(async move {
                     let edge = Address::parse(&edge).map_err(api::Error::Protocol)?;
-                    api::sign_up(&edge, &form.0, &form.1)
+                    api::sign_up_start(&edge, &form.0, &form.1, last.as_deref())
                 })
                 .await;
             this.update(cx, |this, cx| {
-                this.welcome.making = false;
+                this.welcome.making = None;
                 cx.notify();
-                let stands = this.welcome.at == At::Make;
-                match sign_up_refused(answer, &name) {
-                    None => {
+                let at = this.welcome.at;
+                let said = start_refused(&answer, &handle);
+                match (answer, said) {
+                    (Ok(SignUpStart::Code { signup, minutes }), _) => {
+                        this.welcome.mailed = None;
+                        this.welcome.sign_up = Some(SignUp {
+                            handle,
+                            email,
+                            name: signup,
+                            minutes,
+                            taken: None,
+                            unsure: false,
+                            attempt: None,
+                        });
+                        match at {
+                            At::Make => this.welcome_to(At::Code, cx),
+                            At::Code => this.empty_code(cx),
+                            _ => {}
+                        }
+                    }
+                    (_, None) => {
+                        this.welcome.sign_up = None;
                         this.welcome.mailed = Some(email);
                         set_input_value(this.handle, &this.handle_name, String::new(), cx);
-                        if stands {
+                        if matches!(at, At::Make | At::Code) {
                             this.welcome_to(At::Account, cx);
                         }
                     }
-                    Some(said) if stands => this.account_refused(said),
+                    (_, Some(said)) if at == At::Make => this.account_refused(said),
+                    // The handle and the email are put right in their form.
+                    (Ok(SignUpStart::Shape | SignUpStart::Taken), Some(said)) if at == At::Code => {
+                        this.welcome_to(At::Make, cx);
+                        this.account_refused(said);
+                    }
+                    (_, Some(said)) if at == At::Code => {
+                        this.account_refused(Said::plain(said.why))
+                    }
                     // Its form was left meanwhile.
-                    Some(_) => {}
+                    _ => {}
                 }
             })
             .ok();
@@ -461,9 +685,145 @@ impl Footplate {
         .detach();
     }
 
+    /// Ends the sign-up with the code and password, once, and signs in to
+    /// the account where it is made. An uncertain answer retries that pair.
+    fn end_sign_up(&mut self, cx: &mut Context<Self>) {
+        if self.asking_account() {
+            return;
+        }
+        let Some(sign_up) = &self.welcome.sign_up else {
+            return;
+        };
+        cx.notify();
+        let retry = if sign_up.unsure {
+            sign_up.attempt.as_ref()
+        } else {
+            None
+        };
+        let typed = six_digits(&self.mail_code.read(cx).value());
+        let password = self.password.read(cx).value().to_string();
+        let (code, password) = match retry {
+            Some(attempt) => (attempt.code.clone(), attempt.password.clone()),
+            None => {
+                let Some(code) = sign_up.taken.clone().or(typed) else {
+                    return self.account_refused(Said::plain(NO_CODE));
+                };
+                (code, password)
+            }
+        };
+        if password.is_empty() {
+            return self.account_refused(Said::plain("A password is wanted: the new account's."));
+        }
+        let name = sign_up.name.clone();
+        self.welcome.said = None;
+        self.welcome.making = Some(Call::End);
+        let edge = self.means.edge.clone();
+        cx.spawn(async move |this, cx| {
+            let sent = (code.clone(), password.clone());
+            let answer = cx
+                .background_executor()
+                .spawn(async move {
+                    let edge = Address::parse(&edge).map_err(api::Error::Protocol)?;
+                    api::sign_up_end(&edge, &name, &sent.0, &sent.1)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.welcome.making = None;
+                cx.notify();
+                this.sign_up_ended(answer, code, password, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes in what the edge answered the end of the sign-up, which was
+    /// sent `code` and `password`; where it is unsure, keeps that pair.
+    fn sign_up_ended(
+        &mut self,
+        answer: api::Result<SignUpEnd>,
+        code: String,
+        password: String,
+        cx: &mut Context<Self>,
+    ) {
+        let stands = self.welcome.at == At::Code;
+        // A yard answered meanwhile, and it is forgotten.
+        let Some(sign_up) = &mut self.welcome.sign_up else {
+            return;
+        };
+        let email = sign_up.email.clone();
+        let Some(said) = end_refused(&answer, sign_up.taken.is_some()) else {
+            sign_up.unsure = false;
+            sign_up.attempt = None;
+            return self.sign_in_with(email.clone(), password, cx, move |this, err, cx| {
+                if matches!(this.welcome.at, At::Make | At::Code) {
+                    set_input_value(this.handle, &this.email, email, cx);
+                    this.welcome_to(At::Account, cx);
+                    this.account_refused(Said::plain(err.to_string()));
+                }
+            });
+        };
+        match answer {
+            // The end whose answer was lost may have made the account.
+            Ok(SignUpEnd::Ended) if sign_up.unsure => {
+                return self.sign_in_with(email, password, cx, |this, err, _| {
+                    if this.welcome.at == At::Code {
+                        if err.bad_sign_in() {
+                            if let Some(sign_up) = &mut this.welcome.sign_up {
+                                sign_up.unsure = false;
+                                sign_up.attempt = None;
+                            }
+                            this.account_refused(Said::with(NO_PASSWORD, Way::Recovery));
+                        } else {
+                            this.account_refused(Said::plain(NOT_SAID));
+                        }
+                    }
+                });
+            }
+            Ok(SignUpEnd::Ended) => sign_up.attempt = None,
+            Ok(SignUpEnd::Shape) => {
+                sign_up.unsure = false;
+                sign_up.attempt = None;
+            }
+            Ok(SignUpEnd::WrongCode) => {
+                sign_up.unsure = false;
+                sign_up.attempt = None;
+                if stands {
+                    self.empty_code(cx);
+                }
+            }
+            Ok(SignUpEnd::Password(_)) => {
+                sign_up.unsure = false;
+                sign_up.attempt = None;
+                sign_up.taken = Some(code);
+                // Another form's password is none of this answer's.
+                if stands {
+                    self.forget_password(cx);
+                    self.empty_code(cx);
+                }
+            }
+            Ok(SignUpEnd::Unfinished) | Err(api::Error::Slow { sent: true, .. }) => {
+                sign_up.unsure = true;
+                sign_up.attempt = Some(EndAttempt {
+                    code: code.clone(),
+                    password: password.clone(),
+                });
+                if stands {
+                    set_input_value(self.handle, &self.mail_code, code, cx);
+                    set_input_value(self.handle, &self.password, password, cx);
+                }
+            }
+            Ok(SignUpEnd::TooMany(_)) if !sign_up.unsure => sign_up.attempt = None,
+            _ => {}
+        }
+        if stands {
+            self.account_refused(said);
+        }
+    }
+
     /// Stands the account's forms as the shot `state` has them: the one that
-    /// makes an account, that one refused, and the sign-in after it was taken.
-    /// Nothing is sent.
+    /// makes an account, that one refused, the sign-in after an older edge
+    /// took it, and the code's with each of its answers. Nothing is sent.
     #[cfg(debug_assertions)]
     pub(crate) fn shot_account(
         &mut self,
@@ -478,12 +838,63 @@ impl Footplate {
         }
         match state {
             "welcome-mailed" => self.welcome.mailed = Some(email.to_string()),
-            _ => self.welcome.at = At::Make,
+            "welcome-make" | "welcome-make-taken" => self.welcome.at = At::Make,
+            _ => self.welcome.at = At::Code,
         }
         if state == "welcome-make-taken" {
             self.handle_name
                 .update(cx, |input, cx| input.set_value(handle, window, cx));
-            self.welcome.said = sign_up_refused(Ok(409), handle);
+            self.welcome.said = start_refused(&Ok(SignUpStart::Taken), handle);
+        }
+        if self.welcome.at != At::Code {
+            return;
+        }
+        self.welcome.sign_up = Some(SignUp {
+            handle: handle.to_string(),
+            email: email.to_string(),
+            name: String::new(),
+            minutes: 60,
+            taken: (state == "welcome-code-password").then(String::new),
+            unsure: false,
+            attempt: None,
+        });
+        if state == "welcome-code-unsure" {
+            let sign_up = self.welcome.sign_up.as_mut().unwrap();
+            sign_up.unsure = true;
+            sign_up.attempt = Some(EndAttempt {
+                code: "204816".to_string(),
+                password: "joes-password".to_string(),
+            });
+            self.welcome.said = end_refused(
+                &Err(api::Error::Slow {
+                    idempotent: false,
+                    sent: true,
+                }),
+                false,
+            );
+            self.mail_code
+                .update(cx, |input, cx| input.set_value("204816", window, cx));
+            self.password
+                .update(cx, |input, cx| input.set_value("joes-password", window, cx));
+            return;
+        }
+        let answer = match state {
+            "welcome-code-wrong" => SignUpEnd::WrongCode,
+            "welcome-code-ended" => SignUpEnd::Ended,
+            "welcome-code-password" => SignUpEnd::Password(
+                "The password has been found in data breaches and must no longer be used."
+                    .to_string(),
+            ),
+            _ => return,
+        };
+        self.welcome.said = end_refused(&Ok(answer), false);
+        if state != "welcome-code-password" {
+            self.password
+                .update(cx, |input, cx| input.set_value("joes-password", window, cx));
+        }
+        if state == "welcome-code-ended" {
+            self.mail_code
+                .update(cx, |input, cx| input.set_value("204816", window, cx));
         }
     }
 
@@ -532,6 +943,7 @@ impl Footplate {
                 .child(waiting(words.to_string()).debug_selector(|| "welcome waiting".to_string())),
             First::At(At::Account) => self.account_screen(palette, cx),
             First::At(At::Make) => self.make_screen(palette, cx),
+            First::At(At::Code) => self.code_screen(palette, cx),
             First::At(At::Yard) => self.yard_screen(palette, cx),
             First::At(At::Connect) => self.connect_screen(palette, cx),
         };
@@ -709,12 +1121,14 @@ impl Footplate {
                 "welcome email",
                 &self.email,
                 palette,
+                false,
             ))
             .child(account_field(
                 "Password",
                 "welcome password",
                 &self.password,
                 palette,
+                false,
             ))
             .child(sign_in)
             .children(self.account_said(palette, cx))
@@ -740,14 +1154,21 @@ impl Footplate {
     fn make_screen(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
         let make = account_button(
             "welcome make",
-            "Make the account",
-            "Making it",
-            self.welcome.making,
+            "Send the code",
+            "Sending it",
+            self.asking_account(),
         )
         .on_click(cx.listener(|this, _, _, cx| this.sign_up_account(cx)));
         let sign_in = kit_link("welcome have one".to_string(), "Sign in")
             .on_click(cx.listener(|this, _, _, cx| this.welcome_to(At::Account, cx)));
-        let handle = account_field("Handle", "welcome handle", &self.handle_name, palette).child(
+        let handle = account_field(
+            "Handle",
+            "welcome handle",
+            &self.handle_name,
+            palette,
+            false,
+        )
+        .child(
             meta_line(
                 "Lowercase letters, digits and dashes, 3 to 20 of them. It names you in your yard's web addresses."
                     .to_string(),
@@ -764,6 +1185,7 @@ impl Footplate {
                 "welcome email",
                 &self.email,
                 palette,
+                false,
             ))
             .child(handle)
             .child(make)
@@ -772,7 +1194,7 @@ impl Footplate {
         let mut parts = self.asked(
             Some("1 of 3".to_string()),
             "Make a yardr account",
-            "We mail you a link to set your password. Then you sign in here.",
+            "We mail you a code to type here.",
             palette.faint,
             palette,
             cx,
@@ -782,10 +1204,110 @@ impl Footplate {
         self.question(FORM, keys::SETUP_CONTEXT, parts, Some(past), cx)
     }
 
-    /// What the account's button came to, with the edge's page beside it
-    /// where that is the other way.
+    /// The code that was mailed and the new account's password. A code the
+    /// edge took is asked for no more: a password is all that is wanted.
+    fn code_screen(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let (email, minutes) = (self.welcome.sign_up.as_ref())
+            .map_or(("", 60), |sign_up| (&sign_up.email, sign_up.minutes));
+        let (head, line) = match self.code_taken() {
+            true => (
+                "Type another password",
+                format!("The code for {email} was right. Only the password was refused."),
+            ),
+            false => ("Type the code", code_words(email, minutes)),
+        };
+        let uncertain = self
+            .welcome
+            .sign_up
+            .as_ref()
+            .is_some_and(|sign_up| sign_up.unsure);
+        let locked = self.asking_account() || uncertain;
+        let starting = self.welcome.making == Some(Call::Start);
+        let make = account_button(
+            "welcome make",
+            "Make the account",
+            "Making it",
+            self.asking_account() && !starting,
+        )
+        .when(starting, |el| el.disabled(true))
+        .on_click(cx.listener(|this, _, _, cx| this.end_sign_up(cx)));
+        let sign_in = kit_link("welcome have one".to_string(), "Sign in")
+            .on_click(cx.listener(|this, _, _, cx| this.welcome_to(At::Account, cx)));
+        // The mail is there once its code was taken or has ended.
+        let way = self.welcome.said.as_ref().and_then(|said| said.way);
+        let awaited = !self.code_taken() && way.is_none() && !uncertain;
+        let form =
+            div()
+                .pt_6()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .children((!self.code_taken()).then(|| {
+                    account_field("Code", "welcome code", &self.mail_code, palette, locked)
+                }))
+                .child(
+                    account_field(
+                        "New password",
+                        "welcome password",
+                        &self.password,
+                        palette,
+                        locked,
+                    )
+                    .child(meta_line("8 characters or more".to_string(), palette)),
+                )
+                .child(make)
+                .children(self.account_said(palette, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(awaited.then(|| {
+                            other_form("No mail? Look in spam, or", self.code_link(cx), palette)
+                        }))
+                        .child(other_form("Have an account?", sign_in, palette)),
+                );
+        let mut parts = self.asked(
+            Some("1 of 3".to_string()),
+            head,
+            line,
+            palette.text,
+            palette,
+            cx,
+        );
+        parts.push(form.into_any_element());
+        let past = self.past_account(palette, cx);
+        self.question(FORM, keys::SETUP_CONTEXT, parts, Some(past), cx)
+    }
+
+    /// Asks for another code, and says so while it does.
+    fn code_link(&self, cx: &mut Context<Self>) -> Link {
+        let words = match self.welcome.making {
+            Some(Call::Start) => "Sending it",
+            _ => "Send a new code",
+        };
+        kit_link("welcome new code".to_string(), words)
+            .on_click(cx.listener(|this, _, _, cx| this.new_code(cx)))
+    }
+
+    /// What the account's button came to, with the way on beside it where
+    /// there is one.
     fn account_said(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let said = self.welcome.said.clone()?;
+        let page = |id: &str, words: &'static str, url: &'static str, cx: &mut Context<Self>| {
+            kit_link(id.to_string(), words)
+                .on_click(cx.listener(move |this, _, _, cx| (this.means.open.clone())(url, cx)))
+        };
+        let way = said.way.map(|way| match way {
+            Way::Page => page("welcome web page", "Make it on the web page", SIGN_UP, cx),
+            Way::Recovery => page(
+                "welcome recovery",
+                "Choose one in the browser",
+                RECOVERY,
+                cx,
+            ),
+            Way::Code => self.code_link(cx),
+        });
         Some(
             div()
                 .flex()
@@ -794,21 +1316,16 @@ impl Footplate {
                 .gap_x_2()
                 .child(
                     div()
+                        .max_w_full()
                         .text_color(palette.warn)
                         .debug_selector(|| "welcome said".to_string())
                         .child(text_measured("welcome said", said.why)),
                 )
-                .children(said.page.then(|| {
-                    kit_link("welcome web page".to_string(), "Make it on the web page").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            (this.means.open.clone())(SIGN_UP, cx);
-                        }),
-                    )
-                })),
+                .children(way),
         )
     }
 
-    /// The way past the account, at the foot of both its forms. Come back
+    /// The way past the account, at the foot of each of its forms. Come back
     /// to, with an account signed in to, it says whose.
     fn past_account(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
         let (words, past) = match &self.account {
@@ -1047,8 +1564,18 @@ impl Footplate {
     }
 }
 
-/// What the sign-in says after a sign-up. The edge answers alike for an email
-/// that has an account, and mails that one nothing.
+/// What the code's question says of the mail. The edge answers alike for an
+/// email that has an account, and mails that one nothing.
+fn code_words(email: &str, minutes: u64) -> String {
+    let long = match minutes {
+        60 => "an hour".to_string(),
+        minutes => format!("{minutes} minutes"),
+    };
+    format!("If {email} has no account yet, a code is on its way there. It is good for {long}.")
+}
+
+/// What the sign-in says after a sign-up that an edge from before the code
+/// took. It mails nothing to an email that has an account either.
 fn mailed_words(email: &str) -> String {
     format!(
         "If {email} has no account yet, a link is on its way there. Set your password on the page it opens, then sign in here."
@@ -1061,6 +1588,7 @@ fn account_field(
     id: &'static str,
     field: &Entity<InputState>,
     palette: Palette,
+    disabled: bool,
 ) -> Div {
     div()
         .flex()
@@ -1070,7 +1598,7 @@ fn account_field(
         .child(
             div()
                 .debug_selector(move || id.to_string())
-                .child(kit_input(field)),
+                .child(kit_input(field).disabled(disabled)),
         )
 }
 
@@ -1207,35 +1735,119 @@ mod tests {
         }
     }
 
+    /// Spaces that came with a pasted code are taken out of it.
+    #[test]
+    fn a_code_is_six_digits() {
+        for typed in ["204816", " 204 816\n", "2 0 4 8 1 6"] {
+            assert_eq!(six_digits(typed).as_deref(), Some("204816"), "{typed}");
+        }
+        for typed in ["", "20481", "2048160", "20481a", "204-816", "٢٠٤٨١٦"] {
+            assert_eq!(six_digits(typed), None, "{typed}");
+        }
+    }
+
+    fn slow(sent: bool) -> api::Error {
+        api::Error::Slow {
+            idempotent: false,
+            sent,
+        }
+    }
+
     /// Only what is known not to have made an account is a refusal, and the
     /// edge's page is offered where this form may not get through.
     #[test]
     fn an_answer_to_a_sign_up_says_what_is_known_of_it() {
-        let slow = |sent| {
-            Err(api::Error::Slow {
-                idempotent: false,
-                sent,
-            })
+        let code = SignUpStart::Code {
+            signup: "a.b".to_string(),
+            minutes: 60,
         };
-        let gone = || {
-            Err(api::Error::Down(
-                std::io::ErrorKind::ConnectionRefused.into(),
-            ))
-        };
-        assert_eq!(sign_up_refused(Ok(200), "joe"), None);
-        for (answer, why, page) in [
-            (Ok(400), "The handle or the email was not taken.", false),
-            (Ok(409), "The handle joe is taken.", false),
-            (Ok(429), "Too many tries.", false),
-            (Ok(503), "my.yardr.dev has not said", true),
-            (slow(true), "my.yardr.dev has not said", true),
-            (slow(false), "my.yardr.dev could not", true),
-            (gone(), "my.yardr.dev could not", true),
-            (Ok(302), "my.yardr.dev could not", true),
+        for taken in [code, SignUpStart::Link] {
+            assert_eq!(start_refused(&Ok(taken), "joe"), None);
+        }
+        let gone = api::Error::Down(std::io::ErrorKind::ConnectionRefused.into());
+        let page = Some(Way::Page);
+        for (answer, why, way) in [
+            (
+                Ok(SignUpStart::Shape),
+                "The handle or the email was not taken.",
+                None,
+            ),
+            (Ok(SignUpStart::Taken), "The handle joe is taken.", None),
+            (Ok(SignUpStart::TooMany(None)), "Too many tries.", None),
+            (
+                Ok(SignUpStart::Unfinished),
+                "my.yardr.dev has not said",
+                page,
+            ),
+            (Err(slow(true)), "my.yardr.dev has not said", page),
+            (Err(slow(false)), "my.yardr.dev could not", page),
+            (Err(gone), "my.yardr.dev could not", page),
         ] {
-            let said = sign_up_refused(answer, "joe").unwrap();
+            let said = start_refused(&answer, "joe").unwrap();
             assert!(said.why.starts_with(why), "{said:?}");
-            assert_eq!(said.page, page, "{said:?}");
+            assert_eq!(said.way, way, "{said:?}");
+        }
+    }
+
+    /// The end's answers, the same one twice where it says another thing
+    /// once the code was taken.
+    #[test]
+    fn an_answer_to_a_code_says_what_is_wanted_next() {
+        assert_eq!(end_refused(&Ok(SignUpEnd::Made), false), None);
+        let refused = |why: &str| Ok(SignUpEnd::Password(why.to_string()));
+        for (answer, taken, why, way) in [
+            (Ok(SignUpEnd::Shape), false, NO_CODE, None),
+            (
+                Ok(SignUpEnd::WrongCode),
+                false,
+                "That is not the code.",
+                None,
+            ),
+            (
+                Ok(SignUpEnd::Ended),
+                false,
+                "That code has ended. Ask for a new one.",
+                Some(Way::Code),
+            ),
+            (Ok(SignUpEnd::Ended), true, NO_PASSWORD, Some(Way::Recovery)),
+            (
+                refused("It is in a breach."),
+                false,
+                "It is in a breach.",
+                None,
+            ),
+            (
+                refused(""),
+                false,
+                "That password was not taken. Choose another.",
+                None,
+            ),
+            (Ok(SignUpEnd::Unfinished), false, NOT_SAID, None),
+            (Err(slow(true)), true, NOT_SAID, None),
+            (Err(slow(false)), false, NOT_ASKED, None),
+        ] {
+            let said = end_refused(&answer, taken).unwrap();
+            assert_eq!((said.why.as_str(), said.way), (why, way));
+        }
+    }
+
+    #[test]
+    fn a_wait_is_told_in_minutes_up_to_an_hour_and_in_hours_past_it() {
+        for (wait, when) in [
+            (None, "later"),
+            (Some(0), "in a minute"),
+            (Some(60), "in a minute"),
+            (Some(61), "in 2 minutes"),
+            (Some(59 * 60), "in 59 minutes"),
+            (Some(59 * 60 + 1), "in an hour"),
+            (Some(3600), "in an hour"),
+            (Some(3601), "in 2 hours"),
+            (Some(20 * 3600), "in 20 hours"),
+        ] {
+            assert_eq!(
+                too_many(wait.map(Duration::from_secs)).why,
+                format!("Too many tries. Try again {when}.")
+            );
         }
     }
 }

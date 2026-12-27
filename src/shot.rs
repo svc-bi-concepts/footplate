@@ -307,6 +307,11 @@ pub const STATES: &[&str] = &[
     "welcome-make",
     "welcome-make-taken",
     "welcome-mailed",
+    "welcome-code",
+    "welcome-code-unsure",
+    "welcome-code-wrong",
+    "welcome-code-password",
+    "welcome-code-ended",
     "welcome-yard",
     "welcome-connect",
     "hosted",
@@ -2034,6 +2039,11 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             | "welcome-make"
             | "welcome-make-taken"
             | "welcome-mailed"
+            | "welcome-code"
+            | "welcome-code-unsure"
+            | "welcome-code-wrong"
+            | "welcome-code-password"
+            | "welcome-code-ended"
             | "welcome-yard"
             | "welcome-connect"
             | "hosted"
@@ -8259,6 +8269,11 @@ mod tests {
                     | "welcome-make"
                     | "welcome-make-taken"
                     | "welcome-mailed"
+                    | "welcome-code"
+                    | "welcome-code-unsure"
+                    | "welcome-code-wrong"
+                    | "welcome-code-password"
+                    | "welcome-code-ended"
                     | "welcome-yard"
                     | "welcome-connect"
                     | "hosted"
