@@ -978,7 +978,10 @@ one closed short of a final stage, such as a card or a duplicate. The yard's
 of the last day as Work shows, one bead each, at most 50 at a time: with more,
 the oldest follow at the next change of the yard, or the next opening of Work.
 A yard that logs more than 20,000 events in a day has the oldest of these left
-out, as is a bead of a flow that only the bead's own pin names.
+out, as is a bead of a flow that only the bead's own pin names. So is one
+whose name does not begin with its depot's, as a bead filed with no depot and
+assigned to one later: the yard's `Bead` read does not say which depot it is
+in.
 
 ### Lines
 
