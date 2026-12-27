@@ -13,6 +13,7 @@
 //! login shells in all of it are doctor's own, and the one question
 //! `fetch::Machine` asks: where yardr is. No file of the person's is written.
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -476,6 +477,12 @@ pub struct Offer {
 /// program is installed.
 const SIDE_BY_SIDE: [&str; 4] = ["claude", "codex", "agy", "copilot"];
 
+/// The kind that another one took the place of, and that other: Google moved
+/// personal accounts from its gemini program to Antigravity, and yardr has no
+/// file for gemini, so it cannot lead its sign-in. Beside Antigravity's its
+/// row would be a second way to Gemini that ends nowhere.
+const REPLACED: (&str, &str) = ("gemini", "agy");
+
 impl Doctor {
     pub fn item(&self, program: &str) -> Option<&Item> {
         self.machine.iter().find(|item| item.program == program)
@@ -549,10 +556,19 @@ impl Doctor {
         known
     }
 
-    /// The harnesses that are installed and have no name people know.
+    /// The harnesses that are installed and have no name people know, but
+    /// for the one whose place another took ([`REPLACED`]), where doctor
+    /// knows that other by a name, installed or not.
     pub fn others(&self) -> Vec<&Item> {
+        let (old, new) = REPLACED;
+        let replaced = self
+            .known()
+            .iter()
+            .any(|item| item.harness.as_deref() == Some(new));
         let mut others = self.installed();
-        others.retain(|item| item.known().is_none());
+        others.retain(|item| {
+            item.known().is_none() && !(replaced && item.harness.as_deref() == Some(old))
+        });
         others
     }
 
@@ -647,23 +663,32 @@ impl Item {
         self.known_as.as_deref().filter(|name| !name.is_empty())
     }
 
-    /// The harness as people write it: doctor's label, else its kind.
-    pub fn called(&self) -> &str {
+    /// The harness as people write it: doctor's label where that holds the
+    /// name people know (`Claude Code`), else that name with the label behind
+    /// it (`Gemini (Antigravity)`). One with no such name is its label, else
+    /// its kind.
+    pub fn called(&self) -> Cow<'_, str> {
         let named = |name: &&str| !name.is_empty();
-        self.label
-            .as_deref()
-            .filter(named)
-            .or(self.harness.as_deref().filter(named))
-            .unwrap_or(&self.program)
+        let label = self.label.as_deref().filter(named);
+        match (self.known(), label) {
+            (Some(known), Some(label)) if !label.contains(known) => {
+                format!("{known} ({label})").into()
+            }
+            (known, label) => label
+                .or(known)
+                .or(self.harness.as_deref().filter(named))
+                .unwrap_or(&self.program)
+                .into(),
+        }
     }
 
     /// Whose page a person signs in to it on: its maker's, or its own where
     /// doctor names no maker.
-    pub fn maker(&self) -> &str {
+    pub fn maker(&self) -> Cow<'_, str> {
         self.provider
             .as_deref()
             .filter(|maker| !maker.is_empty())
-            .unwrap_or_else(|| self.called())
+            .map_or_else(|| self.called(), Cow::Borrowed)
     }
 
     /// What the row says in place of "not installed" of a program that
@@ -1857,9 +1882,10 @@ exit 0
     /// Doctor's answer on a Linux box with git and herdr and no password
     /// store, from a yardr that knows the first agents by the names people
     /// do (docs/doctor.md of the yardr repository, "The first agents"):
-    /// opencode, which has no such name, and the first agents of `installed`
-    /// come before the ones that are missing. Codex can be fetched to `home`,
-    /// Claude Code and Antigravity are by hand, and Copilot cannot be used.
+    /// opencode and gemini, which have no such name, and the first agents of
+    /// `installed` come before the ones that are missing. Codex can be
+    /// fetched to `home`, Claude Code and Antigravity are by hand, and Copilot
+    /// cannot be used.
     pub fn doctor_asks(home: &Path, installed: &[&str]) -> serde_json::Value {
         let for_yard = "a harness a yard can be created on";
         let mut agents = vec![
@@ -1908,6 +1934,13 @@ exit 0
             machine.push(
                 serde_json::json!({"program": "opencode", "for": for_yard, "found": true,
                 "path": "/opt/stand-in/bin/opencode", "harness": "opencode", "label": "opencode"}),
+            );
+        }
+        // yardr has no file for it, so doctor names its kind and no more.
+        if installed.contains(&"gemini") {
+            machine.push(
+                serde_json::json!({"program": "gemini", "for": for_yard, "found": true,
+                "path": "/opt/stand-in/bin/gemini", "harness": "gemini"}),
             );
         }
         machine.extend(agents);
@@ -2132,6 +2165,26 @@ mod tests {
         assert_eq!(programs(some.here()), ["codex", "agy", "opencode"]);
         assert_eq!(programs(some.missing()), ["claude", "copilot"]);
         assert_eq!(some.here()[2].maker(), "opencode");
+
+        // Google's older program is no second way to Gemini, beside an
+        // Antigravity that is here or one that can be.
+        let both = read(&["agy", "gemini"]);
+        assert_eq!(programs(both.here()), ["agy"]);
+        assert_eq!(programs(both.missing()), ["claude", "codex", "copilot"]);
+        let old = read(&["gemini"]);
+        assert!(old.here().is_empty());
+        assert_eq!(
+            programs(old.missing()),
+            ["claude", "codex", "agy", "copilot"]
+        );
+        // A yardr that knows none by a name lists it as any other.
+        let mut unnamed = standin::doctor_asks(home, &["agy", "gemini"]);
+        for item in unnamed["machine"].as_array_mut().unwrap() {
+            item.as_object_mut().unwrap().remove("known_as");
+        }
+        let unnamed: Doctor = serde_json::from_value(unnamed).unwrap();
+        assert_eq!(programs(unnamed.here()), ["gemini", "agy"]);
+        assert!(unnamed.missing().is_empty());
     }
 
     /// A harness names its maker and program and the models it
@@ -2172,6 +2225,23 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(other.recommended_offer(), None);
+
+        // The name on its row is the one people know, with the program's
+        // behind it where that does not say it.
+        let all = ["claude", "codex", "agy", "copilot", "opencode"];
+        let doctor: Doctor =
+            serde_json::from_value(standin::doctor_asks(Path::new("/home/jo"), &all)).unwrap();
+        let names: Vec<_> = doctor.here().iter().map(|item| item.called()).collect();
+        assert_eq!(
+            names,
+            [
+                "Claude Code",
+                "ChatGPT (Codex)",
+                "Gemini (Antigravity)",
+                "Copilot CLI",
+                "opencode"
+            ]
+        );
     }
 
     /// Setup believes doctor about a harness's version, and not only about

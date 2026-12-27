@@ -107,6 +107,8 @@
 # it printed, and the claude fetched to `~/.local/bin` standing behind it),
 # `setup-agents` (the agents with none installed), `setup-agents-installed`
 # (the same with Claude Code and Codex installed and Claude Code signed in),
+# `setup-agents-gemini` (the same with Antigravity and Google's older gemini
+# installed, which has no row),
 # `setup-blocked` (the first run at the yard's start, beside that yard, whose
 # yardmaster waits at a prompt in its pane), `setup-linux` (the agents on a
 # Linux box with no password store: Copilot that cannot be used), `setup-copy`

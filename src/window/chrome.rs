@@ -464,7 +464,8 @@ impl Footplate {
         // of doctor, with nothing read, fetched or run (`FirstRun::shot`):
         // the start of a yard that is there, beside a yard that answers
         // (setup-blocked); the agents, with none here (setup-agents), two
-        // here and one signed in to (setup-agents-installed), a sign-in open
+        // here and one signed in to (setup-agents-installed), Antigravity here
+        // beside a gemini with no row (setup-agents-gemini), a sign-in open
         // under its row (setup-login), a claude on PATH that is not Claude
         // Code (setup-other), and a Linux box where one cannot be used
         // (setup-linux); and the first step in its row, waiting for a herdr

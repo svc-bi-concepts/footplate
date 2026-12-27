@@ -17,6 +17,7 @@
 //! already, which is stopped, is asked for nothing but its start.
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -426,6 +427,7 @@ impl FirstRun {
             "setup-linux" => linux_doctor(false),
             "setup-other" => other_doctor(),
             "setup-agents" => agents_doctor(&[]),
+            "setup-agents-gemini" => agents_doctor(&["agy", "gemini"]),
             _ => agents_doctor(&["claude", "codex"]),
         };
         this.shadowed = doctor.shadowed(|_| true);
@@ -1241,16 +1243,16 @@ impl FirstRun {
     /// The agent of `kind` as its row names it.
     fn name_of(&self, kind: &str) -> String {
         self.item_of(kind)
-            .map_or(kind, |item| item.called())
-            .to_string()
+            .map_or(kind.into(), |item| item.called())
+            .into_owned()
     }
 
     /// Whose page the agent of `kind` is signed in to on: its maker's, or its
     /// own where doctor names none.
     fn maker_of(&self, kind: &str) -> String {
         self.item_of(kind)
-            .map_or(kind, |item| item.maker())
-            .to_string()
+            .map_or(kind.into(), |item| item.maker())
+            .into_owned()
     }
 
     fn item_of(&self, kind: &str) -> Option<&Item> {
@@ -1317,11 +1319,11 @@ impl FirstRun {
             Step::Ready | Step::Start => ("Start the yard", None),
             Step::Agents => {
                 let here = self.doctor.as_ref().map(Doctor::here).unwrap_or_default();
-                let names: Vec<&str> = here.iter().map(|item| item.called()).collect();
+                let names: Vec<Cow<str>> = here.iter().map(|item| item.called()).collect();
                 match names.is_empty() {
                     true => (
                         "Put an agent on this computer",
-                        Some("footplate found none here. Install one you have an account with, then sign in to it on its maker's page. The first you sign in to runs the yardmaster.".to_string()),
+                        Some("Install one you have an account with, then sign in to it on its maker's page. The first you sign in to runs the yardmaster.".to_string()),
                     ),
                     false => (
                         "Sign in to your agents",
@@ -1615,7 +1617,7 @@ impl FirstRun {
                                     .text_size(rems(TYPE_LABEL))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(match item.harness.is_some() {
-                                        true => item.called().to_string(),
+                                        true => item.called().into_owned(),
                                         false => "An agent".to_string(),
                                     }),
                             )
@@ -2071,7 +2073,7 @@ pub(crate) fn waiting(words: String) -> Div {
 }
 
 /// Names as a sentence has them: "Claude Code, Codex and opencode".
-fn listed(names: &[&str]) -> String {
+fn listed(names: &[Cow<str>]) -> String {
     match names.split_last() {
         None => String::new(),
         Some((last, [])) => last.to_string(),

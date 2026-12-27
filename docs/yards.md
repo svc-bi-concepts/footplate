@@ -915,13 +915,16 @@ created twice, and from then on nothing more is installed and the yardmaster
 stays where it is. The other agents you signed in to are in Config, under
 Providers.
 
-The names are the ones their makers give the programs, in the order of
-doctor's agents with a `known_as`; an installed one that has none (opencode)
-comes after them. A program that answers an agent's version flag as another
-(a `claude` that is not Claude Code) does not count as installed. One whose
-version flag failed or did not answer does. The row says either. A yardr that
-sends no `known_as` has a row for each agent that is installed, and only where
-there is none, the ones it names.
+An agent is named as its maker names the program where that holds the name
+people know (Claude Code, Copilot CLI), and else by that name with the
+program's behind it: ChatGPT (Codex), Gemini (Antigravity). They stand in the
+order of doctor's agents with a `known_as`; an installed one that has none
+(opencode) comes after them. An installed `gemini`, Google's older program, has
+no row: Gemini is run with Antigravity. A program that answers an agent's
+version flag as another (a `claude` that is not Claude Code) does not count as
+installed. One whose version flag failed or did not answer does. The row says
+either. A yardr that sends no `known_as` has a row for each agent that is
+installed, and only where there is none, the ones it names.
 
 ### How a missing program comes
 

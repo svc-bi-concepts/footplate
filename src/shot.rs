@@ -302,6 +302,7 @@ pub const STATES: &[&str] = &[
     "setup-making",
     "setup-agents",
     "setup-agents-installed",
+    "setup-agents-gemini",
     "setup-blocked",
     "welcome",
     "welcome-make",
@@ -1984,7 +1985,7 @@ fn stand_voice() -> Talking {
 
 /// The run for `state`: the fake yard serves it, and the run's socket
 /// points there. For `stopped`, `refusal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
-/// `setup-making`, `setup-agents`, `setup-agents-installed`, the `welcome` ones and `hosted` no yard listens:
+/// `setup-making`, `setup-agents`, `setup-agents-installed`, `setup-agents-gemini`, the `welcome` ones and `hosted` no yard listens:
 /// the socket names a directory that holds none, so the window opens on a
 /// yard that is down, and the switch says the stopped one is stopped. The
 /// welcome shots are the first screens: the account, its form that makes one
@@ -1995,7 +1996,8 @@ fn stand_voice() -> Talking {
 /// agents: the setup-login shot at a device sign-in with its code, the
 /// setup-other shot with a claude that is not Claude Code, the setup-linux
 /// shot on a Linux box where one agent cannot be used, and the setup-agents
-/// shots with no agent installed and with two, one signed in to; the
+/// shots with no agent installed, with two, one signed in to, and with
+/// Antigravity beside Google's older gemini, which has no row; the
 /// setup-copy and setup-making shots are the step before, with herdr's
 /// command to copy and with herdr being put here; the hosted shot is
 /// the ways to a yard with the hosted way's fields open on it. The signedout
@@ -2035,6 +2037,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             | "setup-making"
             | "setup-agents"
             | "setup-agents-installed"
+            | "setup-agents-gemini"
             | "welcome"
             | "welcome-make"
             | "welcome-make-taken"
@@ -2674,7 +2677,8 @@ fn missing_agent(kind: &str, home: &str) -> Value {
 
 /// Doctor's answer for the `setup-agents` shots: a Mac with git and herdr,
 /// and of the agents those of `installed`, which come first, as yardr has
-/// them; opencode, where it is one, has no name people know it by.
+/// them; opencode and gemini, where they are among them, have no name people
+/// know them by, and gemini, which yardr has no file for, no label.
 pub(crate) fn agents_doctor(installed: &[&str]) -> crate::setup::Doctor {
     let mut machine = vec![
         json!({"program": "herdr", "for": "it starts every agent in a pane of its own", "found": true,
@@ -2684,9 +2688,11 @@ pub(crate) fn agents_doctor(installed: &[&str]) -> crate::setup::Doctor {
     for kind in installed {
         machine.push(json!({
             "program": kind, "for": "a harness a yard can be created on", "found": true,
-            "path": format!("/usr/local/bin/{kind}"), "harness": kind, "label": kind}));
-        if *kind != "opencode" {
-            let agent = machine.last_mut().expect("the agent just listed");
+            "path": format!("/usr/local/bin/{kind}"), "harness": kind}));
+        let agent = machine.last_mut().expect("the agent just listed");
+        if *kind == "opencode" {
+            agent["label"] = json!(kind);
+        } else if *kind != "gemini" {
             let missing = missing_agent(kind, "/Users/jo");
             for key in ["label", "provider", "known_as", "harness_login"] {
                 agent[key] = missing[key].clone();
@@ -8248,8 +8254,8 @@ mod tests {
     /// opens where the shot says. A state added to [`STATES`] lands in the
     /// unreachable arm until it is covered here. `stopped`, `refusal`,
     /// `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
-    /// `setup-making`, `setup-agents`, `setup-agents-installed`, the
-    /// `welcome` ones and `hosted`
+    /// `setup-making`, `setup-agents`, `setup-agents-installed`,
+    /// `setup-agents-gemini`, the `welcome` ones and `hosted`
     /// listen nowhere: their run's socket names a yard that is down.
     #[test]
     fn every_state_loads_as_the_window_reads_it() {
@@ -8265,6 +8271,7 @@ mod tests {
                     | "setup-making"
                     | "setup-agents"
                     | "setup-agents-installed"
+                    | "setup-agents-gemini"
                     | "welcome"
                     | "welcome-make"
                     | "welcome-make-taken"
@@ -8330,14 +8337,16 @@ mod tests {
                     );
                 }
                 if let Some(rest) = state.strip_prefix("setup-agents") {
-                    let installed: &[&str] = match rest.is_empty() {
-                        true => &[],
-                        false => &["claude", "codex"],
+                    // An installed gemini has no row.
+                    let (installed, listed): (&[&str], &[&str]) = match rest {
+                        "" => (&[], &[]),
+                        "-gemini" => (&["agy", "gemini"], &["agy"]),
+                        _ => (&["claude", "codex"], &["claude", "codex"]),
                     };
                     let doctor = agents_doctor(installed);
                     let here = doctor.here();
                     let found: Vec<_> = here.iter().map(|item| &item.program).collect();
-                    assert_eq!(found, installed, "{state}");
+                    assert_eq!(found, listed, "{state}");
                     assert_eq!(here.len() + doctor.missing().len(), 4, "{state}");
                 }
                 continue;

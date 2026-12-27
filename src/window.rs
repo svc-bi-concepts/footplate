@@ -49780,10 +49780,9 @@ yardr.dev
             ui::measured_text("setup step").0,
             "Put an agent on this computer"
         );
-        assert!(
-            ui::measured_text("setup lede")
-                .0
-                .starts_with("footplate found none here.")
+        assert_eq!(
+            ui::measured_text("setup lede").0,
+            "Install one you have an account with, then sign in to it on its maker's page. The first you sign in to runs the yardmaster."
         );
         assert_eq!(
             ui::measured_text("setup count").0,
@@ -49888,11 +49887,11 @@ yardr.dev
         at_step(&view, cx, firstrun::Step::Agents);
     }
 
-    /// Two agents signed in to, one after the other: the first runs the
-    /// yardmaster, until the person gives it to the second; with neither
-    /// moved the yard is created on the first. A sign-in started while
-    /// another waits ends that one. Where yardr refuses the yard its words
-    /// stand, and the yardmaster can still be moved.
+    /// Agents signed in to one after another: the first runs the yardmaster,
+    /// until the person gives it to another; with neither moved the yard is
+    /// created on the first. A sign-in started while another waits ends that
+    /// one. Where yardr refuses the yard its words stand, and the yardmaster
+    /// can still be moved.
     #[cfg(unix)]
     #[gpui::test]
     fn the_first_agent_signed_in_to_runs_the_yardmaster_until_it_is_moved(cx: &mut TestAppContext) {
@@ -49900,13 +49899,17 @@ yardr.dev
         use firstrun::Step;
 
         let dir = tempfile::tempdir().unwrap();
-        let doctor = standin::doctor_asks(&dir.path().join("home"), &["claude", "codex"]);
+        let doctor = standin::doctor_asks(
+            &dir.path().join("home"),
+            &["claude", "codex", "agy", "gemini"],
+        );
         let (view, cx, program) = at_agents(&dir, "", &doctor, cx);
         frames(cx);
         assert_eq!(
             ui::measured_text("setup lede").0,
-            "footplate found Claude Code and Codex on this computer. Sign in to one or more, each on its maker's page. The first you sign in to runs the yardmaster; you can change that later."
+            "footplate found Claude Code, ChatGPT (Codex) and Gemini (Antigravity) on this computer. Sign in to one or more, each on its maker's page. The first you sign in to runs the yardmaster; you can change that later."
         );
+        assert!(drawn(cx, "setup row agy") && !drawn(cx, "setup row gemini"));
         assert_eq!(setup_runs(&view, cx), None);
         click_on(cx, "setup go on");
         assert_eq!(created(&program), Vec::<String>::new());
@@ -49926,12 +49929,23 @@ yardr.dev
             ui::measured_text("setup count").0,
             "1 signed in. You can sign in to more now, or later in Config, under Providers."
         );
+        assert_eq!(
+            ui::measured_text("setup line agy").0,
+            "Signs in on Google's page"
+        );
+        sign_in_to(&view, cx, "agy");
+        assert_eq!(setup_runs(&view, cx).as_deref(), Some("codex"));
+        assert_eq!(ui::measured_text("setup line agy").0, "Signed in here");
+        assert_eq!(
+            ui::measured_text("setup count").0,
+            "2 signed in. You can sign in to more now, or later in Config, under Providers."
+        );
         sign_in_to(&view, cx, "claude");
         assert_eq!(setup_runs(&view, cx).as_deref(), Some("codex"));
         assert!(
             ui::measured_text("setup count")
                 .0
-                .starts_with("2 signed in.")
+                .starts_with("3 signed in.")
         );
 
         let yard = dir.path().display();
