@@ -1583,6 +1583,88 @@ pub struct ProviderKind {
     /// menu shows where `models` is empty.
     #[serde(default, deserialize_with = "or_default")]
     pub offers: Vec<String>,
+    /// The lists of its models the yard keeps, one for each login that has a
+    /// list of its own; empty where none was read yet. None from a yard from
+    /// before it kept them, which knows no argument of `Providers` but
+    /// `skip_models`, and not that where it is older still.
+    #[serde(default)]
+    pub lists: Option<Vec<ModelList>>,
+}
+
+/// What a harness said it can run for one login, and who would have the
+/// list under this harness, whichever they run.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ModelList {
+    /// A group or crew member not made yet would have it.
+    #[serde(default)]
+    pub new: bool,
+    #[serde(default, deserialize_with = "or_default")]
+    pub groups: Vec<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub crew: Vec<String>,
+    /// When the rows were read; empty where there are none.
+    #[serde(default, deserialize_with = "or_default")]
+    pub read_at: String,
+    /// Why the last read failed, in the yard's words; else empty. The rows
+    /// beside it are those of an earlier read.
+    #[serde(default)]
+    pub unknown: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub rows: Vec<ModelRow>,
+}
+
+impl ModelList {
+    /// Whether it is the list `place` would have.
+    pub fn is_for(&self, place: &ListFor) -> bool {
+        match place {
+            ListFor::Crew(name) => self.crew.contains(name),
+            ListFor::Group(name) => self.groups.contains(name),
+            ListFor::New => self.new,
+        }
+    }
+}
+
+/// One model of a list.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ModelRow {
+    /// What the `model` setting takes.
+    pub id: String,
+    /// The name a person reads; empty where the harness gives none.
+    #[serde(default)]
+    pub label: String,
+    /// The efforts this model takes; empty where the harness names none, and
+    /// the kind's hold.
+    #[serde(default, deserialize_with = "or_default")]
+    pub efforts: Vec<String>,
+    /// The effort it runs at where none is set; empty where the harness does
+    /// not say.
+    #[serde(default)]
+    pub effort: String,
+    /// Whose allowance it burns, for a harness that reaches several.
+    #[serde(default)]
+    pub subscription: String,
+}
+
+impl ModelRow {
+    /// What a person reads it by.
+    pub fn name(&self) -> &str {
+        match self.label.is_empty() {
+            true => &self.id,
+            false => &self.label,
+        }
+    }
+}
+
+/// Whose list of a harness's models is asked for: a crew member's, a group's,
+/// or that of one not made yet. A name and not a login, since the yard works
+/// out which login is theirs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ListFor {
+    Crew(String),
+    Group(String),
+    /// Nothing in the window makes a crew member or a group with a model yet.
+    #[cfg_attr(not(test), expect(dead_code))]
+    New,
 }
 
 /// A permission preset of a harness kind: what a session started with it may
@@ -1618,6 +1700,10 @@ pub struct ProviderUse {
     /// names.
     #[serde(default = "yes")]
     pub routed: bool,
+    /// Which of its settings, `model` or `effort`, its list lacks. Empty
+    /// where the yard cannot tell, and from one from before it kept lists.
+    #[serde(default, deserialize_with = "or_default")]
+    pub unlisted: Vec<String>,
 }
 
 /// What a field the yard may leave out reads as where it is true unless
@@ -6646,8 +6732,35 @@ impl Client {
     /// bound, so an answer can take that long and the window asks only
     /// when it becomes the operator's, when the yard is read whole and
     /// when the Agents view opens.
+    ///
+    /// Only a yard from before `lists` is asked so: one that keeps lists
+    /// would run a command for each of them, and is asked for the one a
+    /// person opened ([`Client::model_list`]).
     pub fn providers(&self) -> Result<Providers> {
         self.answer("Providers", json!({}))
+    }
+
+    /// The same with the lists of models as the yard keeps them, however
+    /// old, and no agent run. It is the first call of a client, since its
+    /// answer says whether the yard keeps lists: a kind of an older yard has
+    /// no `lists`, and one older still refuses the argument.
+    pub fn providers_kept(&self) -> Result<Providers> {
+        self.answer("Providers", json!({"skip_models": true}))
+    }
+
+    /// The same, with the list of `kind`'s models that `place` would have,
+    /// whether it runs that kind or not. The yard answers a list it keeps at
+    /// once, and runs the kind's own list command for one it does not, for
+    /// up to 20 seconds.
+    pub fn model_list(&self, kind: &str, place: &ListFor) -> Result<Providers> {
+        self.answer(
+            "Providers",
+            match place {
+                ListFor::Crew(name) => json!({"kind": kind, "crew": name}),
+                ListFor::Group(name) => json!({"kind": kind, "group": name}),
+                ListFor::New => json!({"kind": kind}),
+            },
+        )
     }
 
     /// What the yard's store holds of its providers: the usage windows the
@@ -12372,6 +12485,58 @@ mod tests {
             old.client().providers(),
             Err(Error::Refused { message, .. }) if message == "no such method Providers"
         ));
+    }
+
+    /// The lists a yard keeps, by its docs/api.md: the arguments of each
+    /// read, whose list one is, what each row says, and which settings a use's
+    /// list lacks. A yard from before them has none.
+    #[test]
+    fn the_lists_of_models_come_with_whom_each_is_for() {
+        let yard = Yard::start();
+        yard.answer(
+            "Providers",
+            r#"{"result": {"kinds": [
+                {"kind": "codex", "in_use": true, "models_unknown": "not asked",
+                 "groups": [{"name": "workers", "model": "old", "unlisted": ["model", "effort"]}],
+                 "lists": [
+                    {"new": true, "groups": ["workers"], "crew": null,
+                     "read_at": "2026-10-08T10:00:00Z", "unknown": "", "partial": false,
+                     "rows": [{"id": "gpt-5.5", "label": "GPT-5.5", "efforts": ["low"],
+                               "effort": "low", "subscription": "OpenAI"}, {"id": "bare"}]},
+                    {"crew": ["shaper"], "unknown": "not signed in", "rows": null}]},
+                {"kind": "grok", "lists": []}, {"kind": "older"}]}}"#,
+        );
+        let providers = yard.client().providers_kept().unwrap();
+        let [codex, grok, older] = providers.kinds.as_slice() else {
+            panic!("{providers:?}");
+        };
+        assert_eq!(codex.groups[0].unlisted, ["model", "effort"]);
+        let lists = codex.lists.as_ref().unwrap();
+        let (shaper, workers) = (
+            ListFor::Crew("shaper".into()),
+            ListFor::Group("workers".into()),
+        );
+        assert!(lists[0].is_for(&workers) && lists[0].is_for(&ListFor::New));
+        assert!(!lists[0].is_for(&shaper) && lists[1].is_for(&shaper));
+        assert_eq!(lists[0].rows[0].efforts, ["low"]);
+        assert_eq!(lists[0].rows[0].name(), "GPT-5.5");
+        assert_eq!(lists[0].rows[1].name(), "bare");
+        assert!(lists[1].rows.is_empty() && lists[1].read_at.is_empty());
+        assert_eq!(grok.lists, Some(Vec::new()));
+        assert_eq!(older.lists, None);
+
+        for place in [&shaper, &workers, &ListFor::New] {
+            yard.client().model_list("codex", place).unwrap();
+        }
+        assert_eq!(
+            yard.asked("Providers"),
+            vec![
+                json!({"skip_models": true}),
+                json!({"kind": "codex", "crew": "shaper"}),
+                json!({"kind": "codex", "group": "workers"}),
+                json!({"kind": "codex"}),
+            ]
+        );
     }
 
     /// What the yard documents for `ProviderStep` (docs/api.md): the kind,

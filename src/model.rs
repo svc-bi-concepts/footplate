@@ -18,9 +18,10 @@ use crate::api::{
     self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
     CrewMember, DecidedAsk, DepotPush, DevicePairing, Event, Flow, FlowBead, FlowDepot, FlowSave,
     FlowText, Flows, Follow, GrantGiven, Group, Identity, Invited, Letter, Line, LineFilters,
-    LineFlow, LineOutcome, LinePrompt, LineStage, LineStageFile, Me, Notification, OpenAsk,
-    OpenQueue, Parked, Peer, PrimeInputs, ProviderKind, ProviderStatus, Providers, Ran, Reaction,
-    ReadyStage, Run, Secret, SourceGrant, StageRole, Teammate, TelemetryPreview, Uninvited, User,
+    LineFlow, LineOutcome, LinePrompt, LineStage, LineStageFile, ListFor, Me, ModelList,
+    Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs, ProviderKind, ProviderStatus,
+    ProviderUse, Providers, Ran, Reaction, ReadyStage, Run, Secret, SourceGrant, StageRole,
+    Teammate, TelemetryPreview, Uninvited, User,
 };
 use crate::markdown;
 use crate::select;
@@ -1775,13 +1776,27 @@ pub enum Effect {
     /// `generation` keeps an older answer from replacing the prime most
     /// recently opened.
     Prime { crew: String, generation: u64 },
-    /// `Providers`; answered to [`Model::providers_read`] or
+    /// `Providers` with no argument; answered to [`Model::providers_read`] or
     /// [`Model::providers_failed`]. The yard runs its agents to answer,
     /// which takes up to 20 seconds, so this is made only when the window
     /// becomes the operator's, when the yard is read whole and when the
-    /// Agents view opens. `generation` keeps an older answer from
-    /// replacing the one most recently asked for.
+    /// Agents view opens, and only of a yard that said it keeps no lists of
+    /// models. `generation` keeps an older answer from replacing the one
+    /// most recently asked for.
     Providers { generation: u64 },
+    /// `Providers` with `skip_models`, which runs nothing; answered to
+    /// [`Model::providers_kept`]. The first read of a yard, whose answer says
+    /// whether it keeps lists, and every such read of one that does.
+    ProvidersKept { generation: u64 },
+    /// `Providers` with `kind` and whom the list is for; answered to
+    /// [`Model::model_list_read`]. Made as a list of models opens, and only
+    /// of a yard that keeps lists. Each kind and name has a `generation` of
+    /// its own.
+    ModelList {
+        kind: String,
+        place: ListFor,
+        generation: u64,
+    },
     /// `ProviderStatus`; answered to [`Model::provider_status_read`] or
     /// [`Model::provider_status_failed`]. The yard answers from its store,
     /// so this is cheap: it is made with `Providers` and again on the
@@ -2550,6 +2565,19 @@ pub struct Model {
     providers_generation: u64,
     /// The newest read is out and its answer has not come.
     providers_asking: bool,
+    /// Whether the yard keeps lists of models, as its last answer to
+    /// `skip_models` said: none until it has answered, and again once the
+    /// yard is read whole, since it may have been upgraded since.
+    keeps_lists: Option<bool>,
+    /// The answers to the calls for one list, by the harness kind and whom
+    /// the list is for, beside what `providers` holds.
+    list_reads: HashMap<(String, ListFor), ListRead>,
+    /// The generation the last call for a list was given: they all count
+    /// from here, so that no two are alike.
+    list_generation: u64,
+    /// The lists a person opened before the yard said whether it keeps any:
+    /// asked for once it has. A kind that was not known then is empty.
+    lists_wanted: Vec<(String, ListFor)>,
     /// What the yard's store holds of its providers as `ProviderStatus` last
     /// answered: the usage windows, the groups paused and the kinds signed
     /// out. None where it was not asked yet, where the yard has no such
@@ -3318,6 +3346,10 @@ impl Model {
             m.providers = self.providers.clone();
             m.providers_notice = self.providers_notice.clone();
             m.providers_unserved = self.providers_unserved;
+            // A call for one list that is out is of the same yard, and what
+            // it answers still fills the menu that asked.
+            m.list_reads = self.list_reads.clone();
+            m.lists_wanted = self.lists_wanted.clone();
             m.crew_settings_unserved = self.crew_settings_unserved;
             m.provider_status = self.provider_status.clone();
             m.provider_status_notice = self.provider_status_notice.clone();
@@ -3331,6 +3363,7 @@ impl Model {
         m.groups = self.groups.carried(m.is_operator());
         m.routes = self.routes.carried(m.is_operator());
         m.providers_generation = self.providers_generation;
+        m.list_generation = self.list_generation;
         m.provider_status_generation = self.provider_status_generation;
         // A code card's code is not carried: the yard that was lost may hold
         // another now. The count of reads carries on, so that the answer to
@@ -5984,11 +6017,276 @@ impl Model {
             self.providers
                 .iter()
                 .flat_map(|providers| providers.kinds.iter())
-                .filter(|kind| kind.in_use && !kind.models_unknown.is_empty())
                 .filter(|kind| !signed_out.iter().any(|out| out.kind == kind.kind))
-                .map(Need::ModelsUnknown),
+                .filter_map(|kind| {
+                    let said = self.models_said(kind);
+                    said.needs.then_some(Need::ModelsUnknown {
+                        kind,
+                        why: said.why,
+                    })
+                }),
         );
         needing
+    }
+
+    /// What `kind` lists for those who run it, for the Providers view and
+    /// for what needs the person alike. At a yard that keeps lists it is
+    /// read from the list of each group and crew member on the kind, and
+    /// `models_unknown`, which says there only that no list was asked for,
+    /// is not read: a list nobody has read yet needs nobody.
+    pub fn models_said(&self, kind: &ProviderKind) -> ModelsSaid {
+        if kind.lists.is_none() {
+            return ModelsSaid {
+                names: kind.models.clone(),
+                needs: kind.in_use && !kind.models_unknown.is_empty(),
+                why: kind.models_unknown.clone(),
+                earlier: kind.models_earlier.clone(),
+                unread: false,
+            };
+        }
+        let mut said = ModelsSaid::default();
+        if kind.installed == Some(false) {
+            said.why = NOT_INSTALLED.to_string();
+            said.needs = kind.in_use;
+            return said;
+        }
+        let groups = kind.groups.iter().map(|on| ListFor::Group(on.name.clone()));
+        let crew = kind.crew.iter().map(|on| ListFor::Crew(on.name.clone()));
+        for place in groups.chain(crew) {
+            match self.list_of(kind, &place) {
+                Some(list) if list.rows.is_empty() => {
+                    if said.why.is_empty() {
+                        said.why = list.unknown.clone();
+                    }
+                    said.needs |= !list.unknown.is_empty();
+                }
+                Some(list) => {
+                    if said.earlier.is_empty() {
+                        said.earlier = list.unknown.clone();
+                    }
+                    for row in &list.rows {
+                        let name = row.name().to_string();
+                        if !said.names.contains(&name) {
+                            said.names.push(name);
+                        }
+                    }
+                }
+                None => {
+                    if let (true, Some(why)) = (
+                        said.why.is_empty(),
+                        self.answered_list(kind, &place).map(|read| &read.why),
+                    ) {
+                        said.why = why.clone();
+                    }
+                }
+            }
+        }
+        said.unread = said.names.is_empty() && said.why.is_empty();
+        said
+    }
+
+    /// The answer to the call for `place`'s own list of `kind`, once it came.
+    fn answered_list(&self, kind: &ProviderKind, place: &ListFor) -> Option<&ListAnswer> {
+        let key = (kind.kind.clone(), place.clone());
+        self.list_reads.get(&key)?.answer.as_ref()
+    }
+
+    /// The list of `kind`'s models that `place` would have: from the call for
+    /// it, or before that answered from what the yard keeps.
+    fn list_of<'a>(&'a self, kind: &'a ProviderKind, place: &ListFor) -> Option<&'a ModelList> {
+        match self.answered_list(kind, place) {
+            Some(answer) => answer.list.as_ref(),
+            None => (kind.lists.iter().flatten()).find(|list| list.is_for(place)),
+        }
+    }
+
+    /// What the window can offer `place` of `kind`'s models now.
+    pub fn place_list<'a>(&'a self, kind: &'a ProviderKind, place: &ListFor) -> PlaceList<'a> {
+        if kind.lists.is_none() {
+            return PlaceList::Older;
+        }
+        let failed = (self.list_reads.get(&(kind.kind.clone(), place.clone())))
+            .and_then(|read| read.failed.as_deref());
+        match (self.list_of(kind, place), self.answered_list(kind, place)) {
+            (Some(list), _) if !list.rows.is_empty() => PlaceList::Rows { list, failed },
+            (Some(list), _) => PlaceList::NoRows(&list.unknown),
+            (None, Some(answer)) => PlaceList::NoRows(&answer.why),
+            (None, None) => failed.map_or(PlaceList::Reading, PlaceList::NoRows),
+        }
+    }
+
+    /// Whether the yard says that the `setting` (`model` or `effort`) of
+    /// `place`, on `kind` with `model`, is not in its list. What it said of
+    /// another model than the one that stands now says nothing.
+    pub fn unlisted(
+        &self,
+        kind: &ProviderKind,
+        place: &ListFor,
+        model: &str,
+        setting: &str,
+    ) -> bool {
+        let used = match self.answered_list(kind, place) {
+            Some(answer) => answer.used.as_ref(),
+            None => used_by(kind, place),
+        };
+        used.is_some_and(|used| {
+            used.model == model && used.unlisted.iter().any(|lacks| lacks == setting)
+        })
+    }
+
+    /// Whether the yard keeps lists of models, once it has said.
+    pub fn keeps_lists(&self) -> Option<bool> {
+        self.keeps_lists
+    }
+
+    /// A list of models opened: that of `kind` for `place` is asked for,
+    /// whatever the board has, since the yard answers at once where it is
+    /// fresh. Before the yard has said whether it keeps lists the call waits
+    /// for that answer alone. A yard that keeps none is asked nothing. An
+    /// empty `kind` is the one `place` runs, by the board.
+    pub fn ask_model_list(&mut self, kind: &str, place: ListFor) -> Vec<Effect> {
+        if !self.is_operator() {
+            return Vec::new();
+        }
+        match self.keeps_lists {
+            Some(true) => self.model_list_effect(kind, place).into_iter().collect(),
+            Some(false) => Vec::new(),
+            None => {
+                let wanted = (kind.to_string(), place);
+                if !self.lists_wanted.contains(&wanted) {
+                    self.lists_wanted.push(wanted);
+                }
+                match self.providers_asking {
+                    true => Vec::new(),
+                    false => self.ask_providers(),
+                }
+            }
+        }
+    }
+
+    fn model_list_effect(&mut self, kind: &str, place: ListFor) -> Option<Effect> {
+        let kind = match kind.is_empty() {
+            true => (self.providers.iter())
+                .flat_map(|providers| &providers.kinds)
+                .find(|known| used_by(known, &place).is_some())?
+                .kind
+                .clone(),
+            false => kind.to_string(),
+        };
+        let read = (self.list_reads)
+            .entry((kind.clone(), place.clone()))
+            .or_default();
+        // One that is out answers for this opening too.
+        if read.asking {
+            return None;
+        }
+        self.list_generation = self.list_generation.wrapping_add(1);
+        read.generation = self.list_generation;
+        read.asking = true;
+        read.failed = None;
+        Some(Effect::ModelList {
+            kind,
+            place,
+            generation: read.generation,
+        })
+    }
+
+    /// The yard's answer to the call for one list. It carries the board and
+    /// every list the yard keeps as well, which other reads bring: only the
+    /// list asked for is taken, with what the yard says of the settings of
+    /// whom it is for, or why there is none.
+    pub fn model_list_read(
+        &mut self,
+        kind: &str,
+        place: &ListFor,
+        generation: u64,
+        answered: Result<Providers, api::Error>,
+    ) {
+        let Some(read) = (self.list_reads.get_mut(&(kind.to_string(), place.clone())))
+            .filter(|read| read.generation == generation)
+        else {
+            return;
+        };
+        read.asking = false;
+        match answered {
+            Ok(providers) => {
+                let known = providers.kinds.into_iter().find(|known| known.kind == kind);
+                read.answer = known.map(|known| ListAnswer {
+                    used: used_by(&known, place).cloned(),
+                    list: (known.lists.into_iter().flatten()).find(|list| list.is_for(place)),
+                    why: known.models_unknown,
+                });
+            }
+            Err(err) => read.failed = Some(err.to_string()),
+        }
+    }
+
+    /// The yard's answer to `skip_models`. One whose kinds carry `lists`
+    /// keeps them: the lists wanted meanwhile are asked for. One whose kinds
+    /// do not, or that refuses the argument, is from before them and is
+    /// asked as it always was. A call the yard gave no answer to says
+    /// nothing of which it is, so it is no reason for the call that would
+    /// have a yard run a command for every list it keeps.
+    pub fn providers_kept(
+        &mut self,
+        generation: u64,
+        answered: Result<Providers, api::Error>,
+    ) -> Vec<Effect> {
+        if self.providers_generation != generation {
+            return Vec::new();
+        }
+        match answered {
+            Ok(providers) if providers.kinds.iter().any(|kind| kind.lists.is_some()) => {
+                self.keeps_lists = Some(true);
+                // What the yard keeps for the same name takes the place of
+                // an answer read no later. One with no rows is kept nowhere
+                // by the yard and has no time, so any rows are later.
+                let at = |list: &ModelList| DateTime::parse_from_rfc3339(&list.read_at).ok();
+                for ((kind, place), read) in &mut self.list_reads {
+                    let had = (read.answer.as_ref())
+                        .and_then(|had| had.list.as_ref())
+                        .and_then(at);
+                    let since = (providers.kinds.iter())
+                        .filter(|known| known.kind == *kind)
+                        .flat_map(|known| known.lists.iter().flatten())
+                        .any(|list| list.is_for(place) && !list.rows.is_empty() && at(list) >= had);
+                    if since {
+                        read.answer = None;
+                    }
+                }
+                self.providers_read(generation, providers);
+                self.lists_wanted_now()
+            }
+            Err(err) if !matches!(err, api::Error::Refused { .. }) || err.edge_link() => {
+                self.providers_failed(generation, &err);
+                // One known to keep lists from before is asked all the same.
+                let kept = (self.providers.iter())
+                    .flat_map(|providers| &providers.kinds)
+                    .any(|kind| kind.lists.is_some());
+                match kept {
+                    true => self.lists_wanted_now(),
+                    false => {
+                        self.lists_wanted.clear();
+                        Vec::new()
+                    }
+                }
+            }
+            _ => {
+                self.keeps_lists = Some(false);
+                self.list_reads.clear();
+                self.lists_wanted.clear();
+                self.providers_generation = self.providers_generation.wrapping_add(1);
+                vec![Effect::Providers {
+                    generation: self.providers_generation,
+                }]
+            }
+        }
+    }
+
+    fn lists_wanted_now(&mut self) -> Vec<Effect> {
+        (std::mem::take(&mut self.lists_wanted).into_iter())
+            .filter_map(|(kind, place)| self.model_list_effect(&kind, place))
+            .collect()
     }
 
     /// The calls for the providers, where the window is the operator's: a
@@ -5997,7 +6295,9 @@ impl Model {
     /// that change it. They are made even where the yard said it has no such
     /// call, since a yard that is read whole again may have been upgraded
     /// since; the view is not offered while `Providers` is refused, so its
-    /// opening never asks then. Each `Providers` answer runs the yard's
+    /// opening never asks then. The call is `skip_models` until the yard has
+    /// said that it keeps no lists of models ([`Model::providers_kept`]).
+    /// At such a yard each answer runs the yard's
     /// agents for up to 20 seconds, so only the window's becoming the
     /// operator's, the yard's being read whole, the view's opening and that
     /// of a crew member's menu beside its line ask it, and no event, clock or refresh does; the status is cheap and is asked
@@ -6008,8 +6308,10 @@ impl Model {
         }
         self.providers_generation = self.providers_generation.wrapping_add(1);
         self.providers_asking = true;
-        let mut effects = vec![Effect::Providers {
-            generation: self.providers_generation,
+        let generation = self.providers_generation;
+        let mut effects = vec![match self.keeps_lists {
+            Some(false) => Effect::Providers { generation },
+            _ => Effect::ProvidersKept { generation },
         }];
         effects.extend(self.ask_provider_status());
         // A refusal said what the yard was; the read says what it is.
@@ -12336,6 +12638,9 @@ impl Model {
                 self.providers_notice = None;
                 self.providers_generation = self.providers_generation.wrapping_add(1);
                 self.providers_asking = false;
+                self.keeps_lists = None;
+                self.list_reads.clear();
+                self.lists_wanted.clear();
                 self.provider_status = None;
                 self.provider_status_notice = None;
                 self.provider_status_generation = self.provider_status_generation.wrapping_add(1);
@@ -14266,9 +14571,72 @@ pub enum Need<'a> {
         model: &'a str,
         resets_at: &'a str,
     },
-    /// A kind in use whose agent could not list its models: a sign-in lost
-    /// that the yard did not see, or an agent that is not there.
-    ModelsUnknown(&'a ProviderKind),
+    /// A kind in use whose agent could not list its models, and `why`: a
+    /// sign-in lost that the yard did not see, or an agent that is not there.
+    ModelsUnknown { kind: &'a ProviderKind, why: String },
+}
+
+/// Why a harness that is not on the yard's machine lists no models.
+const NOT_INSTALLED: &str = "not installed";
+
+/// What a harness kind lists for those who run it ([`Model::models_said`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelsSaid {
+    /// The models, each by the name a person reads.
+    pub names: Vec<String>,
+    /// Why there are none, for the kind or for one of those who run it.
+    pub why: String,
+    /// Whether that needs the person.
+    pub needs: bool,
+    /// Why the last read failed, where the models are of an earlier one.
+    pub earlier: String,
+    /// No list was read yet, and nothing says that one cannot be.
+    pub unread: bool,
+}
+
+/// What stands for a place's list of models ([`Model::place_list`]).
+#[derive(Debug, PartialEq)]
+pub enum PlaceList<'a> {
+    /// The yard keeps no lists: the kind's `models` and `offers` are all.
+    Older,
+    /// Nothing names the place yet, and nothing says why.
+    Reading,
+    /// Its list, and why the call for a newer one failed.
+    Rows {
+        list: &'a ModelList,
+        failed: Option<&'a str>,
+    },
+    /// It has none to choose from, and why.
+    NoRows(&'a str),
+}
+
+/// The call for one list: which it waits for, and what the last said.
+#[derive(Debug, Clone, Default)]
+struct ListRead {
+    generation: u64,
+    asking: bool,
+    answer: Option<ListAnswer>,
+    /// Why the last call failed; what an earlier one answered stands.
+    failed: Option<String>,
+}
+
+/// What the yard answered for one list: the list, or why there is none, and
+/// whom it is for as the yard has them on this kind.
+#[derive(Debug, Clone, Default)]
+struct ListAnswer {
+    list: Option<ModelList>,
+    why: String,
+    used: Option<ProviderUse>,
+}
+
+/// `place` among those who run `kind`.
+fn used_by<'a>(kind: &'a ProviderKind, place: &ListFor) -> Option<&'a ProviderUse> {
+    let (used, name) = match place {
+        ListFor::Crew(name) => (&kind.crew, name),
+        ListFor::Group(name) => (&kind.groups, name),
+        ListFor::New => return None,
+    };
+    used.iter().find(|used| used.name == *name)
 }
 
 /// Whether a usage window is used up at `now`: its provider says it is used
@@ -29658,13 +30026,13 @@ mod tests {
             ],
             ..Default::default()
         };
-        let asked = |generation| vec![Effect::Providers { generation }];
+        let asked = |generation| vec![Effect::ProvidersKept { generation }];
         // The list is what this test is about; the status read that goes
         // with it is the next test's.
         let listed = |effects: Vec<Effect>| -> Vec<Effect> {
             effects
                 .into_iter()
-                .filter(|effect| matches!(effect, Effect::Providers { .. }))
+                .filter(|effect| matches!(effect, Effect::ProvidersKept { .. }))
                 .collect()
         };
         let now = Utc::now();
@@ -29682,7 +30050,7 @@ mod tests {
         let mut state = yard(&[]);
         state.operator = "jo".into();
         let (mut m, effects) = Model::new(state.clone(), Mode::Chat, None);
-        assert!(!effects.contains(&Effect::Providers { generation: 1 }));
+        assert!(!effects.contains(&Effect::ProvidersKept { generation: 1 }));
         assert!(m.providers_offered());
         assert!(m.providers().is_none() && !m.providers_asking());
         assert_eq!(listed(m.ask_providers()), asked(1));
@@ -29691,11 +30059,11 @@ mod tests {
         assert!(!m.providers_asking());
         assert_eq!(m.providers().unwrap().kinds.len(), 3);
         let needing = m.providers_needing(&now);
-        let [Need::ModelsUnknown(kind)] = needing.as_slice() else {
+        let [Need::ModelsUnknown { kind, why }] = needing.as_slice() else {
             panic!("only the kind without a list needs the person: {needing:?}");
         };
         assert_eq!(kind.kind, "codex");
-        assert_eq!(kind.models_unknown, "codex list timed out");
+        assert_eq!(why, "codex list timed out");
 
         // An answer of an older ask than the newest says nothing, and the
         // newest is still out until its own comes.
@@ -29769,7 +30137,7 @@ mod tests {
         assert!(
             !effects
                 .iter()
-                .any(|e| matches!(e, Effect::Providers { .. }))
+                .any(|e| matches!(e, Effect::ProvidersKept { .. }))
         );
         assert!(!m.providers_offered() && m.providers().is_none());
         assert!(!m.providers_asking());
@@ -29783,7 +30151,7 @@ mod tests {
         );
         let effects = m.event(&changed);
         let mut asking = effects.iter().filter_map(|effect| match effect {
-            Effect::Providers { generation } => Some(*generation),
+            Effect::ProvidersKept { generation } => Some(*generation),
             _ => None,
         });
         let (Some(generation), None) = (asking.next(), asking.next()) else {
@@ -29801,12 +30169,12 @@ mod tests {
         assert!(
             !m.event(&moved)
                 .iter()
-                .any(|e| matches!(e, Effect::Providers { .. }))
+                .any(|e| matches!(e, Effect::ProvidersKept { .. }))
         );
         assert!(
             !m.select(Selected::Yard)
                 .iter()
-                .any(|e| matches!(e, Effect::Providers { .. }))
+                .any(|e| matches!(e, Effect::ProvidersKept { .. }))
         );
     }
 
@@ -29925,8 +30293,10 @@ mod tests {
         assert!(m.providers_needing(&now).is_empty());
         // Asked together, the list and the status: the list's answer first.
         let asked = m.ask_providers();
-        let (Some(Effect::Providers { generation: listed }), Some(Effect::ProviderStatus { .. })) =
-            (asked.first(), asked.get(1))
+        let (
+            Some(Effect::ProvidersKept { generation: listed }),
+            Some(Effect::ProviderStatus { .. }),
+        ) = (asked.first(), asked.get(1))
         else {
             panic!("the list and the status: {asked:?}");
         };
@@ -29937,7 +30307,7 @@ mod tests {
             .providers_needing(&now)
             .iter()
             .map(|need| match need {
-                Need::ModelsUnknown(kind) => kind.kind.as_str(),
+                Need::ModelsUnknown { kind, .. } => kind.kind.as_str(),
                 other => panic!("{other:?}"),
             })
             .collect();
@@ -29975,7 +30345,10 @@ mod tests {
                     model: "Fable",
                     resets_at: ahead
                 },
-                Need::ModelsUnknown(&m.providers().unwrap().kinds[1]),
+                Need::ModelsUnknown {
+                    kind: &m.providers().unwrap().kinds[1],
+                    why: "no model lister".into(),
+                },
             ]
         );
         // The count the rail's tile and the entry's dot say is the list's;
@@ -30002,7 +30375,7 @@ mod tests {
             early
                 .providers_needing(&now)
                 .iter()
-                .all(|need| !matches!(need, Need::ModelsUnknown(_)))
+                .all(|need| !matches!(need, Need::ModelsUnknown { .. }))
         );
 
         // Time moves it: once the resets have passed, no window is used up,
@@ -30023,6 +30396,235 @@ mod tests {
             },
         );
         assert_eq!(m.providers_needing(&now).len(), 2);
+    }
+
+    fn refusal(code: &str, message: &str) -> api::Error {
+        api::Error::Refused {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    /// One kind in use by the group builders, the crew's shaper and
+    /// yardmaster, with the lists a yard keeps of it.
+    fn listing(lists: Value) -> Providers {
+        serde_json::from_value(json!({"kinds": [
+            {"kind": "claude", "label": "Claude Code", "in_use": true, "installed": true,
+             "groups": [{"name": "builders", "model": "opus"}],
+             "crew": [{"name": "shaper"}, {"name": "yardmaster"}],
+             "models": [], "models_unknown": "not asked", "lists": lists}]}))
+        .unwrap()
+    }
+
+    fn operators() -> Model {
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        Model::new(state, Mode::Chat, None).0
+    }
+
+    /// The first read of a yard asks for the lists it keeps, which runs
+    /// nothing. One that keeps lists is asked for one of them, and one that
+    /// does not, or refuses the argument, is asked as it always was. A call
+    /// the yard did not answer says nothing of which it is.
+    #[test]
+    fn the_first_answer_says_how_a_yard_is_asked_for_its_models() {
+        let shaper = ListFor::Crew("shaper".into());
+        let one = |kind: &str, place: &ListFor, generation| Effect::ModelList {
+            kind: kind.into(),
+            place: place.clone(),
+            generation,
+        };
+        let first = |m: &mut Model| {
+            assert_eq!(
+                m.ask_providers()[0],
+                Effect::ProvidersKept { generation: 1 }
+            )
+        };
+
+        // Keeps lists: one call for each list that opens, and one while it is
+        // out. The list opened before the answer waits for it alone; its
+        // kind is the board's where nothing was known.
+        let mut m = operators();
+        first(&mut m);
+        assert!(m.ask_model_list("", shaper.clone()).is_empty());
+        assert!(m.ask_model_list("", shaper.clone()).is_empty());
+        let board = listing(json!([]));
+        assert_eq!(
+            m.providers_kept(1, Ok(board.clone())),
+            [one("claude", &shaper, 1)]
+        );
+        assert!(m.ask_model_list("claude", shaper.clone()).is_empty());
+        let builders = ListFor::Group("builders".into());
+        assert_eq!(
+            m.ask_model_list("claude", builders.clone()),
+            [one("claude", &builders, 2)]
+        );
+        assert_eq!(
+            m.ask_model_list("claude", ListFor::New),
+            [one("claude", &ListFor::New, 3)]
+        );
+        assert_eq!(
+            m.ask_providers()[0],
+            Effect::ProvidersKept { generation: 2 }
+        );
+
+        // Older: `{}` at once, and never a list.
+        for answered in [
+            Ok(serde_json::from_value(json!({"kinds": [{"kind": "claude"}]})).unwrap()),
+            Err(refusal("error", "arguments: unknown field skip_models")),
+        ] {
+            let mut m = operators();
+            first(&mut m);
+            m.ask_model_list("claude", shaper.clone());
+            assert_eq!(
+                m.providers_kept(1, answered),
+                [Effect::Providers { generation: 2 }]
+            );
+            assert!(m.providers().is_none() && m.providers_asking());
+            assert!(m.ask_model_list("claude", shaper.clone()).is_empty());
+            assert_eq!(m.ask_providers()[0], Effect::Providers { generation: 3 });
+            // Read whole it may have been upgraded, and is asked anew.
+            let mut state = yard(&[]);
+            state.operator = "jo".into();
+            let (mut found, _) = m.resumed(state, Mode::Chat);
+            assert_eq!(
+                found.ask_providers()[0],
+                Effect::ProvidersKept { generation: 4 }
+            );
+        }
+
+        // No answer of the yard's: said, and asked the same way again.
+        for lost in [
+            refusal("no_answer", "no answer in time"),
+            refusal("away", "away"),
+        ] {
+            let mut m = operators();
+            first(&mut m);
+            assert!(m.providers_kept(1, Err(lost)).is_empty());
+            assert!(m.providers_notice().is_some() && !m.providers_asking());
+            assert_eq!(
+                m.ask_model_list("claude", shaper.clone())[0],
+                Effect::ProvidersKept { generation: 2 }
+            );
+        }
+    }
+
+    /// The answer to a call for one list fills that list alone, whatever
+    /// else is read meanwhile, the yard whole included.
+    #[test]
+    fn a_list_of_models_is_answered_by_its_own_call() {
+        let list = |crew: &str, at: &str, id: &str| json!({"crew": [crew], "read_at": at, "rows": [{"id": id}]});
+        let shaper = ListFor::Crew("shaper".into());
+        let master = ListFor::Crew("yardmaster".into());
+        let ids = |m: &Model, place: &ListFor| -> Option<Vec<String>> {
+            match m.place_list(&m.providers().unwrap().kinds[0], place) {
+                PlaceList::Rows { list, .. } => {
+                    Some(list.rows.iter().map(|row| row.id.clone()).collect())
+                }
+                PlaceList::Reading => None,
+                other => panic!("{other:?}"),
+            }
+        };
+        let mut m = operators();
+        m.ask_providers();
+        m.providers_kept(1, Ok(listing(json!([]))));
+        assert_eq!(ids(&m, &shaper), None);
+        m.ask_model_list("claude", shaper.clone());
+
+        // The yard is read again while the call is out.
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        let (mut m, _) = m.resumed(state.clone(), Mode::Chat);
+        m.ask_providers();
+        m.providers_kept(2, Ok(listing(json!([]))));
+        // It carries every list the yard keeps: the one asked for is taken.
+        let both = listing(json!([
+            list("shaper", "2026-10-08T10:00:00Z", "opus"),
+            list("yardmaster", "2026-10-08T10:00:00Z", "fable"),
+        ]));
+        m.model_list_read("claude", &shaper, 1, Ok(both));
+        assert_eq!(ids(&m, &shaper), Some(vec!["opus".to_string()]));
+        assert_eq!(ids(&m, &master), None);
+
+        // A later call that fails leaves the rows and says why; an answer of
+        // an older call says nothing.
+        m.ask_model_list("claude", shaper.clone());
+        m.model_list_read("claude", &shaper, 1, Ok(listing(json!([]))));
+        m.model_list_read("claude", &shaper, 2, Err(refusal("error", "busy")));
+        let kind = &m.providers().unwrap().kinds[0];
+        assert!(matches!(
+            m.place_list(kind, &shaper),
+            PlaceList::Rows { failed: Some(why), .. } if why.contains("busy")
+        ));
+
+        // What the yard keeps takes its place once it was read later.
+        for (at, is) in [("09", "opus"), ("11", "sonnet")] {
+            let at = format!("2026-10-08T{at}:00:00Z");
+            m.ask_providers();
+            let generation = m.providers_generation;
+            let kept = listing(json!([list("shaper", &at, "sonnet")]));
+            m.providers_kept(generation, Ok(kept));
+            assert_eq!(ids(&m, &shaper), Some(vec![is.to_string()]));
+        }
+
+        // Another's window has none of it.
+        state.operator = "ada".into();
+        let (other, _) = m.resumed(state, Mode::Chat);
+        assert!(other.list_reads.is_empty());
+    }
+
+    /// At a yard that keeps lists a kind in use needs the person where it is
+    /// not installed, or where the list of someone on it has no rows and says
+    /// why. A list nobody has read yet needs nobody.
+    #[test]
+    fn a_kind_needs_the_person_where_a_list_in_use_has_no_rows() {
+        let now = Utc::now();
+        let whys = |m: &Model| -> Vec<String> {
+            (m.providers_needing(&now).into_iter())
+                .map(|need| match need {
+                    Need::ModelsUnknown { why, .. } => why,
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        };
+        let read = |providers: Providers| {
+            let mut m = operators();
+            m.ask_providers();
+            m.providers_kept(1, Ok(providers));
+            m
+        };
+        let said = |m: &Model| m.models_said(&m.providers().unwrap().kinds[0]);
+
+        let mut m = read(listing(json!([])));
+        assert!(whys(&m).is_empty());
+        assert!(said(&m).unread);
+        // The call for one of them says why it has none: the board never
+        // carries such a list.
+        let builders = ListFor::Group("builders".into());
+        m.ask_model_list("claude", builders.clone());
+        let bare = listing(json!([{"groups": ["builders"], "unknown": "not signed in"}]));
+        m.model_list_read("claude", &builders, 1, Ok(bare));
+        assert_eq!(whys(&m), ["not signed in"]);
+        assert!(!said(&m).unread);
+
+        // Rows of an earlier read are models still, each named once; a list
+        // that names nobody on the kind says nothing.
+        let m = read(listing(json!([
+            {"groups": ["builders"], "read_at": "2026-10-08T10:00:00Z", "unknown": "timed out",
+             "rows": [{"id": "opus", "label": "Opus"}, {"id": "fable"}]},
+            {"crew": ["shaper"], "rows": [{"id": "opus", "label": "Opus"}, {"id": "sonnet"}]},
+            {"new": true, "unknown": "not signed in"},
+        ])));
+        assert!(whys(&m).is_empty());
+        assert_eq!(said(&m).names, ["Opus", "fable", "sonnet"]);
+        assert_eq!(said(&m).earlier, "timed out");
+
+        // Not installed: "not asked" is all that `skip_models` says of it.
+        let mut gone = listing(json!([]));
+        gone.kinds[0].installed = Some(false);
+        assert_eq!(whys(&read(gone.clone())), ["not installed"]);
+        gone.kinds[0].in_use = false;
+        assert!(whys(&read(gone)).is_empty());
     }
 
     /// The status of the providers is the operator's, asked with the list
@@ -30078,7 +30680,7 @@ mod tests {
         assert_eq!(
             m.ask_providers(),
             vec![
-                Effect::Providers { generation: 1 },
+                Effect::ProvidersKept { generation: 1 },
                 Effect::ProviderStatus { generation: 1 },
             ]
         );
@@ -30255,7 +30857,7 @@ mod tests {
         assert_eq!(
             m.ask_providers(),
             vec![
-                Effect::Providers { generation: 1 },
+                Effect::ProvidersKept { generation: 1 },
                 Effect::ProviderStatus { generation: 1 },
             ]
         );
@@ -30274,7 +30876,7 @@ mod tests {
         assert_eq!(
             m.provider_step_read("claude", ProviderStep::Remove, Err(unanswered())),
             vec![
-                Effect::Providers { generation: 2 },
+                Effect::ProvidersKept { generation: 2 },
                 Effect::ProviderStatus { generation: 3 },
             ]
         );
@@ -30353,7 +30955,7 @@ mod tests {
         assert_eq!(
             asked,
             vec![
-                Effect::Providers { generation: 1 },
+                Effect::ProvidersKept { generation: 1 },
                 Effect::ProviderStatus { generation: 1 },
                 Effect::Groups { generation: 1 },
                 Effect::Routes { generation: 1 },

@@ -148,9 +148,10 @@ The window, its state and the yard:
     and Copy command, `group_command`). Edit… (and
     Enter on the walked band, `edit_walked`) floats `edit_panel` from the ⋯
     (`Footplate::agents_editing`, a `GroupDraft`: the `Settings` read and as
-    edited, the Effort being the kit's `Input`), the first view drawn by
-    gpui-kit: its Model and Login the kit's `Select` over `SelectState`, its
-    Effort `ui::input` over `InputState`, its − and + and Cancel and Save the kit's
+    edited), the first view drawn by
+    gpui-kit: its Model, Effort and Login the kit's `Select` over
+    `SelectState`, the Effort `ui::input` over `InputState` on a yard that
+    keeps no lists of models (`effort_typed`), its − and + and Cancel and Save the kit's
     `Button` (`Footplate::agents_fields`, a `GroupFields`, made when a panel
     is first drawn and told its choices, chosen rows and effort at the start
     of each frame by `sync_group_fields`; a pick is `pick_setting`, the open
@@ -465,7 +466,11 @@ The window, its state and the yard:
     choices, the preset chosen beforehand (`preset_alike`) and the words are
     plain functions, tested with no screen. The waiting line is
     `Model::crew_waits`: a switch that stands, and whether the member was
-    idle since it was made.
+    idle since it was made. `models_for` and `efforts_for` are the one place
+    that says which models and efforts a crew member or a group is offered
+    (`Offer`s, and the line under them), for the menu, the popover and
+    `agents.rs`'s Edit panel; each asks for its own list as it opens
+    (`Model::ask_model_list`).
   - `src/window/decide.rs`: Decide's column and pane. `Model::decide_cards`
     gives a row for each open ask, with beads ordered by their newest ask and
     each bead's asks in yard order, then parked beads newest first;
@@ -1209,6 +1214,14 @@ The window, its state and the yard:
   over a yard lost and found as it does the providers;
   an answer of an older ask than the newest is dropped by its generation,
   and `Model::resumed` carries the last read over a yard lost and found.
+  That read is `Effect::ProvidersKept` (`skip_models`, which runs nothing)
+  until `Model::providers_kept` finds that the yard keeps no lists of models
+  (`Model::keeps_lists`) and asks `Effect::Providers`, which no yard that
+  keeps them is ever sent. Such a yard is asked for one list at a time
+  (`Model::ask_model_list`, `Effect::ModelList`, each kind and name with a
+  generation of its own in `list_reads`); `Model::place_list` is what stands
+  for a name, and `Model::models_said` what a kind lists for all who run it,
+  for the view and for what needs the person.
   `ask_providers` asks the status with it (`Effect::ProviderStatus`,
   `Model::provider_status`, with a generation, notice and unserved flag of
   its own): the yard answers that from its store, so it is read again on the
@@ -1240,7 +1253,9 @@ The window, its state and the yard:
   is the operator's read of
   the yard's harness kinds, with who runs each, the provider each of those
   burns, the maker of each provider word and the models its agent lists
-  (`Providers`). `Client::provider_status` is the operator's read of what
+  (`Providers`); `Client::providers_kept` is the same with the lists of models
+  as the yard keeps them (`ModelList`, `ModelRow`), and `Client::model_list`
+  with the one list of a kind that a `ListFor` has. `Client::provider_status` is the operator's read of what
   the yard's store holds of them, which runs nothing and is cheap: each
   provider's plan and usage windows with when the daemon told them, which
   source reads each kind's limits, the groups paused and the kinds signed

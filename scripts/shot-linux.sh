@@ -14,7 +14,9 @@
 # `crew-run-menu`, `crew-run-harness`, `crew-run-switch`, `crew-run-unknown`
 # and `crew-run-waits` (what the yardmaster runs on beside its line: at rest,
 # its menu, that with the harnesses open, the popover after a new harness,
-# that with nothing known of it, and a switch that waits), `thread`
+# that with nothing known of it, and a switch that waits), `crew-run-models`
+# and `crew-run-efforts` (the menu's list of models and the popover's list of
+# efforts, from a yard that keeps lists of models), `thread`
 # (a long wrapped thread from alternating senders,
 # the newest mail with an image), `column` (a long conversation over
 # three days, grouped, with short links, a correction and a code block

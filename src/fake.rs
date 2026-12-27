@@ -510,7 +510,8 @@ impl Yard {
 
     /// What it answers from now on to a call of the method whose argument
     /// `arg` is `is`: the conversation with one party, mail to one peer. A
-    /// number argument is `is` by its digits.
+    /// number argument is `is` by its digits. Several arguments are joined
+    /// by a `+`, as are their values (`kind+crew`, `codex+yardmaster`).
     pub fn answer_for(&self, method: &str, arg: &str, is: &str, body: &str) {
         let reply = Reply {
             status: 200,
@@ -1820,18 +1821,22 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
             state.calls_held.remove(at);
         }
     }
+    // A string argument is matched by its value, and a number or a bool as
+    // it is written.
+    let given = |arg: &str| match &args[arg] {
+        Value::String(is) => Some(is.clone()),
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
+        is => Some(is.to_string()),
+    };
     let by_arg = state
         .answers_for
         .iter()
-        .find(|((m, arg, is), _)| {
-            // A string argument is matched by its value, and a number by
-            // its digits.
-            m == method
-                && (args[arg.as_str()] == is.as_str()
-                    || args[arg.as_str()]
-                        .as_u64()
-                        .is_some_and(|n| n.to_string() == *is))
+        .filter(|((m, arg, is), _)| {
+            let given: Option<Vec<String>> = arg.split('+').map(given).collect();
+            m == method && given.is_some_and(|given| given.join("+") == *is)
         })
+        // The answer to more of the arguments is the closer one.
+        .max_by_key(|((_, arg, _), _)| arg.split('+').count())
         .map(|(_, reply)| reply.clone());
     if state.silent.contains(&method.to_string()) {
         return None;

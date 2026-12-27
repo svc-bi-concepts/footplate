@@ -49,7 +49,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::chrome::row_shell;
-use super::crewrun::models_of;
+use super::crewrun::{Models, Offer, efforts_for, keeps_effort, list_line, models_for};
 use super::keys::SECONDARY;
 use super::metrics::{RADIUS_CARD, RAIL_DOT, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, ledger_fits};
 use super::providers::{
@@ -61,7 +61,8 @@ use super::state::Left;
 use super::ui::{Choice, Picker, input as kit_input, select as kit_select};
 use super::yard::{YardEntry, step};
 use crate::api::{
-    FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
+    FlowDepot, Group, GroupChange, LinkNow, ListFor, ProviderKind, ProviderStatus, Providers,
+    Route, WAIT,
 };
 use crate::model::{self, Model, Need, StepCard};
 use crate::select;
@@ -570,14 +571,21 @@ fn send_edit(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pick {
     Model,
+    /// At a yard that keeps lists of models, which say what each takes; at
+    /// an older one the effort is typed.
+    Effort,
     Login,
 }
+
+/// The pickers, in the order the panel has them.
+const EDIT_PICKS: [Pick; 3] = [Pick::Model, Pick::Effort, Pick::Login];
 
 impl Pick {
     /// Its field's selector, which its rows' selectors start with.
     fn field(self) -> &'static str {
         match self {
             Pick::Model => "agents edit model",
+            Pick::Effort => "agents edit effort",
             Pick::Login => "agents edit login",
         }
     }
@@ -586,6 +594,7 @@ impl Pick {
     fn key(self) -> &'static str {
         match self {
             Pick::Model => "model",
+            Pick::Effort => "effort",
             Pick::Login => "login_for",
         }
     }
@@ -613,24 +622,35 @@ pub(crate) struct GroupDraft {
 
 /// One choice of a picker of the Edit panel, as [`Choice`] lists it: the
 /// value the setting takes (empty for the harness's own or the yard's),
-/// the words its row and its field say ([`setting_words`]), and the selector
+/// the words its row and its field say, and the selector
 /// its row is found by in a test (`agents edit model pick <value>`, `pick
 /// default` for the empty one).
-fn group_choice(pick: Pick, value: &str) -> Choice {
+fn group_choice(pick: Pick, value: &str, words: String) -> Choice {
     let selector = match value.is_empty() {
         true => format!("{} pick default", pick.field()),
         false => format!("{} pick {value}", pick.field()),
     };
-    Choice::new(value, setting_words(pick.key(), value), selector)
+    Choice::new(value, words, selector)
+}
+
+/// The same for a model or an effort, with what stands fainter beside it.
+fn offered_choice(pick: Pick, offer: Offer) -> Choice {
+    let choice = group_choice(pick, &offer.value, offer.words);
+    match offer.note {
+        Some(note) => choice.whole_note(note),
+        None => choice,
+    }
 }
 
 /// The Edit panel's controls that are the kit's and hold state of their
-/// own: the Model and Login Selects ([`Picker`]), the Effort field, and
+/// own: the Model, Effort and Login Selects ([`Picker`]), the field the
+/// effort is typed in at a yard that keeps no lists of models, and
 /// `synced`, the panel whose group's effort the field holds. They are made
 /// once, when a panel is first drawn, since the kit makes its states with
 /// a window.
 pub(crate) struct GroupFields {
     pub model: Picker,
+    pub level: Picker,
     pub login: Picker,
     pub effort: Entity<InputState>,
     synced: Option<u64>,
@@ -640,6 +660,7 @@ impl GroupFields {
     fn picker(&self, pick: Pick) -> &Picker {
         match pick {
             Pick::Model => &self.model,
+            Pick::Effort => &self.level,
             Pick::Login => &self.login,
         }
     }
@@ -647,6 +668,7 @@ impl GroupFields {
     fn picker_mut(&mut self, pick: Pick) -> &mut Picker {
         match pick {
             Pick::Model => &mut self.model,
+            Pick::Effort => &mut self.level,
             Pick::Login => &mut self.login,
         }
     }
@@ -1983,7 +2005,26 @@ impl Footplate {
         });
         // The Effort field takes the group's effort as the panel is next
         // drawn (`sync_group_fields`): the kit's field is set with a window.
+        let kind = self.draft_kind().map(|kind| kind.kind.clone());
+        self.change(cx, |model| {
+            model.ask_model_list(&kind.unwrap_or_default(), ListFor::Group(name.to_string()))
+        });
         cx.notify();
+    }
+
+    /// The harness kind of the group whose Edit panel stands.
+    fn draft_kind(&self) -> Option<&ProviderKind> {
+        let draft = self.agents_editing.as_ref()?;
+        let model = self.model.as_ref()?;
+        let group = (model.groups()?.iter()).find(|group| group.name == draft.group)?;
+        group_kind(group, model.providers()?)
+    }
+
+    /// Whether the Edit panel's effort is typed: the yard keeps no lists to
+    /// say which efforts a model takes, or has not said yet.
+    fn effort_typed(&self) -> bool {
+        !(self.model.as_ref().and_then(Model::providers))
+            .is_some_and(|providers| providers.kinds.iter().any(|kind| kind.lists.is_some()))
     }
 
     /// The Edit panel's settings as they stand: the draft's, with the
@@ -1991,7 +2032,7 @@ impl Footplate {
     fn draft_now(&self, cx: &App) -> Option<Settings> {
         let draft = self.agents_editing.as_ref()?;
         let typed = (self.agents_fields.as_ref())
-            .filter(|fields| fields.synced == Some(draft.generation))
+            .filter(|fields| self.effort_typed() && fields.synced == Some(draft.generation))
             .map(|fields| fields.effort.read(cx).value().to_string());
         Some(Settings {
             effort: typed.unwrap_or_else(|| draft.now.effort.clone()),
@@ -2009,7 +2050,7 @@ impl Footplate {
             return;
         };
         let (generation, effort) = (draft.generation, draft.read.effort.clone());
-        let picks = [Pick::Model, Pick::Login].map(|pick| self.group_pick_choices(pick, cx));
+        let picks = EDIT_PICKS.map(|pick| self.group_pick_choices(pick, cx));
         let make_pick = |pick: Pick| {
             move |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
                 Picker::new(
@@ -2033,13 +2074,10 @@ impl Footplate {
                 .effort
                 .update(cx, |field, cx| field.set_value(effort, window, cx));
         }
-        for (pick, choices) in [Pick::Model, Pick::Login].into_iter().zip(picks) {
-            let Some((choices, chosen)) = choices else {
+        for (pick, choices) in EDIT_PICKS.into_iter().zip(picks) {
+            let Some((items, chosen)) = choices else {
                 continue;
             };
-            let items: Vec<Choice> = (choices.iter())
-                .map(|choice| group_choice(pick, choice))
-                .collect();
             fields
                 .picker_mut(pick)
                 .sync(items, &chosen, make_pick(pick), window, cx);
@@ -2076,6 +2114,7 @@ impl Footplate {
             )
         };
         let model = select(Pick::Model, window, cx);
+        let level = select(Pick::Effort, window, cx);
         let login = select(Pick::Login, window, cx);
         let effort = cx.new(|cx| InputState::new(window, cx).placeholder(HARNESS_DEFAULT));
         cx.subscribe_in(
@@ -2093,6 +2132,7 @@ impl Footplate {
         .detach();
         GroupFields {
             model,
+            level,
             login,
             effort,
             synced: None,
@@ -2103,7 +2143,7 @@ impl Footplate {
     pub(crate) fn group_list_open(&self, cx: &App) -> Option<Pick> {
         let fields = self.agents_fields.as_ref()?;
         self.agents_editing.as_ref()?;
-        [Pick::Model, Pick::Login]
+        EDIT_PICKS
             .into_iter()
             .find(|pick| fields.picker(*pick).is_open(cx))
     }
@@ -2129,35 +2169,76 @@ impl Footplate {
     }
 
     /// What a picker of the open Edit panel offers, in its list's order,
-    /// and what stands chosen: the models the group's harness lists, or
-    /// its harness file offers where it lists none, or the yard's users,
+    /// and what stands chosen: the models the group's harness lists for it, or
+    /// its harness file offers where it lists none, the efforts of the model
+    /// chosen, or the yard's users,
     /// each with the group's own first where it is not among them. The
-    /// kit's Select is given these at each frame.
-    pub(crate) fn group_pick_choices(&self, pick: Pick, cx: &App) -> Option<(Vec<String>, String)> {
+    /// kit's Select is given these at each frame. None for an effort that is
+    /// typed.
+    pub(crate) fn group_pick_choices(&self, pick: Pick, cx: &App) -> Option<(Vec<Choice>, String)> {
         let draft = self.agents_editing.as_ref()?;
         let now = self.draft_now(cx)?;
         let model = self.model.as_ref()?;
+        let offered = |offers: Vec<Offer>| -> Vec<Choice> {
+            (offers.into_iter())
+                .map(|offer| offered_choice(pick, offer))
+                .collect()
+        };
         Some(match pick {
-            Pick::Model => {
-                let kind = (model.groups())
-                    .and_then(|groups| groups.iter().find(|group| group.name == draft.group))
-                    .zip(model.providers())
-                    .and_then(|(group, providers)| group_kind(group, providers));
-                (models_of(kind, &draft.read.model), now.model)
+            Pick::Model => (offered(self.draft_models(draft, model).rows), now.model),
+            Pick::Effort if self.effort_typed() => return None,
+            Pick::Effort => {
+                // The group's own effort is its own model's.
+                let current = match now.model == draft.read.model {
+                    true => draft.read.effort.as_str(),
+                    false => "",
+                };
+                let place = ListFor::Group(draft.group.clone());
+                let efforts = efforts_for(model, self.draft_kind(), &place, &now.model, current);
+                (offered(efforts), now.effort)
             }
             Pick::Login => (
-                login_choices(&draft.read.login_for, model.user_names()),
+                (login_choices(&draft.read.login_for, model.user_names()).iter())
+                    .map(|user| group_choice(pick, user, setting_words(pick.key(), user)))
+                    .collect(),
                 now.login_for,
             ),
         })
     }
 
-    /// A choice of a picker of the Edit panel: the model or the login, empty
-    /// for the harness's own or the yard's. The kit's list shuts itself.
+    /// The models the Edit panel offers its group, and the line under them.
+    fn draft_models(&self, draft: &GroupDraft, model: &Model) -> Models {
+        let place = ListFor::Group(draft.group.clone());
+        models_for(
+            model,
+            self.draft_kind(),
+            &place,
+            &draft.read.model,
+            &Utc::now(),
+        )
+    }
+
+    /// A choice of a picker of the Edit panel: the model, the effort or the
+    /// login, empty for the harness's own or the yard's. A model that lacks
+    /// the effort now set puts it back to the default. The kit's list shuts
+    /// itself.
     pub(crate) fn pick_setting(&mut self, pick: Pick, value: String, cx: &mut Context<Self>) {
+        let keeps = (pick != Pick::Model)
+            || (self.agents_editing.as_ref().zip(self.model.as_ref())).is_none_or(
+                |(draft, model)| {
+                    let place = ListFor::Group(draft.group.clone());
+                    let own = value == draft.read.model && draft.now.effort == draft.read.effort;
+                    let effort = &draft.now.effort;
+                    own || keeps_effort(model, self.draft_kind(), &place, &value, effort)
+                },
+            );
         if let Some(draft) = self.agents_editing.as_mut() {
+            if !keeps {
+                draft.now.effort.clear();
+            }
             match pick {
                 Pick::Model => draft.now.model = value,
+                Pick::Effort => draft.now.effort = value,
                 Pick::Login => draft.now.login_for = value,
             }
             cx.notify();
@@ -2297,7 +2378,8 @@ impl Footplate {
 
     /// The `agents-groups-edit` shot: builders' Edit panel open, its model
     /// changed to the frame's other Claude model, as a press would leave it
-    /// (a shot has no pointer); `agents-groups-edit-model` the same with
+    /// (a shot has no pointer); `agents-groups-edit-model` and, on a yard that
+    /// keeps lists of models, `agents-groups-edit-list` the same with
     /// its Model's list open over the panel. Posed once, when the groups
     /// are first read.
     #[cfg(debug_assertions)]
@@ -2305,14 +2387,18 @@ impl Footplate {
         let state = std::env::var("FOOTPLATE_SHOT");
         let open = match state.as_deref() {
             Ok("agents-groups-edit") => false,
-            Ok("agents-groups-edit-model") => true,
+            Ok("agents-groups-edit-model" | "agents-groups-edit-list") => true,
             _ => return,
         };
         if self.agents_editing.is_some() {
             return;
         }
         self.edit_group("builders", cx);
-        self.pick_setting(Pick::Model, "claude-opus-5-5".to_string(), cx);
+        let model = match state.as_deref() {
+            Ok("agents-groups-edit-list") => "claude-sonnet-5-6",
+            _ => "claude-opus-5-5",
+        };
+        self.pick_setting(Pick::Model, model.to_string(), cx);
         if open && let Some(draft) = self.agents_editing.as_mut() {
             draft.open_asked = Some(Pick::Model);
         }
@@ -3526,9 +3612,19 @@ impl Footplate {
                 .debug_selector(move || selector.to_string())
                 .child(kit_select(fields.picker(pick)))
         };
-        let effort = div()
-            .debug_selector(|| "agents edit effort".to_string())
-            .child(kit_input(&fields.effort));
+        // No line at all for a model with nothing to choose.
+        let effort = match self.group_pick_choices(Pick::Effort, cx) {
+            None => Some(
+                div()
+                    .debug_selector(|| "agents edit effort".to_string())
+                    .child(kit_input(&fields.effort)),
+            ),
+            Some((choices, _)) => (!choices.is_empty()).then(|| picker(Pick::Effort)),
+        };
+        // The kit's Select draws no line under its list.
+        let read = (self.model.as_ref())
+            .and_then(|model| self.draft_models(draft, model).line)
+            .map(|words| list_line("agents edit models line", words, palette));
         let step = |selector: &'static str, glyph: &'static str| {
             Button::new(selector)
                 .debug_selector(move || selector.to_string())
@@ -3572,7 +3668,8 @@ impl Footplate {
             });
         let lines = div()
             .child(edit_line("Model", picker(Pick::Model), palette))
-            .child(edit_line("Effort", effort, palette))
+            .children(read.map(|line| edit_line("", line, palette)))
+            .children(effort.map(|effort| edit_line("Effort", effort, palette)))
             .child(edit_line("At once", limit, palette))
             .child(edit_line("Login", picker(Pick::Login), palette))
             .child(edit_line("Prompt", prompt, palette));
@@ -3649,10 +3746,13 @@ pub(crate) struct MenuEntry {
 /// What few menus' entries have besides: the check of the one that stands,
 /// a quiet note at the right, and the entries of the list it opens to the
 /// side, where it is one that does and has no act of its own. The kit draws
-/// such a row itself, from its label alone.
+/// such a row itself, from its label alone. `line` is a row that only says
+/// something of the ones over it, in the quiet words of a note, and wraps; it
+/// holds what the menu tells a new line from the same one by.
 #[derive(Default)]
 pub(crate) struct MenuMore {
     pub checked: bool,
+    pub line: Option<String>,
     pub note: Option<String>,
     pub under: Vec<MenuEntry>,
 }
@@ -3664,24 +3764,31 @@ const MENU_LONG: usize = 12;
 /// its entries still make.
 type MenuSign = (String, bool, bool, bool, bool, Option<String>);
 
-fn menu_signs(entries: &[MenuEntry], signs: &mut Vec<MenuSign>) {
-    for entry in entries {
-        signs.push((
-            format!("{}\n{}", entry.selector, entry.label),
-            entry.separated,
-            entry.danger,
-            entry.disabled,
-            entry.more.checked,
-            entry.more.note.clone(),
-        ));
-        menu_signs(&entry.more.under, signs);
-    }
+fn menu_signs(entries: &[MenuEntry]) -> Vec<MenuSign> {
+    (entries.iter())
+        .map(|entry| {
+            (
+                // A line that only got older is the same line.
+                match &entry.more.line {
+                    Some(read) => format!("{}\n{read}", entry.selector),
+                    None => format!("{}\n{}", entry.selector, entry.label),
+                },
+                entry.separated,
+                entry.danger,
+                entry.disabled,
+                entry.more.checked,
+                entry.more.note.clone(),
+            )
+        })
+        .collect()
 }
 
 /// The kit `PopupMenu` entity currently built for `Footplate::providers_menu`.
 pub(crate) struct OpenMenu {
     pub key: String,
     signature: Vec<MenuSign>,
+    /// The lists that open to the side, in order, each with its signature.
+    under: Vec<SideList>,
     /// What has the keys again once it shuts.
     back: FocusHandle,
     pub menu: Entity<PopupMenu>,
@@ -3714,6 +3821,20 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
         ..
     } = entry;
     let shown = label.clone();
+    if more.line.is_some() {
+        return PopupMenuItem::element(move |_, cx| {
+            let selector = selector.clone();
+            div()
+                .debug_selector(move || selector.clone())
+                .flex_1()
+                .min_w_0()
+                .text_size(rems(TYPE_META))
+                .text_color(cx.theme().muted_foreground)
+                .child(shown.clone())
+        })
+        .accessibility_label(label)
+        .disabled(true);
+    }
     PopupMenuItem::element(move |_, cx| {
         let selector = selector.clone();
         div()
@@ -3765,7 +3886,8 @@ pub(crate) fn menu_frame(
 /// it lands on, as the card's hand-drawn menu let it, save a press on the
 /// control that opened it (`opener`, where it stood), which only shuts it,
 /// so that a second press on the ⋯ shuts the menu rather than opening it
-/// again.
+/// again. A list the menu opens to the side stands outside this frame, where
+/// a press picks from it, so the kit alone shuts a menu that has one.
 pub(crate) fn menu_frame_through(
     selector: String,
     menu: Entity<PopupMenu>,
@@ -3775,8 +3897,12 @@ pub(crate) fn menu_frame_through(
     div()
         .debug_selector(move || selector.clone())
         .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-            this.providers_menu = None;
-            if opener.is_some_and(|at| at.contains(&event.position)) {
+            let on_opener = opener.is_some_and(|at| at.contains(&event.position));
+            let lists = (this.open_menu.as_ref()).is_some_and(|open| !open.under.is_empty());
+            if on_opener || !lists {
+                this.providers_menu = None;
+            }
+            if on_opener {
                 cx.stop_propagation();
             }
             cx.notify();
@@ -3784,35 +3910,51 @@ pub(crate) fn menu_frame_through(
         .child(menu)
 }
 
+/// A list a menu opens to the side, with what it was last made from.
+type SideList = (Entity<PopupMenu>, Vec<MenuSign>);
+
 /// Builds a kit `PopupMenu` from `entries`, returning focus to `return_focus`
-/// on dismiss.
+/// on dismiss, with the lists it opens to the side, in order.
 fn build_popup_menu(
     entries: Vec<MenuEntry>,
     return_focus: FocusHandle,
     view: WeakEntity<Footplate>,
     window: &mut Window,
     cx: &mut App,
-) -> Entity<PopupMenu> {
-    PopupMenu::build(window, cx, move |mut menu, window, cx| {
-        menu = menu
-            .action_context(return_focus.clone())
-            .check_side(Side::Right)
-            .scrollable(entries.len() > MENU_LONG);
-        for mut entry in entries {
-            if entry.separated {
-                menu = menu.separator();
+) -> (Entity<PopupMenu>, Vec<SideList>) {
+    let mut lists = Vec::new();
+    let mut items = Vec::new();
+    for mut entry in entries {
+        let under = std::mem::take(&mut entry.more.under);
+        let separated = entry.separated;
+        let item = match under.is_empty() {
+            true => popup_item(entry, view.clone()),
+            // The kit makes this menu the list's parent as it draws it.
+            false => {
+                let signs = menu_signs(&under);
+                let (list, _) =
+                    build_popup_menu(under, return_focus.clone(), view.clone(), window, cx);
+                lists.push((list.clone(), signs));
+                PopupMenuItem::submenu(entry.label, list)
             }
-            let under = std::mem::take(&mut entry.more.under);
-            menu = menu.item(match under.is_empty() {
-                true => popup_item(entry, view.clone()),
-                // The kit makes this menu the list's parent as it draws it.
-                false => PopupMenuItem::submenu(
-                    entry.label,
-                    build_popup_menu(under, return_focus.clone(), view.clone(), window, cx),
-                ),
-            });
-        }
-        menu
+        };
+        items.push((separated, item));
+    }
+    let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+        fill_menu(
+            menu.action_context(return_focus).check_side(Side::Right),
+            items,
+        )
+    });
+    (menu, lists)
+}
+
+/// `menu` with `items`, each with whether a separator stands over it.
+fn fill_menu(menu: PopupMenu, items: Vec<(bool, PopupMenuItem)>) -> PopupMenu {
+    let menu = menu.scrollable(items.len() > MENU_LONG);
+    (items.into_iter()).fold(menu, |menu, (separated, item)| match separated {
+        true => menu.separator().item(item),
+        false => menu.item(item),
     })
 }
 
@@ -4020,20 +4162,41 @@ impl Footplate {
                 }
             }
             Some((key, spot, entries)) => {
-                let mut signature = Vec::new();
-                menu_signs(&entries, &mut signature);
-                let same = self
-                    .open_menu
-                    .as_ref()
-                    .is_some_and(|open| open.key == key && open.signature == signature);
-                if !same {
+                let signature = menu_signs(&entries);
+                let mut entries = entries;
+                let lists = entries.iter().filter(|e| !e.more.under.is_empty()).count();
+                let same = (self.open_menu.as_mut()).filter(|open| {
+                    open.key == key && open.signature == signature && open.under.len() == lists
+                });
+                if let Some(open) = same {
+                    // What a list to the side holds may come while it stands
+                    // open: it changes in its place, where a menu made anew
+                    // would shut it.
+                    let view = cx.entity().downgrade();
+                    let under = (entries.iter_mut())
+                        .map(|entry| std::mem::take(&mut entry.more.under))
+                        .filter(|under| !under.is_empty());
+                    for ((list, signs), under) in open.under.iter_mut().zip(under) {
+                        let now = menu_signs(&under);
+                        if *signs == now {
+                            continue;
+                        }
+                        *signs = now;
+                        let items = (under.into_iter())
+                            .map(|entry| (entry.separated, popup_item(entry, view.clone())))
+                            .collect();
+                        list.update(cx, |list, cx| {
+                            list.rebuild(window, cx, |list, _, _| fill_menu(list, items))
+                        });
+                    }
+                } else {
                     let view = cx.entity().downgrade();
                     // The menu beside the line gives the keys back to it.
                     let back = match self.run_menu_open() {
                         true => self.line.focus_handle(cx),
                         false => self.focus.clone(),
                     };
-                    let menu = build_popup_menu(entries, back.clone(), view, window, cx);
+                    let (menu, under) = build_popup_menu(entries, back.clone(), view, window, cx);
                     let entity_key = key.clone();
                     let sub =
                         cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, _, cx| {
@@ -4047,6 +4210,7 @@ impl Footplate {
                     self.open_menu = Some(OpenMenu {
                         key,
                         signature,
+                        under,
                         back,
                         menu,
                         focused: false,
@@ -4112,7 +4276,8 @@ impl Footplate {
                         more: MenuMore::default(),
                     }];
                     let view = cx.entity().downgrade();
-                    let menu = build_popup_menu(entries, previous_focus.clone(), view, window, cx);
+                    let (menu, _) =
+                        build_popup_menu(entries, previous_focus.clone(), view, window, cx);
                     let entity_hash = pic_hash.clone();
                     let sub =
                         cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, _, cx| {
@@ -4685,6 +4850,7 @@ mod tests {
             model: model.into(),
             provider: provider.into(),
             routed: true,
+            unlisted: Vec::new(),
         };
         Providers {
             kinds: vec![

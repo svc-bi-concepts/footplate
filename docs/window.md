@@ -304,9 +304,26 @@ for one that takes none), **More models** and **Harness**, which lists the
 harnesses installed on the yard's machine and marks those not signed in. The
 menu opens from what the yard last said, and the yard is asked again behind it.
 
+**More models** lists what this member can run, as its harness last said it
+for the login the member uses: another member on the same harness may have
+another list. Each model stands by its name, or by its id where it has none,
+and, fainter, the subscription it burns where the harness reaches several;
+those of one subscription stand together. The model the member runs on stays
+in the list though the list lacks it, marked `not in the list` where the yard
+says so. Under them stands when the list was read, and why where the last read
+failed. A list nobody read yet says `reading the list…`; where the harness has
+none to give, the models its harness file offers stand there with the reason.
+**Effort** has the levels of the model the member runs on, or the harness's
+where that model names none, with the model's own default marked `the model's
+own`. A model that has one level and runs at it shows no Effort. On a yard too
+old to keep these lists a model stands by its id alone.
+
 A pick there changes nothing yet, since a switch makes the member write a
 handoff. It opens a popover with the pick made, where Harness, Model and Effort
-can still be changed. A new harness puts the model and the effort back to its
+can still be changed. Its Model and Effort list what the menu's do, for the
+harness and the model picked. A model that lacks the effort now set puts it
+back to the default, which the popover says below with what it was. A new
+harness puts the model and the effort back to its
 own defaults and asks for **Permissions**, what its sessions may do; the first
 that stops to ask, or never does, as today's is chosen for you, and where
 today's is not known none is. Under them stands what will really run, as the
@@ -1925,7 +1942,8 @@ menu one at its right end. The tooltip of either names the key and says how
 many (`Config (cmd+shift+y): 1 needs you`). Three causes need you: a harness kind whose
 sign-in was lost, a usage window that is used up, and a kind that a group or
 a crew member runs and whose agent could not list its models where the yard
-has no earlier list. A kind that is signed out and lists no models counts once, as
+has no earlier list (it is not installed, or the list of someone who runs it
+is empty and says why; a list that was not read yet needs nobody). A kind that is signed out and lists no models counts once, as
 signed out. A window is used up where its provider says it is used to 100% or
 more, or has used all of its limit, and the reset it names is still ahead:
 one whose reset has passed stops counting at the next frame, before the yard
@@ -2073,6 +2091,10 @@ at the window's least size.
   Hold the pointer there for each agent's models. If the yard kept the last
   list when a read failed, the models stand as usual with a quiet line below
   them (`models from an earlier read: list timed out`). This raises no need.
+  A yard that keeps a list for each login has the models of all who run the
+  harness there, each once, with a quiet line where one login's has none
+  (`not listed for every login: not signed in`), and says `models not read
+  yet` until one was read.
   After the harnesses comes `7 groups`, or `4 groups · 1
   paused` where some of them are paused and not all; `1 crew` where crew alone
   burn it.
@@ -2213,11 +2235,16 @@ they stand; while it stands the band's ⋯ is filled, as for its menu, and the
 key hint bar holds the panel's keys alone: `esc cancel`, and `⏎ save` once
 something changed. It holds the group's Model (a Select of `harness default` and the
 models its harness's agent lists, or its harness file offers where the agent
-lists none, the group's own first where the list lacks it), its Effort (a field: a level of the group's kind, empty for the
-harness's own; the yard refuses a level the kind lacks, naming those it has),
+lists none, the group's own first where the list lacks it), its Effort,
 At once (a stepper, 1 or more) and Login (a Select of `the yard's own` and the
 yard's users), with the prompt's path under them, read only (the context drawer and Build
-edit the prompt). A Select's list floats over the panel, so the panel and
+edit the prompt). The models are the group's own list, with their names,
+subscriptions and the line that says when it was read, as in [a crew member's
+menu](#switching-what-a-crew-member-runs-on), and the Effort is a Select of
+the levels of the model picked, gone where there is nothing to choose. On a
+yard too old to keep these lists the Effort is a field: a level of the
+group's kind, empty for the harness's own; the yard refuses a level the kind
+lacks, naming those it has. A Select's list floats over the panel, so the panel and
 its foot stay where they stand while it is open; `↑` and `↓` walk it from
 the choice, `⏎` picks, and `esc` or a press outside it shuts the list
 alone, so that a second `esc` or press shuts the panel. Its foot lists each setting changed as it was → as it is,
@@ -2369,9 +2396,10 @@ back. A yard with no default route says so in one line.
 It is read in four calls, and writes in three, `ProviderStep`, an agent
 group's `PutGroupSettings`, above, and a route's `PutRoute`. `Providers`
 is read when the window becomes the operator's, when the yard is read whole,
-and each time the view opens, and never otherwise: each answer runs the yard's
-agents, for up to 20 seconds, so no event, clock or refresh asks for it, and
-what is read stands until the next of those. `ProviderStatus` answers from the yard's store and runs nothing: the
+and each time the view opens, and never by an event or a clock: what is read
+stands until the next of those. A yard that keeps lists of models answers it
+from what it keeps, and is asked for one list as a menu or a panel shows it.
+An older yard runs its agents for each answer, for up to 20 seconds. `ProviderStatus` answers from the yard's store and runs nothing: the
 plans and windows, the groups paused and the sign-ins lost. It is read with
 `Providers`, and again on each event that changes what it says, so that both
 dots and the pane follow the yard as it happens, with the view shut or open:

@@ -677,6 +677,8 @@ pub(crate) struct Choice {
     pub words: SharedString,
     pub selector: SharedString,
     pub note: Option<SharedString>,
+    /// The note stands whole, and the name has all the room it leaves.
+    pub note_whole: bool,
     pub name_selector: Option<SharedString>,
     pub note_selector: Option<SharedString>,
 }
@@ -692,6 +694,7 @@ impl Choice {
             words: words.into(),
             selector: selector.into(),
             note: None,
+            note_whole: false,
             name_selector: None,
             note_selector: None,
         }
@@ -700,6 +703,13 @@ impl Choice {
     pub(crate) fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.note = Some(note.into());
         self
+    }
+
+    /// A note of a few words beside a name that may be long, as a model's
+    /// subscription: the name alone is cut where the row has no room.
+    pub(crate) fn whole_note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note_whole = true;
+        self.note(note)
     }
 
     pub(crate) fn part_selectors(
@@ -742,6 +752,9 @@ impl SelectItem for Choice {
 /// [`SelectDelegate::render_item`] so the row spans the full width with the
 /// name on the left and the note at the right before the kit's check mark
 /// (the default adapter wraps `SelectItem::render` in a non-growing div).
+/// Where the row has no room the note gives way first, but for one that
+/// stands whole ([`Choice::whole_note`]), whose name has the room of a check
+/// mark the row does not show as well.
 pub(crate) struct ChoiceList(SearchableVec<Choice>);
 
 impl ChoiceList {
@@ -787,7 +800,7 @@ impl SelectDelegate for ChoiceList {
             .when_some(item.name_selector.clone(), |el, at| {
                 el.debug_selector(move || at.to_string()).max_w(rems(16.))
             })
-            .flex_shrink_0()
+            .when(!item.note_whole, |el| el.flex_shrink_0())
             .min_w_0()
             .truncate()
             .overflow_hidden()
@@ -825,12 +838,13 @@ impl SelectDelegate for ChoiceList {
                 .child(name)
                 .child(
                     div()
+                        .when(item.note_whole, |el| el.flex_shrink_0())
                         .min_w_0()
                         .flex()
                         .items_center()
                         .gap_1()
                         .child(right)
-                        .child(check),
+                        .children((checked || !item.note_whole).then_some(check)),
                 )
                 .into_any_element(),
         )

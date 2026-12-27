@@ -30679,9 +30679,13 @@ yardr.dev
                 .len()),
             0
         );
-        // Asked once, as the yard was read whole, and not again by the
+        // Asked once, as the yard was read whole (it keeps no lists, so with
+        // `{}` after the first call), and not again by the
         // yard's own events or by waiting.
-        assert_eq!(yard.asked("Providers"), vec![json!({})]);
+        assert_eq!(
+            yard.asked("Providers"),
+            vec![json!({"skip_models": true}), json!({})]
+        );
         // The yard has no `ProviderStatus`: it was asked with the list and
         // said so, and nothing of it stands: there is no dot still.
         wait(cx, "the status asked", |_| {
@@ -30703,7 +30707,10 @@ yardr.dev
                     .is_some_and(|m| m.providers_needing(&chrono::Utc::now()).len() == 1)
             })
         });
-        assert_eq!(yard.asked("Providers"), vec![json!({}), json!({})]);
+        assert_eq!(
+            yard.asked("Providers"),
+            vec![json!({"skip_models": true}), json!({}), json!({})]
+        );
         assert!(drawn(cx, "yard chip dot"));
         let (chip, dot) = (bounds_of(cx, "yard chip"), bounds_of(cx, "yard chip dot"));
         assert!(
@@ -30767,7 +30774,7 @@ yardr.dev
 
         open_config(cx);
         wait(cx, "the pane's read", |_| {
-            yard.asked("Providers").len() == 2
+            yard.asked("Providers").len() == 3
         });
         wait(cx, "the answer", |cx| {
             view.read_with(cx, |v, _| {
@@ -31453,7 +31460,7 @@ yardr.dev
         // Asked with the list when the yard was read whole, and again when
         // the view opened: both reads of each.
         wait(cx, "the view's reads", |_| {
-            yard.asked("ProviderStatus").len() == 2 && yard.asked("Providers").len() == 2
+            yard.asked("ProviderStatus").len() == 2 && yard.asked("Providers").len() == 3
         });
 
         // The yard tells that the window is not used up (the share moved
@@ -31514,7 +31521,7 @@ yardr.dev
         // Only the status was asked: the list of providers runs the yard's
         // agents, and is asked as it was, when the yard was read whole and
         // when the view opened.
-        assert_eq!(yard.asked("Providers").len(), 2);
+        assert_eq!(yard.asked("Providers").len(), 3);
     }
 
     /// An agent group's band acts as look.md's held frame has it: its switch
@@ -32301,6 +32308,269 @@ yardr.dev
         assert_eq!(saves(&yard).len(), 1);
     }
 
+    /// `Providers` of a yard that keeps lists of models: the yardmaster and
+    /// the group gpt-reviewers on opencode, whose one list has two
+    /// subscriptions, and Codex, which nobody runs, with `codex_lists`.
+    fn listing_providers(codex_lists: Value) -> String {
+        json!({"result": {"kinds": [
+            {"kind": "opencode", "label": "opencode", "in_use": true, "installed": true,
+             "signed_in": "jo", "burns": "opencode", "models": [], "models_unknown": "not asked",
+             "groups": [{"name": "gpt-reviewers", "model": "openai/gpt-5.5"}],
+             "crew": [{"name": "yardmaster", "model": "gone/old", "unlisted": ["model"]}],
+             "efforts": ["low", "high"],
+             "presets": [{"label": "never asks", "description": "Asks nothing.", "strong": true,
+                          "args": ["--dangerously-skip-permissions"]}],
+             "lists": [{"new": true, "groups": ["gpt-reviewers"], "crew": ["yardmaster"],
+                "read_at": "2026-10-08T09:00:00Z", "rows": [
+                {"id": "openai/gpt-5.5", "label": "GPT-5.5", "subscription": "OpenAI",
+                 "efforts": ["low", "medium", "high"], "effort": "medium"},
+                {"id": "anthropic/opus", "label": "Opus", "subscription": "Anthropic",
+                 "efforts": ["low"], "effort": "low"},
+                {"id": "openai/gpt-5.5-mini", "subscription": "OpenAI"}]}]},
+            {"kind": "codex", "label": "Codex", "in_use": false, "installed": true,
+             "signed_in": "jo", "burns": "codex", "groups": [], "crew": [], "models": [],
+             "models_unknown": "not asked", "offers": ["from-the-file"], "efforts": ["low"],
+             "presets": [{"label": "full access", "description": "Does anything.",
+                          "strong": true, "args": ["--yolo"]}],
+             "lists": codex_lists}],
+            "providers": []}})
+        .to_string()
+    }
+
+    /// A yard of jo's that keeps lists, its yardmaster on opencode's
+    /// `gone/old` at `high`.
+    fn a_listing_yard(yard: &Yard, codex_lists: Value) {
+        a_switching_yard(yard, "codex");
+        yard.answer(
+            "Crew",
+            &running_crew(
+                ("opencode", "gone/old", "high"),
+                "idle",
+                json!({"args": ["--dangerously-skip-permissions"]}),
+                Value::Null,
+            ),
+        );
+        yard.answer("Groups", &groups_answer());
+        yard.answer("Providers", &listing_providers(codex_lists));
+    }
+
+    /// A Codex list that names the yardmaster and a list of another's.
+    fn codex_lists() -> Value {
+        json!([
+            {"crew": ["shaper"], "read_at": "2026-10-08T09:00:00Z",
+             "rows": [{"id": "the-shapers", "label": "The shaper's"}]},
+            {"crew": ["yardmaster"], "read_at": "2026-10-08T09:00:00Z",
+             "rows": [{"id": "gpt-5.5-codex", "label": "GPT-5.5 Codex",
+                       "efforts": ["medium", "xhigh"], "effort": "medium"}]}])
+    }
+
+    /// A yard that keeps lists is never asked for all of them: its first call
+    /// runs nothing, and a menu asks for the one it shows, by the harness and
+    /// the member. Its rows stand by their labels, one subscription's
+    /// together, with the model in use marked where the list lacks it.
+    #[gpui::test]
+    fn a_crew_members_menu_asks_for_its_own_list_of_models(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_listing_yard(&yard, json!([]));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        assert_eq!(yard.asked("Providers"), vec![json!({"skip_models": true})]);
+        click_on(cx, "crew run");
+        wait(cx, "the list asked for", |_| {
+            yard.asked("Providers").len() > 1
+        });
+        assert_eq!(
+            yard.asked("Providers"),
+            vec![
+                json!({"skip_models": true}),
+                json!({"kind": "opencode", "crew": "yardmaster"})
+            ]
+        );
+        cx.simulate_keystrokes("down down down");
+        let tops: Vec<Pixels> = [
+            "crew run Model default",
+            "crew run Model openai/gpt-5.5",
+            "crew run Model openai/gpt-5.5-mini",
+            "crew run Model anthropic/opus",
+            "crew run models line",
+        ]
+        .map(|row| bounds_of(cx, row).top())
+        .to_vec();
+        assert!(tops.is_sorted(), "{tops:?}");
+
+        // The pointer picks from the list at the menu's side. A model that
+        // lacks the effort now set puts it back to the default, and the popover says so. The model has one level, which is
+        // its own, so no Effort stands to choose.
+        click_on(cx, "crew run Model anthropic/opus");
+        wait(cx, "the plan", |cx| run_ready(&view, cx));
+        assert_eq!(
+            yard.asked("PutCrewSettings"),
+            vec![json!({"crew": "yardmaster", "actor": "jo",
+                        "set": {"model": "anthropic/opus"}, "unset": ["effort"]})]
+        );
+        assert!(drawn(cx, "crew switch") && !drawn(cx, "crew switch effort"));
+        assert_eq!(
+            ui::measured_text("crew switch runs effort").0,
+            "harness default"
+        );
+        assert_eq!(
+            ui::measured_text("crew switch runs effort was").0,
+            "was high"
+        );
+        assert!(!yard.asked("Providers").contains(&json!({})));
+    }
+
+    /// A move to another harness asks for that harness's list for this
+    /// member. Where none names it the popover says that the list is being
+    /// read, with no other list's rows; where one does its rows stand at
+    /// once, and it is asked for all the same.
+    #[gpui::test]
+    fn a_new_harness_shows_the_members_own_list_or_says_it_is_read(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let shapers = json!([codex_lists()[0]]);
+        a_listing_yard(&yard, shapers);
+        yard.answer_for(
+            "Providers",
+            "kind+crew",
+            "codex+yardmaster",
+            &listing_providers(codex_lists()),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        let ask = json!({"kind": "codex", "crew": "yardmaster"});
+        let models = |v: &Footplate| -> Vec<String> {
+            let (_, rows, _) = v.run_choices(RunPick::Model).unwrap();
+            rows.into_iter().map(|row| row.words.to_string()).collect()
+        };
+        let line = |cx: &mut VisualTestContext| {
+            assert!(drawn_untick(cx, "crew switch models line"));
+            ui::measured_text("crew switch models line").0
+        };
+        pick_run(&view, cx, RunPick::Harness, "codex");
+        assert_eq!(line(cx), "reading the list\u{2026}");
+        assert_eq!(view.read_with(cx, |v, _| models(v)), ["harness default"]);
+        wait(cx, "the list", |cx| {
+            view.read_with(cx, |v, _| models(v).len() > 1)
+        });
+        assert_eq!(
+            view.read_with(cx, |v, _| models(v)),
+            ["harness default", "GPT-5.5 Codex"]
+        );
+        assert!(line(cx).starts_with("list read "));
+        assert_eq!(yard.asked("Providers").last(), Some(&ask));
+        cx.simulate_keystrokes("escape");
+
+        // Now a list names it: its rows stand before the call has answered.
+        let asked = yard.asked("Providers").len();
+        pick_run(&view, cx, RunPick::Harness, "codex");
+        assert_eq!(
+            view.read_with(cx, |v, _| models(v)),
+            ["harness default", "GPT-5.5 Codex"]
+        );
+        wait(cx, "the list asked again", |_| {
+            yard.asked("Providers").len() > asked
+        });
+        assert_eq!(yard.asked("Providers").last(), Some(&ask));
+        assert!(!yard.asked("Providers").contains(&json!({})));
+    }
+
+    /// The Edit panel opened before the yard's first answer has come asks
+    /// for its group's list as soon as it has. Its Effort is a Select of the
+    /// model's own levels, and a model that lacks the one set takes it back.
+    #[gpui::test]
+    fn an_edit_panel_offers_the_groups_own_list_and_its_models_efforts(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_listing_yard(&yard, json!([]));
+        // No answer of the yard's own to the first call.
+        yard.answer_once_status(
+            "Providers",
+            200,
+            r#"{"error": {"code": "away", "message": "the yard is away"}}"#,
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the groups", |cx| groups_of(&view, cx).is_some());
+        assert!(providers_of(&view, cx).is_none());
+        view.update(cx, |v, cx| {
+            v.change(cx, Model::ask_providers);
+            v.edit_group("gpt-reviewers", cx);
+        });
+        let kept = json!({"skip_models": true});
+        wait(cx, "the list asked for", |_| {
+            yard.asked("Providers").len() > 2
+        });
+        assert_eq!(
+            yard.asked("Providers"),
+            vec![
+                kept.clone(),
+                kept,
+                json!({"kind": "opencode", "group": "gpt-reviewers"})
+            ]
+        );
+        let offered = |cx: &mut VisualTestContext, pick| -> Vec<String> {
+            let (rows, _) = view
+                .read_with(cx, |v, cx| v.group_pick_choices(pick, cx))
+                .unwrap();
+            rows.into_iter().map(|row| row.value).collect()
+        };
+        assert_eq!(
+            offered(cx, agents::Pick::Model),
+            [
+                "",
+                "openai/gpt-5.5",
+                "openai/gpt-5.5-mini",
+                "anthropic/opus"
+            ]
+        );
+        assert_eq!(
+            offered(cx, agents::Pick::Effort),
+            ["", "low", "medium", "high"]
+        );
+        let effort = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.agents_editing.as_ref().unwrap().now.effort.clone()
+            })
+        };
+        view.update(cx, |v, cx| {
+            v.pick_setting(agents::Pick::Effort, "medium".into(), cx)
+        });
+        assert_eq!(effort(cx), "medium");
+        view.update(cx, |v, cx| {
+            v.pick_setting(agents::Pick::Model, "anthropic/opus".into(), cx)
+        });
+        assert_eq!(effort(cx), "");
+        assert!(offered(cx, agents::Pick::Effort).is_empty());
+    }
+
+    /// A yard from before the lists, whether it leaves them out or refuses
+    /// the argument, is asked for everything next, as it always was, and
+    /// never for one list; its menu is what it was.
+    #[gpui::test]
+    fn a_yard_that_keeps_no_lists_is_asked_as_before(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_switching_yard(&yard, "codex");
+        yard.answer_for(
+            "Providers",
+            "skip_models",
+            "true",
+            r#"{"error": {"code": "error", "message": "arguments: unknown field skip_models"}}"#,
+        );
+        let (_, cx) = opened(&yard, &["Shall I land it?"], cx);
+        run_offered(cx);
+        click_on(cx, "crew run");
+        wait(cx, "read again", |_| yard.asked("Providers").len() > 2);
+        assert_eq!(
+            yard.asked("Providers"),
+            vec![json!({"skip_models": true}), json!({}), json!({})]
+        );
+        cx.simulate_keystrokes("down down down");
+        assert!(drawn(cx, "crew run Model sonnet"));
+        assert!(!drawn(cx, "crew run models line"));
+        // A press beside the menu and its list shuts both, picking nothing.
+        click_on(cx, "row assembly");
+        assert!(!drawn(cx, "crew run Model sonnet"));
+        assert!(yard.asked("PutCrewSettings").is_empty());
+    }
+
     /// Where the yard cannot say what a new harness burns, the person says
     /// it, or that it is not known, and Switch waits for that; where today's
     /// flags are no preset's, it waits for the permissions first.
@@ -32600,6 +32870,7 @@ yardr.dev
         let (choices, chosen) = view
             .read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Model, cx))
             .unwrap();
+        let choices: Vec<String> = choices.into_iter().map(|choice| choice.value).collect();
         let row = |choice: &str| match choice.is_empty() {
             true => "agents edit model pick default".to_string(),
             false => format!("agents edit model pick {choice}"),
@@ -32707,7 +32978,11 @@ yardr.dev
         click_on(cx, "agents group workers menu edit");
         click_on(cx, "agents edit model");
         assert_eq!(
-            view.read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Model, cx)),
+            view.read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Model, cx))
+                .map(|(choices, chosen)| {
+                    let values = choices.into_iter().map(|choice| choice.value);
+                    (values.collect::<Vec<_>>(), chosen)
+                }),
             Some((
                 vec![
                     String::new(),
@@ -34120,7 +34395,7 @@ yardr.dev
         cx.simulate_keystrokes("escape");
         assert!(!agents_open(&view, cx));
         open_config(cx);
-        wait(cx, "the read again", |_| yard.asked("Providers").len() == 3);
+        wait(cx, "the read again", |_| yard.asked("Providers").len() == 4);
         wait(cx, "the notice gone", |cx| {
             view.read_with(cx, |v, _| {
                 v.model
@@ -34495,7 +34770,8 @@ yardr.dev
         cx.simulate_keystrokes("escape");
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
 
-        // The operator's, on a yard from before the call: asked once, and
+        // The operator's, on a yard from before the call: asked once in
+        // either way, and
         // the item goes where the yard says it has no such method.
         let old = Yard::start();
         a_yard_of_jo(&old);
@@ -34508,13 +34784,19 @@ yardr.dev
                 v.model.as_ref().is_some_and(|m| !m.providers_offered())
             })
         });
-        assert_eq!(old.asked("Providers"), vec![json!({})]);
+        assert_eq!(
+            old.asked("Providers"),
+            vec![json!({"skip_models": true}), json!({})]
+        );
         assert_eq!(notice(&view, cx), "");
         view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
         assert!(agents_open(&view, cx));
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         assert!(drawn(cx, "agents entry connection") && !drawn(cx, "agents entry providers"));
-        assert_eq!(old.asked("Providers"), vec![json!({})]);
+        assert_eq!(
+            old.asked("Providers"),
+            vec![json!({"skip_models": true}), json!({})]
+        );
 
         // An operator's far yard is read-only too, and its Shell cards row
         // stays absent while the yard cannot answer.

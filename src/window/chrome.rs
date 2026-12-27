@@ -2025,7 +2025,11 @@ impl Footplate {
                         // The Edit panel's state: builders' panel open
                         // with its model changed, posed once the groups
                         // are read (`shot_group_edit`).
-                        Ok("agents-groups-edit" | "agents-groups-edit-model") => {
+                        Ok(
+                            "agents-groups-edit"
+                            | "agents-groups-edit-model"
+                            | "agents-groups-edit-list",
+                        ) => {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::Groups;
                         }
@@ -4851,6 +4855,37 @@ impl Footplate {
                         }),
                     },
                 ),
+                // The first read of a yard, and every one of a yard that
+                // keeps lists of models: it runs nothing.
+                Effect::ProvidersKept { generation } => self.ask_in(
+                    session,
+                    cx,
+                    |client, _| client.providers_kept(),
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| m.providers_kept(generation, answered))
+                    },
+                ),
+                // Made as a list of models opens. The yard may run the
+                // harness to answer, for up to 20 seconds.
+                Effect::ModelList {
+                    kind,
+                    place,
+                    generation,
+                } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let (kind, place) = (kind.clone(), place.clone());
+                        move |client, _| client.model_list(&kind, &place)
+                    },
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| {
+                            m.model_list_read(&kind, &place, generation, answered);
+                            Vec::new()
+                        })
+                    },
+                ),
+                // Of a yard that keeps no such lists.
                 // Made when the window becomes the operator's, when the yard
                 // is read whole and when the Agents view opens, and never
                 // on an event, by the clock or to refresh: the yard runs its

@@ -198,6 +198,8 @@ pub const STATES: &[&str] = &[
     "crew-run-switch",
     "crew-run-unknown",
     "crew-run-waits",
+    "crew-run-models",
+    "crew-run-efforts",
     "thread",
     "column",
     "column-hover",
@@ -437,6 +439,7 @@ pub const STATES: &[&str] = &[
     "agents-groups-failed",
     "agents-groups-edit",
     "agents-groups-edit-model",
+    "agents-groups-edit-list",
     "agents-routing",
     "agents-routing-new",
     "agents-routing-edit",
@@ -1482,8 +1485,9 @@ fn frame_groups_shot() -> String {
 /// What the yard answers `Providers` in the same shots: the frame's
 /// harnesses, each running its groups, with no crew (the frame draws none);
 /// Kimi installed and not signed in, so that a refused resume of
-/// kimi-builders offers its sign-in.
-fn frame_providers_shot() -> String {
+/// kimi-builders offers its sign-in. In `agents-groups-edit-list` the yard
+/// keeps lists of models, and Claude's is the one builders has.
+fn frame_providers_shot(state: &str) -> String {
     let kind = |kind: &str, label: &str, signed_in: &str| {
         let groups: Vec<Value> = FRAME_GROUPS
             .iter()
@@ -1507,8 +1511,24 @@ fn frame_providers_shot() -> String {
             "signed_in": signed_in, "groups": groups, "crew": [], "models": models,
             "models_unknown": ""})
     };
+    let mut claude = kind("claude", "Claude Code", "Claude subscription");
+    if state == "agents-groups-edit-list" {
+        claude["efforts"] = json!(["low", "medium", "high", "xhigh", "max"]);
+        for group in claude["groups"].as_array_mut().into_iter().flatten() {
+            if group["name"] == "builders" {
+                group["unlisted"] = json!(["model"]);
+            }
+        }
+        claude["lists"] = json!([{"new": true, "groups": ["builders"], "read_at": minutes_ago(4),
+            "rows": [
+                {"id": "claude-fable-5-2", "label": "Claude Fable 5.2"},
+                {"id": "claude-opus-5-6", "label": "Claude Opus 5.6"},
+                {"id": "claude-sonnet-5-6", "label": "Claude Sonnet 5.6"},
+                {"id": "claude-haiku-5-5", "label": "Claude Haiku 5.5",
+                 "efforts": ["low"], "effort": "low"}]}]);
+    }
     json!({"result": {"kinds": [
-        kind("claude", "Claude Code", "Claude subscription"),
+        claude,
         kind("agy", "agy", "Google"),
         kind("codex", "Codex", "ChatGPT"),
         kind("copilot", "Copilot", "GitHub"),
@@ -1840,6 +1860,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-groups-failed"
             | "agents-groups-edit"
             | "agents-groups-edit-model"
+            | "agents-groups-edit-list"
             | "agents-routing"
             | "agents-routing-new"
             | "agents-routing-edit"
@@ -2858,6 +2879,55 @@ pub(crate) fn search_words() -> Option<&'static str> {
 
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
+/// A time so many minutes ago, as the yard writes one.
+fn minutes_ago(minutes: i64) -> String {
+    (chrono::Utc::now() - chrono::Duration::minutes(minutes))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// What a yard that keeps lists of models answers `Providers` in the states
+/// of them: opencode, whose list has two subscriptions and a model with one
+/// level, and Codex, each with the levels a model takes; the yardmaster on
+/// `kind` and `model`.
+fn listing_shot(kind: &str, model: &str) -> String {
+    let harness = |word: &str, label: &str, efforts: Value, rows: Value| {
+        let crew = match word == kind {
+            true => json!([{"name": "yardmaster", "model": model, "provider": word}]),
+            false => json!([]),
+        };
+        json!({"kind": word, "label": label, "provider": label, "in_use": word == kind,
+            "installed": true, "signed_in": "jo", "burns": word, "groups": [], "crew": crew,
+            "models": [], "models_unknown": "not asked", "efforts": efforts,
+            "presets": [{"label": "Full access", "strong": true,
+                "args": ["--dangerously-skip-permissions"],
+                "description": "It runs every command with no sandbox and never asks."}],
+            "lists": [{"new": true, "crew": ["yardmaster"], "read_at": minutes_ago(4),
+                       "rows": rows}]})
+    };
+    let row = |id: &str, label: &str, whose: &str| {
+        json!({"id": id, "label": label, "subscription": whose,
+               "efforts": ["low", "medium", "high"], "effort": "medium"})
+    };
+    let (claude, openai) = ("Claude subscription", "ChatGPT");
+    let mut mini = row("openai/gpt-5.5-mini", "GPT-5.5 mini", openai);
+    mini["efforts"] = json!(["medium"]);
+    json!({"result": {"kinds": [
+        harness("opencode", "opencode", json!(["low", "medium", "high"]), json!([
+            row("anthropic/claude-fable-5-2", "Claude Fable 5.2", claude),
+            row("openai/gpt-5.5", "GPT-5.5", openai),
+            row("anthropic/claude-opus-5-6", "Claude Opus 5.6", claude),
+            row("anthropic/claude-sonnet-5-6", "Claude Sonnet 5.6", claude),
+            mini,
+            row("openai/gpt-5.5-codex", "", openai)])),
+        harness("codex", "Codex", json!(["low", "medium", "high"]), json!([
+            {"id": "gpt-5.5", "label": "GPT-5.5",
+             "efforts": ["low", "medium", "high", "xhigh", "max"], "effort": "medium"},
+            {"id": "gpt-5.5-codex", "label": "GPT-5.5 Codex",
+             "efforts": ["low", "medium", "high", "xhigh"], "effort": "high"}]))],
+        "providers": [{"name": "codex", "label": "OpenAI"}]}})
+    .to_string()
+}
+
 /// The yard of the `crew-run` states: that of `crew`, whose yardmaster runs
 /// Claude Code's `claude-opus-5-6` at `high` and can be switched, with a
 /// session for the line and one for sam. In `crew-run-unknown` the yard can
@@ -2866,13 +2936,18 @@ pub(crate) fn search_words() -> Option<&'static str> {
 fn serve_crew_run(yard: &Yard, state: &str) {
     let waits = state == "crew-run-waits";
     let switch = json!({"at": "2026-10-13T09:41:00Z", "by": "jo"});
+    let (kind, model, effort) = match state {
+        "crew-run-models" => ("opencode", "anthropic/claude-opus-5-6", "high"),
+        "crew-run-efforts" => ("codex", "gpt-5.5", "max"),
+        _ => ("claude", "claude-opus-5-6", "high"),
+    };
     yard.answer(
         "Crew",
         &json!({"result": [
             {"name": "assembly", "enabled": true, "state": "stopped"},
             {"name": "yardmaster", "enabled": true, "state": "running",
              "status": if waits { "working" } else { "idle" },
-             "kind": "claude", "model": "claude-opus-5-6", "effort": "high",
+             "kind": kind, "model": model, "effort": effort,
              "switch": if waits { switch } else { Value::Null },
              "runs": {"args": ["--dangerously-skip-permissions"],
                 "fallback_model": "claude-sonnet-5-6",
@@ -2881,6 +2956,9 @@ fn serve_crew_run(yard: &Yard, state: &str) {
             {"name": "brakeman", "enabled": true, "state": "running", "status": "idle"}]})
         .to_string(),
     );
+    if matches!(state, "crew-run-models" | "crew-run-efforts") {
+        return yard.answer("Providers", &listing_shot(kind, model));
+    }
     let burns = match state {
         "crew-run-unknown" => "",
         _ => "codex",
@@ -3405,6 +3483,7 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-groups-failed"
         | "agents-groups-edit"
         | "agents-groups-edit-model"
+        | "agents-groups-edit-list"
         | "agents-routing"
         | "agents-routing-new"
         | "agents-routing-edit"
@@ -3562,7 +3641,7 @@ fn populate(yard: &Yard, state: &str) {
                         | "agents-routing-delete"
                 )
             {
-                yard.answer("Providers", &frame_providers_shot());
+                yard.answer("Providers", &frame_providers_shot(state));
                 yard.answer("ProviderStatus", &frame_status_shot());
             } else if state.starts_with("agents") {
                 yard.answer("Providers", &providers_shot(state));
@@ -3583,7 +3662,8 @@ fn populate(yard: &Yard, state: &str) {
                 | "agents-groups-menu"
                 | "agents-groups-failed"
                 | "agents-groups-edit"
-                | "agents-groups-edit-model" => {
+                | "agents-groups-edit-model"
+                | "agents-groups-edit-list" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &routes_shot());
                 }
@@ -8481,6 +8561,7 @@ mod tests {
                 | "agents-groups-failed"
                 | "agents-groups-edit"
                 | "agents-groups-edit-model"
+                | "agents-groups-edit-list"
                 | "agents-routing"
                 | "agents-routing-new"
                 | "agents-routing-edit"
@@ -9146,6 +9227,18 @@ mod tests {
                     assert_eq!(prompt.digest.len(), 64, "{state}");
                     assert!(prompt.text.lines().count() > 30, "{state}");
                     assert_eq!(loaded.operator, "jo", "{state}");
+                }
+                "crew-run-models" | "crew-run-efforts" => {
+                    let member = loaded.crew.iter().find(|m| m.name == "yardmaster").unwrap();
+                    let providers = yard.client().providers_kept().unwrap();
+                    let place = crate::api::ListFor::Crew("yardmaster".into());
+                    let kind = providers.kinds.iter().find(|k| k.kind == member.kind);
+                    let lists = kind.unwrap().lists.as_ref().unwrap();
+                    let list = lists.iter().find(|list| list.is_for(&place)).unwrap();
+                    assert!(
+                        list.rows.iter().any(|row| row.id == member.model),
+                        "{state}"
+                    );
                 }
                 "crew-run" | "crew-run-menu" | "crew-run-harness" | "crew-run-switch"
                 | "crew-run-unknown" | "crew-run-waits" => {

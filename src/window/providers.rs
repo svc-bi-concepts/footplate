@@ -36,7 +36,7 @@ use super::yard::YardEntry;
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
-use crate::model::{self, Model, Need, ProviderStep, StepCard};
+use crate::model::{self, Model, ModelsSaid, Need, ProviderStep, StepCard};
 use crate::select;
 use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, mix};
 
@@ -406,16 +406,22 @@ pub(crate) fn crew(providers: &Providers) -> Vec<Use<'_>> {
 }
 
 /// Each harness has its own list and, where the yard kept an earlier
-/// list, its own quiet line under it.
-fn models_tip(kind: &ProviderKind) -> (String, Option<String>) {
-    let models = match (kind.models_unknown.is_empty(), kind.models.is_empty()) {
-        (false, _) => format!("not listed ({})", kind.models_unknown),
+/// list, or one login of several has none, its own quiet line under it.
+fn models_tip(kind: &ProviderKind, said: &ModelsSaid) -> (String, Option<String>) {
+    let models = match (said.why.is_empty(), said.names.is_empty()) {
+        _ if said.unread => "models not read yet".to_string(),
+        (_, false) => said.names.join(" \u{b7} "),
+        (false, true) => format!("not listed ({})", said.why),
         (true, true) => "none listed".to_string(),
-        (true, false) => kind.models.join(" \u{b7} "),
     };
-    let earlier = (!kind.models_earlier.is_empty())
-        .then(|| format!("models from an earlier read: {}", kind.models_earlier));
-    (format!("{}: {models}", label(kind)), earlier)
+    let under = match (said.why.is_empty(), said.earlier.is_empty()) {
+        (false, _) if !said.names.is_empty() => {
+            Some(format!("not listed for every login: {}", said.why))
+        }
+        (_, false) => Some(format!("models from an earlier read: {}", said.earlier)),
+        _ => None,
+    };
+    (format!("{}: {models}", label(kind)), under)
 }
 
 /// The quiet line under the bands: the kinds not in use that the yard
@@ -492,7 +498,7 @@ pub(crate) fn needs_by_block<'n, 'a>(
                         .collect()
                 })
                 .unwrap_or_default(),
-            Need::ModelsUnknown(kind) => stands_in(providers, kind)
+            Need::ModelsUnknown { kind, .. } => stands_in(providers, kind)
                 .into_iter()
                 .map(|(key, _)| key)
                 .collect(),
@@ -544,7 +550,7 @@ pub(crate) fn need_head<'a>(need: &Need<'a>, providers: &'a Providers) -> &'a st
             .find(|known| known.kind == *kind)
             .map_or(*kind, label),
         Need::UsedUp { provider, .. } => provider_label(providers, provider),
-        Need::ModelsUnknown(kind) => label(kind),
+        Need::ModelsUnknown { kind, .. } => label(kind),
     }
 }
 
@@ -619,7 +625,7 @@ where
 
 /// How long ago a time was, in the window's short words: `now`, `5m ago`,
 /// `2h ago`, `3d ago`. Nothing for a time that cannot be read.
-fn ago<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
+pub(crate) fn ago<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
 where
     Tz::Offset: Display,
 {
@@ -793,8 +799,8 @@ where
                 until => format!("{window} used up until {until}"),
             }
         }
-        Need::ModelsUnknown(kind) => {
-            format!("{} lists no models: {}", label(kind), kind.models_unknown)
+        Need::ModelsUnknown { kind, why } => {
+            format!("{} lists no models: {why}", label(kind))
         }
     }
 }
@@ -814,7 +820,7 @@ fn need_key(need: &Need) -> String {
             true => format!("used up {provider} {window}"),
             false => format!("used up {provider} {window} {model}"),
         },
-        Need::ModelsUnknown(kind) => kind.kind.clone(),
+        Need::ModelsUnknown { kind, .. } => kind.kind.clone(),
     }
 }
 
@@ -1391,7 +1397,7 @@ fn band_lamp(needs: &[&Need], red: bool, off: bool) -> Lamp {
     if red
         || needs
             .iter()
-            .any(|need| !matches!(need, Need::ModelsUnknown(_)))
+            .any(|need| !matches!(need, Need::ModelsUnknown { .. }))
     {
         Lamp::Failed
     } else if !needs.is_empty() {
@@ -1405,7 +1411,7 @@ fn band_lamp(needs: &[&Need], red: bool, off: bool) -> Lamp {
 
 pub(crate) fn cause_color(first: Option<&Need>, palette: Palette) -> Rgba {
     match first {
-        Some(Need::ModelsUnknown(_)) => palette.text_accent,
+        Some(Need::ModelsUnknown { .. }) => palette.text_accent,
         _ => mix(palette.warn, 0.75, palette.text),
     }
 }
@@ -1451,7 +1457,7 @@ where
     let head = row.head.to_string();
     let named = |what: &str| format!("providers {what} {head}");
     let first = row.needs.first().copied();
-    let warning = matches!(first, Some(Need::ModelsUnknown(_)));
+    let warning = matches!(first, Some(Need::ModelsUnknown { .. }));
     let cause = (!row.needs.is_empty()).then(|| cause_line(&row.needs, providers, now));
     let mut under = div()
         .min_w_0()
@@ -1487,7 +1493,7 @@ where
         (Some(cause), _) => Some((
             named("cause"),
             match first {
-                Some(need @ Need::ModelsUnknown(_)) => need_words(need, providers, now),
+                Some(need @ Need::ModelsUnknown { .. }) => need_words(need, providers, now),
                 _ => cause_parts(cause).into_iter().next().unwrap_or_default(),
             },
         )),
@@ -2013,13 +2019,16 @@ where
 /// lists none, under the pointer.
 fn harness_cell(
     row: &Ledger<'_>,
+    model: &Model,
     mono: Option<&SharedString>,
     palette: Palette,
 ) -> Option<Stateful<Div>> {
     let block = row.block?;
     let labels: Vec<&str> = block.kinds.iter().map(|kind| label(kind)).collect();
     let whole = labels.join(", ");
-    let tip: Vec<_> = block.kinds.iter().map(|kind| models_tip(kind)).collect();
+    let tip: Vec<_> = (block.kinds.iter())
+        .map(|kind| models_tip(kind, &model.models_said(kind)))
+        .collect();
     let selector = format!("providers harness {}", row.head);
     let cell = div();
     #[cfg(all(debug_assertions, unix))]
@@ -2600,7 +2609,7 @@ pub(crate) fn providers_available(
                     .mr(px(BAND_GAP)),
                 )
                 .child(usage_cell(row, narrow, &now, mono.as_ref(), palette));
-            if let Some(harness) = harness_cell(row, mono.as_ref(), palette) {
+            if let Some(harness) = harness_cell(row, model, mono.as_ref(), palette) {
                 line = line.child(harness);
             }
             line = line.child(band_end(
@@ -2751,6 +2760,17 @@ mod tests {
             model: model.into(),
             provider: provider.into(),
             routed: true,
+            unlisted: Vec::new(),
+        }
+    }
+
+    /// What the model says a kind of an older yard lists.
+    fn said(kind: &ProviderKind) -> ModelsSaid {
+        ModelsSaid {
+            names: kind.models.clone(),
+            why: kind.models_unknown.clone(),
+            earlier: kind.models_earlier.clone(),
+            ..ModelsSaid::default()
         }
     }
 
@@ -3485,10 +3505,10 @@ mod tests {
         // The models stand beside the label as they are typed, with no
         // word before them.
         let listed = "Claude Code: fable \u{b7} opus \u{b7} sonnet".to_string();
-        assert_eq!(models_tip(&claude), (listed.clone(), None));
+        assert_eq!(models_tip(&claude, &said(&claude)), (listed.clone(), None));
         claude.models_earlier = "list timed out".into();
         assert_eq!(
-            models_tip(&claude),
+            models_tip(&claude, &said(&claude)),
             (
                 listed,
                 Some("models from an earlier read: list timed out".into())
@@ -3499,7 +3519,7 @@ mod tests {
         claude.models.clear();
         claude.models_unknown = "claude: not signed in".into();
         assert_eq!(
-            models_tip(&claude),
+            models_tip(&claude, &said(&claude)),
             (
                 "Claude Code: not listed (claude: not signed in)".to_string(),
                 None
@@ -3508,8 +3528,30 @@ mod tests {
         // Listed, and none: said as that.
         claude.models_unknown.clear();
         assert_eq!(
-            models_tip(&claude),
+            models_tip(&claude, &said(&claude)),
             ("Claude Code: none listed".to_string(), None)
+        );
+        // A yard that keeps lists names them, or says that none was read yet
+        // or that one login's has none.
+        let unread = ModelsSaid {
+            unread: true,
+            ..ModelsSaid::default()
+        };
+        assert_eq!(
+            models_tip(&claude, &unread),
+            ("Claude Code: models not read yet".to_string(), None)
+        );
+        let some = ModelsSaid {
+            names: vec!["Opus".into()],
+            why: "not signed in".into(),
+            ..ModelsSaid::default()
+        };
+        assert_eq!(
+            models_tip(&claude, &some),
+            (
+                "Claude Code: Opus".to_string(),
+                Some("not listed for every login: not signed in".into())
+            )
         );
         // A yard that sent no label is named by the kind.
         assert_eq!(label(&kind("codex", "", "OpenAI", true)), "codex");
@@ -3917,14 +3959,18 @@ mod tests {
         assert_eq!(words(today), "5h used up until 14:21");
         let mut silent = kind("opencode", "opencode", "", true);
         silent.models_unknown = "list timed out".into();
+        let silent_need = || Need::ModelsUnknown {
+            kind: &silent,
+            why: "list timed out".into(),
+        };
         assert_eq!(
-            words(Need::ModelsUnknown(&silent)),
+            words(silent_need()),
             "opencode lists no models: list timed out"
         );
 
         // The rows are keyed by what they are about: the old rows by their
         // kind, as before.
-        assert_eq!(need_key(&Need::ModelsUnknown(&silent)), "opencode");
+        assert_eq!(need_key(&silent_need()), "opencode");
         assert_eq!(need_key(&signed_out("codex", "")), "signed out codex");
         assert_eq!(need_key(&used_up("claude", "5h", "")), "used up claude 5h");
         assert_eq!(
@@ -3944,10 +3990,7 @@ mod tests {
             need_head(&used_up("moonshot", "5h", ""), &providers),
             "moonshot"
         );
-        assert_eq!(
-            need_head(&Need::ModelsUnknown(&silent), &providers),
-            "opencode"
-        );
+        assert_eq!(need_head(&silent_need(), &providers), "opencode");
         // Under the name a cause stands a line for each of its parts, none
         // wrapped; gpui's `truncate()` ends a long part where the block ends.
         assert_eq!(
@@ -4020,7 +4063,10 @@ mod tests {
             used_up("google"),
             // Burned by no use: a row of its own.
             used_up("moonshot"),
-            Need::ModelsUnknown(silent),
+            Need::ModelsUnknown {
+                kind: silent,
+                why: "no lister".into(),
+            },
         ];
         let blocks = blocks(&providers);
         let heads: Vec<&str> = blocks.iter().map(Block::head).collect();

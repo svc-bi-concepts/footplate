@@ -9,6 +9,9 @@
 //! edit with the plan given back whole. The rules are plain functions of
 //! what the yard answered, tested with no screen.
 
+use std::fmt::Display;
+
+use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
     AnyElement, Context, Div, FocusHandle, Focusable, FontWeight, Window, div, prelude::*, px, rems,
 };
@@ -23,10 +26,12 @@ use super::agents::{
     model_choices, save_failed_words,
 };
 use super::keys::{CREW_RUN_CONTEXT, SECONDARY};
-use super::providers::{label, provider_label};
+use super::providers::{ago, label, provider_label};
 use super::ui::{Choice, Picker, select as kit_select, text_measured};
-use crate::api::{CrewChange, CrewLogin, CrewMember, CrewRuns, ProviderKind, Providers};
-use crate::model::{Effect, Model, line_too_old};
+use crate::api::{
+    CrewChange, CrewLogin, CrewMember, CrewRuns, ListFor, ModelRow, ProviderKind, Providers,
+};
+use crate::model::{Effect, Model, PlaceList, line_too_old};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
 
@@ -44,6 +49,25 @@ const NOT_KNOWN: &str = "not known";
 
 /// What stands for an account the yard cannot read.
 const ACCOUNT_NOT_KNOWN: &str = "account not known";
+
+/// What stands beside a setting that the list of its models lacks, a model's
+/// own effort, and under a list that is not read yet.
+const NOT_IN_LIST: &str = "not in the list";
+const OWN_LEVEL: &str = "the model's own";
+const READING: &str = "reading the list\u{2026}";
+
+/// Presses `keys` for a shot, once the menu or the popover it opened has
+/// taken the keys, as the next frame makes it.
+#[cfg(debug_assertions)]
+fn pose_keys(keys: &'static [&'static str], window: &mut Window) {
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |window, cx| {
+            for key in keys {
+                window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+            }
+        })
+    });
+}
 
 /// The flags of a member that are no preset's, over the flags themselves.
 const OWN_FLAGS: &str = "own flags";
@@ -232,23 +256,220 @@ fn setting_words(value: &str) -> String {
     }
 }
 
-/// What a kind's models list offers, with the harness's default first: what
-/// its agent lists, or what its harness file offers where it lists none.
-/// `current` stands in it though neither has it.
-pub(crate) fn models_of(kind: Option<&ProviderKind>, current: &str) -> Vec<String> {
-    let listed = kind.map_or(&[][..], |kind| match kind.models.is_empty() {
-        true => &kind.offers[..],
-        false => &kind.models[..],
-    });
-    model_choices(current, listed)
+/// One choice of a list of models or of efforts: the value the setting
+/// takes, empty for the harness's default, what a person reads, and what
+/// stands fainter beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Offer {
+    pub value: String,
+    pub words: String,
+    pub note: Option<String>,
 }
 
-/// What a kind's efforts list offers; nothing for a kind that takes none.
-pub(crate) fn efforts_of(kind: Option<&ProviderKind>, current: &str) -> Vec<String> {
-    match kind.and_then(|kind| kind.efforts.as_deref()) {
-        Some(efforts) if !efforts.is_empty() => model_choices(current, efforts),
-        _ => Vec::new(),
+impl Offer {
+    fn of(value: &str) -> Offer {
+        Offer {
+            value: value.to_string(),
+            words: setting_words(value),
+            note: None,
+        }
     }
+
+    fn noted(self, note: Option<&str>) -> Offer {
+        Offer {
+            note: note.map(str::to_string),
+            ..self
+        }
+    }
+}
+
+/// The models `place` can be given of `kind`, for a crew member's menu and
+/// popover and a group's Edit panel alike, and the line under them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Models {
+    pub rows: Vec<Offer>,
+    /// When the list was read, why there is none, or that it is being read.
+    pub line: Option<String>,
+    /// What the line says with its time as the yard wrote it, which changes
+    /// only with the list, where "4m ago" changes by itself.
+    pub read: String,
+}
+
+/// What a list of `place`'s models offers, with the harness's default first
+/// and `current` after it where the list lacks it, marked where the yard says
+/// so: the rows of the list that names `place`, those of one subscription
+/// together, or what the harness file offers where there are none. While no
+/// list names `place` yet it says so, and never shows another's. A yard that
+/// keeps no lists has the one the kind's agent gave.
+pub(crate) fn models_for<Tz: TimeZone>(
+    model: &Model,
+    kind: Option<&ProviderKind>,
+    place: &ListFor,
+    current: &str,
+    now: &DateTime<Tz>,
+) -> Models
+where
+    Tz::Offset: Display,
+{
+    let plain = |listed: &[String]| -> Vec<Offer> {
+        (model_choices(current, listed).iter())
+            .map(|value| Offer::of(value))
+            .collect()
+    };
+    let Some(kind) = kind else {
+        // The yard's kinds are not read yet, or could not be.
+        let line = match (model.providers(), model.keeps_lists()) {
+            (None, None | Some(true)) => match model.providers_notice() {
+                Some(why) => Some(why.to_string()),
+                None => Some(READING.to_string()),
+            },
+            _ => None,
+        };
+        return Models {
+            rows: plain(&[]),
+            line,
+            read: String::new(),
+        };
+    };
+    match model.place_list(kind, place) {
+        PlaceList::Older => Models {
+            rows: plain(match kind.models.is_empty() {
+                true => &kind.offers,
+                false => &kind.models,
+            }),
+            ..Models::default()
+        },
+        PlaceList::Reading => Models {
+            rows: plain(&[]),
+            line: Some(READING.to_string()),
+            read: String::new(),
+        },
+        PlaceList::NoRows(why) => Models {
+            rows: plain(&kind.offers),
+            line: Some(match why.is_empty() {
+                true => "no models listed".to_string(),
+                false => format!("not listed: {why}"),
+            }),
+            read: why.to_string(),
+        },
+        PlaceList::Rows { list, failed } => {
+            let mut rows = vec![Offer::of("")];
+            if !current.is_empty() && !list.rows.iter().any(|row| row.id == current) {
+                let lacks = model.unlisted(kind, place, current, "model");
+                rows.push(Offer::of(current).noted(lacks.then_some(NOT_IN_LIST)));
+            }
+            let mut whose: Vec<&str> = Vec::new();
+            for row in &list.rows {
+                if !whose.contains(&row.subscription.as_str()) {
+                    whose.push(&row.subscription);
+                }
+            }
+            for whose in whose {
+                rows.extend(
+                    (list.rows.iter())
+                        .filter(|row| row.subscription == whose)
+                        .map(|row| Offer {
+                            value: row.id.clone(),
+                            words: row.name().to_string(),
+                            note: (!whose.is_empty()).then(|| whose.to_string()),
+                        }),
+                );
+            }
+            let mut line = format!("list read {}", ago(&list.read_at, now));
+            let why = failed.or((!list.unknown.is_empty()).then_some(&list.unknown));
+            if let Some(why) = why {
+                line.push_str(&format!(" \u{b7} the last read failed: {why}"));
+            }
+            Models {
+                rows,
+                line: Some(line),
+                read: format!("{}\n{}", list.read_at, why.map_or("", |why| why)),
+            }
+        }
+    }
+}
+
+/// The line under a Select of models ([`Models::line`]).
+pub(crate) fn list_line(selector: &'static str, words: String, palette: Palette) -> Div {
+    div()
+        .debug_selector(move || selector.to_string())
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .child(text_measured(selector, words))
+}
+
+/// The row of `chosen` in `place`'s list, where the yard keeps one.
+fn listed_row<'a>(
+    model: &'a Model,
+    kind: &'a ProviderKind,
+    place: &ListFor,
+    chosen: &str,
+) -> Option<&'a ModelRow> {
+    match model.place_list(kind, place) {
+        PlaceList::Rows { list, .. } => list.rows.iter().find(|row| row.id == chosen),
+        _ => None,
+    }
+}
+
+/// The efforts the model `chosen` takes: its own, else the kind's.
+fn levels<'a>(kind: &'a ProviderKind, row: Option<&'a ModelRow>) -> &'a [String] {
+    match row {
+        Some(row) if !row.efforts.is_empty() => &row.efforts,
+        _ => kind.efforts.as_deref().unwrap_or_default(),
+    }
+}
+
+/// What a list of the efforts of the model `chosen` offers, with `current`
+/// after the default where the model lacks it, and the model's own default
+/// marked. Nothing for a kind that takes none, nor for a model that has one
+/// level and runs at it: the model was the choice.
+pub(crate) fn efforts_for(
+    model: &Model,
+    kind: Option<&ProviderKind>,
+    place: &ListFor,
+    chosen: &str,
+    current: &str,
+) -> Vec<Offer> {
+    let Some(kind) = kind else {
+        return Vec::new();
+    };
+    let row = listed_row(model, kind, place, chosen);
+    let levels = levels(kind, row);
+    let own = row.map_or("", |row| row.effort.as_str());
+    let fixed = matches!(levels, [only] if only == own && (current.is_empty() || current == own));
+    if levels.is_empty() || fixed {
+        return Vec::new();
+    }
+    let lacks = !levels.iter().any(|level| level == current)
+        && model.unlisted(kind, place, chosen, "effort");
+    (model_choices(current, levels).iter())
+        .map(|level| {
+            let note = match level.as_str() {
+                "" => None,
+                level if level == own => Some(OWN_LEVEL),
+                level if level == current && lacks => Some(NOT_IN_LIST),
+                _ => None,
+            };
+            Offer::of(level).noted(note)
+        })
+        .collect()
+}
+
+/// Whether the model `chosen` can be left at `effort`: one that lacks it
+/// goes back to its default. A yard that keeps no lists does not say which
+/// model takes which.
+pub(crate) fn keeps_effort(
+    model: &Model,
+    kind: Option<&ProviderKind>,
+    place: &ListFor,
+    chosen: &str,
+    effort: &str,
+) -> bool {
+    let Some(kind) = kind.filter(|kind| kind.lists.is_some() && !effort.is_empty()) else {
+        return true;
+    };
+    let levels = levels(kind, listed_row(model, kind, place, chosen));
+    levels.is_empty() || levels.iter().any(|level| level == effort)
 }
 
 /// The kinds the member can be moved to: those on the yard's machine, with
@@ -359,6 +580,18 @@ pub(crate) fn run_rows(plan: &CrewChange, providers: &Providers) -> Vec<RunRow> 
             provider_words(&plan.is.provider, providers),
         ),
     ];
+    // An effort the new model lacks went with the old one, and its Select
+    // may be gone with it. A new harness takes the effort in any case.
+    if plan.was.kind == plan.is.kind && plan.is.effort.is_empty() {
+        rows.extend((!plan.was.effort.is_empty()).then(|| {
+            row(
+                "effort".to_string(),
+                "Effort",
+                Some(plan.was.effort.clone()),
+                HARNESS_DEFAULT.to_string(),
+            )
+        }));
+    }
     rows.extend(plan.is.logins.iter().map(|login| {
         let whose = match login.user.is_empty() {
             true => "line session".to_string(),
@@ -441,6 +674,23 @@ impl RunDraft {
 
     fn moves_kind(&self) -> bool {
         self.read.kind != self.now.kind
+    }
+
+    fn place(&self) -> ListFor {
+        ListFor::Crew(self.crew.clone())
+    }
+
+    /// The efforts of the model picked. The member's own stands in them
+    /// beside its own model alone.
+    fn efforts(&self, model: &Model, kind: Option<&ProviderKind>) -> Vec<Offer> {
+        // A yard that keeps no lists says nothing of one model's efforts.
+        let older = kind.is_some_and(|kind| kind.lists.is_none());
+        let own = !self.moves_kind() && (older || self.now.model == self.read.model);
+        let current = match own {
+            true => self.read.effort.as_str(),
+            false => "",
+        };
+        efforts_for(model, kind, &self.place(), &self.now.model, current)
     }
 
     /// Whether the new kind's permissions are still to be picked: the yard
@@ -591,8 +841,9 @@ impl Footplate {
     }
 
     /// The control pressed, or its key: the menu opens at once from what
-    /// was last read, and the yard's harnesses are read again behind it,
-    /// which can take many seconds.
+    /// was last read, and the list of the member's models is asked for behind
+    /// it, which can take many seconds. A yard that keeps no lists reads all
+    /// its harnesses again.
     pub(crate) fn toggle_run_menu(&mut self, by_key: bool, cx: &mut Context<Self>) {
         let Some(name) = self.run_shown().map(|member| member.name.clone()) else {
             return;
@@ -605,9 +856,15 @@ impl Footplate {
         self.crew_run = None;
         self.providers_menu = Some(menu_key(&name));
         self.menu_select_first = by_key;
-        if !(self.model.as_ref()).is_some_and(|model| model.providers_asking()) {
-            self.change(cx, Model::ask_providers);
-        }
+        self.change(cx, |model| match model.keeps_lists() {
+            Some(false) if model.providers_asking() => Vec::new(),
+            Some(false) => model.ask_providers(),
+            _ => {
+                let kind = (model.crew_run_offered(&name).zip(model.providers()))
+                    .map(|(member, providers)| settings_of(member, providers).kind);
+                model.ask_model_list(&kind.unwrap_or_default(), ListFor::Crew(name))
+            }
+        });
         cx.notify();
     }
 
@@ -618,9 +875,12 @@ impl Footplate {
         let member = self
             .run_shown()
             .filter(|member| key == menu_key(&member.name))?;
-        let providers = self.model.as_ref()?.providers()?;
+        let model = self.model.as_ref()?;
+        let providers = model.providers()?;
         let run = settings_of(member, providers);
         let kind = kind_of(&run.kind, providers);
+        let place = ListFor::Crew(member.name.clone());
+        let models = models_for(model, kind, &place, &run.model, &Utc::now());
         let entry = |pick: RunPick, value: &str, words: String, checked: bool| {
             let (crew, value) = (member.name.clone(), value.to_string());
             MenuEntry {
@@ -641,9 +901,15 @@ impl Footplate {
                 },
             }
         };
-        let list = |pick: RunPick, values: Vec<String>, current: &str| -> Vec<MenuEntry> {
-            (values.iter())
-                .map(|value| entry(pick, value, setting_words(value), value == current))
+        let offered = |pick: RunPick, offer: &Offer, current: &str| {
+            let checked = offer.value == current;
+            let mut entry = entry(pick, &offer.value, offer.words.clone(), checked);
+            entry.more.note = offer.note.clone();
+            entry
+        };
+        let list = |pick: RunPick, offers: &[Offer], current: &str| -> Vec<MenuEntry> {
+            (offers.iter())
+                .map(|offer| offered(pick, offer, current))
                 .collect()
         };
         let side = |label: &str, separated: bool, under: Vec<MenuEntry>| MenuEntry {
@@ -658,24 +924,33 @@ impl Footplate {
                 ..MenuMore::default()
             },
         };
-        let mut entries = vec![entry(
-            RunPick::Model,
-            &run.model,
-            setting_words(&run.model),
-            true,
-        )];
-        let efforts = list(RunPick::Effort, efforts_of(kind, &run.effort), &run.effort);
+        let stands = (models.rows.iter())
+            .find(|offer| offer.value == run.model)
+            .cloned()
+            .unwrap_or_else(|| Offer::of(&run.model));
+        let mut entries = vec![offered(RunPick::Model, &stands, &run.model)];
+        let efforts = efforts_for(model, kind, &place, &run.model, &run.effort);
+        let efforts = list(RunPick::Effort, &efforts, &run.effort);
         if !efforts.is_empty() {
             // The kit's row of a side list holds one text, so the level
             // stands in it, after the word.
             let words = format!("Effort\u{2003}{}", setting_words(&run.effort));
             entries.push(side(&words, true, efforts));
         }
-        entries.push(side(
-            "More models",
-            true,
-            list(RunPick::Model, models_of(kind, &run.model), &run.model),
-        ));
+        let mut more = list(RunPick::Model, &models.rows, &run.model);
+        more.extend(models.line.map(|words| MenuEntry {
+            selector: format!("{RUN} models line"),
+            label: words,
+            separated: true,
+            danger: false,
+            disabled: true,
+            act: Box::new(|_, _, _| {}),
+            more: MenuMore {
+                line: Some(models.read),
+                ..MenuMore::default()
+            },
+        }));
+        entries.push(side("More models", true, more));
         let kinds = (harnesses(providers, &run.kind).into_iter())
             .map(|kind| {
                 let mut entry = entry(
@@ -725,12 +1000,38 @@ impl Footplate {
             at: None,
         };
         draft.pick(pick, value);
-        if draft.now == draft.read {
+        self.crew_run = Some(draft);
+        self.settle_crew_run(pick, cx);
+        if (self.crew_run.as_ref()).is_some_and(|draft| draft.now == draft.read) {
+            self.crew_run = None;
             return;
         }
-        self.crew_run = Some(draft);
         window.focus(&focus, cx);
         self.plan_crew_run(cx);
+    }
+
+    /// What a pick brings with it: a model that lacks the effort now set puts
+    /// it back to the default, and a harness has its list of models for this
+    /// member asked for.
+    fn settle_crew_run(&mut self, pick: RunPick, cx: &mut Context<Self>) {
+        let Some((draft, model)) = self.crew_run.as_mut().zip(self.model.as_ref()) else {
+            return;
+        };
+        match pick {
+            RunPick::Model => {
+                let kind = (model.providers()).and_then(|all| kind_of(&draft.now.kind, all));
+                let (chosen, effort) = (&draft.now.model, &draft.now.effort);
+                let own = draft.now == draft.read;
+                if !own && !keeps_effort(model, kind, &draft.place(), chosen, effort) {
+                    draft.now.effort.clear();
+                }
+            }
+            RunPick::Harness => {
+                let (kind, place) = (draft.now.kind.clone(), draft.place());
+                self.change(cx, |model| model.ask_model_list(&kind, place));
+            }
+            _ => {}
+        }
     }
 
     /// A pick in the popover: what will run is asked again. Nothing while a
@@ -742,8 +1043,10 @@ impl Footplate {
         };
         draft.pick(pick, value);
         draft.said = None;
-        let stands =
-            !draft.planning && (draft.plan.as_ref()).is_some_and(|(edit, _)| *edit == draft.edit());
+        self.settle_crew_run(pick, cx);
+        let stands = (self.crew_run.as_ref()).is_some_and(|draft| {
+            !draft.planning && (draft.plan.as_ref()).is_some_and(|(edit, _)| *edit == draft.edit())
+        });
         if !stands {
             self.plan_crew_run(cx);
         }
@@ -906,16 +1209,17 @@ impl Footplate {
 
     /// The popover's Selects that stand now, in order.
     fn run_picks(&self) -> Vec<RunPick> {
-        let Some((draft, providers)) =
-            (self.crew_run.as_ref()).zip(self.model.as_ref().and_then(|model| model.providers()))
-        else {
+        let Some((draft, model)) = self.crew_run.as_ref().zip(self.model.as_ref()) else {
+            return Vec::new();
+        };
+        let Some(providers) = model.providers() else {
             return Vec::new();
         };
         let kind = kind_of(&draft.now.kind, providers);
         (PICKS.into_iter())
             .filter(|pick| match pick {
                 RunPick::Harness | RunPick::Model => true,
-                RunPick::Effort => !efforts_of(kind, &draft.now.effort).is_empty(),
+                RunPick::Effort => !draft.efforts(model, kind).is_empty(),
                 RunPick::Preset => {
                     draft.moves_kind() && kind.is_some_and(|kind| !kind.presets.is_empty())
                 }
@@ -1017,14 +1321,16 @@ impl Footplate {
             "crew-run-menu" => self.toggle_run_menu(true, cx),
             "crew-run-harness" => {
                 self.toggle_run_menu(true, cx);
-                // The menu takes the keys as the next frame makes it.
-                window.on_next_frame(|window, _| {
-                    window.on_next_frame(|window, cx| {
-                        for key in ["down", "down", "down", "enter"] {
-                            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
-                        }
-                    })
-                });
+                pose_keys(&["down", "down", "down", "enter"], window);
+            }
+            "crew-run-models" => {
+                self.toggle_run_menu(true, cx);
+                pose_keys(&["down", "down", "enter"], window);
+            }
+            "crew-run-efforts" => {
+                let model = "gpt-5.5-codex".to_string();
+                self.open_crew_run("yardmaster", RunPick::Model, model, window, cx);
+                pose_keys(&["tab", "tab", "tab", "enter"], window);
             }
             "crew-run-switch" | "crew-run-unknown" => {
                 self.open_crew_run("yardmaster", RunPick::Harness, "codex".into(), window, cx)
@@ -1033,24 +1339,42 @@ impl Footplate {
         }
     }
 
+    /// The models of the harness picked. The member's own stands in the list
+    /// of its own harness.
+    fn run_models(&self, draft: &RunDraft, model: &Model) -> Models {
+        let kind = (model.providers()).and_then(|all| kind_of(&draft.now.kind, all));
+        let current = match draft.moves_kind() {
+            true => "",
+            false => &draft.read.model,
+        };
+        models_for(model, kind, &draft.place(), current, &Utc::now())
+    }
+
     /// What a Select of the popover lists, and the value that stands picked:
     /// one no row has where nothing is.
-    fn run_choices(&self, pick: RunPick) -> Option<(RunPick, Vec<Choice>, String)> {
+    pub(crate) fn run_choices(&self, pick: RunPick) -> Option<(RunPick, Vec<Choice>, String)> {
         const NOTHING: &str = "\u{0}";
         let draft = self.crew_run.as_ref()?;
-        let providers = self.model.as_ref()?.providers()?;
+        let model = self.model.as_ref()?;
+        let providers = model.providers()?;
         let kind = kind_of(&draft.now.kind, providers);
-        // The member's own setting stands in the list of its own kind.
-        let own = |value: &str| match draft.moves_kind() {
-            true => String::new(),
-            false => value.to_string(),
-        };
         let choice = |value: &str, words: String| {
             let row = match value.is_empty() {
                 true => "default",
                 false => value,
             };
             Choice::new(value, words, format!("{} pick {row}", pick.field()))
+        };
+        let offered = |offers: Vec<Offer>| -> Vec<Choice> {
+            (offers.into_iter())
+                .map(|offer| {
+                    let row = choice(&offer.value, offer.words);
+                    match offer.note {
+                        Some(note) => row.whole_note(note),
+                        None => row,
+                    }
+                })
+                .collect()
         };
         let (choices, chosen) = match pick {
             RunPick::Harness => (
@@ -1066,15 +1390,11 @@ impl Footplate {
                 draft.now.kind.clone(),
             ),
             RunPick::Model => (
-                (models_of(kind, &own(&draft.read.model)).iter())
-                    .map(|value| choice(value, setting_words(value)))
-                    .collect(),
+                offered(self.run_models(draft, model).rows),
                 draft.now.model.clone(),
             ),
             RunPick::Effort => (
-                (efforts_of(kind, &own(&draft.read.effort)).iter())
-                    .map(|value| choice(value, setting_words(value)))
-                    .collect(),
+                offered(draft.efforts(model, kind)),
                 draft.now.effort.clone(),
             ),
             RunPick::Preset => (
@@ -1183,7 +1503,9 @@ impl Footplate {
     /// at the start of the frame.
     fn run_panel(&self, draft: &RunDraft, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let fields = self.crew_run_fields.as_ref()?;
-        let providers = self.model.as_ref()?.providers()?;
+        let model = self.model.as_ref()?;
+        let providers = model.providers()?;
+        let models_line = self.run_models(draft, model).line;
         let mono = select::mono(cx);
         let line = |label: &'static str, control: Div| {
             div()
@@ -1290,7 +1612,17 @@ impl Footplate {
             .children(
                 (picks.iter())
                     .filter(|pick| **pick != RunPick::Provider)
-                    .map(|pick| picker(*pick)),
+                    .flat_map(|pick| {
+                        // The kit's Select draws no line under its list.
+                        let under = models_line.clone().filter(|_| *pick == RunPick::Model);
+                        [
+                            Some(picker(*pick)),
+                            under.map(|words| {
+                                line("", list_line("crew switch models line", words, palette))
+                            }),
+                        ]
+                    })
+                    .flatten(),
             )
             .children(may.map(|words| {
                 line(
@@ -1430,6 +1762,135 @@ mod tests {
         }
     }
 
+    /// opencode as a yard that keeps lists answers it: one list for the
+    /// yardmaster, over two subscriptions, and another for the shaper.
+    fn listing() -> Providers {
+        serde_json::from_value(json!({"kinds": [
+            {"kind": "opencode", "label": "opencode", "installed": true, "signed_in": "jo",
+             "crew": [{"name": "yardmaster", "model": "gone/old", "effort": "max",
+                       "unlisted": ["model"]},
+                      {"name": "shaper", "model": "zai/glm-5"}],
+             "models": [], "models_unknown": "not asked", "offers": ["file/one"],
+             "efforts": ["low", "high"],
+             "lists": [
+                {"new": true, "crew": ["yardmaster"], "read_at": "2026-10-08T11:56:00Z",
+                 "rows": [
+                    {"id": "openai/gpt-5.5", "label": "GPT-5.5", "subscription": "OpenAI",
+                     "efforts": ["low", "medium", "high"], "effort": "medium"},
+                    {"id": "anthropic/opus", "label": "Opus", "subscription": "Anthropic"},
+                    {"id": "openai/gpt-5.5-pro", "subscription": "OpenAI",
+                     "efforts": ["high"], "effort": "high"}]},
+                {"crew": ["shaper"], "read_at": "2026-10-08T10:00:00Z", "unknown": "timed out",
+                 "rows": [{"id": "zai/glm-5"}]},
+                {"crew": ["signalman"], "unknown": "not signed in"}]}]}))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_member_is_offered_the_rows_of_its_own_list() {
+        let model = model_of(listing());
+        let kind = Some(&model.providers().unwrap().kinds[0]);
+        let models = |name: &str, current: &str| {
+            let models = models_for(&model, kind, &crew(name), current, &noon());
+            let rows: Vec<(String, String, String)> = (models.rows.into_iter())
+                .map(|row| (row.value, row.words, row.note.unwrap_or_default()))
+                .collect();
+            (rows, models.line.unwrap_or_default())
+        };
+        let row = |value: &str, words: &str, note: &str| {
+            (value.to_string(), words.to_string(), note.to_string())
+        };
+        // One subscription's stand together, in the yard's order, each by its
+        // label or, where it has none, its id. The model in use stays, and
+        // says that the list lacks it.
+        assert_eq!(
+            models("yardmaster", "gone/old"),
+            (
+                vec![
+                    row("", HARNESS_DEFAULT, ""),
+                    row("gone/old", "gone/old", "not in the list"),
+                    row("openai/gpt-5.5", "GPT-5.5", "OpenAI"),
+                    row("openai/gpt-5.5-pro", "openai/gpt-5.5-pro", "OpenAI"),
+                    row("anthropic/opus", "Opus", "Anthropic"),
+                ],
+                "list read 4m ago".to_string()
+            )
+        );
+        // Only the model the yard spoke of is marked.
+        assert_eq!(
+            models("yardmaster", "other").0[1],
+            row("other", "other", "")
+        );
+        // The other member's list is another, of an earlier read.
+        assert_eq!(
+            models("shaper", "zai/glm-5"),
+            (
+                vec![
+                    row("", HARNESS_DEFAULT, ""),
+                    row("zai/glm-5", "zai/glm-5", "")
+                ],
+                "list read 2h ago \u{b7} the last read failed: timed out".to_string()
+            )
+        );
+        // One with no rows says why, over what the harness file offers.
+        let file = vec![
+            row("", HARNESS_DEFAULT, ""),
+            row("file/one", "file/one", ""),
+        ];
+        assert_eq!(
+            models("signalman", ""),
+            (file, "not listed: not signed in".to_string())
+        );
+        // No list names this one: it is being read, and none is shown.
+        assert_eq!(
+            models("newcomer", ""),
+            (vec![row("", HARNESS_DEFAULT, "")], READING.to_string())
+        );
+    }
+
+    #[test]
+    fn the_efforts_are_the_models_own() {
+        let model = model_of(listing());
+        let kind = Some(&model.providers().unwrap().kinds[0]);
+        let place = crew("yardmaster");
+        let efforts = |chosen: &str, current: &str| -> Vec<(String, String)> {
+            (efforts_for(&model, kind, &place, chosen, current).into_iter())
+                .map(|offer| (offer.value, offer.note.unwrap_or_default()))
+                .collect()
+        };
+        let row = |value: &str, note: &str| (value.to_string(), note.to_string());
+        assert_eq!(
+            efforts("openai/gpt-5.5", ""),
+            vec![
+                row("", ""),
+                row("low", ""),
+                row("medium", "the model's own"),
+                row("high", ""),
+            ]
+        );
+        // A model that names none takes the kind's.
+        assert_eq!(
+            efforts("anthropic/opus", ""),
+            vec![row("", ""), row("low", ""), row("high", "")]
+        );
+        // One level that is its own is no choice, unless another is set.
+        assert!(efforts("openai/gpt-5.5-pro", "").is_empty());
+        assert!(efforts("openai/gpt-5.5-pro", "high").is_empty());
+        assert_eq!(
+            efforts("openai/gpt-5.5-pro", "low"),
+            vec![row("", ""), row("low", ""), row("high", "the model's own")]
+        );
+
+        let keeps = |chosen: &str, effort: &str| keeps_effort(&model, kind, &place, chosen, effort);
+        assert!(keeps("openai/gpt-5.5", "medium") && keeps("anthropic/opus", "low"));
+        assert!(!keeps("anthropic/opus", "medium") && !keeps("openai/gpt-5.5-pro", "low"));
+        assert!(keeps("openai/gpt-5.5-pro", ""));
+        // An older yard says nothing of what one model takes.
+        let older = providers();
+        let claude = kind_of("claude", &older);
+        assert!(keeps_effort(&model, claude, &place, "opus", "max"));
+    }
+
     #[test]
     fn an_edit_carries_what_changed_and_a_new_harness_its_permissions() {
         let read = run("claude", "opus", "high");
@@ -1470,16 +1931,56 @@ mod tests {
         assert_eq!(words(member("odd", "", "")), pair("odd", ""));
     }
 
+    /// The operator's model once the yard has answered `providers`.
+    fn model_of(providers: Providers) -> Model {
+        let state = crate::model::State {
+            me: "jo".into(),
+            operator: "jo".into(),
+            ..Default::default()
+        };
+        let (mut model, _) = Model::new(state, crate::model::Mode::Chat, None);
+        model.ask_providers();
+        model.providers_kept(1, Ok(providers));
+        model
+    }
+
+    fn noon() -> DateTime<Utc> {
+        "2026-10-08T12:00:00Z".parse().unwrap()
+    }
+
+    fn crew(name: &str) -> ListFor {
+        ListFor::Crew(name.into())
+    }
+
+    /// The values a list offers, for a yard that has no more of them.
+    fn values(offers: &[Offer]) -> Vec<&str> {
+        offers.iter().map(|offer| offer.value.as_str()).collect()
+    }
+
     #[test]
     fn the_lists_offer_what_the_kind_takes_and_the_harness_default() {
         let providers = providers();
-        let claude = kind_of("claude", &providers);
-        let codex = kind_of("codex", &providers);
-        assert_eq!(models_of(claude, "opus"), vec!["", "fable", "opus"]);
+        let mut model = model_of(Providers::default());
+        model.providers_read(2, providers.clone());
+        let place = crew("yardmaster");
+        let models = |kind: &str, current: &str| {
+            let kind = kind_of(kind, &providers);
+            let models = models_for(&model, kind, &place, current, &noon());
+            // An older yard's rows are ids alone, with no line under them.
+            assert_eq!(models.line, None);
+            assert!(models.rows.iter().all(|offer| offer.note.is_none()));
+            let ids = models.rows.iter().map(|offer| offer.value.clone());
+            ids.collect::<Vec<_>>()
+        };
+        let efforts = |kind: &str, current: &str| {
+            let kind = kind_of(kind, &providers);
+            efforts_for(&model, kind, &place, "opus", current)
+        };
+        assert_eq!(models("claude", "opus"), vec!["", "fable", "opus"]);
         // One that lists none offers its harness file's.
-        assert_eq!(models_of(codex, ""), vec!["", "gpt-5.5"]);
-        assert_eq!(efforts_of(claude, ""), vec!["", "low", "high"]);
-        assert!(efforts_of(codex, "").is_empty());
+        assert_eq!(models("codex", ""), vec!["", "gpt-5.5"]);
+        assert_eq!(values(&efforts("claude", "")), vec!["", "low", "high"]);
+        assert!(efforts("codex", "").is_empty());
         let kinds = |current| -> Vec<&str> {
             (harnesses(&providers, current).iter())
                 .map(|kind| kind.kind.as_str())
