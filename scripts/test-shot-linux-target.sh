@@ -2,7 +2,9 @@
 # Each checkout's shot builds in its own directory under the shared target
 # volume, launches that binary, and prunes stale trees before building: no
 # shot ever runs another checkout's binary. The live list it hands the prune
-# names each checkout's tree exactly as its own.
+# names each checkout's tree exactly as its own, and beside it the trees of
+# its release, its X11 shot and its page cage's proof, which those last two
+# mark while they build.
 set -eu
 
 script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
@@ -66,8 +68,14 @@ case "$command" in
         printf '%s\n' "$*" >> "$MOCK_LOG"
         case "$*" in
             *swaymsg*-t\ get_tree*) echo '{"app_id":"footplate"}' ;;
+            *_NET_CLIENT_LIST*) echo 'window id # 0x1' ;;
             *cat*.shot-live-*) cat > "$MOCK_LOG.stdin" ;;
         esac
+        # MOCK_STOP_AT names words of a run's line: the script is sent TERM
+        # at that line, as a stopped run is.
+        if [ -n "${MOCK_STOP_AT:-}" ]; then
+            case "$*" in *"$MOCK_STOP_AT"*) kill -TERM "$PPID" ;; esac
+        fi
         exit 0
         ;;
     cp)
@@ -168,8 +176,9 @@ grep -F -q -- "rm -f /target/.shot-active/checkout-$key1-" "$tmp/log-t1" \
     || fail "the shot did not remove its active target marker"
 
 # The live list reaches the prune helper: the shot writes its depot's live
-# trees (each checkout's tree named exactly as its own, plus the release
-# tree sharing the volume) and hands the file to the prune, then removes it.
+# trees (each checkout's tree named exactly as its own, plus its release,
+# X11 and page cage trees sharing the volumes) and hands the file to the
+# prune, then removes it.
 grep -F -q -- "cat > /target/.shot-live-" "$tmp/log-t1" \
     || fail "the shot wrote no live list"
 prune_line=$(grep -F 'shot-linux-prune.sh' "$tmp/log-t1" | head -n 1)
@@ -177,9 +186,11 @@ case "$prune_line" in
     *"/target/.shot-live-"*) ;;
     *) fail "the prune took no live list: $prune_line" ;;
 esac
-for want in "checkout-$key1" "release-checkout-$key1" "checkout-$key2" "release-checkout-$key2"; do
-    grep -F -x -q -- "$want" "$tmp/log-t1.stdin" \
-        || fail "the live list names no $want: $(cat "$tmp/log-t1.stdin" 2>/dev/null)"
+for key in "$key1" "$key2"; do
+    for want in "checkout-$key" "release-checkout-$key" "x11-checkout-$key" "page-cage-checkout-$key"; do
+        grep -F -x -q -- "$want" "$tmp/log-t1.stdin" \
+            || fail "the live list names no $want: $(cat "$tmp/log-t1.stdin" 2>/dev/null)"
+    done
 done
 grep -F -q -- "rm -f /target/.shot-live-" "$tmp/log-t1" \
     || fail "the shot did not remove its live list"
@@ -197,5 +208,60 @@ if grep -F -q -- "cat > /target/.shot-live-" "$tmp/log-fallback"; then
 fi
 grep -F -q "could not list the depot's checkouts" "$tmp/stderr-fallback" \
     || fail "a shot with no live list did not say so: $(cat "$tmp/stderr-fallback")"
+
+# The X11 shot and the page cage's proof build in trees of their own in the
+# volumes a shot prunes, named as the live list names them, and mark them
+# while they build, for a checkout that still runs an older shot script. On
+# a Mac the proof's script starts its container, so a stand-in uname says
+# this is one.
+ln -s "$script_dir/shot-x11.sh" "$tmp/t1/checkout/scripts/shot-x11.sh"
+ln -s "$script_dir/test-page-cage-linux.sh" "$tmp/t1/checkout/scripts/test-page-cage-linux.sh"
+mkdir "$tmp/mac"
+cat > "$tmp/mac/uname" <<MOCK_UNAME
+#!/bin/sh
+if [ "\${1:-}" = -s ]; then
+    echo Darwin
+else
+    exec $(command -v uname) "\$@"
+fi
+MOCK_UNAME
+chmod +x "$tmp/mac/uname"
+
+# own_tree <log> <tree> <build>: the run built in <tree>, marked it before
+# the line <build> names, and let the mark go after it, before its container.
+own_tree() {
+    [ "$(target_of "$1")" = "CARGO_TARGET_DIR=/target/$2" ] \
+        || fail "$2 was built at $(target_of "$1")"
+    marked=$(grep -n -F -- "touch /target/.shot-active/$2-" "$1" | cut -d: -f1 | head -n 1)
+    built=$(grep -n -F -- "$3" "$1" | cut -d: -f1 | head -n 1)
+    unmarked=$(grep -n -F -- "rm -f /target/.shot-active/$2-" "$1" | cut -d: -f1 | head -n 1)
+    gone=$(grep -n -F -- "rm -f footplate-" "$1" | cut -d: -f1 | tail -n 1)
+    [ -n "$marked" ] && [ -n "$built" ] && [ "$marked" -lt "$built" ] \
+        || fail "$2 has no marker before its build: $(cat "$1")"
+    [ -n "$unmarked" ] && [ "$built" -lt "$unmarked" ] && [ "$unmarked" -lt "$gone" ] \
+        || fail "$2's marker did not go after the build and before the container: $(cat "$1")"
+}
+
+MOCK_LOG=$tmp/log-x11 PATH="$tmp/bin:$PATH" \
+    "$tmp/t1/checkout/scripts/shot-x11.sh" "$tmp/x11.png" >/dev/null 2>"$tmp/stderr-x11" \
+    || fail "the X11 shot failed: $(cat "$tmp/stderr-x11")"
+own_tree "$tmp/log-x11" "x11-checkout-$key1" 'cargo build'
+proof_build='sh /src/scripts/test-page-cage-linux.sh'
+unset PAGE_CAGE_CPUS
+MOCK_LOG=$tmp/log-cage PATH="$tmp/mac:$tmp/bin:$PATH" \
+    "$tmp/t1/checkout/scripts/test-page-cage-linux.sh" "$tmp/cage.png" >/dev/null 2>"$tmp/stderr-cage" \
+    || fail "the page cage's script failed: $(cat "$tmp/stderr-cage")"
+own_tree "$tmp/log-cage" "page-cage-checkout-$key1" "$proof_build"
+# A Docker with fewer CPUs than asked for refuses the run, so the proof asks
+# for as few as the shots do.
+grep -F -q -- "--cpus 4 -e CARGO_BUILD_JOBS=4 " "$tmp/log-cage" \
+    || fail "the proof is not capped at 4 CPUs: $(cat "$tmp/log-cage")"
+
+# A proof stopped while it builds lets its marker go too.
+code=0
+MOCK_STOP_AT=$proof_build MOCK_LOG=$tmp/log-stopped PATH="$tmp/mac:$tmp/bin:$PATH" \
+    "$tmp/t1/checkout/scripts/test-page-cage-linux.sh" "$tmp/cage.png" >/dev/null 2>&1 || code=$?
+[ "$code" = 1 ] || fail "a stopped proof ended $code"
+own_tree "$tmp/log-stopped" "page-cage-checkout-$key1" "$proof_build"
 
 echo "test-shot-linux-target.sh: pass"

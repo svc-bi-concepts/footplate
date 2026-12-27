@@ -62,7 +62,7 @@ maybe_skip_uncompiled() {
             .yardr/flows/type/view.flow|.yardr/flows/type/view/*|scripts/view-stage|scripts/test-view-stage.sh|scripts/proof-view-mac.py|scripts/sign-view-mac.sh|scripts/codesign-retry.sh|scripts/notarize.sh)
                 view_changed=1
                 ;;
-            scripts/shot-*|scripts/test-shot-*|scripts/test-shots.sh)
+            scripts/shot-*|scripts/test-shot-*|scripts/test-shots.sh|scripts/linux-container.sh)
                 shots_changed=1
                 ;;
             src/*|assets/*|vendor/gpui-pre-apple/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh)
@@ -96,7 +96,7 @@ EOF
     if [ -n "$view_changed" ]; then
         sh scripts/test-view-stage.sh
     fi
-    # So can a shot script.
+    # So can a shot script, or the helper the shot scripts source.
     if [ -n "$shots_changed" ]; then
         sh scripts/test-shots.sh
     fi

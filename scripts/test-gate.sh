@@ -410,26 +410,31 @@ said shader "compiled change since HEAD: vendor/gpui-pre-apple/src/shaders.metal
     || fail "a change to a vendored Metal shader skipped the gate"
 ok "an unreferenced doc skips the gate and a vendored shader runs it"
 
-# A change to a shot script alone compiles nothing, and still runs the shot
-# scripts' tests: a red one fails the gate. The stand-in says that it ran.
+# A change to a shot script alone, or to the helper the shot scripts source,
+# compiles nothing, and still runs the shot scripts' tests: a red one fails
+# the gate. The stand-in says that it ran.
 make_git_tree "$tmp/shots"
 mkdir "$tmp/shots/scripts"
+printf 'plain\n' > "$tmp/shots/scripts/linux-container.sh"
 printf 'plain\n' > "$tmp/shots/scripts/shot-example.sh"
 printf 'echo "the shot tests ran"\n' > "$tmp/shots/scripts/test-shots.sh"
 (cd "$tmp/shots" && git add scripts \
     && git -c user.name=test -c user.email=test@example.com commit -q -m "shot scripts")
-printf 'changed\n' >> "$tmp/shots/scripts/shot-example.sh"
 refusing_cargo '*'
-(PATH=$tmp/bin:$PATH YARDR_BASE=HEAD gate_in shots shots)
-said shots "the shot tests ran" || fail "a changed shot script did not run the shot tests"
-said shots "test: nothing compiled changed since HEAD (1 files): fmt, clippy, tests and build skipped" \
-    || fail "a changed shot script did not skip cargo"
+for changed in linux-container.sh shot-example.sh; do
+    (cd "$tmp/shots" && git checkout -q -- scripts)
+    printf 'changed\n' >> "$tmp/shots/scripts/$changed"
+    (PATH=$tmp/bin:$PATH YARDR_BASE=HEAD gate_in shots "$changed")
+    said "$changed" "the shot tests ran" || fail "a changed $changed did not run the shot tests"
+    said "$changed" "test: nothing compiled changed since HEAD (1 files): fmt, clippy, tests and build skipped" \
+        || fail "a changed $changed did not skip cargo"
+done
 printf 'exit 1\n' >> "$tmp/shots/scripts/test-shots.sh"
 if (cd "$tmp/shots" && PATH=$tmp/bin:$PATH YARDR_BASE=HEAD sh "$gate") > "$tmp/shotsred.log" 2>&1; then
     fail "the gate passed a red shot test"
 fi
 said shotsred "the shot tests ran" || fail "the gate failed, but not on the shot tests"
-ok "a changed shot script skips cargo and runs the shot tests"
+ok "a changed shot script, or their helper, skips cargo and runs the shot tests"
 
 # A change to a file named by include_str! in src/ counts as compiled and runs
 # the gate in full.

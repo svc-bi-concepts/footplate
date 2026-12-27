@@ -265,7 +265,9 @@
 # each checkout keeps its own build tree in another, so a checkout's first
 # shot builds for minutes and its later ones only rebuild what changed. One
 # shared build tree would shoot another checkout's binary: cargo takes a
-# package as fresh from its sources' mtimes, not their contents.
+# package as fresh from its sources' mtimes, not their contents. A
+# checkout's release, X11 shot and page cage proof keep trees of their own
+# in these volumes too, which a shot leaves alone.
 # SHOT_IMAGE names another Debian image than debian:13, the release's, as
 # `SHOT_IMAGE=debian:sid` for a system whose WPE WebKit has WPEPlatform
 # (docs/design/2026-12-16-footplate-fpfs-linux-page-view.md). Such an image
@@ -394,15 +396,13 @@ if ! command -v docker >/dev/null 2>&1; then
     exit 1
 fi
 
-# The build tree's name for a checkout's path: its directory's name through
-# the container's alphabet, then a hash of the path, so two checkouts with
-# the same directory name stay apart. One function for this shot's own tree
-# and the live list below, so the two can never disagree.
-tree_name() {
-    _base=$(basename "$1")
-    _base=$(printf '%s' "$_base" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
-    _hash=$(printf '%s' "$1" | cksum | cut -d' ' -f1)
-    printf '%s-%s\n' "$_base" "$_hash"
+# The trees one checkout keeps in the volumes, for the live list below: a
+# shot's own, a release's (scripts/release.sh), the X11 shot's
+# (scripts/shot-x11.sh) and the page cage's proof's
+# (scripts/test-page-cage-linux.sh). One not named here goes at once.
+checkout_trees() {
+    _tree=$(tree_name "$1")
+    printf '%s\nrelease-%s\nx11-%s\npage-cage-%s\n' "$_tree" "$_tree" "$_tree" "$_tree"
 }
 # One container per checkout, from its directory's name: two builders' shots
 # never share one, and a container always looks at the checkout that made it.
@@ -481,16 +481,11 @@ if live_paths=$(git -C "$root" worktree list --porcelain 2>/dev/null); then
     live_names=$(printf '%s\n' "$live_paths" | sed -n 's/^worktree //p' | {
         while IFS= read -r live_checkout; do
             [ -n "$live_checkout" ] || continue
-            live_tree=$(tree_name "$live_checkout")
-            # A live checkout's release tree shares the volume
-            # (scripts/release.sh): list it too, so a shot never drops a
-            # release it warms from.
-            printf '%s\nrelease-%s\n' "$live_tree" "$live_tree"
+            checkout_trees "$live_checkout"
         done
         # This checkout runs this shot, so it is live even where git did
         # not list it.
-        live_own=$(tree_name "$root")
-        printf '%s\nrelease-%s\n' "$live_own" "$live_own"
+        checkout_trees "$root"
     })
     if [ -n "$live_names" ] \
         && printf '%s\n' "$live_names" | docker exec -i "$name" sh -c "cat > $live_file" >/dev/null 2>&1; then

@@ -48,14 +48,26 @@ Darwin)
     cargo_vol=footplate-shot-cargo
     target_vol=footplate-shot-target-$tag
     cargo_home=/cargo
-    target_dir=/target/page-cage-$suffix
+    # A tree of this checkout's own in the volume of a shot of this image,
+    # which that shot's live list names, and a marker while it builds, for a
+    # checkout that still runs an older shot script
+    # (scripts/shot-linux-prune.sh).
+    tree=page-cage-$(tree_name "$root")
+    target_dir=/target/$tree
+    marker=/target/.shot-active/$tree-$$
     platform=""
-    cpus=${PAGE_CAGE_CPUS:-6}
+    cpus=${PAGE_CAGE_CPUS:-4}
     docker_opts="--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined"
     extra_bins="bwrap xdg-dbus-proxy"
     extra_pkgs="libwpewebkit-2.0-1 libgles2 bubblewrap xdg-dbus-proxy"
-    trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+    cleanup() {
+        docker exec "$name" rm -f "$marker" >/dev/null 2>&1 || true
+        docker rm -f "$name" >/dev/null 2>&1 || true
+    }
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
     linux_provision "$name"
+    docker exec "$name" sh -c "mkdir -p /target/.shot-active && touch $marker"
     docker exec "$name" sh -c "mkdir -p $target_dir && chown shot:shot $target_dir"
     status=0
     docker exec -u shot -e FOOTPLATE_PAGE_CAGE_BREAK="${FOOTPLATE_PAGE_CAGE_BREAK:-}" \
