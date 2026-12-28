@@ -26,9 +26,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Task, Window, div,
-    prelude::*, px, rems,
+    AnyElement, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Task, Window, div, prelude::*,
+    px, rems,
 };
 use gpui_kit::component::{
     Disableable as _, Icon, IconName, Sizable as _,
@@ -36,11 +36,10 @@ use gpui_kit::component::{
     input::{InputEvent, InputState},
     kbd::Kbd,
     link::Link,
-    spinner::Spinner,
 };
 
 use super::GoOn;
-use super::providers::{meta_line, step_lamps};
+use super::providers::{meta_line, step_lamps, turning};
 use super::ui::{input as kit_input, kit_link, mono_words, set_input_value, text_measured};
 use super::{RADIUS_CONTROL, keys};
 use crate::audio::Input;
@@ -1396,7 +1395,7 @@ impl FirstRun {
         lines.extend(underway.map(|words| {
             div()
                 .debug_selector(|| "setup busy".to_string())
-                .child(waiting(words))
+                .child(turning(words))
                 .into_any_element()
         }));
         lines.extend(self.printed(palette));
@@ -1701,7 +1700,7 @@ impl FirstRun {
             return Vec::new();
         }
         if installing {
-            return vec![waiting("Installing".to_string()).into_any_element()];
+            return vec![turning("Installing").into_any_element()];
         }
         if by_hand {
             let page = self.page_button(item, cx);
@@ -1727,7 +1726,7 @@ impl FirstRun {
                 Some(_) => "Waiting for the page",
                 None => "Signing in",
             };
-            return vec![waiting(words.to_string()).into_any_element()];
+            return vec![turning(words).into_any_element()];
         }
         let sign_in = |this: &mut Self, kind: &str, cx: &mut Context<Self>| this.sign_in(kind, cx);
         let mut acts: Vec<AnyElement> = Vec::new();
@@ -2073,16 +2072,6 @@ const STARTING: &str = "Starting your yard";
 /// The width of the first run's column, in rems, on its rows and its foot.
 pub(crate) const COLUMN: f32 = 36.;
 
-/// A turning mark and what it waits for.
-pub(crate) fn waiting(words: String) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(Spinner::new().xsmall())
-        .child(words)
-}
-
 /// Names as a sentence has them: "Claude Code, Codex and opencode".
 fn listed(names: &[Cow<str>]) -> String {
     match names.split_last() {
@@ -2191,7 +2180,7 @@ impl Render for FirstRun {
                                     self.busy
                                         .as_ref()
                                         .filter(|_| self.step == Step::Start)
-                                        .map(|busy| waiting(busy.clone())),
+                                        .map(|busy| turning(busy.clone())),
                                 )
                                 .children(self.said_line().filter(|_| !agents)),
                         ),

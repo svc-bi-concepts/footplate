@@ -24,6 +24,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::RADIUS_CARD;
 use super::build::{LayerHigh, build_low, review_part, sheet_head};
+use super::providers::waiting;
 use super::stagefile::{EditAt, RepoFile, SaveFrom, StageAt, StageSaved};
 use super::ui::set_input_value;
 use crate::api::{Client, Error, Line, LineFlow};
@@ -755,11 +756,8 @@ impl Footplate {
             .gap(px(6.));
         match &sheet.view {
             None if sheet.reading => {
-                parts.push(words(
-                    "build repo reading",
-                    "Reading the repository…".into(),
-                    palette.faint,
-                ));
+                let reading = waiting("build repo reading", "Reading the repository…", palette);
+                parts.push(reading.flex_none().into_any_element());
             }
             Some(RepoView::Files(files)) if !files.is_empty() => {
                 let first = files[0].stage.is_empty();

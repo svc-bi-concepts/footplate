@@ -1,6 +1,9 @@
 //! The bead sidebar keeps its context in view while each tab scrolls.
 use super::{
-    Footplate, expanded_text_key, metrics,
+    Footplate,
+    bead::bead_unread,
+    expanded_text_key, metrics,
+    providers::waiting,
     screen::screen_icon,
     stagefile::{EditAt, main_inset},
     ui::kit_link,
@@ -1124,7 +1127,10 @@ impl Footplate {
             .items_center()
             .debug_selector(|| "expanded bead".into());
         let Some(detail) = model.arrival_detail(id) else {
-            return page.justify_center().child(quiet(p, "Reading the bead."));
+            return page
+                .justify_center()
+                .px_4()
+                .child(bead_unread(model, id, p));
         };
         let list = div()
             .id(match self.inspector.full.tab {
@@ -1227,7 +1233,7 @@ impl Footplate {
         }
         if let Some(read) = &self.inspector.stage {
             match &read.result {
-                None => guide.push(quiet(p, "Reading stage instructions…")),
+                None => guide.push(waiting("stage reading", "Reading stage instructions…", p)),
                 Some(Err(err)) => guide.push(quiet(p, err).text_color(p.warn)),
                 Some(Ok(None)) => {}
                 Some(Ok(Some(info))) => {

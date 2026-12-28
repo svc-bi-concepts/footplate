@@ -22,7 +22,8 @@ use gpui::{
     px, relative, rems,
 };
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, button::Button, menu::PopupMenu, tag::Tag, tooltip::Tooltip,
+    Disableable as _, Sizable as _, button::Button, menu::PopupMenu, spinner::Spinner, tag::Tag,
+    tooltip::Tooltip,
 };
 
 use super::Footplate;
@@ -837,6 +838,43 @@ pub(crate) fn meta_line(words: String, palette: Palette) -> Div {
 /// faint colour, with no red.
 pub(crate) fn quiet(selector: &'static str, words: String, palette: Palette) -> Div {
     meta_line(words, palette).debug_selector(move || selector.to_string())
+}
+
+/// A turning mark and what it waits for, in the type of where they stand.
+pub(crate) fn turning(words: impl IntoElement) -> Div {
+    turning_mark("turning mark", words)
+}
+
+fn turning_mark(mark: impl Into<String>, words: impl IntoElement) -> Div {
+    let mark = mark.into();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            // The kit's Spinner takes no selector of its own.
+            div()
+                .debug_selector(move || mark.clone())
+                .flex_none()
+                .child(Spinner::new().xsmall()),
+        )
+        .child(words)
+}
+
+/// A read under way: the turning mark and its words, small and in the faint
+/// colour as a [`quiet`] line is. It stands only while the read is out, and
+/// never beside what the read came to.
+pub(crate) fn waiting(
+    selector: impl Into<String>,
+    words: impl Into<SharedString>,
+    palette: Palette,
+) -> Div {
+    let selector = selector.into();
+    let mark = format!("{selector} mark");
+    turning_mark(mark, text_measured(&selector, words))
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .debug_selector(move || selector)
 }
 
 /// The edge of what is drawn in the accent's outline (the "need you" pill, a

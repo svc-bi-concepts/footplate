@@ -21,6 +21,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 
 use super::Footplate;
 use super::agents::mono_share;
+use super::providers::waiting;
 use super::typing::{Naming, Typing, typing_words};
 use crate::ansi::{self, Color, Span};
 use crate::api;
@@ -944,10 +945,7 @@ impl Footplate {
         let screen = match &open.shown {
             Shown::Here(screen) => screen,
             Shown::Asked => {
-                return div()
-                    .text_color(dark.faint)
-                    .child("Reading the screen.")
-                    .into_any_element();
+                return waiting("screen reading", "Reading the screen.", dark).into_any_element();
             }
             Shown::OnTheYard => {
                 return div()

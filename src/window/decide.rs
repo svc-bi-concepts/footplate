@@ -18,6 +18,7 @@ use super::Expanded;
 use super::Footplate;
 use super::agents::{Tone, band_shell, key_bar_fitted};
 use super::ask::answer_move_button;
+use super::bead::bead_unread;
 use super::chrome::row_shell;
 use super::metrics::{PAGE_GUTTER, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, WIDE_WIDTH};
 use super::providers::{PANE_HEAD, pill};
@@ -1126,7 +1127,7 @@ impl Footplate {
                         Some(found) => {
                             band = band.child(self.decision_card(&detail, found, palette, cx));
                         }
-                        None => band = band.child(reading(palette)),
+                        None => band = band.child(bead_unread(model, &card.bead, palette)),
                     }
                 }
                 _ => {
@@ -1137,14 +1138,14 @@ impl Footplate {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(card.head.clone()),
                         )
-                        .child(reading(palette))
+                        .child(bead_unread(model, &card.bead, palette))
                 }
             },
             None => match model.waiting_detail(&card.bead, &now) {
                 Some(detail) => {
                     band = band.child(self.parked_body(model, &detail, noting, palette, cx))
                 }
-                None => band = band.child(reading(palette)),
+                None => band = band.child(bead_unread(model, &card.bead, palette)),
             },
         }
         band.into_any_element()
@@ -1562,11 +1563,6 @@ impl Footplate {
             )
             .child(bands)
     }
-}
-
-/// The quiet line of a card whose bead is not read yet.
-fn reading(palette: Palette) -> Div {
-    div().text_color(palette.faint).child("Reading the bead.")
 }
 
 /// A bead body's first paragraph, as the triage band shows it under the

@@ -230,6 +230,11 @@ scale above.
   key written ⌘ on macOS reads Ctrl on Linux and Windows, in the bar.
   The kit's `PopupMenu` does not show shortcut hints beside press-handler
   items. Every act a page offers has a key.
+- **A read under way is the turning mark and its words.** Where what is
+  read will stand, the kit's `Spinner` at its extra small size turns beside
+  the words (`reading…`, `Reading the bead.`), in the meta role, `faint`
+  (`waiting` in `src/window/providers.rs`). It stands only while the read is
+  out: a refusal stands in its place as a quiet line, with no mark.
 - **No explaining paragraphs.** A page says what it is through its
   title, labels, lamps and states. A sentence of help goes in a tooltip
   (the kit's `Tooltip`) or in docs/window.md.

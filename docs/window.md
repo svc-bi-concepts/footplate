@@ -464,7 +464,8 @@ code.` A yard from before typing names no program, so its Screen has no button.
 
 A conversation opens on its newest fifty mails. Towards its top the fifty
 before are read and put in above, and the mail in view stays where it is;
-the top says `Loading older mail…` until the conversation starts there.
+the top says `Loading older mail…` while they are read, and where there are
+no more that the conversation starts there.
 Where unread mail is older than those fifty, opening reads the pages back
 to the oldest of it and no further, so that the count on the row does not
 stay for mail the reader cannot see from the newest. Nothing is marked read

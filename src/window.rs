@@ -5670,6 +5670,42 @@ mod tests {
         assert_eq!(yard.blobs_asked().len(), 3);
     }
 
+    /// A bead asked for has the turning mark beside "Reading the bead."; one
+    /// the yard did not answer has why in their place, with no mark, until it
+    /// is asked for again.
+    #[gpui::test]
+    fn a_bead_turns_its_mark_while_it_is_read_and_says_why_it_was_not(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_two_beads(&yard);
+        let answer = bead_note_pictures(&"ab".repeat(32), &"cd".repeat(32));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        let why = "the store is busy with a read that takes long, ".repeat(6);
+        let refused = json!({"error": {"code": "error", "message": why}}).to_string();
+        let toggle = |cx: &mut VisualTestContext| {
+            view.update_in(cx, |v, window, cx| {
+                v.toggle_bead_sidebar("bead-a", window, cx)
+            });
+        };
+        for (body, came) in [(&refused, "bead unread"), (&answer, "bead title bead-a")] {
+            yard.answer_for("Bead", "bead", "bead-a", body);
+            yard.hold_calls("Bead");
+            toggle(cx);
+            assert!(drawn_untick(cx, "bead reading"), "{came}");
+            assert!(drawn_untick(cx, "bead reading mark"), "{came}");
+            assert!(!drawn_untick(cx, "bead unread"), "{came}");
+            assert_eq!(measured_text("bead reading").0, "Reading the bead.");
+            yard.release_calls("Bead");
+            wait(cx, "what the yard said", |cx| drawn(cx, came));
+            assert!(!drawn(cx, "bead reading"), "{came}");
+            assert!(!drawn(cx, "bead reading mark"), "{came}");
+            // However long the yard's words are, they wrap in the sidebar.
+            let said = bounds_of(cx, came);
+            assert!(said.right() <= px(1280.), "{came}: {said:?}");
+            toggle(cx);
+        }
+    }
+
     /// The yard read again keeps the drawer's bead: the drawer shows it as
     /// it was, never "Reading the bead.", while the window reads it into the
     /// new model, once.
@@ -10727,11 +10763,41 @@ yardr.dev
             "pg-private",
             r#"{"error": {"code": "not-found", "message": "bead pg-private: not found"}}"#,
         );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-old",
+            r#"{"error": {"code": "error", "message": "the store is busy"}}"#,
+        );
         let (view, cx) = pages_open(&yard, &view_acting_as(Some("jo")), cx);
         assert!(drawn(cx, "page row pg-new"));
         assert!(!drawn(cx, "page row pg-private"));
-        view.update(cx, |v, cx| v.open_page("pg-private".into(), cx));
-        wait(cx, "the page missing", |cx| drawn(cx, "page missing"));
+        wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
+        assert!(!drawn(cx, "page asking mark"));
+        // The mark turns beside the words while a page is asked for, and is
+        // gone with them once the yard answered, whatever it said.
+        for (id, said) in [("pg-old", "page failed"), ("pg-private", "page missing")] {
+            yard.hold_calls("Bead");
+            view.update(cx, |v, cx| v.open_page(id.into(), cx));
+            assert!(drawn_untick(cx, "page asking"), "{id}");
+            assert!(drawn_untick(cx, "page asking mark"), "{id}");
+            assert_eq!(measured_text("page asking").0, "reading…");
+            yard.release_calls("Bead");
+            wait(cx, "the page's refusal", |cx| drawn(cx, said));
+            assert!(!drawn(cx, "page asking"), "{id}");
+            assert!(!drawn(cx, "page asking mark"), "{id}");
+        }
+        // So does it in the list, while the pages are asked for.
+        view.update(cx, |v, cx| {
+            v.pages.list = pages::Listed::Asking;
+            cx.notify();
+        });
+        assert!(drawn(cx, "pages asking") && drawn(cx, "pages asking mark"));
+        view.update(cx, |v, cx| v.read_pages(cx));
+        wait(cx, "the pages listed again", |cx| {
+            drawn(cx, "page row pg-new")
+        });
+        assert!(!drawn(cx, "pages asking mark"));
         assert!(!drawn(cx, &format!("page open {page}")));
         let asked = yard.asked("Bead");
         assert!(
@@ -16724,6 +16790,7 @@ yardr.dev
         let play = format!("file play {film}");
         click_on(cx, &play);
         assert_eq!(measured_text(&play).0, "Fetching…");
+        assert!(drawn(cx, &format!("{play} mark")));
         assert_eq!(far.blobs_asked(), Vec::<String>::new());
         view.update(cx, |v, cx| {
             v.copies.clear();
@@ -16737,6 +16804,7 @@ yardr.dev
         assert_eq!(notice(&view, cx), format!("saved to {}", saved.display()));
         assert!(drawn(cx, &play) && drawn(cx, &format!("film why {film}")));
         assert_eq!(measured_text(&play).0, "Play");
+        assert!(!drawn(cx, &format!("{play} mark")));
         // Another opens the same file: no fetch and no second copy.
         click_on(cx, &play);
         assert_eq!(played(cx, 2), url(&saved));
@@ -27121,6 +27189,7 @@ yardr.dev
         let (_empty_view, cx) = opened(&empty, &["Shall I land it?"], cx);
         click_on(cx, "talk context yardmaster");
         wait(cx, "the empty context", |cx| drawn(cx, "context empty"));
+        assert!(!drawn(cx, "context reading mark"));
         assert_eq!(empty.asked("Line"), Vec::<Value>::new());
         click_on(cx, "context tab prime");
         match near {
@@ -38105,6 +38174,7 @@ yardr.dev
             );
             assert!(!v.build_depot_open(cx));
         });
+        assert!(!drawn(cx, "build reading mark"));
         assert_eq!(
             yard.asked("Line"),
             vec![json!({"depot": "yardr"}), json!({"depot": "notes"})]

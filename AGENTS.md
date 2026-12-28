@@ -788,7 +788,9 @@ The window, its state and the yard:
     `remove_sign_in` (weighed). Install and Sign in still file a card
     (`step_control`, `Model::provider_step`), which `Footplate::step_card_in`
     opens in Decide; `in Decide →` stands for an open one. `provider_label`
-    is the one place a provider word is shown, by its maker. The rows, words
+    is the one place a provider word is shown, by its maker. `quiet` and
+    `waiting` are the window's quiet line and its line for a read under way
+    (the turning mark and the words), which the other views draw too. The rows, words
     and lamps are plain functions of the reads (`blocks`, `band_acts`,
     `band_uses`, `crew`, `block_limits`, `window_row`, `needs_by_block`,
     `need_words`, `cause_line`, `need_head`, `models_tip`, `idle_line`,

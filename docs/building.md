@@ -657,7 +657,8 @@ made on that frame in version 1, with the choice list open over the page),
 `pages-check-failed` (the `pages` page with the engine posed, on any system,
 as Linux's while footplate checks its WPE build, and where the check could not
 run until the computer restarts, its page with a host as in `pages-edge`: the
-sentence over Open),
+sentence over Open), `pages-reading` (the `pages` page asked for and not
+answered: the turning mark beside `reading…`),
 `stopped` (the head with a stopped
 yard), `far` (a yard at an address, away), `settings` (the settings
 on each of their sections: `settings` is this window, and
@@ -818,6 +819,8 @@ stage, the empty stages folded), `lines-bead` (a bead of that list expanded
 beside it from its sidebar, a session at work on it, with Close and Edit in its
 foot), `lines-bead-edit` (its text in the editor with a change typed),
 `lines-bead-review` (that change at its review, which names the session),
+`lines-bead-reading` (that bead's sidebar while the yard has not answered for
+it: the turning mark beside `Reading the bead.`),
 `lines-folded` (that list with the backlog's
 group folded to its head: its count and words stay, its chevron turns right,
 and the stages after it stand where its rows were),

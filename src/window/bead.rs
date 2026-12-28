@@ -40,6 +40,7 @@ use super::metrics::{
     READING_WIDTH, ROW_LAMP, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
+use super::providers::{quiet, waiting};
 use super::rail::{AskText, ImageOpen, Picture, PictureMenu, SavedCopy, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
@@ -61,6 +62,15 @@ use crate::select;
 use crate::session;
 use crate::theme::{Palette, TYPE_LABEL, TYPE_META, crew_dot};
 use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
+
+/// What stands in a bead's place until it is read: that it is being read, or
+/// why it was not.
+pub(crate) fn bead_unread(model: &Model, bead: &str, palette: Palette) -> Div {
+    match model.bead_notice(bead) {
+        Some(why) => quiet("bead unread", why.to_string(), palette).max_w_full(),
+        None => waiting("bead reading", "Reading the bead.", palette),
+    }
+}
 
 /// What stands in a picture's place while its bytes are on their way.
 fn picture_coming(file: &BlobRef) -> String {
@@ -2159,24 +2169,22 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
         open: fn(&mut Self, &BlobRef, &mut Window, &mut Context<Self>),
-    ) -> Option<impl IntoElement + use<>> {
+    ) -> Option<AnyElement> {
         if !names_a_blob(&file.hash) {
             return None;
         }
         let id = format!("file {what} {}", file.hash);
         if self.copies.get(&file.hash) == Some(&SavedCopy::Fetching) {
-            return Some(
-                kit_link(id, "Fetching…")
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .cursor_default(),
-            );
+            // At the size of the link whose place it takes.
+            let fetching = waiting(id, "Fetching…", palette).flex_none().text_sm();
+            return Some(fetching.into_any_element());
         }
         let file = file.clone();
         Some(
             kit_link(id, word)
                 .text_sm()
-                .on_click(cx.listener(move |this, _, window, cx| open(this, &file, window, cx))),
+                .on_click(cx.listener(move |this, _, window, cx| open(this, &file, window, cx)))
+                .into_any_element(),
         )
     }
 
@@ -3409,10 +3417,17 @@ impl Footplate {
             // mail keeps its place among the rows but for the mails put in
             // above it.
             None => {
+                const OLDER: &str = "Loading older mail…";
+                // Older mail is asked for as the top comes near. Before that,
+                // and where the yard refused it, the line only keeps its
+                // room, so that the rows under it stand where they did.
                 let top = match model.top() {
-                    Top::Older => "Loading older mail…",
-                    Top::Start => "The conversation starts here.",
-                    Top::Unread => "",
+                    Top::Older if model.older_out() => {
+                        waiting("conversation older", OLDER, palette).text_sm()
+                    }
+                    Top::Older => div().invisible().child(OLDER),
+                    Top::Start => div().child("The conversation starts here."),
+                    Top::Unread => div(),
                 };
                 reading_column(
                     div()
@@ -3843,8 +3858,8 @@ impl Footplate {
             return pane
                 .items_center()
                 .justify_center()
-                .text_color(palette.faint)
-                .child("Reading the bead.");
+                .px_4()
+                .child(bead_unread(model, bead, palette));
         };
         // The probe answered at this address, so it parses: the same
         // reading, not another. An id that is none opens nothing, and

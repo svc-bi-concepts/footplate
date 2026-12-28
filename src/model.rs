@@ -2903,6 +2903,8 @@ pub struct Model {
     looking: HashSet<String>,
     /// Beads whose whole read was asked for an inline ask and not answered yet.
     reading_beads: HashSet<String>,
+    /// Why a bead's last read failed, until it is asked for again.
+    bead_notices: HashMap<String, String>,
     /// The files of the hook deliveries the yard row shows, by the
     /// delivery's seq, as `DeliveryFiles` answered them. A delivery has an
     /// entry once the yard has fetched its files, and the yard records a
@@ -8267,7 +8269,20 @@ impl Model {
     /// The bead could not be read: the card says why.
     pub fn bead_failed(&mut self, bead: &str, why: &str) {
         self.reading_beads.remove(bead);
-        self.notice = Notice::fault(format!("the bead {bead} could not be read: {why}"));
+        let why = format!("the bead {bead} could not be read: {why}");
+        self.bead_notices.insert(bead.to_string(), why.clone());
+        self.notice = Notice::fault(why);
+    }
+
+    /// The bead is asked for: what its last read came to is said no more.
+    pub fn bead_asked(&mut self, bead: &str) {
+        self.bead_notices.remove(bead);
+    }
+
+    /// Why the bead was not read, in the window's words; `None` where it was
+    /// read or its read is out.
+    pub fn bead_notice(&self, bead: &str) -> Option<&str> {
+        self.bead_notices.get(bead).map(String::as_str)
     }
 
     /// What Enter sends for the ask with the line's words: the option
@@ -12394,6 +12409,15 @@ impl Model {
         } else {
             Top::Unread
         }
+    }
+
+    /// Whether older mail of the open conversation is asked for and not
+    /// answered yet.
+    pub fn older_out(&self) -> bool {
+        self.thread().is_some_and(|sel| {
+            let sources = self.sources(&sel);
+            sources.iter().any(|name| self.paging.contains(name))
+        })
     }
 
     /// The seq of the oldest and of the newest mail the open conversation
@@ -20661,8 +20685,11 @@ mod tests {
     fn a_page_the_yard_did_not_answer_is_asked_for_again() {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
         m.page("yardmaster", 0, letters(51..=100, "yardmaster"), true);
+        assert!(!m.older_out());
         assert_eq!(m.older(), [page("yardmaster", 51)]);
+        assert!(m.older_out());
         m.page_failed("yardmaster", "the yard does not answer");
+        assert!(!m.older_out());
         assert!(
             m.notice.text.contains("could not be read"),
             "{}",

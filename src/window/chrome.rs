@@ -1857,7 +1857,10 @@ impl Footplate {
                     #[cfg(all(debug_assertions, unix))]
                     if matches!(
                         std::env::var("FOOTPLATE_SHOT").as_deref(),
-                        Ok("lines-bead" | "lines-bead-edit" | "lines-bead-review")
+                        Ok("lines-bead"
+                            | "lines-bead-edit"
+                            | "lines-bead-review"
+                            | "lines-bead-reading")
                     ) {
                         self.drawer = Some(crate::shot::SHOT_BEAD.into());
                         effects.extend(model.read_bead(crate::shot::SHOT_BEAD));
@@ -2010,7 +2013,8 @@ impl Footplate {
                         Ok(
                             "pages" | "pages-crew" | "pages-held" | "pages-edge" | "pages-deck"
                             | "pages-comment-on" | "pages-preedit" | "pages-checking"
-                            | "pages-check-failed" | "pages-links" | "pages-link-form",
+                            | "pages-check-failed" | "pages-reading" | "pages-links"
+                            | "pages-link-form",
                         ) => {
                             self.pages.open = true;
                             // Drawn only where the shot's yard answers for
@@ -5093,6 +5097,9 @@ impl Footplate {
                     // read made before a note's call ended cannot say the
                     // yard did not take it.
                     let stamp = self.stamp_in(session);
+                    if let Some(model) = self.model_in(session) {
+                        model.bead_asked(&bead);
+                    }
                     self.ask_in(
                         session,
                         cx,
@@ -9319,6 +9326,7 @@ fn shot_view() -> Option<Reach> {
         | Ok("pages-comment-on")
         | Ok("pages-checking")
         | Ok("pages-check-failed")
+        | Ok("pages-reading")
         | Ok("mail")
         | Ok("mail-files")
         | Ok("image")
@@ -9496,6 +9504,7 @@ fn shot_selected() -> Option<Selected> {
             | "lines-bead"
             | "lines-bead-edit"
             | "lines-bead-review"
+            | "lines-bead-reading"
             | "lines-folded"
             | "lines-view-refused"
             | "settings-view-refused",

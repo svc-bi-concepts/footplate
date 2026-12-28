@@ -31,8 +31,8 @@ use gpui_kit::component::{
 };
 
 use super::edge::{RECOVERY, SIGN_UP};
-use super::firstrun::{COLUMN, Step, waiting};
-use super::providers::meta_line;
+use super::firstrun::{COLUMN, Step};
+use super::providers::{meta_line, turning};
 use super::state::Adding;
 use super::ui::{band, input as kit_input, kit_link, set_input_value, text_measured};
 use super::{AwayDetails, Footplate, GoOn, keys};
@@ -940,7 +940,7 @@ impl Footplate {
                 .items_center()
                 .justify_center()
                 .text_color(palette.faint)
-                .child(waiting(words.to_string()).debug_selector(|| "welcome waiting".to_string())),
+                .child(turning(words.to_string()).debug_selector(|| "welcome waiting".to_string())),
             First::At(At::Account) => self.account_screen(palette, cx),
             First::At(At::Make) => self.make_screen(palette, cx),
             First::At(At::Code) => self.code_screen(palette, cx),

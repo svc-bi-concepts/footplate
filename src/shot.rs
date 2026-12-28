@@ -114,6 +114,7 @@ pub const STATES: &[&str] = &[
     "pages-comment-on",
     "pages-checking",
     "pages-check-failed",
+    "pages-reading",
     "yard-telemetry-off",
     "yard-start-at-login",
     "yard-start-at-login-on",
@@ -224,6 +225,7 @@ pub const STATES: &[&str] = &[
     "lines-bead",
     "lines-bead-edit",
     "lines-bead-review",
+    "lines-bead-reading",
     "lines-folded",
     "lines-tree",
     "lines-view-refused",
@@ -2212,6 +2214,10 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             yard.stop();
         });
     }
+    if matches!(state, "pages-reading" | "lines-bead-reading") {
+        // The page or the bead is asked for and not answered.
+        shot.yard.stall("/call/Bead");
+    }
     if state == "letters-sent" {
         // Each letter the window sends is held for a moment, put in the
         // conversation and taken, as a yard on this machine does within the
@@ -3014,6 +3020,7 @@ fn populate(yard: &Yard, state: &str) {
         "lines-bead"
         | "lines-bead-edit"
         | "lines-bead-review"
+        | "lines-bead-reading"
         | "lines-folded"
         | "lines-view-refused"
         | "settings-view-refused" => "lines-flow",
@@ -3344,6 +3351,7 @@ fn populate(yard: &Yard, state: &str) {
             | "pages-comment-on"
             | "pages-checking"
             | "pages-check-failed"
+            | "pages-reading"
     ) {
         let html = shot_page_html(state);
         yard.blob(IMAGE_HASH, IMAGE);
@@ -3402,6 +3410,7 @@ fn populate(yard: &Yard, state: &str) {
         | "pages-comment-on"
         | "pages-checking"
         | "pages-check-failed"
+        | "pages-reading"
         | "settings"
         | "settings-appearance"
         | "settings-catalog-missing"
@@ -8589,6 +8598,7 @@ mod tests {
                 | "pages-comment-on"
                 | "pages-checking"
                 | "pages-check-failed"
+                | "pages-reading"
                 | "settings"
                 | "settings-appearance"
                 | "settings-catalog-missing"
@@ -9011,6 +9021,7 @@ mod tests {
                 | "lines-bead"
                 | "lines-bead-edit"
                 | "lines-bead-review"
+                | "lines-bead-reading"
                 | "lines-folded"
                 | "lines-view-refused"
                 | "settings-view-refused" => {

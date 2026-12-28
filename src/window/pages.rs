@@ -67,7 +67,7 @@ use super::chrome::row_shell;
 use super::metrics::pane_width;
 use super::page_links::{self, PageLinks};
 use super::painted::PageText;
-use super::providers::{PANE_HEAD, meta_line, quiet};
+use super::providers::{PANE_HEAD, meta_line, quiet, waiting};
 use super::ui::{
     Choice, Picker, SEARCH_AT, kit_link, select as kit_select, set_textarea_value, text_measured,
     textarea as kit_textarea,
@@ -1682,9 +1682,9 @@ impl Footplate {
             .overflow_y_scroll()
             .py_1();
         let body = match &self.pages.list {
-            Listed::Asking => body.child(div().px_3().py_2().child(quiet(
+            Listed::Asking => body.child(div().px_3().py_2().child(waiting(
                 "pages asking",
-                "reading…".to_string(),
+                "reading…",
                 palette,
             ))),
             Listed::Failed(why) => body.child(div().px_3().py_2().child(quiet(
@@ -1808,9 +1808,9 @@ impl Footplate {
                 )));
             }
             Some(Read::Asking) | None => {
-                return frame.child(head(id.clone())).child(body.child(quiet(
+                return frame.child(head(id.clone())).child(body.child(waiting(
                     "page asking",
-                    "reading…".to_string(),
+                    "reading…",
                     palette,
                 )));
             }
@@ -2246,7 +2246,7 @@ impl Footplate {
             (Some(file), _, Some((at, Bytes::Failed(why)))) if at == &file.hash => {
                 place.child(quiet("page bytes failed", why.clone(), palette))
             }
-            _ => place.child(quiet("page reading", "reading…".to_string(), palette)),
+            _ => place.child(waiting("page reading", "reading…", palette)),
         };
 
         frame
@@ -2935,7 +2935,7 @@ fn shot_view_as() -> Option<String> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
         Ok(
             "pages" | "pages-crew" | "pages-deck" | "pages-comment-on" | "pages-preedit"
-            | "pages-checking" | "pages-check-failed",
+            | "pages-checking" | "pages-check-failed" | "pages-reading",
         ) => Some("jo".to_string()),
         Ok("pages-held") => Some("mckean".to_string()),
         _ => None,

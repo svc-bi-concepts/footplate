@@ -17,6 +17,7 @@ use gpui::{
 use super::Footplate;
 use super::expanded_text_key;
 use super::metrics::{CONTEXT_WIDTH, context_beside, grown};
+use super::providers::waiting;
 use super::stagefile::StageAt;
 use super::ui::{file_glyph, kit_link};
 use crate::api::{
@@ -1069,23 +1070,25 @@ impl Footplate {
         let words = match &open.subject {
             ContextSubject::Stage { .. } if model.line_read_for(depot).is_some() => {
                 match Self::context_flow(open, model) {
-                    Some(_) => "The stage is gone.",
-                    None => "The flow is gone.",
+                    Some(_) => Some("The stage is gone."),
+                    None => Some("The flow is gone."),
                 }
             }
             ContextSubject::Crew { .. } if depot.is_empty() => {
-                "The yard has no depot to read the line of."
+                Some("The yard has no depot to read the line of.")
             }
-            _ if model.line_unserved() => model::LINE_TOO_OLD,
-            _ if !model.is_operator() => OPERATOR_ONLY,
-            _ => model.line_notice().unwrap_or("Reading the line…"),
+            _ if model.line_unserved() => Some(model::LINE_TOO_OLD),
+            _ if !model.is_operator() => Some(OPERATOR_ONLY),
+            _ => model.line_notice(),
         };
-        let mut empty = div().flex().flex_col().gap_2().p_4().child(
-            div()
+        let said = match words {
+            Some(words) => div()
                 .debug_selector(|| "context empty".to_string())
                 .text_color(palette.faint)
                 .child(words.to_string()),
-        );
+            None => waiting("context reading", "Reading the line…", palette),
+        };
+        let mut empty = div().flex().flex_col().gap_2().p_4().child(said);
         if !depot.is_empty()
             && model.line_read_for(depot).is_none()
             && !model.line_unserved()
@@ -1851,7 +1854,10 @@ impl Footplate {
                     return tab.child(prime_list(prime, member, mono.as_ref(), palette));
                 }
                 (None, Some(notice)) => ("context prime notice", notice.to_string()),
-                (None, None) => ("context prime reading", "Reading the prime…".to_string()),
+                (None, None) => {
+                    let reading = waiting("context prime reading", "Reading the prime…", palette);
+                    return tab.child(div().p_4().child(reading));
+                }
             }
         };
         let mut said = div().flex().flex_col().gap_2().p_4().child(

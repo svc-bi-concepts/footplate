@@ -39,7 +39,7 @@ use super::ask::{
     teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
     typeback_mismatch, words_send, words_wanted,
 };
-use super::bead::{Thread, composer_words};
+use super::bead::{Thread, bead_unread, composer_words};
 use super::expanded_text_key;
 use super::film::play_button;
 use super::keys::{APPROVE_FIELD_CONTEXT, APPROVE_KEY};
@@ -48,6 +48,7 @@ use super::metrics::{
     LAMP_LINE_OFFSET, LEVER_H, LINE_MARK, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP,
     ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
 };
+use super::providers::waiting;
 use super::rail::{AskText, Picture, SavedCopy, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
@@ -5419,7 +5420,9 @@ impl Footplate {
                 .into_any_element()
         };
         match outside {
-            model::Outside::Reading => vec![quiet(kind.reading(), "reading")],
+            model::Outside::Reading => {
+                vec![waiting(format!("{id} reading"), kind.reading(), palette).into_any_element()]
+            }
             model::Outside::Read(messages) => messages
                 .iter()
                 .enumerate()
@@ -5611,7 +5614,8 @@ impl Footplate {
             }
             Some(model::Code::Refused(line)) => quiet(line.clone(), "gone").into_any_element(),
             Some(model::Code::Reading(_)) | None => {
-                quiet(CODE_READING.to_string(), "reading").into_any_element()
+                waiting(format!("code {bead} {ask} reading"), CODE_READING, palette)
+                    .into_any_element()
             }
         };
         div()
@@ -6348,7 +6352,7 @@ impl Footplate {
             );
         }
         if !model.has_bead(bead) {
-            body = body.child(div().text_color(palette.faint).child("Reading the bead."));
+            body = body.child(bead_unread(model, bead, palette));
         } else {
             // The context, the options to pick again, the recommendation.
             // As on the open card, only the supplied context stands in the
@@ -7509,13 +7513,7 @@ impl Footplate {
                 );
             }
             None => {
-                open = open.child(
-                    div()
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .debug_selector(|| "pairing qr waiting".to_string())
-                        .child("reading the QR…"),
-                );
+                open = open.child(waiting("pairing qr waiting", "reading the QR…", palette));
             }
         }
         let code = pairing.code.clone();

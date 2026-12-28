@@ -25,6 +25,7 @@ use super::metrics::{
     BUILD_TILE_LEAST, BUILD_TILE_WIDE, READING_WIDTH, build_floor, build_margin, build_rail,
     build_review_low, build_sheet_wide,
 };
+use super::providers::waiting;
 use super::repo::RepoAct;
 use super::stagefile::{NOT_LANDED, SaveFrom, StageAt, change_box};
 use super::ui::{
@@ -1556,14 +1557,14 @@ impl Footplate {
                 .into_any_element();
         }
         let Some(line) = model.line_read_for(depot) else {
-            let words = match model.line_notice() {
-                Some(notice) => notice.to_string(),
-                None => "Reading the line…".to_string(),
+            let said = match model.line_notice() {
+                Some(notice) => quiet("build reading", notice.to_string()),
+                None => waiting("build reading", "Reading the line…", palette).p_4(),
             };
             return body
                 .overflow_y_scroll()
                 .track_scroll(&self.decision)
-                .child(quiet("build reading", words))
+                .child(said)
                 .into_any_element();
         };
         // The open row's flow, under the name the line has for it, or the
@@ -3512,7 +3513,8 @@ impl Footplate {
         let rows = match (model.ready_stages(kind), model.ready_notice()) {
             (_, Some(notice)) => return Some(list.child(quiet(notice.to_string()))),
             (None, None) => {
-                return Some(list.child(quiet("Reading the yard's lines…".to_string())));
+                let words = "Reading the yard's lines…";
+                return Some(list.child(waiting("build ready says", words, palette)));
             }
             (Some(rows), None) => rows,
         };

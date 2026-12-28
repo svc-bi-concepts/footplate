@@ -1,6 +1,6 @@
 //! Read-only settings for the selected depot. Registration is local to the
 //! yard. Line sources come from the board, including on a paired yard.
-use super::{Footplate, asks::dir_url, home, metrics};
+use super::{Footplate, asks::dir_url, home, metrics, providers::waiting};
 use crate::{
     api::FlowDepot,
     model::{Selected, source_words},
@@ -379,7 +379,7 @@ impl Footplate {
                     }),
             );
         body = match &panel.registration {
-            Registration::Loading => body.child(label("Reading settings…", p)),
+            Registration::Loading => body.child(waiting("depot reading", "Reading settings…", p)),
             Registration::Unavailable(why) => body.child(label(why, p)),
             Registration::Ready {
                 info,
