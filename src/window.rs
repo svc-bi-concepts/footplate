@@ -36857,6 +36857,41 @@ yardr.dev
         assert_eq!(bead_sub(&unserved, None), "yd-zulu · draft");
     }
 
+    /// Under an open depot a flow's row has its own dot, in the room every
+    /// row keeps for one: a lit row and an unlit one stand alike.
+    #[gpui::test]
+    fn a_flow_s_row_under_its_open_depot_shows_its_own_lamp(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Arrivals", &arrivals_board());
+        let mut flows: Value = serde_json::from_str(&flows_board()).unwrap();
+        let depot = &mut flows["result"]["depots"][0]["flows"];
+        depot[0]["stages"][0]["beads"][0]["working"] = json!(true);
+        depot.as_array_mut().unwrap().push(json!({
+            "name": "design", "type": "", "source": "store", "stages": [
+                {"stage": "backlog", "group": "mckean", "human": true, "lamp": "none",
+                 "beads": [{"bead": "yd-b1", "title": "To shape", "expected": "—",
+                            "remark": "", "tone": "none", "working": false}]}]}));
+        yard.answer("Flows", &flows.to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        to_timetable(&view, cx);
+        click_on(cx, "row yardr");
+        wait(cx, "the depot's flows", |cx| {
+            drawn(cx, "flow row yardr default") && drawn(cx, "flow row yardr design")
+        });
+        assert!(drawn(cx, "flow lamp yardr default"));
+        assert!(!drawn(cx, "flow lamp yardr design"));
+        let lit = bounds_of(cx, "flow row yardr default");
+        let unlit = bounds_of(cx, "flow row yardr design");
+        assert_eq!(lit.left(), unlit.left());
+        assert_eq!(lit.size.height, unlit.size.height);
+        let lamp = bounds_of(cx, "flow lamp yardr default");
+        assert!(
+            lit.left() < lamp.left() && lamp.right() < lit.left() + px(metrics::SUB_ROW_INDENT),
+            "{lit:?} {lamp:?}"
+        );
+    }
+
     /// The timetable's list holds the arrivals row with the yard-wide
     /// travelling total, the depots in the served order with their own,
     /// every served depot travelling or not, and No flow last only

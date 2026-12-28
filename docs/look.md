@@ -473,8 +473,10 @@ depot that is shut or has no lines has none. A vertical guide groups the
 lines under their depot and ends inside the recess. Only the selected
 row gets a highlight (open), over the recess too. A hovered row takes
 the hover fill, and on the recess, where hover would not show in light,
-the ground fill. The depot dot shows status. The count always shows
-beads in transit. Depots without transit fold under Quiet depots.
+the ground fill. The depot dot shows status, and each line's row under
+it has its own dot by the same rule, or an empty space where the dot
+would be. The count always shows beads in transit. Depots without
+transit fold under Quiet depots.
 The open depot's lines with no bead fold under its own Quiet lines, the
 last row on the recess, with their count. One with a backlog keeps its
 row, and so does the selected one while the fold is shut.

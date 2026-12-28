@@ -538,7 +538,7 @@ impl Footplate {
     }
 
     /// Child counts use the same units as their depot. Idle lines show
-    /// backlog separately.
+    /// backlog separately. The dot is the flow's own, by its depot's rule.
     fn flow_tree_row(
         &self,
         model: &Model,
@@ -558,29 +558,26 @@ impl Footplate {
         } else {
             travelling.to_string()
         };
+        let state = line_counts(
+            flow,
+            &model.on_you_beads(),
+            model.me(),
+            model.waiting_too_old(),
+        )
+        .lamp;
+        let lamp = lamp_dot(state, format!("flow lamp {} {label}", depot.name), palette);
         let back = Model::flow_row(depot, flow);
         let open = model.shown_row().as_ref() == Some(&back);
         let selector = format!("flow row {} {label}", depot.name);
         self.tree_row(selector, back, open, true, palette, cx)
             .mr_0()
-            .pl(px(SUB_ROW_INDENT))
+            .pl(px(SUB_ROW_INDENT - ROW_LAMP - ROW_LAMP_GAP))
             .when(quiet && !open, |el| el.text_color(palette.faint))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(rems(TYPE_LABEL))
-                    .child(label),
-            )
-            .child(
-                div()
-                    .ml_2()
-                    .flex_none()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(right),
-            )
+            .children(lines_row(
+                lamp.map(IntoElement::into_any_element),
+                label,
+                (right, palette.faint),
+            ))
     }
 
     /// A quiet depot's row shows a backlog count only when nonzero.
