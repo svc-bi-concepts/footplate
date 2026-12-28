@@ -706,7 +706,7 @@ impl Choice {
     }
 
     /// A note of a few words beside a name that may be long, as a model's
-    /// subscription: the name alone is cut where the row has no room.
+    /// provider: the name alone is cut where the row has no room.
     pub(crate) fn whole_note(mut self, note: impl Into<SharedString>) -> Self {
         self.note_whole = true;
         self.note(note)

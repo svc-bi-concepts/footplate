@@ -137,7 +137,7 @@ impl RunPick {
     fn asks(self) -> &'static str {
         match self {
             RunPick::Preset => "Pick what it may do",
-            RunPick::Provider => "Pick the subscription it burns",
+            RunPick::Provider => "Pick the provider",
             _ => "Pick one",
         }
     }
@@ -354,7 +354,7 @@ pub(crate) struct Models {
 
 /// What a list of `place`'s models offers, with the harness's default first
 /// and `current` after it where the list lacks it, marked where the yard says
-/// so: the rows of the list that names `place`, those of one subscription
+/// so: the rows of the list that names `place`, those of one provider
 /// together, or what the harness file offers where there are none. While no
 /// list names `place` yet it says so, and never shows another's. A yard that
 /// keeps no lists has the one the kind's agent gave.
@@ -417,14 +417,14 @@ where
             }
             let mut whose: Vec<&str> = Vec::new();
             for row in &list.rows {
-                if !whose.contains(&row.subscription.as_str()) {
-                    whose.push(&row.subscription);
+                if !whose.contains(&row.provider.as_str()) {
+                    whose.push(&row.provider);
                 }
             }
             for whose in whose {
                 rows.extend(
                     (list.rows.iter())
-                        .filter(|row| row.subscription == whose)
+                        .filter(|row| row.provider == whose)
                         .map(|row| Offer {
                             value: row.id.clone(),
                             words: row.name().to_string(),
@@ -579,7 +579,7 @@ pub(crate) fn permission_words(runs: &CrewRuns) -> String {
     format!("{name}: {}", flags_words(&runs.args))
 }
 
-/// The subscription, by its maker as Providers names it.
+/// The provider, by its maker as Providers names it.
 fn provider_words(word: &str, providers: &Providers) -> String {
     match word.is_empty() {
         true => NOT_KNOWN.to_string(),
@@ -1897,7 +1897,7 @@ mod tests {
     }
 
     /// opencode as a yard that keeps lists answers it: one list for the
-    /// yardmaster, over two subscriptions, and another for the shaper.
+    /// yardmaster, over two providers, and another for the shaper.
     fn listing() -> Providers {
         serde_json::from_value(json!({"kinds": [
             {"kind": "opencode", "label": "opencode", "installed": true, "signed_in": "jo",
@@ -1909,10 +1909,10 @@ mod tests {
              "lists": [
                 {"new": true, "crew": ["yardmaster"], "read_at": "2026-10-08T11:56:00Z",
                  "rows": [
-                    {"id": "openai/gpt-5.5", "label": "GPT-5.5", "subscription": "OpenAI",
+                    {"id": "openai/gpt-5.5", "label": "GPT-5.5", "provider": "OpenAI",
                      "efforts": ["low", "medium", "high"], "effort": "medium"},
-                    {"id": "anthropic/opus", "label": "Opus", "subscription": "Anthropic"},
-                    {"id": "openai/gpt-5.5-pro", "subscription": "OpenAI",
+                    {"id": "anthropic/opus", "label": "Opus", "provider": "Anthropic"},
+                    {"id": "openai/gpt-5.5-pro", "provider": "OpenAI",
                      "efforts": ["high"], "effort": "high"}]},
                 {"crew": ["shaper"], "read_at": "2026-10-08T10:00:00Z", "unknown": "timed out",
                  "rows": [{"id": "zai/glm-5"}]},
@@ -1934,7 +1934,7 @@ mod tests {
         let row = |value: &str, words: &str, note: &str| {
             (value.to_string(), words.to_string(), note.to_string())
         };
-        // One subscription's stand together, in the yard's order, each by its
+        // One provider's stand together, in the yard's order, each by its
         // label or, where it has none, its id. The model in use stays, and
         // says that the list lacks it.
         assert_eq!(

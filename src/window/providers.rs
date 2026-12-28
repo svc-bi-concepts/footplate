@@ -174,8 +174,8 @@ fn stands_in<'a>(providers: &'a Providers, kind: &'a ProviderKind) -> Vec<(Key<'
         .map(|word| (Key::Word(word), provider_label(providers, word)))
         .collect();
     if bare || stands.is_empty() {
-        stands.push(match kind.provider.is_empty() {
-            false => (Key::Maker(&kind.provider), &kind.provider),
+        stands.push(match kind.maker.is_empty() {
+            false => (Key::Maker(&kind.maker), &kind.maker),
             true => (Key::Kind(&kind.kind), label(kind)),
         });
     }
@@ -1817,9 +1817,9 @@ where
     Tz::Offset: Display,
 {
     let kind = offer.kind;
-    let name = match kind.provider.is_empty() {
+    let name = match kind.maker.is_empty() {
         true => label(kind).to_string(),
-        false => kind.provider.clone(),
+        false => kind.maker.clone(),
     };
     let word = kind.kind.clone();
     let under = match offer.needs.is_empty() {
@@ -2782,11 +2782,11 @@ mod tests {
     use super::*;
     use crate::api::{LimitsKind, PausedGroup, ProviderName};
 
-    fn kind(kind: &str, label: &str, provider: &str, in_use: bool) -> ProviderKind {
+    fn kind(kind: &str, label: &str, maker: &str, in_use: bool) -> ProviderKind {
         ProviderKind {
             kind: kind.into(),
             label: label.into(),
-            provider: provider.into(),
+            maker: maker.into(),
             in_use,
             ..Default::default()
         }
@@ -3070,7 +3070,7 @@ mod tests {
             let mut run = bringable(true, true, "key");
             run.kind = harness.into();
             run.label = harness.into();
-            run.provider = String::new();
+            run.maker = String::new();
             run.in_use = true;
             run.groups = vec![used(name, "", word)];
             run

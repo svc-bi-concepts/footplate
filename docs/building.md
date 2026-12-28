@@ -515,10 +515,10 @@ at the right of its line, `claude-opus-5-6` and `high`), `crew-run-menu` (the
 menu it opens), `crew-run-harness` (that menu with its list of harnesses
 open), `crew-run-switch` (the popover after Codex is picked, with what will
 run and what was), `crew-run-unknown` (the same where the yard knows neither
-the subscription nor the account), `crew-run-waits` (a switch that waits
+the provider nor the account), `crew-run-waits` (a switch that waits
 until the yardmaster is idle), `crew-run-models` (that menu with More models
 open, for a yardmaster on opencode at a yard that keeps lists of models: two
-subscriptions, one model with no name, and when the list was read),
+providers, one model with no name, and when the list was read),
 `crew-run-efforts` (the popover on Codex after a model is picked that lacks
 the effort set, with that model's efforts open), `crew-run-other` (the
 popover with the field for a model that no list names, as `Other model…` in

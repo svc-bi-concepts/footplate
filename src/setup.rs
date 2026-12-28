@@ -418,9 +418,11 @@ pub struct Item {
     /// person. Absent where it can be.
     #[serde(default)]
     pub unavailable: Option<String>,
-    /// The harness's maker, where doctor carries it ("Anthropic").
-    #[serde(default)]
-    pub provider: Option<String>,
+    /// The harness's maker, where doctor carries it ("Anthropic"). A yardr
+    /// from before yardr-fcqg (0.28 and older) says `provider`: the alias is
+    /// spent once no such yardr is run.
+    #[serde(default, alias = "provider")]
+    pub maker: Option<String>,
     /// The models the kind's file suggests a person pick, where it names
     /// any.
     #[serde(default)]
@@ -685,7 +687,7 @@ impl Item {
     /// Whose page a person signs in to it on: its maker's, or its own where
     /// doctor names no maker.
     pub fn maker(&self) -> Cow<'_, str> {
-        self.provider
+        self.maker
             .as_deref()
             .filter(|maker| !maker.is_empty())
             .map_or_else(|| self.called(), Cow::Borrowed)
@@ -1774,7 +1776,7 @@ exit 0
         let get = "npm install -g @anthropic-ai/claude-code (https://claude.com/claude-code)";
         let claude = serde_json::json!({
             "program": "claude", "for": "a harness a yard can be created on", "found": false,
-            "get": get, "harness": "claude", "label": "Claude Code", "provider": "Anthropic",
+            "get": get, "harness": "claude", "label": "Claude Code", "maker": "Anthropic",
             "harness_login": true,
             "fetch": {"version": "2.1.296", "url": "https://downloads.claude.ai/claude/2.1.296",
                       "sha256": "00", "size": 1, "path": bin.join("claude"),
@@ -1890,13 +1892,13 @@ exit 0
         let for_yard = "a harness a yard can be created on";
         let mut agents = vec![
             serde_json::json!({"program": "claude", "for": for_yard, "harness": "claude",
-                "harness_login": true, "label": "Claude Code", "provider": "Anthropic",
+                "harness_login": true, "label": "Claude Code", "maker": "Anthropic",
                 "known_as": "Claude", "get": "https://claude.com/claude-code",
                 "offers": [
                     {"model": "opus", "label": "Opus 5.5", "recommended": "yardmaster"},
                     {"model": "sonnet", "label": "Sonnet 5"}]}),
             serde_json::json!({"program": "codex", "for": for_yard, "harness": "codex",
-                "harness_login": true, "label": "Codex", "provider": "OpenAI",
+                "harness_login": true, "label": "Codex", "maker": "OpenAI",
                 "known_as": "ChatGPT", "get": "npm install -g @openai/codex",
                 "fetch": {"version": "0.162.1", "url": "https://github.com/openai/codex/releases/codex",
                           "sha256": "00", "size": 1, "path": home.join(".local/bin/codex")},
@@ -1904,10 +1906,10 @@ exit 0
                     {"model": "gpt-6-astra", "label": "GPT-6 Astra"},
                     {"model": "gpt-6-luna", "label": "GPT-6 Luna", "recommended": "yardmaster"}]}),
             serde_json::json!({"program": "agy", "for": for_yard, "harness": "agy",
-                "harness_login": true, "label": "Antigravity", "provider": "Google",
+                "harness_login": true, "label": "Antigravity", "maker": "Google",
                 "known_as": "Gemini", "get": "https://antigravity.google/download"}),
             serde_json::json!({"program": "copilot", "for": for_yard, "harness": "copilot",
-                "harness_login": true, "label": "Copilot CLI", "provider": "GitHub",
+                "harness_login": true, "label": "Copilot CLI", "maker": "GitHub",
                 "known_as": "Copilot", "get": "npm install -g @github/copilot",
                 "unavailable": "Copilot keeps its sign-in in the computer's password store, and this computer has none."}),
         ];
@@ -1959,14 +1961,14 @@ exit 0
                 {"program": "git", "for": "a depot is a git repository", "found": true, "path": "/usr/bin/git"},
                 {"program": "claude", "for": "a harness a yard can be created on", "found": true,
                  "path": "/opt/stand-in/bin/claude", "harness": "claude", "harness_login": true,
-                 "provider": "Anthropic", "label": "Claude Code",
+                 "maker": "Anthropic", "label": "Claude Code",
                  "offers": [
                      {"model": "opus", "label": "Opus 5.5", "recommended": "yardmaster"},
                      {"model": "fable", "label": "Fable 5.1"},
                      {"model": "sonnet", "label": "Sonnet 5"}]},
                 {"program": "codex", "for": "a harness a yard can be created on", "found": true,
                  "path": "/opt/stand-in/bin/codex", "harness": "codex",
-                 "provider": "OpenAI", "label": "Codex",
+                 "maker": "OpenAI", "label": "Codex",
                  "offers": [
                      {"model": "gpt-6-luna", "label": "GPT-6 Luna", "recommended": "yardmaster"},
                      {"model": "gpt-6-astra", "label": "GPT-6 Astra"}]}
@@ -2194,7 +2196,7 @@ mod tests {
     fn a_harness_names_its_label_and_the_models_it_offers() {
         let doctor: Doctor = serde_json::from_value(standin::doctor_ready_with_offers()).unwrap();
         let claude = doctor.item("claude").unwrap();
-        assert_eq!(claude.provider.as_deref(), Some("Anthropic"));
+        assert_eq!(claude.maker.as_deref(), Some("Anthropic"));
         assert_eq!(claude.label.as_deref(), Some("Claude Code"));
         assert_eq!(claude.offers.len(), 3);
         assert_eq!(
@@ -2202,7 +2204,7 @@ mod tests {
             "opus".to_string()
         );
         let codex = doctor.item("codex").unwrap();
-        assert_eq!(codex.provider.as_deref(), Some("OpenAI"));
+        assert_eq!(codex.maker.as_deref(), Some("OpenAI"));
         assert_eq!(codex.label.as_deref(), Some("Codex"));
         assert_eq!(
             codex.recommended_offer().unwrap().model,
@@ -2213,10 +2215,18 @@ mod tests {
         // the name, and the harness's own choice for the model.
         let bare: Doctor = serde_json::from_value(standin::doctor_ready()).unwrap();
         let claude = bare.item("claude").unwrap();
-        assert_eq!(claude.provider, None);
+        assert_eq!(claude.maker, None);
         assert_eq!(claude.label, None);
         assert!(claude.offers.is_empty());
         assert_eq!(claude.recommended_offer(), None);
+
+        // An older yardr says `provider` for the maker.
+        let older: Item = serde_json::from_value(json!({
+            "program": "claude", "for": "a harness", "found": true,
+            "harness": "claude", "provider": "Anthropic"}))
+        .unwrap();
+        assert_eq!(older.maker.as_deref(), Some("Anthropic"));
+        assert_eq!(older.maker(), "Anthropic");
 
         // A mark for another role is not the yardmaster's.
         let other: Item = serde_json::from_value(json!({

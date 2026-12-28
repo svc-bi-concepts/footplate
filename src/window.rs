@@ -30549,7 +30549,7 @@ yardr.dev
         for (field, value) in [
             ("kind", json!("codex")),
             ("label", json!("Codex")),
-            ("provider", json!("OpenAI")),
+            ("maker", json!("OpenAI")),
             ("in_use", json!(false)),
             ("fetch", json!(true)),
             ("ways", json!(["ChatGPT", "API key"])),
@@ -30561,7 +30561,7 @@ yardr.dev
             codex.as_object_mut().unwrap().entry(field).or_insert(value);
         }
         json!({"result": {"kinds": [
-            {"kind": "claude", "label": "Claude Code", "provider": "Anthropic",
+            {"kind": "claude", "label": "Claude Code", "maker": "Anthropic",
              "in_use": true, "installed": true, "fetch": true,
              "ways": ["Claude subscription", "API key"], "signed_in": "Claude subscription",
              "groups": [{"name": "builders", "model": "opus", "provider": "claude",
@@ -31195,24 +31195,24 @@ yardr.dev
             false => (json!(null), codex_says),
         };
         json!({"result": {"kinds": [
-            {"kind": "claude", "label": "Claude Code", "provider": "Anthropic",
+            {"kind": "claude", "label": "Claude Code", "maker": "Anthropic",
              "in_use": true,
              "groups": [{"name": "builders", "model": "opus", "provider": "claude"}],
              "crew": [{"name": "yardmaster", "model": "", "provider": "claude"}],
              "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
-            {"kind": "codex", "label": "Codex", "provider": "OpenAI",
+            {"kind": "codex", "label": "Codex", "maker": "OpenAI",
              "in_use": true,
              "groups": [{"name": "workers", "model": "", "provider": "codex"},
                         {"name": "yardr-design-visual-designers-of-the-west-yard",
                          "model": "", "provider": "codex"}], "crew": [],
              "models": models, "models_unknown": unknown},
-            {"kind": "opencode", "label": "opencode", "provider": "", "in_use": true,
+            {"kind": "opencode", "label": "opencode", "maker": "", "in_use": true,
              "groups": [
                 {"name": "sonnet-reviewers", "model": "anthropic/sonnet", "provider": "claude"},
                 {"name": "gpt-reviewers", "model": "openai/gpt-5.5", "provider": "codex"}],
              "crew": [], "models": ["anthropic/sonnet", "openai/gpt-5.5"],
              "models_unknown": ""},
-            {"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+            {"kind": "grok", "label": "Grok", "maker": "xAI", "in_use": false,
              "groups": [], "crew": [], "models": [],
              "models_unknown": "not in use"}],
             "providers": [{"name": "claude", "label": "Anthropic"},
@@ -33645,11 +33645,11 @@ yardr.dev
     }
 
     /// `Providers` of a yard that switches its crew: Claude Code, which burns
-    /// `claude`; Codex, not signed in, with presets of its own and a burnt
-    /// subscription of `codex_burns`; and Grok, not installed.
+    /// `claude`; Codex, not signed in, with presets of its own and
+    /// `codex_burns` as the provider it burns; and Grok, not installed.
     fn switching_providers(codex_burns: &str) -> String {
         json!({"result": {"kinds": [
-            {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+            {"kind": "claude", "label": "Claude Code", "maker": "Anthropic", "in_use": true,
              "installed": true, "signed_in": "jo", "burns": "claude", "groups": [],
              "crew": [{"name": "yardmaster", "model": "", "provider": "claude"}],
              "models": ["fable", "opus", "sonnet"], "efforts": ["low", "high"],
@@ -33657,7 +33657,7 @@ yardr.dev
                 {"label": "asks first", "description": "Stops to ask.", "strong": false, "args": []},
                 {"label": "never asks", "description": "Asks nothing.", "strong": true,
                  "args": ["--dangerously-skip-permissions"]}]},
-            {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": false,
+            {"kind": "codex", "label": "Codex", "maker": "OpenAI", "in_use": false,
              "installed": true, "signed_in": "", "burns": codex_burns, "groups": [], "crew": [],
              "models": [], "offers": ["gpt-5.5"], "efforts": ["medium"],
              "presets": [
@@ -33665,7 +33665,7 @@ yardr.dev
                  "args": ["-s", "read-only"]},
                 {"label": "full access", "description": "Does anything on this machine.",
                  "strong": true, "args": ["--yolo"]}]},
-            {"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+            {"kind": "grok", "label": "Grok", "maker": "xAI", "in_use": false,
              "installed": false, "signed_in": "", "groups": [], "crew": [], "models": [],
              "efforts": [], "presets": []}],
             "providers": [{"name": "claude", "label": "Anthropic"},
@@ -33904,7 +33904,7 @@ yardr.dev
 
     /// A new harness takes the model and the effort with it and asks for its
     /// permissions, the first as strong as today's chosen; the plan says the
-    /// flags, the subscription and each login, and what was; Switch sends it
+    /// flags, the provider and each login, and what was; Switch sends it
     /// weighed. A press outside the popover shuts it.
     #[gpui::test]
     fn a_new_harness_resets_the_model_and_asks_for_its_permissions(cx: &mut TestAppContext) {
@@ -33975,7 +33975,7 @@ yardr.dev
 
     /// `Providers` of a yard that keeps lists of models: the yardmaster and
     /// the group gpt-reviewers on opencode, whose one list has two
-    /// subscriptions, and Codex, which nobody runs, with `codex_lists`.
+    /// providers, and Codex, which nobody runs, with `codex_lists`.
     fn listing_providers(codex_lists: Value) -> String {
         json!({"result": {"kinds": [
             {"kind": "opencode", "label": "opencode", "in_use": true, "installed": true,
@@ -33987,11 +33987,11 @@ yardr.dev
                           "args": ["--dangerously-skip-permissions"]}],
              "lists": [{"new": true, "groups": ["gpt-reviewers"], "crew": ["yardmaster"],
                 "read_at": "2026-10-08T09:00:00Z", "rows": [
-                {"id": "openai/gpt-5.5", "label": "GPT-5.5", "subscription": "OpenAI",
+                {"id": "openai/gpt-5.5", "label": "GPT-5.5", "provider": "OpenAI",
                  "efforts": ["low", "medium", "high"], "effort": "medium"},
-                {"id": "anthropic/opus", "label": "Opus", "subscription": "Anthropic",
+                {"id": "anthropic/opus", "label": "Opus", "provider": "Anthropic",
                  "efforts": ["low"], "effort": "low"},
-                {"id": "openai/gpt-5.5-mini", "subscription": "OpenAI"}]}]},
+                {"id": "openai/gpt-5.5-mini", "provider": "OpenAI"}]}]},
             {"kind": "codex", "label": "Codex", "in_use": false, "installed": true,
              "signed_in": "jo", "burns": "codex", "groups": [], "crew": [], "models": [],
              "models_unknown": "not asked", "offers": ["from-the-file"], "efforts": ["low"],
@@ -34031,8 +34031,8 @@ yardr.dev
 
     /// A yard that keeps lists is never asked for all of them: its first call
     /// runs nothing, and a menu asks for the one it shows, by the harness and
-    /// the member. Its rows stand by their labels, one subscription's
-    /// together, with the model in use marked where the list lacks it.
+    /// the member. Its rows stand by their labels, grouped by provider,
+    /// with the model in use marked where the list lacks it.
     #[gpui::test]
     fn a_crew_members_menu_asks_for_its_own_list_of_models(cx: &mut TestAppContext) {
         let yard = Yard::start();

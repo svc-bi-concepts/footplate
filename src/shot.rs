@@ -890,13 +890,13 @@ fn providers_shot(state: &str) -> String {
         "agents-models-earlier" => (listed, "", timeout),
         _ => (listed, "", ""),
     };
-    let idle = |kind: &str, label: &str, provider: &str| {
-        json!({"kind": kind, "label": label, "provider": provider, "in_use": false,
+    let idle = |kind: &str, label: &str, maker: &str| {
+        json!({"kind": kind, "label": label, "maker": maker, "in_use": false,
             "groups": [], "crew": [], "models": [], "models_unknown": "not in use"})
     };
     let used = |name: &str, model: &str, provider: &str| json!({"name": name, "model": model, "provider": provider, "routed": true});
     json!({"result": {"kinds": [
-        {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+        {"kind": "claude", "label": "Claude Code", "maker": "Anthropic", "in_use": true,
          "installed": true, "fetch": true, "ways": ["Claude subscription", "API key"],
          "signed_in": "Claude subscription",
          "groups": [
@@ -911,33 +911,33 @@ fn providers_shot(state: &str) -> String {
             used("signalman", "sonnet", "claude"),
             used("shaper", "opus", "claude")],
          "models": models, "models_unknown": unknown, "models_earlier": earlier},
-        {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
+        {"kind": "codex", "label": "Codex", "maker": "OpenAI", "in_use": true,
          "installed": true, "fetch": true, "ways": ["ChatGPT", "API key"], "signed_in": "ChatGPT",
          "groups": [
             used("codex-builders", "gpt-5.5", "codex"),
             used("neon-reviewers", "gpt-5.5", "codex")],
          "crew": [used("lampman", "gpt-5.5", "codex")],
          "models": ["gpt-5.5", "gpt-5.5-mini"], "models_unknown": ""},
-        {"kind": "copilot", "label": "Copilot", "provider": "GitHub", "in_use": true,
+        {"kind": "copilot", "label": "Copilot", "maker": "GitHub", "in_use": true,
          "installed": true, "fetch": true, "ways": ["GitHub"], "signed_in": "GitHub",
          "groups": [
             used("copilot-reviewers", "claude-sonnet", "copilot"),
             used("copilot-workers", "gpt-5.5", "copilot")],
          "crew": [],
          "models": ["claude-sonnet", "gpt-5.5", "gemini-3-pro"], "models_unknown": ""},
-        {"kind": "kimi", "label": "Kimi", "provider": "Moonshot", "in_use": true,
+        {"kind": "kimi", "label": "Kimi", "maker": "Moonshot", "in_use": true,
          "installed": true, "fetch": true, "ways": ["Moonshot", "API key"], "signed_in": "Moonshot",
          "groups": [
             used("kimi-builders", "", "kimi"),
             used("kimi-security", "kimi-k2.5", "kimi")],
          "crew": [], "models": ["kimi-k2.5"], "models_unknown": ""},
-        {"kind": "muse", "label": "Muse Code", "provider": "Meta", "in_use": true,
+        {"kind": "muse", "label": "Muse Code", "maker": "Meta", "in_use": true,
          "installed": true, "fetch": true, "ways": ["Meta"], "signed_in": "Meta",
          "groups": [
             used("muse-builders", "", "muse"),
             used("muse-security", "muse-spark", "muse")],
          "crew": [], "models": ["muse-spark"], "models_unknown": ""},
-        {"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+        {"kind": "grok", "label": "Grok", "maker": "xAI", "in_use": false,
          "installed": false, "fetch": true, "ways": ["xAI API key"], "signed_in": "",
          "groups": [], "crew": [], "models": [], "models_unknown": "not in use"},
         idle("kiro", "Kiro", "AWS"),
@@ -966,8 +966,8 @@ fn providers_shot(state: &str) -> String {
 /// show the menu over the row below without moving it.
 fn providers_steps_shot(state: &str) -> String {
     let fresh = state == "agents-fresh";
-    let idle = |kind: &str, label: &str, provider: &str| {
-        json!({"kind": kind, "label": label, "provider": provider, "in_use": false,
+    let idle = |kind: &str, label: &str, maker: &str| {
+        json!({"kind": kind, "label": label, "maker": maker, "in_use": false,
             "installed": false, "fetch": false, "ways": [], "signed_in": "",
             "groups": [], "crew": [], "models": [], "models_unknown": "not in use"})
     };
@@ -978,11 +978,11 @@ fn providers_steps_shot(state: &str) -> String {
         "API key",
     ];
     let claude = match fresh {
-        true => json!({"kind": "claude", "label": "Claude Code", "provider": "Anthropic",
+        true => json!({"kind": "claude", "label": "Claude Code", "maker": "Anthropic",
             "in_use": false, "installed": true, "fetch": true, "ways": claude_ways,
             "signed_in": "", "groups": [], "crew": [], "models": [],
             "models_unknown": "not in use"}),
-        false => json!({"kind": "claude", "label": "Claude Code", "provider": "Anthropic",
+        false => json!({"kind": "claude", "label": "Claude Code", "maker": "Anthropic",
             "in_use": true, "installed": true, "fetch": true, "ways": claude_ways,
             "signed_in": "Claude subscription",
             "groups": [
@@ -992,25 +992,25 @@ fn providers_steps_shot(state: &str) -> String {
             "models": ["fable", "opus", "sonnet"], "models_unknown": ""}),
     };
     let codex = match (fresh, state == "agents-menu") {
-        (true, _) => json!({"kind": "codex", "label": "Codex", "provider": "OpenAI",
+        (true, _) => json!({"kind": "codex", "label": "Codex", "maker": "OpenAI",
             "in_use": false, "installed": false, "fetch": true,
             "ways": ["ChatGPT", "API key"], "signed_in": "", "groups": [], "crew": [],
             "models": [], "models_unknown": "not in use"}),
-        (false, true) => json!({"kind": "codex", "label": "Codex", "provider": "OpenAI",
+        (false, true) => json!({"kind": "codex", "label": "Codex", "maker": "OpenAI",
             "in_use": true, "installed": true, "fetch": true,
             "ways": ["ChatGPT", "API key"], "signed_in": "ChatGPT",
             "groups": [
                 used("workers", "gpt-5.5", "codex", true),
                 used("codex-reviewers", "gpt-5.5", "codex", true)],
             "crew": [], "models": ["gpt-5.5"], "models_unknown": ""}),
-        (false, false) => json!({"kind": "codex", "label": "Codex", "provider": "OpenAI",
+        (false, false) => json!({"kind": "codex", "label": "Codex", "maker": "OpenAI",
             "in_use": false, "installed": true, "fetch": true,
             "ways": ["ChatGPT", "API key"], "signed_in": "ChatGPT", "groups": [],
             "crew": [], "models": [], "models_unknown": "not in use"}),
     };
     let unstaged = state == "agents-unstaged";
     let kimi = match unstaged {
-        true => json!({"kind": "kimi", "label": "Kimi", "provider": "Moonshot",
+        true => json!({"kind": "kimi", "label": "Kimi", "maker": "Moonshot",
             "in_use": true, "installed": true, "fetch": true, "ways": ["Moonshot API key"],
             "signed_in": "Moonshot API key",
             "groups": [used("kimi-builders", "kimi-k2", "kimi", false)],
@@ -1025,7 +1025,7 @@ fn providers_steps_shot(state: &str) -> String {
         makers.push(json!({"name": "kimi", "label": "Moonshot"}));
     }
     let grok = if state == "agents-menu" {
-        json!({"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+        json!({"kind": "grok", "label": "Grok", "maker": "xAI", "in_use": false,
             "installed": false, "fetch": true, "ways": ["xAI API key"], "signed_in": "",
             "groups": [], "crew": [], "models": [], "models_unknown": "not in use"})
     } else {
@@ -1112,20 +1112,20 @@ fn providers_ledger_shot() -> String {
         "gemini-live-2.5-flash-pre",
     ];
     json!({"result": {"kinds": [
-        {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+        {"kind": "claude", "label": "Claude Code", "maker": "Anthropic", "in_use": true,
          "groups": [
             used("builders", "opus", "claude"),
             used("reviewers", "sonnet", "claude")],
          "crew": [used("yardmaster", "opus", "claude")],
          "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
-        {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
+        {"kind": "codex", "label": "Codex", "maker": "OpenAI", "in_use": true,
          "groups": [used("neon-reviewers", "gpt-5.5", "codex")],
          "crew": [],
          "models": ["gpt-5.5", "gpt-5.5-mini"], "models_unknown": ""},
-        {"kind": "kimi", "label": "Kimi", "provider": "Moonshot", "in_use": true,
+        {"kind": "kimi", "label": "Kimi", "maker": "Moonshot", "in_use": true,
          "groups": [used("kimi-builders", "kimi-k2.5", "kimi")],
          "crew": [], "models": ["kimi-k2.5"], "models_unknown": ""},
-        {"kind": "agy", "label": "Antigravity", "provider": "Google", "in_use": true,
+        {"kind": "agy", "label": "Antigravity", "maker": "Google", "in_use": true,
          "groups": [used("agy-builders", "gemini-3-pro-preview-0611", "agy")],
          "crew": [], "models": gemini, "models_unknown": ""}],
         "providers": [
@@ -1341,7 +1341,7 @@ fn held_providers_shot() -> String {
                 "codex" => json!([{"name": "porter", "model": "", "provider": "codex"}]),
                 _ => json!([]),
             };
-            json!({"kind": kind, "label": label, "provider": "", "in_use": true,
+            json!({"kind": kind, "label": label, "maker": "", "in_use": true,
                 "installed": true, "fetch": true, "ways": [label, "API key"],
                 "signed_in": label, "groups": groups, "crew": crew, "models": [],
                 "models_unknown": ""})
@@ -1504,7 +1504,7 @@ fn frame_providers_shot(state: &str) -> String {
                 models.push(group.2);
             }
         }
-        json!({"kind": kind, "label": label, "provider": label, "in_use": true,
+        json!({"kind": kind, "label": label, "maker": label, "in_use": true,
             "installed": true, "fetch": true, "ways": [label, "API key"],
             "signed_in": signed_in, "groups": groups, "crew": [], "models": models,
             "models_unknown": ""})
@@ -2694,7 +2694,7 @@ fn switcher_plantime(yard: &Yard) {
 /// where it is not installed: the name people know it by, its program, and
 /// the file yardr pins for it, which goes under the home `home`.
 fn missing_agent(kind: &str, home: &str) -> Value {
-    let (label, provider, known_as, get) = match kind {
+    let (label, maker, known_as, get) = match kind {
         "claude" => (
             "Claude Code",
             "Anthropic",
@@ -2718,7 +2718,7 @@ fn missing_agent(kind: &str, home: &str) -> Value {
     json!({
         "program": kind, "for": "a harness a yard can be created on", "found": false,
         "optional": true, "get": get, "harness": kind, "harness_login": true,
-        "label": label, "provider": provider, "known_as": known_as,
+        "label": label, "maker": maker, "known_as": known_as,
         "fetch": {"version": "1.0.0", "url": format!("https://example.com/{kind}"),
                   "sha256": "00", "size": 1, "path": format!("{home}/.local/bin/{kind}")}
     })
@@ -2743,7 +2743,7 @@ pub(crate) fn agents_doctor(installed: &[&str]) -> crate::setup::Doctor {
             agent["label"] = json!(kind);
         } else if *kind != "gemini" {
             let missing = missing_agent(kind, "/Users/jo");
-            for key in ["label", "provider", "known_as", "harness_login"] {
+            for key in ["label", "maker", "known_as", "harness_login"] {
                 agent[key] = missing[key].clone();
             }
         }
@@ -2780,7 +2780,7 @@ pub(crate) fn other_doctor() -> crate::setup::Doctor {
     let claude = json!({
         "program": "claude", "for": "a harness a yard can be created on", "found": false,
         "get": "npm install -g @anthropic-ai/claude-code (https://claude.com/claude-code)",
-        "harness": "claude", "harness_login": true, "label": "Claude Code", "provider": "Anthropic",
+        "harness": "claude", "harness_login": true, "label": "Claude Code", "maker": "Anthropic",
         "known_as": "Claude",
         "fetch": {"version": "2.1.296", "url": "https://downloads.claude.ai/claude/2.1.296",
                   "sha256": "00", "size": 1, "path": "/Users/jo/.local/bin/claude",
@@ -2914,7 +2914,7 @@ fn minutes_ago(minutes: i64) -> String {
 }
 
 /// What a yard that keeps lists of models answers `Providers` in the states
-/// of them: opencode, whose list has two subscriptions and a model with one
+/// of them: opencode, whose list has two providers and a model with one
 /// level, and Codex, each with the levels a model takes; the yardmaster on
 /// `kind` and `model`.
 fn listing_shot(kind: &str, model: &str) -> String {
@@ -2923,7 +2923,7 @@ fn listing_shot(kind: &str, model: &str) -> String {
             true => json!([{"name": "yardmaster", "model": model, "provider": word}]),
             false => json!([]),
         };
-        json!({"kind": word, "label": label, "provider": label, "in_use": word == kind,
+        json!({"kind": word, "label": label, "maker": label, "in_use": word == kind,
             "installed": true, "signed_in": "jo", "burns": word, "groups": [], "crew": crew,
             "models": [], "models_unknown": "not asked", "efforts": efforts,
             "presets": [{"label": "Full access", "strong": true,
@@ -2933,10 +2933,10 @@ fn listing_shot(kind: &str, model: &str) -> String {
                        "rows": rows}]})
     };
     let row = |id: &str, label: &str, whose: &str| {
-        json!({"id": id, "label": label, "subscription": whose,
+        json!({"id": id, "label": label, "provider": whose,
                "efforts": ["low", "medium", "high"], "effort": "medium"})
     };
-    let (claude, openai) = ("Claude subscription", "ChatGPT");
+    let (claude, openai) = ("anthropic", "openai");
     let mut mini = row("openai/gpt-5.5-mini", "GPT-5.5 mini", openai);
     mini["efforts"] = json!(["medium"]);
     json!({"result": {"kinds": [
@@ -2959,7 +2959,7 @@ fn listing_shot(kind: &str, model: &str) -> String {
 /// The yard of the `crew-run` states: that of `crew`, whose yardmaster runs
 /// Claude Code's `claude-opus-5-6` at `high` and can be switched, with a
 /// session for the line and one for sam. In `crew-run-unknown` the yard can
-/// say of no kind but that which subscription it burns; in `crew-run-waits`
+/// say of no kind but that which provider it burns; in `crew-run-waits`
 /// a switch stands while the member works.
 fn serve_crew_run(yard: &Yard, state: &str) {
     let waits = state == "crew-run-waits";
@@ -2994,7 +2994,7 @@ fn serve_crew_run(yard: &Yard, state: &str) {
     yard.answer(
         "Providers",
         &json!({"result": {"kinds": [
-            {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+            {"kind": "claude", "label": "Claude Code", "maker": "Anthropic", "in_use": true,
              "installed": true, "signed_in": "Claude subscription", "burns": "claude",
              "groups": [], "crew": [{"name": "yardmaster", "model": "claude-opus-5-6",
                 "provider": "claude"}],
@@ -3006,7 +3006,7 @@ fn serve_crew_run(yard: &Yard, state: &str) {
                  "description": "It stops and asks before a command or an edit."},
                 {"label": "Never asks", "strong": true, "args": ["--dangerously-skip-permissions"],
                  "description": "It runs every command and edit without asking."}]},
-            {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": false,
+            {"kind": "codex", "label": "Codex", "maker": "OpenAI", "in_use": false,
              "installed": true, "signed_in": "", "burns": burns, "groups": [], "crew": [],
              "models": [], "offers": ["gpt-5.5"], "efforts": ["low", "medium", "high"],
              "presets": [
@@ -3015,7 +3015,7 @@ fn serve_crew_run(yard: &Yard, state: &str) {
                 {"label": "Full access", "strong": true,
                  "args": ["--dangerously-bypass-approvals-and-sandbox"],
                  "description": "It runs every command with no sandbox and never asks."}]},
-            {"kind": "kimi", "label": "Kimi", "provider": "Moonshot AI", "in_use": false,
+            {"kind": "kimi", "label": "Kimi", "maker": "Moonshot AI", "in_use": false,
              "installed": true, "signed_in": "Kimi", "burns": "", "groups": [], "crew": [],
              "models": [], "offers": ["kimi-k2.5"], "efforts": [], "presets": []}],
             "providers": [{"name": "claude", "label": "Anthropic"},

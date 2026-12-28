@@ -314,8 +314,8 @@ menu opens from what the yard last said, and the yard is asked again behind it.
 **More models** lists what this member can run, as its harness last said it
 for the login the member uses: another member on the same harness may have
 another list. Each model stands by its name, or by its id where it has none,
-and, fainter, the subscription it burns where the harness reaches several;
-those of one subscription stand together. The model the member runs on stays
+and, fainter, its provider where the harness reaches several;
+those of one provider stand together. The model the member runs on stays
 in the list though the list lacks it, marked `not in the list` where the yard
 says so. Under them stands when the list was read, and why where the last read
 failed. A list nobody read yet says `reading the list…`; where the harness has
@@ -347,7 +347,7 @@ yard works it out, with what it was where that changes:
 
 - **Permissions**: the choice by its name and its flags word for word. Flags
   that are none of the harness's choices are shown as `own flags`.
-- **Provider**: the subscription the member burns. Where the yard cannot tell,
+- **Provider**: who is paid for the member's model. Where the yard cannot tell,
   you pick it, or `not known`, before you can switch.
 - **Login**: a line for each of the member's sessions, with whose it is, how
   the login reaches it and its account, or `account not known`.
@@ -2368,7 +2368,7 @@ lists none, the group's own first where the list lacks it), its Effort,
 At once (a stepper, 1 or more) and Login (a Select of `the yard's own` and the
 yard's users), with the prompt's path under them, read only (the context drawer and Build
 edit the prompt). The models are the group's own list, with their names,
-subscriptions and the line that says when it was read, as in [a crew member's
+providers and the line that says when it was read, as in [a crew member's
 menu](#switching-what-a-crew-member-runs-on), and the Effort is a Select of
 the levels of the model picked, gone where there is nothing to choose. On a
 yard too old to keep these lists the Effort is a field: a level of the

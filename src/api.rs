@@ -573,7 +573,7 @@ pub struct CrewRuns {
     /// where none is.
     #[serde(default)]
     pub preset: String,
-    /// The subscription it burns, by the word `Providers` has for it.
+    /// The provider it burns, by the word `Providers` has for it.
     #[serde(default)]
     pub provider: String,
     /// The login of each of its sessions, the line session's first.
@@ -1520,7 +1520,7 @@ pub struct ProviderName {
     pub label: String,
 }
 
-/// One harness kind of the yard: who provides it, which groups and crew
+/// One harness kind of the yard: who makes it, which groups and crew
 /// members run it, and the models its agent lists.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct ProviderKind {
@@ -1530,10 +1530,12 @@ pub struct ProviderKind {
     /// The harness's own display name (`Claude Code`).
     #[serde(default)]
     pub label: String,
-    /// Who provides the harness (`Anthropic`). Empty where it has none of
-    /// its own: a harness that brings others' models, as opencode does.
-    #[serde(default)]
-    pub provider: String,
+    /// Who makes the harness (`Anthropic`). Empty where the yard names none:
+    /// a harness that brings others' models, as opencode does. A yardr from
+    /// before yardr-fcqg (0.28 and older) says `provider`: the alias is spent
+    /// once no such yard is followed.
+    #[serde(default, alias = "provider")]
+    pub maker: String,
     /// A herdr group or a crew member runs this kind.
     #[serde(default)]
     pub in_use: bool,
@@ -1641,9 +1643,11 @@ pub struct ModelRow {
     /// not say.
     #[serde(default)]
     pub effort: String,
-    /// Whose allowance it burns, for a harness that reaches several.
-    #[serde(default)]
-    pub subscription: String,
+    /// Who is paid for it, for a harness that reaches several. A yardr
+    /// from before yardr-fcqg (0.28 and older) says `subscription`: the alias
+    /// is spent once no such yard is followed.
+    #[serde(default, alias = "subscription")]
+    pub provider: String,
 }
 
 impl ModelRow {
@@ -12576,18 +12580,18 @@ mod tests {
         yard.answer(
             "Providers",
             r#"{"result": {"kinds": [
-                {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+                {"kind": "claude", "label": "Claude Code", "maker": "Anthropic", "in_use": true,
                  "groups": [{"name": "builders", "model": "opus", "provider": "claude"},
                             {"name": "keepers", "model": ""}],
                  "crew": [{"name": "yardmaster", "model": "opus", "provider": "claude"}],
                  "models": ["fable", "opus", "sonnet"], "models_unknown": "",
                  "models_earlier": "claude list timed out"},
-                {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
+                {"kind": "codex", "label": "Codex", "maker": "OpenAI", "in_use": true,
                  "groups": [{"name": "workers"}], "crew": [], "models": null,
                  "models_unknown": "codex: not signed in"},
                 {"kind": "opencode", "label": "opencode", "in_use": false,
                  "groups": [], "crew": [], "models": [], "models_unknown": "not in use"},
-                {"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+                {"kind": "grok", "label": "Grok", "maker": "xAI", "in_use": false,
                  "installed": true, "fetch": true, "ways": ["ChatGPT", "API key"],
                  "signed_in": "key",
                  "groups": [{"name": "grok-workers", "routed": false},
@@ -12604,7 +12608,7 @@ mod tests {
             (claude.kind.as_str(), claude.label.as_str()),
             ("claude", "Claude Code")
         );
-        assert_eq!(claude.provider, "Anthropic");
+        assert_eq!(claude.maker, "Anthropic");
         assert!(claude.in_use);
         assert_eq!(claude.groups[0].name, "builders");
         assert_eq!(claude.groups[0].model, "opus");
@@ -12644,9 +12648,9 @@ mod tests {
         assert!(codex.models.is_empty());
         assert_eq!(codex.groups[0].model, "");
         assert_eq!(codex.groups[0].provider, "");
-        // A harness with no provider of its own, not in use.
+        // A harness the yard names no maker of, not in use.
         let opencode = &providers.kinds[2];
-        assert_eq!(opencode.provider, "");
+        assert_eq!(opencode.maker, "");
         assert!(!opencode.in_use);
         assert_eq!(opencode.models_unknown, "not in use");
         // What the yard says of a harness it can bring in: installed, a file
@@ -12678,9 +12682,20 @@ mod tests {
         let bare = &providers.kinds[0];
         assert!(bare.groups.is_empty() && bare.crew.is_empty() && bare.models.is_empty());
         assert!(providers.providers.is_empty());
-        assert_eq!((bare.label.as_str(), bare.provider.as_str()), ("", ""));
+        assert_eq!((bare.label.as_str(), bare.maker.as_str()), ("", ""));
         yard.answer("Providers", r#"{"result": {"kinds": null}}"#);
         assert_eq!(yard.client().providers().unwrap(), Providers::default());
+
+        // An older yard says `provider` for the maker, and the provider a use
+        // burns stays its own beside it.
+        yard.answer(
+            "Providers",
+            r#"{"result": {"kinds": [{"kind": "claude", "provider": "Anthropic",
+                "groups": [{"name": "builders", "provider": "claude"}]}]}}"#,
+        );
+        let older = yard.client().providers().unwrap();
+        assert_eq!(older.kinds[0].maker, "Anthropic");
+        assert_eq!(older.kinds[0].groups[0].provider, "claude");
 
         // A yard from before the call says it has no such method, which
         // the window takes as a yard to leave alone.
@@ -12706,7 +12721,7 @@ mod tests {
                     {"new": true, "groups": ["workers"], "crew": null,
                      "read_at": "2026-10-08T10:00:00Z", "unknown": "", "partial": false,
                      "rows": [{"id": "gpt-5.5", "label": "GPT-5.5", "efforts": ["low"],
-                               "effort": "low", "subscription": "OpenAI"}, {"id": "bare"}]},
+                               "effort": "low", "provider": "OpenAI"}, {"id": "bare"}]},
                     {"crew": ["shaper"], "unknown": "not signed in", "rows": null}]},
                 {"kind": "grok", "lists": []}, {"kind": "older"}]}}"#,
         );
@@ -12724,7 +12739,9 @@ mod tests {
         assert!(!lists[0].is_for(&shaper) && lists[1].is_for(&shaper));
         assert_eq!(lists[0].rows[0].efforts, ["low"]);
         assert_eq!(lists[0].rows[0].name(), "GPT-5.5");
+        assert_eq!(lists[0].rows[0].provider, "OpenAI");
         assert_eq!(lists[0].rows[1].name(), "bare");
+        assert_eq!(lists[0].rows[1].provider, "");
         assert!(lists[1].rows.is_empty() && lists[1].read_at.is_empty());
         assert_eq!(grok.lists, Some(Vec::new()));
         assert_eq!(older.lists, None);
@@ -12741,6 +12758,16 @@ mod tests {
                 json!({"kind": "codex"}),
             ]
         );
+
+        // An older yard says `subscription` for who is paid for a row.
+        yard.answer(
+            "Providers",
+            r#"{"result": {"kinds": [{"kind": "codex", "lists": [
+                {"rows": [{"id": "gpt-5.5", "subscription": "OpenAI"}]}]}]}}"#,
+        );
+        let older = yard.client().providers_kept().unwrap();
+        let lists = older.kinds[0].lists.as_ref().unwrap();
+        assert_eq!(lists[0].rows[0].provider, "OpenAI");
     }
 
     /// What the yard documents for `ProviderStep` (docs/api.md): the kind,
