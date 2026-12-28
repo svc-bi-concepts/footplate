@@ -131,9 +131,17 @@ fn a_bead_that_stands_still_says_why(cx: &mut TestAppContext) {
         let row = row_says(cx, bead);
         assert!(row.contains(words), "{bead}: {row}");
     }
+    // A reset after midnight is said with its date, which is more than the
+    // row's one line holds: whole or cut there, it is whole under the pointer.
     let quota = row_says(cx, "sh-quota");
     assert!(quota.contains("waits for a usage limit until "), "{quota}");
-    assert!(quota.ends_with(", starts by itself"), "{quota}");
+    assert!(
+        quota.ends_with(", starts by itself") || quota.ends_with('…'),
+        "{quota}"
+    );
+    let tip = said(cx, "flow row sh-quota");
+    assert!(tip.contains("Waits for a usage limit until "), "{tip}");
+    assert!(tip.contains(", starts by itself"), "{tip}");
     let you = row_says(cx, "sh-you");
     assert!(you.contains("waits for you"), "{you}");
     let work = row_says(cx, "sh-work");
@@ -163,6 +171,33 @@ fn a_bead_that_stands_still_says_why(cx: &mut TestAppContext) {
     wait(cx, "the end of the wait", |cx| {
         !row_says(cx, "sh-route").contains("no route")
     });
+}
+
+/// A limit that resets on a later day is said with its date. The row is cut
+/// after when it resets, and the pointer has the whole of it.
+#[gpui::test]
+fn a_reset_on_a_later_day_keeps_its_date_in_the_cut_row(cx: &mut TestAppContext) {
+    let yard = super::menus_at::a_yard_of_bands();
+    let (view, cx) = on_shop(&yard, true, cx);
+    open(&view, flow("starter.default", ""), cx);
+    // Days ahead, so that no hour this runs at makes it today's.
+    let resets = (chrono::Utc::now() + chrono::Duration::days(3)).to_rfc3339();
+    let until = crate::window::providers::when(&resets, &chrono::Local::now());
+    let until = format!("until {until}");
+    yard.emit(
+        &json!({"seq": 21, "kind": "quota_wait", "bead": "sh-quota",
+            "data": {"stage": "new", "cause": "quota", "resets_at": resets}})
+        .to_string(),
+    );
+    wait(cx, "the later reset", |cx| {
+        row_says(cx, "sh-quota").contains(&until)
+    });
+    let row = row_says(cx, "sh-quota");
+    assert!(row.ends_with('…'), "{row}");
+    let tip = said(cx, "flow row sh-quota");
+    let whole = format!("Waits for a usage limit {until}, starts by itself");
+    assert!(tip.contains(&whole), "{tip}");
+    assert_eq!(writes(&yard), Vec::<String>::new());
 }
 
 /// A yard that logs no such thing and tells no seats is given no reason.
