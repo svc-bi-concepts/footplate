@@ -100,6 +100,10 @@ pub(crate) const NO_LINE_CONTEXT: &str = "FootplateNoLine";
 /// then, so no line wants them for its caret.
 pub(crate) const IMAGE_CONTEXT: &str = "FootplateImage";
 
+/// Beside the window's own context while a film fills the window: space plays
+/// and pauses it. The window holds the focus then too.
+pub(crate) const FILM_CONTEXT: &str = "FootplateFilm";
+
 /// Where the number of a weighty card with no gate is typed back: its
 /// approval's key approves from the field too, with what the field holds.
 /// Only that key is bound here: a decline's words must not approve, and

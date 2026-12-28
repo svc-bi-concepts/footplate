@@ -12,9 +12,8 @@ use gpui::{
     MouseButton, ObjectFit, SharedString, Stateful, StyledText, Window, div, img, prelude::*, px,
     relative, rems, rgba,
 };
-use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, Size as KitSize,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     input::{
@@ -42,11 +41,12 @@ use super::ask::{
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
+use super::film::play_button;
 use super::keys::{APPROVE_FIELD_CONTEXT, APPROVE_KEY};
 use super::metrics::{
-    ASK_FILM_PLAY, ASK_FILM_SHAPE, ASK_FILM_SHARE, ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H,
-    ASK_TILE_MIN, LAMP_LINE_OFFSET, LEVER_H, LINE_MARK, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP,
-    ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
+    ASK_FILM_SHAPE, ASK_FILM_SHARE, ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN,
+    LAMP_LINE_OFFSET, LEVER_H, LINE_MARK, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP,
+    ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
 };
 use super::rail::{AskText, Picture, SavedCopy, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
@@ -3867,36 +3867,24 @@ impl Footplate {
     /// An ask's film: a box in the frame of its pictures, as wide as the
     /// card or the lever it stands in ([`FilmBox`]), with a round Play in its
     /// middle, and under it the film's name and size with Save. A press
-    /// anywhere in the box does what a film's Play does
-    /// ([`Footplate::open_file`]), and the button turns while the film is
-    /// fetched. No press on any of it goes further: inside a lever it picks
-    /// nothing.
+    /// anywhere in the box plays the film there ([`Footplate::play_film`]), and
+    /// the button turns while it is fetched. Once it plays, its picture and
+    /// its bar stand in the box, whose size stays. No press on any of it goes
+    /// further: inside a lever it picks nothing.
     fn ask_film(&self, file: &BlobRef, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let hash = file.hash.clone();
-        let fetching = self.copies.get(&hash) == Some(&SavedCopy::Fetching);
+        let fetching =
+            self.copies.get(&hash) == Some(&SavedCopy::Fetching) || self.film_coming(file);
+        let shown = self.film_in_box(file, palette, cx);
+        let room = self.film_room_in_box(file, cx).filter(|_| shown.is_none());
         let play = || {
             let file = file.clone();
-            cx.listener(move |this, _, _, cx| {
+            cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.open_file(&file, cx)
+                this.play_film(&file, true, window, cx)
             })
         };
-        let button = Button::new(SharedString::from(format!("ask film play {hash}")))
-            .outline()
-            .with_size(KitSize::Size(px(ASK_FILM_PLAY)))
-            .rounded(px(ASK_FILM_PLAY / 2.))
-            .icon(IconName::Play)
-            .loading(fetching)
-            .tooltip(match fetching {
-                true => "Fetching…",
-                false => "Play",
-            })
-            .tab_stop(false)
-            .debug_selector({
-                let hash = hash.clone();
-                move || format!("ask film play {hash}")
-            })
-            .on_click(play());
+        let button = play_button(format!("ask film play {hash}").into(), fetching).on_click(play());
         let frame = div()
             .id(SharedString::from(format!("ask film {hash}")))
             .debug_selector({
@@ -3907,18 +3895,23 @@ impl Footplate {
             .border_1()
             .border_color(palette.strong)
             .bg(palette.side)
-            .when(!fetching, |el| el.cursor_pointer())
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(play())
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(button),
-            );
+            .children(room)
+            .map(|el| match shown {
+                Some(shown) => el.child(div().absolute().inset_0().child(shown)),
+                None => el
+                    .when(!fetching, |el| el.cursor_pointer())
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(play())
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(button),
+                    ),
+            });
         let label = format!("{}, {}", ask_file_name(file), model::size(file.bytes));
         let save = self
             .save_link("file", file, cx)
@@ -3947,6 +3940,7 @@ impl Footplate {
                     )
                     .children(save),
             )
+            .children(self.film_why(file, palette))
             .into_any_element()
     }
 

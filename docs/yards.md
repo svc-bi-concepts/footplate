@@ -65,7 +65,7 @@ never otherwise: the microphone is open only while a session stands.
 | `Bead`, with `viewer` | the page the list opens: its versions (its notes with files, oldest first), its comments (its notes without) and the bead that published it (`page_from`). A page the window's user may not read is answered as missing |
 | `LinksOfPage` | the [outside links](window.md#outside-links) of the page the Pages list opens, each with its address where the yard can tell it: as the page opens or is read again, and after a link is made or taken back. Asked of a yard at an address alone, directly or through its edge: the yard's socket has no such call. A yard from before it, and one that refuses the reader, has the window show no part for them. An address is held while the page is open, and written in no log and no file |
 | `GET /health` of the web view | who the view acts as (`view.as`), as the Pages list opens: a page opens in the browser only where that is the window's own user |
-| `GET /blobs/<hash>` | an image a mail of the open conversation or of the open `yard` row carries, a hook delivery of the open `yard` row, a page version's image or an image in a bead's notes, once for each hash (where the yard or the edge did not answer, or was away or busy, again 3 seconds later, three times in all); a page or any other file when its row's Save is pressed, and an MP4 when its Play, or a mail's file when its Open, is pressed and no saved copy stands |
+| `GET /blobs/<hash>` | an image a mail of the open conversation or of the open `yard` row carries, a hook delivery of the open `yard` row, a page version's image or an image in a bead's notes, once for each hash (where the yard or the edge did not answer, or was away or busy, again 3 seconds later, three times in all); a page or any other file when its row's Save is pressed, a mail's file when its Open is pressed and no saved copy stands, and an MP4 when its Play is, but for the film that is open and one the system's player has a saved copy of |
 
 | It writes | When |
 |---|---|
@@ -204,12 +204,14 @@ with the bytes read from the yard then, so it needs no web view and goes on
 every way the window reaches a yard, the edge too. A file with no name goes
 under its hash and its type's extension (`pdf`, `txt`, `html`, `mp4` or a
 picture's, else `bin`); one the yard no longer holds is saved nowhere, and the
-line says so. An MP4's row has Play too. It saves the film as Save does and
-opens the copy in the system's own player; while a file is fetched for Play or
-Open the link reads `Fetching…`. A film on an ask's card has the same Play as
-a round button in a box of its own ([The window](window.md#the-window)).
-Pressed again, Play and Open open the copy that stands, without another fetch,
-until the file is gone or footplate quits. The name decides which program the
+line says so. An MP4's row has Play too, which plays the film
+[inside the window](window.md#films) with the system's ffmpeg. Where it cannot,
+Play saves the film as Save does and opens the copy in the system's own player;
+while a file is fetched for that or for Open the link reads `Fetching…`. A film
+on an ask's card has the same Play as a round button in a box of its own
+([The window](window.md#the-window)).
+Pressed again, Open, and Play in the system's player, open the copy that
+stands, without another fetch, until the file is gone or footplate quits. The name decides which program the
 system starts, so a film whose name does not end in `.mp4` is saved for Play
 under its hash. An image is read from the yard once and kept in memory by its
 hash, for as long as the window runs. One the yard no longer has (`yardr store

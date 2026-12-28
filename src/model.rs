@@ -18909,8 +18909,8 @@ pub fn is_page(file: &BlobRef) -> bool {
         .is_some_and(|kind| kind.trim() == "text/html")
 }
 
-/// Whether `file` is a film the system's player is asked to play, an MP4:
-/// what its type says before any `;`.
+/// Whether `file` is a film, which Play plays: an MP4, by what its type says
+/// before any `;`.
 pub fn is_film(file: &BlobRef) -> bool {
     file.kind
         .split(';')

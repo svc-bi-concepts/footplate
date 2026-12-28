@@ -459,6 +459,13 @@ pub(crate) const ASK_FILM_SHAPE: f32 = 16. / 9.;
 pub(crate) const ASK_FILM_SHARE: f32 = 0.6;
 pub(crate) const ASK_FILM_PLAY: f32 = 64.;
 
+/// The bar under a film that plays, its buttons, and the line that says where
+/// the film is with the knob on it, in pixels.
+pub(crate) const FILM_BAR: f32 = 40.;
+pub(crate) const FILM_CONTROL: f32 = 32.;
+pub(crate) const FILM_LINE: f32 = 4.;
+pub(crate) const FILM_KNOB: f32 = 12.;
+
 #[cfg(test)]
 mod tests {
     use super::*;

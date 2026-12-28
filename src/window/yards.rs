@@ -286,6 +286,7 @@ impl Footplate {
             || self.show_keys
             || self.about.is_some()
             || self.image_open.is_some()
+            || self.film_fills()
         {
             return;
         }

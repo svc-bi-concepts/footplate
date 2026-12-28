@@ -141,6 +141,10 @@ pub struct Means {
     /// The folder a picture is saved into: the person's Downloads, none
     /// where this machine names no place for one.
     pub downloads: Option<PathBuf>,
+    /// The programs a film is played with here, looked for at each Play, so
+    /// that one installed meanwhile is found: none in a test that stands in
+    /// for none.
+    pub films: Rc<dyn Fn() -> Option<crate::film::Tools>>,
     /// What draws a kept page in the Pages pane here: the system's web
     /// view where its build is proved, else why not. Asked when the pane
     /// draws, since the Mac's answer loads WebKit; a test has none, as
@@ -161,6 +165,13 @@ impl Means {
         let machine = Machine::default();
         let frame = Rc::new(Cell::new(Instant::now()));
         Means {
+            films: match cfg!(test) {
+                true => Rc::new(|| None),
+                false => {
+                    let path = machine.path.clone();
+                    Rc::new(move || crate::film::Tools::here(&path))
+                }
+            },
             yardr: {
                 let machine = machine.clone();
                 Arc::new(move || machine.yardr())

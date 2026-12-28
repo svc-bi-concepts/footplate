@@ -588,7 +588,11 @@ Change), `decide-default-change` (that card with Change open on its pick),
 a picture each, as tiles; `SHOT_SIZE=624x800` stacks them),
 `decide-files-texts` (two drafts of a text side by side),
 `decide-film` (an ask with a film over its question and a text under its
-context), `decide-pictures` (an ask with six pictures over its question),
+context), `decide-film-playing` (that film playing in its box, a minute of
+ffmpeg's test picture with its seconds counted, 1920 by 1080, which the state
+makes with the machine's own ffmpeg; left up it plays to its end) and
+`decide-film-filled` (that film filling the window, paused at its twelfth
+second), `decide-pictures` (an ask with six pictures over its question),
 `decide-pictures-open` (that card with the second picture full size, a step
 to either side of it),
 `decide-words` (a question whose recommended pick needs words: its Answer
@@ -1443,6 +1447,8 @@ options have no icon, so the program sees to it when it starts
 | `src/session.rs` | following a yard on a thread, one for each yard of the settings: who the window is for, the state it starts from, trying again, or not when the device is not let in |
 | `src/model.rs` | what the window shows, as plain functions: the rows, the open conversation, unread and what is acknowledged |
 | `src/draft.rs` | what is not sent yet, as plain functions: for each yard each conversation's attachments and text, what is refused and why |
+| `src/film.rs` | a film decoded with the system's ffmpeg and ffprobe, as child processes: which programs, their arguments, what the probe says, which frame shows at a place in the sound and what is late, as plain functions; then the player over the two children, its temporary file and its speaker |
+| `src/window/film.rs` | that film in the window: its box, the bar, the layer that fills the window, and the line where the system's player has it |
 | `src/save.rs` | where a picture is saved and under what name, as plain functions: the Downloads folder, the file's name held to the yard's rule for names (and, on Windows, to what Windows keeps a file under: no device's name, colon or `< > " \| ? *`), and the write, which never overwrites a file or follows a link and numbers a name that is taken |
 | `src/window.rs` | the window: draws the model and the draft, and makes the calls they ask for |
 | `src/window/welcome.rs` | what a computer with no yard opens on, a question a screen: the account, where the yard runs, and the ways to a yard that exists |

@@ -538,6 +538,7 @@ impl Footplate {
         window.focus(&self.focus, cx);
         self.shut_sheets(cx);
         self.image_open = None;
+        self.leave_film(window, cx);
         match (row, place) {
             (Row::Bead(bead), _) => self.open_bead(bead.id, window, cx),
             (_, Some(sel)) => self.show_row(sel, window, cx),

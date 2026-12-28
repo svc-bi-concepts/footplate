@@ -675,6 +675,7 @@ impl Footplate {
         if self.inspected_bead().is_none()
             || self.show_keys
             || self.image_open.is_some()
+            || self.film_fills()
             || self.screen_open.is_some()
             || self.editor_open()
             || self.sheet_open()

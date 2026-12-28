@@ -71,6 +71,8 @@ pub const STATES: &[&str] = &[
     "decide-files",
     "decide-files-texts",
     "decide-film",
+    "decide-film-playing",
+    "decide-film-filled",
     "decide-pictures",
     "decide-pictures-open",
     "decide-words",
@@ -496,6 +498,47 @@ pub(crate) fn pictures() -> Vec<BlobRef> {
     .collect()
 }
 
+/// The film of `decide-film`, as its card names it.
+pub fn film() -> crate::api::BlobRef {
+    crate::api::BlobRef {
+        hash: FILM_HASH.into(),
+        kind: "video/mp4".into(),
+        bytes: 7235174,
+        name: "new-shed-cut-2.mp4".into(),
+        ..Default::default()
+    }
+}
+
+/// A minute of ffmpeg's test picture, 1920 by 1080, with a second counter and
+/// a faint beep to each second, for the states that play it: made by the
+/// machine's own ffmpeg, which they need anyway.
+fn made_film() -> Vec<u8> {
+    let dir = tempfile::tempdir().expect("a folder for the shot's film");
+    let made = dir.path().join("made.mp4");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let ffmpeg = crate::film::Tools::here(&path).map(|tools| tools.ffmpeg);
+    let status = std::process::Command::new(ffmpeg.unwrap_or("ffmpeg".into()))
+        .args(["-v", "error", "-nostdin"])
+        .args(["-f", "lavfi", "-i", "testsrc=size=1920x1080:rate=30"])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=330:beep_factor=3,volume=0.1",
+        ])
+        .args(["-t", "60", "-c:v", "libx264", "-preset", "ultrafast"])
+        .args(["-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&made)
+        .status();
+    match status {
+        Ok(status) if status.success() => std::fs::read(&made).expect("the shot's film"),
+        _ => {
+            eprintln!("footplate: this shot needs ffmpeg, with libx264, on the PATH");
+            std::process::exit(2);
+        }
+    }
+}
+
 /// The `decide-film` and `decide-pictures` states' yard: an ask that is about
 /// what it shows, a film or six pictures, over its question.
 /// `decide-pictures-open` stands the second picture full size over the card.
@@ -509,7 +552,7 @@ fn film_or_pictures(yard: &Yard, state: &str) {
     yard.answer("Waiting", r#"{"result": []}"#);
     let script = "8".repeat(64);
     let (title, question, context, files) = match state {
-        "decide-film" => (
+        "decide-film" | "decide-film-playing" | "decide-film-filled" => (
             "The film of the new shed",
             "Does this cut of the film go out?",
             json!([
@@ -532,6 +575,9 @@ fn film_or_pictures(yard: &Yard, state: &str) {
         ),
     };
     yard.blob(&script, FILM_SCRIPT.as_bytes());
+    if matches!(state, "decide-film-playing" | "decide-film-filled") && !cfg!(test) {
+        yard.blob(FILM_HASH, &made_film());
+    }
     for (n, picture) in (0u8..).zip(pictures()) {
         yard.blob(&picture.hash, &shot_layout(n % 4, 4));
     }
@@ -5836,7 +5882,11 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
-        "decide-film" | "decide-pictures" | "decide-pictures-open" => film_or_pictures(yard, state),
+        "decide-film"
+        | "decide-film-playing"
+        | "decide-film-filled"
+        | "decide-pictures"
+        | "decide-pictures-open" => film_or_pictures(yard, state),
         "held-message" | "delivered-message" | "hook-message" => {
             // A mapping card's stranger's mail, read by the operator: held on
             // the open card before a pick, released by "Let in, once" and read
@@ -9436,14 +9486,18 @@ mod tests {
                         _ => assert_eq!(layout, model::OptionLayout::Texts),
                     }
                 }
-                "decide-film" | "decide-pictures" | "decide-pictures-open" => {
+                "decide-film"
+                | "decide-film-playing"
+                | "decide-film-filled"
+                | "decide-pictures"
+                | "decide-pictures-open" => {
                     // A film over the question and a text under it, or six
                     // pictures over it.
                     let bead = yard.client().bead("bead-f").unwrap();
                     let (over, under) = model::ask_file_places(&bead.asks[0].files);
                     let counts = match *state {
-                        "decide-film" => (1, 1),
-                        _ => (6, 0),
+                        "decide-pictures" | "decide-pictures-open" => (6, 0),
+                        _ => (1, 1),
                     };
                     assert_eq!((over.len(), under.len()), counts, "{state}");
                 }

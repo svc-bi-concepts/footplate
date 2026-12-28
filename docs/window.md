@@ -560,10 +560,9 @@ where there is room; its other files stand under its context, above the
 options. An option's file stands inside its lever, under its label. A film,
 an MP4, is a box as wide as the card (or the lever), 16 to 9 and no higher
 than 60% of the window, with a round Play in its middle and its name, its
-size and Save under it. A press on the box plays it as
-[Play on a file's row](yards.md#what-it-talks-to) does, in the system's
-player from the copy it saves, and the button turns while the film is
-fetched; no press there picks the option. A PNG or a
+size and Save under it. A press on the box plays it there
+([Films](#films)), and the button turns while the film is fetched; no press
+there picks the option. A PNG or a
 JPEG is drawn, and a press on it opens it whole over the window and picks
 nothing: the lever around it still picks, or ticks its box. There `left` and
 `right`, and a button at each side, step through the ask's pictures in the
@@ -955,6 +954,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a click on an image in a mail, a note or an ask | shows it full size over the window; Save, beside the ×, writes it to your Downloads folder ([Saving an image](yards.md#what-it-talks-to)), and `esc`, the × or a click outside it shuts it |
 | `left`, `right`, with an ask's picture full size | the ask's picture before, after, as the button at each side does, stopping at both ends; a mail's and a note's open alone |
 | a right-click on an image, small or full size | opens a menu with Save image, which does the same; `esc` or a click outside it shuts the menu, and that click does nothing more |
+| `space`, `esc`, while a film fills the window | plays or pauses it; goes back to its card, or shuts it where a file's row opened it ([Films](#films)) |
 | `?`, on a card, the yard row, Lines or the switcher; a click on "? all keys" where a view shows it (the composer does not) | opens the cheatsheet of the open view's keys; `esc` closes it |
 | a click on an option, on "decide this one" | chooses it; makes the ask current |
 | `cmd+[` · `cmd+]` (`ctrl` on Linux) | the modes back, forth |
@@ -1690,6 +1690,34 @@ Clear under the line's name lets go of what was mailed.
 Changing a stage's type, moving and removing stages are other beads'; a stage's
 group is chosen in the drawer's Group tab (Served by), and the yard's
 default routes in [Config](#config)'s Routing.
+
+## Films
+
+A film, an MP4 that came with an ask, a note or a mail, plays inside the
+window. On a card it plays in its box, whose size stays. On a file's row
+**Play** opens it over the whole window. A press on the film pauses it and
+plays it again. The bar under it has Play or Pause, the place and the length,
+a line to press or drag for another place, the sound on or off, and a button
+that fills the window with the film, on black, with the same bar. It is the
+same film there, at the same place: `space` plays and pauses it, and `esc` or
+the button returns to the card when opened from a card, or closes it when
+opened from a note or mail row. At its end it stands on its last picture, and
+Play starts it over.
+
+One film plays at a time: another's Play ends it. It pauses when you leave its
+card, when the window is hidden or minimized, and when a voice session
+starts.
+
+Footplate plays films with the system's own `ffmpeg` and `ffprobe`, which it
+looks for on the `PATH` at each Play, and on a Mac in Homebrew's folders too:
+`pacman -S ffmpeg`, `apt install ffmpeg` or `brew install ffmpeg`. Nothing of
+them comes with footplate. The film is read from the yard into a temporary
+file, which goes when the film does; only Save writes to your Downloads folder.
+
+Where ffmpeg is missing, on Windows, and where ffmpeg cannot read the film,
+Play opens the system's player instead, from a copy it saves to your Downloads
+folder, and a line under the film says why: "Install ffmpeg to play films
+here." or "This film cannot play here."
 
 ## Pages
 

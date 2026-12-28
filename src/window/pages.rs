@@ -1336,6 +1336,7 @@ impl Footplate {
     fn page_layer(&self) -> bool {
         self.switching.is_some()
             || self.image_open.is_some()
+            || self.film_fills()
             || self.picture_menu.is_some()
             || self.open_picture_menu.is_some()
             || self.screen_open.is_some()

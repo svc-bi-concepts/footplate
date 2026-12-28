@@ -902,6 +902,7 @@ impl Footplate {
                     }
                     this.shut_picture_menu(cx);
                     this.shut_image(window, cx);
+                    this.leave_film(window, cx);
                     this.switching = None;
                     this.show_keys = false;
                     if let Some(row) = row {
@@ -1234,6 +1235,8 @@ impl Footplate {
         self.leave_search();
         self.away_details = false;
         self.images.clear();
+        self.end_film();
+        self.film_said = None;
         // An answer that comes after the yard is left is dropped (`ask`), so
         // a file on its way would read as fetched for good.
         self.copies.retain(|_, copy| *copy != SavedCopy::Fetching);
@@ -1806,6 +1809,12 @@ impl Footplate {
                             among,
                             at: 1,
                         });
+                    }
+                    #[cfg(all(debug_assertions, unix))]
+                    match std::env::var("FOOTPLATE_SHOT").as_deref() {
+                        Ok("decide-film-playing") => self.shot_film(false, cx),
+                        Ok("decide-film-filled") => self.shot_film(true, cx),
+                        _ => {}
                     }
                     // The image-menu shot opens the menu a right press on
                     // the mail's picture opens, where the pointer would
@@ -5553,7 +5562,8 @@ impl Footplate {
     }
 
     /// Esc leaves what it can: the cheatsheet, the About card, the Feedback
-    /// form, a picture's menu, the image over the window, a session's screen,
+    /// form, a picture's menu, the image or the film over the window, a
+    /// session's screen,
     /// the editor's field and then the editor (with the text kept), the letter
     /// the line answers (with the words kept), a decline asked for words, the
     /// words for the card's keys, the pick, then the
@@ -5578,6 +5588,9 @@ impl Footplate {
         }
         if self.image_open.is_some() {
             return self.shut_image(window, cx);
+        }
+        if self.film_fills() {
+            return self.leave_film(window, cx);
         }
         if self.switch_question.is_some() {
             return self.stop_left(cx);
@@ -6353,6 +6366,7 @@ impl Footplate {
             };
         }
         if self.image_open.is_some()
+            || self.film_fills()
             || self.screen_open.is_some()
             || self.editor_open()
             || self.first_run.is_some()
@@ -9454,6 +9468,8 @@ fn shot_selected() -> Option<Selected> {
         Ok("decide-files")
         | Ok("decide-files-texts")
         | Ok("decide-film")
+        | Ok("decide-film-playing")
+        | Ok("decide-film-filled")
         | Ok("decide-pictures")
         | Ok("decide-pictures-open") => {
             return Some(Selected::Decision("bead-f".into()));

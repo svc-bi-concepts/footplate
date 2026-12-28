@@ -133,7 +133,14 @@ and the frame stay in pixels.
   of the window (`ASK_FILM_SHARE`); where that is the less, the box keeps
   the width. In its middle stands a round outline button of 64
   (`ASK_FILM_PLAY`) with the kit's Play, and under it in the meta role the
-  name, the size and Save.
+  name, the size and Save, and in the faint colour, where the film went to the
+  system's player, why.
+- A film that plays stands in that same box, on black, over a bar of 40
+  (`FILM_BAR`) in the side ground: outline buttons of 32 (`FILM_CONTROL`), the
+  place and the length in the meta role at one width, and a line of 4
+  (`FILM_LINE`) with a knob of 12 (`FILM_KNOB`), taken by the pointer at the
+  buttons' height. What has played is in the text colour, not the accent. The
+  bar is the same where the film fills the window.
 - A picture open over the window keeps 2rem clear on each side
   (`IMAGE_MARGIN`), and one of an ask's, which steps, at least 56
   (`IMAGE_STEP_MARGIN`), so that its side buttons and its count cover none

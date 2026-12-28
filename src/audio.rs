@@ -4,6 +4,10 @@
 //! nothing else: no provider, event or key is known here, so a second voice,
 //! if one comes, finds the same two ends.
 //!
+//! A film played in the window has a speaker of its own ([`film`]), which
+//! opens no microphone and asks for no consent: it takes sound at the device's
+//! own rate, two channels, and [`spread`] lays them out for the device's.
+//!
 //! The rules are plain and tested on any system with no device: the
 //! [`Resampler`], [`Capture`] (a microphone's callbacks made mono, brought to
 //! the socket's rate and cut into the 20 ms frames the session sends),
@@ -32,6 +36,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use crate::voice::{Queue, RATE};
 
@@ -408,6 +413,65 @@ pub fn open(
     }
 }
 
+/// The default speaker playing a film (`src/film.rs`), open while this stands,
+/// at a rate of its own that the film's sound is decoded to. Its stream lives
+/// on a thread of its own, as a session's do; dropping this closes it there,
+/// and waits for nothing.
+pub struct Speaker {
+    pub rate: u32,
+    turn: mpsc::Sender<bool>,
+}
+
+impl Speaker {
+    /// Runs the stream, or stands it still, so that a paused film keeps no
+    /// device awake. A device that cannot stand still goes on asking, and is
+    /// given silence.
+    pub fn play(&self, on: bool) {
+        let _ = self.turn.send(on);
+    }
+}
+
+/// Opens the default speaker for a film, still: `fill` is asked for two
+/// channels at [`Speaker::rate`] from the device's own thread, and told how
+/// long until the first of them is heard. No microphone
+/// is opened, so a Mac asks for no consent.
+pub fn film(
+    fill: impl FnMut(&mut [[f32; 2]], Duration) + Send + 'static,
+) -> Result<Speaker, String> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        device::film(fill)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = fill;
+        Err("footplate has no speaker on this system yet".to_string())
+    }
+}
+
+/// How many frames the film's speaker asks for at a time, at `rate` and in
+/// what the device `takes`: 100 ms, of which two are queued. Linux's sound
+/// servers may offer seconds by default, which a pause and a new place would
+/// wait for; with much less a busy machine leaves gaps in the sound.
+fn film_period(rate: u32, (min, max): (u32, u32)) -> u32 {
+    (rate / 10).clamp(min, max.max(min))
+}
+
+/// Lays `sound`'s two channels out for a device of `channels`: its first two,
+/// the rest silent, or their mean where it has one.
+fn spread<T>(sound: &[[f32; 2]], out: &mut [T], channels: usize, from_f32: impl Fn(f32) -> T) {
+    for (out, [left, right]) in out.chunks_mut(channels).zip(sound) {
+        for (channel, out) in out.iter_mut().enumerate() {
+            *out = from_f32(match (channels, channel) {
+                (1, _) => (left + right) / 2.,
+                (_, 0) => *left,
+                (_, 1) => *right,
+                _ => 0.,
+            });
+        }
+    }
+}
+
 /// The microphones this machine lists, in the host's order, for the settings
 /// to offer: none where voice has no devices, as [`open`] refuses there. It
 /// opens none of them, so a Mac asks for no consent, and it asks the host
@@ -534,8 +598,8 @@ mod device {
         }
     }
 
-    /// The default speaker's stream, not started, and how it is named.
-    fn speaker(queue: Arc<Mutex<Queue>>) -> Result<(String, cpal::Stream), String> {
+    /// The default speaker, and the format it is opened on.
+    fn output() -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
         let host = cpal::default_host();
         let output = default_of(host.default_output_device(), || {
             host.output_devices()
@@ -545,6 +609,12 @@ mod device {
         let config = output
             .default_output_config()
             .map_err(|err| format!("the speaker's format could not be read: {err}"))?;
+        Ok((output, config))
+    }
+
+    /// The default speaker's stream, not started, and how it is named.
+    fn speaker(queue: Arc<Mutex<Queue>>) -> Result<(String, cpal::Stream), String> {
+        let (output, config) = output()?;
         let stream = match config.sample_format() {
             SampleFormat::F32 => output_stream::<f32>(&output, &config, |s| s, queue)?,
             SampleFormat::I16 => output_stream::<i16>(&output, &config, to_i16, queue)?,
@@ -555,6 +625,83 @@ mod device {
             }
         };
         Ok((describe(&output, &config), stream))
+    }
+
+    fn film_stream<T: SizedSample + Send + 'static>(
+        device: &cpal::Device,
+        config: &cpal::SupportedStreamConfig,
+        from_f32: fn(f32) -> T,
+        mut fill: impl FnMut(&mut [[f32; 2]], Duration) + Send + 'static,
+    ) -> Result<cpal::Stream, String> {
+        let channels = (config.channels() as usize).max(1);
+        let mut sound = Vec::new();
+        let mut asked: cpal::StreamConfig = (*config).into();
+        // How long ALSA may say nothing before it is asked whether it stands
+        // in an underrun, which would else be waited out for good.
+        let look = cfg!(target_os = "linux").then_some(Duration::from_millis(100));
+        // A Mac's own default is some 10 ms, and stays.
+        if cfg!(target_os = "linux")
+            && let cpal::SupportedBufferSize::Range { min, max } = *config.buffer_size()
+        {
+            let period = film_period(config.sample_rate(), (min, max));
+            asked.buffer_size = cpal::BufferSize::Fixed(period);
+        }
+        device
+            .build_output_stream(
+                asked,
+                move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+                    let time = info.timestamp();
+                    let ahead = time.playback.duration_since(time.callback);
+                    sound.resize(data.len() / channels, [0.; 2]);
+                    fill(&mut sound, ahead);
+                    spread(&sound, data, channels, from_f32);
+                },
+                on_error("film speaker"),
+                look,
+            )
+            .map_err(|err| format!("the speaker could not be opened: {err}"))
+    }
+
+    /// [`super::film`] where there are devices.
+    pub(super) fn film(
+        fill: impl FnMut(&mut [[f32; 2]], Duration) + Send + 'static,
+    ) -> Result<Speaker, String> {
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (turn, turned) = mpsc::channel::<bool>();
+        thread::spawn(move || {
+            let built = output().and_then(|(output, config)| {
+                let stream = match config.sample_format() {
+                    SampleFormat::F32 => film_stream::<f32>(&output, &config, |s| s, fill),
+                    SampleFormat::I16 => film_stream::<i16>(&output, &config, to_i16, fill),
+                    other => Err(format!(
+                        "the speaker's sample format ({other}) is not handled"
+                    )),
+                }?;
+                Ok((config.sample_rate(), stream))
+            });
+            let stream = match built {
+                Ok((rate, stream)) => {
+                    let _ = ready_tx.send(Ok(rate));
+                    stream
+                }
+                Err(why) => {
+                    let _ = ready_tx.send(Err(why));
+                    return;
+                }
+            };
+            // The stream is held here until the handle is dropped, which
+            // closes this channel: it is not `Send`.
+            while let Ok(on) = turned.recv() {
+                let _ = match on {
+                    true => stream.play(),
+                    false => stream.pause(),
+                };
+            }
+        });
+        let rate = ready_rx
+            .recv()
+            .map_err(|_| "the audio thread ended before it opened a device".to_string())??;
+        Ok(Speaker { rate, turn })
     }
 
     /// The microphones the host lists, in its order, and the devices behind
@@ -832,6 +979,24 @@ mod tests {
 
     fn rms_db(pcm: &[i16]) -> f32 {
         db(rms(&pcm.iter().map(|&s| to_f32(s)).collect::<Vec<_>>()))
+    }
+
+    #[test]
+    fn a_film_s_two_channels_are_laid_out_for_any_speaker() {
+        let sound = [[1.0f32, 0.5], [0.0, -1.0]];
+        for (channels, laid) in [
+            (1, vec![0.75, -0.5]),
+            (2, vec![1.0, 0.5, 0.0, -1.0]),
+            (3, vec![1.0, 0.5, 0.0, 0.0, -1.0, 0.0]),
+        ] {
+            let mut out = vec![9.0; 2 * channels];
+            spread(&sound, &mut out, channels, |s| s);
+            assert_eq!(out, laid);
+        }
+        // Asked for 100 ms at a time, within what the device takes.
+        assert_eq!(film_period(48_000, (64, 524_288)), 4800);
+        assert_eq!(film_period(48_000, (8192, 16_384)), 8192);
+        assert_eq!(film_period(48_000, (64, 512)), 512);
     }
 
     #[test]

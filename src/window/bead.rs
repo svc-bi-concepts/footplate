@@ -576,33 +576,39 @@ impl Footplate {
         // its own. A stamp as old as the window's last frame would end it at
         // its first tick under a desktop that is read by them.
         self.means.frame.set((self.means.now)());
-        self.watch_frames(id, cx);
+        self.watch_frames(
+            move |this| this.voice.as_ref().is_some_and(|talk| talk.id == id),
+            cx,
+        );
+        // What it plays would be heard as the person.
+        self.pause_film(cx);
         cx.notify();
     }
 
     /// Stamps `means.frame` at every frame the window has, for as long as
-    /// session `id` stands: a Wayland compositor tells a client nothing of a
-    /// window out of view, but sends it no frames, and `shown` reads that
-    /// from how long ago the stamp is. Registered anew at each frame, as
-    /// gpui runs each registration once, and by the session's id, so that a
-    /// session that came after another is not stamped twice.
-    fn watch_frames(&self, id: u64, cx: &mut Context<Self>) {
+    /// `stands` says of the voice session or the film it is for: a Wayland
+    /// compositor tells a client nothing of a window out of view, but sends it
+    /// no frames, and `shown` reads that from how long ago the stamp is.
+    /// Registered anew at each frame, as gpui runs each registration once, and
+    /// `stands` goes by an id, so that one that came after another is not
+    /// stamped twice.
+    pub(crate) fn watch_frames(
+        &self,
+        stands: impl Fn(&Footplate) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
         fn stamp(
             window: &Window,
-            id: u64,
+            stands: impl Fn(&Footplate) -> bool + 'static,
             this: WeakEntity<Footplate>,
             frame: Rc<Cell<Instant>>,
             now: Clock,
         ) {
             window.on_next_frame(move |window, cx| {
                 frame.set(now());
-                let standing = this
-                    .read_with(cx, |this, _| {
-                        this.voice.as_ref().is_some_and(|talk| talk.id == id)
-                    })
-                    .unwrap_or(false);
-                if standing {
-                    stamp(window, id, this, frame, now);
+                let standing = this.read_with(cx, |this, _| stands(this));
+                if standing.unwrap_or(false) {
+                    stamp(window, stands, this, frame, now);
                 }
             });
         }
@@ -613,7 +619,7 @@ impl Footplate {
         // starts (the voice shot's) comes with none.
         cx.defer(move |cx| {
             // A window that is closed has no frames to stamp.
-            let _ = handle.update(cx, |_, window, _| stamp(window, id, this, frame, now));
+            let _ = handle.update(cx, |_, window, _| stamp(window, stands, this, frame, now));
         });
     }
 
@@ -2082,9 +2088,9 @@ impl Footplate {
         }
     }
 
-    /// Opens a film or a mail's file: the copy that was saved of it, while a
-    /// file stands there, else one saved now. A press while it is fetched
-    /// does nothing.
+    /// Has the system open a film that does not play here, or a mail's file:
+    /// the copy that was saved of it, while a file stands there, else one
+    /// saved now. A press while it is fetched does nothing.
     pub(crate) fn open_file(&mut self, file: &BlobRef, cx: &mut Context<Self>) {
         match self.copies.get(&file.hash) {
             Some(SavedCopy::Fetching) => {}
@@ -2101,7 +2107,8 @@ impl Footplate {
     }
 
     /// Play on a film's row, which stands whatever the web view says, as
-    /// Save does, and for the same hashes; none on any other file's.
+    /// Save does, and for the same hashes; none on any other file's. The film
+    /// fills the window ([`Footplate::play_film`]).
     fn play_link(
         &self,
         file: &BlobRef,
@@ -2111,7 +2118,14 @@ impl Footplate {
         if !model::is_film(file) {
             return None;
         }
-        self.copy_link("play", "Play", file, palette, cx)
+        self.copy_link(
+            "play",
+            "Play",
+            file,
+            palette,
+            cx,
+            |this, file, window, cx| this.play_film(file, false, window, cx),
+        )
     }
 
     /// Open on the row of a mail's file, where the type and the name together
@@ -2129,12 +2143,14 @@ impl Footplate {
         if !save::opens(&file.kind, &name) {
             return None;
         }
-        self.copy_link("open", "Open", file, palette, cx)
+        self.copy_link("open", "Open", file, palette, cx, |this, file, _, cx| {
+            this.open_file(file, cx)
+        })
     }
 
-    /// The link `word` that has the system open a saved copy of `file`, or
-    /// that it is being fetched; none for a hash that is no hex, which names
-    /// no file of the yard's.
+    /// The link `word` that opens `file` by `open`, or that a copy of it is
+    /// being fetched for the system to open; none for a hash that is no hex,
+    /// which names no file of the yard's.
     fn copy_link(
         &self,
         what: &str,
@@ -2142,6 +2158,7 @@ impl Footplate {
         file: &BlobRef,
         palette: Palette,
         cx: &mut Context<Self>,
+        open: fn(&mut Self, &BlobRef, &mut Window, &mut Context<Self>),
     ) -> Option<impl IntoElement + use<>> {
         if !names_a_blob(&file.hash) {
             return None;
@@ -2159,7 +2176,7 @@ impl Footplate {
         Some(
             kit_link(id, word)
                 .text_sm()
-                .on_click(cx.listener(move |this, _, _, cx| this.open_file(&file, cx))),
+                .on_click(cx.listener(move |this, _, window, cx| open(this, &file, window, cx))),
         )
     }
 
@@ -2241,6 +2258,7 @@ impl Footplate {
             .children(self.play_link(file, palette, cx))
             .children(self.open_link(file, palette, cx))
             .children(self.save_link(what, file, cx))
+            .children(self.film_why(file, palette))
             .into_any_element()
     }
 
@@ -2610,6 +2628,7 @@ impl Footplate {
         let hash = file.hash.clone();
         let play = self.play_link(file, palette, cx);
         let save = self.save_link("file", file, cx);
+        let why = self.film_why(file, palette);
         let row = div()
             .flex()
             .flex_wrap()
@@ -2637,6 +2656,7 @@ impl Footplate {
                         palette,
                     ))
                 })
+                .children(why)
                 .into_any_element();
         };
         match self.view_up_now() {
@@ -2648,7 +2668,7 @@ impl Footplate {
                     .expect("the web view answered at this address")
                     .file_url(&file.hash, &file.name)
                 else {
-                    return row.child(label).into_any_element();
+                    return row.child(label).children(why).into_any_element();
                 };
                 let open = self.means.open.clone();
                 row.child(label)
@@ -2659,6 +2679,7 @@ impl Footplate {
                             .on_click(move |_, _, cx| (open)(&url, cx)),
                     )
                     .children(save)
+                    .children(why)
                     .into_any_element()
             }
             Some(Reach::Refused) => row
@@ -2672,6 +2693,7 @@ impl Footplate {
                         palette,
                     ))
                 })
+                .children(why)
                 .into_any_element(),
             Some(Reach::Down) => row
                 .child(label)
@@ -2684,6 +2706,7 @@ impl Footplate {
                         palette,
                     ))
                 })
+                .children(why)
                 .into_any_element(),
             None => {
                 let pending = match file.name.is_empty() {
@@ -2693,6 +2716,7 @@ impl Footplate {
                 row.child(row_sentence(format!("file label {hash}"), pending, palette))
                     .children(play)
                     .children(save)
+                    .children(why)
                     .into_any_element()
             }
         }
@@ -2857,6 +2881,7 @@ impl Footplate {
         self.react_hover.is_some_and(|(at, _)| at == seq)
             && self.switching.is_none()
             && self.image_open.is_none()
+            && !self.film_fills()
             && self.screen_open.is_none()
             && !self.editor_open()
             && self.about.is_none()

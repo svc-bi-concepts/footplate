@@ -24,7 +24,8 @@ makedepends=(git cargo pkgconf)
 # WPE WebKit is opened at run time, never linked: without it a kept page
 # opens in the browser, as before.
 optdepends=('polkit: unlock a weighty approval with your password'
-            'wpewebkit: draw kept pages inside the Pages pane')
+            'wpewebkit: draw kept pages inside the Pages pane'
+            'ffmpeg: play films inside the window')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
 # No LTO: with it the ring crate's C code is compiled to GCC bitcode

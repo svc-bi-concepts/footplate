@@ -23,6 +23,7 @@ src/unlock.rs
 assets/linux/**
 # Processes started, and what they fetch or install.
 src/fetch.rs
+src/film.rs
 src/view_install.rs
 src/plugins.rs
 src/release.rs

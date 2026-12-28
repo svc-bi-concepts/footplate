@@ -41,6 +41,7 @@ mod decide;
 mod depot;
 mod edge;
 mod feedback;
+mod film;
 mod firstrun;
 pub(crate) mod home;
 mod inspector;
@@ -131,6 +132,7 @@ actions!(
         FocusWords,
         FocusFilter,
         Leave,
+        PlayFilm,
         OpenSettings,
         OpenYard,
         OpenPages,
@@ -250,6 +252,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("left", ImagePrevious, image),
         KeyBinding::new("right", ImageNext, image),
+        KeyBinding::new("space", PlayFilm, Some(keys::FILM_CONTEXT)),
     ]);
     // Only the levers actually drawn in the conversation take keys.
     use keys::InlineAction;
@@ -599,6 +602,16 @@ pub struct Footplate {
     /// on a thumbnail opens it, and Esc, a click outside or its × shuts
     /// it again.
     image_open: Option<ImageOpen>,
+    /// The film that plays in its box or over the window, one at a time, and
+    /// how many there were.
+    film: Option<film::FilmOpen>,
+    films: u64,
+    /// Whether the frame being drawn has the film in it, and the images of
+    /// its frames that no frame draws again.
+    film_drawn: Cell<bool>,
+    film_images: Vec<Arc<gpui::RenderImage>>,
+    /// The film that went to the system's player last, by hash, and why.
+    film_said: Option<(String, &'static str)>,
     /// The menu a right press on a picture opened, while one stands: it
     /// offers to save the picture, and Esc, a press outside it or its one
     /// item shuts it.
@@ -1453,6 +1466,12 @@ impl Footplate {
             }
         })
         .detach();
+        // The film's children end before footplate does.
+        cx.on_app_quit(|this, _| {
+            this.end_film();
+            async {}
+        })
+        .detach();
         // WebKit paints nothing while the platform is not presenting the
         // window. Unmap the page at the visibility change, even where the
         // compositor stops giving the window frames before it can render
@@ -1461,7 +1480,10 @@ impl Footplate {
             this.pages.window_hidden = !visibility.is_visible();
             // An open screen is not followed or read while nobody can see it.
             match this.pages.window_hidden {
-                true => this.screen_out_of_view(cx),
+                true => {
+                    this.screen_out_of_view(cx);
+                    this.pause_film(cx);
+                }
                 false => this.screen_in_view(cx),
             }
             if this.pages.window_hidden
@@ -1580,6 +1602,11 @@ impl Footplate {
             copies: HashMap::new(),
             ask_texts: HashMap::new(),
             image_open: None,
+            film: None,
+            films: 0,
+            film_drawn: Cell::new(false),
+            film_images: Vec::new(),
+            film_said: None,
             picture_menu: None,
             screen_open: None,
             screen_read: 0,
@@ -1918,6 +1945,7 @@ impl Render for Footplate {
         // The first screens have the keys as they come to stand.
         self.sync_welcome(window, cx);
         self.sync_typing(window, cx);
+        self.sync_film(window);
         // Agents & you asks yardr as it comes to show, however it came to.
         self.sync_operator(cx);
         // Telemetry's read-only sentence asks whether the web view answers.
@@ -1948,6 +1976,8 @@ impl Render for Footplate {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
             _ if self.typing_on() => TYPING_CONTEXT,
+            // A film over the window has it all: nothing under it is picked.
+            _ if self.film_fills() => CONTEXT,
             // A session's screen stands where the pane does, a sheet's too,
             // and its keys go nowhere until they are the pane's, above.
             _ if self.screen_open.is_some() => CONTEXT,
@@ -2102,6 +2132,10 @@ impl Render for Footplate {
             true => format!("{context} {}", keys::IMAGE_CONTEXT),
             false => context,
         };
+        let context = match self.film_fills() {
+            true => format!("{context} {}", keys::FILM_CONTEXT),
+            false => context,
+        };
         let root = div()
             .key_context(context.as_str())
             .on_mouse_move(cx.listener(Self::resize_bead))
@@ -2114,6 +2148,7 @@ impl Render for Footplate {
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.page_keys_back()))
             .on_action(cx.listener(|this, _: &ImagePrevious, _, cx| this.step_image(false, cx)))
             .on_action(cx.listener(|this, _: &ImageNext, _, cx| this.step_image(true, cx)))
+            .on_action(cx.listener(film::play_pause))
             .on_action(cx.listener(|this, _: &PageOlder, _, cx| this.step_version(-1, cx)))
             .on_action(cx.listener(|this, _: &PageNewer, _, cx| this.step_version(1, cx)))
             .on_action(cx.listener(|this, _: &VersionUp, _, cx| this.step_version(1, cx)))
@@ -2444,6 +2479,7 @@ impl Render for Footplate {
             Some(open) => shown.child(self.image_layer(open, window, cx)),
             None => shown,
         };
+        let shown = shown.children(self.film_layer(palette, cx));
         // The menu of a picture, in the thread or full size, over that:
         // Esc shuts it before the image.
         let shown = match &self.picture_menu {
@@ -9171,6 +9207,15 @@ yardr.dev
         wait(cx, "the player", |_| opened.borrow().len() == 1);
         click_on(cx, &play);
         assert_eq!(*opened.borrow(), [url("shed.mp4"), url("shed.mp4")]);
+        // This machine has no ffmpeg, so a line under the film says that.
+        assert!(drawn(cx, &format!("film why {film}")) && !drawn(cx, "film bar"));
+        view.read_with(cx, |v, _| {
+            let why = match cfg!(windows) {
+                true => film::FILM_CANNOT,
+                false => film::FILM_NEEDS,
+            };
+            assert_eq!(v.film_said, Some((film.clone(), why)));
+        });
         let lever = bounds_of(cx, "pick bead-v 5 2");
         let box_of_own = bounds_of(cx, &format!("ask film {own}"));
         assert!(box_of_own.left() > lever.left() && box_of_own.right() < lever.right());
@@ -16415,6 +16460,180 @@ yardr.dev
         assert_eq!(opened.borrow().as_slice(), [format!("{run}/blobs/{page}")]);
     }
 
+    /// With ffmpeg here a card's film plays in its box, which keeps its size:
+    /// a press on it pauses and plays, one on the line puts it to another
+    /// place, and from the box it fills the window and goes back, the same
+    /// film at the same place. It pauses as the card is left or the window is
+    /// hidden, stands on its last frame, and leaves no child. One that cannot
+    /// play goes to the system's player with a line that says so.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_card_s_film_plays_in_its_box_and_fills_the_window(cx: &mut TestAppContext) {
+        use crate::film::standin;
+
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let ask = json!({"bead": "bead-v", "bead_title": "The film", "topic": "",
+            "ask": 5, "question": "Does this cut go out?",
+            "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"});
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [ask], "decided": []}}).to_string(),
+        );
+        let film = "3".repeat(64);
+        yard.answer(
+            "Bead",
+            &json!({"result": {"id": "bead-v", "title": "The film",
+                "body": "", "stage": "decide", "labels": [], "notes": [],
+                "asks": [{"ask": 5, "to": "jo", "asker": "yardmaster",
+                    "since": "2026-10-10T10:00:00Z",
+                    "question": "Does this cut go out?", "context": [],
+                    "files": [{"hash": film, "type": "video/mp4", "bytes": 6, "name": "shed.mp4"}],
+                    "options": [{"label": "Send it"}, {"label": "Another round"}],
+                    "state": "open"}]}})
+            .to_string(),
+        );
+        yard.blob(&film, b"a film");
+        cx.update(|cx| {
+            bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let view = Footplate::new(yard.client(), "jo".into(), window, cx);
+            window.focus(&view.line.focus_handle(cx), cx);
+            view
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(1200.)));
+        wait(cx, "the decision", |cx| {
+            to_decisions(&view, cx);
+            open_row(&view, cx) == Some(Selected::Decision("bead-v".into()))
+        });
+        let opened = opened_pages(&view, cx);
+        let dir = tempfile::tempdir().unwrap();
+        let tools = standin::make(dir.path(), 60);
+        // The time the window keeps, which a wait below does not move.
+        let (start, later) = (Instant::now(), Rc::new(Cell::new(0)));
+        let hidden = Rc::new(Cell::new(false));
+        view.update(cx, |v, _| {
+            let (tools, later, hidden) = (tools.clone(), later.clone(), hidden.clone());
+            v.means.films = Rc::new(move || Some(tools.clone()));
+            v.means.now = Rc::new(move || start + Duration::from_millis(100 * later.get()));
+            v.means.hidden = Rc::new(move || hidden.get());
+            v.means.downloads = Some(dir.path().join("Downloads"));
+        });
+        let shows = |cx: &mut VisualTestContext, frame: u8| {
+            wait_reread(cx, &format!("frame {frame}"), |cx| {
+                view.read_with(cx, |v, _| v.film_frame()) == Some(frame)
+            });
+        };
+        let playing = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            view.read_with(cx, |v, _| v.film_plays())
+        };
+
+        // Before: the box with Play in it. During: the picture over its bar,
+        // in a box that has not moved.
+        let (play, film_box) = (format!("ask film play {film}"), format!("ask film {film}"));
+        wait(cx, "the film's box", |cx| drawn(cx, &play));
+        let frame = bounds_of(cx, &film_box);
+        let chosen = chosen_of(&view, cx, "bead-v", 5);
+        click_on(cx, &play);
+        wait_reread(cx, "the bar", |cx| drawn(cx, "film bar"));
+        shows(cx, 0);
+        assert!(!drawn(cx, &play) && !drawn(cx, "film layer"));
+        assert_eq!(bounds_of(cx, &film_box), frame);
+        let (picture, bar) = (bounds_of(cx, "film picture"), bounds_of(cx, "film bar"));
+        assert!(picture.top() >= frame.top() && picture.bottom() <= bar.top());
+        assert!(bar.bottom() <= frame.bottom() && bar.size.width <= frame.size.width);
+
+        // It plays by the clock; a press on it pauses, and picks nothing.
+        later.set(20);
+        shows(cx, 20);
+        assert_eq!(said(cx, "film place"), "0:02 / 0:06");
+        click_on(cx, "film picture");
+        assert!(!playing(cx));
+        later.set(50);
+        cx.run_until_parked();
+        assert_eq!(said(cx, "film place"), "0:02 / 0:06");
+
+        // It fills the window as it stands, and space and Esc are its keys.
+        click_on(cx, "film fill");
+        let layer = bounds_of(cx, "film layer");
+        assert_eq!(layer.size, gpui::size(px(1200.), px(1200.)));
+        assert_eq!(bounds_of(cx, "film bar").bottom(), layer.bottom());
+        assert_eq!(said(cx, "film place"), "0:02 / 0:06");
+        cx.simulate_keystrokes("space");
+        assert!(playing(cx));
+        later.set(60);
+        shows(cx, 30);
+        cx.simulate_keystrokes("space");
+        assert!(!playing(cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "film layer"));
+        assert_eq!(bounds_of(cx, "film bar"), bar);
+        assert_eq!(said(cx, "film place"), "0:03 / 0:06");
+        assert_eq!(standin::runs(&tools).len(), 1, "it is the same film");
+        assert_eq!(chosen_of(&view, cx, "bead-v", 5), chosen);
+
+        // Another place: three quarters along the line, held from its start.
+        let line = bounds_of(cx, "film line");
+        let at = |part: f32| gpui::point(line.left() + line.size.width * part, line.center().y);
+        cx.simulate_mouse_down(at(0.1), MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_move(at(0.752), MouseButton::Left, gpui::Modifiers::default());
+        assert_eq!(said(cx, "film place"), "0:04 / 0:06");
+        assert_eq!(standin::runs(&tools).len(), 1, "it goes there once let go");
+        cx.simulate_mouse_up(at(0.752), MouseButton::Left, gpui::Modifiers::default());
+        shows(cx, 45);
+        assert!(!playing(cx));
+
+        // The card left for the settings, and the window hidden: it pauses,
+        // and stands where it was.
+        for leave in ["the card", "the window"] {
+            click_on(cx, "film play");
+            assert!(playing(cx), "{leave}");
+            match leave {
+                "the card" => view.update_in(cx, |v, w, cx| v.toggle_settings(w, cx)),
+                _ => hidden.set(true),
+            }
+            wait_reread(cx, leave, |cx| !playing(cx));
+            match leave {
+                "the card" => view.update_in(cx, |v, w, cx| v.toggle_settings(w, cx)),
+                _ => hidden.set(false),
+            }
+            later.set(later.get() + 100);
+            assert_eq!(said(cx, "film place"), "0:04 / 0:06", "{leave}");
+        }
+
+        // Its end, on the last frame, and from the start again.
+        click_on(cx, "film play");
+        later.set(later.get() + 100);
+        shows(cx, 59);
+        wait_reread(cx, "the end", |cx| !playing(cx));
+        assert_eq!(said(cx, "film place"), "0:06 / 0:06");
+        click_on(cx, "film play");
+        shows(cx, 0);
+        view.update(cx, |v, cx| {
+            v.end_film();
+            cx.notify();
+        });
+        let runs = standin::runs(&tools);
+        assert_eq!(runs.len(), 3, "{runs:?}");
+        assert!(runs.iter().all(|(pid, _)| !standin::stands(*pid)));
+
+        // One ffmpeg makes nothing of: the system's player has it, a line says
+        // why, and another press asks for nothing again.
+        standin::break_it(&tools);
+        for count in [1, 2] {
+            click_on(cx, &play);
+            wait_reread(cx, "the player", |_| opened.borrow().len() == count);
+            assert!(drawn(cx, &format!("film why {film}")));
+        }
+        assert_eq!(standin::runs(&tools).len(), 4);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.film_said, Some((film.clone(), film::FILM_CANNOT)));
+            assert!(v.film.is_none());
+        });
+    }
+
     /// A note's film has Play, with no web view: it is saved as Save saves
     /// it and opened in the system's player, once fetched and once written
     /// for as long as the copy stands, and only ever under a name that ends
@@ -16516,7 +16735,7 @@ yardr.dev
         assert_eq!(played(cx, 1), url(&saved));
         assert_eq!(std::fs::read(&saved).unwrap(), b"a film");
         assert_eq!(notice(&view, cx), format!("saved to {}", saved.display()));
-        assert!(drawn(cx, &play));
+        assert!(drawn(cx, &play) && drawn(cx, &format!("film why {film}")));
         assert_eq!(measured_text(&play).0, "Play");
         // Another opens the same file: no fetch and no second copy.
         click_on(cx, &play);
@@ -16567,6 +16786,41 @@ yardr.dev
         assert_eq!(films(&view, cx, &gone), "");
         assert_eq!(opened.borrow().len(), 6);
         assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 4);
+
+        // With ffmpeg here the row's Play fills the window with it, from the
+        // yard's bytes, and nothing goes to Downloads. Esc ends it, since it
+        // has no box to go back to, and leaves no child.
+        #[cfg(unix)]
+        {
+            let tools = crate::film::standin::make(dir.path(), 60);
+            let made = tools.clone();
+            let kept = std::fs::read_dir(&downloads).unwrap().count();
+            view.update(cx, |v, _| {
+                v.means.films = Rc::new(move || Some(made.clone()))
+            });
+            let count = opened.borrow().len();
+            click_on(cx, &play);
+            assert!(drawn(cx, "film layer"));
+            wait_reread(cx, "the film", |cx| drawn(cx, "film bar"));
+            assert!(!drawn(cx, &format!("film why {film}")));
+            cx.simulate_keystrokes("escape");
+            assert!(!drawn(cx, "film layer"));
+            view.read_with(cx, |v, _| assert!(v.film.is_none()));
+            let runs = crate::film::standin::runs(&tools);
+            assert_eq!(runs.len(), 1);
+            assert!(!crate::film::standin::stands(runs[0].0));
+            assert_eq!(opened.borrow().len(), count);
+            assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), kept);
+
+            // Quitting ends one that plays, before footplate itself.
+            click_on(cx, &play);
+            wait_reread(cx, "the film again", |cx| drawn(cx, "film bar"));
+            let runs = crate::film::standin::runs(&tools);
+            assert_eq!(runs.len(), 2);
+            let app = cx.app.clone();
+            app.borrow_mut().shutdown();
+            assert!(!crate::film::standin::stands(runs[1].0));
+        }
     }
 
     /// The words of a card are typed in the same line as a mail: shift

@@ -223,6 +223,12 @@ cpus=${SHOT_CPUS:-4}
 cargo_home=/cargo
 extra_bins="sway grim seatd vulkaninfo dbus-run-session$image_bins"
 extra_pkgs="sway grim seatd mesa-vulkan-drivers libvulkan1 vulkan-tools dbus fonts-dejavu-core fonts-noto-color-emoji libwpewebkit-2.0-1$image_pkgs"
+# The states that play a film make it with the ffmpeg that plays it.
+case " $state $shots " in *" decide-film-playing "* | *" decide-film-filled "*)
+    extra_bins="$extra_bins ffmpeg"
+    extra_pkgs="$extra_pkgs ffmpeg"
+    ;;
+esac
 if [ "$tray" = with ]; then
     extra_bins="$extra_bins waybar"
     extra_pkgs="$extra_pkgs waybar"

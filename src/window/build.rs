@@ -769,6 +769,7 @@ impl Footplate {
             || self.panel.plugin.is_some()
             || self.switch_question.is_some()
             || self.image_open.is_some()
+            || self.film_fills()
             || self.screen_open.is_some()
             || !self.model.as_ref().is_some_and(Model::building)
             || self.editor_open()

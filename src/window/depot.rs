@@ -273,6 +273,7 @@ impl Footplate {
             || self.screen_open.is_some()
             || self.editor_open()
             || self.image_open.is_some()
+            || self.film_fills()
             || self.drawer.is_some()
             || self.context.is_some()
             || self.panel.plugin.is_some()

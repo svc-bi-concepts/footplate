@@ -255,7 +255,7 @@ The window, its state and the yard:
     kept in the secret field and `secret_typed` alone (the call hands it
     back, `give_kept`), never the line, and leaving the card forgets it.
     An ask's own files stand where `model::ask_file_places` says: films
-    (`ask_film`, a `FilmBox`, whose Play is `open_file`), then pictures, over
+    (`ask_film`, a `FilmBox`, whose Play is `film.rs`'s `play_film`), then pictures, over
     the question, and the rest under the context.
     A run ask's block is its command, its help line and, behind one tap,
     each file the ask carries (`run.files`), under its name. A card's
@@ -286,7 +286,8 @@ The window, its state and the yard:
     the save itself (`save_picture`), which `src/save.rs` writes off the
     window's thread; a page's or a file's row has Save in every state of the
     web view (`save_file`, the bytes asked of the yard by `Client::blob`), and
-    an MP4's has Play (`open_file`: the same save, then `Means::open` on the
+    an MP4's has Play (`film.rs`'s `play_film`, and where that cannot play it
+    `open_file`: the same save, then `Means::open` on the
     copy, kept by hash in `Footplate::copies` as a `rail.rs` `SavedCopy`, and
     only under a name `save::is_mp4` takes). A mail's files are `mail_file`'s
     rows, which ask nothing of the web view, since it serves a mail's file only
@@ -546,6 +547,18 @@ The window, its state and the yard:
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (synced
     with `self.feedback` and `self.about` by `sync_dialogs` in `agents.rs`);
     what it sends is `src/feedback.rs`'s.
+  - `src/window/film.rs`: a film played in the window over `src/film.rs`'s
+    `Player`: `Footplate::film` (a `FilmOpen`), one at a time. `play_film` is
+    the one door: a card's box (`boxed`) or a file's row, which fills the
+    window; where `Means::films` finds no ffmpeg, or the film cannot be read,
+    `open_file` has it and `film_said` keeps why (`film_why`, the line under
+    it). `film_shown` is the picture over its bar (`film_bar`, `film_line`),
+    drawn in the box (`film_in_box`) or over the window (`film_layer`, keys
+    `keys::FILM_CONTEXT`, `leave_film` by Esc), the same player in both.
+    `run_film` turns the player (`film_turn`) as often as a frame is due; a
+    turn that finds the last frame drawn without the film (`film_drawn`), or
+    the window hidden, pauses it. `sync_film`, at each frame's start, lets go
+    of the images of frames gone by.
   - `src/window/firstrun.rs`: the first run, "Make a yard here" on
     `welcome.rs`'s screen; each step is a command of the yardr on this machine,
     made through `src/setup.rs`. `Step::Ready` draws its lines alone, in that
@@ -1743,7 +1756,8 @@ Platform surface:
   platform's log directory, with the time, where an app started by the
   Finder or launchd has no stderr to find it on; the path rules as plain
   functions, then the file and its cap.
-- `src/audio.rs`: the voice session's microphone and speaker, mono PCM16 at
+- `src/audio.rs`: the film's speaker (`film`, at the device's own rate) and
+  the voice session's microphone and speaker, mono PCM16 at
   24 kHz in and out whatever the devices speak, and nothing of any provider.
   The rules are plain functions tested with no device, calling the callbacks
   as a device does (the resampler, `Capture` for the microphone's, `Render`
@@ -1773,6 +1787,18 @@ Setup, release and tests:
   that send; the key and the survey's id are two plain constants, and with
   either empty there is no project, so no button. It sends by
   `api::post_json`, the post to a site that is no yard.
+- `src/film.rs`: a film decoded by the system's `ffmpeg` and `ffprobe`, found
+  at each Play (`Tools::here`, none on Windows) and run as children, never
+  through a shell; nothing is linked or bundled. The rules are plain functions:
+  the arguments (`probe_args`, `picture_args`, `sound_args`, each held to a
+  local file that is an MP4), what the probe says (`read_probe`, a `Film`), the
+  size it is decoded to (`fitted`, never up). `Player` holds the film's
+  temporary file, a child for the picture (BGRA frames through a queue of
+  `WAITING`), one for the sound (into `audio.rs`'s `film` speaker) and which
+  frame is due: the sound leads, or a clock where there is none. `turn` gives
+  the due frame and when to ask again, `go_to` starts both children again at
+  another place, and a drop kills and waits for them. `standin` is the tests'
+  ffmpeg, a shell script, so the gate needs none.
 - `src/fetch.rs`: finds the yardr on this machine (`Machine`: the yard's
   `<home>/binary`, `~/.local/bin`, the PATH, the login shell), moves the copy
   an older footplate kept, and runs yardr's installer from yardr.dev; fetches
