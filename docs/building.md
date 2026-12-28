@@ -66,7 +66,9 @@ since `$YARDR_BASE` (else `origin/main`): nothing under `src/`, `assets/`,
 `scripts/check-windows.sh`, no file named in `src/` or `build.rs`, and no
 deleted file, `.yardr/test` prints a skip line and exits 0 without seeding,
 running cargo or writing the cache (a missing base, git failure or empty diff
-runs in full).
+runs in full). A `*.md` file, or one under `.yardr/flows/` or `.yardr/roles/`,
+counts as named in `src/` only with `../` before it, as an include writes it:
+fixtures there hold such names as plain strings.
 
 The gate also runs `sh scripts/test-view-stage.sh` on a full run and when
 only the view flow or its scripts changed. It uses git, jq and Python 3

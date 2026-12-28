@@ -1983,9 +1983,12 @@ Setup, release and tests:
   `src/`, `assets/`, `vendor/gpui-pre-apple/` or `.cargo/`, none of
   `build.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
   `.yardr/test`, `scripts/test-gate.sh` or `scripts/check-windows.sh`, no
-  file named in `src/` or `build.rs`, and no deleted file, it prints a skip
-  line and exits 0 without seeding, running cargo or writing the cache (a
-  missing base, git failure or empty diff runs in full). A pass ends by
+  file named in `src/` or `build.rs` (a `*.md` file, or one under
+  `.yardr/flows/` or `.yardr/roles/`, counts as named in `src/` only with
+  `../` before it, as an include writes it: fixtures there hold such names as
+  plain strings), and no deleted file, it prints a skip line and exits 0
+  without seeding, running cargo or writing the cache (a missing base, git
+  failure or empty diff runs in full). A pass ends by
   cleaning footplate out of the worktree's `target` (build again before you
   run a binary there), and the warm cache keeps the dependencies only.
   Landing runs the base copy of that script, not yours. It runs on a Mac;

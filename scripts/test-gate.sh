@@ -10,7 +10,8 @@
 # uses is dead and no debug step sees it: it does, in a seeded worktree too.
 # Before seeding or calling cargo, the gate skips when nothing compiled changed
 # since the base ($YARDR_BASE, else origin/main), and runs in full when a named
-# file changed or the base cannot be resolved.
+# file changed or the base cannot be resolved. A document is named in src/ only
+# as an include names it: its name as a plain string there opens nothing.
 # It type-checks the tree for Windows too, by scripts/check-windows.sh, and a
 # target's incremental files are not copied into the cache.
 # The gate is run for real in worktrees of a throwaway crate named footplate
@@ -453,6 +454,50 @@ said named "yardr compute --class landing --why footplate-gate -- sh $gate" \
 said named "Compiling footplate " || fail "a change to an include_str! file did not compile footplate"
 said named "test tests::first ... ok" || fail "a change to an include_str! file did not run tests"
 ok "a change to a file named by include_str! runs the gate in full"
+
+# A role's and a flow's name as plain strings, as the sample yards in src/ hold
+# them, open nothing: a change to those files skips the gate. Cargo fails every
+# call, so a full run would fail the case.
+make_git_tree "$tmp/sample"
+mkdir -p "$tmp/sample/.yardr/roles" "$tmp/sample/.yardr/flows"
+printf 'plain\n' > "$tmp/sample/.yardr/roles/builder.md"
+printf 'plain\n' > "$tmp/sample/.yardr/flows/default.flow"
+printf 'pub const YARD: [&str; 2] = [".yardr/roles/builder.md", ".yardr/flows/default.flow"];\n' \
+    > "$tmp/sample/src/sample.rs"
+(cd "$tmp/sample" && git add . \
+    && git -c user.name=test -c user.email=test@example.com commit -q -m "sample yard")
+printf 'updated\n' >> "$tmp/sample/.yardr/roles/builder.md"
+printf 'updated\n' >> "$tmp/sample/.yardr/flows/default.flow"
+refusing_cargo '*'
+(PATH=$tmp/bin:$PATH YARDR_BASE=HEAD gate_in sample sample)
+said sample "test: nothing compiled changed since HEAD (2 files): fmt, clippy, tests and build skipped" \
+    || fail "a role and a flow that src/ names as plain strings did not skip the gate"
+ok "a role or a flow that src/ names as a plain string skips the gate"
+
+# An include from a directory of src/ has ../ twice before the document's name,
+# and a change to it still runs the gate; so does a change to a document that
+# build.rs names by its path from the root. Cargo fails every call, so the gate
+# stops at the first, having said what it decided.
+make_git_tree "$tmp/nested"
+mkdir "$tmp/nested/src/sub"
+printf 'mod sub;\n\nfn main() {\n    println!("{}", sub::NAMED.trim());\n}\n' \
+    > "$tmp/nested/src/main.rs"
+printf 'pub const NAMED: &str = include_str!("../../docs/named.md");\n' \
+    > "$tmp/nested/src/sub/mod.rs"
+printf 'fn main() {\n    println!("cargo:rerun-if-changed=docs/notes.md");\n}\n' \
+    > "$tmp/nested/build.rs"
+(cd "$tmp/nested" && git add . \
+    && git -c user.name=test -c user.email=test@example.com commit -q -m "nested include")
+for doc in docs/named.md docs/notes.md; do
+    (cd "$tmp/nested" && git checkout -q -- docs)
+    printf 'changed\n' >> "$tmp/nested/$doc"
+    if (cd "$tmp/nested" && PATH=$tmp/bin:$PATH YARDR_BASE=HEAD sh "$gate") > "$tmp/nested.log" 2>&1; then
+        fail "a change to $doc did not run the gate"
+    fi
+    said nested "test: full run (compiled change since HEAD: $doc (named in src/ or build.rs))" \
+        || fail "the gate did not say that $doc is named"
+done
+ok "a document included from a directory of src/, or named by build.rs, runs the gate"
 
 # The gate runs a tree's scripts/check-windows.sh after the release check and
 # before the tests, fails where it fails, and runs in full for a change to it

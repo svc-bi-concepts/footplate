@@ -43,9 +43,6 @@ maybe_skip_uncompiled() {
         echo "test: full run (deleted file since $base: $first_del)"
         return 0
     fi
-    set --
-    [ -e src ] && set -- "$@" src
-    [ -e build.rs ] && set -- "$@" build.rs
     n=0
     compiled=
     view_changed=
@@ -70,16 +67,29 @@ maybe_skip_uncompiled() {
                 break
                 ;;
         esac
-        if [ $# -gt 0 ]; then
+        # Documents differ, because fixtures hold their names: the sample yards
+        # in src/ name roles, flows and AGENTS.md as plain strings that nothing
+        # opens. src/ reads a document by an include alone, whose path goes from
+        # the source file and so has ../ before it from any depth of src/.
+        # build.rs reads by paths from the root, and is searched as for any file.
+        in_src=$path
+        case "$path" in
+            *.md|.yardr/flows/*|.yardr/roles/*) in_src="../$path" ;;
+        esac
+        # git grep answers 1 where it finds nothing, and where there is no src/
+        # or build.rs to search.
+        rc=0
+        git grep -q -F -e "$in_src" -- src 2>/dev/null || rc=$?
+        if [ "$rc" -eq 1 ]; then
             rc=0
-            git grep -q -F -e "$path" -- "$@" 2>/dev/null || rc=$?
-            if [ "$rc" -eq 0 ]; then
-                compiled="$path (named in src/ or build.rs)"
-                break
-            elif [ "$rc" -ne 1 ]; then
-                git_failed=1
-                break
-            fi
+            git grep -q -F -e "$path" -- build.rs 2>/dev/null || rc=$?
+        fi
+        if [ "$rc" -eq 0 ]; then
+            compiled="$path (named in src/ or build.rs)"
+            break
+        elif [ "$rc" -ne 1 ]; then
+            git_failed=1
+            break
         fi
     done <<EOF
 $changed
