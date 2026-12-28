@@ -19982,9 +19982,12 @@ yardr.dev
         // The version that runs, and an older one, are the newest there is.
         for version in [env!("CARGO_PKG_VERSION"), "0.0.1"] {
             site.names(version);
-            click_on(cx, "update check now");
+            view.update(cx, |v, cx| v.check_updates(true, cx));
+            assert!(drawn_untick(cx, "updates said Checking for updates…"));
+            assert!(drawn_untick(cx, "turning mark"));
             cx.run_until_parked();
             assert!(drawn(cx, "updates said This is the newest version."));
+            assert!(!drawn(cx, "turning mark"));
             assert!(!drawn(cx, "settings dot") && !drawn(cx, "update notes"));
         }
         site.names("99.1.0");
@@ -20569,6 +20572,7 @@ yardr.dev
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         wait(cx, "the failed read", |cx| drawn(cx, "agents again"));
         assert!(drawn(cx, "agents said"));
+        assert!(!drawn(cx, "agents asking mark"));
         click_on(cx, "agents entry connection");
         click_on(cx, "agents entry agents-you");
         cx.run_until_parked();
@@ -20589,14 +20593,15 @@ yardr.dev
         assert!(drawn(cx, "agents about") && drawn(cx, "agents save"));
         bands_stand_as_rows(cx, &["agents style band", "agents about band"]);
         assert!(drawn(cx, "agents entry agents-you count"));
-        // While a read is underway the page says it is asking, and nothing
-        // else.
+        assert!(!drawn(cx, "agents asking mark"));
+        // While a read is underway the page says it is asking, beside the
+        // turning mark, and nothing else.
         view.update(cx, |v, cx| {
             v.operator_read = false;
             v.operator_busy = Some(OperatorBusy::Reading);
             cx.notify();
         });
-        assert!(drawn(cx, "agents asking"));
+        assert!(drawn(cx, "agents asking") && drawn(cx, "agents asking mark"));
         assert!(!drawn(cx, "agents again") && !drawn(cx, "agents save"));
         view.update(cx, |v, cx| {
             v.operator_read = true;
@@ -24546,6 +24551,17 @@ yardr.dev
             assert_eq!(code.code, "WQ4F-7K2M");
             assert_eq!(code.edge_key, "ZWRnZQ==");
         });
+        // Before the code came, the mark turned beside the words.
+        assert!(!drawn(cx, "edge asking mark"));
+        let code = view.update(cx, |v, cx| {
+            cx.notify();
+            v.edge_connect.as_mut().unwrap().code.take()
+        });
+        assert!(drawn(cx, "edge asking mark"));
+        view.update(cx, |v, cx| {
+            v.edge_connect.as_mut().unwrap().code = code;
+            cx.notify();
+        });
         let page = "https://my.yardr.dev/connect";
         assert_eq!(*pages.borrow(), [page]);
         click_on(cx, "edge open");
@@ -25471,6 +25487,7 @@ yardr.dev
         assert!(drawn(cx, "agents entry telemetry"));
         click_on(cx, "agents entry telemetry");
         assert!(drawn(cx, "telemetry notice"));
+        assert!(!drawn(cx, "telemetry notice mark"));
         assert!(drawn(cx, "telemetry again"));
         assert!(!drawn(cx, "telemetry state"));
         yard.answer(
@@ -25483,6 +25500,27 @@ yardr.dev
         });
         assert!(drawn(cx, "telemetry on"));
         assert_eq!(notice(&view, cx), "");
+        // The operator named again drops the preview: the mark turns beside
+        // the words while it is read anew, and goes with the answer.
+        yard.hold_calls("TelemetryShow");
+        view.update(cx, |v, cx| {
+            let named = json!({"seq": 22, "kind": "setting_changed",
+                               "data": {"key": "operator", "value": "jo"}});
+            v.told(
+                session::Update::Event(serde_json::from_value(named).unwrap()),
+                cx,
+            )
+        });
+        assert!(drawn_untick(cx, "telemetry notice mark"));
+        assert_eq!(
+            measured_text("telemetry notice").0,
+            "reading the telemetry switch…"
+        );
+        yard.release_calls("TelemetryShow");
+        wait(cx, "the preview read anew", |cx| {
+            drawn(cx, "telemetry state")
+        });
+        assert!(!drawn(cx, "telemetry notice mark"));
     }
 
     /// A yard that reads the preview but refuses the switch's change
@@ -26163,12 +26201,14 @@ yardr.dev
         edit(&view, cx, "yardr", &group_owner);
         assert!(drawn_untick(cx, "editor reach assigned"));
         assert!(drawn_untick(cx, "editor reach reading"));
+        assert!(drawn_untick(cx, "editor reach reading mark"));
         assert!(!drawn_untick(cx, "editor reach uses"));
         yard.release_calls("Line");
         wait(cx, "the other depots' lines", |_| {
             yard.asked("Line").len() == 4
         });
         wait(cx, "the list", |cx| drawn(cx, "editor reach uses"));
+        assert!(!drawn(cx, "editor reach reading mark"));
         let asked = |yard: &Yard| {
             let mut asked: Vec<String> = yard
                 .asked("Line")
@@ -30005,6 +30045,13 @@ yardr.dev
             kept_of(&view, cx) == Some(Some(says("v0.14.0 (cbceebd22919)")))
         });
         assert!(drawn(cx, "about yardr path"));
+        // While the program is asked, the mark turns in its row.
+        assert!(!drawn(cx, "turning mark"));
+        view.update(cx, |v, cx| {
+            v.about.as_mut().unwrap().seen = None;
+            cx.notify();
+        });
+        assert!(drawn(cx, "turning mark"));
         cx.simulate_keystrokes("escape");
         std::fs::write(bin.join("says"), "v0.15.0 (0123456789ab)\n").unwrap();
         cx.dispatch_action(OpenAbout);
@@ -37598,9 +37645,11 @@ yardr.dev
         // A fresh listing in tests is empty, as it would be after
         // damage to the signed header. The refusal must survive it.
         view.update(cx, |v, cx| v.check_plugins(cx));
+        assert!(drawn_untick(cx, "turning mark"));
         wait(cx, "the refusal after the row went", |cx| {
             drawn(cx, "missing view stops")
         });
+        assert!(!drawn(cx, "turning mark"));
         view.update(cx, |v, cx| {
             v.settings_open = false;
             cx.notify();
@@ -52785,6 +52834,25 @@ yardr.dev
         assert!(drawn(cx, "login off"));
         assert!(drawn(cx, "login on"));
         bands_stand_as_rows(cx, &["login band"]);
+        // Unread, the mark turns while yardr is asked, and not beside the
+        // words of a read that failed.
+        let read = view.update(cx, |v, cx| {
+            v.switch_reading = true;
+            cx.notify();
+            v.switch_status.take()
+        });
+        assert!(drawn(cx, "login asking mark"));
+        view.update(cx, |v, cx| {
+            v.switch_reading = false;
+            v.switch_note = Some("no yardr".to_string());
+            cx.notify();
+        });
+        assert!(drawn(cx, "login band") && !drawn(cx, "login asking mark"));
+        view.update(cx, |v, cx| {
+            v.switch_note = None;
+            v.switch_status = read;
+            cx.notify();
+        });
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(!agents_open(&view, cx));
 

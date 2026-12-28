@@ -630,6 +630,8 @@ Agents & you and Connection alone and the head says the window is not its operat
 whose help says how a yard behind the edge is entered), `yard-telemetry`
 (the yard's Config on Telemetry, on with the install id and the next payload),
 `yard-telemetry-off` (that entry off, with the consent words and Turn on),
+`yard-telemetry-reading` (that entry with the switch asked for and not
+answered: the turning mark beside `reading the telemetry switch…`),
 `yard-start-at-login` (the yard's Config on Start at login, off, its yardr's
 services not installed) and `yard-start-at-login-on` (that entry on, the
 shot's yardr saying both services are installed),

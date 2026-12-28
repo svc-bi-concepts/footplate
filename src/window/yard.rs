@@ -30,7 +30,7 @@ use super::agents::{
     failed_edge, name_column,
 };
 use super::metrics::{AGENTS_LIST, ROW_LAMP, ROW_LAMP_GAP, pane_width_at};
-use super::providers::{LAMP_GAP, Lamp, lamp, meta_line, quiet};
+use super::providers::{LAMP_GAP, Lamp, lamp, meta_line, quiet, waiting};
 use super::state::SwitchFor;
 use super::ui::{input as kit_input, kit_link};
 use crate::api::{Address, Reach};
@@ -300,6 +300,19 @@ impl Thing {
     pub(crate) fn quiet_value(mut self, words: &str, palette: Palette) -> Thing {
         self.tone = Tone::Quiet;
         self.value = Some(meta_line(words.to_string(), palette).into_any_element());
+        self
+    }
+
+    /// The thing while its value is read: the turning mark and its words in
+    /// the value's place, named `selector`.
+    pub(crate) fn waiting_value(
+        mut self,
+        selector: &str,
+        words: &'static str,
+        palette: Palette,
+    ) -> Thing {
+        self.tone = Tone::Quiet;
+        self.value = Some(waiting(selector, words, palette).into_any_element());
         self
     }
 }
@@ -788,14 +801,10 @@ impl Footplate {
                         );
                     }
                     None => {
-                        thing.tone = Tone::Quiet;
-                        thing.value = Some(
-                            meta_line(
-                                "asking yardr how agents work with you…".to_string(),
-                                palette,
-                            )
-                            .debug_selector(|| "agents asking".to_string())
-                            .into_any_element(),
+                        thing = thing.waiting_value(
+                            "agents asking",
+                            "asking yardr how agents work with you…",
+                            palette,
                         );
                     }
                 }
@@ -1077,16 +1086,22 @@ impl Footplate {
             return vec![switch.quiet_value("the yard is not open yet", palette)];
         };
         let Some(preview) = model.telemetry_preview() else {
-            let said = model
-                .telemetry_notice()
-                .unwrap_or("reading the telemetry switch…");
-            let mut switch = switch;
-            switch.value = Some(
-                div()
-                    .debug_selector(|| "telemetry notice".to_string())
-                    .child(said.to_string())
-                    .into_any_element(),
-            );
+            let mut switch = match model.telemetry_notice() {
+                Some(said) => Thing {
+                    value: Some(
+                        div()
+                            .debug_selector(|| "telemetry notice".to_string())
+                            .child(said.to_string())
+                            .into_any_element(),
+                    ),
+                    ..switch
+                },
+                None => switch.waiting_value(
+                    "telemetry notice",
+                    "reading the telemetry switch…",
+                    palette,
+                ),
+            };
             switch.right.push(
                 Button::new("telemetry again")
                     .outline()

@@ -11,6 +11,7 @@ use super::Footplate;
 use super::agents::switch_control;
 use super::keys::SECONDARY;
 use super::plugin_settings::heading;
+use super::providers::turning;
 use crate::select;
 use crate::settings::Settings;
 use crate::theme::Palette;
@@ -201,7 +202,10 @@ impl Footplate {
                                 .debug_selector(move || format!("updates said {said}"))
                                 .text_sm()
                                 .text_color(palette.faint)
-                                .child(said)
+                                .child(match busy {
+                                    true => turning(said).into_any_element(),
+                                    false => said.into_any_element(),
+                                })
                         })),
                 )
                 .children(self.updates.error.clone().map(|why| {

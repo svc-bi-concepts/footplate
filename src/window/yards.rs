@@ -1938,13 +1938,14 @@ impl Footplate {
                 );
             }
             None => {
-                thing = thing.quiet_value(
-                    match (&self.switch_note, self.switch_reading) {
-                        (Some(_), false) => "yardr could not be read.",
-                        _ => "asking yardr what starts at login…",
-                    },
-                    palette,
-                );
+                thing = match (&self.switch_note, self.switch_reading) {
+                    (Some(_), false) => thing.quiet_value("yardr could not be read.", palette),
+                    _ => thing.waiting_value(
+                        "login asking",
+                        "asking yardr what starts at login…",
+                        palette,
+                    ),
+                };
             }
         }
         thing.below.extend(self.switch_note.as_ref().map(|note| {

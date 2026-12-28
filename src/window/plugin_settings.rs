@@ -2,6 +2,7 @@
 use super::{
     Footplate,
     agents::{confirm_popover, kit_hang, switch_control},
+    providers::turning,
 };
 use crate::{
     plugins::{self, Entry, Plugin},
@@ -181,7 +182,12 @@ impl Footplate {
                 ),
         ];
         if let Some(message) = state.busy {
-            rows.push(div().text_sm().text_color(palette.faint).child(message));
+            rows.push(
+                div()
+                    .text_sm()
+                    .text_color(palette.faint)
+                    .child(turning(message)),
+            );
         }
         if let Some(why) = &state.error {
             rows.push(div().text_sm().text_color(palette.warn).child(why.clone()));

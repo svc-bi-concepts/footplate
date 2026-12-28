@@ -56,6 +56,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::line::sendable;
 use super::metrics::{RADIUS_CARD, RAIL, READING_WIDTH, content_width};
+use super::providers::waiting;
 use super::screen::TIP_MAX;
 use super::ui::{input as kit_input, set_input_value, textarea as kit_textarea};
 use super::words::plural;
@@ -3379,10 +3380,10 @@ impl Footplate {
         // The open depot's line is read again after a save, and
         // stands unread meanwhile: nothing is said of the uses then.
         let Some(line) = line.filter(|_| !reach.reading()) else {
-            return Some(view.child(Self::stage_words(
-                REACH_READING,
+            return Some(view.child(waiting(
                 format!("{selector} reading"),
-                palette.faint,
+                REACH_READING,
+                palette,
             )));
         };
         if let Some(prompt) = model::line_prompt_of(line, owner) {

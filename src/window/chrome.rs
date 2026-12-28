@@ -59,6 +59,7 @@ use super::metrics::{
     RADIUS_CONTROL, RAIL, RAIL_LABEL, RAIL_TILE, READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP,
     VOICE_LABEL, build_column, build_column_fits, build_pane, list_cap, pane_width, rail_tight,
 };
+use super::providers::turning;
 use super::rail::{
     PROBE_AGAIN, Picture, Probe, SavedCopy, Unsent, ViewUp, reaches, run_address_of,
 };
@@ -2125,8 +2126,8 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::Connection;
                         }
-                        // The Yard view's Telemetry, on and off.
-                        Ok("yard-telemetry" | "yard-telemetry-off") => {
+                        // The Yard view's Telemetry, on, off and read.
+                        Ok("yard-telemetry" | "yard-telemetry-off" | "yard-telemetry-reading") => {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::Telemetry;
                         }
@@ -7973,7 +7974,7 @@ impl Footplate {
             Some(Seen::Silent { .. }) => palette.warn,
             Some(Seen::Nothing) | None => palette.faint,
         };
-        let row = |name: &'static str, selector: &'static str, words: String, color: Rgba| {
+        let row = |name: &'static str, selector: &'static str, words: AnyElement, color: Rgba| {
             div()
                 .flex()
                 .flex_row()
@@ -8033,16 +8034,20 @@ impl Footplate {
                                 .child(row(
                                     "footplate",
                                     "about footplate",
-                                    footplate_words(),
+                                    footplate_words().into_any_element(),
                                     palette.text,
                                 ))
                                 // Windows has no yardr of its own, so "not
                                 // installed" would promise one.
                                 .when(!cfg!(windows), |lines| {
+                                    let words = yardr_words(seen.as_ref());
                                     lines.child(row(
                                         "yardr",
                                         "about yardr",
-                                        yardr_words(seen.as_ref()),
+                                        match seen {
+                                            Some(_) => words.into_any_element(),
+                                            None => turning(words).into_any_element(),
+                                        },
                                         seen_color,
                                     ))
                                 })
@@ -8050,7 +8055,7 @@ impl Footplate {
                                     lines.child(row(
                                         "path",
                                         "about yardr path",
-                                        place,
+                                        place.into_any_element(),
                                         palette.faint,
                                     ))
                                 }),

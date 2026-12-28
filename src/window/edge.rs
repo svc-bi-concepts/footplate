@@ -21,6 +21,7 @@ use super::agents::key_bar_wrapped_of;
 use super::ask::card_kit_button;
 use super::asks::qr_png;
 use super::metrics::{ROW_LAMP_GAP, ROW_MARK};
+use super::providers::waiting;
 use super::state::{Account, EdgeConnecting, PhoneSteps, SwitchBusy};
 use super::ui::{kit_link, outcome_glyph};
 use crate::model::{self, Mode, Model, Outcome, Selected};
@@ -464,7 +465,7 @@ impl Footplate {
         };
         let Some(code) = connecting.code.as_ref() else {
             return part
-                .child(quiet("asking", "Asking my.yardr.dev…".to_string()))
+                .child(waiting("edge asking", "Asking my.yardr.dev…", palette))
                 .child(buttons().child(stop));
         };
         let key = |what: &'static str, key: &str| {

@@ -116,6 +116,7 @@ pub const STATES: &[&str] = &[
     "pages-check-failed",
     "pages-reading",
     "yard-telemetry-off",
+    "yard-telemetry-reading",
     "yard-start-at-login",
     "yard-start-at-login-on",
     "yard-shell-cards",
@@ -2214,6 +2215,25 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             yard.stop();
         });
     }
+    if state == "yard-telemetry-reading" {
+        // The window opens on the yard only once the switch is read, so the
+        // call is answered then and never after: the operator named again
+        // has the window read it anew, and that read stays out.
+        let yard = shot.yard.clone();
+        std::thread::spawn(move || {
+            for _ in 0..600 {
+                if !yard.asked("Conversation").is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            yard.stall("/call/TelemetryShow");
+            yard.emit(
+                r#"{"seq": 99, "kind": "setting_changed", "data": {"key": "operator", "value": "jo"}}"#,
+            );
+        });
+    }
     if matches!(state, "pages-reading" | "lines-bead-reading") {
         // The page or the bead is asked for and not answered.
         shot.yard.stall("/call/Bead");
@@ -3430,6 +3450,7 @@ fn populate(yard: &Yard, state: &str) {
         | "settings-voice-microphone"
         | "yard-telemetry"
         | "yard-telemetry-off"
+        | "yard-telemetry-reading"
         | "yard-start-at-login"
         | "yard-start-at-login-on"
         | "yard-shell-cards"
@@ -3730,7 +3751,7 @@ fn populate(yard: &Yard, state: &str) {
             // The switch the telemetry shots open on: on with the
             // install id and the next payload, off with the consent
             // words and Turn on.
-            if state == "yard-telemetry" {
+            if matches!(state, "yard-telemetry" | "yard-telemetry-reading") {
                 yard.answer(
                     "TelemetryShow",
                     &json!({"result": {
@@ -8618,6 +8639,7 @@ mod tests {
                 | "settings-voice-microphone"
                 | "yard-telemetry"
                 | "yard-telemetry-off"
+                | "yard-telemetry-reading"
                 | "yard-start-at-login"
                 | "yard-start-at-login-on"
                 | "yard-shell-cards"
@@ -8682,7 +8704,7 @@ mod tests {
                     // The switch the telemetry shots open on: the
                     // entry's install id and next payload, or the
                     // consent words and Turn on.
-                    if *state == "yard-telemetry" {
+                    if matches!(*state, "yard-telemetry" | "yard-telemetry-reading") {
                         let preview = loaded.telemetry.as_ref().unwrap();
                         assert_eq!(preview.telemetry, "on", "{state}");
                         assert!(!preview.install_id.is_empty(), "{state}");
