@@ -182,6 +182,17 @@ const YARD_AWAY: &str = "the yard does not answer";
 const VIEW_REFUSED: &str =
     "the web view is behind a login: save the yard's browser address in Config, Connection";
 
+/// What a file's row says about the web view or the run base, after its label
+/// and buttons. It is no wider than the row, so that where the pane has no room
+/// for it on one line it wraps, and the row is as high as the lines it draws.
+fn row_sentence(selector: String, said: &'static str, palette: Palette) -> Div {
+    div()
+        .max_w_full()
+        .text_color(palette.faint)
+        .debug_selector(move || selector)
+        .child(said)
+}
+
 /// What the composer's one button is, at its bottom right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Button {
@@ -2165,7 +2176,12 @@ impl Footplate {
                     .with_fallback(move || {
                         line("an image footplate cannot draw".to_string()).into_any_element()
                     });
-                self.opens_picture(shown, file, cx).into_any_element()
+                // In a box of its own: a picture a narrow pane makes smaller
+                // is lower than IMAGE_HEIGHT, and a column that holds it with
+                // no box keeps room for all of that height under its last row.
+                div()
+                    .child(self.opens_picture(shown, file, cx))
+                    .into_any_element()
             }
             Some(Picture::Not { why, .. }) => line(why.clone()).into_any_element(),
             Some(Picture::Asked) | None => self
@@ -2346,15 +2362,11 @@ impl Footplate {
             .child(format!("page, {}", model::size(file.bytes)));
         let Some(base) = self.view_base() else {
             let row = row.child(label).children(save).when(!quiet, |row| {
-                row.child(
-                    div()
-                        .text_color(palette.faint)
-                        .debug_selector({
-                            let hash = hash.clone();
-                            move || format!("page unset {hash}")
-                        })
-                        .child("this yard's web view is not set: set it in Config, Connection"),
-                )
+                row.child(row_sentence(
+                    format!("page unset {hash}"),
+                    "this yard's web view is not set: set it in Config, Connection",
+                    palette,
+                ))
             });
             // A note's page can still run through an explicitly set run
             // base when this yard has no web view. The run base is a
@@ -2376,14 +2388,11 @@ impl Footplate {
                     .into_any_element()
                 }
                 (_, Some(Reach::Down | Reach::Refused)) => row
-                    .child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector(move || format!("page run down {hash}"))
-                            .child(
-                                "run is not reached: update the yard's yardr, or set the run base",
-                            ),
-                    )
+                    .child(row_sentence(
+                        format!("page run down {hash}"),
+                        "run is not reached: update the yard's yardr, or set the run base",
+                        palette,
+                    ))
                     .into_any_element(),
                 _ => row.into_any_element(),
             };
@@ -2430,12 +2439,11 @@ impl Footplate {
                         .into_any_element()
                     }
                     (_, Some(Reach::Down | Reach::Refused)) => row
-                        .child(
-                            div()
-                                .text_color(palette.faint)
-                                .debug_selector(move || format!("page run down {hash}"))
-                                .child("run is not reached: update the yard's yardr, or set the run base"),
-                        )
+                        .child(row_sentence(
+                            format!("page run down {hash}"),
+                            "run is not reached: update the yard's yardr, or set the run base",
+                            palette,
+                        ))
                         .into_any_element(),
                     _ => row.into_any_element(),
                 }
@@ -2444,30 +2452,22 @@ impl Footplate {
                 .child(label)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("page refused {hash}")
-                            })
-                            .child(VIEW_REFUSED),
-                    )
+                    row.child(row_sentence(
+                        format!("page refused {hash}"),
+                        VIEW_REFUSED,
+                        palette,
+                    ))
                 })
                 .into_any_element(),
             Some(Reach::Down) => row
                 .child(label)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("page start {hash}")
-                            })
-                            .child("the web view is not reached: start it with yardr web start"),
-                    )
+                    row.child(row_sentence(
+                        format!("page start {hash}"),
+                        "the web view is not reached: start it with yardr web start",
+                        palette,
+                    ))
                 })
                 .into_any_element(),
             None => row
@@ -2523,15 +2523,11 @@ impl Footplate {
                 .children(play)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("file unset {hash}")
-                            })
-                            .child("this yard's web view is not set: set it in Config, Connection"),
-                    )
+                    row.child(row_sentence(
+                        format!("file unset {hash}"),
+                        "this yard's web view is not set: set it in Config, Connection",
+                        palette,
+                    ))
                 })
                 .into_any_element();
         };
@@ -2562,15 +2558,11 @@ impl Footplate {
                 .children(play)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("file refused {hash}")
-                            })
-                            .child(VIEW_REFUSED),
-                    )
+                    row.child(row_sentence(
+                        format!("file refused {hash}"),
+                        VIEW_REFUSED,
+                        palette,
+                    ))
                 })
                 .into_any_element(),
             Some(Reach::Down) => row
@@ -2578,15 +2570,11 @@ impl Footplate {
                 .children(play)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("file start {hash}")
-                            })
-                            .child("the web view is not reached: start it with yardr web start"),
-                    )
+                    row.child(row_sentence(
+                        format!("file start {hash}"),
+                        "the web view is not reached: start it with yardr web start",
+                        palette,
+                    ))
                 })
                 .into_any_element(),
             None => {

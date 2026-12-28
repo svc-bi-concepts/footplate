@@ -10387,8 +10387,10 @@ yardr.dev
         let far = Yard::start_tcp();
         a_yard_of_jo(&far);
         let (page, file) = ("ab".repeat(32), "12".repeat(32));
-        let image = fetch::sha256(&png());
-        far.blob(&image, &png());
+        // A picture wider than the narrowest pane at the height one is drawn.
+        let wide = include_bytes!("fixtures/shot-page.png");
+        let image = fetch::sha256(wide);
+        far.blob(&image, wide);
         far.answer("Pages", &page_rows());
         far.answer_for(
             "Bead",
@@ -10425,6 +10427,22 @@ yardr.dev
         assert!(drawn(cx, &format!("page file {page}")));
         wait(cx, "the image", |cx| picture(&view, cx, &image) == "here");
         assert!(drawn(cx, "page pick 2"));
+        // A yard with a socket of its own has no usual web view: none is
+        // set, which the file's row says. In the narrowest window the
+        // sentence wraps inside the pane, and the versions follow it with
+        // no more than the page's own gap, under a picture the pane narrows.
+        view.update(cx, |v, cx| {
+            let mut settings = v.settings.clone();
+            let yard = settings.yards.iter_mut().find(|yard| yard.name == v.yard);
+            yard.unwrap().socket = "/elsewhere/yard.sock".to_string();
+            v.set(settings, cx);
+        });
+        let window = cx.update(|window, _| window.viewport_size());
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        let said = wraps_inside(cx, &format!("file unset {file}"), "page body");
+        let below = bounds_of(cx, "page all versions").top() - said.bottom();
+        assert!(below >= px(0.) && below <= px(20.), "{below:?} {said:?}");
+        cx.simulate_resize(window);
         click_on(cx, "page pick 1");
         assert!(drawn(cx, "page version 1"));
         // Its outside links fold open under the versions.
@@ -16002,6 +16020,15 @@ yardr.dev
         assert!(drawn(cx, "note view unset 1"));
         assert!(!drawn(cx, &format!("page unset {first}")));
         assert!(!drawn(cx, &format!("page unset {second}")));
+        // In the narrowest window the page's sentence wraps inside its row,
+        // and run follows it with no more than the row's own gap.
+        let window = cx.update(|window, _| window.viewport_size());
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        let row = format!("page row {page}");
+        let said = wraps_inside(cx, &format!("page unset {page}"), &row);
+        let below = bounds_of(cx, &format!("page run {page}")).top() - said.bottom();
+        assert!(below >= px(0.) && below <= px(8.), "{below:?} {said:?}");
+        cx.simulate_resize(window);
         let opened = opened_pages(&view, cx);
         click_on(cx, &format!("page run {page}"));
         cx.run_until_parked();
@@ -16299,6 +16326,16 @@ yardr.dev
         let at: &'static str = Box::leak(selector.to_string().into_boxed_str());
         cx.debug_bounds(at)
             .unwrap_or_else(|| panic!("nothing is drawn for {selector}"))
+    }
+
+    /// The bounds of the sentence `said`, asserted to stand inside `held` on
+    /// more than one line.
+    fn wraps_inside(cx: &mut VisualTestContext, said: &str, held: &str) -> Bounds<Pixels> {
+        let (said, held) = (bounds_of(cx, said), bounds_of(cx, held));
+        assert!(said.right() <= held.right(), "{said:?} {held:?}");
+        let line = cx.update(|window, _| window.line_height());
+        assert!(said.size.height > line, "it wraps: {said:?}");
+        said
     }
 
     /// Asserts that the Yard view's moved page draws `bands` as look.md's

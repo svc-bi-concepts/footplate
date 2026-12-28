@@ -1915,6 +1915,7 @@ impl Footplate {
                     .text_size(rems(TYPE_LABEL))
                     .font_weight(FontWeight::MEDIUM)
                     .mb_1()
+                    .debug_selector(|| "page all versions".to_string())
                     .child("Versions"),
             );
             for (i, note) in all.iter().enumerate().rev() {
