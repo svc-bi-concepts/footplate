@@ -2490,20 +2490,31 @@ impl Footplate {
     /// (a shot has no pointer); `agents-groups-edit-model` and, on a yard that
     /// keeps lists of models, `agents-groups-edit-list` the same with
     /// its Model's list open over the panel; `agents-groups-edit-other` with
-    /// an id typed that no list names. Posed once, when the groups are first
-    /// read.
+    /// an id typed that no list names; `agents-groups-edit-offers`
+    /// copilot-builders' panel, unchanged, with its list open. Posed once,
+    /// when the groups are first read.
     #[cfg(debug_assertions)]
     pub(crate) fn shot_group_edit(&mut self, cx: &mut Context<Self>) {
         let state = std::env::var("FOOTPLATE_SHOT");
         let open = match state.as_deref() {
             Ok("agents-groups-edit" | "agents-groups-edit-other") => false,
-            Ok("agents-groups-edit-model" | "agents-groups-edit-list") => true,
+            Ok(
+                "agents-groups-edit-model"
+                | "agents-groups-edit-list"
+                | "agents-groups-edit-offers",
+            ) => true,
             _ => return,
         };
         if self.agents_editing.is_some() {
             return;
         }
-        self.edit_group("builders", cx);
+        let offers = state.as_deref() == Ok("agents-groups-edit-offers");
+        let group = if offers {
+            "copilot-builders"
+        } else {
+            "builders"
+        };
+        self.edit_group(group, cx);
         if state.as_deref() == Ok("agents-groups-edit-other") {
             let handle = self.handle;
             return cx
@@ -2524,7 +2535,9 @@ impl Footplate {
             Ok("agents-groups-edit-list") => "claude-sonnet-5-6",
             _ => "claude-opus-5-5",
         };
-        self.pick_setting(Pick::Model, model.to_string(), cx);
+        if !offers {
+            self.pick_setting(Pick::Model, model.to_string(), cx);
+        }
         if open && let Some(draft) = self.agents_editing.as_mut() {
             draft.open_asked = Some(Pick::Model);
         }

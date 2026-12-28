@@ -538,12 +538,14 @@ shows no count while the assembly's, not open, shows its three),
 `plain` (an open decision card of a plain ask), `plain-select`
 (that card with a selection posed over its context), `lines` (that
 card with one of jo's beads changed, so Lines carries its badge), `page` (an
-open card whose note carries a page, an image and a file), `page-unset` (that
+open card whose note carries a page, an image and a file, the web view taken as
+answering, so that the page's row has Open and run), `page-unset` (that
 card on a yard with no web view set: a page, an MP4 and a PDF, each with
 Save, and the MP4 with Play),
 `page-unset-many` (that card with several pages: the sentence once under
 them), `mail` (a mail with
-a page and an image), `image` (that mail's image open full size over
+a page and an image), `mail-files` (a mail with two named files, a PDF and an
+MP4 whose name is 60 letters long), `image` (that mail's image open full size over
 the window, with its Save beside the ×), `image-menu` (that mail's picture
 with the menu a right-click on it opens), `run` (an
 open card of a run ask: the forged one of the run card's test, whose
@@ -562,7 +564,10 @@ command, and a line the clerk signed onto it under the clerk's name), `decide-ma
 queue), `toast-done` and `toast-fault` (the core question with the previous
 approval's command and result above its answer buttons), `decide-ask-long`
 (the core question with its context told four times, its foot below the
-fold: the pinned answer row and the next card's line), `decide-several` (an ask that takes several open, four findings and "You
+fold: the pinned answer row and the next card's line),
+`decide-decline` (the card of `plain` with Decline pressed, its words field
+asked for), `decide-no-options` (that ask with no options: the words field and
+its buttons alone), `decide-several` (an ask that takes several open, four findings and "You
 decide", the first and the third recommended and ticked),
 `decide-several-decided` (that ask answered with two picks, each named),
 `decide-aside` (a question put aside until tomorrow, opened from Put aside:
@@ -608,7 +613,8 @@ its three switches: Shell cards off, General cards and Upgrade notices on),
 `yard-general-cards-confirm` (General cards off, its confirm open),
 `yard-connection` (the yard's Config on
 Connection, of this machine's yard), `yard-connection-edge` (that entry
-for that far yard, whose operator is another, so that the list holds
+for a far yard whose web view is the browser's address at the edge and whose
+operator is another, so that the list holds
 Agents & you and Connection alone and the head says the window is not its operator, and
 whose help says how a yard behind the edge is entered), `yard-telemetry`
 (the yard's Config on Telemetry, on with the install id and the next payload),
@@ -701,7 +707,8 @@ Linux box with no password store: Copilot that cannot be used), `setup-copy`
 install it by hand, with "Copy" beside it, pressed), `setup-making` (that step as
 herdr is put here, in its row of where the yard runs), `hosted` (the ways to a
 yard with the hosted way's fields open and filled), `signedout` (the away
-screen of a hosted yard that is signed out), `away` (the away
+screen of a hosted yard that is signed out: the edge no longer knows its
+session), `away` (the away
 screen of a yard at an address that no longer lets the device in,
 with a way's fields open), `arrivals` (the
 arrivals panel open on the arrivals row, with its tracks, chips,
@@ -734,7 +741,8 @@ question with Copy beside it, and its one option, Done),
 `code-card-address` (that card with a link's address of 85 characters in the
 code's place, which wraps beside its Copy),
 `switcher` (the yard's
-menu open over four yards, one of them away), `switcher-shut` (that
+menu open over four yards: adventuretime open, this machine, droplet
+away, and plantime), `switcher-shut` (that
 list, shut a second after
 it drew as a click outside it shuts it: the scripts drive no pointer, so
 the state asks the window for what the click asks), `switcher-member`
@@ -782,7 +790,8 @@ its body), `lines-asked` (the details of a bead with an open ask put to the
 viewer, showing the "Answer in Decide" button in place of the plain asks
 words), `lines-panel` (the arrivals panel over that
 yard with a second flow beside its default, holding a worked bead and a held
-one, its five head pills with "in transit" picked), `lines-panel-moving` and
+one, its head's picker on "All statuses" and its counts beside it, the
+three parked beads "waiting on you"), `lines-panel-moving` and
 `lines-panel-turn` (the same panel with "moving" or "your turn" picked, the
 flows without such a bead gone), `lines-departures` (that yard's board with its banner, counting
 the same), `lines-siding` (that yard's default flow open from its tree: its
@@ -818,6 +827,8 @@ Both simulate the failure without fetching the catalog.
 board over its pull-request flow: one bead past triage, two terminals, two landings under
 merged alone), `lines-context` (that pane with a stage's
 context drawer open on footplate's default flow at new, over the pane),
+`lines-overview` (the arrivals pane over that yard with nothing open over it:
+three depots with their flows as tracks, and the quiet depots folded),
 `lines-served` (that pane with the drawer's Group tab open on yardr's
 default flow at new, its serving picker open with a group marked),
 `build-rest` (yardr's default flow open from that tree in Build: its line of
@@ -841,7 +852,8 @@ command whole), `build-command-edit` (that script's Edit pressed, with the
 kit's `scripts/land` typed in the field in the panel) and `build-command-proposed`
 (that command proposed: the disc and the read marked `proposed`, the head with
 `1 change`, Undo and Save), `build-person` (approved picked, which a person
-works: its members and its stage file with its `## Ask`), `build-hover` (the
+works: its members and its stage file with its `## Ask`), `build-person-none`
+(that panel where the stage's group has no members), `build-hover` (the
 five-stage line with the "+" after review held in the fill the pointer gives it,
 since a shot has no pointer), `build-added` (a stage, `security`, added there:
 dashed and proposed, with no moves, the head with `1 change`),
@@ -919,6 +931,9 @@ over the panel's lower lines and foot, which stand where they stood),
 `agents-groups-edit-list` (the same at a yard that keeps lists of models: they
 stand by name), `agents-groups-edit-other` (that panel with the id of a model
 that no list names typed in its field, and the change in the foot),
+`agents-groups-edit-offers` (copilot-builders' Edit panel, nothing changed, its
+Model's list open: Copilot's agent lists no models, so the list is the two its
+harness file offers, under the default and the group's own),
 `agents-routing` (the same view on its "Routing" entry: the stages of the
 yard's default routes under the entry in the list column, `new`, `review`,
 `draft` and `review-security`, each with its count, and the page of `new`,
@@ -1018,7 +1033,9 @@ that variable.
 
 To add one, serve it in `src/shot.rs` (`STATES` and `populate`, or a
 canned answer where no yard listens), cover it
-in that file's test, and shoot it: the picture is the proof. The shot
+in that file's test, say here what it shows (the test fails on a state with no
+words here, and nothing else lists them), and shoot it: the picture is the
+proof. The shot
 scripts read the names from `STATES` (`scripts/shot-states.sh`), so they
 need no edit. One that writes its own settings file goes in `OWN_SETTINGS`
 and `own_settings` there as well, and the scripts write it none.

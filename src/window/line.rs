@@ -474,6 +474,7 @@ impl Footplate {
                 | "build-command-edit"
                 | "build-command-proposed"
                 | "build-person"
+                | "build-person-none"
                 | "build-hover"
                 | "build-added"
                 | "build-prompt-edit"
@@ -543,7 +544,8 @@ impl Footplate {
             | "build-command"
             | "build-command-edit"
             | "build-command-proposed"
-            | "build-person" => {
+            | "build-person"
+            | "build-person-none" => {
                 // Build's panel stands on the stage the shot is of: review,
                 // which agents work, merged, a script's, or approved, a
                 // person's; and in `build-agent-edit` the stage file's editor
@@ -553,7 +555,7 @@ impl Footplate {
                 // in `build-command-proposed` that command is proposed.
                 let stage = match shot {
                     "build-command" | "build-command-edit" | "build-command-proposed" => "merged",
-                    "build-person" => "approved",
+                    "build-person" | "build-person-none" => "approved",
                     _ => "review",
                 };
                 self.build_pick = Some(super::build::BuildPick {

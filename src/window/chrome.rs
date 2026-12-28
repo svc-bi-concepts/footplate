@@ -2033,7 +2033,8 @@ impl Footplate {
                             "agents-groups-edit"
                             | "agents-groups-edit-model"
                             | "agents-groups-edit-list"
-                            | "agents-groups-edit-other",
+                            | "agents-groups-edit-other"
+                            | "agents-groups-edit-offers",
                         ) => {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::Groups;
@@ -2055,6 +2056,11 @@ impl Footplate {
                         // the run card's Decline pressed, its words asked.
                         Ok("decide-aside" | "decide-aside-gone") => {
                             self.decide_section = super::decide::DecideSection::Aside;
+                        }
+                        // An open question with Decline pressed, its words
+                        // asked for.
+                        Ok("decide-decline") => {
+                            self.declining = Some(("bead-a".to_string(), 3));
                         }
                         Ok("decide-aside-decline") => {
                             self.decide_section = super::decide::DecideSection::Aside;
@@ -9281,6 +9287,7 @@ fn shot_view() -> Option<Reach> {
         | Ok("pages-checking")
         | Ok("pages-check-failed")
         | Ok("mail")
+        | Ok("mail-files")
         | Ok("image")
         | Ok("image-menu")
         | Ok("yard-connection-edge") => Some(Reach::Up),
@@ -9348,7 +9355,9 @@ fn shot_selected() -> Option<Selected> {
         | Ok("page-unset")
         | Ok("page-unset-many")
         | Ok("lines")
-        | Ok("keys") => {
+        | Ok("keys")
+        | Ok("decide-decline")
+        | Ok("decide-no-options") => {
             return Some(Selected::Decision("bead-a".into()));
         }
         Ok("decisions") | Ok("decisions-filtered") | Ok("decisions-more") | Ok("old-waiting") => {
