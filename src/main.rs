@@ -46,6 +46,7 @@ mod e2e;
 mod fake;
 mod feedback;
 mod fetch;
+mod finished;
 mod grid;
 mod line_draft;
 mod line_repo;

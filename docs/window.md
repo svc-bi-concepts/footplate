@@ -965,10 +965,23 @@ window is too short for them.
 ### Work
 
 **Work** is the first tile of the rail: what is worked now, what waits for a
-seat, and what landed last, over every depot. The field in its head narrows it
-to one depot. A press on a bead opens it in the [bead
+seat, and what was done in the last 24 hours, over every depot. The field in
+its head narrows it to one depot. A press on a bead opens it in the [bead
 sidebar](#the-bead-sidebar) beside the page, or over it where the window is
 narrow. Work is only to look at: what waits on you is in Decide.
+
+**Recently Done** lists the beads that landed and those that closed in another
+final stage of their flow without landing, as a picked deliverable does. One
+that ended in the stage `dropped` is not done work and is left out, and so is
+one closed short of a final stage, such as a card or a duplicate. The yard's
+`Flows` lists the landings alone, so the rest is read from its `closed` events
+of the last day as Work shows, one bead each, at most 50 at a time: with more,
+the oldest follow at the next change of the yard, or the next opening of Work.
+A yard that logs more than 20,000 events in a day has the oldest of these left
+out, as is a bead of a flow that only the bead's own pin names. So is one
+whose name does not begin with its depot's, as a bead filed with no depot and
+assigned to one later: the yard's `Bead` read does not say which depot it is
+in.
 
 ### Lines
 

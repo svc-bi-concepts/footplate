@@ -1564,6 +1564,14 @@ The window, its state and the yard:
   (`window_used_up`, held against the time it is asked at), then a kind whose
   agent lists no models. The Yard tile's dot, the entry's and the rows all
   read it; a paused group is none, since the person paused it.
+- `src/finished.rs`: what Work's Recently Done lists beside the landings, as
+  plain functions: the beads that closed in a final stage but `dropped`, from
+  the `closed` events of the last day (`Effect::Closes`,
+  `Client::closes_told`, and the stream as it goes) and one `Bead` read each
+  (`Effect::FinishedBeads`, `BATCH` for each refresh: a new `Flows` or an
+  opening of Work). `Flows` lists no such bead. The model keeps what was read
+  and Work lays it over its own copy of the depots (`home.rs`), so Lines'
+  landings stay the yard's.
 - `src/names.rs`: what a stage and a flow are called where they are only shown:
   one table for each (`STAGES`, `FLOWS`) and one function (`stage`, in its line;
   `flow`), with `alone` for a stage of no known line and `wide` for the

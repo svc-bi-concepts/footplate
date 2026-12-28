@@ -7433,9 +7433,21 @@ impl Client {
     /// events from this user, and the stream then falls silent before `until`:
     /// what was told by then stands.
     pub fn waits_told(&self, after: u64, until: u64) -> Result<Vec<Event>> {
+        self.told_of(after, until, crate::waits::tells)
+    }
+
+    /// The closes and reopenings from after the event `after` through
+    /// `until`, read as [`Client::waits_told`] reads.
+    pub fn closes_told(&self, after: u64, until: u64) -> Result<Vec<Event>> {
+        self.told_of(after, until, crate::finished::tells)
+    }
+
+    /// The events of the gap whose kind `tells` takes, with what was told by
+    /// then where the stream falls silent.
+    fn told_of(&self, after: u64, until: u64, tells: fn(&str) -> bool) -> Result<Vec<Event>> {
         let mut told = Vec::new();
         let read = self.events_through(after, until, |event| {
-            if crate::waits::tells(&event.kind) {
+            if tells(&event.kind) {
                 told.push(event);
             }
         });
