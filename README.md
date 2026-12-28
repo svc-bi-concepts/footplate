@@ -174,8 +174,8 @@ release archive:
 
 Source-available under the Functional Source License, FSL-1.1-ALv2
 ([LICENSE](LICENSE)): use, change and run it for anything except a competing
-product or service; each release becomes Apache 2.0 two years after it was
-made available.
+commercial product or service; each release becomes Apache 2.0 two years after
+it was made available.
 
 The licence covers the code. It does not cover the names yardr and footplate
 or the project's marks (the FSL's Trademarks clause): a fork takes a name and
