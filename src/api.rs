@@ -8640,6 +8640,18 @@ mod tests {
         SAID.with(|said| std::mem::take(&mut *said.borrow_mut()))
     }
 
+    /// Holds a count of what the stand-in yard has noted to `want`, waiting
+    /// up to five seconds for it to get there: a client that gave up on a
+    /// call did so by its own clock, so the yard may still be on its way to
+    /// noting it.
+    fn assert_noted(want: usize, count: impl Fn() -> usize, words: &str) {
+        let waiting = Instant::now();
+        while count() < want && waiting.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(count(), want, "{words}");
+    }
+
     /// The file [`say`] keeps its line in during a test: the one this test
     /// set for its thread, else none, so that no test writes the person's
     /// own log.
@@ -11917,7 +11929,7 @@ mod tests {
             err.to_string(),
             "the yard did not answer in time, and the action may or may not have happened"
         );
-        assert_eq!(yard.requests(), request_before + 1);
+        assert_noted(request_before + 1, || yard.requests(), "a stalled pairing");
         assert!(yard.pairing_open());
 
         yard.stop();
@@ -17016,15 +17028,16 @@ mod tests {
         let yards = vec![Yard::start(), Yard::start_tcp()];
         #[cfg(not(unix))]
         let yards = vec![Yard::start()];
+        // The wait where an answer, or at least its head, has to arrive
+        // within it: the GET answered the second time, and the calls after
+        // the loop whose body stops. A try that gives up waits all of it, so
+        // each of these costs a second; they have that room because a loaded
+        // machine missed an answer at 100 ms.
+        let answering = Duration::from_secs(1);
         for yard in yards {
             let client = yard.client();
             let way = client.place();
             let slow = Duration::from_millis(100);
-            // The wait of the GET that is answered the second time. Its first
-            // try is held and gives up after all of it, so this costs a
-            // second; the retry that answers gets that room because a loaded
-            // machine missed it at 100 ms.
-            let answering = Duration::from_secs(1);
             // Each try that gave up leaves a line, with no edge id: no head
             // came to carry one. It names the wait it gave up at, as a
             // `Duration` prints it.
@@ -17057,7 +17070,7 @@ mod tests {
                 "{way}"
             );
             assert!(!err.to_string().contains("os error"), "{way}: {err}");
-            assert_eq!(yard.asked("Head").len(), 2, "{way}");
+            assert_noted(2, || yard.asked("Head").len(), &way);
             assert_eq!(
                 take_said(),
                 [
@@ -17077,7 +17090,7 @@ mod tests {
             let mut bytes = Vec::new();
             body.read_to_end(&mut bytes).unwrap();
             assert_eq!(bytes, br#"{"result": []}"#, "{way}");
-            assert_eq!(yard.asked("Crew").len(), 2, "{way}");
+            assert_noted(2, || yard.asked("Crew").len(), &way);
             // The try that gave up said so, though the call went on to answer.
             assert_eq!(take_said(), [gave_up("GET", "/call/Crew", "1s")], "{way}");
             // Anything else is asked once, and says it may have run.
@@ -17101,7 +17114,7 @@ mod tests {
                 "{way}"
             );
             assert!(!err.to_string().contains("os error"), "{way}: {err}");
-            assert_eq!(yard.asked("Mail").len(), 1, "{way}");
+            assert_noted(1, || yard.asked("Mail").len(), &way);
             assert_eq!(
                 take_said(),
                 [gave_up("POST", "/call/Mail", "100ms")],
@@ -17129,7 +17142,7 @@ mod tests {
                 "the yard is slow to answer; trying again",
                 "{way}"
             );
-            assert_eq!(yard.asked("Flows").len(), 1, "{way}");
+            assert_noted(1, || yard.asked("Flows").len(), &way);
             assert_eq!(
                 take_said(),
                 [gave_up("POST", "/call/Flows", "100ms")],
@@ -17156,7 +17169,7 @@ mod tests {
                 "the yard is slow to answer; trying again",
                 "{way}"
             );
-            assert_eq!(yard.requests(), before + 2, "{way}");
+            assert_noted(before + 2, || yard.requests(), &way);
             assert_eq!(
                 take_said(),
                 [
@@ -17206,7 +17219,7 @@ mod tests {
         });
         let client = Client::remote(Address::parse(&address).unwrap(), TOKEN);
         let (status, bytes, request, _) = client
-            .get_body("/me", "", Some(Duration::from_millis(100)), |_| true)
+            .get_body("/me", "", Some(answering), |_| true)
             .unwrap();
         assert_eq!(status, 200);
         assert_eq!(bytes, reply);
@@ -17216,7 +17229,7 @@ mod tests {
         assert_eq!(
             take_said(),
             [
-                "call failed: request=r-first method=GET path=/me outcome=timeout status=200 timeout=100ms"
+                "call failed: request=r-first method=GET path=/me outcome=timeout status=200 timeout=1s"
             ]
         );
         server.join().unwrap();
@@ -17227,7 +17240,7 @@ mod tests {
         for (method, idempotent) in [("Flows", true), ("Mail", false)] {
             let (address, finished) = holding(short.clone());
             let client = Client::remote(Address::parse(&address).unwrap(), TOKEN);
-            let Err(err) = client.call_once(method, &json!({}), Duration::from_millis(100)) else {
+            let Err(err) = client.call_once(method, &json!({}), answering) else {
                 panic!("{method}: a body that stops answered");
             };
             finished.join().unwrap();
@@ -17244,7 +17257,7 @@ mod tests {
             assert_eq!(
                 take_said(),
                 [format!(
-                    "call failed: request=none method=POST path=/call/{method} outcome=timeout status=200 timeout=100ms"
+                    "call failed: request=none method=POST path=/call/{method} outcome=timeout status=200 timeout=1s"
                 )],
                 "{method}"
             );
@@ -17286,13 +17299,7 @@ mod tests {
             );
             assert_eq!(err.to_string(), words, "sealed {method}");
             assert_eq!(crate::model::answer_lost(&err), !read, "sealed {method}");
-            // The client gave up by its own clock, so the yard may still be
-            // on its way to noting the call.
-            let waiting = Instant::now();
-            while yard.asked(method).is_empty() && waiting.elapsed() < Duration::from_secs(5) {
-                thread::sleep(Duration::from_millis(2));
-            }
-            assert_eq!(yard.asked(method).len(), 1, "sealed {method}");
+            assert_noted(1, || yard.asked(method).len(), &format!("sealed {method}"));
         }
     }
 
