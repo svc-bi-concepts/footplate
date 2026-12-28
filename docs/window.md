@@ -512,10 +512,13 @@ now ↵`); Enter answers what the button says. A number key or the arrows
 choose another option instead. An option may need words with its pick, as
 "Answer" on a question does: until there are some, here or on a card in a
 conversation, the button takes no click and says `needs words`, and Enter
-sends nothing and says where to write them. Words with no option chosen and none
-recommended go as a plain note, and the ask stays open; a file dropped on
-the card is attached to the note, and goes with the words. An ask with no
-options says "words wanted", and Enter sends the words as the answer. `x`
+sends nothing and says where to write them. While a decline asks for its
+words the button says `Send decline` in place of the pick, on a card put
+aside as well, and takes no click until there are some. Words with no option
+chosen and none recommended go as a plain note, and the ask stays open; a
+file dropped on the card is attached to the note, and goes with the words. An
+ask with no options says "words wanted", and Enter sends the words as the
+answer. `x`
 puts the ask aside, to come back as the yard says. `d` declines it with
 words, which is not a pick and not "you decide". `e` opens the disclosure
 to the bead's body, notes and about-beads; a design bead's document is named

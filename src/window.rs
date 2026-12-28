@@ -8767,8 +8767,37 @@ yardr.dev
         });
         cx.run_until_parked();
 
-        // Decline with an empty line asks for words: the next Enter sends
-        // them.
+        // Decline with an empty line asks for words. The button says that it
+        // sends the decline, and takes no click until there are some.
+        view.update(cx, |v, cx| v.select_ask("bead-a".into(), 4, cx));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(typed(&view, cx), "");
+        assert_eq!(said(cx, "send bead-a 4"), "Answer: 1 · Send them");
+        assert!(drawn(cx, "decide key x") && !drawn(cx, "decide key esc"));
+        cx.simulate_keystrokes("d");
+        assert_eq!(said(cx, "send bead-a 4"), "Send decline");
+        assert!(drawn(cx, "decide key esc") && !drawn(cx, "decide key x"));
+        let answers = yard.asked("AnswerAsk").len();
+        click_on(cx, "send bead-a 4");
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx), "");
+        assert_eq!(yard.asked("DeclineAsk").len(), 1);
+        // Esc leaves it, and the button names the pick again.
+        cx.simulate_keystrokes("escape");
+        assert_eq!(said(cx, "send bead-a 4"), "Answer: 1 · Send them");
+        // With words, a click on it sends them as the decline, and no pick.
+        cx.simulate_keystrokes("d");
+        cx.simulate_input("not before June");
+        assert_eq!(said(cx, "send bead-a 4"), "Send decline");
+        click_on(cx, "send bead-a 4");
+        wait(cx, "declined by the button", |_| {
+            yard.asked("DeclineAsk")[1..]
+                == [json!({"bead": "bead-a", "ask": 4, "words": "not before June", "actor": "jo"})]
+        });
+        cx.run_until_parked();
+        assert_eq!(yard.asked("AnswerAsk").len(), answers);
+
+        // And so does Enter.
         view.update(cx, |v, cx| v.select_ask("bead-a".into(), 4, cx));
         cx.simulate_keystrokes("escape");
         assert_eq!(typed(&view, cx), "");
@@ -16406,6 +16435,12 @@ yardr.dev
         cx.debug_bounds(at).is_some()
     }
 
+    /// The words last drawn under `key` (`ui::text_measured`).
+    fn said(cx: &mut VisualTestContext, key: &str) -> String {
+        assert!(drawn(cx, key), "nothing is drawn for {key}");
+        measured_text(key).0
+    }
+
     /// Whether `selector` is drawn in a frame drawn now, with no turn of the
     /// executor. A call is a background task, which a turn runs where it
     /// stands, so that one held at the yard holds the test for its whole
@@ -17446,6 +17481,8 @@ yardr.dev
         assert!(yard.asked("AnswerAsk").is_empty());
 
         // `d` with no words asks for them, on this card, as on an open one.
+        let pick = said(cx, "send bead-d 13");
+        assert!(pick.starts_with("Answer: 1 · "), "{pick}");
         cx.simulate_keystrokes("escape");
         cx.simulate_keystrokes("d");
         cx.run_until_parked();
@@ -17453,9 +17490,25 @@ yardr.dev
             view.read_with(cx, |v, _| v.declining.clone()),
             Some(("bead-d".to_string(), 13))
         );
+        // The button, the line and the keys say so, and the button takes no
+        // click without words; what the pick needs is not said then.
+        assert_eq!(said(cx, "send bead-d 13"), "Send decline");
+        assert!(!drawn(cx, "needs words bead-d 13"));
+        assert_eq!(placeholder(&view, cx), "Why? Enter sends, esc leaves");
+        assert_eq!(
+            said(cx, "keys text decided"),
+            "enter sends the decline · esc leaves"
+        );
+        click_on(cx, "send bead-d 13");
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx), "");
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(yard.asked("DeclineAsk").is_empty());
+        assert_eq!(said(cx, "send bead-d 13"), pick);
+        assert!(drawn(cx, "needs words bead-d 13"));
+        assert_eq!(placeholder(&view, cx), "Words with the pick");
+        assert_eq!(said(cx, "keys text decided"), decided_keys(&d));
 
         // A pick answers it early, and the history's read takes it out of
         // Put aside.

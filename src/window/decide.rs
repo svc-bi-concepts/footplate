@@ -301,7 +301,14 @@ fn section_row(
 /// The key hint bar's keys for the open card (b95y's S3): the picks, as
 /// many as the card has options (up to nine) in one cap, and what Enter or ⌘Enter
 /// sends, then put aside and decline on an ask, then the keys of the pane.
-pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String, String)> {
+/// While the card asks for a decline's words (`declining`), what Enter and
+/// Esc do then stands in place of the card's own keys.
+pub(crate) fn bar_keys(
+    kind: CardKind,
+    options: usize,
+    ask: bool,
+    declining: bool,
+) -> Vec<(String, String)> {
     let mut keys: Vec<(String, String)> = Vec::new();
     // One cap for the picks, as the frames write them: `1`, `1 2`, `1–4`.
     let picks = match options.min(9) {
@@ -311,6 +318,10 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String
         n => format!("1\u{2013}{n}"),
     };
     match kind {
+        _ if declining => {
+            keys.push(("\u{23ce}".into(), "send decline".into()));
+            keys.push(("esc".into(), "leave".into()));
+        }
         CardKind::Run => keys.push((format!("{}\u{23ce}", secondary()), "approve".into())),
         CardKind::Triage | CardKind::Move => {
             if !picks.is_empty() {
@@ -324,7 +335,7 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String
             keys.push(("\u{23ce}".into(), "answer".into()));
         }
     }
-    if ask {
+    if ask && !declining {
         keys.push(("x".into(), "put aside".into()));
         keys.push(("d".into(), "decline".into()));
     }
@@ -719,7 +730,10 @@ impl Footplate {
                         .waiting_detail(&card.bead, &now)
                         .map_or(0, |d| d.moves.len()),
                 };
-                bar_keys(card.kind, options, card.ask.is_some())
+                let declining = card
+                    .ask
+                    .is_some_and(|ask| self.declining == Some((card.bead.clone(), ask)));
+                bar_keys(card.kind, options, card.ask.is_some(), declining)
             }
             None => vec![("\u{2191}\u{2193}".into(), "card".into())],
         };
@@ -1592,25 +1606,43 @@ mod tests {
         let words = |keys: Vec<(String, String)>| -> Vec<String> {
             keys.into_iter().map(|(k, w)| format!("{k} {w}")).collect()
         };
-        let ask = words(bar_keys(CardKind::Question, 4, true));
+        let ask = words(bar_keys(CardKind::Question, 4, true, false));
         assert_eq!(ask[0], "1\u{2013}4 pick");
         assert_eq!(ask[1], "\u{23ce} answer");
         assert!(ask.contains(&"pgup pgdn scroll".to_string()));
         assert!(ask.contains(&"x put aside".to_string()));
-        let question = bar_keys(CardKind::Question, 4, true);
+        let question = bar_keys(CardKind::Question, 4, true, false);
         assert!(question.iter().all(|(key, _)| key != "."));
         // The answer row's button says what the bar and the column say.
         assert_eq!(super::super::asks::PUT_ASIDE, "Put aside");
-        let run = words(bar_keys(CardKind::Run, 0, true));
+        let run = words(bar_keys(CardKind::Run, 0, true, false));
         assert!(run[0].ends_with("\u{23ce} approve"));
-        let triage = words(bar_keys(CardKind::Triage, 2, false));
+        let triage = words(bar_keys(CardKind::Triage, 2, false, false));
         assert_eq!(triage[0], "1 2 answer");
-        assert_eq!(words(bar_keys(CardKind::Move, 1, false))[0], "1 answer");
+        assert_eq!(
+            words(bar_keys(CardKind::Move, 1, false, false))[0],
+            "1 answer"
+        );
         assert!(!triage.contains(&"x put aside".to_string()));
         assert_eq!(
-            words(bar_keys(CardKind::Question, 12, true))[0],
+            words(bar_keys(CardKind::Question, 12, true, false))[0],
             "1\u{2013}9 pick"
         );
+        // While a decline asks for its words, a question's bar and a run's
+        // say what Enter and Esc do then, and the pane's keys follow.
+        for (kind, options) in [(CardKind::Question, 4), (CardKind::Run, 0)] {
+            let declining = words(bar_keys(kind, options, true, true));
+            assert_eq!(
+                declining[..3],
+                [
+                    "\u{23ce} send decline",
+                    "esc leave",
+                    "\u{2191}\u{2193} card"
+                ]
+            );
+            let usual = words(bar_keys(kind, options, true, false));
+            assert!(usual.ends_with(&declining[2..]));
+        }
         // The foot is pinned while it is below the pane and some of the band
         // shows; not where the band is wholly below.
         assert!(foot_below(100., 900., 0., 700.));

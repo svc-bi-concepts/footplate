@@ -549,7 +549,7 @@ pub(crate) fn keys_row(
                 // with it, which would spread the row and push the hint to the
                 // right edge.
                 .min_w_0()
-                .child(keys)
+                .child(text_measured(words, keys))
         }))
         .children(prose.then(|| div().child("·")))
         .child(keys_hint(hint, cx))

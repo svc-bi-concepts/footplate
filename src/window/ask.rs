@@ -11,6 +11,7 @@ use gpui_kit::component::{
     kbd::Kbd,
 };
 
+use super::ui::text_measured;
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
 use crate::model::{self, DecidedDetail, DecisionAsk};
@@ -211,6 +212,13 @@ pub(crate) fn ask_file_name(file: &BlobRef) -> String {
 /// open. The key stands on the button's chip, not in its label.
 pub(crate) const ANSWER_WORDS: &str = "Answer";
 pub(crate) const SEND_WORDS: &str = "Send";
+
+/// What the card's button reads while a decline asks for its words: Enter
+/// and a click send the decline then, and no pick.
+pub(crate) const DECLINE_WORDS: &str = "Send decline";
+
+/// The keys of a put-aside card while a decline asks for its words.
+pub(crate) const DECLINE_KEYS: &str = "enter sends the decline · esc leaves";
 
 /// What a lever's key plate says: its number alone, so every option's
 /// label stands at the same place, the recommended one's too.
@@ -768,15 +776,26 @@ pub(crate) fn card_kit_button(id: String, enabled: bool) -> Button {
         .tab_stop(false)
 }
 
+/// A card button's words, drawn as the kit draws a button's own label, and
+/// kept under the button's `id` for a test to read what it says.
+fn labelled(button: Button, id: &str, text: String) -> Button {
+    button.accessibility_label(text.clone()).child(
+        div()
+            .min_w_0()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .child(text_measured(id, text)),
+    )
+}
+
 pub(crate) fn send_button(
     id: String,
     text: String,
     enabled: bool,
     cx: &mut Context<Footplate>,
 ) -> Button {
-    card_kit_button(id, enabled)
+    labelled(card_kit_button(id.clone(), enabled), &id, text)
         .primary()
-        .label(text)
         .on_click(cx.listener(|this, _, window, cx| this.decide(window, cx)))
 }
 
@@ -825,9 +844,8 @@ pub(crate) fn move_button(
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> Button {
     let enabled = click.is_some();
-    card_kit_button(id, enabled)
+    labelled(card_kit_button(id.clone(), enabled), &id, label)
         .map(|el| if filled { el.primary() } else { el.outline() })
-        .label(label)
         .child(Kbd::label(key))
         .when_some(click, |el, click| el.on_click(click))
 }

@@ -28,15 +28,15 @@ use super::Footplate;
 use super::ask::group_head;
 use super::ask::{
     ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY, CODE_HEAD,
-    CODE_READING, DECLINE_IS_NO_PICK, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind,
-    PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate,
-    answer_label, approval, approval_words, approve_button, approve_move_label, ask_file_name,
-    ask_line, card_head, decided_keys, description_line, fenced, fold_head, fold_label,
-    follow_head, give_label, give_unlock_label, inline_fold_label, is_device_pair_run, lever_plate,
-    lever_words, move_button, needs_words, pair_door, read_label, recommended_line, run_keys,
-    run_runs, run_texts, secret_goes, secret_keys, send_button, several_label, show_button,
-    teammate_email, teammate_kind, teammate_of, teammate_role, teammate_user, texts_label,
-    typeback_line, typeback_mismatch, words_send, words_wanted,
+    CODE_READING, DECLINE_IS_NO_PICK, DECLINE_KEYS, DECLINE_WORDS, DEFAULT_MARK, FOLLOWS_HEAD,
+    INLINE_FOLD_OPTIONS, OutsideKind, PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS,
+    TEAMMATE_CORRECTION, Teammate, answer_label, approval, approval_words, approve_button,
+    approve_move_label, ask_file_name, ask_line, card_head, decided_keys, description_line, fenced,
+    fold_head, fold_label, follow_head, give_label, give_unlock_label, inline_fold_label,
+    is_device_pair_run, lever_plate, lever_words, move_button, needs_words, pair_door, read_label,
+    recommended_line, run_keys, run_runs, run_texts, secret_goes, secret_keys, send_button,
+    several_label, show_button, teammate_email, teammate_kind, teammate_of, teammate_role,
+    teammate_user, texts_label, typeback_line, typeback_mismatch, words_send, words_wanted,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -235,7 +235,13 @@ impl Footplate {
     /// `window` is at hand so callers see it without waiting for a deferred
     /// pass.
     pub(crate) fn shown_in_window(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        // The open card, or a put-aside one answered early, asks why it is
+        // declined.
+        let asking = self.declining.is_some() && self.open_ask() == self.declining;
         let to = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
+            Some(Selected::Decision(_) | Selected::Decided(_, _)) if asking => {
+                "Why? Enter sends, esc leaves".to_string()
+            }
             // In the row of a user a name of a linked yard is trusted as,
             // that is the name when it wrote last.
             // Before all of such a row is read, who wrote last is not
@@ -255,14 +261,7 @@ impl Footplate {
                 composer_words(Thread::Column, model::YARDMASTER, None, false)
             }
             Some(Selected::Decision(_)) => {
-                let asking = self
-                    .model
-                    .as_ref()
-                    .and_then(|m| m.current_ask())
-                    .is_some_and(|current| Some(&current) == self.declining.as_ref());
-                if asking {
-                    "Why? Enter sends, esc leaves".to_string()
-                } else if self.current_options_empty() {
+                if self.current_options_empty() {
                     "Words wanted: Enter sends (i)".to_string()
                 } else if self.current_foreign() {
                     // The yard refuses a plain note on another yard's
@@ -4890,12 +4889,16 @@ impl Footplate {
             self.line.read(cx).value().to_string()
         };
         let line_empty = words.is_empty();
+        // A decline asks for its words here: the button sends that, not the
+        // pick. A card in a conversation has no decline.
+        let declining = !inline && self.declining.as_ref() == Some(&(bead_id.clone(), ask_seq));
         // The pick the button sends needs words and there are none: the
         // button says so and takes no click, as Enter sends nothing.
-        let wants = self
-            .model
-            .as_ref()
-            .is_some_and(|m| m.words_wanted(&bead_id, ask_seq, &words).is_some());
+        let wants = !declining
+            && self
+                .model
+                .as_ref()
+                .is_some_and(|m| m.words_wanted(&bead_id, ask_seq, &words).is_some());
         let wanting = format!("{prefix}needs words {bead_id} {ask_seq}");
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
         let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
@@ -4923,6 +4926,11 @@ impl Footplate {
         // chip beside it.
         let answer = match ask.secret.is_some() || ask.run.is_some() {
             true => None,
+            false if declining => Some((
+                format!("{prefix}send {bead_id} {ask_seq}"),
+                DECLINE_WORDS.to_string(),
+                !words.trim().is_empty(),
+            )),
             // An ask that takes several answers with the boxes ticked,
             // named by their numbers, and takes no click with none; words
             // typed with none ticked go as a note, as on an ask that
@@ -6511,6 +6519,12 @@ impl Footplate {
                 )),
                 (Some(_), _) => None,
                 (None, _) if detail.run.is_some() => None,
+                // As an open card's, while a decline asks for its words.
+                (None, _) if declining => Some((
+                    format!("send {bead} {ask}"),
+                    DECLINE_WORDS.to_string(),
+                    !self.line.read(cx).value().trim().is_empty(),
+                )),
                 // An ask that takes several changes to the boxes ticked
                 // again, by their numbers; none ticked draws no button, as
                 // a plain card's with nothing chosen.
@@ -6553,10 +6567,11 @@ impl Footplate {
             let waiting = self.write_sending(bead, ask).is_some();
             let sendable = send.is_some() || (detail.run.is_some() && approving && sends);
             // Nor while the pick needs words and the line holds none.
-            let wants = self.model.as_ref().is_some_and(|m| {
-                m.words_wanted(bead, ask, &self.line.read(cx).value())
-                    .is_some()
-            });
+            let wants = !declining
+                && self.model.as_ref().is_some_and(|m| {
+                    m.words_wanted(bead, ask, &self.line.read(cx).value())
+                        .is_some()
+                });
             body = body.when_some(send, |body, (id, text, enabled)| {
                 body.child(
                     send_button(id, text, enabled && !held && !waiting && !wants, cx)
@@ -6589,6 +6604,7 @@ impl Footplate {
                 false => Approval::Nowhere,
             };
             let keys = match detail.secret {
+                _ if fielded && declining => DECLINE_KEYS.to_string(),
                 Some(_) if giving.is_some() => secret_keys(bead, ask, approval, false),
                 Some(_) => String::new(),
                 None if detail.run.is_some() => run_keys(run_approval),
