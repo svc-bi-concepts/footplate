@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use super::ui::text_measured;
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
-use crate::model::{self, DecidedDetail, DecisionAsk};
+use crate::model::{self, AskWith, DecidedDetail, DecisionAsk};
 use crate::theme::{Palette, TYPE_META};
 
 /// A section's head in the left list, in the one shape every list's group
@@ -417,7 +417,8 @@ pub(crate) fn secret_goes(secret: &api::Secret) -> &'static str {
 /// field: the same answer in a terminal on the yard's machine. Where the
 /// Mac's unlock stands in front, Enter opens it first; where the card
 /// takes its number back, `i` types the number before the value.
-pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, writable: bool) -> String {
+/// `about` is what its Ask button reads, where it has one.
+pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, about: Option<&str>) -> String {
     let keys = match approval {
         Approval::Direct => format!(
             "i types it · enter sends it to the yard · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
@@ -430,10 +431,24 @@ pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, writable: bo
         ),
         Approval::Nowhere => format!("in a terminal: yardr bead answer {bead} {ask} --secret"),
     };
-    if writable {
-        format!("{keys} · a ask about this")
-    } else {
-        keys
+    match about {
+        Some(about) => format!("{keys} · a {}", about.replacen("Ask", "ask", 1)),
+        None => keys,
+    }
+}
+
+/// What the button that asks about a card reads where its asker is the one
+/// asked, and where it stands disabled.
+pub(crate) const ASK_ABOUT: &str = "Ask about this";
+
+/// What the button that asks about a card reads, which names whom it goes
+/// to where that is not the asker; none where nobody can be asked.
+pub(crate) fn ask_about_label(with: &AskWith) -> Option<String> {
+    match with {
+        AskWith::Asker(_) => Some(ASK_ABOUT.to_string()),
+        AskWith::Coordinator(model::YARDMASTER) => Some("Ask the yardmaster".to_string()),
+        AskWith::Coordinator(name) => Some(format!("Ask {name}")),
+        AskWith::Nobody(_) => None,
     }
 }
 

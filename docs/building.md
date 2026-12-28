@@ -569,7 +569,8 @@ approval's command and result above its answer buttons), `decide-ask-long`
 fold: the pinned answer row and the next card's line),
 `decide-decline` (the card of `plain` with Decline pressed, its words field
 asked for), `decide-no-options` (that ask with no options: the words field and
-its buttons alone), `decide-several` (an ask that takes several open, four findings and "You
+its buttons alone), `decide-yard` and `decide-yard-run` (a pick and a run the
+yard itself asks, each with "Ask the yardmaster" on its row), `decide-several` (an ask that takes several open, four findings and "You
 decide", the first and the third recommended and ticked),
 `decide-several-decided` (that ask answered with two picks, each named),
 `decide-aside` (a question put aside until tomorrow, opened from Put aside:

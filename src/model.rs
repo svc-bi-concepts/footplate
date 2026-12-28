@@ -780,6 +780,28 @@ pub struct EntryContext {
     known: HashSet<String>,
 }
 
+/// Whom a card is asked about with, as [`Model::ask_with`] finds them, by
+/// the name of the conversation it opens.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AskWith<'a> {
+    /// The one who asked.
+    Asker(&'a str),
+    /// The yard's coordinator, for an asker nobody can write to.
+    Coordinator(&'a str),
+    /// Nobody, and why.
+    Nobody(String),
+}
+
+/// Why `asker`, who has no conversation here, cannot be written to.
+fn unwritable_words(asker: &str) -> String {
+    match asker.contains('@') {
+        true => format!("{asker} cannot be written to from here: the link does not expose them"),
+        false => format!(
+            "{asker} cannot be written to from here: no member of this yard's crew and no user of it is called that"
+        ),
+    }
+}
+
 /// Where what is typed goes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
@@ -4109,16 +4131,21 @@ impl Model {
     /// Why `asker` cannot be written to from here, when they cannot: a
     /// name the link does not expose, or none of this yard's crew or users.
     pub fn unwritable(&self, asker: &str) -> Option<String> {
-        if self.can_write(asker) {
-            return None;
+        (!self.can_write(asker)).then(|| unwritable_words(asker))
+    }
+
+    /// Whom a card `asker` put is asked about with, `coordinator` being the
+    /// one who keeps this yard: the asker where they have a conversation,
+    /// else the coordinator, since a card of the yard itself, or of a
+    /// builder whose session has ended, is one they can speak for. One of a
+    /// linked yard is not: nobody here asked it.
+    pub fn ask_with<'a>(&'a self, asker: &'a str, coordinator: &'a str) -> AskWith<'a> {
+        if let Some(with) = self.conversation_with(asker) {
+            return AskWith::Asker(with);
         }
-        match asker.split_once('@') {
-            Some(_) => Some(format!(
-                "{asker} cannot be written to from here: the link does not expose them"
-            )),
-            None => Some(format!(
-                "{asker} cannot be written to from here: no member of this yard's crew and no user of it is called that"
-            )),
+        match self.conversation_with(coordinator) {
+            Some(with) if !asker.contains('@') => AskWith::Coordinator(with),
+            _ => AskWith::Nobody(unwritable_words(asker)),
         }
     }
 
@@ -19642,6 +19669,27 @@ mod tests {
                 "sage cannot be written to from here: no member of this yard's crew and no user of it is called that"
             )
         );
+
+        // A card is asked about with its asker where they have a
+        // conversation, else with the yard's coordinator, but for one of a
+        // linked yard, and with nobody where the coordinator has none.
+        let nobody = |asker: &str| AskWith::Nobody(m.unwritable(asker).unwrap());
+        for (asker, coordinator, with) in [
+            ("assembly", "yardmaster", AskWith::Asker("assembly")),
+            ("yardmaster", "yardmaster", AskWith::Asker("yardmaster")),
+            ("clerk@north", "yardmaster", AskWith::Asker("clerk@north")),
+            ("yard", "yardmaster", AskWith::Coordinator("yardmaster")),
+            (
+                "bead-a-new",
+                "yardmaster",
+                AskWith::Coordinator("yardmaster"),
+            ),
+            ("yard", "assembly", AskWith::Coordinator("assembly")),
+            ("yard", "gone", nobody("yard")),
+            ("sage@east", "yardmaster", nobody("sage@east")),
+        ] {
+            assert_eq!(m.ask_with(asker, coordinator), with, "{asker}");
+        }
     }
 
     #[test]

@@ -2466,12 +2466,12 @@ fn expanded_text_key(card_key: u64, section: &str, index: usize, text: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::ask::{
-        ANSWER_WORDS, Approval, DECLINE_IS_NO_PICK, HARNESS_GOES, LOGIN_GOES, PAIRING_GIVES,
-        SECRET_GOES, SEND_WORDS, answer_label, approval, approve_label, approve_move_label,
-        approve_unlock_label, asked_age, card_head, decided_keys, description_line, fenced,
-        give_label, give_unlock_label, lever_plate, lever_words, recommended_line, run_keys,
-        run_runs, run_texts, secret_keys, texts_label, typeback_line, typeback_mismatch,
-        words_send,
+        ANSWER_WORDS, ASK_ABOUT, Approval, DECLINE_IS_NO_PICK, HARNESS_GOES, LOGIN_GOES,
+        PAIRING_GIVES, SECRET_GOES, SEND_WORDS, answer_label, approval, approve_label,
+        approve_move_label, approve_unlock_label, ask_about_label, asked_age, card_head,
+        decided_keys, description_line, fenced, give_label, give_unlock_label, lever_plate,
+        lever_words, recommended_line, run_keys, run_runs, run_texts, secret_keys, texts_label,
+        typeback_line, typeback_mismatch, words_send,
     };
     use super::asks::{dir_url, file_url};
     use super::bead::{Button, ROWS_BEFORE_MAIL};
@@ -2675,23 +2675,39 @@ mod tests {
     fn a_writable_secret_card_lists_ask_about_this_in_its_footer() {
         let ordinary = "i types it · enter sends it to the yard · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret";
         assert_eq!(
-            secret_keys("bead-s", 7, Approval::Direct, true),
+            secret_keys("bead-s", 7, Approval::Direct, Some(ASK_ABOUT)),
             format!("{ordinary} · a ask about this")
         );
-        assert_eq!(secret_keys("bead-s", 7, Approval::Direct, false), ordinary);
+        assert_eq!(secret_keys("bead-s", 7, Approval::Direct, None), ordinary);
         // Where the Mac's unlock stands in front, Enter opens it first;
         // where no unlock is offered, `i` types the number before the value.
         assert_eq!(
-            secret_keys("bead-s", 7, Approval::Unlock, true),
+            secret_keys("bead-s", 7, Approval::Unlock, Some(ASK_ABOUT)),
             "i types it · enter sends it to the yard after unlocking · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
         );
         assert_eq!(
-            secret_keys("bead-s", 7, Approval::TypeBack, true),
+            secret_keys("bead-s", 7, Approval::TypeBack, Some(ASK_ABOUT)),
             "i types the number, then it · enter sends it to the yard with its number · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
         );
         assert_eq!(
-            secret_keys("bead-s", 7, Approval::Nowhere, true),
+            secret_keys("bead-s", 7, Approval::Nowhere, Some(ASK_ABOUT)),
             "in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
+        );
+        // It names whom `a` goes to in the words of the card's button.
+        for (with, label) in [
+            (model::AskWith::Asker("sage"), Some("Ask about this")),
+            (
+                model::AskWith::Coordinator("yardmaster"),
+                Some("Ask the yardmaster"),
+            ),
+            (model::AskWith::Coordinator("Askew"), Some("Ask Askew")),
+            (model::AskWith::Nobody("why".into()), None),
+        ] {
+            assert_eq!(ask_about_label(&with).as_deref(), label, "{with:?}");
+        }
+        assert_eq!(
+            secret_keys("bead-s", 7, Approval::Direct, Some("Ask the yardmaster")),
+            format!("{ordinary} · a ask the yardmaster")
         );
         assert_eq!(approval(false, true, false), Approval::Direct);
         assert_eq!(approval(false, false, false), Approval::Direct);
@@ -18694,6 +18710,119 @@ yardr.dev
                     <= bounds_of(cx, "card bead-u 3").right(),
                 "the line runs past the card at {w}x{h}"
             );
+        }
+    }
+
+    /// A pick and a run card of the yard itself, and a pick of a builder
+    /// whose session has ended: none has a conversation, so each is asked
+    /// about with the yardmaster, by the button and by the key. Where the
+    /// crew has no yardmaster the line stands and no button goes anywhere.
+    #[gpui::test]
+    fn a_card_whose_asker_cannot_be_written_to_is_asked_about_with_the_yardmaster(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            bind_keys(cx);
+        });
+        for (asker, run, manned, coordinator) in [
+            ("yard", false, true, "yardmaster"),
+            ("yard", true, true, "yardmaster"),
+            ("footplate-q2rd-new", false, true, "yardmaster"),
+            ("yard", false, true, "assembly"),
+            ("yard", false, false, "yardmaster"),
+        ] {
+            let case =
+                format!("{asker}, run {run}, a yardmaster {manned}, coordinator {coordinator}");
+            let yard = Yard::start();
+            a_yard_of_jo(&yard);
+            if !manned {
+                yard.answer(
+                    "Crew",
+                    r#"{"result": [{"name": "assembly", "enabled": true, "state": "stopped"}]}"#,
+                );
+            }
+            let question = "Name the release?";
+            let mut asks: Value =
+                serde_json::from_str(&asks_about("bead-u", asker, question)).unwrap();
+            let mut bead: Value =
+                serde_json::from_str(&bead_about("bead-u", asker, question, 1)).unwrap();
+            if run {
+                asks["result"]["open"][0]["run"] = run_of();
+                let ask = &mut bead["result"]["asks"][0];
+                ask["run"] = run_of();
+                ask["options"] = json!([]);
+                ask["recommend"] = json!(0);
+            }
+            yard.answer("UserAsks", &asks.to_string());
+            yard.answer("Bead", &bead.to_string());
+            let (view, cx) = cx.add_window_view(|window, cx| {
+                let mut view = Footplate::new(yard.client(), "jo".into(), window, cx);
+                if coordinator != "yardmaster" {
+                    view.setup_yardmaster = Some(coordinator.to_string());
+                }
+                window.focus(&view.line.focus_handle(cx), cx);
+                view
+            });
+            wait(cx, "the decision", |cx| {
+                to_decisions(&view, cx);
+                open_of(&view, cx) == Some(Selected::Decision("bead-u".into()))
+            });
+            wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-u"));
+
+            assert_eq!(drawn(cx, "ask bead-u 3"), manned, "{case}");
+            assert_eq!(drawn(cx, "ask unreachable bead-u 3"), !manned, "{case}");
+            if !manned {
+                cx.simulate_keystrokes("escape");
+                cx.simulate_keystrokes("a");
+                cx.run_until_parked();
+                assert_eq!(
+                    notice(&view, cx),
+                    "yard cannot be written to from here: no member of this yard's crew and no user of it is called that"
+                );
+                assert_eq!(
+                    open_of(&view, cx),
+                    Some(Selected::Decision("bead-u".into()))
+                );
+                continue;
+            }
+            assert_eq!(
+                measured_text("ask bead-u 3").0,
+                if coordinator == "yardmaster" {
+                    "Ask the yardmaster".to_string()
+                } else {
+                    format!("Ask {coordinator}")
+                },
+                "{case}"
+            );
+
+            // The button, then the key from the card again, which names it
+            // once in the same draft.
+            for by_key in [false, true] {
+                if by_key {
+                    to_decisions(&view, cx);
+                    cx.run_until_parked();
+                    cx.simulate_keystrokes("escape");
+                    cx.simulate_keystrokes("a");
+                } else {
+                    click_on(cx, "ask bead-u 3");
+                }
+                wait(cx, "the coordinator", |cx| {
+                    open_of(&view, cx) == Some(Selected::Conversation(coordinator.into()))
+                });
+                assert_eq!(rail_mode(&view, cx), Mode::Chat, "{case}");
+                assert_eq!(
+                    typed(&view, cx),
+                    "re bead-u \"Name the release?\"\n\n",
+                    "{case}"
+                );
+            }
+
+            // Nothing went out, and the ask is still open.
+            to_decisions(&view, cx);
+            assert_eq!(current_ask_of(&view, cx), 3, "{case}");
+            for call in ["Mail", "AnswerAsk", "ApproveAsk", "DeferAsk", "DeclineAsk"] {
+                assert!(yard.asked(call).is_empty(), "{case}: {call}");
+            }
         }
     }
 
@@ -58825,7 +58954,7 @@ yardr.dev
         assert!(drawn(cx, "secret bead-s 7"));
         assert!(!drawn(cx, "send bead-s 7"));
         assert!(
-            secret_keys("bead-s", 7, Approval::Unlock, true)
+            secret_keys("bead-s", 7, Approval::Unlock, Some(ASK_ABOUT))
                 .contains("enter sends it to the yard after unlocking")
         );
 

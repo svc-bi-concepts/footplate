@@ -28,16 +28,17 @@ use super::Expanded;
 use super::Footplate;
 use super::ask::group_head;
 use super::ask::{
-    ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY, CODE_HEAD,
-    CODE_READING, DECLINE_IS_NO_PICK, DECLINE_KEYS, DECLINE_WORDS, DEFAULT_MARK, FOLLOWS_HEAD,
-    INLINE_FOLD_OPTIONS, OutsideKind, PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS,
-    TEAMMATE_CORRECTION, Teammate, answer_label, approval, approval_words, approve_button,
-    approve_move_label, ask_file_name, ask_line, card_head, decided_keys, description_line, fenced,
-    fold_head, fold_label, follow_head, give_label, give_unlock_label, inline_fold_label,
-    is_device_pair_run, lever_plate, lever_words, move_button, needs_words, pair_door, read_label,
-    recommended_line, run_keys, run_runs, run_texts, secret_goes, secret_keys, send_button,
-    several_label, show_button, teammate_email, teammate_kind, teammate_of, teammate_role,
-    teammate_user, texts_label, typeback_line, typeback_mismatch, words_send, words_wanted,
+    ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_ABOUT, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY,
+    CODE_HEAD, CODE_READING, DECLINE_IS_NO_PICK, DECLINE_KEYS, DECLINE_WORDS, DEFAULT_MARK,
+    FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind, PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED,
+    RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_label, approval, approval_words,
+    approve_button, approve_move_label, ask_about_label, ask_file_name, ask_line, card_head,
+    decided_keys, description_line, fenced, fold_head, fold_label, follow_head, give_label,
+    give_unlock_label, inline_fold_label, is_device_pair_run, lever_plate, lever_words,
+    move_button, needs_words, pair_door, read_label, recommended_line, run_keys, run_runs,
+    run_texts, secret_goes, secret_keys, send_button, several_label, show_button, teammate_email,
+    teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
+    typeback_mismatch, words_send, words_wanted,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -58,7 +59,7 @@ use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
 use crate::api::{self, BlobRef};
 use crate::draft::{self, Attachment};
 use crate::model::{
-    self, AnswerAction, AskFileKind, DecidedEntry, DecidedFold, DecidedRow, DecisionAsk,
+    self, AnswerAction, AskFileKind, AskWith, DecidedEntry, DecidedFold, DecidedRow, DecisionAsk,
     DecisionDetail, Effect, Mode, Model, OptionLayout, Outcome, Selected, Sending, Taken, Width,
     Write,
 };
@@ -2543,18 +2544,25 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The `a` key asks about the open card: the conversation with its
-    /// asker, with the card's reference in the draft.
+    /// Whom a card `asker` put is asked about with: its button, the `a` key
+    /// and the line under it all go by this one answer.
+    fn ask_with<'a>(&'a self, asker: &'a str) -> Option<AskWith<'a>> {
+        let model = self.model.as_ref()?;
+        Some(model.ask_with(asker, self.yardmaster_name()))
+    }
+
+    /// The `a` key asks about the open card, as its button does.
     pub(crate) fn ask_about(&mut self, _: &AskAbout, window: &mut Window, cx: &mut Context<Self>) {
         self.ask_about_now(window, cx);
     }
 
-    /// Opens the conversation with the open card's asker, with the card's
-    /// reference first in its draft: `re <bead> "<question>"`, then an
-    /// empty line with the caret on it. Nothing is sent; what the draft
-    /// held is kept after the reference, which is put once. The ask stays
-    /// open among the decisions: its row is one step back. An asker with
-    /// no conversation says so instead.
+    /// Opens the conversation with the open card's asker, or with the
+    /// yardmaster where the asker has none, with the card's reference first
+    /// in its draft: `re <bead> "<question>"`, then an empty line with the
+    /// caret on it. Nothing is sent; what the draft held is kept after the
+    /// reference, which is put once. The ask stays open among the
+    /// decisions: its row is one step back. Where nobody can be asked it
+    /// says why instead.
     pub(crate) fn ask_about_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.covered() {
             return;
@@ -2567,29 +2575,34 @@ impl Footplate {
                 .asks
                 .into_iter()
                 .find(|a| a.ask == ask)?;
-            let why = m.unwritable(&card.asker);
-            // One trusted as a user of this yard is written to in that
-            // user's row.
-            let with = m
-                .conversation_with(&card.asker)
-                .unwrap_or(&card.asker)
-                .to_string();
-            Some((bead, with, card.question, why))
+            let with = match self.ask_with(&card.asker)? {
+                AskWith::Asker(with) | AskWith::Coordinator(with) => Ok(with.to_string()),
+                AskWith::Nobody(why) => Err(why),
+            };
+            // A run card marks its question's lines as the asker's, against
+            // the yard's own beside them; a draft quotes the question alone.
+            let mark = format!("{} says: ", card.asker);
+            let question = match &card.run {
+                Some(_) => card.question.strip_prefix(&mark).unwrap_or(&card.question),
+                None => &card.question,
+            };
+            Some((bead, question.to_string(), with))
         });
-        let Some((bead, asker, question, why)) = open else {
+        let Some((bead, question, with)) = open else {
             return;
         };
-        if let Some(why) = why {
-            return self.notice(why, cx);
-        }
+        let with = match with {
+            Ok(with) => with,
+            Err(why) => return self.notice(why, cx),
+        };
         let reference = draft::ask_reference(&bead, &question);
-        let existing = self.drafts.take_text(&asker);
+        let existing = self.drafts.take_text(&with);
         let (text, caret) = draft::prepend_reference(&existing, &reference);
-        self.drafts.put_text(&asker, text);
-        // The asker is a chat row. Save the decision row in its own mode
+        self.drafts.put_text(&with, text);
+        // Who is asked is a chat row. Save the decision row in its own mode
         // and move the rail with the conversation before opening it.
         self.set_mode(Mode::Chat, window, cx);
-        self.select(Selected::Conversation(asker), window, cx);
+        self.select(Selected::Conversation(with), window, cx);
         self.line.update(cx, |line, cx| {
             let pos = line.text().offset_to_position(caret);
             line.set_cursor_position(pos, window, cx);
@@ -4403,11 +4416,11 @@ impl Footplate {
             if inline {
                 return card;
             }
-            let unwritable = self.model.as_ref().and_then(|m| m.unwritable(&ask.asker));
+            let with = self.ask_with(&ask.asker);
             let held = self.reconnecting();
             let moves_row = ask.run.is_some();
-            // Under the row of any card: why the asker cannot be asked.
-            if let Some(why) = &unwritable {
+            // Under the row of any card: why nobody can be asked about it.
+            if let Some(AskWith::Nobody(why)) = &with {
                 card = card.child(
                     div()
                         .debug_selector(|| format!("ask unreachable {bead_id} {ask_seq}"))
@@ -4431,7 +4444,10 @@ impl Footplate {
             // carries the cheatsheet's hint. A secret card's own keys
             // stand under it: the pane's key bar says a pick's and a run's.
             let keys = match &ask.secret {
-                Some(_) => secret_keys(&bead_id, ask_seq, approval, unwritable.is_none()),
+                Some(_) => {
+                    let about = with.as_ref().and_then(ask_about_label);
+                    secret_keys(&bead_id, ask_seq, approval, about.as_deref())
+                }
                 None => String::new(),
             };
             if !keys.is_empty() {
@@ -4962,11 +4978,12 @@ impl Footplate {
     }
 
     /// A card's answer row: Answer (or Give, or Approve) filled with its
-    /// key, Ask about this, Put aside and Decline beside it, each with its
-    /// key, and where the write stands with the yard. The band draws it at
-    /// its foot, and the pane again at its own foot while the band's foot is
-    /// below the fold; that copy's controls are named with `prefix`, so that
-    /// the two are told apart.
+    /// key, Ask about this (or the yardmaster, where the asker cannot be
+    /// asked), Put aside and Decline beside it, each with its key, and where
+    /// the write stands with the yard. The band draws it at its foot, and
+    /// the pane again at its own foot while the band's foot is below the
+    /// fold; that copy's controls are named with `prefix`, so that the two
+    /// are told apart.
     pub(crate) fn card_answers(
         &self,
         detail: &DecisionDetail,
@@ -5152,14 +5169,15 @@ impl Footplate {
                     |el, words| el.child(words),
                 );
         }
-        let unwritable = self.model.as_ref().and_then(|m| m.unwritable(&ask.asker));
+        // Whom the Ask control goes to, on its label.
+        let about = self.ask_with(&ask.asker).as_ref().and_then(ask_about_label);
         // A pick, words or secret card's row draws no Ask control where
-        // the asker cannot be written to: the line saying so stands
-        // under the row, where it wraps, as a run card's does.
-        let ask_about = unwritable.is_none().then(|| {
+        // nobody can be asked: the line saying so stands under the row,
+        // where it wraps, as a run card's does.
+        let ask_about = about.clone().map(|about| {
             move_button(
                 format!("{prefix}ask {bead_id} {ask_seq}"),
-                "Ask about this".to_string(),
+                about,
                 "a".to_string(),
                 false,
                 Some(cx.listener(|this, _, window, cx| this.ask_about_now(window, cx))),
@@ -5182,8 +5200,8 @@ impl Footplate {
             let approve_enabled = sends && self.approving.is_none() && !held && !waiting;
             let approve_click =
                 approve_enabled.then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
-            let ask_click = unwritable
-                .is_none()
+            let ask_click = about
+                .is_some()
                 .then(|| cx.listener(|this, _, window, cx| this.ask_about_now(window, cx)));
             let later_click = (!waiting).then(|| cx.listener(|this, _, _, cx| this.later_now(cx)));
             let decline_click =
@@ -5202,7 +5220,7 @@ impl Footplate {
                 ))
                 .child(move_button(
                     format!("{prefix}ask {bead_id} {ask_seq}"),
-                    "Ask about this".to_string(),
+                    about.unwrap_or_else(|| ASK_ABOUT.to_string()),
                     "a".to_string(),
                     false,
                     ask_click,
@@ -6726,7 +6744,7 @@ impl Footplate {
             };
             let keys = match detail.secret {
                 _ if fielded && declining => DECLINE_KEYS.to_string(),
-                Some(_) if giving.is_some() => secret_keys(bead, ask, approval, false),
+                Some(_) if giving.is_some() => secret_keys(bead, ask, approval, None),
                 Some(_) => String::new(),
                 None if detail.run.is_some() => run_keys(run_approval),
                 None => decided_keys(&detail),

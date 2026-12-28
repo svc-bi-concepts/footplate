@@ -56,6 +56,8 @@ pub const STATES: &[&str] = &[
     "decide-ask-long",
     "decide-decline",
     "decide-no-options",
+    "decide-yard",
+    "decide-yard-run",
     "decide-none",
     "decide-clear",
     "decide-several",
@@ -4014,7 +4016,8 @@ fn populate(yard: &Yard, state: &str) {
             yard.answer("Bead", &bead_move());
             yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"title": "Paint the barn", "stage": "new", "type": "task", "originator": "jo"}}"#);
         }
-        "plain" | "plain-select" | "lines" | "keys" | "decide-decline" | "decide-no-options" => {
+        "plain" | "plain-select" | "lines" | "keys" | "decide-decline" | "decide-no-options"
+        | "decide-yard" | "decide-yard-run" => {
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
@@ -4033,11 +4036,28 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
             let mut bead: Value = serde_json::from_str(&bead_move()).expect("the bead is JSON");
-            if state == "decide-no-options" {
-                let ask = &mut bead["result"]["asks"][0];
+            let ask = &mut bead["result"]["asks"][0];
+            if matches!(state, "decide-no-options" | "decide-yard-run") {
                 ask["options"] = json!([]);
                 ask["recommend"] = json!(0);
                 ask["why"] = json!("");
+            }
+            // A card the yard itself put, a pick and a run: nobody of that
+            // name can be written to, so it is asked about with the
+            // yardmaster.
+            if matches!(state, "decide-yard" | "decide-yard-run") {
+                let mut queued = json!({"bead": "bead-a", "bead_title": "Move the links",
+                    "topic": "topic:linear-out", "ask": 3, "question": "Move them now?",
+                    "asker": "yard", "since": "2026-10-10T10:00:00Z"});
+                ask["asker"] = json!("yard");
+                if state == "decide-yard-run" {
+                    queued["run"] = frame_run();
+                    ask["run"] = frame_run();
+                }
+                yard.answer(
+                    "UserAsks",
+                    &json!({"result": {"open": [queued], "decided": []}}).to_string(),
+                );
             }
             yard.answer("Bead", &bead.to_string());
             // The lines badge's bead: one of jo's added past the head,
@@ -9328,7 +9348,7 @@ mod tests {
                     assert_eq!(added.text("originator"), "jo", "{state}");
                 }
                 "plain" | "plain-select" | "lines" | "keys" | "decide-decline"
-                | "decide-no-options" => {
+                | "decide-no-options" | "decide-yard" | "decide-yard-run" => {
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
                     // The card these shots open carries the line
                     // `bead-a · ask 3` beside its disclosure: the bead's id
@@ -9341,11 +9361,20 @@ mod tests {
                     let bead = yard.client().bead("bead-a").unwrap();
                     assert_eq!(bead.asks.len(), 1, "{state}");
                     let (options, recommend) = match *state {
-                        "decide-no-options" => (0, 0),
+                        "decide-no-options" | "decide-yard-run" => (0, 0),
                         _ => (3, 1),
                     };
                     assert_eq!(bead.asks[0].options.len(), options, "{state}");
                     assert_eq!(bead.asks[0].recommend, recommend, "{state}");
+                    // The two the yard itself asks, the second a run.
+                    let asker = match *state {
+                        "decide-yard" | "decide-yard-run" => "yard",
+                        _ => "yardmaster",
+                    };
+                    assert_eq!(bead.asks[0].asker, asker, "{state}");
+                    assert_eq!(loaded.asks.open[0].asker, asker, "{state}");
+                    let run = *state == "decide-yard-run";
+                    assert_eq!(bead.asks[0].run.is_some(), run, "{state}");
                     // The plain-select shot poses its selection over the
                     // first of these lines, past its first word.
                     if *state == "plain-select" {

@@ -55,8 +55,15 @@ card names its bead, its number and who asks on one line over its question;
 a parked bead's says its bead, what it asks and its depot, with how long it
 waits. The question, its context, its options with the recommended one
 outlined and its why inside it, each option's words wrapping inside it, and
-its answer row at its foot: what Enter or cmd+enter sends, Ask about this,
-Put aside (`x`) and Decline (`d`). A card that names a default says, under
+its answer row at its foot: what Enter or cmd+enter sends, Ask about this
+(`a`), Put aside (`x`) and Decline (`d`). Ask about this opens the
+conversation with whoever asked, the card named in the draft. Where nobody can
+write to them (the yard itself asked, or a builder whose session has ended) it
+reads "Ask the yardmaster" (or "Ask <name>" if the coordinator has another
+name) and opens that conversation instead. A question
+from someone the link to their yard does not expose cannot be asked about from
+here, nor one nobody can speak for in a crew with no yardmaster: a line under
+the row says why. A card that names a default says, under
 its options and over its answer row, `No answer by 15:04: takes 2 · After
 Friday`, and marks each option the yard takes `default` at its row's right
 (in a picture tile, on a line under its words), beside `recommended`; the recommended option is still the one chosen. A card

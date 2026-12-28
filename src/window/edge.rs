@@ -252,8 +252,14 @@ impl Footplate {
     /// The yardmaster's row, by the name the first run gave them where it
     /// made the yard.
     pub(crate) fn yardmaster(&self) -> Selected {
-        let named = self.setup_yardmaster.as_deref();
-        Selected::Conversation(named.unwrap_or(model::YARDMASTER).to_string())
+        Selected::Conversation(self.yardmaster_name().to_string())
+    }
+
+    /// The yardmaster's name, as [`Footplate::yardmaster`] has it.
+    pub(crate) fn yardmaster_name(&self) -> &str {
+        self.setup_yardmaster
+            .as_deref()
+            .unwrap_or(model::YARDMASTER)
     }
 
     /// Nothing of a connect is held any more: a yardr that waits for the

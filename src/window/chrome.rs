@@ -9376,7 +9376,9 @@ fn shot_selected() -> Option<Selected> {
         | Ok("lines")
         | Ok("keys")
         | Ok("decide-decline")
-        | Ok("decide-no-options") => {
+        | Ok("decide-no-options")
+        | Ok("decide-yard")
+        | Ok("decide-yard-run") => {
             return Some(Selected::Decision("bead-a".into()));
         }
         Ok("decisions") | Ok("decisions-filtered") | Ok("decisions-more") | Ok("old-waiting") => {
