@@ -95,6 +95,11 @@ pub(super) fn inline_keys() -> [(String, String); 6] {
 /// those keys are the line's text.
 pub(crate) const NO_LINE_CONTEXT: &str = "FootplateNoLine";
 
+/// Beside the window's own context while an ask's picture stands full size
+/// with others to step to: left and right step. The window holds the focus
+/// then, so no line wants them for its caret.
+pub(crate) const IMAGE_CONTEXT: &str = "FootplateImage";
+
 /// Where the number of a weighty card with no gate is typed back: its
 /// approval's key approves from the field too, with what the field holds.
 /// Only that key is bound here: a decline's words must not approve, and

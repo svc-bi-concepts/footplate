@@ -547,11 +547,21 @@ notification's and a quick action's answer still sends one pick, which an
 ask that takes several takes too.
 
 An ask may carry files: files of the whole question (a before and an
-after), and one file on any option but "You decide". The question's files
-stand under its context, above the options, side by side where there is
-room; an option's stands inside its lever, under its label. A PNG or a
+after), and one file on any option but "You decide". The question's films
+stand first on the card, over the question, then its pictures, side by side
+where there is room; its other files stand under its context, above the
+options. An option's file stands inside its lever, under its label. A film,
+an MP4, is a box as wide as the card (or the lever), 16 to 9 and no higher
+than 60% of the window, with a round Play in its middle and its name, its
+size and Save under it. A press on the box plays it as
+[Play on a file's row](yards.md#what-it-talks-to) does, in the system's
+player from the copy it saves, and the button turns while the film is
+fetched; no press there picks the option. A PNG or a
 JPEG is drawn, and a press on it opens it whole over the window and picks
-nothing: the lever around it still picks, or ticks its box. Plain UTF-8
+nothing: the lever around it still picks, or ticks its box. There `left` and
+`right`, and a button at each side, step through the ask's pictures in the
+card's order, its options' after its own, and stop at both ends; `2 of 9`
+beside Save says which one shows. Plain UTF-8
 text (`text/plain; charset=utf-8`) is shown as letters, with no control
 character or mark of direction, in the code face, up to its first 64 KiB;
 past that "Only the first 64 KiB is shown: open the whole file" stands
@@ -935,7 +945,8 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `alt+1` · `alt+2` · `alt+3`, there | its Description, Activity or Details |
 | `alt+c`, `alt+y`, `alt+w`, there | copies its id; drafts a question on it for the yardmaster; opens its session's screen, where one works on it |
 | `alt+e`, on an expanded bead's Description whose foot has Edit | edits [its text](#a-beads-text); in a text field it does nothing but type, since Option+E starts an accent on a Mac |
-| a click on an image in a mail or a note | shows it full size over the window; Save, beside the ×, writes it to your Downloads folder ([Saving an image](yards.md#what-it-talks-to)), and `esc`, the × or a click outside it shuts it |
+| a click on an image in a mail, a note or an ask | shows it full size over the window; Save, beside the ×, writes it to your Downloads folder ([Saving an image](yards.md#what-it-talks-to)), and `esc`, the × or a click outside it shuts it |
+| `left`, `right`, with an ask's picture full size | the ask's picture before, after, as the button at each side does, stopping at both ends; a mail's and a note's open alone |
 | a right-click on an image, small or full size | opens a menu with Save image, which does the same; `esc` or a click outside it shuts the menu, and that click does nothing more |
 | `?`, on a card, the yard row, Lines or the switcher; a click on "? all keys" where a view shows it (the composer does not) | opens the cheatsheet of the open view's keys; `esc` closes it |
 | a click on an option, on "decide this one" | chooses it; makes the ask current |

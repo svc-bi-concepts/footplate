@@ -26,7 +26,7 @@ use gpui_kit::component::input::{
 #[cfg(not(target_os = "macos"))]
 use gpui_kit::component::input::{MoveToEnd, MoveToStart};
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, Size as KitSize, tooltip::Tooltip,
+    Disableable as _, Selectable as _, Sizable as _, Size as KitSize, link::Link, tooltip::Tooltip,
 };
 
 use super::Expanded;
@@ -35,9 +35,9 @@ use super::asks::file_url;
 use super::expanded_text_key;
 use super::firstrun::Clock;
 use super::metrics::{
-    ATTACHMENT, BUBBLE_SHARE, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER,
-    PAGE_GUTTER, PICTURE_TILE, PICTURE_TILE_PAD, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH,
-    ROW_LAMP, drawer_fits,
+    ATTACHMENT, BUBBLE_SHARE, IMAGE_HEIGHT, IMAGE_MARGIN, IMAGE_STEP_MARGIN, LETTER_ACTIONS,
+    LETTER_GUTTER, PAGE_GUTTER, PICTURE_TILE, PICTURE_TILE_PAD, RADIUS_CARD, RADIUS_CONTROL,
+    READING_WIDTH, ROW_LAMP, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{AskText, ImageOpen, Picture, PictureMenu, SavedCopy, Unsent, post};
@@ -1582,9 +1582,90 @@ impl Footplate {
             name,
             said: String::new(),
             back,
+            among: Rc::default(),
+            at: 0,
         });
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Opens an ask's picture as [`Footplate::open_image`] does, with the
+    /// ask's others, `pictures`, a step away.
+    pub(crate) fn open_ask_image(
+        &mut self,
+        file: &BlobRef,
+        pictures: Rc<[BlobRef]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_image(file.hash.clone(), file.bytes, file.name.clone(), window, cx);
+        if let Some(open) = self.image_open.as_mut()
+            && let Some(at) = pictures.iter().position(|f| f.hash == file.hash)
+        {
+            open.at = at;
+            open.among = pictures;
+        }
+    }
+
+    /// Steps the image open over the window to the ask's next picture, or
+    /// the one before; at the ends, and with one that opened alone, nothing.
+    pub(crate) fn step_image(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.image_open.as_mut().is_some_and(|o| o.step(forward)) {
+            cx.notify();
+        }
+    }
+
+    /// The button at one side of an image that steps, which shows the
+    /// picture after it (`forward`) or before, and takes no press where none
+    /// is. A press there shuts nothing.
+    fn image_step(
+        &self,
+        open: &ImageOpen,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (id, icon, tip, end) = match forward {
+            true => (
+                "image next",
+                IconName::ChevronRight,
+                "Next  ·  →",
+                open.at + 1 == open.among.len(),
+            ),
+            false => (
+                "image previous",
+                IconName::ChevronLeft,
+                "Previous  ·  ←",
+                open.at == 0,
+            ),
+        };
+        div()
+            .absolute()
+            .top(px(0.))
+            .bottom(px(0.))
+            .map(|el| match forward {
+                true => el.right(rems(0.75)),
+                false => el.left(rems(0.75)),
+            })
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .id(SharedString::from(format!("{id} side")))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        KitButton::new(id)
+                            .outline()
+                            .icon(icon)
+                            .tooltip(tip)
+                            .tab_stop(false)
+                            .disabled(end)
+                            .debug_selector(move || id.to_string())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.step_image(forward, cx)
+                            })),
+                    ),
+            )
     }
 
     /// Shuts the image shown over the window, and the focus goes back
@@ -1608,7 +1689,9 @@ impl Footplate {
     /// window holds, with no second fetch; while they are not there
     /// yet the line, as the thumbnail shows it, and no Save, which has
     /// nothing to write. What a save said stands at the foot, since the
-    /// panes the window's notice is drawn in are under the backdrop.
+    /// panes the window's notice is drawn in are under the backdrop. One of
+    /// an ask's pictures has a button at each side that steps to the others,
+    /// as the arrows do, and its place among them beside the Save.
     pub(crate) fn image_layer(
         &self,
         open: &ImageOpen,
@@ -1640,6 +1723,10 @@ impl Footplate {
                     .filter(|(w, h)| *w > 0. && *h > 0.)
                     .map(|(w, h)| {
                         let margin = f32::from(window.rem_size()) * IMAGE_MARGIN;
+                        let margin = match open.steps() {
+                            true => margin.max(IMAGE_STEP_MARGIN),
+                            false => margin,
+                        };
                         let avail = window.viewport_size();
                         let scale = ((f32::from(avail.width) - 2. * margin) / w)
                             .min((f32::from(avail.height) - 2. * margin) / h)
@@ -1709,6 +1796,10 @@ impl Footplate {
             .justify_center()
             .on_click(cx.listener(|this, _, window, cx| this.shut_image(window, cx)))
             .child(shown)
+            .when(open.steps(), |el| {
+                el.child(self.image_step(open, false, cx))
+                    .child(self.image_step(open, true, cx))
+            })
             .child(
                 div()
                     .absolute()
@@ -1717,6 +1808,16 @@ impl Footplate {
                     .flex()
                     .items_center()
                     .gap_3()
+                    .when(open.steps(), |row| {
+                        let place = format!("{} of {}", open.at + 1, open.among.len());
+                        row.child(
+                            div()
+                                .debug_selector(|| "image place".to_string())
+                                .text_sm()
+                                .text_color(white())
+                                .child(text_measured("image place", place)),
+                        )
+                    })
                     // The kit's secondary button: bordered, one verb, 32
                     // high. A click saves and shuts nothing.
                     .when(saveable, |row| {
@@ -1984,7 +2085,7 @@ impl Footplate {
     /// Opens a film or a mail's file: the copy that was saved of it, while a
     /// file stands there, else one saved now. A press while it is fetched
     /// does nothing.
-    fn open_file(&mut self, file: &BlobRef, cx: &mut Context<Self>) {
+    pub(crate) fn open_file(&mut self, file: &BlobRef, cx: &mut Context<Self>) {
         match self.copies.get(&file.hash) {
             Some(SavedCopy::Fetching) => {}
             Some(SavedCopy::Saved(path)) if path.is_file() => self.open_copy(path, cx),
@@ -2065,12 +2166,12 @@ impl Footplate {
     /// Save on a page's or a file's row, which takes the file's bytes from
     /// the yard and so stands whatever the web view says; none for a hash
     /// that is no hex, which names no file of the yard's.
-    fn save_link(
+    pub(crate) fn save_link(
         &self,
         what: &str,
         file: &BlobRef,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
+    ) -> Option<Link> {
         let hash = &file.hash;
         if !names_a_blob(hash) {
             return None;

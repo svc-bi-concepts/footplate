@@ -1786,6 +1786,25 @@ impl Footplate {
                             name: String::new(),
                             said: String::new(),
                             back: None,
+                            among: Rc::default(),
+                            at: 0,
+                        });
+                    }
+                    // The decide-pictures-open shot stands the card's second
+                    // picture full size, as a press on it does, with a step
+                    // to either side of it. A debug build's alone, as above,
+                    // and a unix one's.
+                    #[cfg(all(debug_assertions, unix))]
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decide-pictures-open") {
+                        let among: Rc<[api::BlobRef]> = crate::shot::pictures().into();
+                        self.image_open = Some(super::rail::ImageOpen {
+                            hash: among[1].hash.clone(),
+                            bytes: among[1].bytes,
+                            name: among[1].name.clone(),
+                            said: String::new(),
+                            back: None,
+                            among,
+                            at: 1,
                         });
                     }
                     // The image-menu shot opens the menu a right press on
@@ -9430,7 +9449,11 @@ fn shot_selected() -> Option<Selected> {
         Ok("decide-default-taken") | Ok("decide-default-change") => {
             return Some(Selected::Decided("signalbox-cw5t".into(), 9));
         }
-        Ok("decide-files") | Ok("decide-files-texts") => {
+        Ok("decide-files")
+        | Ok("decide-files-texts")
+        | Ok("decide-film")
+        | Ok("decide-pictures")
+        | Ok("decide-pictures-open") => {
             return Some(Selected::Decision("bead-f".into()));
         }
         Ok("pair-qr") | Ok("pair-ended") | Ok("delivered-message") => {

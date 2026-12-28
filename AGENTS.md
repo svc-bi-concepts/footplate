@@ -254,6 +254,9 @@ The window, its state and the yard:
     stay while the yard is not known to have taken them; a give's value is
     kept in the secret field and `secret_typed` alone (the call hands it
     back, `give_kept`), never the line, and leaving the card forgets it.
+    An ask's own files stand where `model::ask_file_places` says: films
+    (`ask_film`, a `FilmBox`, whose Play is `open_file`), then pictures, over
+    the question, and the rest under the context.
     A run ask's block is its command, its help line and, behind one tap,
     each file the ask carries (`run.files`), under its name. A card's
     follow-ons (`follows`, commands the yard runs after its own) stand in
@@ -276,8 +279,10 @@ The window, its state and the yard:
   - `src/window/bead.rs`: one bead's views: the bead whole (in the reading
     pane it ends with `waiting.rs`'s moves where the bead is parked), the
     conversation thread with its mail, and the pictures and attachments of
-    both: a picture's full-size view with its Save, the menu a right press on
-    a picture opens (gpui has none, so `picture_menu_layer` draws one), and
+    both: a picture's full-size view with its Save (an ask's steps through
+    `model::ask_pictures` by the arrows, `keys::IMAGE_CONTEXT`, and
+    `image_step`'s buttons; a mail's and a note's opens alone), the menu a
+    right press on a picture opens (gpui has none, so `picture_menu_layer` draws one), and
     the save itself (`save_picture`), which `src/save.rs` writes off the
     window's thread; a page's or a file's row has Save in every state of the
     web view (`save_file`, the bytes asked of the yard by `Client::blob`), and

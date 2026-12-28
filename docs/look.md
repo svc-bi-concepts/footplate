@@ -128,6 +128,16 @@ and the frame stay in pixels.
   (`ASK_TILE_MIN`); a picture stands in a frame 160 high (`ASK_PIC_H`)
   as a thread picture's is drawn, a text in the side ground no higher
   than 240 (`ASK_TEXT_H`), which scrolls past it.
+- An ask's film stands in the same frame at the full width of the card, or
+  of its option's lever, 16 to 9 (`ASK_FILM_SHAPE`) and no higher than 60%
+  of the window (`ASK_FILM_SHARE`); where that is the less, the box keeps
+  the width. In its middle stands a round outline button of 64
+  (`ASK_FILM_PLAY`) with the kit's Play, and under it in the meta role the
+  name, the size and Save.
+- A picture open over the window keeps 2rem clear on each side
+  (`IMAGE_MARGIN`), and one of an ask's, which steps, at least 56
+  (`IMAGE_STEP_MARGIN`), so that its side buttons and its count cover none
+  of it.
 - Controls stand at least 32 high; a row's padding is 8 by 6, with 2
   above and below it, so that neighbouring rows' fills stand apart; a
   section head stands at least 32 high.

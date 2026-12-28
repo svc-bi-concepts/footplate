@@ -1532,8 +1532,8 @@ pub struct DecisionAsk {
     /// The leading context lines that belong in a run ask's asker frame;
     /// signed lines follow them under their own author.
     pub asker_context_lines: usize,
-    /// The files of the whole question, drawn above the options: empty
-    /// on an ask with none.
+    /// The files of the whole question, drawn above the options where
+    /// [`ask_file_places`] says: empty on an ask with none.
     pub files: Vec<BlobRef>,
     pub options: Vec<CardOption>,
     /// The recommended option's number; 0 when none. The first of
@@ -18905,6 +18905,9 @@ const ASK_TEXT_TYPE: &str = "text/plain; charset=utf-8";
 pub enum AskFileKind {
     /// A PNG or a JPEG, drawn.
     Picture,
+    /// An MP4 ([`is_film`]): a box with Play in it, which the system's
+    /// player plays.
+    Film,
     /// Plain UTF-8, shown as letters up to [`ASK_TEXT_MAX`].
     Text,
     /// Anything else, a page included: a row to open it, never drawn.
@@ -18920,13 +18923,43 @@ pub fn ask_file_kind(file: &BlobRef) -> AskFileKind {
     }
     match file.kind.as_str() {
         _ if is_image(file) => AskFileKind::Picture,
+        _ if is_film(file) => AskFileKind::Film,
         ASK_TEXT_TYPE => AskFileKind::Text,
         _ => AskFileKind::Link,
     }
 }
 
+/// An ask's own files as its card places them: over the question the films,
+/// then the pictures, and under the context the rest, each in the ask's
+/// order. By the files alone, for every ask alike.
+pub fn ask_file_places(files: &[BlobRef]) -> (Vec<&BlobRef>, Vec<&BlobRef>) {
+    let of = |kind: AskFileKind| files.iter().filter(move |f| ask_file_kind(f) == kind);
+    let over = of(AskFileKind::Film)
+        .chain(of(AskFileKind::Picture))
+        .collect();
+    let under = files
+        .iter()
+        .filter(|f| !matches!(ask_file_kind(f), AskFileKind::Film | AskFileKind::Picture))
+        .collect();
+    (over, under)
+}
+
+/// The pictures of an ask in its card's order, which the arrows step through
+/// full size: its own, then its options'. One that stands twice is stepped
+/// to once, since the second would look like no step.
+pub fn ask_pictures(ask: &DecisionAsk) -> Vec<BlobRef> {
+    let mut out: Vec<BlobRef> = Vec::new();
+    let files = ask.files.iter();
+    for file in files.chain(ask.options.iter().filter_map(|o| o.file.as_ref())) {
+        if ask_file_kind(file) == AskFileKind::Picture && !out.iter().any(|f| f.hash == file.hash) {
+            out.push(file.clone());
+        }
+    }
+    out
+}
+
 /// Whether `hash` is a blob's name as the yard writes one: a SHA-256 in
-/// 64 lowercase hex characters. An ask's card reads a text or a picture
+/// 64 lowercase hex characters. An ask's card reads a text, picture or film
 /// by no other, as the yard's own card does.
 pub fn blob_hash_ok(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -35823,6 +35856,17 @@ mod tests {
             ask_file_kind(&ask_ref(&hash, ASK_TEXT_TYPE)),
             AskFileKind::Text
         );
+        for kind in ["video/mp4", "video/mp4; codecs=avc1"] {
+            assert_eq!(
+                ask_file_kind(&ask_ref(&hash, kind)),
+                AskFileKind::Film,
+                "{kind}"
+            );
+        }
+        // A film the yard did not take is a row that says so.
+        let mut kept_out = ask_ref(&hash, "video/mp4");
+        kept_out.not_taken = "too large".into();
+        assert_eq!(ask_file_kind(&kept_out), AskFileKind::Link);
         // A page, a PDF and a text in another encoding open as links.
         for kind in [
             "text/html; charset=utf-8",
@@ -35854,7 +35898,28 @@ mod tests {
                 ask_file_kind(&ask_ref(&bad, ASK_TEXT_TYPE)),
                 AskFileKind::Link
             );
+            assert_eq!(
+                ask_file_kind(&ask_ref(&bad, "video/mp4")),
+                AskFileKind::Link
+            );
         }
+        // On the card the films stand over the question, then the pictures,
+        // and the rest under the context, each in the ask's order.
+        let files: Vec<BlobRef> = [
+            ('1', ASK_TEXT_TYPE),
+            ('2', "image/png"),
+            ('3', "video/mp4"),
+            ('4', "application/pdf"),
+            ('5', "image/jpeg"),
+            ('6', "video/mp4"),
+        ]
+        .map(|(c, kind)| ask_ref(&blob_hash(c), kind))
+        .to_vec();
+        let named =
+            |files: Vec<&BlobRef>| -> String { files.iter().map(|f| &f.hash[..1]).collect() };
+        let (over, under) = ask_file_places(&files);
+        assert_eq!((named(over), named(under)), ("3625".into(), "14".into()));
+        assert_eq!(ask_file_places(&[]), (vec![], vec![]));
     }
 
     #[test]
@@ -35902,6 +35967,15 @@ mod tests {
             option_layout(&[option("a", png), option("b", pdf)]),
             OptionLayout::Rows
         );
+        // A film as a link, even where every option has one.
+        let film = Some("video/mp4");
+        for other in [film, png, None] {
+            assert_eq!(
+                option_layout(&[option("a", film), option("b", other), decide.clone()]),
+                OptionLayout::Rows,
+                "{other:?}"
+            );
+        }
         assert_eq!(
             option_layout(&[option("a", None), decide.clone()]),
             OptionLayout::Rows

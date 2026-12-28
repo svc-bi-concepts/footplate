@@ -206,14 +206,16 @@ under its hash and its type's extension (`pdf`, `txt`, `html`, `mp4` or a
 picture's, else `bin`); one the yard no longer holds is saved nowhere, and the
 line says so. An MP4's row has Play too. It saves the film as Save does and
 opens the copy in the system's own player; while a file is fetched for Play or
-Open the link reads `Fetching…`. Pressed again, either opens the copy that
-stands, without another fetch, until the file is gone or footplate quits. The
-name decides which program the system starts, so a film whose name does not
-end in `.mp4` is saved for Play under its hash. An image is read from the yard
-once and kept in memory by its hash, for as long as the window runs. One the
-yard no longer has (`yardr store prune` removes a file no mail names) is a
+Open the link reads `Fetching…`. A film on an ask's card has the same Play as
+a round button in a box of its own ([The window](window.md#the-window)).
+Pressed again, Play and Open open the copy that stands, without another fetch,
+until the file is gone or footplate quits. The name decides which program the
+system starts, so a film whose name does not end in `.mp4` is saved for Play
+under its hash. An image is read from the yard once and kept in memory by its
+hash, for as long as the window runs. One the yard no longer has (`yardr store
+prune` removes a file no mail names) is a
 line that says so. Play and a mail's Open are the only things that have the
-system open a file that came with a mail or a note: Play nothing but an
+system open a file that came with a mail, a note or an ask: Play nothing but an
 `.mp4`, and Open nothing but the types above.
 
 **Saving an image.** A click on an image shows it full size over the window.

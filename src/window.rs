@@ -157,6 +157,8 @@ actions!(
         PageDown,
         AwayDetails,
         ShowKeys,
+        ImagePrevious,
+        ImageNext,
         Pull,
         TakeBack,
         ShowGroups,
@@ -244,6 +246,11 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("pagedown", PageDown, Some(context)),
         ]);
     }
+    let image = Some(keys::IMAGE_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("left", ImagePrevious, image),
+        KeyBinding::new("right", ImageNext, image),
+    ]);
     // Only the levers actually drawn in the conversation take keys.
     use keys::InlineAction;
     let card = Some(keys::INLINE_CONTEXT);
@@ -2088,6 +2095,13 @@ impl Render for Footplate {
             true => format!("{context} {}", keys::PAGE_LINKS_CONTEXT),
             false => context.to_string(),
         };
+        // The picture's menu over it has the arrows first.
+        let context = match self.picture_menu.is_none()
+            && self.image_open.as_ref().is_some_and(ImageOpen::steps)
+        {
+            true => format!("{context} {}", keys::IMAGE_CONTEXT),
+            false => context,
+        };
         let root = div()
             .key_context(context.as_str())
             .on_mouse_move(cx.listener(Self::resize_bead))
@@ -2098,6 +2112,8 @@ impl Render for Footplate {
             // A press anywhere gpui draws takes the keys back from a page's
             // web view, which a press in the page gave them to.
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.page_keys_back()))
+            .on_action(cx.listener(|this, _: &ImagePrevious, _, cx| this.step_image(false, cx)))
+            .on_action(cx.listener(|this, _: &ImageNext, _, cx| this.step_image(true, cx)))
             .on_action(cx.listener(|this, _: &PageOlder, _, cx| this.step_version(-1, cx)))
             .on_action(cx.listener(|this, _: &PageNewer, _, cx| this.step_version(1, cx)))
             .on_action(cx.listener(|this, _: &VersionUp, _, cx| this.step_version(1, cx)))
@@ -6773,7 +6789,8 @@ mod tests {
         assert!(drawn(cx, "default line bead-sev 11"));
 
         // Picture tiles and context picture.
-        assert!(drawn(cx, "ask files bead-pic 12"));
+        assert!(drawn(cx, "ask looks bead-pic 12"));
+        assert!(!drawn(cx, "ask files bead-pic 12"));
         assert!(drawn(cx, "options tiles bead-pic 12"));
         assert!(drawn(cx, &format!("ask image {pic_ctx}")));
         assert!(drawn(cx, &format!("ask image {pic_a}")));
@@ -8953,10 +8970,10 @@ yardr.dev
         click_on(cx, "pick words bead-s 68 4");
         assert_eq!(ticked(&view, cx), [1, 3]);
         // Every finding has a picture, so they stand as tiles, each read
-        // from the yard; the question's own files stand above them: its
-        // picture, its text cut at 64 KiB with the whole a row away, the
-        // PDF as a row, and the picture whose hash is no blob's name as
-        // its name alone, never asked for.
+        // from the yard. The question's own picture stands over it, and its
+        // other files above the options: its text cut at 64 KiB with the
+        // whole a row away, the PDF as a row, and the picture whose hash is
+        // no blob's name as its name alone, never asked for.
         assert!(drawn(cx, "options tiles bead-s 68"));
         // Each recommended tile's mark stands under its words, the why
         // under the mark.
@@ -8996,6 +9013,217 @@ yardr.dev
             yard.asked("AnswerAsk")
                 == [json!({"bead": "bead-s", "ask": 68, "picks": [1, 3], "actor": "jo"})]
         });
+    }
+
+    /// A card's film and pictures stand over its question, the films first,
+    /// and its text under the context. A press on a film, the question's or
+    /// an option's, plays the copy it saves and picks nothing; the pictures
+    /// open full size and step to each other, in the card's order.
+    #[gpui::test]
+    fn a_card_s_film_and_pictures_stand_over_its_question(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [
+                {"bead": "bead-v", "bead_title": "The film", "topic": "",
+                 "ask": 5, "question": "Does this cut go out?",
+                 "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"},
+                {"bead": "bead-v", "bead_title": "The film", "topic": "",
+                 "ask": 6, "question": "And the old one?",
+                 "asker": "yardmaster", "since": "2026-10-10T10:01:00Z"}
+            ], "decided": []}})
+            .to_string(),
+        );
+        let hash = |n: u64| n.to_string().repeat(64);
+        let file = |n: u64, kind: &str, name: &str| json!({"hash": hash(n), "type": kind, "bytes": 70, "name": name});
+        let (film, own) = (hash(3), hash(6));
+        let text = hash(1);
+        let pictures = [hash(2), hash(4), hash(5)];
+        yard.answer(
+            "Bead",
+            &json!({"result": {"id": "bead-v", "title": "The film",
+                "body": "", "stage": "decide", "labels": [], "notes": [],
+                "asks": [
+                    {"ask": 5, "to": "jo", "asker": "yardmaster",
+                     "since": "2026-10-10T10:00:00Z",
+                     "question": "Does this cut go out?",
+                     "context": ["The lamps come on at the end."],
+                     // The films and the pictures stand anywhere among them.
+                     "files": [
+                        file(1, "text/plain; charset=utf-8", "script.txt"),
+                        file(2, "image/png", "gate.png"),
+                        file(3, "video/mp4", "shed.mp4"),
+                        file(4, "image/png", "lamps.png")],
+                     "options": [
+                        {"label": "Send it", "consequence": "tonight"},
+                        {"label": "The short one", "consequence": "half as long",
+                         "file": file(6, "video/mp4", "short.mp4")},
+                        {"label": "A still", "consequence": "no film",
+                         "file": file(5, "image/png", "still.png")},
+                        {"label": "You decide", "consequence": "leave it to yardmaster"}],
+                     "recommend": 1, "state": "open"},
+                    {"ask": 6, "to": "jo", "asker": "yardmaster",
+                     "since": "2026-10-10T10:01:00Z",
+                     "question": "And the old one?", "context": ["It is kept."],
+                     "options": [{"label": "Drop it"}, {"label": "Keep it"}],
+                     "state": "open"}]}})
+            .to_string(),
+        );
+        for picture in &pictures {
+            yard.blob(picture, &png());
+        }
+        yard.blob(&text, b"0:00 The gate, at dusk.");
+        yard.blob(&film, b"a film");
+        yard.blob(&own, b"a short film");
+        cx.update(|cx| {
+            bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let view = Footplate::new(yard.client(), "jo".into(), window, cx);
+            window.focus(&view.line.focus_handle(cx), cx);
+            view
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(2400.)));
+        wait(cx, "the decision", |cx| {
+            to_decisions(&view, cx);
+            open_row(&view, cx) == Some(Selected::Decision("bead-v".into()))
+        });
+        wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-v"));
+        view.update(cx, |v, cx| v.select_ask("bead-v".into(), 5, cx));
+        wait(cx, "the text and the pictures", |cx| {
+            drawn(cx, &format!("ask text {text}"))
+                && pictures.iter().all(|p| picture(&view, cx, p) == "here")
+        });
+        let downloads = tempfile::tempdir().unwrap();
+        view.update(cx, |v, _| {
+            v.means.downloads = Some(downloads.path().to_path_buf())
+        });
+        let opened = opened_pages(&view, cx);
+
+        // From the top: the line that names the ask, the film, the pictures
+        // side by side, the question, the context, the text, the options.
+        let film_box = format!("ask film {film}");
+        let mut above = bounds_of(cx, "ask line bead-v 5");
+        for next in [
+            film_box.clone(),
+            format!("ask image {}", pictures[0]),
+            "question bead-v 5".into(),
+            "context bead-v 5 0".into(),
+            format!("ask text {text}"),
+            "pick bead-v 5 1".into(),
+        ] {
+            let here = bounds_of(cx, &next);
+            assert!(here.top() >= above.bottom(), "{next}: {here:?} {above:?}");
+            above = here;
+        }
+        assert_eq!(
+            bounds_of(cx, &format!("ask image {}", pictures[1])).top(),
+            bounds_of(cx, &format!("ask image {}", pictures[0])).top()
+        );
+        // The film's box is as wide as the card and 16 to 9, with the button
+        // in its middle and its name, its size and Save under it.
+        let card = bounds_of(cx, "card bead-v 5");
+        let frame = bounds_of(cx, &film_box);
+        assert_eq!((frame.left(), frame.right()), (card.left(), card.right()));
+        let shape = frame.size.width / frame.size.height;
+        assert!((shape - 16. / 9.).abs() < 0.02, "{frame:?}");
+        let play = format!("ask film play {film}");
+        let button = bounds_of(cx, &play);
+        assert!((button.center().x - frame.center().x).abs() < px(1.));
+        assert!((button.center().y - frame.center().y).abs() < px(1.));
+        let label = bounds_of(cx, &format!("ask film label {film}"));
+        let save = bounds_of(cx, &format!("file save {film}"));
+        assert!(label.top() >= frame.bottom() && save.left() >= label.right());
+        // In a low window it is no higher than its share, at the same width.
+        cx.simulate_resize(gpui::size(px(1200.), px(500.)));
+        let low = bounds_of(cx, &film_box);
+        assert_eq!(low.size.width, frame.size.width);
+        assert!((low.size.height - px(300.)).abs() < px(1.), "{low:?}");
+        cx.simulate_resize(gpui::size(px(1200.), px(2400.)));
+
+        // A press on the button asks for the film, saves it and has the
+        // system open the copy; the next opens the same copy. The option's
+        // own is a box in its lever's width, and a press there, on the
+        // button, the box, the name or Save, picks nothing.
+        let chosen = chosen_of(&view, cx, "bead-v", 5);
+        let url = |name: &str| {
+            let path = downloads.path().join(name);
+            file_url(&path.to_string_lossy(), cfg!(windows))
+        };
+        click_on(cx, &play);
+        wait(cx, "the player", |_| opened.borrow().len() == 1);
+        click_on(cx, &play);
+        assert_eq!(*opened.borrow(), [url("shed.mp4"), url("shed.mp4")]);
+        let lever = bounds_of(cx, "pick bead-v 5 2");
+        let box_of_own = bounds_of(cx, &format!("ask film {own}"));
+        assert!(box_of_own.left() > lever.left() && box_of_own.right() < lever.right());
+        click_on(cx, &format!("ask film play {own}"));
+        wait(cx, "the option's film", |_| opened.borrow().len() == 3);
+        let corner = box_of_own.origin + gpui::point(px(4.), px(4.));
+        cx.simulate_click(corner, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(opened.borrow()[2..], [url("short.mp4"), url("short.mp4")]);
+        click_on(cx, &format!("ask film label {own}"));
+        // While it is fetched the button takes no press, and picks nothing.
+        view.update(cx, |v, cx| {
+            v.copies.insert(own.clone(), SavedCopy::Fetching);
+            cx.notify();
+        });
+        click_on(cx, &format!("ask film play {own}"));
+        assert_eq!(opened.borrow().len(), 4);
+        let films = |hash: &String| yard.blobs_asked().iter().filter(|h| *h == hash).count();
+        assert_eq!((films(&film), films(&own)), (1, 1));
+        click_on(cx, &format!("file save {own}"));
+        wait(cx, "the second copy", |_| films(&own) == 2);
+        assert_eq!(chosen_of(&view, cx, "bead-v", 5), chosen);
+
+        // A picture opens full size with its place among the card's three,
+        // the option's the last. The arrows and the buttons step, and both
+        // ends stop: a button there is off, and a press on it shuts nothing.
+        click_on(cx, &format!("ask image {}", pictures[0]));
+        let at = |cx: &mut VisualTestContext, n: usize| {
+            assert_eq!(overlay_image(&view, cx).as_ref(), Some(&pictures[n]));
+            assert!(drawn(cx, &format!("image shown {}", pictures[n])));
+            assert_eq!(said(cx, "image place"), format!("{} of 3", n + 1));
+        };
+        at(cx, 0);
+        cx.simulate_keystrokes("left");
+        click_on(cx, "image previous");
+        at(cx, 0);
+        cx.simulate_keystrokes("right");
+        at(cx, 1);
+        click_on(cx, "image next");
+        at(cx, 2);
+        cx.simulate_keystrokes("right");
+        click_on(cx, "image next");
+        at(cx, 2);
+        click_on(cx, "image previous");
+        cx.simulate_keystrokes("left");
+        at(cx, 0);
+        // Save writes the picture stepped to, and what it said goes with it.
+        cx.simulate_keystrokes("right");
+        click_on(cx, "image save");
+        let lamps = downloads.path().join("lamps.png");
+        wait(cx, "what the save said", |cx| {
+            overlay_said(&view, cx) == Some(format!("saved to {}", lamps.display()))
+        });
+        cx.simulate_keystrokes("left");
+        assert_eq!(overlay_said(&view, cx), Some(String::new()));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(overlay_image(&view, cx), None);
+        assert_eq!(chosen_of(&view, cx, "bead-v", 5), chosen);
+
+        // An ask with no files has neither block: its question stands right
+        // under the line that names it.
+        view.update(cx, |v, cx| v.select_ask("bead-v".into(), 6, cx));
+        assert!(!drawn(cx, "ask looks bead-v 6") && !drawn(cx, "ask files bead-v 6"));
+        let line = bounds_of(cx, "ask line bead-v 6");
+        let question = bounds_of(cx, "question bead-v 6");
+        assert!(
+            question.top() - line.bottom() < px(16.),
+            "{line:?} {question:?}"
+        );
     }
 
     /// One open ask of `bead`, number `ask`, with the links' three options,
@@ -13451,6 +13679,13 @@ yardr.dev
         let shown = bounds_of(cx, &format!("image shown {image}"));
         assert!(f32::from(shown.size.width) <= 2.);
         assert!(f32::from(shown.size.height) <= 2.);
+        // It opens alone: no button at its sides and no count, and the
+        // arrows leave it.
+        for step in ["image previous", "image next", "image place"] {
+            assert!(!drawn(cx, step), "{step}");
+        }
+        cx.simulate_keystrokes("right left");
+        assert_eq!(overlay_image(&view, cx), Some(image.clone()));
         // The note's file has no name, so a save names it by its hash and
         // its format's extension.
         click_on(cx, "image save");

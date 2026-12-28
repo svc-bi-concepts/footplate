@@ -29,6 +29,11 @@ pub(crate) const PICTURE_TILE_PAD: f32 = 6.;
 /// rems: what its fit is short of the window by.
 pub(crate) const IMAGE_MARGIN: f32 = 2.;
 
+/// The least margin of an image that steps to others, in pixels: the button
+/// at each side and the count and Save over it stand clear of the picture,
+/// whose own colours could hide them.
+pub(crate) const IMAGE_STEP_MARGIN: f32 = 56.;
+
 /// The side of an attachment of the draft, above the line, in rems: its
 /// name stands in it where it is no image, so it goes with the text size.
 pub(crate) const ATTACHMENT: f32 = 3.5;
@@ -446,6 +451,13 @@ pub(crate) const THREAD_PIC_H: f32 = 96.;
 pub(crate) const ASK_TILE_MIN: f32 = 200.;
 pub(crate) const ASK_PIC_H: f32 = 160.;
 pub(crate) const ASK_TEXT_H: f32 = 240.;
+
+/// An ask's film: the shape of its box, which takes the width it stands in,
+/// the most of the window's height the box takes, and the side of the round
+/// button in its middle, in pixels.
+pub(crate) const ASK_FILM_SHAPE: f32 = 16. / 9.;
+pub(crate) const ASK_FILM_SHARE: f32 = 0.6;
+pub(crate) const ASK_FILM_PLAY: f32 = 64.;
 
 #[cfg(test)]
 mod tests {

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use chrono::{DateTime, Duration, Local};
 use serde_json::{Value, json};
 
+use crate::api::BlobRef;
 use crate::fake::{Live, Posthog, Router, Yard};
 use crate::yard::Env;
 
@@ -67,6 +68,9 @@ pub const STATES: &[&str] = &[
     "decide-default-change",
     "decide-files",
     "decide-files-texts",
+    "decide-film",
+    "decide-pictures",
+    "decide-pictures-open",
     "decide-words",
     "teammates",
     "teammates-list",
@@ -407,15 +411,18 @@ fn own_settings(state: &str) -> Option<OwnSettings> {
     }
 }
 
+/// The script under the film of `decide-film`.
+const FILM_SCRIPT: &str = "0:00 The gate, at dusk.\n0:12 The shed from the north.\n0:31 The doors open.\n0:40 The lamps come on.";
+
 /// The two drafts of `decide-files-texts`.
 const WELCOME_SHORT: &str =
     "Welcome to the yard.\n\nYour first bead waits in Decide.\n\nhttps://yardr.dev/start";
 const WELCOME_LONG: &str = "Welcome to the yard.\n\nThe yard keeps the work: each piece is a bead, and a bead moves along its flow from stage to stage. Agents build and review; a person decides where a card asks.\n\nYour first bead waits in Decide. Answer its card, and the yard takes it from there.\n\nhttps://yardr.dev/start";
 
-/// A picture of a list for `decide-files`, 320 by 200: `look` 0 is the
-/// list before, 1 its rows with a stage each, 2 cards two to a line, 3 the
-/// names alone. Drawn here so that the shot needs no file of its own.
-fn shot_layout(look: u8) -> Vec<u8> {
+/// A picture of a list for `decide-files`, 320 by 200 times `scale`: `look` 0
+/// is the list before, 1 its rows with a stage each, 2 cards two to a line, 3
+/// the names alone. Drawn here so that the shot needs no file of its own.
+fn shot_layout(look: u8, scale: u32) -> Vec<u8> {
     let mut picture = image::RgbImage::from_pixel(320, 200, image::Rgb([246, 244, 239]));
     let mut fill = |x: u32, y: u32, w: u32, h: u32, colour: [u8; 3]| {
         for px in x..(x + w).min(320) {
@@ -455,11 +462,102 @@ fn shot_layout(look: u8) -> Vec<u8> {
             }
         }
     }
+    let (wide, high) = (320 * scale, 200 * scale);
+    let picture = image::imageops::resize(&picture, wide, high, image::imageops::Nearest);
     let mut out = std::io::Cursor::new(Vec::new());
     picture
         .write_to(&mut out, image::ImageFormat::Png)
         .expect("a picture in memory writes");
     out.into_inner()
+}
+
+/// The pictures of the `decide-pictures` states' ask, in its order: the first
+/// four are [`shot_layout`]'s looks, and the last two the first two again.
+pub(crate) fn pictures() -> Vec<BlobRef> {
+    [
+        "today",
+        "stages",
+        "cards",
+        "names",
+        "today-dusk",
+        "stages-dusk",
+    ]
+    .iter()
+    .zip(1u64..)
+    .map(|(name, n)| BlobRef {
+        hash: n.to_string().repeat(64),
+        kind: "image/png".into(),
+        bytes: 41984,
+        name: format!("{name}.png"),
+        ..BlobRef::default()
+    })
+    .collect()
+}
+
+/// The `decide-film` and `decide-pictures` states' yard: an ask that is about
+/// what it shows, a film or six pictures, over its question.
+/// `decide-pictures-open` stands the second picture full size over the card.
+/// Apart from [`populate`], whose frame a test's stack only just holds.
+fn film_or_pictures(yard: &Yard, state: &str) {
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("Waiting", r#"{"result": []}"#);
+    let script = "8".repeat(64);
+    let (title, question, context, files) = match state {
+        "decide-film" => (
+            "The film of the new shed",
+            "Does this cut of the film go out?",
+            json!([
+                "The second cut: 48 seconds, the lamps come on at the end.",
+                "The first cut ran over a minute and showed the old gate."
+            ]),
+            json!([
+                {"hash": script, "type": "text/plain; charset=utf-8", "bytes": 600, "name": "script.txt"},
+                {"hash": FILM_HASH, "type": "video/mp4", "bytes": 7235174, "name": "new-shed-cut-2.mp4"},
+            ]),
+        ),
+        _ => (
+            "The depot list",
+            "Do these six go on the page as they are?",
+            json!(["Shot today from the last build, in the page's order."]),
+            pictures()
+                .iter()
+                .map(|f| json!({"hash": f.hash, "type": f.kind, "bytes": f.bytes, "name": f.name}))
+                .collect(),
+        ),
+    };
+    yard.blob(&script, FILM_SCRIPT.as_bytes());
+    for (n, picture) in (0u8..).zip(pictures()) {
+        yard.blob(&picture.hash, &shot_layout(n % 4, 4));
+    }
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [{
+            "bead": "bead-f", "bead_title": title, "topic": "",
+            "ask": 9, "question": question,
+            "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"}],
+            "decided": []}})
+        .to_string(),
+    );
+    yard.answer(
+        "Bead",
+        &json!({"result": {"id": "bead-f", "title": title,
+            "body": "", "stage": "decide", "labels": [], "notes": [],
+            "asks": [{"ask": 9, "to": "jo", "asker": "yardmaster",
+                "since": "2026-10-10T10:00:00Z",
+                "question": question, "context": context, "files": files,
+                "options": [
+                    {"label": "Send it", "consequence": "goes out tonight"},
+                    {"label": "Another round", "consequence": "say what to change"},
+                    {"label": "You decide", "consequence": "leave it to yardmaster"},
+                ],
+                "recommend": 1, "why": "it says what the page needs",
+                "state": "open"}]}})
+        .to_string(),
+    );
 }
 
 /// The letters of the `letters` states: see their arm of [`populate`]. The
@@ -4525,7 +4623,7 @@ fn populate(yard: &Yard, state: &str) {
                     let blob = |n: u64| n.to_string().repeat(64);
                     let picture = |n: u64, name: &str| json!({"hash": blob(n), "type": "image/png", "bytes": 4200, "name": name});
                     for (n, look) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 3)] {
-                        yard.blob(&blob(n), &shot_layout(look));
+                        yard.blob(&blob(n), &shot_layout(look, 1));
                     }
                     yard.answer(
                         "Conversation",
@@ -5678,7 +5776,7 @@ fn populate(yard: &Yard, state: &str) {
             let (context, files, options) = match pictures {
                 true => {
                     for (n, look) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 3)] {
-                        yard.blob(&blob(n), &shot_layout(look));
+                        yard.blob(&blob(n), &shot_layout(look, 1));
                     }
                     (
                         "The list today, and the same list once the rows carry their depot's stage.",
@@ -5718,6 +5816,7 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
+        "decide-film" | "decide-pictures" | "decide-pictures-open" => film_or_pictures(yard, state),
         "held-message" | "delivered-message" | "hook-message" => {
             // A mapping card's stranger's mail, read by the operator: held on
             // the open card before a pick, released by "Let in, once" and read
@@ -9307,6 +9406,17 @@ mod tests {
                         "decide-files" => assert_eq!(layout, model::OptionLayout::Tiles),
                         _ => assert_eq!(layout, model::OptionLayout::Texts),
                     }
+                }
+                "decide-film" | "decide-pictures" | "decide-pictures-open" => {
+                    // A film over the question and a text under it, or six
+                    // pictures over it.
+                    let bead = yard.client().bead("bead-f").unwrap();
+                    let (over, under) = model::ask_file_places(&bead.asks[0].files);
+                    let counts = match *state {
+                        "decide-film" => (1, 1),
+                        _ => (6, 0),
+                    };
+                    assert_eq!((over.len(), under.len()), counts, "{state}");
                 }
                 "decide-default" | "decide-default-taken" | "decide-default-change" => {
                     // One wait, two the yard will take, one it took.

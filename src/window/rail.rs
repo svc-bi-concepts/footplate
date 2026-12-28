@@ -3,6 +3,7 @@
 //! a note.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -100,6 +101,37 @@ pub(crate) struct ImageOpen {
     /// dims them past reading. Empty before a save.
     pub(crate) said: String,
     pub(crate) back: Option<FocusHandle>,
+    /// The pictures of the ask it is one of, in the card's order
+    /// ([`model::ask_pictures`]), which the arrows step through, and its
+    /// place in them. Empty for a mail's and a note's, which open alone.
+    pub(crate) among: Rc<[BlobRef]>,
+    pub(crate) at: usize,
+}
+
+impl ImageOpen {
+    /// Whether there is another picture to step to.
+    pub(crate) fn steps(&self) -> bool {
+        self.among.len() > 1
+    }
+
+    /// Shows the picture after this one, or before it, and says whether one
+    /// stands there: at either end it stays. What a save said was of the
+    /// picture that goes.
+    pub(crate) fn step(&mut self, forward: bool) -> bool {
+        let at = match forward {
+            true => Some(self.at + 1),
+            false => self.at.checked_sub(1),
+        };
+        let Some((at, file)) = at.and_then(|at| Some((at, self.among.get(at)?))) else {
+            return false;
+        };
+        self.at = at;
+        self.hash = file.hash.clone();
+        self.bytes = file.bytes;
+        self.name = file.name.clone();
+        self.said.clear();
+        true
+    }
 }
 
 /// The menu a right press on a picture opens, which offers to save it: the

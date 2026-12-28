@@ -586,6 +586,10 @@ Change), `decide-default-change` (that card with Change open on its pick),
 `decide-files` (an ask with a before and an after over three options with
 a picture each, as tiles; `SHOT_SIZE=624x800` stacks them),
 `decide-files-texts` (two drafts of a text side by side),
+`decide-film` (an ask with a film over its question and a text under its
+context), `decide-pictures` (an ask with six pictures over its question),
+`decide-pictures-open` (that card with the second picture full size, a step
+to either side of it),
 `decide-words` (a question whose recommended pick needs words: its Answer
 button disabled, saying `needs words`),
 `teammates` (an open card of a

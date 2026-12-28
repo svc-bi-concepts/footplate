@@ -8,12 +8,13 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Entity, Focusable, FontWeight, HighlightStyle,
-    MouseButton, ObjectFit, SharedString, StyledText, Window, div, img, prelude::*, px, relative,
-    rems, rgba,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, Focusable, FontWeight, HighlightStyle,
+    MouseButton, ObjectFit, SharedString, Stateful, StyledText, Window, div, img, prelude::*, px,
+    relative, rems, rgba,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _, Sizable as _, Size as KitSize,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     input::{
@@ -42,10 +43,11 @@ use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
 use super::keys::{APPROVE_FIELD_CONTEXT, APPROVE_KEY};
 use super::metrics::{
-    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, LAMP_LINE_OFFSET, LEVER_H, LINE_MARK,
-    RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
+    ASK_FILM_PLAY, ASK_FILM_SHAPE, ASK_FILM_SHARE, ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H,
+    ASK_TILE_MIN, LAMP_LINE_OFFSET, LEVER_H, LINE_MARK, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP,
+    ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
 };
-use super::rail::{AskText, Picture, UnsentNote, post_note};
+use super::rail::{AskText, Picture, SavedCopy, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
     input as kit_input, keys_row, kit_link, outcome_glyph, send_held, set_input_masked,
@@ -99,6 +101,26 @@ pub(crate) struct InlineCard {
     reveal: Rc<Cell<bool>>,
     number: Option<Entity<InputState>>,
     words: Option<Entity<TextareaState>>,
+}
+
+/// The box of an ask's film: the width it stands in, 16 to 9, and no higher
+/// than its share of the window, which is known only as it is drawn. Where
+/// that share is the less the box keeps the width and gives up the shape, so
+/// that it still lines up with the card's words: the shape is a child's,
+/// since a shape of its own would narrow it to the height.
+#[derive(IntoElement)]
+struct FilmBox(Stateful<Div>);
+
+impl RenderOnce for FilmBox {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        self.0
+            .relative()
+            .w_full()
+            .flex_none()
+            .max_h(window.viewport_size().height * ASK_FILM_SHARE)
+            .overflow_hidden()
+            .child(div().w_full().aspect_ratio(ASK_FILM_SHAPE))
+    }
 }
 
 impl Footplate {
@@ -3711,29 +3733,27 @@ impl Footplate {
         }
     }
 
-    /// An ask's context files, above its options: pictures and texts side
-    /// by side, each its share of the card and no narrower than
-    /// [`ASK_TILE_MIN`], and any other file a row of its own.
+    /// Files of the whole question, over it or under its context
+    /// ([`model::ask_file_places`]), as the block `selector`: pictures and
+    /// texts side by side, each its share of the card and no narrower than
+    /// [`ASK_TILE_MIN`], and a film or any other file a row of its own.
     fn ask_context_files(
         &self,
-        bead: &str,
-        ask: u64,
-        files: &[BlobRef],
+        selector: String,
+        files: &[&BlobRef],
+        pictures: &Rc<[BlobRef]>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
         let mut block = div()
-            .debug_selector({
-                let at = format!("ask files {bead} {ask}");
-                move || at.clone()
-            })
+            .debug_selector(move || selector)
             .flex()
             .flex_wrap()
             .gap_2();
         for file in files {
-            let shown = self.ask_file(file, true, palette, cx);
+            let shown = self.ask_file(file, true, pictures, palette, cx);
             block = block.child(match model::ask_file_kind(file) {
-                AskFileKind::Link => div().w_full().child(shown),
+                AskFileKind::Film | AskFileKind::Link => div().w_full().child(shown),
                 _ => div()
                     .flex_1()
                     .min_w(px(ASK_TILE_MIN))
@@ -3747,7 +3767,8 @@ impl Footplate {
 
     /// One file of an ask, by what it is ([`model::ask_file_kind`]): a
     /// picture in its frame, the full width of a tile where `wide` and
-    /// the thread's size under a row's label where not; a text as
+    /// the thread's size under a row's label where not, one of the ask's
+    /// `pictures` to step through; a film in its box; a text as
     /// letters, with a row to open the whole where it was cut; any other
     /// file the row that opens it, and one whose hash names no blob only
     /// its name, which opens nothing.
@@ -3755,13 +3776,15 @@ impl Footplate {
         &self,
         file: &BlobRef,
         wide: bool,
+        pictures: &Rc<[BlobRef]>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hash = file.hash.clone();
         let name = ask_file_name(file);
         match model::ask_file_kind(file) {
-            AskFileKind::Picture => self.ask_picture(file, wide, palette, cx),
+            AskFileKind::Picture => self.ask_picture(file, wide, pictures, palette, cx),
+            AskFileKind::Film => self.ask_film(file, palette, cx),
             AskFileKind::Text => match self.ask_texts.get(&file.hash) {
                 Some(AskText::Here { text, cut }) => div()
                     .debug_selector(move || format!("ask text {hash}"))
@@ -3828,17 +3851,106 @@ impl Footplate {
         }
     }
 
+    /// An ask's film: a box in the frame of its pictures, as wide as the
+    /// card or the lever it stands in ([`FilmBox`]), with a round Play in its
+    /// middle, and under it the film's name and size with Save. A press
+    /// anywhere in the box does what a film's Play does
+    /// ([`Footplate::open_file`]), and the button turns while the film is
+    /// fetched. No press on any of it goes further: inside a lever it picks
+    /// nothing.
+    fn ask_film(&self, file: &BlobRef, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let hash = file.hash.clone();
+        let fetching = self.copies.get(&hash) == Some(&SavedCopy::Fetching);
+        let play = || {
+            let file = file.clone();
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_file(&file, cx)
+            })
+        };
+        let button = Button::new(SharedString::from(format!("ask film play {hash}")))
+            .outline()
+            .with_size(KitSize::Size(px(ASK_FILM_PLAY)))
+            .rounded(px(ASK_FILM_PLAY / 2.))
+            .icon(IconName::Play)
+            .loading(fetching)
+            .tooltip(match fetching {
+                true => "Fetching…",
+                false => "Play",
+            })
+            .tab_stop(false)
+            .debug_selector({
+                let hash = hash.clone();
+                move || format!("ask film play {hash}")
+            })
+            .on_click(play());
+        let frame = div()
+            .id(SharedString::from(format!("ask film {hash}")))
+            .debug_selector({
+                let hash = hash.clone();
+                move || format!("ask film {hash}")
+            })
+            .rounded(px(RADIUS_CONTROL))
+            .border_1()
+            .border_color(palette.strong)
+            .bg(palette.side)
+            .when(!fetching, |el| el.cursor_pointer())
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(play())
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(button),
+            );
+        let label = format!("{}, {}", ask_file_name(file), model::size(file.bytes));
+        let save = self
+            .save_link("file", file, cx)
+            .map(|save| save.text_size(rems(TYPE_META)));
+        div()
+            .id(SharedString::from(format!("ask film block {hash}")))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_w_0()
+            .child(FilmBox(frame))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(
+                        div()
+                            .debug_selector(move || format!("ask film label {hash}"))
+                            .min_w_0()
+                            .truncate()
+                            .child(label),
+                    )
+                    .children(save),
+            )
+            .into_any_element()
+    }
+
     /// An ask's picture in its frame with its name under it. A click opens
-    /// it full size and goes no further: inside a lever it picks nothing,
-    /// and the lever's own click around it still does.
+    /// it full size, with the ask's other `pictures` a step away, and goes no
+    /// further: inside a lever it picks nothing, and the lever's own click
+    /// around it still does.
     fn ask_picture(
         &self,
         file: &BlobRef,
         wide: bool,
+        pictures: &Rc<[BlobRef]>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (hash, bytes, name) = (file.hash.clone(), file.bytes, file.name.clone());
+        let hash = file.hash.clone();
+        let (opens, pictures) = (file.clone(), pictures.clone());
         let frame = div()
             .id(SharedString::from(format!("ask image {hash}")))
             .debug_selector({
@@ -3862,7 +3974,7 @@ impl Footplate {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.open_image(hash.clone(), bytes, name.clone(), window, cx)
+                this.open_ask_image(&opens, pictures.clone(), window, cx)
             }));
         let line = |text: String| {
             div()
@@ -4070,6 +4182,14 @@ impl Footplate {
                     )
                 }),
         );
+        // What the ask is to be looked at for, before anything it says: its
+        // films, then its pictures. Its other files wait under the context.
+        let pictures: Rc<[BlobRef]> = model::ask_pictures(ask).into();
+        let (over, under) = model::ask_file_places(&ask.files);
+        if !over.is_empty() {
+            let selector = format!("ask looks {bead_id} {ask_seq}");
+            card = card.child(self.ask_context_files(selector, &over, &pictures, palette, cx));
+        }
         // The question. The current ask's stands at the question size, the
         // card the pane is for; the rest at the title size, as the pick's
         // second question does.
@@ -4114,10 +4234,11 @@ impl Footplate {
                     )),
             );
         }
-        // The ask's own files, a before and an after, under its context
-        // and above the options: what every option is weighed against.
-        if !ask.files.is_empty() {
-            card = card.child(self.ask_context_files(&bead_id, ask_seq, &ask.files, palette, cx));
+        // The ask's other files, a text or a page, under its context and
+        // above the options: what every option is weighed against.
+        if !under.is_empty() {
+            let selector = format!("ask files {bead_id} {ask_seq}");
+            card = card.child(self.ask_context_files(selector, &under, &pictures, palette, cx));
         }
         // A mapping card's held messages, a stranger's words, between the
         // context and the options: the operator reads who wrote them
@@ -4379,6 +4500,7 @@ impl Footplate {
         // the layout the ask's full options choose so a folded inline card
         // keeps Decide's layout.
         let layout = model::option_layout(&ask.options);
+        let pictures: Rc<[BlobRef]> = model::ask_pictures(ask).into();
         let marks_under = layout == OptionLayout::Tiles;
         let mut levers: Vec<(bool, AnyElement)> = Vec::new();
         for option in &ask.options[..shown] {
@@ -4414,10 +4536,9 @@ impl Footplate {
             marked |= recommended;
             // The option's file, inside the lever under its label: a tile's
             // picture takes the lever's width.
-            let file = option
-                .file
-                .as_ref()
-                .map(|file| self.ask_file(file, layout == OptionLayout::Tiles, palette, cx));
+            let file = option.file.as_ref().map(|file| {
+                self.ask_file(file, layout == OptionLayout::Tiles, &pictures, palette, cx)
+            });
             let pick_id = format!("pick {bead_id} {ask_seq} {n}");
             let words_id = format!("pick words {bead_id} {ask_seq} {n}");
             let rec_id = format!("recommended {bead_id} {ask_seq} {n}");
