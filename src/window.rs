@@ -15965,11 +15965,16 @@ yardr.dev
         let first = "cd".repeat(32);
         let second = "ef".repeat(32);
         let attachment = "gh".repeat(32);
+        let unbroken = "12".repeat(32);
+        let letters = "w".repeat(60);
         let notes = [
             (&[page.as_str()][..], &[][..]),
             (
                 &[first.as_str(), second.as_str()][..],
-                &[(attachment.as_str(), "figures.pdf")][..],
+                &[
+                    (attachment.as_str(), "figures.pdf"),
+                    (unbroken.as_str(), letters.as_str()),
+                ][..],
             ),
         ];
         far.answer("Bead", &bead_note_file_sets(&notes));
@@ -16028,6 +16033,12 @@ yardr.dev
         let said = wraps_inside(cx, &format!("page unset {page}"), &row);
         let below = bounds_of(cx, &format!("page run {page}")).top() - said.bottom();
         assert!(below >= px(0.) && below <= px(8.), "{below:?} {said:?}");
+        // So does a file's label, of a name with no space too.
+        for file in [&attachment, &unbroken] {
+            let row = format!("file row {file}");
+            wraps_inside(cx, &format!("file label {file}"), &row);
+            assert!(bounds_of(cx, &row).right() <= px(WINDOW_MIN), "{row}");
+        }
         cx.simulate_resize(window);
         let opened = opened_pages(&view, cx);
         click_on(cx, &format!("page run {page}"));

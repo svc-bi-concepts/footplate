@@ -182,15 +182,16 @@ const YARD_AWAY: &str = "the yard does not answer";
 const VIEW_REFUSED: &str =
     "the web view is behind a login: save the yard's browser address in Config, Connection";
 
-/// What a file's row says about the web view or the run base, after its label
-/// and buttons. It is no wider than the row, so that where the pane has no room
-/// for it on one line it wraps, and the row is as high as the lines it draws.
-fn row_sentence(selector: String, said: &'static str, palette: Palette) -> Div {
+/// What a file's row says: its label, and after its buttons what there is to
+/// say about the web view or the run base. It is no wider than the row, so that
+/// where the pane has no room for it on one line it wraps, and the row is as
+/// high as the lines it draws.
+fn row_sentence(selector: String, said: impl Into<SharedString>, palette: Palette) -> Div {
     div()
         .max_w_full()
         .text_color(palette.faint)
         .debug_selector(move || selector)
-        .child(said)
+        .child(said.into())
 }
 
 /// What the composer's one button is, at its bottom right.
@@ -2357,9 +2358,11 @@ impl Footplate {
                 let hash = hash.clone();
                 move || format!("page row {hash}")
             });
-        let label = div()
-            .text_color(palette.faint)
-            .child(format!("page, {}", model::size(file.bytes)));
+        let label = row_sentence(
+            format!("page label {hash}"),
+            format!("page, {}", model::size(file.bytes)),
+            palette,
+        );
         let Some(base) = self.view_base() else {
             let row = row.child(label).children(save).when(!quiet, |row| {
                 row.child(row_sentence(
@@ -2471,11 +2474,11 @@ impl Footplate {
                 })
                 .into_any_element(),
             None => row
-                .child(
-                    div()
-                        .text_color(palette.faint)
-                        .child(format!("page, {}…", model::size(file.bytes))),
-                )
+                .child(row_sentence(
+                    format!("page label {hash}"),
+                    format!("page, {}…", model::size(file.bytes)),
+                    palette,
+                ))
                 .into_any_element(),
         }
     }
@@ -2516,7 +2519,7 @@ impl Footplate {
             false => format!("{}, {}", file.name, model::size(file.bytes)),
             true => format!("file, {}", model::size(file.bytes)),
         };
-        let label = div().text_color(palette.faint).child(label);
+        let label = row_sentence(format!("file label {hash}"), label, palette);
         let Some(base) = self.view_base() else {
             return row
                 .child(label)
@@ -2582,7 +2585,7 @@ impl Footplate {
                     false => format!("{}, {}…", file.name, model::size(file.bytes)),
                     true => format!("file, {}…", model::size(file.bytes)),
                 };
-                row.child(div().text_color(palette.faint).child(pending))
+                row.child(row_sentence(format!("file label {hash}"), pending, palette))
                     .children(play)
                     .children(save)
                     .into_any_element()

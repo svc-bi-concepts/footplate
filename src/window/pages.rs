@@ -937,7 +937,7 @@ impl Footplate {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
-                .placeholder("Comment on this page…")
+                .placeholder("Add a comment…")
         });
         cx.subscribe_in(
             &comment,
