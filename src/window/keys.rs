@@ -117,11 +117,15 @@ pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
 
 /// Where the Pages sheet draws in the proved web view, with the note box
 /// unfocused: `↑` and `↓` walk its list, and `alt+↑` and `alt+↓` walk the
-/// open page's versions; `[` and `]` do too. `c` and `f` open and shut the
-/// comments and the version's files; `o` opens a page's requested address
+/// open page's versions; `[` and `]` do too. `c`, `f` and `l` open and shut
+/// the comments, the version's files and the outside links; `o` opens a page's requested address
 /// after a second, `x` dismisses it, and `r` reloads a stopped page. With the
 /// focus in the note box the keys are its text.
 pub(crate) const PAGES_CONTEXT: &str = "FootplatePages";
+
+/// The Pages sheet's row and form controls: Enter and Space act on the
+/// focused control while the rest of the Pages keys remain available.
+pub(crate) const PAGE_LINKS_CONTEXT: &str = "FootplatePageLinks";
 
 /// Where a page painted in the Pages pane holds the keys (Linux's, after a
 /// press in it): the arrows walk the list and its versions, and the window's
@@ -266,6 +270,11 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
                 ("[ · ]".into(), "the version before, after".into()),
                 ("c".into(), "opens or shuts the comments".into()),
                 ("f".into(), "opens or shuts the version's words and files".into()),
+                ("l".into(), "opens or shuts the page's outside links".into()),
+                (
+                    "tab · shift+tab · enter · space".into(),
+                    "with outside links open, move between and use their controls".into(),
+                ),
                 (
                     "a".into(),
                     "lists the slides or frames a comment can point at".into(),
@@ -289,6 +298,10 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         KeysView::PagesFallback => vec![
             ("↑↓".into(), "the page before, after".into()),
             ("alt+↑ · alt+↓".into(), "the newer, older version".into()),
+            (
+                "tab · shift+tab · enter · space".into(),
+                "with outside links open, move between and use their controls".into(),
+            ),
             ("esc".into(), "back to what was open".into()),
         ],
         KeysView::Conversation => vec![

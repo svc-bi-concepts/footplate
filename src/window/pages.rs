@@ -65,6 +65,7 @@ use super::ask::move_button;
 use super::bead::PICTURE_ASKS;
 use super::chrome::row_shell;
 use super::metrics::pane_width;
+use super::page_links::{self, PageLinks};
 use super::painted::PageText;
 use super::providers::{PANE_HEAD, meta_line, quiet};
 use super::ui::{
@@ -844,6 +845,10 @@ pub(crate) struct Pages {
     pub(crate) comments_open: bool,
     pub(crate) files_open: bool,
     pub(crate) versions_open: bool,
+    /// The fold of the page's outside links, in the foot or under Versions.
+    pub(crate) links_open: bool,
+    /// This visit's outside links: gone with the page.
+    pub(crate) links: PageLinks,
     /// A redraw is waited for while the build is being checked, so that the
     /// pane follows the check's end (`RECHECK`).
     pub(crate) rechecking: bool,
@@ -1011,6 +1016,7 @@ impl Footplate {
         if !here {
             self.pages.page = Some((id.clone(), Read::Asking));
         }
+        self.visit_page_links(&id, cx);
         let asked = id.clone();
         self.ask(
             cx,
@@ -1032,7 +1038,7 @@ impl Footplate {
     }
 
     /// The page shown, where it was read.
-    fn page_read(&self) -> Option<&Bead> {
+    pub(crate) fn page_read(&self) -> Option<&Bead> {
         let id = self.page_shown()?;
         match &self.pages.page {
             Some((at, Read::Here(bead))) if at == &id => Some(bead),
@@ -1925,6 +1931,28 @@ impl Footplate {
             }
             body = body.child(list);
         }
+        // Its links for someone outside, where the yard answered for them.
+        if let Some(count) = self.page_links_count() {
+            let open = self.pages.links_open;
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div().flex().child(
+                            fold_button("page links", page_links::fold_words(count), open)
+                                .on_click(cx.listener(|this, _, _, cx| this.fold_page_links(cx))),
+                        ),
+                    )
+                    .when(open, |el| {
+                        el.child(
+                            self.page_links_body(palette, cx)
+                                .debug_selector(|| "page links open".to_string()),
+                        )
+                    }),
+            );
+        }
         // The comments, oldest first, then the note box.
         let talk = div()
             .flex()
@@ -2353,7 +2381,9 @@ impl Footplate {
     /// The foot of a page drawn in the web view: what its folds open, over
     /// the folds (the comments, and the version's words and files, each to
     /// its count), the note box, and the keys that act on the page now.
-    /// An opened fold pushes the page up, never over it.
+    /// An opened fold pushes the page up, never over it, and in a window too
+    /// low for all of it the fold scrolls in less: the note box and the keys
+    /// stay in view.
     fn page_foot(
         &self,
         page: &Bead,
@@ -2419,24 +2449,21 @@ impl Footplate {
             }
             open.push(list);
         }
+        let links = self.page_links_count();
+        if self.pages.links_open && links.is_some() {
+            open.push(opened("page links open").child(self.page_links_body(palette, cx)));
+        }
         let fold = |id: &'static str, label: String, key: &str, open: bool| {
-            let mark = match open {
-                true => "▴",
-                false => "▾",
-            };
-            Button::new(id)
-                .debug_selector(move || id.to_string())
-                .small()
-                .ghost()
-                .tab_stop(false)
-                .label(format!("{label} {mark}"))
+            fold_button(id, label, open)
                 .child(gpui_kit::component::kbd::Kbd::label(key.to_string()))
         };
         let folds = div()
+            .flex_none()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_x_3()
+            .gap_y_1()
             .child(
                 fold(
                     "page comments",
@@ -2456,17 +2483,35 @@ impl Footplate {
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.fold_files(cx))),
                 )
-            });
+            })
+            .children(links.map(|count| {
+                fold(
+                    "page links",
+                    page_links::fold_words(count),
+                    "l",
+                    self.pages.links_open,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.fold_page_links(cx)))
+            }));
         let mut keys: Vec<(&str, &str)> = Vec::new();
+        let link_controls = self.pages.links_open && links.is_some();
+        if link_controls {
+            keys.push(("tab · shift+tab · enter/space", "links"));
+        }
         if self.page_host_url(&page.id).is_some() {
             keys.push((OPEN_HOST_KEY, "open host"));
         }
         if all.len() > 1 {
             keys.push(("[ ]", "version"));
         }
-        keys.push(("c", "comments"));
-        if has_files {
-            keys.push(("f", "files"));
+        if !link_controls {
+            keys.push(("c", "comments"));
+            if has_files {
+                keys.push(("f", "files"));
+            }
+            if links.is_some() {
+                keys.push(("l", "links"));
+            }
         }
         if self.pages.comment_on_picker.is_some() {
             keys.push(("a", "comment on"));
@@ -2480,13 +2525,14 @@ impl Footplate {
         }
         div()
             .debug_selector(|| "page foot".to_string())
-            .flex_none()
+            .min_h_0()
             .flex()
             .flex_col()
             .border_t_1()
             .border_color(palette.line)
             .child(
                 div()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -2494,7 +2540,7 @@ impl Footplate {
                     .py_2()
                     .children(open)
                     .child(folds)
-                    .children(self.note_box(palette, cx)),
+                    .children(self.note_box(palette, cx).map(|note| note.flex_none())),
             )
             .child(key_bar_fitted("page", &keys, palette))
     }
@@ -2687,6 +2733,20 @@ impl Footplate {
                 })
             }))
     }
+}
+
+/// The button that opens and shuts a fold, its mark saying which it does.
+fn fold_button(id: &'static str, label: String, open: bool) -> Button {
+    let mark = match open {
+        true => "▴",
+        false => "▾",
+    };
+    Button::new(id)
+        .debug_selector(move || id.to_string())
+        .small()
+        .ghost()
+        .tab_stop(false)
+        .label(format!("{label} {mark}"))
 }
 
 /// A page's comments, oldest first: who and when over the words.

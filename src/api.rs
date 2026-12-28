@@ -3285,6 +3285,37 @@ pub struct PageRow {
     pub host: Option<String>,
 }
 
+/// A link that shows a published page to whoever holds its address, with no
+/// account. Its `Debug` leaves the address out, since the address is all it
+/// takes to read the page.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct PageLink {
+    /// The link's name, which [`Client::end_page_link`] ends it by.
+    pub id: String,
+    /// The version it shows; 0 follows the page's current one.
+    pub version: u64,
+    /// When it stops opening (RFC 3339).
+    pub expires: String,
+    /// Who made it.
+    pub by: String,
+    /// The whole address. None in a list where the yard cannot tell it: a
+    /// link made before the yard kept addresses, and every one of an older
+    /// yard's.
+    pub address: Option<String>,
+}
+
+impl fmt::Debug for PageLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PageLink")
+            .field("id", &self.id)
+            .field("version", &self.version)
+            .field("expires", &self.expires)
+            .field("by", &self.by)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A recorded transition. Only moves still in the event log are served.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -6968,6 +6999,47 @@ impl Client {
         self.answer("Bead", json!({ "bead": id, "viewer": viewer }))
     }
 
+    /// The links for someone outside that stand on the page `page`, first
+    /// made first, each with its address where the yard can tell it. The
+    /// page's originator's or an operator's to read, on the listener alone:
+    /// the socket answers it as a method the yard does not have.
+    pub fn links_of_page(&self, page: &str, actor: &str) -> Result<Vec<PageLink>> {
+        let answer = self.call("LinksOfPage", json!({ "page": page, "actor": actor }));
+        Ok(unquoted::<Option<_>>("LinksOfPage", answer)?.unwrap_or_default())
+    }
+
+    /// Makes a link to the page `page` that stands for `days` days and shows
+    /// `version` of it, or with 0 the current one as it changes, and answers
+    /// it with its address. The yard asks its edge for the address, for up to
+    /// 20 seconds, which the usual wait covers. One try, whatever comes of
+    /// it: a yard that replaces itself is not asked again as [`Client::call`]
+    /// asks, since a second call makes a second link.
+    pub fn make_page_link(
+        &self,
+        page: &str,
+        version: u64,
+        days: u64,
+        actor: &str,
+    ) -> Result<PageLink> {
+        let args = json!({ "page": page, "version": version, "days": days, "actor": actor });
+        let answer = self.call_once("MakePageLink", &args, CALL_TIMEOUT);
+        let link: PageLink = unquoted("MakePageLink", answer.map(|reply| reply.result))?;
+        match link.id.is_empty() || link.address.is_none() {
+            true => Err(unreadable("MakePageLink")),
+            false => Ok(link),
+        }
+    }
+
+    /// Ends the link `link` of the page `page`: its address opens nothing
+    /// from the next request.
+    pub fn end_page_link(&self, page: &str, link: &str, actor: &str) -> Result<()> {
+        self.call(
+            "EndPageLink",
+            json!({ "page": page, "link": link, "actor": actor }),
+        )
+        .map(drop)
+    }
+
     /// Picks an option with words alongside, or answers an ask with no
     /// options with words (no `picks`). Words alone on an ask with options
     /// are refused, and go as a plain note instead. One pick goes as
@@ -8098,8 +8170,25 @@ const READS: &[&str] = &[
     "Bead",
     "Conversation",
     "Pages",
+    "LinksOfPage",
     "Search",
 ];
+
+/// What an answer that holds a link's address says where it cannot be read:
+/// that alone, where serde would name the value it found.
+fn unreadable(method: &str) -> Error {
+    Error::Protocol(format!("{method}: the answer cannot be read"))
+}
+
+/// The answer of a call that may hold a link's address, read with no error
+/// that quotes it ([`unreadable`]).
+fn unquoted<T: DeserializeOwned>(method: &str, answer: Result<Option<Value>>) -> Result<T> {
+    let result = answer.map_err(|err| match err {
+        Error::Protocol(_) => unreadable(method),
+        err => err,
+    })?;
+    serde_json::from_value(result.unwrap_or(Value::Null)).map_err(|_| unreadable(method))
+}
 
 /// Whether the call `method` only reads.
 fn reads(method: &str) -> bool {
@@ -15916,6 +16005,90 @@ mod tests {
                 assert!(!err.to_string().contains("60442"), "{way}: {sent}");
             }
         }
+    }
+
+    /// A page's outside links are listed, made and ended by the page and the
+    /// link's name. The yard tells an address where it can; it stands in no
+    /// `Debug`, no error of an answer that cannot be read, and no line of
+    /// the log. A link is asked for once, whatever the yard answers: a
+    /// second call would make a second link.
+    #[test]
+    fn a_page_s_outside_links_are_asked_and_no_address_is_told() {
+        const SECRET: &str = "Zk3vQ9x_7hTnP2mWc4aLr8";
+        let yard = Yard::start_tcp();
+        let client = yard.client();
+        let err = client.links_of_page("pg-new", "jo").unwrap_err();
+        assert_eq!(err.to_string(), "no such method LinksOfPage");
+        assert!(reads("LinksOfPage") && !reads("MakePageLink") && !reads("EndPageLink"));
+
+        let address = format!("https://s-41.preview.example.net/{SECRET}");
+        let row = json!({"id": "3f9a1c02", "page": "pg-new", "version": 2,
+            "expires": "2027-01-04T09:30:00Z", "by": "jo", "address": address});
+        yard.answer(
+            "LinksOfPage",
+            &json!({"result": [{"id": "8be40d67", "by": "jo"}, row]}).to_string(),
+        );
+        let links = client.links_of_page("pg-new", "jo").unwrap();
+        assert_eq!((links[0].version, links[0].address.as_deref()), (0, None));
+        assert_eq!(links[1].address.as_deref(), Some(address.as_str()));
+        yard.answer("LinksOfPage", r#"{"result": null}"#);
+        assert_eq!(client.links_of_page("pg-new", "jo").unwrap(), vec![]);
+
+        yard.answer("MakePageLink", &json!({ "result": row }).to_string());
+        let made = client.make_page_link("pg-new", 2, 30, "jo").unwrap();
+        assert_eq!(made, links[1]);
+        assert_eq!(
+            yard.asked("MakePageLink"),
+            [json!({"page": "pg-new", "version": 2, "days": 30, "actor": "jo"})]
+        );
+        yard.answer("EndPageLink", r#"{"result": {"id": "3f9a1c02"}}"#);
+        client.end_page_link("pg-new", "3f9a1c02", "jo").unwrap();
+        assert_eq!(
+            yard.asked("EndPageLink"),
+            [json!({"page": "pg-new", "link": "3f9a1c02", "actor": "jo"})]
+        );
+        let printed = format!("{made:?} {links:?}");
+        assert!(printed.contains("3f9a1c02") && !printed.contains(SECRET));
+
+        // An answer that is no link, in whatever shape: the error names the
+        // call alone.
+        take_said();
+        for sent in [
+            json!({ "result": address }),
+            json!({"result": {"id": "3f9a1c02", "version": address}}),
+            json!({"result": {"address": address}}),
+            json!({"result": [address]}),
+            json!(address),
+            json!({"error": address}),
+        ] {
+            for method in ["LinksOfPage", "MakePageLink"] {
+                yard.answer(method, &sent.to_string());
+                let err = match method {
+                    "LinksOfPage" => client.links_of_page("pg-new", "jo").unwrap_err(),
+                    _ => client.make_page_link("pg-new", 0, 7, "jo").unwrap_err(),
+                };
+                assert_eq!(
+                    err.to_string(),
+                    format!(
+                        "the yard answered what footplate cannot read: {method}: the answer cannot be read"
+                    ),
+                    "{sent}"
+                );
+                assert!(!format!("{err:?}").contains(SECRET), "{sent}");
+            }
+        }
+        let said = take_said().join("\n");
+        assert!(!said.contains(SECRET), "{said}");
+
+        // A yard that replaces itself is not asked again for a link.
+        let before = yard.asked("MakePageLink").len();
+        yard.answer(
+            "MakePageLink",
+            r#"{"error": {"code": "replacing", "message": "the server is replacing itself"}}"#,
+        );
+        let err = client.make_page_link("pg-new", 0, 7, "jo").unwrap_err();
+        assert_eq!(err.to_string(), "the server is replacing itself");
+        assert_eq!(yard.asked("MakePageLink").len(), before + 1);
     }
 
     /// A mapping card's held messages and a hook delivery's whole body are

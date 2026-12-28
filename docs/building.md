@@ -624,7 +624,9 @@ once the page has drawn),
 `pages-held` (the same with the view taken as acting as another user, so that
 Open stands disabled with its line), `pages-edge` (the same yard reached
 through the stand-in edge, its shown page with a host, where Open goes, or
-Open ↗ in the head where the page is drawn); on a Mac whose WebKit is proved the current
+Open ↗ in the head where the page is drawn), `pages-links` (that page with
+its outside links open: two, the second with no address to copy, over the form
+that makes one) and `pages-link-form` (the same with none, the form alone); on a Mac whose WebKit is proved the current
 version of the three is yd-hqz1's script test, drawn running in the pane's
 web view, `pages-preedit` (that page with a text field as its current
 version, on Linux where WPE is proved: the page holds the keys and an input

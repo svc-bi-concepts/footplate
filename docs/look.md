@@ -270,9 +270,11 @@ scale above.
   all`, `Show K more`, `Show the whole file`, `Back`, `Clear`, `In Decide`) and
   `? all keys` draw as the kit's `Link`.
 - **A checkbox is the kit's Checkbox, and a segmented control is the
-  kit's small outline ButtonGroup.** Both stay out of tab order; each
-  segment is a `Button` whose `.selected` state marks the choice and
-  whose own click handler acts at once.
+  kit's small outline ButtonGroup.** Both normally stay out of tab order;
+  each segment is a `Button` whose `.selected` state marks the choice and
+  whose own click handler acts at once. A segmented form with no other key
+  for its choices puts its segments in tab order, so Tab and Enter can reach
+  them.
 - **A control acts on the thing it sits on, or shows that thing.** None
   only jumps to another view.
 - **What opens shuts innermost first.** A menu, a list and a popover each

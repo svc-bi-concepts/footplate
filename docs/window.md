@@ -944,7 +944,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a click on "Feedback", at the rail's foot above the gear, where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
 | `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", on the rail after Lines, in every window whose yard answers | reads [the Pages list](#pages) and shows the page and version you left open. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Pages" goes back |
 | `up`, `down` and `alt+up`, `alt+down`, in the Pages list | walk the list of pages, opening each in the pane, and walk the open page's newer and older versions, stopping at the ends |
-| `[`, `]`, `c`, `f`, `a`, `o`, `x`, `r` in a proved Pages pane with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; opens the **Comment on** list, where the version has slides or frames; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
+| `[`, `]`, `c`, `f`, `l`, `a`, `o`, `x`, `r` in a proved Pages pane with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files, the page's [outside links](#outside-links); opens the **Comment on** list, where the version has slides or frames; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
 | `⌘O` (`Ctrl+O` on Linux and Windows), where **Open ↗** stands in a proved Pages pane and the note box is not focused | opens the selected kept page at its host in the system browser |
 | `cmd+shift+m` (`ctrl+shift+m` on Linux), a click on the model beside the line, in a crew member's conversation, in the operator's window | opens the menu of [what the member runs on](#switching-what-a-crew-member-runs-on): the arrows move, Enter picks or opens a list, `esc` leaves. In the popover of a pick, Enter is Switch and `esc` cancels; Tab goes to its fields and on from one to the next, and Enter or an arrow on a field opens its list |
 | `cmd+shift+y` (`ctrl+shift+y` on Linux), "Config" in the menu of the yard's chip, in every window with a yard open | opens [the yard's Config](#config) on the entry last shown and asks the yard again. Click any other rail item or use its key to go straight there. `esc` or the key again goes back |
@@ -1706,6 +1706,34 @@ beside it (`first 200 of 205`). The choice goes back to the whole page once the
 comment is sent, and on another version; a refused comment keeps it. A comment
 made on a slide or a frame says where under who wrote it, `on B: two steps,
 version 3`, and says the same after later versions.
+
+### Outside links
+
+An outside link shows a page to whoever holds its address, with no account.
+**Outside links (n)** folds the ones that stand on the page: beside the
+comments in the foot of a page drawn in the window, where `l` opens and shuts
+it too, and under the versions where the page is not drawn. It stands in a
+window that reaches its yard at an address, directly or through the edge, and
+only where the yard says you may link the page; a window on the yard's own
+machine has none, since the yard does not serve these calls on its socket
+(`yardr page link`, `links` and `unlink` do the same there).
+
+Each link says which version it shows (`Follows the current version` or
+`Version 2 alone`), the day it ends and who made it. **Copy** puts its address
+on the clipboard and reads `Copied` for a moment; the window never draws the
+address. A link the yard cannot tell the address of, as one made before it kept
+addresses, has no Copy. **Take back** ends the link at once: its address opens
+nothing from then on, and a new link has a new address.
+
+Under them, pick the version (the current one and later ones, or one version
+alone) and 1, 7 or 30 days, and **Make a link**. Its row is in the list at once,
+with Copy. From a yard that tells an address only as it makes the link, the row
+says "It is shown this once. Copy it now.", and the window keeps the address
+until you leave the page. What the yard refuses stands under the row or the
+form in its own words. Where it did not answer, the form says to look for a new
+link in the list and take it back: the window never asks for one twice. With
+the fold open, Tab and Shift+Tab move through its controls and Enter or Space
+uses the focused one.
 
 ### A page drawn in the window, on a Mac
 

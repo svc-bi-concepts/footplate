@@ -1982,9 +1982,12 @@ impl Footplate {
                         Ok(
                             "pages" | "pages-crew" | "pages-held" | "pages-edge" | "pages-deck"
                             | "pages-comment-on" | "pages-preedit" | "pages-checking"
-                            | "pages-check-failed",
+                            | "pages-check-failed" | "pages-links" | "pages-link-form",
                         ) => {
                             self.pages.open = true;
+                            // Drawn only where the shot's yard answers for
+                            // a page's links.
+                            self.pages.links_open = true;
                             self.read_pages(cx);
                             self.ask_view_as(cx);
                         }
@@ -5382,6 +5385,19 @@ impl Footplate {
         // is no list to step, and Tab in its field does nothing. Nor is
         // Build's command field's.
         if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
+            return;
+        }
+        // With a page's outside links open, Tab walks its controls instead
+        // of leaving the sheet for the next conversation.
+        if self.pages_shown() && self.pages.links_open && self.page_links_count().is_some() {
+            let in_links = self.pages.links.controls_focused(window, cx);
+            if by > 0 && !in_links && self.pages.links.focus_first(window, cx) {
+                return;
+            }
+            match by > 0 {
+                true => window.focus_next(cx),
+                false => window.focus_prev(cx),
+            }
             return;
         }
         // The Yard view has a list of its own, the entries the window lists,

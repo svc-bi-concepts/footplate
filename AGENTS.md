@@ -688,6 +688,23 @@ The window, its state and the yard:
     `acts_as`, which no test asks of the usual view) is the window's own
     user; else Open stands disabled with the line that says why. The rules
     are plain functions tested with no screen.
+  - `src/window/page_links.rs`: a page's outside links in the Pages sheet
+    (`LinksOfPage`, `MakePageLink`, `EndPageLink`), which `pages.rs` places as
+    a fold (`l`, `Pages::links_open`; `page_links_count` is none where no part
+    stands, `page_links_body` what it opens) in the foot of a drawn page and
+    under Versions elsewhere. `PageLinks` is one visit to a page and holds
+    every address there is: `visit_page_links` begins one as a page is read,
+    `sync_page_links` ends it with the page or the sheet and keeps the form's
+    version `Picker`, and an answer of another visit, or of a list read before
+    the newest, is dropped. The part stands where the yard answered the list
+    (`listed`); a transient no-answer keeps what it last said, while a
+    refusal drops the part and every held address. It compares no name or
+    role, and is not asked for over the socket. An address is drawn nowhere
+    and in no `Debug` or error
+    (`api::PageLink`, `api::unquoted`); `once` is a link whose address only
+    the answer that made it told. `make_page_link` is sent once, by
+    `Client::call_once`. While the fold is open, Tab walks its controls, and
+    Enter or Space uses the one focused.
   - `src/window/painted.rs`: a kept page painted in the Pages pane (design
     footplate-fpfs, 3.3 and 3.4), Linux's: `Painted`, a `pages::Drawn` over a
     `Source` (`wpe::page::PageView`, or a test's stand-in), keeps the newest

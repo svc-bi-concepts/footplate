@@ -267,6 +267,8 @@ pub const STATES: &[&str] = &[
     "pages-crew",
     "pages-held",
     "pages-edge",
+    "pages-links",
+    "pages-link-form",
     "pages-preedit",
     "pages-deck",
     "pages-comment-on",
@@ -491,6 +493,8 @@ pub const STATES: &[&str] = &[
 pub const OWN_SETTINGS: &[&str] = &[
     "yard-connection-edge",
     "pages-edge",
+    "pages-links",
+    "pages-link-form",
     "yard-shell-cards-far",
     "yard-shell-cards-far-confirm",
     "yard-shell-cards-far-on",
@@ -551,7 +555,9 @@ fn shot_bead(title: &str, stage: &str) -> Value {
 /// them to [`OWN_SETTINGS`] with no yard started and no settings written.
 fn own_settings(state: &str) -> Option<OwnSettings> {
     match state {
-        "signedout" | "screen-hosted" | "pages-edge" => Some(OwnSettings::Hosted),
+        "signedout" | "screen-hosted" | "pages-edge" | "pages-links" | "pages-link-form" => {
+            Some(OwnSettings::Hosted)
+        }
         "away" => Some(OwnSettings::Away),
         "page-unset"
         | "page-unset-many"
@@ -716,7 +722,9 @@ fn shot_page_rows(state: &str) -> String {
     // the check failed, the page has one too, so that one picture shows the
     // sentence over an Open that goes to it.
     let host = match state {
-        "pages-edge" | "pages-check-failed" => json!("p-41.yardr.page"),
+        "pages-edge" | "pages-links" | "pages-link-form" | "pages-check-failed" => {
+            json!("p-41.yardr.page")
+        }
         _ => serde_json::Value::Null,
     };
     json!({"result": [
@@ -3340,6 +3348,8 @@ fn populate(yard: &Yard, state: &str) {
             | "pages-crew"
             | "pages-held"
             | "pages-edge"
+            | "pages-links"
+            | "pages-link-form"
             | "pages-preedit"
             | "pages-deck"
             | "pages-comment-on"
@@ -3351,6 +3361,22 @@ fn populate(yard: &Yard, state: &str) {
         yard.blob(&crate::fetch::sha256(html), html);
         yard.answer("Pages", &shot_page_rows(state));
         yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(state, html));
+    }
+    // Its outside links: two that stand, the second from before the yard kept
+    // addresses, or none, where the form stands alone.
+    match state {
+        "pages-links" => yard.answer(
+            "LinksOfPage",
+            &json!({"result": [
+                {"id": "5d3a9f12", "page": "pg-weekly", "expires": "2026-12-17T16:10:00Z",
+                 "by": "jo", "address": "https://s-41.preview.example.net/M2rXc8Ln4Qv0sGdK7hWt"},
+                {"id": "3f9a1c02", "page": "pg-weekly", "version": 1,
+                 "expires": "2027-01-08T09:30:00Z", "by": "jo"}
+            ]})
+            .to_string(),
+        ),
+        "pages-link-form" => yard.answer("LinksOfPage", r#"{"result": []}"#),
+        _ => {}
     }
     match state {
         // The yard at an address is opened from the settings, not from
@@ -3380,6 +3406,8 @@ fn populate(yard: &Yard, state: &str) {
         | "pages-crew"
         | "pages-held"
         | "pages-edge"
+        | "pages-links"
+        | "pages-link-form"
         | "pages-preedit"
         | "pages-deck"
         | "pages-comment-on"
@@ -8517,6 +8545,8 @@ mod tests {
                 | "pages-crew"
                 | "pages-held"
                 | "pages-edge"
+                | "pages-links"
+                | "pages-link-form"
                 | "pages-preedit"
                 | "pages-deck"
                 | "pages-comment-on"

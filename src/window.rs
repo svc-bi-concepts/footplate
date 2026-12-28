@@ -49,6 +49,7 @@ mod keys;
 mod line;
 mod line_view;
 mod metrics;
+mod page_links;
 mod pages;
 mod painted;
 mod panel;
@@ -174,6 +175,8 @@ actions!(
         PageComments,
         PageCommentOn,
         PageFiles,
+        PageOutsideLinks,
+        PageLinkActivate,
         PageOpenHost,
         PageOpenAsked,
         PageDismissAsked,
@@ -213,6 +216,7 @@ pub fn bind_keys(cx: &mut App) {
         NO_LINE_CONTEXT,
         AGENTS_CONTEXT,
         PAGES_CONTEXT,
+        keys::PAGE_LINKS_CONTEXT,
         keys::INLINE_CONTEXT,
     ] {
         cx.bind_keys([
@@ -363,11 +367,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("c", PageComments, Some(PAGES_CONTEXT)),
         KeyBinding::new("a", PageCommentOn, Some(PAGES_CONTEXT)),
         KeyBinding::new("f", PageFiles, Some(PAGES_CONTEXT)),
+        KeyBinding::new("l", PageOutsideLinks, Some(PAGES_CONTEXT)),
         key("secondary-o", PageOpenHost, Some(PAGES_CONTEXT), cx),
         KeyBinding::new("o", PageOpenAsked, Some(PAGES_CONTEXT)),
         KeyBinding::new("x", PageDismissAsked, Some(PAGES_CONTEXT)),
         KeyBinding::new("r", PageReload, Some(PAGES_CONTEXT)),
         KeyBinding::new("?", ShowKeys, Some(PAGES_CONTEXT)),
+    ]);
+    cx.bind_keys([
+        KeyBinding::new("enter", PageLinkActivate, Some(keys::PAGE_LINKS_CONTEXT)),
+        KeyBinding::new("space", PageLinkActivate, Some(keys::PAGE_LINKS_CONTEXT)),
     ]);
     cx.bind_keys([
         KeyBinding::new("up", ChoiceUp, Some(SWITCH_CONTEXT)),
@@ -1922,6 +1931,7 @@ impl Render for Footplate {
         // window at hand.
         self.pages_box(window, cx);
         self.sync_comment_on(window, cx);
+        self.sync_page_links(window, cx);
         // The page's web view follows the pane: hidden under a layer or
         // another sheet, taken away for another page or version.
         self.sync_page_view(window, cx);
@@ -2071,8 +2081,15 @@ impl Render for Footplate {
             _ if self.panel.plugin.is_some() && self.drawer.is_none() => line_view::CONTEXT,
             _ => NO_LINE_CONTEXT,
         };
+        let context = match self.pages_shown()
+            && self.pages.links_open
+            && self.pages.links.button_focused(window)
+        {
+            true => format!("{context} {}", keys::PAGE_LINKS_CONTEXT),
+            false => context.to_string(),
+        };
         let root = div()
-            .key_context(context)
+            .key_context(context.as_str())
             .on_mouse_move(cx.listener(Self::resize_bead))
             .capture_key_down(cx.listener(Self::build_keys))
             .capture_key_down(cx.listener(Self::depot_keys))
@@ -2087,6 +2104,10 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &VersionDown, _, cx| this.step_version(-1, cx)))
             .on_action(cx.listener(|this, _: &PageComments, _, cx| this.fold_comments(cx)))
             .on_action(cx.listener(|this, _: &PageFiles, _, cx| this.fold_files(cx)))
+            .on_action(cx.listener(|this, _: &PageOutsideLinks, _, cx| this.fold_page_links(cx)))
+            .on_action(cx.listener(|this, _: &PageLinkActivate, window, cx| {
+                this.activate_page_link(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &PageCommentOn, window, cx| this.open_comment_on(window, cx)),
             )
@@ -10375,6 +10396,10 @@ yardr.dev
             "pg-new",
             &page_bead(&page, &image, &file, &[]),
         );
+        far.answer(
+            "LinksOfPage",
+            &outside_links(&[("a", 0, Some("https://out/aaa"))]),
+        );
         let edge = Router::start(&far, SESSION);
         cx.update(|cx| {
             bind_keys(cx);
@@ -10402,6 +10427,12 @@ yardr.dev
         assert!(drawn(cx, "page pick 2"));
         click_on(cx, "page pick 1");
         assert!(drawn(cx, "page version 1"));
+        // Its outside links fold open under the versions.
+        assert!(!drawn(cx, "page links open"));
+        view.update(cx, |v, cx| v.fold_page_links(cx));
+        assert!(drawn(cx, "page links open") && drawn(cx, "page link form"));
+        assert!(bounds_of(cx, "page links").top() > bounds_of(cx, "page pick 1").top());
+        assert!(drawn(cx, "page link copy a") && drawn(cx, "page link end a"));
         // All of it crossed the edge, to the yard's device paths.
         for asked in [
             "POST /user/call/Pages ".to_string(),
@@ -10418,6 +10449,256 @@ yardr.dev
                 assert!(drawn(cx, "page version 1") && drawn(cx, "page row pg-new"));
                 assert_eq!(drawn(cx, "reconnecting"), away);
             });
+        }
+    }
+
+    /// What `LinksOfPage` answers: each link's name, the version it shows (0
+    /// for the current) and its address, where the yard tells it.
+    fn outside_links(links: &[(&str, u64, Option<&str>)]) -> String {
+        let rows: Vec<_> = links
+            .iter()
+            .map(|(id, version, address)| {
+                json!({"id": id, "page": "pg-new", "version": version, "by": "jo",
+                    "expires": "2027-01-04T09:30:00Z", "address": address})
+            })
+            .collect();
+        json!({ "result": rows }).to_string()
+    }
+
+    /// A yard at an address with the two pages, `pg-new`'s drawn in the
+    /// window, its links open where the yard answered for them.
+    fn page_links_open<'a>(
+        yard: &Yard,
+        links: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        let page = fetch::sha256(PAGE_HTML);
+        let (file, image) = ("12".repeat(32), fetch::sha256(&png()));
+        yard.blob(&page, PAGE_HTML);
+        yard.blob(&image, &png());
+        yard.answer("Pages", &page_rows());
+        for id in ["pg-new", "pg-old"] {
+            let bead = page_bead(&page, &image, &file, &[]).replace("pg-new", id);
+            yard.answer_for("Bead", "bead", id, &bead);
+        }
+        yard.answer("LinksOfPage", links);
+        let (web, _) = proved_web();
+        let (view, cx) = pages_drawn_by(yard, web, cx);
+        wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+        cx.simulate_keystrokes("l");
+        (view, cx)
+    }
+
+    /// The links of the page drawn in the window: one whose address the yard
+    /// tells is copied, one without has Take back alone, one is made once
+    /// for one press and copied from the yard's answer, one taken back
+    /// leaves the list, and what the yard refuses or leaves unanswered is
+    /// said where it was asked. All of it holds in the narrowest pane.
+    #[gpui::test]
+    fn a_page_s_outside_links_are_copied_made_and_taken_back(cx: &mut TestAppContext) {
+        let yard = Yard::start_tcp();
+        let (a, b) = (("a", 0, Some("https://out/aaa")), ("b", 1, None));
+        let (view, cx) = page_links_open(&yard, &outside_links(&[a, b]), cx);
+        let link_keys = "page key tab · shift+tab · enter/space";
+        assert!(drawn(cx, "page links open") && drawn(cx, link_keys));
+        let link_keys_bounds = bounds_of(cx, link_keys);
+        let key_bar_bounds = bounds_of(cx, "page keys");
+        assert!(link_keys_bounds.right() <= key_bar_bounds.right());
+        assert_eq!(
+            yard.asked("LinksOfPage")[0],
+            json!({"page": "pg-new", "actor": "jo"})
+        );
+        let said = |key: &str| ui::measured_text(key).0;
+        assert_eq!(said("page link a"), "Follows the current version");
+        assert_eq!(said("page link b"), "Version 1 alone");
+        assert!(drawn(cx, "page link end a") && drawn(cx, "page link end b"));
+        assert!(!drawn(cx, "page link copy b") && !drawn(cx, "page link once"));
+        // Tab reaches the first link action; Enter copies without needing a
+        // pointer in the Pages sheet.
+        cx.simulate_keystrokes("tab");
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.update(|window, cx| view.read(cx).pages.links.first_focused(window)));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(clipboard(cx).as_deref(), Some("https://out/aaa"));
+        assert!(drawn(cx, "page link copy a"));
+        assert_eq!(said("page link copy a"), "Copied");
+        cx.executor().advance_clock(Duration::from_secs(2));
+        assert!(drawn(cx, "page link copy a"));
+        assert_eq!(said("page link copy a"), "Copy");
+        // Tab passes through both row controls and the version picker before
+        // reaching the duration choices; Space uses the focused one.
+        cx.simulate_keystrokes("tab tab tab tab tab tab");
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("space");
+
+        // The form, on version 1 for 30 days, from a yard that tells the
+        // address as it makes the link and no other time.
+        click_on(cx, "page link version");
+        wait(cx, "the versions", |cx| drawn(cx, "page link version 1"));
+        assert!(drawn(cx, "page link version 2"));
+        click_on(cx, "page link version 1");
+        yard.answer(
+            "MakePageLink",
+            r#"{"result": {"id": "c", "version": 1, "by": "jo", "address": "https://out/ccc"}}"#,
+        );
+        yard.answer("LinksOfPage", &outside_links(&[a, b, ("c", 1, None)]));
+        view.update(cx, |v, cx| {
+            v.make_page_link(cx);
+            v.make_page_link(cx);
+        });
+        wait(cx, "the link made", |cx| drawn(cx, "page link once"));
+        assert_eq!(
+            yard.asked("MakePageLink"),
+            [json!({"page": "pg-new", "version": 1, "days": 30, "actor": "jo"})]
+        );
+        click_on(cx, "page link copy c");
+        assert_eq!(clipboard(cx).as_deref(), Some("https://out/ccc"));
+
+        // Every control stands inside the narrowest pane.
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        let link_keys_bounds = bounds_of(cx, link_keys);
+        let key_bar_bounds = bounds_of(cx, "page keys");
+        assert!(
+            link_keys_bounds.right() <= key_bar_bounds.right(),
+            "{link_keys_bounds:?} outside {key_bar_bounds:?}"
+        );
+        let foot = bounds_of(cx, "page foot");
+        for part in [
+            "page links",
+            "page link copy a",
+            "page link end a",
+            "page link end b",
+            "page link version",
+            "page link days 30",
+            "page link make",
+        ] {
+            let at = bounds_of(cx, part);
+            assert!(
+                at.left() >= foot.left() && at.right() <= foot.right(),
+                "{part}: {at:?} outside {foot:?}"
+            );
+        }
+        // The open fold scrolls in what the low window leaves it: the note
+        // box and the keys stay in view under it.
+        let (open, folds) = (
+            bounds_of(cx, "page links open"),
+            bounds_of(cx, "page links"),
+        );
+        assert!(
+            open.size.height > px(60.) && open.bottom() <= folds.top(),
+            "{open:?}"
+        );
+        for part in ["page comment box", "page keys"] {
+            let at = bounds_of(cx, part);
+            assert!(at.bottom() <= px(WINDOW_MIN_H), "{part}: {at:?}");
+        }
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+
+        // A Take back the yard refuses says why at its row, and one it takes
+        // leaves the list, its address with it.
+        yard.answer(
+            "EndPageLink",
+            r#"{"error": {"code": "error", "message": "the yard is busy"}}"#,
+        );
+        click_on(cx, "page link end c");
+        wait(cx, "the refusal", |cx| drawn(cx, "page link end said"));
+        assert_eq!(said("page link end said"), "the yard is busy");
+        assert!(drawn(cx, "page link copy c"));
+        yard.answer("EndPageLink", r#"{"result": {"id": "c"}}"#);
+        yard.answer("LinksOfPage", &outside_links(&[a, b]));
+        click_on(cx, "page link end c");
+        wait(cx, "the link gone", |cx| !drawn(cx, "page link c"));
+        assert!(!drawn(cx, "page link end said") && drawn(cx, "page link a"));
+        assert_eq!(yard.asked("EndPageLink").len(), 2);
+
+        // A making the yard refuses, then one it never answers, which is not
+        // sent again.
+        yard.answer(
+            "MakePageLink",
+            r#"{"error": {"code": "error", "message": "the yard has no edge"}}"#,
+        );
+        view.update(cx, |v, cx| v.make_page_link(cx));
+        wait(cx, "the refusal", |cx| drawn(cx, "page link make said"));
+        assert_eq!(said("page link make said"), "the yard has no edge");
+        yard.answer_nothing("MakePageLink");
+        view.update(cx, |v, cx| v.make_page_link(cx));
+        wait(cx, "no answer", |cx| {
+            drawn(cx, "page link make said")
+                && ui::measured_text("page link make said").0
+                    == "The yard did not answer. If a new link is in the list, take it back."
+        });
+        assert_eq!(yard.asked("MakePageLink").len(), 3);
+    }
+
+    /// A page left while its link is being made keeps nothing of the answer,
+    /// and a sheet shut lets go of every address: opened again, the page has
+    /// what the yard's list tells.
+    #[gpui::test]
+    fn a_page_left_keeps_no_outside_link(cx: &mut TestAppContext) {
+        let yard = Yard::start_tcp();
+        let (view, cx) = page_links_open(&yard, &outside_links(&[]), cx);
+        assert!(drawn(cx, "page links none") && drawn(cx, "page link form"));
+        yard.answer(
+            "MakePageLink",
+            r#"{"result": {"id": "c", "address": "https://out/ccc"}}"#,
+        );
+        yard.answer_for("LinksOfPage", "page", "pg-old", &outside_links(&[]));
+        yard.answer("LinksOfPage", &outside_links(&[("c", 0, None)]));
+        view.update(cx, |v, cx| {
+            v.make_page_link(cx);
+            v.open_page("pg-old".into(), cx);
+        });
+        wait(cx, "the other page's links", |cx| {
+            yard.asked("MakePageLink").len() == 1 && drawn(cx, "page links none")
+        });
+        assert_eq!(view.read_with(cx, |v, _| v.page_links_count()), Some(0));
+        view.update(cx, |v, cx| v.open_page("pg-new".into(), cx));
+        wait(cx, "its link listed", |cx| drawn(cx, "page link c"));
+        assert!(!drawn(cx, "page link copy c"));
+
+        // Made and kept while the page is open, gone with the sheet.
+        view.update(cx, |v, cx| v.make_page_link(cx));
+        wait(cx, "the address", |cx| drawn(cx, "page link once"));
+        view.update_in(cx, |v, window, cx| v.toggle_pages(window, cx));
+        assert!(!drawn(cx, "page foot"));
+        view.update_in(cx, |v, window, cx| v.toggle_pages(window, cx));
+        wait(cx, "its link listed", |cx| drawn(cx, "page link c"));
+        assert!(!drawn(cx, "page link copy c") && !drawn(cx, "page link once"));
+    }
+
+    /// Where the yard has no such call or refuses the reader, no part of the
+    /// links stands, and its key does nothing; a window on the yard's own
+    /// machine does not ask.
+    #[gpui::test]
+    fn a_yard_that_tells_no_outside_links_shows_no_part(cx: &mut TestAppContext) {
+        let refused = |code: &str, message: &str| {
+            json!({"error": {"code": code, "message": message}}).to_string()
+        };
+        for (near, links) in [
+            (false, refused("error", "no such method LinksOfPage")),
+            (false, refused("not-found", "page pg-new: not found")),
+            (true, outside_links(&[("a", 0, Some("https://out/aaa"))])),
+        ] {
+            let yard = match near {
+                true => Yard::start(),
+                false => Yard::start_tcp(),
+            };
+            // Windows has no socket: the yard here is at an address there.
+            if near && yard.client().is_remote() {
+                continue;
+            }
+            let (view, cx) = page_links_open(&yard, &links, cx);
+            assert_eq!(yard.asked("LinksOfPage").is_empty(), near);
+            for part in ["page links", "page links open", "page key l"] {
+                assert!(!drawn(cx, part), "{part}: {links}");
+            }
+            assert!(!view.read_with(cx, |v, _| v.pages.links_open), "{links}");
         }
     }
 
