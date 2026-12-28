@@ -9633,6 +9633,52 @@ yardr.dev
             assert_eq!(frame.size.width, px(156.), "{hash}");
             assert_eq!(frame.size.height, px(96.), "{hash}");
         }
+        // With a file on the note as well, the pictures stand at the right
+        // of its words where there is room for both, and in the narrowest
+        // window under the file's row, so that the words keep their width.
+        let paper = "ef".repeat(32);
+        no_crew["result"]["notes"][0]["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(
+                json!({"hash": paper, "type": "application/pdf", "bytes": 900,
+                       "name": "figures.pdf"}),
+            );
+        let bead = serde_json::from_value::<crate::api::Bead>(no_crew["result"].clone()).unwrap();
+        view.update(cx, |v, cx| {
+            v.model.as_mut().unwrap().bead_loaded(bead);
+            cx.notify();
+        });
+        for (wide, high) in [(1280., 800.), (WINDOW_MIN, WINDOW_MIN_H)] {
+            cx.simulate_resize(gpui::size(px(wide), px(high)));
+            let words = bounds_of(cx, "thread note bead-a 0");
+            let row = bounds_of(cx, &format!("file row {paper}"));
+            let frame = bounds_of(cx, &format!("thread image {held}"));
+            let pane = bounds_of(cx, "decide pane");
+            if wide == WINDOW_MIN {
+                assert!(frame.top() >= row.bottom(), "{frame:?} {row:?}");
+            } else {
+                assert!(frame.left() >= words.right(), "{frame:?} {words:?}");
+                assert_eq!(frame.top(), words.top());
+            }
+            // The narrowest pane's 290, less its gutters, the activity's
+            // padding, the day column and the timeline.
+            assert!(words.size.width >= px(130.), "{wide}: {words:?}");
+            assert!(
+                frame.size.width <= words.size.width,
+                "{wide}: {frame:?} {words:?}"
+            );
+            assert!(
+                (frame.size.width / px(metrics::THREAD_PIC_W)
+                    - frame.size.height / px(metrics::THREAD_PIC_H))
+                .abs()
+                    < 0.01,
+                "{wide}: {frame:?}"
+            );
+            for part in [words, row, frame] {
+                assert!(part.right() <= pane.right(), "{wide}: {part:?} {pane:?}");
+            }
+        }
         // One key expands it: the same images stand in the bead whole
         // too, and no second ask goes for them.
         view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));

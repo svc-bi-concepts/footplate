@@ -429,8 +429,9 @@ pub(crate) const LETTER_GUTTER: f32 = 3.5;
 /// it shows or not, so that nothing moves as the pointer comes and goes.
 pub(crate) const LETTER_ACTIONS: f32 = 26.;
 
-/// A thread picture's frame, in pixels: the board's 156 by 96, with the
-/// control's radius and the strong border, the image scaled inside it.
+/// A thread picture's maximum frame, in pixels: the board's 156 by 96,
+/// shrinking to its column while keeping the ratio, with the control's
+/// radius and strong border, the image scaled inside it.
 pub(crate) const THREAD_PIC_W: f32 = 156.;
 pub(crate) const THREAD_PIC_H: f32 = 96.;
 
@@ -439,7 +440,9 @@ pub(crate) const THREAD_PIC_H: f32 = 96.;
 /// no less than `ASK_TILE_MIN`, so that a pane too narrow for two stands
 /// them one to a row. A picture stands in a frame `ASK_PIC_H` high, the
 /// image scaled inside it, and a text in a box no higher than
-/// `ASK_TEXT_H`, which scrolls past it.
+/// `ASK_TEXT_H`, which scrolls past it. A note's words in the activity feed
+/// ask for `ASK_TILE_MIN` too, where its pictures stand beside them: with
+/// less left, the pictures go under the words.
 pub(crate) const ASK_TILE_MIN: f32 = 200.;
 pub(crate) const ASK_PIC_H: f32 = 160.;
 pub(crate) const ASK_TEXT_H: f32 = 240.;

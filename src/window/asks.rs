@@ -3450,9 +3450,9 @@ impl Footplate {
     /// day in a column at the left, on the first note of that day (Today,
     /// Yesterday, 21 Nov), its dot on the line that runs on to the next
     /// note's, who wrote it and when, then its words, its pages and files as
-    /// their own rows under them and its pictures beside them in their
-    /// frames. A note's words select and copy as a card's do, under their
-    /// own keys.
+    /// their own rows under them and its pictures in their frames, beside
+    /// them or, where the pane has no room for both, under them. A note's
+    /// words select and copy as a card's do, under their own keys.
     pub(crate) fn activity_feed(
         &self,
         detail: &DecisionDetail,
@@ -3512,11 +3512,18 @@ impl Footplate {
             if once {
                 words = words.child(self.note_view_sentence(ix, palette));
             }
-            let mut row = div().flex().gap_4().child(words.flex_1().min_w_0());
+            // The least width is a basis and no minimum: the narrowest pane
+            // leaves the words less, and they would run past it.
+            let mut row = div()
+                .flex()
+                .flex_wrap()
+                .gap_4()
+                .child(words.flex_1().flex_basis(px(ASK_TILE_MIN)).min_w_0());
             if !images.is_empty() {
                 let mut pics = div()
                     .flex_none()
-                    .w(px(THREAD_PIC_W))
+                    .w_full()
+                    .max_w(px(THREAD_PIC_W))
                     .flex()
                     .flex_col()
                     .gap_2();
@@ -3630,12 +3637,13 @@ impl Footplate {
                 .child(label)
                 .into_any_element();
         }
-        // The frame the thread's picture stands in, with its border and
-        // ground: the image scaled inside it, or the words for why no
-        // image stands there.
+        // The frame the thread's picture stands in, at most 156 by 96,
+        // shrinking with its column while keeping its ratio. The image is
+        // scaled inside it, or words say why none stands there.
         let frame = div()
-            .w(px(THREAD_PIC_W))
-            .h(px(THREAD_PIC_H))
+            .w_full()
+            .max_w(px(THREAD_PIC_W))
+            .aspect_ratio(THREAD_PIC_W / THREAD_PIC_H)
             .flex_none()
             .rounded(px(RADIUS_CONTROL))
             .border_1()

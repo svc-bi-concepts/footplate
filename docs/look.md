@@ -114,8 +114,9 @@ and the frame stay in pixels.
 - A Decide head's stage dots are 8 (`ROW_LAMP`) with 14px ties
   (`STAGE_TIE`) between them, and the stage named beside them in the
   meta role.
-- A thread picture stands in a 156 by 96 frame (`THREAD_PIC_W`,
-  `THREAD_PIC_H`), the control's radius, the strong border, the side
+- A thread picture stands in a frame no larger than 156 by 96
+  (`THREAD_PIC_W`, `THREAD_PIC_H`), shrinking to its column while keeping
+  the ratio, with the control's radius, the strong border and the side
   ground, the image scaled inside it.
 - A mail's pictures stand as square tiles 144 a side (`PICTURE_TILE`),
   three to a row at the window's usual width, 8 between, on the side
