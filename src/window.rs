@@ -48162,6 +48162,11 @@ yardr.dev
             .unwrap();
         let env = env_on(&near, &file);
         let (view, cx) = watching_at(env, &file, cx);
+        // The chip is drawn once this machine's yard is open; the hosted
+        // one is followed on a thread of its own and may answer first.
+        wait(cx, "this machine's yard", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
         wait(cx, "what waits in the hosted yard", |cx| {
             state_of(&view, cx, "south") == "1 mail"
         });
