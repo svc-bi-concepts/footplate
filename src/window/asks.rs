@@ -261,16 +261,16 @@ impl Footplate {
                     .and_then(|m| m.current_ask())
                     .is_some_and(|current| Some(&current) == self.declining.as_ref());
                 if asking {
-                    "Why decline? Enter sends, esc leaves".to_string()
+                    "Why? Enter sends, esc leaves".to_string()
                 } else if self.current_options_empty() {
-                    "Words wanted: Enter sends the answer (i)".to_string()
+                    "Words wanted: Enter sends (i)".to_string()
                 } else if self.current_foreign() {
                     // The yard refuses a plain note on another yard's
                     // bead: words go with a pick, and talking to the asker
                     // is "ask about this" below.
                     "Words with the pick (i)".to_string()
                 } else {
-                    "Words with the pick, or alone as a note (i)".to_string()
+                    "With the pick, or a note (i)".to_string()
                 }
             }
             Some(Selected::Decided(_, _)) => "Words with the pick".to_string(),

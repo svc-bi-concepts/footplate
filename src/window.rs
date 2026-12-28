@@ -11775,7 +11775,7 @@ yardr.dev
             "pg-new",
             &json!({"result": {"id": "pg-new",
                 "title": "The quarterly plan for every depot of the yard, with its figures and the notes on each",
-                "notes": notes, "page_from": "bead-src"}})
+                "notes": notes, "page_from": "footplate-1wmf"}})
             .to_string(),
         );
         let (web, _seen) = proved_web();
@@ -11818,6 +11818,22 @@ yardr.dev
                 assert_eq!(fit, pages::VERSIONS_SHOWN);
             }
         }
+        // The bead a page came from gives way where the line runs out in it,
+        // as words and, once there is a web view, as a link. With eight
+        // versions beside it and the test's wide letters that is at 912.
+        let whole = bounds_of(cx, "page from").size.width;
+        cx.simulate_resize(gpui::size(px(912.), px(800.)));
+        for link in [false, true] {
+            if link {
+                set_view(&view, cx, &view_up());
+            }
+            let (about, from) = (bounds_of(cx, "page about"), bounds_of(cx, "page from"));
+            assert!(from.size.width > px(0.) && from.size.width < whole);
+            assert!(from.right() <= about.right(), "{from:?} {about:?}");
+        }
+        let said = ui::measured_text("page from").0;
+        assert!(said.starts_with("foot") && said.ends_with('…'), "{said}");
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         // "older…" opens every version in the foot, any picked on a press.
         click_on(cx, "page older");
         assert!(drawn(cx, "page versions open"));
@@ -13000,7 +13016,8 @@ yardr.dev
     /// The pictures of one letter stand as equal square tiles whatever their
     /// shapes, in rows that wrap inside the letter, before their bytes are
     /// there and after, with the letter's other files under them: another's
-    /// letter and the person's own alike.
+    /// letter and the person's own alike. In the narrowest window a file's
+    /// row still ends inside its letter, whatever its name.
     #[gpui::test]
     fn a_letter_s_pictures_stand_as_equal_tiles_that_wrap(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -13014,6 +13031,13 @@ yardr.dev
                 .collect()
         };
         let page = |letter: &str| format!("{letter}f").repeat(32);
+        // And two files, one of whose names has no space to wrap at.
+        let named = |letter: &str| {
+            [
+                (format!("{letter}d").repeat(32), "figures 2026.pdf".into()),
+                (format!("{letter}e").repeat(32), "w".repeat(60)),
+            ]
+        };
         let files = |letter: &str| {
             let mut files: Vec<_> = hashes(letter)
                 .iter()
@@ -13023,6 +13047,9 @@ yardr.dev
                 1,
                 json!({"hash": page(letter), "type": "text/html", "bytes": 900}),
             );
+            files.extend(named(letter).map(|(hash, name)| {
+                json!({"hash": hash, "type": "application/pdf", "bytes": 900, "name": name})
+            }));
             files
         };
         for letter in ["a", "b"] {
@@ -13088,6 +13115,22 @@ yardr.dev
                     gpui::size(px(PICTURE_TILE), px(PICTURE_TILE)),
                     "a failed picture keeps its tile"
                 );
+            }
+        }
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(1800.)));
+        let list = view.read_with(cx, |v, _| v.mail.viewport_bounds());
+        let line = cx.update(|window, _| window.line_height());
+        for (letter, held) in [
+            ("a", list),
+            ("b", bounds_of(cx, "bubble 13").intersect(&list)),
+        ] {
+            for (hash, name) in named(letter) {
+                let row = bounds_of(cx, &format!("file row {hash}"));
+                let label = bounds_of(cx, &format!("file label {hash}"));
+                assert!(label.right() <= row.right(), "{name}: {label:?} {row:?}");
+                assert!(row.right() <= held.right(), "{name}: {row:?} {held:?}");
+                // It wraps in the letter's width, not a letter to a line.
+                assert!(label.size.height <= line * 4., "{name}: {label:?}");
             }
         }
     }
@@ -18106,10 +18149,7 @@ yardr.dev
         // The control stands beside Later and Decline, and the words field
         // still takes a note alone.
         assert!(drawn(cx, "ask bead-a 3"));
-        assert_eq!(
-            placeholder(&view, cx),
-            "Words with the pick, or alone as a note (i)"
-        );
+        assert_eq!(placeholder(&view, cx), "With the pick, or a note (i)");
 
         // The `a` key opens the yardmaster with the card named first in
         // the draft, the caret on the empty line after it. Nothing is
@@ -18292,10 +18332,7 @@ yardr.dev
         assert!(!drawn(cx, "ask bead-u 3"));
         assert!(drawn(cx, "ask unreachable bead-u 3"));
         assert!(drawn(cx, "send bead-u 3"));
-        assert_eq!(
-            placeholder(&view, cx),
-            "Words with the pick, or alone as a note (i)"
-        );
+        assert_eq!(placeholder(&view, cx), "With the pick, or a note (i)");
 
         // The key says so too, and opens no conversation: the card stays
         // open.

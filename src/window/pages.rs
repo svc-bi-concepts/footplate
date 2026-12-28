@@ -2020,8 +2020,9 @@ impl Footplate {
             .text_size(rems(TYPE_META))
             .text_color(palette.faint)
             .child(
-                // Each part keeps its width: the line is cut at its end,
-                // where the head runs out, never at its start.
+                // Each part keeps its width but the last, the bead it came
+                // from, which gives way: the line is cut at its end, where
+                // the head runs out, never at its start.
                 div()
                     .debug_selector(|| "page for".to_string())
                     .flex_none()
@@ -2040,7 +2041,7 @@ impl Footplate {
                 Some(url) => {
                     let open = self.means.open.clone();
                     about.child(
-                        div().flex_none().child(
+                        div().min_w_0().truncate().child(
                             kit_link("page from".to_string(), page.page_from.clone())
                                 .on_click(move |_, _, cx| (open)(&url, cx)),
                         ),
@@ -2049,7 +2050,8 @@ impl Footplate {
                 None => about.child(
                     div()
                         .debug_selector(|| "page from".to_string())
-                        .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .child(page.page_from.clone()),
                 ),
             };

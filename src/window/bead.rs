@@ -2132,7 +2132,11 @@ impl Footplate {
             .gap_2()
             .text_sm()
             .debug_selector(move || format!("{what} row {hash}"))
-            .child(div().text_color(palette.faint).child(label))
+            .child(row_sentence(
+                format!("{what} label {}", file.hash),
+                label,
+                palette,
+            ))
             .children(self.play_link(file, palette, cx))
             .children(self.open_link(file, palette, cx))
             .children(self.save_link(what, file, cx))
