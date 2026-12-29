@@ -370,25 +370,38 @@ pub(crate) fn can_sign_in(kind: &ProviderKind) -> bool {
 /// on once every one is paused, and with it Remove sign-in where the kind is
 /// signed in. A kind no group runs is off too, as the yard counts it, so it
 /// offers Remove sign-in alone; it has nothing to turn on or off. A crew
-/// member that runs the kind does not hold either back: the yard refuses
-/// Turn off and Remove sign-in in one line that says which member to move,
-/// and the row shows it.
+/// member that runs the kind does not hold either back: Turn off pauses the
+/// groups and the crew goes on, which the band says ([`crew_goes_on`]), and
+/// the yard refuses Remove sign-in in one line that says which member to
+/// move, which the row shows.
 pub(crate) fn menu_steps(kind: &ProviderKind, status: &ProviderStatus) -> Vec<ProviderStep> {
-    let paused = |group: &ProviderUse| {
+    let groups: Vec<String> = kind.groups.iter().map(|group| group.name.clone()).collect();
+    menu_steps_for(kind, status, &groups)
+}
+
+/// The steps a band offers for the groups of `kind` that burn its provider.
+/// Removing a sign-in still needs every group of the kind paused.
+fn menu_steps_for(
+    kind: &ProviderKind,
+    status: &ProviderStatus,
+    groups: &[String],
+) -> Vec<ProviderStep> {
+    let paused = |name: &str| {
         status
             .paused
             .iter()
-            .any(|paused| paused.group == group.name && paused.kind == kind.kind)
+            .any(|paused| paused.group == name && paused.kind == kind.kind)
     };
-    let off = kind.groups.iter().all(paused);
+    let off = groups.iter().all(|group| paused(group));
+    let kind_off = kind.groups.iter().all(|group| paused(&group.name));
     let mut steps = Vec::new();
-    if !kind.groups.is_empty() {
+    if !groups.is_empty() {
         steps.push(match off {
             true => ProviderStep::On,
             false => ProviderStep::Off,
         });
     }
-    if off && !kind.signed_in.is_empty() {
+    if kind_off && !kind.signed_in.is_empty() {
         steps.push(ProviderStep::Remove);
     }
     steps
@@ -1227,6 +1240,8 @@ pub(crate) struct Ledger<'a> {
 pub(crate) struct BandActs {
     pub key: String,
     pub groups: Vec<String>,
+    /// The groups each kind's turn names, as counted by this provider band.
+    pub step_groups: Vec<(String, Vec<String>)>,
     pub switch: Option<(String, bool)>,
     pub turns: Vec<(String, String, bool)>,
     pub sign_ins: Vec<(String, String)>,
@@ -1234,6 +1249,29 @@ pub(crate) struct BandActs {
 }
 
 impl BandActs {
+    /// The group names a turn of `kind` sends to the yard.
+    pub fn groups_for(&self, kind: &str) -> Option<&[String]> {
+        self.step_groups
+            .iter()
+            .find(|(held, _)| held == kind)
+            .map(|(_, groups)| groups.as_slice())
+    }
+
+    /// Whether a kind's groups in this band are all paused.
+    fn off(&self, kind: &str) -> bool {
+        self.switch
+            .as_ref()
+            .filter(|(held, _)| held == kind)
+            .map(|(_, on)| !on)
+            .or_else(|| {
+                self.turns
+                    .iter()
+                    .find(|(held, _, _)| held == kind)
+                    .map(|(_, _, on)| !on)
+            })
+            .unwrap_or(false)
+    }
+
     /// Whether the band holds `kind`, for its switch, its turns or its
     /// removes.
     fn holds(&self, kind: &str) -> bool {
@@ -1243,17 +1281,50 @@ impl BandActs {
     }
 }
 
-/// The groups of `kind` that burn the provider of `block`, as
-/// [`band_uses`] counts them.
-fn block_groups<'a>(block: &Block<'_>, kind: &'a ProviderKind) -> Vec<&'a str> {
-    kind.groups
-        .iter()
+/// Whether a refused step belongs to this provider band. Off and on carry
+/// the band's group names; kind-level steps belong on every band of the kind.
+fn failed_here(
+    failed: Option<(&str, ProviderStep, &[String], &str)>,
+    kinds: &[&ProviderKind],
+    band: Option<&BandActs>,
+) -> bool {
+    let Some((kind, step, groups, _)) = failed else {
+        return false;
+    };
+    if !kinds.iter().any(|held| held.kind == kind) {
+        return false;
+    }
+    if matches!(step, ProviderStep::Off | ProviderStep::On) && !groups.is_empty() {
+        return band
+            .and_then(|band| band.groups_for(kind))
+            .is_some_and(|held| held == groups);
+    }
+    true
+}
+
+/// Of `uses`, a kind's groups or its crew, the names of those that burn the
+/// provider of `block`, as [`band_uses`] counts them.
+fn block_names<'a>(block: &Block<'_>, uses: &'a [ProviderUse]) -> Vec<&'a str> {
+    uses.iter()
         .filter(|used| match block.key {
             Key::Word(word) => used.provider == word,
             Key::Maker(_) | Key::Kind(_) => used.provider.is_empty(),
         })
         .map(|used| used.name.as_str())
         .collect()
+}
+
+/// What a band says of a kind of it that is turned off while crew of the
+/// band run it: `off \u{b7} yardmaster still runs on it`, since off pauses
+/// groups and no crew member. None where no crew does.
+pub(crate) fn crew_goes_on(block: &Block<'_>, kind: &ProviderKind) -> Option<String> {
+    let crew = block_names(block, &kind.crew);
+    let run = match crew.len() {
+        0 => return None,
+        1 => "runs",
+        _ => "run",
+    };
+    Some(format!("off \u{b7} {} still {run} on it", crew.join(", ")))
 }
 
 /// The acts of every band the keys walk, in the page's order: a band for
@@ -1266,8 +1337,8 @@ fn block_groups<'a>(block: &Block<'_>, kind: &'a ProviderKind) -> Vec<&'a str> {
 /// sign-in can go ([`menu_steps`]) has its Remove item.
 pub(crate) fn band_acts(providers: &Providers, status: Option<&ProviderStatus>) -> Vec<BandActs> {
     let shown = blocks(providers);
-    let menu = |kind: &ProviderKind| match (kind.installed, status) {
-        (Some(_), Some(status)) => menu_steps(kind, status),
+    let menu = |kind: &ProviderKind, groups: &[String]| match (kind.installed, status) {
+        (Some(_), Some(status)) => menu_steps_for(kind, status, groups),
         _ => Vec::new(),
     };
     let mut acts: Vec<BandActs> = shown
@@ -1276,6 +1347,7 @@ pub(crate) fn band_acts(providers: &Providers, status: Option<&ProviderStatus>) 
             let mut band = BandActs {
                 key: format!("block {}", block.id()),
                 groups: Vec::new(),
+                step_groups: Vec::new(),
                 switch: None,
                 turns: Vec::new(),
                 sign_ins: Vec::new(),
@@ -1286,12 +1358,17 @@ pub(crate) fn band_acts(providers: &Providers, status: Option<&ProviderStatus>) 
                     band.sign_ins
                         .push((kind.kind.clone(), label(kind).to_string()));
                 }
-                for name in block_groups(block, kind) {
+                let groups: Vec<String> = block_names(block, &kind.groups)
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect();
+                band.step_groups.push((kind.kind.clone(), groups.clone()));
+                for name in &groups {
                     if !band.groups.iter().any(|held| held == name) {
-                        band.groups.push(name.to_string());
+                        band.groups.push(name.clone());
                     }
                 }
-                for step in menu(kind) {
+                for step in menu(kind, &groups) {
                     let on = step == ProviderStep::Off;
                     match step {
                         ProviderStep::Off | ProviderStep::On if block.kinds.len() == 1 => {
@@ -1315,10 +1392,11 @@ pub(crate) fn band_acts(providers: &Providers, status: Option<&ProviderStatus>) 
         BandActs {
             key: format!("offer {}", kind.kind),
             groups: Vec::new(),
+            step_groups: Vec::new(),
             switch: None,
             turns: Vec::new(),
             sign_ins: Vec::new(),
-            removes: menu(kind)
+            removes: menu(kind, &[])
                 .into_iter()
                 .filter(|step| *step == ProviderStep::Remove)
                 .map(|_| (kind.kind.clone(), label(kind).to_string()))
@@ -1389,20 +1467,12 @@ pub(crate) fn band_uses(block: &Block<'_>, paused: &[&str]) -> String {
     let groups: Vec<&str> = block
         .kinds
         .iter()
-        .flat_map(|kind| block_groups(block, kind))
+        .flat_map(|kind| block_names(block, &kind.groups))
         .collect();
     let crew: usize = block
         .kinds
         .iter()
-        .map(|kind| {
-            kind.crew
-                .iter()
-                .filter(|used| match block.key {
-                    Key::Word(word) => used.provider == word,
-                    Key::Maker(_) | Key::Kind(_) => used.provider.is_empty(),
-                })
-                .count()
-        })
+        .map(|kind| block_names(block, &kind.crew).len())
         .sum();
     let held = groups.iter().filter(|name| paused.contains(name)).count();
     match (groups.len(), held) {
@@ -1427,6 +1497,13 @@ enum Extra {
     /// The kind is signed in and no stage uses it: a line and a way to
     /// Build. `label` names it where the band has several kinds.
     Unstaged { kind: String, label: Option<String> },
+    /// The kind is turned off and crew run it still ([`crew_goes_on`]).
+    /// `label` as above.
+    CrewOn {
+        kind: String,
+        label: Option<String>,
+        words: String,
+    },
 }
 
 impl<'a> Ledger<'a> {
@@ -1658,7 +1735,7 @@ fn step_control(
             ProviderStep::Remove => this.confirm_remove(&named, cx),
             _ => {
                 this.next_provider_act();
-                this.change(cx, |m| m.provider_step(&named, step));
+                this.change(cx, |m| m.provider_step(&named, step, &[]));
             }
         }))
         .into_any_element()
@@ -1703,6 +1780,7 @@ pub(crate) fn provider_menu_entries(
     let mut need_sep = !entries.is_empty();
     for (kind, label, on) in &acts.turns {
         let (kind, on) = (kind.clone(), *on);
+        let groups = acts.groups_for(&kind).unwrap_or_default().to_vec();
         let step = if on {
             ProviderStep::Off
         } else {
@@ -1716,7 +1794,7 @@ pub(crate) fn provider_menu_entries(
             separated,
             danger: false,
             disabled: out,
-            act: Box::new(move |this, _, cx| this.pull_provider(&kind, !on, cx)),
+            act: Box::new(move |this, _, cx| this.pull_provider(&kind, &groups, !on, cx)),
             more: MenuMore::default(),
         });
     }
@@ -1782,17 +1860,19 @@ fn confirm_panel(kind: &str, label: &str, palette: Palette, cx: &mut Context<Foo
     )
 }
 
-/// The quiet line of a kind signed in and on that no stage uses:
-/// `no stage uses it yet`, plain words with nowhere to go.
-fn unstaged_line(kind: &str, label: Option<&str>, palette: Palette) -> AnyElement {
+/// A quiet line of one kind of a band, plain words with nowhere to go:
+/// `no stage uses it yet` for one signed in and on, or the crew that goes on
+/// under one turned off; the kind's label before it where it is given.
+fn kind_line(selector: String, label: Option<&str>, words: &str, palette: Palette) -> AnyElement {
     let words = match label {
-        Some(label) => format!("{label}: {UNSTAGED}"),
-        None => UNSTAGED.to_string(),
+        Some(label) => format!("{label}: {words}"),
+        None => words.to_string(),
     };
-    let selector = format!("providers unstaged {kind}");
     div()
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .child(text_measured(&selector, words))
         .debug_selector(move || selector.clone())
-        .child(meta_line(words, palette))
         .into_any_element()
 }
 
@@ -1821,7 +1901,12 @@ fn extras_drawn(
                 );
             }
             Extra::Unstaged { kind, label } => {
-                lines.push(unstaged_line(kind, label.as_deref(), palette))
+                let selector = format!("providers unstaged {kind}");
+                lines.push(kind_line(selector, label.as_deref(), UNSTAGED, palette))
+            }
+            Extra::CrewOn { kind, label, words } => {
+                let selector = format!("providers crew on {kind}");
+                lines.push(kind_line(selector, label.as_deref(), words, palette))
             }
         }
     }
@@ -1980,7 +2065,12 @@ fn offer_steps(offer: &Offer<'_>, palette: Palette) -> Div {
             )
         })
         .when(state.next.is_none() && state.unstaged, |el| {
-            el.child(unstaged_line(kind, None, palette))
+            el.child(kind_line(
+                format!("providers unstaged {kind}"),
+                None,
+                UNSTAGED,
+                palette,
+            ))
         })
 }
 
@@ -2167,16 +2257,17 @@ fn lamp_cell(state: Lamp, selector: String, palette: Palette) -> Div {
 }
 
 /// What the page keeps of its acts, for the bands it draws: the band whose
-/// menu stands open, the kind whose Remove asks, the kind whose last step
-/// failed with the step and the yard's words, the kind pulled and its way,
+/// menu stands open, the kind whose Remove asks, the kind and groups whose
+/// last step failed with the step and the yard's words, the kind and groups
+/// pulled and their way,
 /// the band the keys walked to, and whether a step is out.
 pub(crate) struct PageActs<'a> {
     pub open: Option<&'a str>,
     pub menu: Option<&'a Entity<PopupMenu>>,
     pub spots: &'a PanelSpots,
     pub confirm: Option<&'a str>,
-    pub failed: Option<(&'a str, ProviderStep, &'a str)>,
-    pub pulled: Option<&'a (String, bool)>,
+    pub failed: Option<(&'a str, ProviderStep, &'a [String], &'a str)>,
+    pub pulled: Option<&'a (String, Vec<String>, bool)>,
     pub focused: Option<&'a str>,
 }
 
@@ -2228,9 +2319,15 @@ impl Footplate {
 
     /// A pull of a band's switch, or a band of several kinds' Turn off or
     /// Turn on: the switch stands as pulled at once, and the yard is asked
-    /// to turn the kind off or on, with no card and no question. Nothing
-    /// while a step is out, or where the model asks nothing.
-    pub(crate) fn pull_provider(&mut self, kind: &str, on: bool, cx: &mut Context<Self>) {
+    /// to turn the groups this band counts, with no card and no question.
+    /// Nothing while a step is out, or where the model asks nothing.
+    pub(crate) fn pull_provider(
+        &mut self,
+        kind: &str,
+        groups: &[String],
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.next_provider_act();
         if self.providers_pulled.is_some() {
             cx.notify();
@@ -2240,9 +2337,10 @@ impl Footplate {
             true => ProviderStep::On,
             false => ProviderStep::Off,
         };
-        let effects = (self.model.as_mut()).map_or_else(Vec::new, |m| m.provider_step(kind, step));
+        let effects =
+            (self.model.as_mut()).map_or_else(Vec::new, |m| m.provider_step(kind, step, groups));
         if !effects.is_empty() {
-            self.providers_pulled = Some((kind.to_string(), on));
+            self.providers_pulled = Some((kind.to_string(), groups.to_vec(), on));
             self.change(cx, move |_| effects);
         }
         cx.notify();
@@ -2256,6 +2354,7 @@ impl Footplate {
         session: u64,
         kind: &str,
         step: ProviderStep,
+        groups: &[String],
         refused: bool,
         cx: &mut Context<Self>,
     ) {
@@ -2265,12 +2364,12 @@ impl Footplate {
         if self
             .providers_pulled
             .as_ref()
-            .is_some_and(|(out, _)| out == kind)
+            .is_some_and(|(out, _, _)| out == kind)
         {
             self.providers_pulled = None;
         }
         if refused {
-            self.providers_failed = Some((kind.to_string(), step));
+            self.providers_failed = Some((kind.to_string(), step, groups.to_vec()));
         }
         cx.notify();
     }
@@ -2304,7 +2403,9 @@ impl Footplate {
         }
         self.next_provider_act();
         let kind = kind.to_string();
-        self.change(cx, move |m| m.provider_step(&kind, ProviderStep::SignIn));
+        self.change(cx, move |m| {
+            m.provider_step(&kind, ProviderStep::SignIn, &[])
+        });
         cx.notify();
     }
 
@@ -2319,7 +2420,9 @@ impl Footplate {
         }
         self.next_provider_act();
         let kind = kind.to_string();
-        self.change(cx, move |m| m.provider_step(&kind, ProviderStep::Remove));
+        self.change(cx, move |m| {
+            m.provider_step(&kind, ProviderStep::Remove, &[])
+        });
         cx.notify();
     }
 
@@ -2439,6 +2542,7 @@ fn band_end(
         if let (Some(on), Some((kind, _))) = (on, acts.switch.as_ref()) {
             let kind_key = kind.clone();
             let kind = kind.clone();
+            let groups = acts.groups_for(&kind).unwrap_or_default().to_vec();
             let tip = match on {
                 true => "on: pull to turn it off".to_string(),
                 false => "off: pull to turn it on".to_string(),
@@ -2450,7 +2554,7 @@ fn band_end(
                     // tab_stop(false); returning focus keeps Agents keys active
                     // when Tab leaves this entry.
                     window.focus(&this.focus, cx);
-                    this.pull_provider(&kind, !on, cx);
+                    this.pull_provider(&kind, &groups, !on, cx);
                 })
             });
             let switch = switch_control(selector, on, tip, click);
@@ -2545,7 +2649,7 @@ pub(crate) fn providers_available(
     for ((block, needs), band) in blocks.iter().zip(by_block).zip(&acts) {
         // What the band offers of its kinds: "Sign in again" for each whose
         // sign-in was lost, and the line of each signed in that no stage
-        // uses.
+        // uses, or turned off that crew run still.
         let several = block.kinds.len() > 1;
         let mut extras = Vec::new();
         for kind in &block.kinds {
@@ -2564,6 +2668,15 @@ pub(crate) fn providers_available(
                 extras.push(Extra::Unstaged {
                     kind: kind.kind.clone(),
                     label: several.then(|| label(kind).to_string()),
+                });
+            }
+            if band.off(&kind.kind)
+                && let Some(words) = crew_goes_on(block, kind)
+            {
+                extras.push(Extra::CrewOn {
+                    kind: kind.kind.clone(),
+                    label: several.then(|| label(kind).to_string()),
+                    words,
                 });
             }
         }
@@ -2588,8 +2701,14 @@ pub(crate) fn providers_available(
     }
     rows.extend(alone.into_iter().map(|row| (row, None)));
     // The popover of a refused step, for the band that holds its kind.
-    let why_for = |kinds: &[&ProviderKind], cx: &mut Context<Footplate>| -> Option<Div> {
-        let (kind, step, words) = page.failed?;
+    let why_for = |kinds: &[&ProviderKind],
+                   band: Option<&BandActs>,
+                   cx: &mut Context<Footplate>|
+     -> Option<Div> {
+        let (kind, step, _, words) = page.failed?;
+        if !failed_here(page.failed, kinds, band) {
+            return None;
+        }
         let held = kinds.iter().find(|held| held.kind == kind)?;
         Some(why_panel(
             format!("providers {kind}"),
@@ -2617,13 +2736,16 @@ pub(crate) fn providers_available(
                     })
                     .collect(),
             };
-            let failed = page
-                .failed
-                .is_some_and(|(kind, ..)| kinds.iter().any(|held| held.kind == kind));
+            let failed = failed_here(page.failed, &kinds, *band);
             let on = band.and_then(|band| {
                 let (kind, read) = band.switch.as_ref()?;
+                let groups = band.groups_for(kind)?;
                 Some(match page.pulled {
-                    Some((pulled, on)) if pulled == kind => *on,
+                    Some((pulled, pulled_groups, on))
+                        if pulled == kind && pulled_groups.as_slice() == groups =>
+                    {
+                        *on
+                    }
                     _ => *read,
                 })
             });
@@ -2638,7 +2760,7 @@ pub(crate) fn providers_available(
             let state = band_lamp(&row.needs, failed || over, off);
             counts.count(state);
             let (buttons, lines) = extras_drawn(&row.extras, out, palette, cx);
-            let why = why_for(&kinds, cx);
+            let why = why_for(&kinds, *band, cx);
             let focused = band.is_some_and(|band| page.focused == Some(band.key.as_str()));
             let head = row.head.to_string();
             let selector = match (row.block, row.needs.first()) {
@@ -2709,7 +2831,7 @@ pub(crate) fn providers_available(
         let mut bands = div().flex_none().flex().flex_col().gap_1p5();
         for offer in &offers {
             let word = offer.kind.kind.clone();
-            let failed = page.failed.is_some_and(|(kind, ..)| kind == word);
+            let failed = failed_here(page.failed, &[offer.kind], None);
             let needs = !offer.needs.is_empty();
             counts.count(band_lamp(&offer.needs, failed, true));
             let focused = page.focused == Some(format!("offer {word}").as_str());
@@ -2770,7 +2892,7 @@ pub(crate) fn providers_available(
                 )
                 .into_any_element()
             }));
-            let why = why_for(&[offer.kind], cx);
+            let why = why_for(&[offer.kind], None, cx);
             bands = bands.child(
                 shell.child(
                     face()
@@ -3037,12 +3159,13 @@ mod tests {
         assert_eq!(menu_of(&run_by("key", &[]), &[]), [Remove]);
         assert!(menu_of(&run_by("", &[]), &[]).is_empty());
         // A crew member that runs the kind is no group: its groups decide,
-        // and the yard says in a line which member to move.
+        // and it goes on when they are paused.
         let crewed = ProviderKind {
             crew: vec![used("porter", "", "codex")],
             ..run_by("key", &["a"])
         };
         assert_eq!(menu_of(&crewed, &[]), [Off]);
+        assert_eq!(menu_of(&crewed, &["a"]), [On, Remove]);
         // Nothing is said of what is paused before the status is read, and a
         // yard from before the fields serves none of the steps.
         assert!(
@@ -3281,6 +3404,55 @@ mod tests {
         assert_eq!(band_lamp(&[], true, true), Lamp::Failed);
         assert_eq!(band_lamp(&[], false, true), Lamp::Off);
         assert_eq!(band_lamp(&[], false, false), Lamp::Ok);
+
+        // One harness can reach several providers. Each provider band turns
+        // only the groups it counts; a crew-only band has no switch.
+        let split = ProviderKind {
+            kind: "opencode".into(),
+            label: "opencode".into(),
+            installed: Some(true),
+            in_use: true,
+            signed_in: "key".into(),
+            groups: vec![
+                used("builders", "", "zai"),
+                used("reviewers", "", "deepseek"),
+            ],
+            crew: vec![used("yardmaster", "", "crew")],
+            ..Default::default()
+        };
+        let split_providers = Providers {
+            kinds: vec![split],
+            ..Default::default()
+        };
+        let split_status = ProviderStatus {
+            paused: vec![PausedGroup {
+                group: "builders".into(),
+                kind: "opencode".into(),
+            }],
+            ..Default::default()
+        };
+        let split_acts = band_acts(&split_providers, Some(&split_status));
+        assert_eq!(
+            split_acts[0].groups_for("opencode"),
+            Some(["builders".into()].as_slice())
+        );
+        assert_eq!(split_acts[0].switch, Some(("opencode".into(), false)));
+        assert_eq!(
+            split_acts[1].groups_for("opencode"),
+            Some(["reviewers".into()].as_slice())
+        );
+        assert_eq!(split_acts[1].switch, Some(("opencode".into(), true)));
+        assert!(split_acts[2].groups.is_empty() && split_acts[2].switch.is_none());
+        let failed_groups = ["builders".to_string()];
+        let failed = Some((
+            "opencode",
+            ProviderStep::Off,
+            failed_groups.as_slice(),
+            "group builders: not found",
+        ));
+        let split_kind = [&split_providers.kinds[0]];
+        assert!(failed_here(failed, &split_kind, Some(&split_acts[0])));
+        assert!(!failed_here(failed, &split_kind, Some(&split_acts[1])));
     }
 
     /// A kind signed in and on that no route names a group of is unstaged:
@@ -4193,7 +4365,7 @@ mod tests {
     /// provider: by its word for a block of a word, and those that name none
     /// for a block of a maker or of a harness alone; crew alone are crew,
     /// none is nothing, and the paused among them are counted where some
-    /// and not all are.
+    /// and not all are. The crew of its kinds are told by the same rule.
     #[test]
     fn a_band_counts_the_groups_that_burn_its_provider_and_the_paused_among_them() {
         let mut claude = kind("claude", "Claude Code", "Anthropic", true);
@@ -4245,6 +4417,21 @@ mod tests {
         // Some paused: counted; all paused: the lamp says it, not the words.
         assert_eq!(shown(&["g0", "a"])[0].1, "7 groups \u{b7} 2 paused");
         assert_eq!(shown(&["workers", "b", "c"])[1].1, "3 groups");
+
+        // Turned off, a kind's crew of the band go on, each named.
+        let blocks = blocks(&providers);
+        let goes_on =
+            |block: usize, kind: usize| crew_goes_on(&blocks[block], &providers.kinds[kind]);
+        assert_eq!(
+            goes_on(1, 1).as_deref(),
+            Some("off \u{b7} lampman still runs on it")
+        );
+        assert_eq!(
+            goes_on(0, 0).as_deref(),
+            Some("off \u{b7} c0, c1, c2 still run on it")
+        );
+        assert_eq!(goes_on(0, 1), None);
+        assert_eq!(goes_on(0, 2), None);
 
         assert_eq!(counted(1, "group", "groups"), "1 group");
         assert_eq!(counted(9, "group", "groups"), "9 groups");

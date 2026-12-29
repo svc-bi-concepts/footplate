@@ -995,14 +995,14 @@ pub struct Footplate {
     /// The Agent groups page's scroll, which a provider's menu can move to
     /// the first group its band uses.
     agents_groups_scroll: ScrollHandle,
-    /// The Providers twin of `agents_pulled`: the harness kind whose band's
-    /// switch was pulled, and the way, while the yard has not answered.
-    providers_pulled: Option<(String, bool)>,
-    /// The Providers twin of `agents_failed`: the kind whose last step the
-    /// yard refused, and the step, whose band stands red with the popover at
-    /// its switch (or its ⋯) until the next act, esc, or the view shut. The
-    /// yard's words are the model's (`Model::provider_step_refused`).
-    providers_failed: Option<(String, ProviderStep)>,
+    /// The Providers twin of `agents_pulled`: the kind and groups of the
+    /// band's switch, and the way, while the yard has not answered.
+    providers_pulled: Option<(String, Vec<String>, bool)>,
+    /// The Providers twin of `agents_failed`: the kind and groups whose last
+    /// step the yard refused, and the step, whose band stands red with the
+    /// popover at its switch (or its ⋯) until the next act, esc, or the view
+    /// shut. The yard's words are the model's (`Model::provider_step_refused`).
+    providers_failed: Option<(String, ProviderStep, Vec<String>)>,
     /// The kind whose Remove sign-in… popover stands open at its band's ⋯,
     /// asking once, since a removed sign-in cannot be undone. Shut as the
     /// menus are.
@@ -30684,7 +30684,14 @@ yardr.dev
         );
         let statuses = yard.asked("ProviderStatus").len();
         yard.hold_calls("ProviderStep");
-        view.update(cx, |v, cx| v.pull_provider("claude", false, cx));
+        let provider_groups = vec!["builders".to_string()];
+        // Stage the window-made call without running the executor: the
+        // click helper parks it, which would wait for the held call's
+        // timeout. The direct action keeps this pending-state check in one
+        // turn, as the other held-call tests do.
+        view.update(cx, |v, cx| {
+            v.pull_provider("claude", &provider_groups, false, cx);
+        });
         assert!(drawn_untick(cx, "providers switch claude off"));
         // An outstanding step disables Remove too; it must not open a
         // confirmation that would silently submit no second request.
@@ -30692,7 +30699,7 @@ yardr.dev
         assert_eq!(confirm(cx), None);
         assert_eq!(
             view.read_with(cx, |v, _| v.providers_pulled.clone()),
-            Some(("claude".to_string(), false))
+            Some(("claude".to_string(), provider_groups.clone(), false))
         );
         yard.release_calls("ProviderStep");
         wait(cx, "the pull answered", |cx| {
@@ -30700,13 +30707,19 @@ yardr.dev
         });
         assert_eq!(
             yard.asked("ProviderStep").last(),
-            Some(&json!({"kind": "claude", "step": "off", "actor": "jo", "weighed": false}))
+            Some(&json!({"groups": ["builders"], "step": "off", "actor": "jo", "weighed": false}))
         );
         wait(cx, "the status read again", |cx| {
             yard.asked("ProviderStatus").len() > statuses
                 && status_of(&view, cx).is_some_and(|status| status.paused.len() == 1)
         });
         assert!(drawn(cx, "providers switch claude off"));
+        // The yardmaster runs Claude Code and goes on, which the band says.
+        assert!(drawn(cx, "providers crew on claude"));
+        assert_eq!(
+            ui::measured_text("providers crew on claude").0,
+            "off \u{b7} yardmaster still runs on it"
+        );
         assert!(agents_open(&view, cx));
         assert_eq!(
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().current_ask()),
@@ -30721,11 +30734,14 @@ yardr.dev
         click_on(cx, "providers switch claude");
         wait(cx, "the step asked", |_| {
             yard.asked("ProviderStep").last()
-                == Some(&json!({"kind": "claude", "step": "on", "actor": "jo", "weighed": false}))
+                == Some(
+                    &json!({"groups": ["builders"], "step": "on", "actor": "jo", "weighed": false}),
+                )
         });
         wait(cx, "on again", |cx| {
             status_of(&view, cx).is_some_and(|status| status.paused.is_empty())
         });
+        assert!(!drawn(cx, "providers crew on claude"));
         let asked = yard.asked("ProviderStep").len();
 
         // Off, the kind can have its sign-in removed: its ⋯ menu floats over
@@ -30924,7 +30940,7 @@ yardr.dev
         wait(cx, "the refusal", |cx| drawn(cx, "providers claude why"));
         assert_eq!(
             view.read_with(cx, |v, _| v.providers_failed.clone()),
-            Some(("claude".to_string(), ProviderStep::SignIn))
+            Some(("claude".to_string(), ProviderStep::SignIn, Vec::new()))
         );
         assert_eq!(
             view.read_with(cx, |v, _| v
@@ -31043,7 +31059,7 @@ yardr.dev
         wait(cx, "the refusal", |cx| drawn(cx, "providers claude why"));
         assert_eq!(
             view.read_with(cx, |v, _| v.providers_failed.clone()),
-            Some(("claude".to_string(), ProviderStep::SignInAgain))
+            Some(("claude".to_string(), ProviderStep::SignInAgain, Vec::new()))
         );
         assert_eq!(
             view.read_with(cx, |v, _| v
@@ -31055,28 +31071,40 @@ yardr.dev
             Some("Claude Code is being signed in already".to_string())
         );
         assert!(agents_open(&view, cx));
-        // A pull of the band's switch the yard refuses: a crew member runs
-        // the kind. The switch springs back to on as read, the popover says
-        // it stayed on with the yard's words, and esc shuts it, the view
-        // staying.
-        let crew = "Claude Code is run by crew yardmaster: move them to another harness first";
-        yard.answer_once_status(
-            "ProviderStep",
-            200,
-            &json!({"error": {"code": "error", "message": crew}}).to_string(),
-        );
+        // A pull of the band's switch the yard refuses: the group is gone
+        // since. It is not sent again. The switch springs back to on as read,
+        // the popover says it stayed on with the yard's words, and esc shuts
+        // it, the view staying.
+        let refuse = |words: &str| {
+            yard.answer_once_status(
+                "ProviderStep",
+                200,
+                &json!({"error": {"code": "error", "message": words}}).to_string(),
+            )
+        };
+        let gone = "group builders: not found";
+        refuse(gone);
+        let steps = yard.asked("ProviderStep").len();
         click_on(cx, "providers switch claude");
         wait(cx, "the step asked", |_| {
             yard.asked("ProviderStep").last()
-                == Some(&json!({"kind": "claude", "step": "off", "actor": "jo", "weighed": false}))
+                == Some(
+                    &json!({"groups": ["builders"], "step": "off", "actor": "jo", "weighed": false}),
+                )
         });
         wait(cx, "the refusal", |cx| {
             view.read_with(cx, |v, _| {
-                v.model.as_ref().unwrap().provider_step_refused("claude") == Some(crew)
-                    && v.providers_failed == Some(("claude".to_string(), ProviderStep::Off))
+                v.model.as_ref().unwrap().provider_step_refused("claude") == Some(gone)
+                    && v.providers_failed
+                        == Some((
+                            "claude".to_string(),
+                            ProviderStep::Off,
+                            vec!["builders".to_string()],
+                        ))
                     && v.providers_pulled.is_none()
             })
         });
+        assert_eq!(yard.asked("ProviderStep").len(), steps + 1);
         assert!(drawn(cx, "providers claude why words"));
         assert!(drawn(cx, "providers switch claude on"));
         assert_eq!(
@@ -31087,6 +31115,30 @@ yardr.dev
         cx.simulate_keystrokes("escape");
         assert_eq!(view.read_with(cx, |v, _| v.providers_failed.clone()), None);
         assert!(agents_open(&view, cx));
+
+        // A yard from before the groups refuses the argument and is asked once
+        // more, by the kind. Such a yard turns off no kind that crew runs,
+        // and its words stand at the switch.
+        let crew = "Claude Code is run by crew yardmaster: move them to another harness first";
+        refuse(
+            "an argument: ProviderStep has none of that name (it takes kind, step, actor, weighed)",
+        );
+        refuse(crew);
+        let steps = yard.asked("ProviderStep").len();
+        click_on(cx, "providers switch claude");
+        wait(cx, "the refusal by the kind", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().provider_step_refused("claude") == Some(crew)
+            })
+        });
+        assert_eq!(
+            yard.asked("ProviderStep")[steps..],
+            [
+                json!({"groups": ["builders"], "step": "off", "actor": "jo", "weighed": false}),
+                json!({"kind": "claude", "step": "off", "actor": "jo", "weighed": false}),
+            ]
+        );
+        cx.simulate_keystrokes("escape");
 
         // A lost answer may mean the yard did turn the kind off. Re-read its
         // status instead of showing a refusal, and let that read set the
@@ -31106,7 +31158,9 @@ yardr.dev
         click_on(cx, "providers switch claude");
         wait(cx, "the lost step and status read", |cx| {
             yard.asked("ProviderStep").last()
-                == Some(&json!({"kind": "claude", "step": "off", "actor": "jo", "weighed": false}))
+                == Some(
+                    &json!({"groups": ["builders"], "step": "off", "actor": "jo", "weighed": false}),
+                )
                 && yard.asked("ProviderStatus").len() > statuses
                 && status_of(&view, cx).is_some_and(|status| status.paused.len() == 1)
                 && view.read_with(cx, |v, _| v.providers_pulled.is_none())
@@ -33615,7 +33669,7 @@ yardr.dev
         let old_session = view.read_with(cx, |v, _| v.session);
         view.update(cx, |v, _| {
             v.agents_pulled = Some(("builders".to_string(), false));
-            v.providers_pulled = Some(("claude".to_string(), false));
+            v.providers_pulled = Some(("claude".to_string(), vec!["builders".into()], false));
         });
         view.update_in(cx, |v, window, cx| v.switch_to("second home", window, cx));
         assert_eq!(open_yard(&view, cx), "second home");
@@ -33628,7 +33682,7 @@ yardr.dev
         });
         assert_eq!(view.read_with(cx, |v, _| v.agents_pulled.clone()), None);
         view.update(cx, |v, cx| {
-            v.provider_stepped(old_session, "claude", ProviderStep::Off, false, cx)
+            v.provider_stepped(old_session, "claude", ProviderStep::Off, &[], false, cx)
         });
         assert_eq!(view.read_with(cx, |v, _| v.providers_pulled.clone()), None);
     }

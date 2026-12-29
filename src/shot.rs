@@ -1262,7 +1262,7 @@ type HeldProvider = (
 /// harness's kind and label, and its groups with whether each is paused,
 /// so that a shot of the `agents-providers-` states compares with the
 /// frame band for band. Kimi and Muse have every group paused, and so are
-/// off; crew porter runs Codex, which is why the yard refuses to turn it off.
+/// off; crew porter runs Codex, and goes on where it is turned off.
 const HELD_PROVIDERS: [HeldProvider; 6] = [
     (
         "claude",

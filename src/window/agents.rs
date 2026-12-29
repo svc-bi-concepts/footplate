@@ -1807,11 +1807,23 @@ impl Footplate {
             else {
                 return;
             };
+            let Some(groups) = acts
+                .iter()
+                .find(|band| band.key == name)
+                .and_then(|band| band.groups_for(&kind))
+                .map(|groups| groups.to_vec())
+            else {
+                return;
+            };
             let on = match self.providers_pulled.as_ref() {
-                Some((pulled, on)) if *pulled == kind => *on,
+                Some((pulled, pulled_groups, on))
+                    if *pulled == kind && *pulled_groups == groups =>
+                {
+                    *on
+                }
                 _ => read,
             };
-            return self.pull_provider(&kind, !on, cx);
+            return self.pull_provider(&kind, &groups, !on, cx);
         }
         let Some(model) = self.model.as_ref() else {
             return;
@@ -2913,10 +2925,13 @@ impl Footplate {
                         palette,
                     ));
                 }
-                let failed = self.providers_failed.as_ref().and_then(|(kind, step)| {
-                    let words = model.provider_step_refused(kind)?;
-                    Some((kind.as_str(), *step, words))
-                });
+                let failed = self
+                    .providers_failed
+                    .as_ref()
+                    .and_then(|(kind, step, groups)| {
+                        let words = model.provider_step_refused(kind)?;
+                        Some((kind.as_str(), *step, groups.as_slice(), words))
+                    });
                 let (body, counts) = providers_available(
                     body,
                     model,
@@ -4610,7 +4625,7 @@ pub(crate) fn why_panel(
                 let step = next.step;
                 button.on_click(cx.listener(move |this, _, _, cx| {
                     this.next_act();
-                    this.change(cx, |m| m.provider_step(&kind, step));
+                    this.change(cx, |m| m.provider_step(&kind, step, &[]));
                 }))
             }
         }

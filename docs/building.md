@@ -1001,7 +1001,7 @@ groups paused, its band's menu open over the page with Remove sign-in…;
 `agents-providers-refused` and `agents-providers-remove` (the six providers of
 yardr-design's held Providers frame, 585f's `6-held.png`, with Claude over its
 pace and Kimi and Muse off: Muse's ⋯ menu open; Codex's off refused, its
-popover at the switch in the yard's words for a kind crew porter runs; and
+popover at the switch in the yard's words for a group removed since; and
 Kimi's Remove sign-in… popover; shoot them at `SHOT_SIZE=1200x800` beside the
 frame),
 `reactions` (the conversation with

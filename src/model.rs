@@ -1838,8 +1838,13 @@ pub enum Effect {
     /// `ProviderStep` of `kind`: the card of `step`, filed on the yard's
     /// providers journal or the one that stands for it; answered to
     /// [`Model::provider_step_read`]. Made by a press on a Providers row's
-    /// button or on an item of its menu alone, one at a time.
-    ProviderStep { kind: String, step: ProviderStep },
+    /// button or on an item of its menu alone, one at a time. `groups` is
+    /// what off and on turn, by name, and empty for the other steps.
+    ProviderStep {
+        kind: String,
+        step: ProviderStep,
+        groups: Vec<String>,
+    },
     /// `PutGroupSettings` of `group`'s limit alone, over the limit it was
     /// read at (`expect`), and no `weighed`, since a limit alone is not
     /// weighty; answered to [`Model::group_settings_read`]. Made by a pull of
@@ -6769,36 +6774,44 @@ impl Model {
 
     /// A press on a row's button or on an item of its menu: the yard is
     /// asked for the card of `step` of `kind`, where no step is out and the
-    /// window is the operator's.
-    pub fn provider_step(&mut self, kind: &str, step: ProviderStep) -> Vec<Effect> {
+    /// window is the operator's. Off and on name the groups this provider
+    /// band counted in its last read, so that a group added since is not
+    /// turned unseen.
+    pub fn provider_step(
+        &mut self,
+        kind: &str,
+        step: ProviderStep,
+        groups: &[String],
+    ) -> Vec<Effect> {
         if self.provider_step_out.is_some() || !self.is_operator() {
             return Vec::new();
         }
         self.provider_step_out = Some(kind.to_string());
         self.provider_step_refused.remove(kind);
+        let groups = match step {
+            ProviderStep::Off | ProviderStep::On => groups.to_vec(),
+            _ => Vec::new(),
+        };
         vec![Effect::ProviderStep {
             kind: kind.to_string(),
             step,
+            groups,
         }]
     }
 
-    /// Every group of `kind` stands paused (or none does) in the status
-    /// held, as an off (or an on) the yard did leaves them: the groups are
-    /// those the providers' read names for the kind.
-    fn stand_paused(&mut self, kind: &str, off: bool) {
-        let groups: Vec<String> = (self.providers.iter())
-            .flat_map(|providers| providers.kinds.iter())
-            .filter(|known| known.kind == kind)
-            .flat_map(|known| known.groups.iter().map(|group| group.name.clone()))
-            .collect();
+    /// Each group named by the provider band's switch stands paused (or none
+    /// does) in the status held, as an off (or an on) the yard did leaves it.
+    fn stand_paused(&mut self, kind: &str, groups: &[String], off: bool) {
         let Some(status) = self.provider_status.as_mut() else {
             return;
         };
-        status.paused.retain(|paused| paused.kind != kind);
+        status
+            .paused
+            .retain(|paused| paused.kind != kind || !groups.contains(&paused.group));
         if off {
             status
                 .paused
-                .extend(groups.into_iter().map(|group| api::PausedGroup {
+                .extend(groups.iter().cloned().map(|group| api::PausedGroup {
                     group,
                     kind: kind.to_string(),
                 }));
@@ -6817,7 +6830,7 @@ impl Model {
 
     /// The yard's answer to a step. Off, on and remove act at once and say
     /// what was done: no card is kept and nothing opens in Decide. Off and
-    /// on paused or resumed every group of the kind, which the status held
+    /// on pause or resume the groups the band named, which the status held
     /// is made to say at once, so that the band's switch stands as the yard
     /// left it while the status is read again; remove signed the kind out,
     /// which the providers say, so both are read again. Otherwise the card
@@ -6830,6 +6843,7 @@ impl Model {
         &mut self,
         kind: &str,
         step: ProviderStep,
+        groups: &[String],
         answered: Result<api::ProviderCard, api::Error>,
     ) -> Vec<Effect> {
         if self.provider_step_out.as_deref() == Some(kind) {
@@ -6838,7 +6852,7 @@ impl Model {
         match answered {
             Ok(card) if !card.done.is_empty() => match step {
                 ProviderStep::Off | ProviderStep::On => {
-                    self.stand_paused(kind, step == ProviderStep::Off);
+                    self.stand_paused(kind, groups, step == ProviderStep::Off);
                     self.status_changed()
                 }
                 _ => self.ask_providers(),
@@ -30965,21 +30979,71 @@ mod tests {
         );
         m.provider_status_read(1, ProviderStatus::default());
 
-        assert_eq!(m.provider_step("claude", ProviderStep::Off).len(), 1);
+        let groups = vec!["builders".to_string()];
         assert_eq!(
-            m.provider_step_read("claude", ProviderStep::Off, Err(unanswered())),
+            m.provider_step("claude", ProviderStep::Off, &groups),
+            vec![Effect::ProviderStep {
+                kind: "claude".into(),
+                step: ProviderStep::Off,
+                groups: groups.clone(),
+            }]
+        );
+        assert_eq!(
+            m.provider_step_read("claude", ProviderStep::Off, &groups, Err(unanswered())),
             vec![Effect::ProviderStatus { generation: 2 }]
         );
         assert_eq!(m.provider_step_out(), None);
         assert_eq!(m.provider_step_refused("claude"), None);
-        m.provider_status_read(2, ProviderStatus::default());
+        m.provider_status_read(
+            2,
+            ProviderStatus {
+                paused: vec![
+                    api::PausedGroup {
+                        group: "builders".into(),
+                        kind: "claude".into(),
+                    },
+                    api::PausedGroup {
+                        group: "reviewers".into(),
+                        kind: "claude".into(),
+                    },
+                ],
+                ..Default::default()
+            },
+        );
 
-        assert_eq!(m.provider_step("claude", ProviderStep::Remove).len(), 1);
         assert_eq!(
-            m.provider_step_read("claude", ProviderStep::Remove, Err(unanswered())),
+            m.provider_step("claude", ProviderStep::On, &groups).len(),
+            1
+        );
+        assert_eq!(
+            m.provider_step_read(
+                "claude",
+                ProviderStep::On,
+                &groups,
+                Ok(api::ProviderCard {
+                    done: "builders resumed".into(),
+                    ..Default::default()
+                }),
+            ),
+            vec![Effect::ProviderStatus { generation: 3 }]
+        );
+        assert_eq!(
+            m.provider_status().unwrap().paused,
+            [api::PausedGroup {
+                group: "reviewers".into(),
+                kind: "claude".into(),
+            }]
+        );
+
+        assert_eq!(
+            m.provider_step("claude", ProviderStep::Remove, &[]).len(),
+            1
+        );
+        assert_eq!(
+            m.provider_step_read("claude", ProviderStep::Remove, &[], Err(unanswered())),
             vec![
                 Effect::ProvidersKept { generation: 2 },
-                Effect::ProviderStatus { generation: 3 },
+                Effect::ProviderStatus { generation: 4 },
             ]
         );
         assert_eq!(m.provider_step_out(), None);

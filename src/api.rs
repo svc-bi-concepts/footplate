@@ -290,6 +290,26 @@ fn no_mail_on(err: &Error) -> bool {
         if code == "error" && message.starts_with("argument \"on\": Mail has none of that name"))
 }
 
+/// Whether the yard refused `ProviderStep` for its `groups` argument: a
+/// yardr from before off and on took the groups by name. The call is an
+/// operator's, and the yard does not say back the name of an argument it does
+/// not have there, since one could be a secret put in the wrong place (`an
+/// argument: ProviderStep has none of that name`); the words that name it are
+/// read as well. `groups` is the one argument sent that such a yard has not,
+/// and a call refused for an argument did nothing, so it can be made again.
+/// Read as [`no_open_asks`] reads its call's refusal: it is one call's
+/// fallback, and when the words change the refusal shows as any refusal does.
+fn no_step_groups(err: &Error) -> bool {
+    let Error::Refused { code, message } = err else {
+        return false;
+    };
+    code == "error"
+        && ["an argument", "argument \"groups\""]
+            .iter()
+            .filter_map(|argument| message.strip_prefix(argument))
+            .any(|rest| rest.starts_with(": ProviderStep has none of that name"))
+}
+
 /// How many bytes of a file the yard holds, where it refused a part for
 /// starting past them. The yard says so in its words (docs/api.md, "with
 /// the number of bytes held in the words"): `this part starts at offset
@@ -6882,24 +6902,35 @@ impl Client {
     /// already (and, for `sign_in` while a login of the kind is led, that
     /// login's own ask), and the card is the person's to answer in Decide.
     /// `off`, `on` and `remove` act at once and answer `done`: `off` pauses
-    /// every group of the kind, `on` gives them their limit back, and
-    /// `remove` drops the key and signs the harness out, which the yard
-    /// refuses without `weighed` (the person confirmed it). Each is refused
-    /// in one line where it does not apply (`Codex is off already`).
-    /// `actor` is the operator, which the socket takes and the listener
-    /// reads from the device. Not a read: a timeout may have filed it or
-    /// done it.
+    /// the groups named in `groups` and no other, `on` gives them their limit
+    /// back, whoever of the crew runs the kind, and `remove` drops the key
+    /// and signs the harness out, which the yard refuses without `weighed`
+    /// (the person confirmed it) and while a crew member runs the kind. Each
+    /// is refused in one line where it does not apply (`off already:
+    /// workers`). `groups` is empty for every step but `off` and `on`, which
+    /// go by it in place of the kind; a yard from before it is asked once
+    /// more by the kind, whose every group it turns, and no other refusal
+    /// asks again. `actor` is the operator, which the socket takes and the
+    /// listener reads from the device. Not a read: a timeout may have filed
+    /// it or done it.
     pub fn provider_step(
         &self,
         kind: &str,
         step: &str,
+        groups: &[String],
         actor: &str,
         weighed: bool,
     ) -> Result<ProviderCard> {
-        self.answer(
-            "ProviderStep",
-            json!({ "kind": kind, "step": step, "actor": actor, "weighed": weighed }),
-        )
+        let by_kind = json!({ "kind": kind, "step": step, "actor": actor, "weighed": weighed });
+        if !matches!(step, "off" | "on") {
+            return self.answer("ProviderStep", by_kind);
+        }
+        let by_groups =
+            json!({ "groups": groups, "step": step, "actor": actor, "weighed": weighed });
+        match self.answer("ProviderStep", by_groups) {
+            Err(err) if no_step_groups(&err) => self.answer("ProviderStep", by_kind),
+            answered => answered,
+        }
     }
 
     /// The sign-in code of a code card (an open ask with `shows_code`): the
@@ -12825,7 +12856,7 @@ mod tests {
         );
         let card = yard
             .client()
-            .provider_step("codex", "install", "jo", false)
+            .provider_step("codex", "install", &[], "jo", false)
             .unwrap();
         assert_eq!(
             card,
@@ -12846,7 +12877,7 @@ mod tests {
             r#"{"error": {"code": "error", "message": "Codex is installed already"}}"#,
         );
         assert!(matches!(
-            yard.client().provider_step("codex", "install", "jo", false),
+            yard.client().provider_step("codex", "install", &[], "jo", false),
             Err(Error::Refused { message, .. }) if message == "Codex is installed already"
         ));
         // Off, on and remove act at once: the yard says what it did, with
@@ -12857,7 +12888,7 @@ mod tests {
         );
         let done = yard
             .client()
-            .provider_step("codex", "remove", "jo", true)
+            .provider_step("codex", "remove", &[], "jo", true)
             .unwrap();
         assert_eq!(
             (done.bead.as_str(), done.ask, done.done.as_str()),
@@ -12867,6 +12898,64 @@ mod tests {
             yard.asked("ProviderStep").last(),
             Some(&json!({"kind": "codex", "step": "remove", "actor": "jo", "weighed": true}))
         );
+
+        // Off and on name the groups, and no kind.
+        let groups = ["workers".to_string(), "reviewers".to_string()];
+        let turn = |step: &str| {
+            let before = yard.asked("ProviderStep").len();
+            let answered = yard
+                .client()
+                .provider_step("codex", step, &groups, "jo", false);
+            (answered, yard.asked("ProviderStep").split_off(before))
+        };
+        let by_groups = |step: &str| json!({"groups": ["workers", "reviewers"], "step": step, "actor": "jo", "weighed": false});
+        let by_kind =
+            |step: &str| json!({"kind": "codex", "step": step, "actor": "jo", "weighed": false});
+        for step in ["off", "on"] {
+            let (answered, asked) = turn(step);
+            assert!(answered.is_ok());
+            assert_eq!(asked, [by_groups(step)]);
+        }
+        // Off and on still name their argument when the last read had no
+        // groups. The step, not the slice's length, chooses the protocol.
+        for step in ["off", "on"] {
+            let before = yard.asked("ProviderStep").len();
+            let answered = yard.client().provider_step("codex", step, &[], "jo", false);
+            assert!(answered.is_ok());
+            assert_eq!(
+                yard.asked("ProviderStep").split_off(before),
+                [json!({"groups": [], "step": step, "actor": "jo", "weighed": false})]
+            );
+        }
+        // A yard from before `groups` refuses the argument, in the words of an
+        // operator's call or in those that name it: asked again by the kind.
+        for argument in ["an argument", "argument \"groups\""] {
+            let stray = format!(
+                "{argument}: ProviderStep has none of that name (it takes kind, step, actor, weighed)"
+            );
+            yard.answer_once_status(
+                "ProviderStep",
+                200,
+                &json!({"error": {"code": "error", "message": stray}}).to_string(),
+            );
+            let (answered, asked) = turn("off");
+            assert!(answered.is_ok());
+            assert_eq!(asked, [by_groups("off"), by_kind("off")]);
+        }
+        // Any other refusal, and an answer that was lost, is not sent again.
+        for (code, message) in [
+            ("error", "off already: reviewers, workers"),
+            ("no_answer", "the yard did not answer"),
+        ] {
+            yard.answer_once_status(
+                "ProviderStep",
+                200,
+                &json!({"error": {"code": code, "message": message}}).to_string(),
+            );
+            let (answered, asked) = turn("off");
+            assert!(answered.is_err());
+            assert_eq!(asked, [by_groups("off")]);
+        }
     }
 
     /// What the yard documents for `ProviderStatus` (docs/api.md), as its

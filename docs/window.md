@@ -2246,19 +2246,23 @@ nothing. While the yard is asked, every step is inert.
 
 A band that holds one kind has a switch at its right end, on while the kind
 is in use and off while every group of it is paused. A pull turns the kind
-off or on at once (`ProviderStep` `off` or `on`): the yard pauses every group
-of the kind, or gives each its earlier limit back. No card, no Decide, no
-question, no Undo: pulling it back is the undo. The switch stands as pulled
-until the yard answers, and the status is read again. A band of several kinds
-has no switch; its ⋯ menu has `Turn off <kind>` or `Turn on <kind>` for each,
+off or on at once (`ProviderStep` `off` or `on`, with the names of the groups
+that band counts from the yard's last read): the yard pauses those groups, or
+gives each its earlier limit back. A yard from before the names is asked once
+more, by the kind. The crew goes on: while the kind is off and a crew member runs
+it, the band says so under its name (`off · yardmaster still runs on it`, with
+the kind's label before it where the band has several kinds). No card, no
+Decide, no question, no Undo: pulling it back is the undo. The switch stands
+as pulled until the yard answers, and the status is read again. A band of
+several kinds has no switch; its ⋯ menu has `Turn off <kind>` or `Turn on <kind>` for each,
 acting at once the same way.
 
 A refused step springs the switch back: the band's lamp and edge turn red and
 a popover stands at the switch (or the ⋯, or the band's end) with where it
 went back to in red (`Codex stayed on`, `stayed off`, `stayed signed in`),
-the yard's words under it (`Codex is run by crew porter: move them to another
-harness first`), and a button for the sign-in or install the kind needs where
-it needs one. It stands until the next act, `esc`, or the view shut.
+the yard's words under it (`group reviewers: not found`; for a sign-in to be
+removed, `Codex is run by crew porter: move them to another harness first`),
+and a button for the sign-in or install the kind needs where it needs one. It stands until the next act, `esc`, or the view shut.
 
 A band's ⋯ floats its menu over the page under it, nothing under it moving.
 The kit menu does not show shortcut hints beside its press-handler items:
