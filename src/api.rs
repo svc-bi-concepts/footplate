@@ -1509,6 +1509,53 @@ pub struct Providers {
     /// word it has no maker for has no entry.
     #[serde(default, deserialize_with = "or_default")]
     pub providers: Vec<ProviderName>,
+    /// The yard's accounts, each with who runs on it. Empty from a yard from
+    /// before it told them.
+    #[serde(default, deserialize_with = "or_default")]
+    pub accounts: Vec<Account>,
+}
+
+/// One sign-in of one harness at a provider, as the yard works it out at each
+/// call. No key is in it and no path.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Account {
+    /// Who is paid, in the yard's word (`claude`); empty where nothing says.
+    pub provider: String,
+    /// The same as a person reads it (`Anthropic`).
+    pub label: String,
+    /// The harness kind.
+    pub kind: String,
+    /// The login, in the word `ProviderStatus` has for it.
+    pub login: String,
+    /// What to call it: its address, `your key`, `env file of nightshift`,
+    /// or `not known` where the login cannot be told.
+    pub name: String,
+    /// Why the login cannot be told; else empty.
+    pub unknown: String,
+    /// How the login reaches a session: `env_file`, `env_command`, `key` or
+    /// `program`; empty for a file that cannot be read.
+    pub way: String,
+    /// `login` or `key`; empty where the yard cannot tell.
+    pub by: String,
+    /// Whose login it is: the operator for the machine's.
+    pub user: String,
+    pub address: String,
+    /// `yes`, `lost`, or empty where the yard cannot tell.
+    pub signed_in: String,
+    /// When the login was lost; empty where it is not.
+    #[serde(deserialize_with = "or_default")]
+    pub lost_at: String,
+    /// The sources that say its limits.
+    #[serde(deserialize_with = "or_default")]
+    pub sources: Vec<String>,
+    /// The groups that start agents on it, paused ones too.
+    #[serde(deserialize_with = "or_default")]
+    pub groups: Vec<String>,
+    /// The crew members with a session on it: one whose sessions run on
+    /// several logins stands in each.
+    #[serde(deserialize_with = "or_default")]
+    pub crew: Vec<String>,
 }
 
 /// A provider word as the yard's sources use it (`claude`, `codex`), and the
@@ -1923,10 +1970,6 @@ pub struct GroupConfig {
     /// names it.
     #[serde(default, deserialize_with = "or_default")]
     pub prompt: String,
-    /// The user whose login the group's sessions run on; empty where it
-    /// names none, which is the operator's.
-    #[serde(default, deserialize_with = "or_default")]
-    pub login_for: String,
 }
 
 /// One route of the yard as `Routes` answers it: which group takes the beads
@@ -13021,14 +13064,13 @@ mod tests {
         );
         assert_eq!(builders.limit, 5);
         assert_eq!(builders.paused_limit, None);
-        assert!(builders.config.prompt.is_empty() && builders.config.login_for.is_empty());
+        assert!(builders.config.prompt.is_empty());
         // A manual group's members, and what it has none of.
         assert_eq!(groups[1].members, ["jo"]);
         assert_eq!(groups[1].config, GroupConfig::default());
         assert!(builders.members.is_empty());
         // A paused group remembers the limit it was paused from.
         assert_eq!((groups[2].limit, groups[2].paused_limit), (0, Some(3)));
-        assert_eq!(groups[3].config.login_for, "sam");
         assert_eq!(groups[3].config.prompt, "roles/worker.md");
         // A config the yard sends as null is empty.
         assert_eq!(groups[4].config, GroupConfig::default());

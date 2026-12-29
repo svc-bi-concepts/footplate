@@ -1479,8 +1479,9 @@ fn frame_groups_shot() -> String {
 }
 
 /// What the yard answers `Providers` in the same shots: the frame's
-/// harnesses, each running its groups, with no crew (the frame draws none);
-/// Kimi installed and not signed in, so that a refused resume of
+/// harnesses, each running its groups, and the yardmaster on Claude's; the
+/// account each runs on, among them three of Anthropic's, a key and an env
+/// file, as yardr-design-ww0j's frame of the page has them; Kimi installed and not signed in, so that a refused resume of
 /// kimi-builders offers its sign-in. In `agents-groups-edit-list` the yard
 /// keeps lists of models, and Claude's is the one builders has. In
 /// `agents-groups-edit-offers` Copilot's agent lists none, and its harness
@@ -1510,6 +1511,49 @@ fn frame_providers_shot(state: &str) -> String {
             "models_unknown": ""})
     };
     let mut claude = kind("claude", "Claude Code", "Claude subscription");
+    claude["crew"] =
+        json!([{"name": "yardmaster", "model": "claude-opus-5-5", "provider": "claude"}]);
+    let own = "your sign-in";
+    let accounts: Vec<Value> = [
+        ("Anthropic", "claude", "jo@example.com", "program", ""),
+        (
+            "Anthropic",
+            "claude",
+            "jo@studio.example",
+            "env_file",
+            "yardmaster",
+        ),
+        ("Anthropic", "claude", "ada's key", "key", "security-heavy"),
+        (
+            "GitHub",
+            "copilot",
+            "env file of copilot-builders",
+            "env_file",
+            "",
+        ),
+        ("Google", "agy", own, "program", ""),
+        ("Meta", "muse", own, "program", ""),
+        ("Moonshot", "kimi", own, "program", ""),
+        ("OpenAI", "codex", own, "program", ""),
+    ]
+    .iter()
+    .map(|(label, kind, name, way, alone)| {
+        // Who is alone on an account, else its harness's other groups.
+        let groups: Vec<&str> = (FRAME_GROUPS.iter())
+            .filter(|group| match alone.is_empty() {
+                true => group.1 == *kind && group.0 != "security-heavy",
+                false => group.0 == *alone,
+            })
+            .map(|group| group.0)
+            .collect();
+        let crew: Vec<&str> = (*alone == "yardmaster")
+            .then_some(*alone)
+            .into_iter()
+            .collect();
+        json!({"provider": kind, "label": label, "kind": kind, "name": name, "way": way,
+            "user": "jo", "groups": groups, "crew": crew})
+    })
+    .collect();
     let mut copilot = kind("copilot", "Copilot", "GitHub");
     if state == "agents-groups-edit-offers" {
         copilot["models"] = json!([]);
@@ -1537,7 +1581,7 @@ fn frame_providers_shot(state: &str) -> String {
         copilot,
         kind("kimi", "Kimi", ""),
         kind("muse", "Muse Code", "Meta")],
-        "providers": []}})
+        "providers": [], "accounts": accounts}})
     .to_string()
 }
 

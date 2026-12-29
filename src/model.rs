@@ -6484,12 +6484,6 @@ impl Model {
         }
     }
 
-    /// The yard's users as last read, the window's own among them: whose
-    /// login a group's sessions may run on.
-    pub fn user_names(&self) -> &[String] {
-        &self.users
-    }
-
     /// The groups read again, as an event that set a group asks: a save of
     /// a group's that got no answer may or may not have changed it.
     pub fn reread_groups(&mut self) -> Vec<Effect> {

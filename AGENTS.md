@@ -124,7 +124,10 @@ The window, its state and the yard:
     what the entry and the head count) that `Model::groups` holds
     (`Client::groups`, the yard's `Groups`), in the store's order
     (`group_fields`: `harness_words`, the kind's label for a herdr group and
-    the runner for the rest; the model and `prompt_words` of its config,
+    the runner for the rest; `account_field` over `providers.rs`'s
+    `group_account`, `crew_accounts` and `account_words`, the one place an
+    account is put in words, in a column that `columns` leaves out at a yard
+    that tells no accounts; the model and `prompt_words` of its config,
     "harness default" for none; a manual group's members; `group_paused`: an
     agent group's limit of 0, another's with a `paused_limit` or
     `ProviderStatus::paused` naming it), then a "Crew" section, one band
@@ -152,13 +155,14 @@ The window, its state and the yard:
     Enter on the walked band, `edit_walked`) floats `edit_panel` from the ⋯
     (`Footplate::agents_editing`, a `GroupDraft`: the `Settings` read and as
     edited), the first view drawn by
-    gpui-kit: its Model, Effort and Login the kit's `Select` over
+    gpui-kit: its Model and Effort the kit's `Select` over
     `SelectState`, the Effort `ui::input` over `InputState` on a yard that
     keeps no lists of models (`effort_typed`), its − and + and Cancel and Save the kit's
     `Button` (`Footplate::agents_fields`, a `GroupFields`, made when a panel
     is first drawn and told its choices, chosen rows and effort at the start
     of each frame by `sync_group_fields`; a pick is `pick_setting`, the open
-    list `group_list_open`), the panel itself on the kit's popover surface in
+    list `group_list_open`), its account to read with who set it
+    (`account_set`), the panel itself on the kit's popover surface in
     the kit's anchored layer (`kit_hang`, `Positioner::side` from the ⋯'s
     bounds of the last frame, kept in `Footplate::panel_spots`);
     Save (`save_group_edit`) sends `group_edit`'s changed keys alone through

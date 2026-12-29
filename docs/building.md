@@ -930,8 +930,8 @@ five providers in use, the sign-in and the window that need you red in
 their bands and counted in the head's red pill),
 `agents-groups` (the same view on its "Agent groups" entry, on the eleven
 agent groups of yardr-design's held frame (direction 3,
-`3-track-plan-groups.png`) in its order: each band with its harness, model and
-prompt, its ⋯ and its switch, four paused with quiet words and the switch off,
+`3-track-plan-groups.png`) in its order, and the yardmaster under Crew: each
+band with its harness, account, model and prompt, its ⋯ and its switch, four paused with quiet words and the switch off,
 the head's `● 7  ○ 4` and the key hint bar at the foot; `SHOT_SIZE=624x800`
 shoots it with the fields wrapped), `agents-groups-menu` (that page with
 reviewers' ⋯ menu open over the band under it: Edit… `⏎` and Copy command
@@ -941,7 +941,8 @@ went back to paused`, the yard's `Kimi is not signed in on this machine.` and
 `Sign in to Kimi…`; shoot both at `SHOT_SIZE=1200x800` beside the frame),
 `agents-groups-edit` (that page with builders' Edit panel open under its band,
 its model changed from `claude-sonnet-5-5` to `claude-opus-5-5`, the foot
-showing the change as before → after with the weight line, Cancel and Save),
+showing the change as before → after with the weight line, Cancel and Save, and
+its account to read, `the yard's own`),
 `agents-groups-edit-model` (that panel with its Model's list open, floating
 over the panel's lower lines and foot, which stand where they stood),
 `agents-groups-edit-list` (the same at a yard that keeps lists of models: they

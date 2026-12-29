@@ -2317,12 +2317,18 @@ switch:
 | Field | Says |
 |---|---|
 | Harness | the label of the kind the group runs: the one its config names or, where it names none, the one `Providers` lists it under (the yard's default kind); the runner where no kind is known |
+| Account | the sign-in the group runs on, by who is paid and the yard's name for it: `Anthropic · jo@example.com`, `Anthropic · ada's key`, `OpenAI · your sign-in`, `zai · env file of drafts`. `not known` where the yard cannot tell it, with why under the pointer; `Provider not known` for who is paid where nothing says |
 | Model | the group's model, typed as the yard's config has it; "harness default" where it names none |
 | Prompt | the file its role prompt is read from, by its name (`builder.md` for `roles/builder.md`), the whole path under the pointer; `none` where it names none |
 
 How many sessions of the group may run at once, its limit, is its switch's
-tooltip (`3 at once`; `paused · 2 at once when on`). Whose login a group runs
-on is its edit's to show, not its band's. The names
+tooltip (`3 at once`; `paused · 2 at once when on`). A yard too old to tell its
+accounts (`accounts` in `Providers`) has bands without that field. A crew
+member's band has the same fields but the prompt. Where its sessions run on
+several accounts it shows its main session's, and the others stand under the
+pointer; the yard does not mark which is the main one, so of the member's
+accounts the window takes the operator's, one of its own before the machine's
+login. The names
 stand in one column, as wide as the page's longest name needs, so that no name
 is cut while the band has the room; where it has not (a long name beside the
 list in a window of 1200), the column is the room the fields leave, and a
@@ -2365,9 +2371,11 @@ key hint bar holds the panel's keys alone: `esc cancel`, and `⏎ save` once
 something changed. It holds the group's Model (a Select of `harness default` and the
 models its harness's agent lists, or its harness file offers where the agent
 lists none, the group's own first where the list lacks it), its Effort,
-At once (a stepper, 1 or more) and Login (a Select of `the yard's own` and the
-yard's users), with the prompt's path under them, read only (the context drawer and Build
-edit the prompt). The models are the group's own list, with their names,
+At once (a stepper, 1 or more), and two lines to read: its Account, as the band
+says it, with `set by its env file`, `the yard's own` or why it cannot be told
+under it, and the prompt's path (the context drawer and Build edit the prompt).
+An account cannot be picked here, and a `login_for` set in a terminal is left
+as it is. A yard too old to tell its accounts has no Account line. The models are the group's own list, with their names,
 providers and the line that says when it was read, as in [a crew member's
 menu](#switching-what-a-crew-member-runs-on), and the Effort is a Select of
 the levels of the model picked, gone where there is nothing to choose. On a

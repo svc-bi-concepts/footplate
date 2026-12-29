@@ -35,7 +35,7 @@ use super::metrics::{LAMP_LINE_OFFSET, ROW_LAMP};
 use super::ui::{kit_link, text_measured};
 use super::yard::YardEntry;
 use crate::api::{
-    LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
+    Account, LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
 use crate::model::{self, Model, ModelsSaid, Need, ProviderStep, StepCard};
 use crate::select;
@@ -44,6 +44,9 @@ use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, mix};
 /// What a group's or a crew member's model says where it names none: the
 /// harness's own default applies.
 pub(crate) const DEFAULT_MODEL: &str = "harness default";
+
+/// What stands for the provider of an account where nothing says who is paid.
+const NO_PROVIDER: &str = "Provider not known";
 
 /// The one quiet line while the yard is asked, over what was read or alone.
 pub(crate) const ASKING: &str = "asking the yard";
@@ -111,6 +114,37 @@ pub(crate) fn provider_label<'a>(providers: &'a Providers, word: &'a str) -> &'a
         .iter()
         .find(|known| known.name == word && !known.label.is_empty())
         .map_or(word, |known| &known.label)
+}
+
+/// An account in words, the same wherever one is named: who is paid, and what
+/// the yard calls the sign-in (`Anthropic \u{b7} jo@example.com`).
+pub(crate) fn account_words(account: &Account) -> String {
+    let label = match account.label.is_empty() {
+        true => NO_PROVIDER,
+        false => &account.label,
+    };
+    format!("{label} \u{b7} {}", account.name)
+}
+
+/// The account a group's agents run on.
+pub(crate) fn group_account<'a>(providers: &'a Providers, name: &str) -> Option<&'a Account> {
+    (providers.accounts.iter()).find(|account| account.groups.iter().any(|on| on == name))
+}
+
+/// The accounts a crew member's sessions run on, its main session's first.
+/// The yard does not say which that is. It is on the operator's login, and a
+/// conversation with no login of its own falls to the machine's, which is the
+/// operator's too: so another of theirs comes before the machine's.
+pub(crate) fn crew_accounts<'a>(
+    providers: &'a Providers,
+    name: &str,
+    operator: &str,
+) -> Vec<&'a Account> {
+    let mut accounts: Vec<&Account> = (providers.accounts.iter())
+        .filter(|account| account.crew.iter().any(|on| on == name))
+        .collect();
+    accounts.sort_by_key(|account| (account.user != operator, account.way == "program"));
+    accounts
 }
 
 /// What a block is of. A word is the provider as the yard's uses name it, so
@@ -3078,6 +3112,7 @@ mod tests {
         let opencode = burning("a", "opencode", "claude");
         let spare = bringable(true, true, "ChatGPT");
         let providers = Providers {
+            accounts: Vec::new(),
             kinds: vec![
                 burning("e", "claude", "claude"),
                 burning("f", "codex", "codex"),
@@ -3379,6 +3414,7 @@ mod tests {
     #[test]
     fn a_provider_word_is_shown_by_its_maker_and_as_it_comes_where_the_yard_names_none() {
         let providers = Providers {
+            accounts: Vec::new(),
             providers: vec![maker("claude", "Anthropic"), maker("kimi", "")],
             ..Default::default()
         };
@@ -3395,6 +3431,7 @@ mod tests {
     #[test]
     fn the_blocks_are_the_providers_that_have_a_kind_in_use() {
         let providers = Providers {
+            accounts: Vec::new(),
             kinds: vec![
                 kind("claude", "Claude Code", "Anthropic", true),
                 kind("codex", "Codex", "OpenAI", false),
@@ -3453,6 +3490,7 @@ mod tests {
         let mut pi = kind("pi", "pi", "", true);
         pi.groups = vec![used("e", "", "kimi")];
         let mut providers = Providers {
+            accounts: Vec::new(),
             kinds: vec![
                 claude,
                 codex,
@@ -3516,6 +3554,7 @@ mod tests {
         opencode.groups = vec![used("sonnet-reviewers", "anthropic/sonnet", "claude")];
         opencode.crew = vec![used("signalman", "", "")];
         let providers = Providers {
+            accounts: Vec::new(),
             kinds: vec![
                 claude.clone(),
                 codex,
@@ -3643,6 +3682,7 @@ mod tests {
         // Two kinds of one maker that no use names a word for: one block, the
         // words of the status's table, both to `claude`.
         let providers = Providers {
+            accounts: Vec::new(),
             kinds: vec![
                 claude,
                 opencode,
@@ -3944,6 +3984,7 @@ mod tests {
     fn each_cause_of_needing_the_person_says_its_own_words() {
         let now = noon();
         let providers = Providers {
+            accounts: Vec::new(),
             kinds: vec![kind("codex", "Codex", "OpenAI", true)],
             providers: vec![maker("claude", "Anthropic")],
         };
@@ -4067,6 +4108,7 @@ mod tests {
         // maker, whose rows come through the status's table.
         let gemini = kind("gemini", "Gemini", "Google", true);
         let providers = Providers {
+            accounts: Vec::new(),
             kinds: vec![
                 claude,
                 codex,
@@ -4175,6 +4217,7 @@ mod tests {
         lone.crew = vec![used("e", "", "")];
         let unused = kind("agy", "Antigravity", "Google", true);
         let providers = Providers {
+            accounts: Vec::new(),
             kinds: vec![claude, codex, opencode, lone, unused],
             providers: vec![maker("claude", "Anthropic"), maker("codex", "OpenAI")],
         };

@@ -56,16 +56,16 @@ use super::crewrun::{
 use super::keys::SECONDARY;
 use super::metrics::{RADIUS_CARD, RAIL_DOT, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, ledger_fits};
 use super::providers::{
-    ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PANE_HEAD, PageActs, Use, blocks,
-    counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
-    quiet, when,
+    ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PANE_HEAD, PageActs, Use,
+    account_words, blocks, counted, crew, crew_accounts, group_account, kind_fix, label, lamp,
+    meta_line, provider_menu_entries, providers_available, quiet, when,
 };
 use super::state::Left;
-use super::ui::{Choice, Picker, input as kit_input, select as kit_select};
+use super::ui::{Choice, Picker, input as kit_input, select as kit_select, text_measured};
 use super::yard::{YardEntry, step};
 use crate::api::{
-    FlowDepot, Group, GroupChange, LinkNow, ListFor, ProviderKind, ProviderStatus, Providers,
-    Route, WAIT,
+    Account, FlowDepot, Group, GroupChange, LinkNow, ListFor, ProviderKind, ProviderStatus,
+    Providers, Route, WAIT,
 };
 use crate::model::{self, Model, Need, StepCard};
 use crate::select;
@@ -145,7 +145,30 @@ pub(crate) const FOOT_HIGH: f32 = 32.;
 /// The widths are the page's, the same for every band, sized to leave the
 /// longest group name its room at the 1200 window; a longer field value
 /// ends in gpui's ellipsis and keeps its whole under the pointer.
-const COLUMNS: [(&str, f32); 3] = [("Harness", 5.75), ("Model", 13.25), ("Prompt", 7.5)];
+const COLUMNS: Columns = &[
+    ("Harness", 5.75),
+    (ACCOUNT, 14.),
+    ("Model", 9.),
+    ("Prompt", 7.5),
+];
+
+/// The columns at a yard that tells no accounts: none stands empty for them,
+/// and the model has the room.
+const COLUMNS_BARE: Columns = &[("Harness", 5.75), ("Model", 13.25), ("Prompt", 7.5)];
+
+/// Each column's label and its width in rems.
+type Columns = &'static [(&'static str, f32)];
+
+/// The columns of the page's bands, by whether the yard tells its accounts.
+fn columns(providers: Option<&Providers>) -> Columns {
+    match providers.is_some_and(|providers| !providers.accounts.is_empty()) {
+        true => COLUMNS,
+        false => COLUMNS_BARE,
+    }
+}
+
+/// The label of what a group or a crew member runs on.
+const ACCOUNT: &str = "Account";
 
 /// A manual group's members stand over the model's and the prompt's
 /// columns, which a manual group has none of.
@@ -169,6 +192,33 @@ impl Field {
             value: value.into(),
             tooltip: None,
         }
+    }
+}
+
+/// The Account field of a band that runs on `accounts`, the first shown and
+/// the rest under the pointer; none where the yard names none.
+fn account_field(accounts: &[&Account]) -> Option<Field> {
+    let whole = |account: &Account| match account.unknown.is_empty() {
+        true => account_words(account),
+        false => format!("{}: {}", account_words(account), account.unknown),
+    };
+    let (shown, others) = accounts.split_first()?;
+    let mut lines = vec![whole(shown)];
+    lines.extend(others.iter().map(|other| format!("also {}", whole(other))));
+    Some(Field {
+        label: ACCOUNT,
+        value: account_words(shown),
+        tooltip: Some(lines.join("\n")),
+    })
+}
+
+/// What stands under the account in Edit: who set it, or why it cannot be
+/// told.
+fn account_set(account: &Account) -> &str {
+    match account.way.as_str() {
+        _ if !account.unknown.is_empty() => &account.unknown,
+        "env_file" => "set by its env file",
+        _ => YARD_LOGIN,
     }
 }
 
@@ -390,8 +440,7 @@ pub(crate) const WEIGHT_LINE: &str = "code: changes what each session the group 
 /// harness's own applies.
 pub(crate) const HARNESS_DEFAULT: &str = "harness default";
 
-/// What a group's login is called where it names no user: the yard's own,
-/// the operator's.
+/// Who set an account that no env file of the group carries.
 const YARD_LOGIN: &str = "the yard's own";
 
 /// The settings of a group the Edit panel changes, as read or as edited:
@@ -400,7 +449,6 @@ const YARD_LOGIN: &str = "the yard's own";
 pub(crate) struct Settings {
     pub model: String,
     pub effort: String,
-    pub login_for: String,
     pub limit: i64,
 }
 
@@ -409,17 +457,15 @@ impl Settings {
         Settings {
             model: group.config.model.clone(),
             effort: group.config.effort.clone(),
-            login_for: group.config.login_for.clone(),
             limit: group.limit,
         }
     }
 
     /// The config keys, by the name the yard writes them under.
-    fn keys(&self) -> [(&'static str, &str); 3] {
+    fn keys(&self) -> [(&'static str, &str); 2] {
         [
             ("model", self.model.as_str()),
             ("effort", self.effort.as_str()),
-            ("login_for", self.login_for.as_str()),
         ]
     }
 }
@@ -482,11 +528,10 @@ pub(crate) fn undo_edit(change: &GroupChange) -> Option<GroupEdit> {
 
 /// A setting as the panel's foot says it: a config key's value, or what
 /// applies where it names none.
-fn setting_words(key: &str, value: &str) -> String {
-    match (key, value.trim()) {
-        ("login_for", "") => YARD_LOGIN.to_string(),
-        (_, "") => HARNESS_DEFAULT.to_string(),
-        (_, value) => value.to_string(),
+fn setting_words(value: &str) -> String {
+    match value.trim() {
+        "" => HARNESS_DEFAULT.to_string(),
+        value => value.to_string(),
     }
 }
 
@@ -501,10 +546,9 @@ pub(crate) fn edit_rows(read: &Settings, now: &Settings) -> Vec<(&'static str, S
         .map(|((key, was), (_, is))| {
             let label = match key {
                 "model" => "Model",
-                "effort" => "Effort",
-                _ => "Login",
+                _ => "Effort",
             };
-            (label, setting_words(key, was), setting_words(key, is))
+            (label, setting_words(was), setting_words(is))
         })
         .collect();
     if read.limit != now.limit {
@@ -523,12 +567,6 @@ pub(crate) fn model_choices(current: &str, listed: &[String]) -> Vec<String> {
     }
     choices.extend(listed.iter().cloned());
     choices
-}
-
-/// What the Login picker offers: the yard's own, then each user of the yard,
-/// with the group's own first where the yard's list lacks it.
-pub(crate) fn login_choices(current: &str, users: &[String]) -> Vec<String> {
-    model_choices(current, users)
 }
 
 /// Where a save of the settings of `what` (`the group`, a crew member) did
@@ -577,11 +615,10 @@ pub(crate) enum Pick {
     /// At a yard that keeps lists of models, which say what each takes; at
     /// an older one the effort is typed.
     Effort,
-    Login,
 }
 
 /// The pickers, in the order the panel has them.
-const EDIT_PICKS: [Pick; 3] = [Pick::Model, Pick::Effort, Pick::Login];
+const EDIT_PICKS: [Pick; 2] = [Pick::Model, Pick::Effort];
 
 impl Pick {
     /// Its field's selector, which its rows' selectors start with.
@@ -589,16 +626,6 @@ impl Pick {
         match self {
             Pick::Model => "agents edit model",
             Pick::Effort => "agents edit effort",
-            Pick::Login => "agents edit login",
-        }
-    }
-
-    /// The config key it sets, by which its choices are said.
-    fn key(self) -> &'static str {
-        match self {
-            Pick::Model => "model",
-            Pick::Effort => "effort",
-            Pick::Login => "login_for",
         }
     }
 }
@@ -626,10 +653,9 @@ pub(crate) struct GroupDraft {
 }
 
 /// One choice of a picker of the Edit panel, as [`Choice`] lists it: the
-/// value the setting takes (empty for the harness's own or the yard's),
-/// the words its row and its field say, and the selector
-/// its row is found by in a test (`agents edit model pick <value>`, `pick
-/// default` for the empty one).
+/// value the setting takes (empty for the harness's own), the words its row
+/// and its field say, and the selector its row is found by in a test
+/// (`agents edit model pick <value>`, `pick default` for the empty one).
 fn group_choice(pick: Pick, value: &str, words: String) -> Choice {
     let selector = format!("{} pick {}", pick.field(), row_name(value));
     Choice::new(value, words, selector)
@@ -645,7 +671,7 @@ fn offered_choice(pick: Pick, offer: Offer) -> Choice {
 }
 
 /// The Edit panel's controls that are the kit's and hold state of their
-/// own: the Model, Effort and Login Selects ([`Picker`]), the field the
+/// own: the Model and Effort Selects ([`Picker`]), the field the
 /// effort is typed in at a yard that keeps no lists of models, the field the
 /// id of a model that no list names is typed in, and
 /// `synced`, the panel whose group's effort the field holds. They are made
@@ -654,7 +680,6 @@ fn offered_choice(pick: Pick, offer: Offer) -> Choice {
 pub(crate) struct GroupFields {
     pub model: Picker,
     pub level: Picker,
-    pub login: Picker,
     pub effort: Entity<InputState>,
     pub model_id: Entity<InputState>,
     synced: Option<u64>,
@@ -688,7 +713,6 @@ impl GroupFields {
         match pick {
             Pick::Model => &self.model,
             Pick::Effort => &self.level,
-            Pick::Login => &self.login,
         }
     }
 
@@ -696,7 +720,6 @@ impl GroupFields {
         match pick {
             Pick::Model => &mut self.model,
             Pick::Effort => &mut self.level,
-            Pick::Login => &mut self.login,
         }
     }
 }
@@ -737,14 +760,15 @@ pub(crate) fn prompt_words(path: &str) -> String {
 }
 
 /// A group's fields as its band reads them, each a label and the value under
-/// it: the harness; a herdr group's model and prompt, a manual group's
-/// members. A script or a peer has its runner alone. How many sessions it
-/// runs at once is its switch's tooltip, and whose login it runs on is its
-/// edit's to show, not the band's.
+/// it: the harness; a herdr group's account, model and prompt, a manual
+/// group's members. A script or a peer has its runner alone. How many
+/// sessions it runs at once is its switch's tooltip.
 pub(crate) fn group_fields(group: &Group, providers: Option<&Providers>) -> Vec<Field> {
     let herdr = group.runner == "herdr";
     let mut fields = vec![Field::new("Harness", harness_words(group, providers))];
     if herdr {
+        let account = providers.and_then(|providers| group_account(providers, &group.name));
+        fields.extend(account.and_then(|account| account_field(&[account])));
         fields.push(Field::new(
             "Model",
             match group.config.model.is_empty() {
@@ -783,12 +807,13 @@ pub(crate) fn agent_route(route: &Route, groups: &[Group]) -> bool {
     })
 }
 
-/// A crew member's fields: its harness and the model it asks for.
-fn crew_fields(used: &Use<'_>) -> Vec<Field> {
-    vec![
-        Field::new("Harness", label(used.kind)),
-        Field::new("Model", used.model_words()),
-    ]
+/// A crew member's fields: its harness, the accounts its sessions run on and
+/// the model it asks for.
+fn crew_fields(used: &Use<'_>, accounts: &[&Account]) -> Vec<Field> {
+    let mut fields = vec![Field::new("Harness", label(used.kind))];
+    fields.extend(account_field(accounts));
+    fields.push(Field::new("Model", used.model_words()));
+    fields
 }
 
 /// The stages of the flows the yard serves, each once, in the order of their
@@ -1212,7 +1237,7 @@ pub(crate) fn band_shell(selector: String, tone: Tone, palette: Palette) -> Div 
 /// face, with its lamp before it where it has one and a line under it where
 /// there is one, each field as a small caption over its value, and at the
 /// right end what the piece offers, which a band that only reads leaves
-/// empty. The fields stand in the page's columns ([`COLUMNS`]), and wrap to
+/// empty. The fields stand in the page's columns ([`columns`]), and wrap to
 /// a line of their own where the pane has no room for them in one.
 pub(crate) struct Piece<'a> {
     /// What the band's debug selectors stand under.
@@ -1230,6 +1255,7 @@ pub(crate) struct Piece<'a> {
     pub tone: Tone,
     /// Each field's label and its value.
     pub fields: Vec<Field>,
+    pub columns: Columns,
     /// The face's least height and the room over and under its line, in
     /// pixels.
     pub height: (f32, f32),
@@ -1270,9 +1296,9 @@ pub(crate) fn fit_names(longest: usize, share: f32, room: f32) -> NameColumn {
 /// The room a group's band leaves its name in a pane `pane` rems wide: what
 /// the pane's sides, the band's own, its fields' columns, the gaps between
 /// its parts and its right end do not take.
-pub(crate) fn name_room(pane: f32) -> f32 {
-    let columns: f32 = COLUMNS.iter().map(|(_, width)| width).sum();
-    pane - 3. - 30. / 16. - columns - (COLUMNS.len() + 1) as f32 * BAND_GAP / 16. - BAND_END
+pub(crate) fn name_room(pane: f32, columns: Columns) -> f32 {
+    let fields: f32 = columns.iter().map(|(_, width)| width).sum();
+    pane - 3. - 30. / 16. - fields - (columns.len() + 1) as f32 * BAND_GAP / 16. - BAND_END
 }
 
 /// The name column of a page whose bands name `names` in a band with `room`
@@ -1317,7 +1343,7 @@ fn field_cell(
         .text_size(rems(TYPE_CODE))
         .line_height(rems(VALUE_LINE))
         .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-        .child(field.value);
+        .child(text_measured(&format!("{selector} value"), field.value));
     div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
@@ -1404,20 +1430,21 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
             .map(|at| fields.remove(at))
     };
     let members = take(MEMBERS);
-    let mut values: Vec<Option<Field>> = COLUMNS.iter().map(|(label, _)| take(label)).collect();
+    let columns = piece.columns;
+    let mut values: Vec<Option<Field>> = columns.iter().map(|(label, _)| take(label)).collect();
     debug_assert!(fields.is_empty(), "a field with no column: {fields:?}");
     let end = values
         .iter()
         .rposition(Option::is_some)
         .map_or(0, |at| at + 1)
-        .max(if members.is_some() { 3 } else { 0 });
+        .max(if members.is_some() { columns.len() } else { 0 });
     let mut cells = Vec::new();
     let mut at = 0;
     while at < end {
-        let (label, width) = COLUMNS[at];
+        let (label, width) = columns[at];
         match (&members, values[at].take()) {
             (Some(words), _) if label == "Model" => {
-                let (_, next) = COLUMNS[at + 1];
+                let (_, next) = columns[at + 1];
                 cells.push(field_cell(
                     &selector,
                     words.clone(),
@@ -2137,7 +2164,7 @@ impl Footplate {
     /// field saves and in the model's takes the id, as leaving that does, and
     /// what is typed in either redraws the foot.
     fn group_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> GroupFields {
-        let [model, level, login] = EDIT_PICKS.map(|pick| group_picker(pick, false, window, cx));
+        let [model, level] = EDIT_PICKS.map(|pick| group_picker(pick, false, window, cx));
         let effort = cx.new(|cx| InputState::new(window, cx).placeholder(HARNESS_DEFAULT));
         cx.subscribe_in(
             &effort,
@@ -2174,7 +2201,6 @@ impl Footplate {
         GroupFields {
             model,
             level,
-            login,
             effort,
             model_id,
             synced: None,
@@ -2268,10 +2294,9 @@ impl Footplate {
 
     /// What a picker of the open Edit panel offers, in its list's order,
     /// and what stands chosen: the models the group's harness lists for it, or
-    /// its harness file offers where it lists none, the efforts of the model
-    /// chosen, or the yard's users,
-    /// each with the group's own first where it is not among them. The
-    /// kit's Select is given these at each frame. None for an effort that is
+    /// its harness file offers where it lists none, or the efforts of the
+    /// model chosen, each with the group's own first where it is not among
+    /// them. The kit's Select is given these at each frame. None for an effort that is
     /// typed.
     pub(crate) fn group_pick_choices(&self, pick: Pick, cx: &App) -> Option<(Vec<Choice>, String)> {
         let draft = self.agents_editing.as_ref()?;
@@ -2299,12 +2324,6 @@ impl Footplate {
                 let efforts = efforts_for(model, self.draft_kind(), &place, &now.model, current);
                 (offered(efforts), now.effort)
             }
-            Pick::Login => (
-                (login_choices(&draft.read.login_for, model.user_names()).iter())
-                    .map(|user| group_choice(pick, user, setting_words(pick.key(), user)))
-                    .collect(),
-                now.login_for,
-            ),
         })
     }
 
@@ -2331,8 +2350,8 @@ impl Footplate {
         })
     }
 
-    /// A choice of a picker of the Edit panel: the model, the effort or the
-    /// login, empty for the harness's own or the yard's. A model that lacks
+    /// A choice of a picker of the Edit panel: the model or the effort, empty
+    /// for the harness's own. A model that lacks
     /// the effort now set puts it back to the default. The kit's list shuts
     /// itself.
     pub(crate) fn pick_setting(&mut self, pick: Pick, value: String, cx: &mut Context<Self>) {
@@ -2344,7 +2363,6 @@ impl Footplate {
             match pick {
                 Pick::Model => draft.now.model = value,
                 Pick::Effort => draft.now.effort = value,
-                Pick::Login => draft.now.login_for = value,
             }
             cx.notify();
         }
@@ -3300,7 +3318,8 @@ impl Footplate {
         // section at the end, one band each. They stand in what `Providers`
         // answers, so a yard that has not answered shows none.
         let crew = providers.map(crew).unwrap_or_default();
-        let room = name_room(pane);
+        let columns = columns(providers);
+        let room = name_room(pane, columns);
         let mut width = name_column(
             groups
                 .iter()
@@ -3343,6 +3362,7 @@ impl Footplate {
                             false => Tone::Quiet,
                         },
                         fields: group_fields(group, providers),
+                        columns,
                         height: (GROUP_FACE, GROUP_PAD),
                         right: Some(right),
                         edge: match (failed.is_some(), focused) {
@@ -3369,6 +3389,9 @@ impl Footplate {
                 .mt_2p5(),
             );
             body = body.children(crew.into_iter().enumerate().map(|(index, used)| {
+                let accounts = (self.model.as_ref().zip(providers))
+                    .map(|(model, providers)| crew_accounts(providers, used.name, model.me()))
+                    .unwrap_or_default();
                 piece_band(
                     Piece {
                         selector: format!("agents crew {}", used.name),
@@ -3377,7 +3400,8 @@ impl Footplate {
                         lamp: Some(Lamp::Ok),
                         under: None,
                         tone: Tone::Plain,
-                        fields: crew_fields(&used),
+                        fields: crew_fields(&used, &accounts),
+                        columns,
                         height: (GROUP_FACE, GROUP_PAD),
                         right: Some(end_room()),
                         edge: None,
@@ -3724,10 +3748,10 @@ pub(crate) fn kit_hang(
 
 impl Footplate {
     /// A group's Edit panel, floating under its band from its ⋯ (look.md's
-    /// float): its Model and Login each the kit's Select, its Effort the
-    /// kit's field, how many run at once a stepper of the kit's buttons,
-    /// and its prompt's path, read only; at its foot each setting changed as
-    /// it was → as it is, the weight line where the change is weighty, what
+    /// float): its Model the kit's Select, its Effort another or the kit's
+    /// field, how many run at once a stepper of the kit's buttons, and, read
+    /// only, its account with who set it and its prompt's path; at its foot
+    /// each setting changed as it was → as it is, the weight line where the change is weighty, what
     /// the last save that did not go says, and Cancel and Save, which stands
     /// disabled while nothing changed. A press outside it shuts it with
     /// nothing saved. None until its kit controls are made, at the start of
@@ -3801,6 +3825,24 @@ impl Footplate {
                 step("agents edit limit more", "+")
                     .on_click(cx.listener(|this, _, _, cx| this.step_limit(1, cx))),
             );
+        let account = (self.model.as_ref())
+            .and_then(Model::providers)
+            .and_then(|providers| group_account(providers, &draft.group));
+        let account = account.map(|account| {
+            let words = account_words(account);
+            let set = account_set(account).to_string();
+            let runs_on = div()
+                .id("agents edit account")
+                .debug_selector(|| "agents edit account".to_string())
+                .text_size(rems(TYPE_CODE))
+                .truncate()
+                .when_some(mono.clone(), |el, mono| el.font_family(mono))
+                .child(text_measured("agents edit account", words.clone()))
+                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx));
+            div()
+                .child(runs_on)
+                .child(list_line("agents edit account line", set, palette))
+        });
         let prompt = div()
             .debug_selector(|| "agents edit prompt".to_string())
             .text_size(rems(TYPE_CODE))
@@ -3816,7 +3858,8 @@ impl Footplate {
             .children(read.map(|line| edit_line("", line, palette)))
             .children(effort.map(|effort| edit_line("Effort", effort, palette)))
             .child(edit_line("At once", limit, palette))
-            .child(edit_line("Login", picker(Pick::Login), palette))
+            // Its label stands by the account, not by the middle of the two.
+            .children(account.map(|account| edit_line(ACCOUNT, account, palette).items_start()))
             .child(edit_line("Prompt", prompt, palette));
         Some(edit_shell(
             EditShell {
@@ -5125,7 +5168,7 @@ mod tests {
     #[test]
     fn a_herdr_group_reads_its_harness_model_and_prompt() {
         let providers = providers();
-        let mut builders = herdr("builders", "claude", "opus", "roles/builder.md", 3);
+        let builders = herdr("builders", "claude", "opus", "roles/builder.md", 3);
         let fields = group_fields(&builders, Some(&providers));
         assert_eq!(
             pairs(&fields),
@@ -5138,9 +5181,30 @@ mod tests {
         assert_eq!(fields[2].tooltip.as_deref(), Some("roles/builder.md"));
         // How many it runs at once is its switch's tooltip, no field of it.
         assert_eq!(switch_tip(&builders), "3 at once");
-        // The login a group runs on is its edit's to show, not the band's.
-        builders.config.login_for = "sam".into();
-        assert_eq!(group_fields(&builders, None).len(), 3);
+        // The account it runs on, where the yard tells it, with why one
+        // cannot be told under the pointer.
+        let mut telling = providers.clone();
+        telling.accounts = vec![Account {
+            label: "Anthropic".into(),
+            name: "not known".into(),
+            unknown: "the env file line 1: want KEY=VALUE".into(),
+            groups: vec!["builders".into()],
+            ..Default::default()
+        }];
+        let fields = group_fields(&builders, Some(&telling));
+        assert_eq!(
+            pairs(&fields)[..2],
+            [
+                ("Harness", "Claude Code"),
+                ("Account", "Anthropic \u{b7} not known"),
+            ]
+        );
+        assert_eq!(
+            fields[1].tooltip.as_deref(),
+            Some("Anthropic \u{b7} not known: the env file line 1: want KEY=VALUE")
+        );
+        assert_eq!(columns(Some(&telling)), COLUMNS);
+        assert_eq!(columns(Some(&providers)), COLUMNS_BARE);
         // A kind the yard does not list is said as it is named.
         assert_eq!(group_fields(&builders, None)[0].value, "claude");
         // No model and no prompt are the harness's own and none.
@@ -5175,6 +5239,59 @@ mod tests {
                 [("Harness", runner)]
             );
         }
+    }
+
+    /// A manual group's members begin where the model does in every other
+    /// band and are as wide as the model's and the prompt's columns, with the
+    /// account's column empty before them.
+    #[gpui::test]
+    fn a_manual_group_s_members_stand_over_the_model_and_the_prompt(cx: &mut gpui::TestAppContext) {
+        struct Bands;
+        impl Render for Bands {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let mut telling = providers();
+                telling.accounts = vec![Account {
+                    groups: vec!["builders".into()],
+                    ..Default::default()
+                }];
+                let builders = herdr("builders", "claude", "opus", "builder.md", 1);
+                let elders = Group {
+                    members: vec!["jo".into(), "sam".into()],
+                    ..group("elders", "manual", 5)
+                };
+                div()
+                    .w(px(900.))
+                    .children([builders, elders].iter().map(|group| {
+                        piece_band(
+                            Piece {
+                                selector: group.name.clone(),
+                                name: &group.name,
+                                width: Some(NameColumn { width: NAME_LEAST }),
+                                lamp: Some(Lamp::Ok),
+                                under: None,
+                                tone: Tone::Plain,
+                                fields: group_fields(group, Some(&telling)),
+                                columns: columns(Some(&telling)),
+                                height: (GROUP_FACE, GROUP_PAD),
+                                right: None,
+                                edge: None,
+                            },
+                            None,
+                            Palette::of(crate::theme::Look::Dark, gpui::WindowAppearance::Dark),
+                        )
+                    }))
+            }
+        }
+        let (_, cx) = cx.add_window_view(|_, _| Bands);
+        cx.run_until_parked();
+        let mut at = |selector| cx.debug_bounds(selector).expect(selector);
+        let (model, prompt) = (at("builders model"), at("builders prompt"));
+        assert!(at("builders account").right() < model.left());
+        let members = at("elders members");
+        assert_eq!(
+            (members.left(), members.right()),
+            (model.left(), prompt.right())
+        );
     }
 
     /// A switch stands as the group reads, or as it was pulled while the
@@ -5292,15 +5409,31 @@ mod tests {
         let listed = crew(&providers);
         assert_eq!(listed.len(), 1);
         assert_eq!(
-            pairs(&crew_fields(&listed[0])),
+            pairs(&crew_fields(&listed[0], &[])),
             [("Harness", "Claude Code"), ("Model", "opus")]
+        );
+        // Its main session's account, and the others under the pointer.
+        let account = |name: &str| Account {
+            label: "Anthropic".into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        let (studio, ada) = (account("jo@studio.example"), account("ada's key"));
+        let fields = crew_fields(&listed[0], &[&studio, &ada]);
+        assert_eq!(
+            pairs(&fields)[1],
+            ("Account", "Anthropic \u{b7} jo@studio.example")
+        );
+        assert_eq!(
+            fields[1].tooltip.as_deref(),
+            Some("Anthropic \u{b7} jo@studio.example\nalso Anthropic \u{b7} ada's key")
         );
         let bare = Use {
             kind: &providers.kinds[1],
             name: "signalman",
             model: "",
         };
-        assert_eq!(crew_fields(&bare)[1].value, DEFAULT_MODEL);
+        assert_eq!(crew_fields(&bare, &[])[1].value, DEFAULT_MODEL);
     }
 
     #[test]
@@ -5592,11 +5725,16 @@ mod tests {
         assert_eq!(fit_names(34, 0.6, 2.).width, NAME_LEAST);
         // The room of a band in the pane a 1200 window leaves beside the
         // view's 220 list: enough for the 34-character name in the shot.
-        let room = name_room((1200. - 64. - 220.) / 16.);
+        let pane = (1200. - 64. - 220.) / 16.;
+        let room = name_room(pane, COLUMNS_BARE);
         assert!(room * 16. > 290. && room * 16. < 310., "{}", room * 16.);
         assert!(fit_names(34, 0.62, room).width <= room);
+        // The account's column leaves a name of a dozen chars its room.
+        let room = name_room(pane, COLUMNS);
+        assert!(room * 16. > 125. && room * 16. < 140., "{}", room * 16.);
+        assert!(fit_names(12, 0.62, room).width <= room);
         // A pane twice as wide holds the longest name whole.
-        let wide = name_room(1900. / 16.);
+        let wide = name_room(1900. / 16., COLUMNS);
         assert!(fit_names(34, 0.6, wide).width < wide);
     }
 
@@ -5863,7 +6001,6 @@ mod tests {
         let read = Settings {
             model: "opus".into(),
             effort: String::new(),
-            login_for: "sam".into(),
             limit: 2,
         };
         let with = |change: &dyn Fn(&mut Settings)| {
@@ -5896,10 +6033,10 @@ mod tests {
         })
         .unwrap();
         assert!(edit.weighed);
-        // The login back to the yard's own: unset, over the user read.
-        let edit = with(&|now| now.login_for = String::new()).unwrap();
-        assert_eq!(edit.unset, vec!["login_for"]);
-        assert_eq!(edit.expect, serde_json::json!({"login_for": "sam"}));
+        // A model back to the harness's own: unset, over the one read.
+        let edit = with(&|now| now.model = String::new()).unwrap();
+        assert_eq!(edit.unset, vec!["model"]);
+        assert_eq!(edit.expect, serde_json::json!({"model": "opus"}));
         assert!(edit.weighed);
         // The undo of a model and a limit saved: the `was` values over the
         // `is` ones, the key the save added unset.
@@ -5929,13 +6066,11 @@ mod tests {
         let read = Settings {
             model: String::new(),
             effort: "high".into(),
-            login_for: String::new(),
             limit: 1,
         };
         let now = Settings {
             model: "opus".into(),
             effort: String::new(),
-            login_for: "sam".into(),
             limit: 2,
         };
         assert_eq!(
@@ -5943,7 +6078,6 @@ mod tests {
             vec![
                 ("Model", "harness default".to_string(), "opus".to_string()),
                 ("Effort", "high".to_string(), "harness default".to_string()),
-                ("Login", "the yard's own".to_string(), "sam".to_string()),
                 ("At once", "1".to_string(), "2".to_string()),
             ]
         );
@@ -5954,7 +6088,6 @@ mod tests {
             model_choices("o3", &listed),
             vec!["", "o3", "fable", "opus"]
         );
-        assert_eq!(login_choices("", &["jo".to_string()]), vec!["", "jo"]);
         // A refusal is the yard's words, in red; a call with no answer may
         // or may not have saved.
         let refused = crate::api::Error::Refused {

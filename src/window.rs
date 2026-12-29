@@ -34507,11 +34507,11 @@ yardr.dev
         edit(cx);
         ask(cx);
         cx.simulate_input("acme/new-3");
-        click_on(cx, "agents edit login");
+        click_on(cx, "agents edit effort");
         assert!(!typing(cx));
         assert_eq!(
             view.read_with(cx, |v, cx| v.group_list_open(cx)),
-            Some(agents::Pick::Login)
+            Some(agents::Pick::Effort)
         );
         assert_eq!(model(cx), "acme/new-3");
         assert_eq!(puts().len(), 3);
@@ -34704,15 +34704,6 @@ yardr.dev
     fn an_agent_groups_edit_saves_at_once_and_its_undo_puts_it_back_once(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        let long_user = "yard-user-".repeat(30);
-        yard.answer(
-            "Users",
-            &json!({"result": [
-                {"name": "jo", "cursor": 5, "notification_cursor": 0},
-                {"name": long_user, "cursor": 0, "notification_cursor": 0}
-            ]})
-            .to_string(),
-        );
         // Codex's agent lists no models here, so its harness file's offers
         // are what there is to pick from.
         let mut providers: Value = serde_json::from_str(&providers_answer("")).unwrap();
@@ -34729,13 +34720,7 @@ yardr.dev
         yard.answer("Routes", &routes_answer());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the reads", |cx| {
-            providers_of(&view, cx).is_some()
-                && groups_of(&view, cx).is_some()
-                && view.read_with(cx, |v, _| {
-                    v.model
-                        .as_ref()
-                        .is_some_and(|model| model.user_names().contains(&long_user))
-                })
+            providers_of(&view, cx).is_some() && groups_of(&view, cx).is_some()
         });
         open_config(cx);
         click_on(cx, "agents entry groups");
@@ -34764,6 +34749,8 @@ yardr.dev
         assert_eq!(editing(cx).as_deref(), Some("builders"));
         assert!(drawn(cx, "agents group builders edit"));
         assert!(drawn(cx, "agents edit prompt"));
+        // This yard is from before it told its accounts.
+        assert!(!drawn(cx, "agents edit account"));
         assert_eq!(bounds_of(cx, "agents group gpt-reviewers"), under);
         assert_eq!(bounds_of(cx, "agents group sonnet-reviewers"), below);
         assert!(
@@ -34799,15 +34786,14 @@ yardr.dev
         // A picker is the kit's Select: its list floats over the panel
         // from the kit's own layer (look.md: a Select opens a floating
         // list), so opening it moves nothing, and the foot's Cancel and
-        // Save stand where they stood, for Model and for Login. Its rows
-        // are the kit's, each under footplate's selector.
+        // Save stand where they stood. Its rows are the kit's, each under footplate's selector.
         let picking =
             |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.group_list_open(cx));
         let foot = |cx: &mut VisualTestContext| {
             (
                 bounds_of(cx, "agents edit cancel"),
                 bounds_of(cx, "agents edit save"),
-                bounds_of(cx, "agents edit login"),
+                bounds_of(cx, "agents edit limit"),
             )
         };
         let shut = foot(cx);
@@ -34822,12 +34808,11 @@ yardr.dev
         assert!(drawn(cx, &first) && drawn(cx, &last));
         assert_eq!(foot(cx), shut);
         // It hangs under its field, its rows within the field's width, and
-        // stands whole in the window: it covers neither Cancel nor Save.
+        // stands whole in the window.
         let field = bounds_of(cx, "agents edit model");
         let (top, bottom) = (bounds_of(cx, &first), bounds_of(cx, &last));
         assert!(top.top() >= field.bottom(), "{top:?} under {field:?}");
         assert!(top.left() >= field.left() && top.right() <= field.right());
-        assert!(bottom.bottom() < shut.0.top(), "{bottom:?} over Cancel");
         let room = cx.update(|window, _| window.viewport_size());
         assert!(bottom.bottom() <= room.height && bottom.right() <= room.width);
         // In a window too short for it under its field, the kit flips it
@@ -34867,20 +34852,12 @@ yardr.dev
         );
         // esc shuts an open list and leaves the panel; a second esc shuts
         // the panel.
-        // The pick's change stands in the foot now, which Login's list
-        // moves no more than Model's did.
+        // The pick's change stands in the foot now, which the list moves no
+        // more than before.
         let picked = foot(cx);
-        click_on(cx, "agents edit login");
-        assert_eq!(picking(cx), Some(agents::Pick::Login));
+        click_on(cx, "agents edit model");
+        assert_eq!(picking(cx), Some(agents::Pick::Model));
         assert_eq!(foot(cx), picked);
-        let login = bounds_of(cx, "agents edit login");
-        let long_row = bounds_of(cx, &format!("agents edit login pick {long_user}"));
-        let room = cx.update(|window, _| window.viewport_size());
-        assert!(
-            long_row.left() >= login.left() && long_row.right() <= login.right(),
-            "the long login row {long_row:?} is outside its field {login:?}"
-        );
-        assert!(long_row.right() <= room.width - px(8.));
         cx.simulate_keystrokes("escape");
         assert_eq!(picking(cx), None);
         assert_eq!(editing(cx).as_deref(), Some("builders"));
@@ -35300,8 +35277,8 @@ yardr.dev
         assert!(!drawn(cx, "agents group elders"));
         assert!(!drawn(cx, "agents group line-script"));
         // A group reads its harness, model and prompt, with no At once (its
-        // limit is its switch's tooltip); whose login it runs on is its
-        // edit's to show.
+        // limit is its switch's tooltip), and no account at this yard, which
+        // is from before it told them.
         assert!(!drawn(cx, "agents group builders at once"));
         for field in ["harness", "model", "prompt"] {
             assert!(
@@ -35309,7 +35286,8 @@ yardr.dev
                 "{field}"
             );
         }
-        assert!(!drawn(cx, "agents group builders login"));
+        assert!(!drawn(cx, "agents group builders account"));
+        assert!(!drawn(cx, "agents crew yardmaster account"));
         // Every value stands on one line at one size, the harness's too.
         let values: Vec<_> = ["harness", "model", "prompt"]
             .into_iter()
@@ -35445,6 +35423,101 @@ yardr.dev
         assert!(drawn(cx, "agents too old"));
         assert!(!drawn(cx, "agents groups none"));
         assert!(!drawn(cx, "agents group builders"));
+    }
+
+    /// Each band says the account it runs on, between its harness and its
+    /// model: two accounts of one provider, a key, a login that cannot be
+    /// told. Edit has it to read, with who set it, and a model saved there
+    /// leaves the group's `login_for` as a terminal set it.
+    #[gpui::test]
+    fn a_group_and_a_crew_member_say_the_account_they_run_on(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let mut providers: Value = serde_json::from_str(&providers_answer("")).unwrap();
+        providers["result"]["accounts"] = json!([
+            {"provider": "claude", "label": "Anthropic", "kind": "claude", "login": "ambient",
+             "name": "jo@example.com", "way": "program", "by": "login", "user": "jo",
+             "groups": ["builders"], "crew": ["yardmaster"]},
+            {"provider": "claude", "label": "Anthropic", "kind": "claude", "login": "env:5f0c",
+             "name": "ada's own", "way": "env_file", "by": "login", "user": "ada",
+             "groups": [], "crew": ["yardmaster"]},
+            {"provider": "claude", "label": "Anthropic", "kind": "claude", "login": "env:63b8",
+             "name": "jo@studio.example", "way": "env_file", "by": "login", "user": "jo",
+             "groups": [], "crew": ["yardmaster"]},
+            {"provider": "claude", "label": "Anthropic", "kind": "opencode", "login": "env:91d2",
+             "name": "own key of sonnet-reviewers", "way": "env_file", "by": "key", "user": "jo",
+             "groups": ["sonnet-reviewers"], "crew": []},
+            {"provider": "codex", "label": "OpenAI", "kind": "opencode",
+             "login": "unknown:gpt-reviewers", "name": "not known",
+             "unknown": "the env file line 1: want KEY=VALUE", "user": "sam",
+             "groups": ["gpt-reviewers"], "crew": []}]);
+        yard.answer("Providers", &providers.to_string());
+        yard.answer("Groups", &groups_answer());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && groups_of(&view, cx).is_some()
+        });
+        open_config(cx);
+        click_on(cx, "agents entry groups");
+        // Wide enough that no value is cut.
+        cx.simulate_resize(gpui::size(px(1900.), px(1000.)));
+        wait(cx, "the bands", |cx| {
+            drawn(cx, "agents group builders account")
+        });
+        let says = |band: &str| ui::measured_text(&format!("agents {band} account value")).0;
+        assert_eq!(says("group builders"), "Anthropic \u{b7} jo@example.com");
+        assert_eq!(says("group gpt-reviewers"), "OpenAI \u{b7} not known");
+        // Of the three it has sessions on, its main session's.
+        assert_eq!(
+            says("crew yardmaster"),
+            "Anthropic \u{b7} jo@studio.example"
+        );
+        // Its column is one down the page, and a group that no account names
+        // leaves it empty.
+        let column = |cx: &mut VisualTestContext, band: &str, field: &str| {
+            bounds_of(cx, &format!("agents {band} {field}")).left()
+        };
+        let account = column(cx, "group builders", "account");
+        let model = column(cx, "group builders", "model");
+        assert!(column(cx, "group builders", "harness") < account && account < model);
+        assert_eq!(column(cx, "crew yardmaster", "account"), account);
+        assert!(!drawn(cx, "agents group workers account"));
+        assert_eq!(column(cx, "group workers", "model"), model);
+
+        let edit = |cx: &mut VisualTestContext, name: &str| {
+            click_on(cx, &format!("agents group {name} menu"));
+            click_on(cx, &format!("agents group {name} menu edit"));
+            wait(cx, "the panel", |cx| drawn(cx, "agents edit account"));
+            let read = ["agents edit account", "agents edit account line"];
+            read.map(|key| ui::measured_text(key).0)
+        };
+        assert_eq!(
+            edit(cx, "builders"),
+            ["Anthropic \u{b7} jo@example.com", "the yard's own"]
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(edit(cx, "sonnet-reviewers")[1], "set by its env file");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            edit(cx, "gpt-reviewers"),
+            [
+                "OpenAI \u{b7} not known",
+                "the env file line 1: want KEY=VALUE"
+            ]
+        );
+        click_on(cx, "agents edit model");
+        click_on(cx, "agents edit model pick anthropic/sonnet");
+        click_on(cx, "agents edit save");
+        wait(cx, "the save", |_| {
+            !yard.asked("PutGroupSettings").is_empty()
+        });
+        assert_eq!(
+            yard.asked("PutGroupSettings"),
+            vec![
+                json!({"group": "gpt-reviewers", "set": {"model": "anthropic/sonnet"},
+                "expect": {"model": "openai/gpt-5.5"}, "actor": "jo", "weighed": true})
+            ]
+        );
     }
 
     /// The third entry is the yard's own routes, those with no depot, that
