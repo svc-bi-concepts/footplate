@@ -53,6 +53,9 @@ use super::crewrun::{
     Models, OTHER_MODEL, Offer, ask_model, efforts_for, keeps_effort, list_line, model_field,
     models_for, models_shown, row_name, typed_model,
 };
+use super::harnesses::{
+    HARNESS_LEAST, Sections, bar_keys as harness_bar_keys, harnesses_count, told,
+};
 use super::keys::SECONDARY;
 use super::metrics::{RADIUS_CARD, RAIL_DOT, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, ledger_fits};
 use super::providers::{
@@ -1600,6 +1603,7 @@ impl Footplate {
         // What a page left of its last act goes with the view.
         self.next_provider_act();
         self.agents_band = None;
+        self.harness_open = None;
         // One sheet stands at a time.
         self.settings_open = false;
         self.pages.open = false;
@@ -1648,7 +1652,7 @@ impl Footplate {
 
     /// The bands the keys walk on the entry shown, in the page's order: the
     /// agent groups by name on Agent groups, the Providers bands by their
-    /// menu's key, the routes of the stage shown on Routing, and none on
+    /// menu's key and so the Harnesses ones, the routes of the stage shown on Routing, and none on
     /// Connection, which has no bands.
     fn walked_names(&self, entry: YardEntry) -> Vec<String> {
         match entry {
@@ -1656,6 +1660,7 @@ impl Footplate {
             YardEntry::Providers => (self.provider_band_acts().into_iter())
                 .map(|band| band.key)
                 .collect(),
+            YardEntry::Harnesses => self.harness_keys(),
             YardEntry::Routing => self.route_ids(),
             YardEntry::AgentsYou
             | YardEntry::Connection
@@ -1776,7 +1781,7 @@ impl Footplate {
 
     /// The band the keys act on: the one walked to, else the one whose menu
     /// stands open, on the entry shown.
-    fn acted_band(&self) -> Option<String> {
+    pub(crate) fn acted_band(&self) -> Option<String> {
         let names = self.walked_names(self.yard_entry());
         self.agents_band
             .clone()
@@ -1825,6 +1830,7 @@ impl Footplate {
             };
             return self.pull_provider(&kind, &groups, !on, cx);
         }
+        // No harness has a switch: its band's key names no group either.
         let Some(model) = self.model.as_ref() else {
             return;
         };
@@ -1853,7 +1859,8 @@ impl Footplate {
                     self.show_group(&group, cx);
                 }
             }
-            YardEntry::Groups
+            YardEntry::Harnesses
+            | YardEntry::Groups
             | YardEntry::AgentsYou
             | YardEntry::Connection
             | YardEntry::Telemetry
@@ -1861,7 +1868,8 @@ impl Footplate {
         }
     }
 
-    /// `.`: the walked band's ⋯ menu opens, or shuts again (the frame's H7).
+    /// `.`: the walked band's ⋯ menu opens, or shuts again (the frame's H7);
+    /// on Harnesses the step in its place is asked for.
     pub(crate) fn walked_menu(&mut self, cx: &mut Context<Self>) {
         let Some(name) = self.agents_band.clone() else {
             return;
@@ -1871,6 +1879,7 @@ impl Footplate {
         }
         match self.yard_entry() {
             YardEntry::Providers => self.toggle_providers_menu(&name, cx),
+            YardEntry::Harnesses => self.walked_harness_end(&name, cx),
             YardEntry::Groups => self.toggle_group_menu(&name, cx),
             YardEntry::Routing => self.toggle_route_menu(&name, cx),
             YardEntry::AgentsYou
@@ -1890,12 +1899,15 @@ impl Footplate {
         }
     }
 
-    /// ⌘⌫ (Ctrl+Backspace) on Providers: the walked band's Remove sign-in…,
+    /// ⌘⌫ (Ctrl+Backspace) on Providers and Harnesses: the walked band's Remove sign-in…,
     /// where it offers one; on Routing the walked route's Delete route…;
     /// either popover asks before anything goes.
     pub(crate) fn walked_remove(&mut self, cx: &mut Context<Self>) {
         if self.yard_entry() == YardEntry::Routing {
             return self.walked_delete_route(cx);
+        }
+        if self.yard_entry() == YardEntry::Harnesses {
+            return self.walked_harness_remove(cx);
         }
         if self.yard_entry() != YardEntry::Providers {
             return;
@@ -2037,7 +2049,11 @@ impl Footplate {
 
     /// Enter on Agent groups: the Edit panel's Save where one stands open,
     /// else the Edit of the band walked to (or whose menu stands open).
+    /// On Harnesses, the models of the band walked to.
     pub(crate) fn edit_walked(&mut self, cx: &mut Context<Self>) {
+        if self.yard_entry() == YardEntry::Harnesses {
+            return self.harness_enter(cx);
+        }
         if !self.agent_groups_shown() {
             return;
         }
@@ -2630,6 +2646,9 @@ impl Footplate {
                 YardEntry::Providers => model
                     .providers()
                     .map(|providers| providers_count(blocks(providers).len(), needing)),
+                YardEntry::Harnesses => (model.providers())
+                    .filter(|providers| told(providers))
+                    .map(|providers| harnesses_count(Sections::of(providers).here.len())),
                 YardEntry::Groups => model.groups().map(|groups| {
                     let (agents, paused) = agent_counts(groups, status);
                     groups_count(agents, paused)
@@ -2807,7 +2826,10 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         let entry = self.yard_entry();
-        let narrow = !ledger_fits(pane, rem);
+        let narrow = match entry {
+            YardEntry::Harnesses => pane < HARNESS_LEAST * rem,
+            _ => !ledger_fits(pane, rem),
+        };
         // Agents & you's page and Connection's are no read of the yard: they
         // stand with no model, as while the yard is away, and have no counts
         // and no keys.
@@ -2842,6 +2864,18 @@ impl Footplate {
             // The Providers head's pills count the bands its page draws, and
             // come with them, below.
             YardEntry::Providers => {}
+            YardEntry::Harnesses => {
+                if let Some(providers) = providers.filter(|providers| told(providers)) {
+                    let sections = Sections::of(providers);
+                    for (word, count, state) in [
+                        ("here", sections.here.len(), Lamp::Ok),
+                        ("not here", sections.not_here.len(), Lamp::Off),
+                    ] {
+                        let selector = format!("harnesses pill {word} {count}");
+                        pills.push(count_pill(selector, count, state, palette));
+                    }
+                }
+            }
             YardEntry::Groups => {
                 if let Some(groups) = model.groups() {
                     let (agents, paused) = agent_counts(groups, status);
@@ -2900,6 +2934,16 @@ impl Footplate {
         }
         let body = self.pane_body(entry, narrow);
         let body = match entry {
+            YardEntry::Harnesses => {
+                let read = Read {
+                    out: model.providers_asking(),
+                    read: providers.is_some(),
+                    notice: model.providers_notice(),
+                    unserved: false,
+                };
+                let body = read_lines(body, "harnesses asking", "", read, palette, 10.);
+                self.harnesses_page(body, model, &needing, narrow, palette, cx)
+            }
             YardEntry::Providers => {
                 // The quiet line, over what was read or alone before any
                 // read; and a read that failed says so over what it left, in
@@ -2990,6 +3034,11 @@ impl Footplate {
                         .collect();
                     key_bar(&keys, narrow, palette)
                 }),
+            YardEntry::Harnesses => (!self.harness_keys().is_empty()).then(|| {
+                let walked = self.walked_harness().map(|(_, state)| state);
+                let asking = self.providers_confirm.is_some();
+                key_bar(&harness_bar_keys(asking, walked.as_ref()), narrow, palette)
+            }),
             YardEntry::Providers => (!self.provider_band_acts().is_empty()).then(|| {
                 key_bar(
                     &[
@@ -3231,7 +3280,8 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette:
 
 /// The popover that asks before what cannot be undone, at the control that
 /// opened it (look.md: confirm only what cannot be undone, as a popover):
-/// the one question, with Cancel and the act in red, which acts at once.
+/// the one question, with Cancel and the act in red, which acts at once. With
+/// a `title`, that is the question, in bold, and `question` the words under it.
 /// Cancel and a press outside it call `cancel`, asking nothing; the act
 /// calls `confirm`. Its selectors stand under `selector` (`<selector>
 /// cancel`, `<selector> <word>`). Remove sign-in… and Delete route… are
@@ -3240,6 +3290,7 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette:
 pub(crate) fn confirm_popover(
     selector: String,
     word: &'static str,
+    title: Option<String>,
     question: String,
     verb: &'static str,
     palette: Palette,
@@ -3249,6 +3300,7 @@ pub(crate) fn confirm_popover(
 ) -> Div {
     let cancel_selector = format!("{selector} cancel");
     let act_selector = format!("{selector} {word}");
+    let title_selector = format!("{selector} title");
     div()
         .debug_selector(move || selector.clone())
         .occlude()
@@ -3264,7 +3316,20 @@ pub(crate) fn confirm_popover(
             cancel(this, cx);
             cx.stop_propagation();
         }))
-        .child(div().text_color(palette.text).child(question))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_color(palette.text)
+                .children(title.map(|title| {
+                    div()
+                        .debug_selector(move || title_selector.clone())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title)
+                }))
+                .child(question),
+        )
         .child(
             div()
                 .flex()
@@ -3714,6 +3779,27 @@ impl PanelSpots {
     pub(crate) fn spot(&self, selector: &str) -> Option<Bounds<Pixels>> {
         self.0.borrow().get(selector).copied()
     }
+
+    /// Tracks an area a floating panel must stay inside. The canvas does not
+    /// take part in layout; it records the area's window bounds and asks for
+    /// another frame if a visible panel needs to follow a resize or move.
+    pub(crate) fn track_area(&self, selector: String, wanted: bool) -> Div {
+        let spots = self.clone();
+        div().absolute().inset_0().child(
+            canvas(
+                move |bounds, window, _| {
+                    let moved =
+                        spots.0.borrow_mut().insert(selector.clone(), bounds) != Some(bounds);
+                    if moved && wanted {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| (),
+            )
+            .absolute()
+            .inset_0(),
+        )
+    }
 }
 
 /// The Edit panel `panel` (under `selector`) floating from the control
@@ -3730,7 +3816,30 @@ pub(crate) fn kit_hang(
     spots: &PanelSpots,
     panel: Option<Div>,
 ) -> Div {
+    kit_hang_inside(control, selector, spots, panel, None)
+}
+
+/// [`kit_hang`] held inside a tracked page area, so a floating panel cannot
+/// cover the page's fixed foot when the window is short.
+pub(crate) fn kit_hang_within(
+    control: Div,
+    selector: String,
+    spots: &PanelSpots,
+    panel: Option<Div>,
+    area: &str,
+) -> Div {
+    kit_hang_inside(control, selector, spots, panel, Some(area))
+}
+
+fn kit_hang_inside(
+    control: Div,
+    selector: String,
+    spots: &PanelSpots,
+    panel: Option<Div>,
+    area: Option<&str>,
+) -> Div {
     let at = spots.0.borrow().get(&selector).copied();
+    let boundary = area.and_then(|area| spots.spot(area));
     let wanted = panel.is_some();
     let spots = spots.clone();
     control
@@ -3749,15 +3858,18 @@ pub(crate) fn kit_hang(
             .inset_0(),
         )
         .when_some(panel.zip(at), |el, (panel, at)| {
-            el.child(deferred(
-                Positioner::side(at)
-                    .placement(Placement::Bottom)
-                    .align(Align::End)
-                    .offset(px(HANG))
-                    .margin(px(8.))
-                    .occlude()
-                    .child(panel),
-            ))
+            let positioner = Positioner::side(at)
+                .placement(Placement::Bottom)
+                .align(Align::End)
+                .offset(px(HANG))
+                .margin(px(8.))
+                .occlude();
+            let positioner = if let Some(boundary) = boundary {
+                positioner.boundary(boundary)
+            } else {
+                positioner
+            };
+            el.child(deferred(positioner.child(panel)))
         })
 }
 
@@ -4325,6 +4437,11 @@ impl Footplate {
                         .find(|band| band.key == key)?;
                     let entries = provider_menu_entries(&acts, out, &model.step_cards());
                     return Some((format!("providers menu {key}"), entries));
+                }
+                YardEntry::Harnesses => {
+                    let entries = self.harness_menu(key)?;
+                    let kind = key.strip_prefix("harness ")?;
+                    return Some((format!("harnesses end {kind}"), entries));
                 }
                 YardEntry::AgentsYou
                 | YardEntry::Connection

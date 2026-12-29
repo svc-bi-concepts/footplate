@@ -1990,7 +1990,7 @@ impl FirstRun {
         let (words, color) = match (self.runner().is_some(), none) {
             (true, _) => (
                 format!(
-                    "{signed} signed in. You can sign in to more now, or later in Config, under Providers."
+                    "{signed} signed in. You can sign in to more now, or later in Config, under Harnesses."
                 ),
                 palette.faint,
             ),

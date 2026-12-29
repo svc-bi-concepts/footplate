@@ -1419,9 +1419,14 @@ pub(crate) fn stayed(label: &str, step: ProviderStep) -> String {
 }
 
 /// What the popover of Remove sign-in… asks, once: it cannot be undone.
+pub(crate) fn remove_title(label: &str) -> String {
+    format!("Remove {label}'s sign-in?")
+}
+
+/// What that popover says under its question.
 pub(crate) fn remove_question(label: &str) -> String {
     format!(
-        "Remove {label}'s sign-in from the yard? This deletes its key and signs it out. It cannot be undone."
+        "This deletes your key and signs {label} out on the yard's machine. Accounts set by an env file stay."
     )
 }
 
@@ -1705,7 +1710,7 @@ where
 /// selectors stand under: the kind, for the band's next step, and the kind
 /// and the step's word for another. A Remove opens its popover and asks
 /// nothing yet.
-fn step_control(
+pub(crate) fn step_control(
     key: &str,
     kind: &str,
     next: &Next,
@@ -1800,54 +1805,97 @@ pub(crate) fn provider_menu_entries(
     }
     for (kind, label) in &acts.sign_ins {
         let separated = std::mem::take(&mut need_sep);
-        let selector = format!("providers menu item {kind} sign_in");
-        if let Some((bead, ask)) = next(kind, ProviderStep::SignIn, cards).card {
-            entries.push(MenuEntry {
-                selector,
-                label: IN_DECIDE.to_string(),
-                separated,
-                danger: false,
-                disabled: false,
-                act: Box::new(move |this, _, cx| this.open_card(bead.clone(), ask, cx)),
-                more: MenuMore::default(),
-            });
-            continue;
-        }
-        let kind = kind.clone();
-        entries.push(MenuEntry {
-            selector,
-            label: sign_in_words(label, acts.sign_ins.len() > 1),
-            separated,
-            danger: false,
-            disabled: out,
-            act: Box::new(move |this, _, cx| this.sign_in_kind_again(&kind, cx)),
-            more: MenuMore::default(),
-        });
+        let words = sign_in_words(label, acts.sign_ins.len() > 1);
+        entries.push(sign_in_entry(kind, words, separated, out, cards));
     }
     for (kind, label) in &acts.removes {
-        let kind = kind.clone();
         let separated = std::mem::take(&mut need_sep);
-        entries.push(MenuEntry {
-            selector: format!("providers menu item {kind} remove"),
-            label: remove_words(label),
-            separated,
-            danger: true,
-            disabled: out,
-            act: Box::new(move |this, _, cx| this.confirm_remove(&kind, cx)),
-            more: MenuMore::default(),
-        });
+        entries.push(remove_entry(kind, remove_words(label), separated, out));
     }
     entries
+}
+
+/// The menu entry that asks for a kind's sign-in again, or, where its card
+/// is open among `cards`, `in Decide →`, which opens it.
+pub(crate) fn sign_in_entry(
+    kind: &str,
+    words: String,
+    separated: bool,
+    out: bool,
+    cards: &[StepCard],
+) -> MenuEntry {
+    let card = next(kind, ProviderStep::SignIn, cards).card;
+    let label = match card {
+        Some(_) => IN_DECIDE.to_string(),
+        None => words,
+    };
+    let disabled = out && card.is_none();
+    let named = kind.to_string();
+    MenuEntry {
+        selector: format!("providers menu item {kind} sign_in"),
+        label,
+        separated,
+        danger: false,
+        disabled,
+        act: Box::new(move |this, _, cx| match card.clone() {
+            Some((bead, ask)) => this.open_card(bead, ask, cx),
+            None => this.sign_in_kind_again(&named, cx),
+        }),
+        more: MenuMore::default(),
+    }
+}
+
+/// The menu entry, in red, that opens the popover of Remove sign-in….
+pub(crate) fn remove_entry(kind: &str, words: String, separated: bool, out: bool) -> MenuEntry {
+    let named = kind.to_string();
+    MenuEntry {
+        selector: format!("providers menu item {kind} remove"),
+        label: words,
+        separated,
+        danger: true,
+        disabled: out,
+        act: Box::new(move |this, _, cx| this.confirm_remove(&named, cx)),
+        more: MenuMore::default(),
+    }
+}
+
+/// The popover of a refused step of `kind`, in the yard's `words`, with the
+/// step it needs first as its fix.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn step_why(
+    kind: &ProviderKind,
+    step: ProviderStep,
+    words: &str,
+    needing: &[Need],
+    status: Option<&ProviderStatus>,
+    cards: &[StepCard],
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Div {
+    why_panel(
+        format!("providers {}", kind.kind),
+        stayed(label(kind), step),
+        words,
+        kind_fix(kind, needing, status, cards),
+        palette,
+        cx,
+    )
 }
 
 /// The popover of Remove <Label>'s sign-in…, at the control that opened it:
 /// the one question, with Cancel and Remove in red, which acts at once. A
 /// press outside it shuts it, asking nothing.
-fn confirm_panel(kind: &str, label: &str, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+pub(crate) fn confirm_panel(
+    kind: &str,
+    label: &str,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Div {
     let removed = kind.to_string();
     confirm_popover(
         format!("providers {kind} confirm"),
         "remove",
+        Some(remove_title(label)),
         remove_question(label),
         "Remove",
         palette,
@@ -1997,17 +2045,25 @@ pub(crate) fn step_lamps(
     next: Option<usize>,
     palette: Palette,
 ) -> impl Iterator<Item = Div> + use<> {
+    step_lamps_with_failure(selector, lit, next, None, palette)
+}
+
+/// As [`step_lamps`], with the lamp for a refused step red while the yard's
+/// last read of the other states remains in place.
+pub(crate) fn step_lamps_with_failure(
+    selector: &str,
+    lit: [bool; 3],
+    next: Option<usize>,
+    failed: Option<usize>,
+    palette: Palette,
+) -> impl Iterator<Item = Div> + use<> {
     let selector = selector.to_string();
     ["installed", "signed in", "in use"]
         .into_iter()
         .zip(lit)
         .enumerate()
         .map(move |(n, (words, lit))| {
-            let shown = match (next == Some(n), lit) {
-                (true, _) => Lamp::Next,
-                (false, true) => Lamp::Ok,
-                (false, false) => Lamp::Off,
-            };
+            let shown = step_lamp_state(lit, next == Some(n), failed == Some(n));
             let selector = format!("{selector} {words}");
             div()
                 .debug_selector(move || selector.clone())
@@ -2027,6 +2083,15 @@ pub(crate) fn step_lamps(
                         .child(words),
                 )
         })
+}
+
+fn step_lamp_state(lit: bool, next: bool, failed: bool) -> Lamp {
+    match (failed, next, lit) {
+        (true, _, _) => Lamp::Failed,
+        (false, true, _) => Lamp::Next,
+        (false, false, true) => Lamp::Ok,
+        (false, false, false) => Lamp::Off,
+    }
 }
 
 /// An offer's steps, where a band in use has its windows: the three lamps
@@ -2710,13 +2775,8 @@ pub(crate) fn providers_available(
             return None;
         }
         let held = kinds.iter().find(|held| held.kind == kind)?;
-        Some(why_panel(
-            format!("providers {kind}"),
-            stayed(label(held), step),
-            words,
-            kind_fix(held, needing, status, &cards),
-            palette,
-            cx,
+        Some(step_why(
+            held, step, words, needing, status, &cards, palette, cx,
         ))
     };
     let mut body = body;
@@ -3003,6 +3063,7 @@ mod tests {
     #[test]
     fn a_row_offers_the_first_step_that_applies_and_the_card_that_stands_for_it() {
         let none: [Need; 0] = [];
+        assert_eq!(step_lamp_state(false, false, true), Lamp::Failed);
         // Not installed, with a file to fetch: Install.
         let state = row_state(&bringable(false, true, ""), &none, None, &[]);
         assert_eq!(
@@ -3396,9 +3457,10 @@ mod tests {
             "Kimi stayed signed in"
         );
         assert_eq!(remove_words("Kimi"), "Remove Kimi's sign-in\u{2026}");
+        assert_eq!(remove_title("Kimi"), "Remove Kimi's sign-in?");
         assert_eq!(
             remove_question("Kimi"),
-            "Remove Kimi's sign-in from the yard? This deletes its key and signs it out. It cannot be undone."
+            "This deletes your key and signs Kimi out on the yard's machine. Accounts set by an env file stay."
         );
         // A band's lamp: red over all, hollow where off, green otherwise.
         assert_eq!(band_lamp(&[], true, true), Lamp::Failed);

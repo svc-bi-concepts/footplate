@@ -2054,6 +2054,27 @@ impl Footplate {
                             self.agents_open = true;
                             self.providers_confirm = Some("kimi".to_string());
                         }
+                        // The Harnesses frames: Claude Code's models open
+                        // with Codex's ⋯ menu; Codex's Remove sign-in…
+                        // asking; and a new yard, with neither.
+                        Ok(
+                            state @ ("agents-harnesses"
+                            | "agents-harnesses-remove"
+                            | "agents-harnesses-new"),
+                        ) => {
+                            self.agents_open = true;
+                            self.agents_entry = super::yard::YardEntry::Harnesses;
+                            match state {
+                                "agents-harnesses" => {
+                                    self.harness_open = Some("claude".to_string());
+                                    self.providers_menu = Some(super::harnesses::band_key("codex"));
+                                }
+                                "agents-harnesses-remove" => {
+                                    self.providers_confirm = Some("codex".to_string());
+                                }
+                                _ => {}
+                            }
+                        }
                         // The frame's two states: reviewers' ⋯ menu open, as
                         // a press would leave it, and kimi-builders' resume
                         // refused, as the yard's answer leaves it, since a

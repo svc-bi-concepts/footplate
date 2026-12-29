@@ -223,6 +223,7 @@ impl Footplate {
                 confirm_popover(
                     format!("remove view {id}"),
                     "remove",
+                    None,
                     format!("Remove {} from this computer?", p.label),
                     "Remove",
                     palette,

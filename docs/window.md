@@ -2011,9 +2011,10 @@ sheet, and so does `cmd+shift+y` (`ctrl+shift+y` on Linux), which shuts it
 again: what is the open yard's and not the window's, built as the modes are:
 a list column of entries, 220 pixels wide where the modes' list is 288, and
 the chosen entry's content beside it, where the conversation was. For the
-operator, on a yard that serves the call and answers, the first three are an
-overview of the agents that work in the yard, who provides them, which groups
-run them and where beads go: "Providers", "Agent groups" and "Routing". Then,
+operator, on a yard that serves the call and answers, the first four are an
+overview of the agents that work in the yard, who provides them, which
+programs run them, which groups run those and where beads go: "Providers",
+"Harnesses", "Agent groups" and "Routing". Then,
 for every window, "Agents & you": how the yard's agents work with you, and the
 yard's three switches, Shell cards, General cards and Upgrade notices
 (below); "Connection": where this machine reaches the yard's web view and its live pages (below); for the operator on a yard
@@ -2043,7 +2044,7 @@ if you went from one sheet to another.
 
 Each entry's name in
 the list has what it holds counted under it in quiet words, once the yard has
-answered (`5 in use · 2 need you`, `17 groups · 5 paused`, `the yard default ·
+answered (`5 in use · 2 need you`, `3 on the yard's machine`, `17 groups · 5 paused`, `the yard default ·
 9 routes`, `Show me · shell cards off`, `off`, `on`). The content stands as a mode's pane does (Decide's Grants): from
 the list column to the window's right edge, a head with the entry's name and
 its counts as pills at the right, and under it a body that scrolls, with no
@@ -2053,7 +2054,7 @@ small caption over its value. A band that only reads keeps the room at its
 right end that an agent group's ⋯ and switch take. A press on an entry chooses it, and `tab` and
 `shift+tab` move to the next and the previous listed, around the ends, without
 stepping a row of the mode under the view or shutting the view; on "Agent
-groups" they walk its bands first (below). The view opens
+groups", "Providers", "Harnesses" and "Routing" they walk its bands first (below). The view opens
 on the entry last shown in this run of the window, "Providers" the first
 time; the choice is not written to the settings. The settings are across yards
 and this is one yard's, so it stands apart from them, and the two never stand
@@ -2279,9 +2280,9 @@ a refusal stands at the band as for the button. Then, in red, `Remove Kimi's
 sign-in…` (⌘⌫, Ctrl+Backspace
 elsewhere) where the kind is signed in and off (every group of it paused, or
 none running it; a band under "Not in use" has it as its one button). That
-asks first, in a popover at the ⋯: `Remove Kimi's sign-in from the yard? This
-deletes its key and signs it out. It cannot be undone.` with Cancel and
-Remove in red, which acts at once (`ProviderStep` `remove`, weighed). Cancel,
+asks first, in a popover at the ⋯: `Remove Kimi's sign-in?` in bold, and under
+it `This deletes your key and signs Kimi out on the yard's machine. Accounts
+set by an env file stay.`, with Cancel and Remove in red, which acts at once (`ProviderStep` `remove`, weighed). Cancel,
 `esc` and a press outside shut it, asking nothing; the band neither grows nor
 moves. A press outside a menu, a second press on the ⋯, `esc`, an item, the
 other entry and the view shut it.
@@ -2306,6 +2307,44 @@ bring in, by label: `Not brought in by this yard: Grok, Kiro, pi.` Where the
 pane has no room for a band's line (about 900 pixels wide at the usual text
 size, as at the window's least size), the name and the windows take what the
 line leaves, and the rest wraps to lines of their own.
+
+"Harnesses" is the programs the agents run in, from the same answer: a band
+for each under one of two headings, `On the yard's machine` and `Not on the
+yard's machine` (one with nothing under it is not drawn), which the head's two
+pills count, green and hollow. A band reads the harness's name in the code
+face with its maker under it, and the name people know it by where its own
+does not hold it (`OpenAI · ChatGPT` for Codex; `many providers` for one with
+no maker); three lamps, installed, signed in and in use; how many models it
+lists; and at its right end its ⋯. It has no switch: turning off is a
+provider's or a group's. Where the harness is not installed, Install stands in
+place of the ⋯, and where it is installed, not signed in and the yard can lead
+the sign-in, Sign in does: each files its card and opens it in Decide, as on
+Providers. A harness that is installed and signs in on its own screen alone
+says `signs in in a terminal` where the last two lamps would be, and how under
+its maker (`start opencode in a terminal, and sign in on its own screen`). The
+kinds the yard cannot install are the quiet line under the bands, `Not brought
+in by this yard: Grok, Kiro, pi.` Below about 900 pixels of pane a band wraps:
+its name with its right end, then the lamps, then the models.
+
+A press on `3 models` opens them in the band, under a hairline, and the bands
+under it move down; one band's stand open at a time, and a second press shuts
+them. The yard is asked for the harness's lists as they open, each once. First
+stands when they were read, and why the last read failed where it did (`list
+read 4m ago · the last read failed: …`), then a line for each model: its name,
+its id in the code face, and its efforts, where there is one to choose. Where
+the sign-ins of a harness list different models there is a part for each,
+headed by the groups and crew members on it (`builders · yardmaster`), with
+its own line where its read failed; the count is of the models of all the
+parts, each once. `models not read` stands until the yard has read a list.
+
+The ⋯ menu has `Its models`, `Sign in again…` where the harness is signed in
+and the yard can lead it, and, apart and in red, `Remove sign-in…`, which asks
+in the popover above. The yard refuses to remove the sign-in of a harness that
+a crew member or a group that is on runs, and says so at the band as any
+refused step does. The page's keys are `tab harness`, `⏎ its models` and
+`. menu` (or what stands in its place: `. install`, `. sign in`), with ⌘⌫ for
+Remove sign-in…; while that asks, `esc cancel` and `⏎ remove`. A yard from
+before it said what is installed has one quiet line in place of the bands.
 
 "Agent groups" is what works the yard's stages, as the yard last answered
 `Groups`: one band for each group an agent runs in (its runner `herdr`), in
@@ -2584,7 +2623,7 @@ band's own, a group's model, prompt, limit or login, a route's links), choosing
 the limit a group has when its kind is turned on again (the yard's card gives
 back what it remembered), uninstalling a harness, usage windows on a group's
 band, usage for a kind that no source of the yard reads, a depot's or a line's
-own routes, a page of the harnesses, and sorting or filtering the bands.
+own routes, and sorting or filtering the bands.
 
 ## Settings
 

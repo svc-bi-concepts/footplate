@@ -1603,6 +1603,10 @@ pub struct ProviderKind {
     /// once no such yard is followed.
     #[serde(default, alias = "provider")]
     pub maker: String,
+    /// The name people know the harness by (`ChatGPT` for Codex), as its
+    /// file says; empty where it names none, and from a yard from before it.
+    #[serde(default, deserialize_with = "or_default")]
+    pub known_as: String,
     /// A herdr group or a crew member runs this kind.
     #[serde(default)]
     pub in_use: bool,
@@ -1734,8 +1738,6 @@ impl ModelRow {
 pub enum ListFor {
     Crew(String),
     Group(String),
-    /// Nothing in the window makes a crew member or a group with a model yet.
-    #[cfg_attr(not(test), expect(dead_code))]
     New,
 }
 

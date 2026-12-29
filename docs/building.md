@@ -1004,6 +1004,12 @@ pace and Kimi and Muse off: Muse's ⋯ menu open; Codex's off refused, its
 popover at the switch in the yard's words for a group removed since; and
 Kimi's Remove sign-in… popover; shoot them at `SHOT_SIZE=1200x800` beside the
 frame),
+`agents-harnesses`, `agents-harnesses-remove` and `agents-harnesses-new` (the
+Harnesses entry as yardr-design's frames `harnesses`, `remove` and
+`harnesses-new` of `directions/7-accounts.html` have it: Claude Code's two
+lists open with Codex's ⋯ menu, Codex's Remove sign-in… popover, and a new
+yard; shoot them at `SHOT_SIZE=1200x800` beside the frames, and the last at
+`SHOT_SIZE=624x418` too),
 `reactions` (the conversation with
 the parties' reactions under three mails), `reactions-hover` (that
 conversation with the row of actions under one mail: Copy, the thumb up

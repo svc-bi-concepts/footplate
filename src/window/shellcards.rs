@@ -67,6 +67,7 @@ impl Footplate {
                 confirm_popover(
                     part("confirm"),
                     "turn on",
+                    None,
                     switch.sentence.to_string(),
                     "Turn on",
                     palette,

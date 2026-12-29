@@ -958,6 +958,7 @@ impl Footplate {
             return Some(confirm_popover(
                 format!("agents route {id} confirm"),
                 "delete",
+                None,
                 DELETE_QUESTION.to_string(),
                 "Delete",
                 palette,

@@ -112,8 +112,9 @@ pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
 
 /// Where the Yard view's operator pages stand: no field takes text there,
 /// so space, `.` and Copy are the Agent groups and Providers pages' (space
-/// pulls the band walked to, `.` opens its menu, Copy copies a group's command),
-/// Enter and ⌘Z an agent group's or a route's (its Edit,
+/// pulls the band walked to, `.` opens its menu, as on Harnesses, Copy copies
+/// a group's command), Enter a harness's models, and Enter and ⌘Z an agent
+/// group's or a route's (its Edit,
 /// or the Save of the one open, a route's Delete in its popover, and the
 /// undo of the last change), `n` Routing's New route…, and `g`, ⌘R and ⌘⌫ a
 /// Providers band's (its groups, its limits asked again, its sign-in's
@@ -248,7 +249,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("space".into(), "pulls the band's switch".into()),
             (
                 "enter".into(),
-                "edits an agent group or a route's links, or saves the edit".into(),
+                "a harness's models; edits an agent group or a route's links, or saves the edit".into(),
             ),
             (
                 format!("{SECONDARY}+z"),

@@ -913,6 +913,19 @@ The window, its state and the yard:
     `Model::switch_said` under the row, a yard from before the call in
     `model::yard_switch_refusal`'s words; a far yard that tells a key turns
     it the same way for its operator's window.
+  - `src/window/harnesses.rs`: the Harnesses page of the Agents view: a
+    `Harness` band for each kind of `Providers` that is on the yard's machine
+    or can be installed there (`Sections`, whose `rest` is the last line;
+    `told`, whether the yard says what is installed), on `agents.rs`'s
+    `band_shell`, with `providers.rs`'s `step_lamps`, its step button, its
+    menu entries, its popovers and its state (`Footplate::providers_menu` by
+    `band_key`, `providers_confirm`, `providers_failed`). No band has a
+    switch. `Footplate::harness_open` is the one whose models stand open in
+    its band (`toggle_harness_models`, which asks for them by
+    `Model::ask_harness_lists`), drawn from `Model::harness_lists` as `parts`,
+    one for each list that differs. Enter is `harness_enter`, from
+    `edit_walked`, and `.` is `walked_harness_end`. The rows and words are
+    plain functions, tested with no screen.
   - `src/window/inspector.rs`: a bead's sidebar and the bead expanded from it.
     Its bar, head and three tabs (`inspector_toolbar`, `inspector_head`,
     `Tabs`) serve both. `open_line_bead` expands every sidebar's bead but
@@ -1101,10 +1114,10 @@ The window, its state and the yard:
   - `src/window/words.rs`: the window's words for its rows (what its heads
     and counts say) and the colours that say what waits and for whom.
   - `src/window/yard.rs`: the Yard view's own: `YardEntry` (Providers,
-    Agent groups, Routing, Agents & you, Connection, Telemetry, Start at
+    Harnesses, Agent groups, Routing, Agents & you, Connection, Telemetry, Start at
     login), the listing
     rule (`listed` over `Facts`: an entry where one of its rows is drawn for
-    the window, each by its row's condition, the operator's three where the
+    the window, each by its row's condition, the operator's four where the
     yard answers and serves Providers, `providers_offered`, Agents & you and
     Connection for every window, the yard away or not, Telemetry where the
     yard answers and `telemetry_offered`, Start at login where

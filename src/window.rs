@@ -43,6 +43,7 @@ mod edge;
 mod feedback;
 mod film;
 mod firstrun;
+mod harnesses;
 pub(crate) mod home;
 mod inspector;
 mod invite;
@@ -987,7 +988,7 @@ pub struct Footplate {
     agents_route_failed: Option<(String, String, String)>,
     /// The agent group's band that tab walked to, whose switch space pulls:
     /// its edge in the accent, by the group's name on Agent groups and by
-    /// the band's menu key on Providers. Kept while the view stands.
+    /// the band's menu key on Providers and Harnesses. Kept while the view stands.
     agents_band: Option<String>,
     /// The group a Providers menu sent to the Agent groups page. Its row can
     /// be below the pane, so the first draw scrolls it into view.
@@ -1003,6 +1004,9 @@ pub struct Footplate {
     /// popover at its switch (or its ⋯) until the next act, esc, or the view
     /// shut. The yard's words are the model's (`Model::provider_step_refused`).
     providers_failed: Option<(String, ProviderStep, Vec<String>)>,
+    /// The harness whose models stand open in its band on the Harnesses page,
+    /// one at a time; shut with the view.
+    harness_open: Option<String>,
     /// The kind whose Remove sign-in… popover stands open at its band's ⋯,
     /// asking once, since a removed sign-in cannot be undone. Shut as the
     /// menus are.
@@ -1747,6 +1751,7 @@ impl Footplate {
             agents_groups_scroll: ScrollHandle::new(),
             providers_pulled: None,
             providers_failed: None,
+            harness_open: None,
             providers_confirm: None,
             yard_name,
             socket,
@@ -30587,6 +30592,344 @@ yardr.dev
         json!({"result": {"open": open, "decided": []}}).to_string()
     }
 
+    /// What the yard answers `Providers` in the tests of the Harnesses page.
+    /// A new yard has Claude Code installed and not signed in; a full one
+    /// has it in use with two lists that differ, Codex signed in with
+    /// nobody on it, and opencode, whose sign-in no yard leads. Antigravity
+    /// can be installed on either, and Grok on neither.
+    fn harnesses_answer(full: bool) -> String {
+        let kind = |kind: &str, label: &str, maker: &str, known: &str, more: Value| {
+            let mut kind = json!({"kind": kind, "label": label, "maker": maker,
+                "known_as": known, "installed": full, "fetch": true, "ways": ["API key"],
+                "signed_in": "", "in_use": false, "groups": [], "crew": [], "models": [],
+                "models_unknown": "not asked", "efforts": ["low", "high"], "lists": []});
+            for (key, value) in more.as_object().into_iter().flatten() {
+                kind[key] = value.clone();
+            }
+            kind
+        };
+        let at = "2026-10-08T09:00:00Z";
+        let on = |name: &str| json!({"name": name, "model": "", "provider": "claude"});
+        let claude = match full {
+            false => json!({"installed": true}),
+            true => json!({"signed_in": "login", "in_use": true,
+                "groups": [on("builders"), on("scouts")], "crew": [on("yardmaster")],
+                "lists": [
+                    {"new": true, "groups": ["builders"], "crew": ["yardmaster"], "read_at": at,
+                     "rows": [{"id": "opus", "label": "Opus",
+                               "efforts": ["low", "medium", "high", "xhigh", "max"]},
+                              {"id": "haiku", "efforts": ["low"], "effort": "low"}]},
+                    {"groups": ["scouts"], "read_at": at, "rows": [{"id": "haiku"}]}]}),
+        };
+        let codex = match full {
+            false => json!({}),
+            true => json!({"signed_in": "login", "lists": [{"new": true, "read_at": at,
+                "unknown": "timed out", "rows": [{"id": "gpt-5.5"}]}]}),
+        };
+        json!({"result": {"kinds": [
+            kind("claude", "Claude Code", "Anthropic", "Claude", claude),
+            kind("codex", "Codex", "OpenAI", "ChatGPT", codex),
+            kind("opencode", "opencode", "", "", json!({"ways": []})),
+            kind("agy", "Antigravity", "Google", "Gemini", json!({"installed": false})),
+            kind("grok", "Grok", "xAI", "", json!({"installed": false, "fetch": false}))],
+            "providers": [{"name": "claude", "label": "Anthropic"}]}})
+        .to_string()
+    }
+
+    /// The Harnesses page of a yard, new or full, opened in Config.
+    fn opened_on_harnesses<'a>(
+        yard: &Yard,
+        full: bool,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        yard.answer("Providers", &harnesses_answer(full));
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(json!([]), json!([]), json!([]), json!([])),
+        );
+        let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+        });
+        open_config(cx);
+        click_on(cx, "agents entry harnesses");
+        assert_eq!(agents_entry(&view, cx), YardEntry::Harnesses);
+        (view, cx)
+    }
+
+    /// The harnesses of a full yard: each under where it is, with its maker,
+    /// its lamps and its models, and no switch. A press on the models opens
+    /// them in the band, a part for each list that differs, and asks the yard
+    /// for each list once; another band's shuts them.
+    #[gpui::test]
+    fn the_harnesses_page_opens_the_models_of_one_harness_at_a_time(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_on_harnesses(&yard, true, cx);
+        let open = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.harness_open.clone());
+        for there in [
+            "agents entry harnesses count",
+            "harnesses pill here 3",
+            "harnesses pill not here 1",
+            "harnesses heading On the yard's machine",
+            "harnesses heading Not on the yard's machine",
+            "harnesses rest",
+            "harnesses lamp claude in use",
+            "harnesses lamp codex signed in",
+            "providers step agy",
+        ] {
+            assert!(drawn(cx, there), "{there}");
+        }
+        for not_there in [
+            "harnesses band grok",
+            "providers switch claude",
+            "harnesses menu agy",
+            "harnesses models agy",
+            "harnesses by hand codex",
+        ] {
+            assert!(!drawn(cx, not_there), "{not_there}");
+        }
+        assert_eq!(said(cx, "harnesses maker claude"), "Anthropic");
+        assert_eq!(said(cx, "harnesses maker codex"), "OpenAI \u{b7} ChatGPT");
+        assert_eq!(said(cx, "harnesses maker opencode"), "many providers");
+        // The one the yard cannot sign in says how, in place of two lamps.
+        assert!(drawn(cx, "harnesses lamp opencode installed"));
+        assert!(drawn(cx, "harnesses terminal opencode"));
+        assert!(!drawn(cx, "harnesses lamp opencode signed in"));
+        assert_eq!(
+            said(cx, "harnesses by hand opencode"),
+            "start opencode in a terminal, and sign in on its own screen"
+        );
+        for (kind, words) in [
+            ("claude", "2 models"),
+            ("codex", "1 model"),
+            ("opencode", "models not read"),
+        ] {
+            let (said, _) = ui::measured_text(&format!("harnesses models {kind} words"));
+            assert_eq!(said, words, "{kind}");
+        }
+
+        let (claude, codex) = (
+            bounds_of(cx, "harnesses band claude"),
+            bounds_of(cx, "harnesses band codex"),
+        );
+        click_on(cx, "harnesses models claude");
+        assert_eq!(open(cx).as_deref(), Some("claude"));
+        wait(cx, "each list asked for once", |_| {
+            let asked = yard.asked("Providers");
+            asked.iter().filter(|args| args["kind"] == "claude").count() == 2
+        });
+        for group in ["builders", "scouts"] {
+            let ask = json!({"kind": "claude", "group": group});
+            assert!(yard.asked("Providers").contains(&ask), "{group}");
+        }
+        // The list stands inside its band, and the bands under it move down.
+        let (tall, list) = (
+            bounds_of(cx, "harnesses band claude"),
+            bounds_of(cx, "harnesses list claude"),
+        );
+        assert_eq!(tall.top(), claude.top());
+        assert!(list.top() > claude.top() && list.bottom() <= tall.bottom());
+        let moved = bounds_of(cx, "harnesses band codex").top() - codex.top();
+        assert_eq!(moved, tall.size.height - claude.size.height);
+        let words = |key: &str| ui::measured_text(key).0;
+        assert_eq!(
+            words("harnesses part claude 0"),
+            "builders \u{b7} yardmaster"
+        );
+        assert_eq!(words("harnesses part claude 1"), "scouts");
+        assert!(words("harnesses read claude").starts_with("list read "));
+        assert_eq!(words("harnesses model claude opus label"), "Opus");
+        assert_eq!(words("harnesses model claude opus id"), "opus");
+        assert_eq!(
+            words("harnesses model claude opus efforts"),
+            "low \u{b7} medium \u{b7} high \u{b7} xhigh \u{b7} max"
+        );
+        // At the window's floor the efforts take a line of their own, whole.
+        let high = |key: &str| ui::measured_text(key).1.size.height;
+        let one = high("harnesses model claude opus id");
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        let row = bounds_of(cx, "harnesses model claude opus");
+        assert!(row.size.height > one);
+        assert_eq!(high("harnesses model claude opus efforts"), one);
+        cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+
+        // Codex's: its one list has no heading, and says the last read of it
+        // failed.
+        click_on(cx, "harnesses models codex");
+        assert_eq!(open(cx).as_deref(), Some("codex"));
+        assert!(!drawn(cx, "harnesses list claude"));
+        assert!(said(cx, "harnesses read codex").ends_with("the last read failed: timed out"));
+        assert!(drawn(cx, "harnesses model codex gpt-5.5"));
+        // Pressed again it shuts, and so it is with the view opened again.
+        click_on(cx, "harnesses models codex");
+        assert_eq!(open(cx), None);
+        click_on(cx, "harnesses models codex");
+        cx.simulate_keystrokes("escape");
+        open_config(cx);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Harnesses);
+        assert_eq!(open(cx), None);
+    }
+
+    /// The page by its keys, from the entry before it: tab walks the bands,
+    /// enter opens a harness's models, `.` its menu, which has its sign-in's
+    /// two steps, and Remove asks before the yard is asked. The yard's
+    /// refusal while a group is on stands at the band.
+    #[gpui::test]
+    fn a_harness_is_worked_by_the_keys_and_a_refused_remove_says_why(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_on_harnesses(&yard, true, cx);
+        let band = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.agents_band.clone());
+        let confirm =
+            |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.providers_confirm.clone());
+        click_on(cx, "agents entry providers");
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Harnesses);
+        assert_eq!(band(cx).as_deref(), Some("harness claude"));
+        cx.simulate_keystrokes("enter");
+        assert!(drawn(cx, "harnesses list claude"));
+        cx.simulate_keystrokes("enter");
+        assert!(!drawn(cx, "harnesses list claude"));
+        // Space pulls nothing here.
+        cx.simulate_keystrokes("space");
+        assert!(yard.asked("ProviderStep").is_empty());
+
+        // The menu floats: nothing under it moves. Its first item opens the
+        // models, as enter does.
+        let under = bounds_of(cx, "harnesses band codex");
+        cx.simulate_keystrokes(".");
+        assert!(drawn(cx, "harnesses menu item claude models"));
+        assert!(drawn(cx, "providers menu item claude sign_in"));
+        assert!(drawn(cx, "providers menu item claude remove"));
+        assert_eq!(bounds_of(cx, "harnesses band codex"), under);
+        cx.simulate_keystrokes("enter");
+        assert!(drawn(cx, "harnesses list claude"));
+        cx.simulate_keystrokes("enter");
+
+        // At the window's floor, an open list can push the next band's menu
+        // down toward the fixed key bar. The popup stays in the page body,
+        // above that bar, even when its old anchor is no longer in view.
+        cx.simulate_keystrokes("enter");
+        assert!(drawn(cx, "harnesses menu codex"));
+        click_on(cx, "harnesses menu codex");
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        let menu = bounds_of(cx, "harnesses menu list codex");
+        let pane = bounds_of(cx, "agents pane");
+        let foot = bounds_of(cx, "agents keys");
+        assert!(
+            menu.top() >= pane.top() && menu.bottom() <= pane.bottom(),
+            "the harness menu leaves its page body: {menu:?} {pane:?}"
+        );
+        assert!(
+            menu.bottom() <= foot.top(),
+            "the harness menu covers the key bar: {menu:?} {foot:?}"
+        );
+        cx.simulate_keystrokes("escape");
+        click_on(cx, "harnesses models claude");
+        cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+
+        // Remove asks first; esc asks nothing of the yard.
+        cx.simulate_keystrokes("secondary-backspace");
+        assert_eq!(confirm(cx).as_deref(), Some("claude"));
+        assert!(drawn(cx, "providers claude confirm title"));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(confirm(cx), None);
+        assert!(yard.asked("ProviderStep").is_empty());
+        let on = "Claude Code is on: turn it off first";
+        yard.answer_once_status(
+            "ProviderStep",
+            200,
+            &json!({"error": {"code": "error", "message": on}}).to_string(),
+        );
+        cx.simulate_keystrokes("secondary-backspace");
+        assert_eq!(confirm(cx).as_deref(), Some("claude"));
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the refusal", |cx| drawn(cx, "providers claude why"));
+        assert_eq!(
+            yard.asked("ProviderStep"),
+            vec![json!({"kind": "claude", "step": "remove", "actor": "jo", "weighed": true})]
+        );
+        assert_eq!(
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                model.provider_step_refused("claude").map(str::to_string)
+            }),
+            Some(on.to_string())
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "providers claude why"));
+
+        // Codex's Sign in again from its menu files a card, opened in Decide.
+        cx.simulate_keystrokes("tab");
+        assert_eq!(band(cx).as_deref(), Some("harness codex"));
+        yard.file_step("codex", "yard-providers", 100);
+        yard.answer("UserAsks", &journal_asks(&[100]));
+        cx.simulate_keystrokes(".");
+        click_on(cx, "providers menu item codex sign_in");
+        wait(cx, "the card open in Decide", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().current_ask() == Some(("yard-providers".into(), 100))
+            })
+        });
+        assert_eq!(
+            yard.asked("ProviderStep").last(),
+            Some(&json!({"kind": "codex", "step": "sign_in", "actor": "jo", "weighed": false}))
+        );
+    }
+
+    /// A new yard: Claude Code is installed and stands with its Sign in, the
+    /// others with their Install, each in the place of the ⋯, and each asks
+    /// for its card. At the window's floor a band wraps, its button beside
+    /// its name.
+    #[gpui::test]
+    fn a_new_yards_harnesses_offer_their_first_step(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_on_harnesses(&yard, false, cx);
+        assert!(drawn(cx, "harnesses pill here 1") && drawn(cx, "harnesses pill not here 3"));
+        assert!(!drawn(cx, "harnesses menu claude"));
+        // One not installed says nothing of a terminal yet.
+        assert!(drawn(cx, "harnesses lamp opencode signed in"));
+        assert!(!drawn(cx, "harnesses by hand opencode"));
+        let beside = |cx: &mut VisualTestContext| {
+            let name = bounds_of(cx, "harnesses maker claude");
+            let lamp = bounds_of(cx, "harnesses lamp claude installed");
+            let step = bounds_of(cx, "providers step claude");
+            let band = bounds_of(cx, "harnesses band claude");
+            assert!(step.right() <= band.right() && step.top() < name.bottom());
+            lamp.top() < name.bottom()
+        };
+        cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+        assert!(beside(cx));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        assert!(!beside(cx));
+
+        for (kind, step, ask) in [("claude", "sign_in", 100), ("codex", "install", 101)] {
+            yard.file_step(kind, "yard-providers", ask);
+            yard.answer("UserAsks", &journal_asks(&[ask]));
+            click_on(cx, &format!("providers step {kind}"));
+            wait(cx, "the card open in Decide", |cx| {
+                view.read_with(cx, |v, _| {
+                    v.model.as_ref().unwrap().current_ask() == Some(("yard-providers".into(), ask))
+                })
+            });
+            assert_eq!(
+                yard.asked("ProviderStep").last(),
+                Some(&json!({"kind": kind, "step": step, "actor": "jo", "weighed": false}))
+            );
+            open_config(cx);
+        }
+        // `.` does what stands at the band's end.
+        cx.simulate_keystrokes("tab tab tab");
+        let band = view.read_with(cx, |v, _| v.agents_band.clone());
+        assert_eq!(band.as_deref(), Some("harness opencode"));
+        cx.simulate_keystrokes(".");
+        wait(cx, "the step asked", |_| {
+            yard.asked("ProviderStep").last()
+                == Some(
+                    &json!({"kind": "opencode", "step": "install", "actor": "jo", "weighed": false}),
+                )
+        });
+    }
+
     /// Codex is not installed and the yard has its file: its row under "Not
     /// in use" offers Install. A press asks the yard for the step's card,
     /// and once the queue holds the card it opens in Decide, current, and
@@ -31176,6 +31519,34 @@ yardr.dev
         );
         assert_eq!(view.read_with(cx, |v, _| v.providers_failed.clone()), None);
         assert!(drawn(cx, "providers switch claude off"));
+
+        // A refusal of a Providers switch can arrive after the person has
+        // moved to Harnesses. It follows the kind to that row, with the
+        // failed status lamp red and the yard's words beside it.
+        let groups = vec!["builders".to_string()];
+        let missing = "group builders: not found";
+        refuse(missing);
+        yard.hold_calls("ProviderStep");
+        view.update(cx, |v, cx| v.pull_provider("claude", &groups, true, cx));
+        assert!(drawn_untick(cx, "providers switch claude on"));
+        view.update(cx, |v, cx| {
+            v.agents_entry = YardEntry::Harnesses;
+            v.next_provider_act();
+            v.agents_band = None;
+            cx.notify();
+        });
+        assert_eq!(agents_entry(&view, cx), YardEntry::Harnesses);
+        yard.release_calls("ProviderStep");
+        wait(cx, "the refusal on its harness", |cx| {
+            drawn(cx, "providers claude why")
+                && view.read_with(cx, |v, _| {
+                    v.model.as_ref().unwrap().provider_step_refused("claude") == Some(missing)
+                        && v.providers_failed
+                            == Some(("claude".to_string(), ProviderStep::On, groups.clone()))
+                })
+        });
+        assert!(drawn(cx, "harnesses band claude"));
+        assert!(drawn(cx, "providers claude why words"));
     }
 
     /// Codex signed in with no group a route names says no stage uses it, in
@@ -32513,10 +32884,10 @@ yardr.dev
         assert!(!settings_open(&view, cx));
         assert!(!drawn(cx, "providers notice"));
 
-        // The list column, with its four entries, and the first one chosen.
+        // The list column, with its entries, and the first one chosen.
         assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
         assert!(drawn(cx, "agents rows"));
-        for entry in ["providers", "groups", "routing", "connection"] {
+        for entry in ["providers", "harnesses", "groups", "routing", "connection"] {
             assert!(drawn(cx, &format!("agents entry {entry}")), "{entry}");
         }
         let (rail, entries, providers_entry_row, groups_entry_row, sheet, head, pane) = (
@@ -33478,10 +33849,16 @@ yardr.dev
         assert_eq!(band(cx).as_deref(), Some("gpt-reviewers"));
         cx.simulate_keystrokes("shift-tab");
         assert_eq!(band(cx).as_deref(), Some("builders"));
-        // Back on Providers the walk stands on its last band, by its key.
+        // Harnesses has the one band of Codex, which is all this yard says
+        // is installed; past it the walk stands on Providers' last band, by
+        // its key.
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(agents_entry(&view, cx), YardEntry::Harnesses);
+        assert_eq!(band(cx).as_deref(), Some("harness codex"));
         cx.simulate_keystrokes("shift-tab");
         assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
         assert!(band(cx).is_some_and(|key| key.starts_with("block ")));
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Harnesses);
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Groups);
         assert_eq!(band(cx).as_deref(), Some("builders"));
         // Space pulls the band walked to: builders, paused by a switch, has
@@ -36595,6 +36972,7 @@ yardr.dev
             v.model.as_ref().and_then(|m| m.selected().cloned())
         });
         assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Harnesses);
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Groups);
         assert!(agents_open(&view, cx));
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Routing);
@@ -36618,6 +36996,7 @@ yardr.dev
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::AgentsYou);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Routing);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Groups);
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Harnesses);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Providers);
         assert!(agents_open(&view, cx));
         assert_eq!(
@@ -38862,7 +39241,7 @@ yardr.dev
             view.read_with(cx, |v, _| v.agents_band.clone()).as_deref(),
             Some("block word claude")
         );
-        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Groups);
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Harnesses);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Providers);
         assert!(agents_open(&view, cx));
         cx.simulate_keystrokes("escape");
@@ -52340,7 +52719,7 @@ yardr.dev
         assert_eq!(ui::measured_text("setup line codex").0, "Signed in here");
         assert_eq!(
             ui::measured_text("setup count").0,
-            "1 signed in. You can sign in to more now, or later in Config, under Providers."
+            "1 signed in. You can sign in to more now, or later in Config, under Harnesses."
         );
         assert_eq!(
             ui::measured_text("setup line agy").0,
@@ -52351,7 +52730,7 @@ yardr.dev
         assert_eq!(ui::measured_text("setup line agy").0, "Signed in here");
         assert_eq!(
             ui::measured_text("setup count").0,
-            "2 signed in. You can sign in to more now, or later in Config, under Providers."
+            "2 signed in. You can sign in to more now, or later in Config, under Harnesses."
         );
         click_on(cx, "setup already claude");
         frames(cx);

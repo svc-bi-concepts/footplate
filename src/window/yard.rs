@@ -1,12 +1,12 @@
 //! The Yard view's own: the entries its list column holds and which of
 //! them a window lists, the head of the open yard over them, and the pages
 //! that came from the settings, where a row changes with the open yard.
-//! The view itself, its tile and the operator's three pages (Providers,
-//! Agent groups and Routing) are [`super::agents`]'s.
+//! The view itself, its tile and the operator's four pages (Providers,
+//! Harnesses, Agent groups and Routing) are [`super::agents`]'s.
 //!
 //! An entry is listed where at least one of its rows is drawn for the
 //! window, by each row's own condition ([`listed`]): Connection for every
-//! window, the yard away or not, the operator's three where the yard
+//! window, the yard away or not, the operator's four where the yard
 //! answers and serves Providers to the window, Telemetry where it answers
 //! and serves the telemetry calls to it, and Start at login for a yard of
 //! this machine whose system has a service manager, the yard away or not.
@@ -42,7 +42,8 @@ use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, yard_color};
 /// The open yard's dot in the view's head: the switcher's rows' size.
 const YARD_DOT: f32 = 8.;
 
-/// The view's entries: the operator's providers, groups and routes, then
+/// The view's entries: the operator's providers, harnesses, groups and
+/// routes, then
 /// what a yard's settings were on this machine. Which one shows is the
 /// window's, kept while it runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,6 +52,9 @@ pub(crate) enum YardEntry {
     /// group or crew member burns, and the kinds not in use.
     #[default]
     Providers,
+    /// The harnesses: the ones on the yard's machine and the ones it can
+    /// install there, each with its sign-in and the models it lists.
+    Harnesses,
     /// The agent groups of the yard, each with its harness, model, prompt
     /// and how many sessions it runs at once, then the crew members.
     Groups,
@@ -75,8 +79,9 @@ pub(crate) enum YardEntry {
 
 impl YardEntry {
     /// The entries in the order the list has them.
-    pub const ALL: [YardEntry; 7] = [
+    pub const ALL: [YardEntry; 8] = [
         YardEntry::Providers,
+        YardEntry::Harnesses,
         YardEntry::Groups,
         YardEntry::Routing,
         YardEntry::AgentsYou,
@@ -89,6 +94,7 @@ impl YardEntry {
     pub fn name(self) -> &'static str {
         match self {
             YardEntry::Providers => "Providers",
+            YardEntry::Harnesses => "Harnesses",
             YardEntry::Groups => "Agent groups",
             YardEntry::Routing => "Routing",
             YardEntry::AgentsYou => "Agents & you",
@@ -102,6 +108,7 @@ impl YardEntry {
     pub(crate) fn key(self) -> &'static str {
         match self {
             YardEntry::Providers => "providers",
+            YardEntry::Harnesses => "harnesses",
             YardEntry::Groups => "groups",
             YardEntry::Routing => "routing",
             YardEntry::AgentsYou => "agents-you",
@@ -134,9 +141,10 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
         .into_iter()
         .filter(|entry| match entry {
             // Each page is drawn from the yard's answers to the operator.
-            YardEntry::Providers | YardEntry::Groups | YardEntry::Routing => {
-                facts.live && facts.providers
-            }
+            YardEntry::Providers
+            | YardEntry::Harnesses
+            | YardEntry::Groups
+            | YardEntry::Routing => facts.live && facts.providers,
             // Agents & you is read through the yardr of the yard's home,
             // which needs no answer from the yard, or says in a sentence
             // where it is changed; the web view and the run base are drawn
@@ -1351,11 +1359,12 @@ mod tests {
     use crate::settings;
 
     #[test]
-    fn the_view_has_seven_entries_and_a_step_goes_round_the_ones_listed() {
+    fn the_view_has_eight_entries_and_a_step_goes_round_the_ones_listed() {
         assert_eq!(
             YardEntry::ALL.map(YardEntry::name),
             [
                 "Providers",
+                "Harnesses",
                 "Agent groups",
                 "Routing",
                 "Agents & you",
@@ -1368,13 +1377,14 @@ mod tests {
         let all = YardEntry::ALL;
         let mut entry = YardEntry::Providers;
         let mut seen = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..9 {
             entry = step(&all, entry, 1);
             seen.push(entry);
         }
         assert_eq!(
             seen,
             [
+                YardEntry::Harnesses,
                 YardEntry::Groups,
                 YardEntry::Routing,
                 YardEntry::AgentsYou,
@@ -1382,7 +1392,7 @@ mod tests {
                 YardEntry::Telemetry,
                 YardEntry::StartAtLogin,
                 YardEntry::Providers,
-                YardEntry::Groups
+                YardEntry::Harnesses
             ]
         );
         // A step back undoes a step forward, from every entry.
@@ -1399,7 +1409,7 @@ mod tests {
     }
 
     /// An entry is listed where one of its rows is drawn for the window:
-    /// the operator's three where the yard answers and serves Providers to
+    /// the operator's four where the yard answers and serves Providers to
     /// it, Agents & you and Connection for every window, the yard away or
     /// not, Telemetry where the yard answers and serves its calls to the
     /// window, and Start at login for a yard of this machine with a service
@@ -1408,7 +1418,7 @@ mod tests {
     #[test]
     fn an_entry_is_listed_where_one_of_its_rows_is_drawn_for_the_window() {
         use YardEntry::{
-            AgentsYou, Connection, Groups, Providers, Routing, StartAtLogin, Telemetry,
+            AgentsYou, Connection, Groups, Harnesses, Providers, Routing, StartAtLogin, Telemetry,
         };
         let facts = |live, providers, telemetry| Facts {
             live,
@@ -1424,7 +1434,9 @@ mod tests {
         // answers.
         assert_eq!(
             listed(facts(true, true, true)),
-            [Providers, Groups, Routing, AgentsYou, Connection, Telemetry]
+            [
+                Providers, Harnesses, Groups, Routing, AgentsYou, Connection, Telemetry
+            ]
         );
         // An operator on a yard from before Providers and Telemetry: their
         // pages are not drawn, and Agents & you's and Connection's rows
@@ -1436,7 +1448,7 @@ mod tests {
         // link, and Providers all the same.
         assert_eq!(
             listed(facts(true, true, false)),
-            [Providers, Groups, Routing, AgentsYou, Connection]
+            [Providers, Harnesses, Groups, Routing, AgentsYou, Connection]
         );
         // A yard from before Providers that serves Telemetry.
         assert_eq!(
@@ -1448,11 +1460,12 @@ mod tests {
         assert_eq!(listed(facts(false, true, true)), [AgentsYou, Connection]);
         assert_eq!(listed(facts(false, false, false)), [AgentsYou, Connection]);
         // A yard of this machine whose system has a service manager: all
-        // seven, Start at login last, and it stays while the yard is away.
+        // eight, Start at login last, and it stays while the yard is away.
         assert_eq!(
             listed(near(true, true, true)),
             [
                 Providers,
+                Harnesses,
                 Groups,
                 Routing,
                 AgentsYou,

@@ -18,7 +18,7 @@ use crate::api::{
     self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
     CrewMember, DecidedAsk, DepotPush, DevicePairing, Event, Flow, FlowBead, FlowDepot, FlowSave,
     FlowText, Flows, Follow, GrantGiven, Group, Identity, Invited, Letter, Line, LineFilters,
-    LineFlow, LineOutcome, LinePrompt, LineStage, LineStageFile, ListFor, Me, ModelList,
+    LineFlow, LineOutcome, LinePrompt, LineStage, LineStageFile, ListFor, Me, ModelList, ModelRow,
     Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs, ProviderKind, ProviderStatus,
     ProviderUse, Providers, Ran, Reaction, ReadyStage, Run, Secret, SourceGrant, StageRole,
     Teammate, TelemetryPreview, Uninvited, User,
@@ -6143,10 +6143,126 @@ impl Model {
             .and_then(|read| read.failed.as_deref());
         match (self.list_of(kind, place), self.answered_list(kind, place)) {
             (Some(list), _) if !list.rows.is_empty() => PlaceList::Rows { list, failed },
-            (Some(list), _) => PlaceList::NoRows(&list.unknown),
+            (Some(list), _) => PlaceList::NoRows(failed.unwrap_or(&list.unknown)),
             (None, Some(answer)) => PlaceList::NoRows(&answer.why),
             (None, None) => failed.map_or(PlaceList::Reading, PlaceList::NoRows),
         }
+    }
+
+    /// Whose lists of `kind`'s models the Harnesses page shows: those who run
+    /// it, and one not made yet.
+    fn list_places(kind: &ProviderKind) -> impl Iterator<Item = ListFor> + use<'_> {
+        let groups = kind.groups.iter().map(|on| ListFor::Group(on.name.clone()));
+        let crew = kind.crew.iter().map(|on| ListFor::Crew(on.name.clone()));
+        groups.chain(crew).chain([ListFor::New])
+    }
+
+    /// The lists of `kind`'s models, each once with the names of those who
+    /// run the harness and have it. The list of a group not made yet is
+    /// among them where it has models, or where nobody runs the harness: it
+    /// says nothing of a harness whose every group has a login of its own.
+    /// A yard that keeps no lists has the one its agent gave.
+    pub fn harness_lists<'a>(&'a self, kind: &'a ProviderKind) -> Vec<HarnessList<'a>> {
+        if kind.lists.is_none() {
+            let rows = (kind.models.iter())
+                .map(|id| ModelRow {
+                    id: id.clone(),
+                    ..ModelRow::default()
+                })
+                .collect();
+            return vec![HarnessList {
+                rows: Cow::Owned(rows),
+                failed: match kind.models_unknown.is_empty() {
+                    true => &kind.models_earlier,
+                    false => &kind.models_unknown,
+                },
+                ..HarnessList::default()
+            }];
+        }
+        let nobody = kind.groups.is_empty() && kind.crew.is_empty();
+        let mut lists: Vec<(Option<&ModelList>, HarnessList)> = Vec::new();
+        for place in Self::list_places(kind) {
+            let (kept, mut list) = match self.place_list(kind, &place) {
+                PlaceList::Older => continue,
+                PlaceList::Reading => (
+                    None,
+                    HarnessList {
+                        reading: true,
+                        ..HarnessList::default()
+                    },
+                ),
+                PlaceList::NoRows(failed) => (
+                    None,
+                    HarnessList {
+                        failed,
+                        ..HarnessList::default()
+                    },
+                ),
+                PlaceList::Rows { list, failed } => (
+                    Some(list),
+                    HarnessList {
+                        rows: Cow::Borrowed(&list.rows),
+                        read_at: &list.read_at,
+                        failed: failed.unwrap_or(&list.unknown),
+                        ..HarnessList::default()
+                    },
+                ),
+            };
+            match place {
+                ListFor::Group(name) | ListFor::Crew(name) => list.who.push(name),
+                ListFor::New if nobody || kept.is_some() => {}
+                ListFor::New => continue,
+            }
+            let same = lists.iter_mut().find(|(had, other)| match (had, kept) {
+                (Some(had), Some(kept)) => {
+                    (had.new, &had.groups, &had.crew) == (kept.new, &kept.groups, &kept.crew)
+                }
+                (None, None) => (other.reading, other.failed) == (list.reading, list.failed),
+                _ => false,
+            });
+            match same {
+                // The same list by two names, of which one may have been
+                // asked for since: the later read of it stands.
+                Some((had, other)) => {
+                    let at = |list: &HarnessList| DateTime::parse_from_rfc3339(list.read_at).ok();
+                    other.who.append(&mut list.who);
+                    if at(&list) > at(other) {
+                        list.who = std::mem::take(&mut other.who);
+                        (*had, *other) = (kept, list);
+                    } else if other.failed.is_empty() && at(&list) == at(other) {
+                        other.failed = list.failed;
+                    }
+                }
+                None => lists.push((kept, list)),
+            }
+        }
+        lists.into_iter().map(|(_, list)| list).collect()
+    }
+
+    /// The models of a harness opened on the Harnesses page: each of its
+    /// lists is asked for once, by the first name that has it, as a menu asks
+    /// for the one it shows ([`Model::ask_model_list`]).
+    pub fn ask_harness_lists(&mut self, kind: &str) -> Vec<Effect> {
+        let Some(known) = (self.providers.iter())
+            .flat_map(|providers| &providers.kinds)
+            .find(|known| known.kind == kind && known.installed != Some(false))
+        else {
+            return Vec::new();
+        };
+        let mut seen: Vec<&ModelList> = Vec::new();
+        let mut places = Vec::new();
+        for place in Self::list_places(known) {
+            if let Some(list) = (known.lists.iter().flatten()).find(|list| list.is_for(&place)) {
+                if seen.iter().any(|had| std::ptr::eq(*had, list)) {
+                    continue;
+                }
+                seen.push(list);
+            }
+            places.push(place);
+        }
+        (places.into_iter())
+            .flat_map(|place| self.ask_model_list(kind, place))
+            .collect()
     }
 
     /// Whether the yard says that the `setting` (`model` or `effort`) of
@@ -14667,6 +14783,23 @@ pub enum PlaceList<'a> {
     },
     /// It has none to choose from, and why.
     NoRows(&'a str),
+}
+
+/// One of a harness's lists of models, as the Harnesses page draws it
+/// ([`Model::harness_lists`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HarnessList<'a> {
+    /// The groups and crew members on the harness whose list it is; none
+    /// for the list of one not made yet.
+    pub who: Vec<String>,
+    pub rows: Cow<'a, [ModelRow]>,
+    /// When the rows were read; empty where there are none, and from a yard
+    /// that does not say.
+    pub read_at: &'a str,
+    /// Why there are no rows, or why they are of an earlier read.
+    pub failed: &'a str,
+    /// Nobody has read it yet, and nothing says why.
+    pub reading: bool,
 }
 
 /// The call for one list: which it waits for, and what the last said.
@@ -30625,6 +30758,87 @@ mod tests {
         }
     }
 
+    /// The Harnesses page has each list of a harness once, by the names on
+    /// the harness that have it, and asks for each once. A later read of a
+    /// list by one of its names stands for all of them, and a call that
+    /// fails says so beside the rows it leaves.
+    #[test]
+    fn a_harness_has_each_of_its_lists_once_and_asks_for_each_once() {
+        let on = |name: &str| json!({"name": name, "model": ""});
+        let harness = |lists: Value, groups: Value| -> Providers {
+            serde_json::from_value(json!({"kinds": [{"kind": "claude", "in_use": true,
+                "installed": true, "groups": groups, "crew": [on("shaper")], "lists": lists}]}))
+            .unwrap()
+        };
+        let both = json!([on("builders"), on("scouts")]);
+        // `elsewhere` runs another harness and would have the list here.
+        let list = |groups: Value, new: bool, at: &str, id: &str| {
+            json!({"groups": groups, "crew": ["shaper"], "new": new, "read_at": at,
+                "rows": [{"id": id}]})
+        };
+        let main = |at: &str, id: &str| list(json!(["builders", "elsewhere"]), true, at, id);
+        let own = json!({"groups": ["scouts"], "read_at": "2026-10-08T09:00:00Z",
+            "rows": [{"id": "sonnet"}]});
+        let shown = |m: &Model| -> Vec<(Vec<String>, Vec<String>, String, bool)> {
+            (m.harness_lists(&m.providers().unwrap().kinds[0])
+                .into_iter())
+            .map(|list| {
+                let ids = list.rows.iter().map(|row| row.id.clone()).collect();
+                (list.who, ids, list.failed.to_string(), list.reading)
+            })
+            .collect()
+        };
+        let row = |who: &[&str], ids: &[&str]| {
+            let all = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+            (all(who), all(ids), String::new(), false)
+        };
+        let mut m = operators();
+        m.ask_providers();
+        let kept = harness(
+            json!([main("2026-10-08T09:00:00Z", "opus"), own]),
+            both.clone(),
+        );
+        m.providers_kept(1, Ok(kept));
+        assert_eq!(
+            shown(&m),
+            [
+                row(&["builders", "shaper"], &["opus"]),
+                row(&["scouts"], &["sonnet"])
+            ]
+        );
+        let asked: Vec<ListFor> = (m.ask_harness_lists("claude").into_iter())
+            .map(|effect| match effect {
+                Effect::ModelList { place, .. } => place,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let group = |name: &str| ListFor::Group(name.into());
+        assert_eq!(asked, [group("builders"), group("scouts")]);
+        // The first is read again, and the call for the other fails.
+        let again = harness(json!([main("2026-10-08T10:00:00Z", "fable")]), both);
+        m.model_list_read("claude", &group("builders"), 1, Ok(again));
+        m.model_list_read("claude", &group("scouts"), 2, Err(refusal("error", "busy")));
+        let now = shown(&m);
+        assert_eq!(now[0], row(&["builders", "shaper"], &["fable"]));
+        assert_eq!(
+            (&now[1].1, now[1].2.contains("busy")),
+            (&vec!["sonnet".to_string()], true)
+        );
+
+        // Nobody has read a list: each name is asked for, and one not made
+        // yet, which has no part of its own while it has no models.
+        let mut m = operators();
+        m.ask_providers();
+        m.providers_kept(1, Ok(harness(json!([]), json!([]))));
+        assert_eq!(
+            shown(&m),
+            [(vec!["shaper".into()], vec![], String::new(), true)]
+        );
+        assert_eq!(m.ask_harness_lists("claude").len(), 2);
+        // A harness the yard does not have asks nothing.
+        assert!(m.ask_harness_lists("kimi").is_empty());
+    }
+
     /// The answer to a call for one list fills that list alone, whatever
     /// else is read meanwhile, the yard whole included.
     #[test]
@@ -30671,6 +30885,31 @@ mod tests {
         assert!(matches!(
             m.place_list(kind, &shaper),
             PlaceList::Rows { failed: Some(why), .. } if why.contains("busy")
+        ));
+
+        // A failed refresh is still visible when the previous list had no
+        // rows; its earlier reason does not hide the latest failure.
+        let mut empty = operators();
+        empty.ask_providers();
+        empty.providers_kept(
+            1,
+            Ok(listing(json!([{
+                "crew": ["shaper"],
+                "unknown": "no models available",
+                "rows": []
+            }]))),
+        );
+        let kind = &empty.providers().unwrap().kinds[0];
+        assert!(matches!(
+            empty.place_list(kind, &shaper),
+            PlaceList::NoRows("no models available")
+        ));
+        empty.ask_model_list("claude", shaper.clone());
+        empty.model_list_read("claude", &shaper, 1, Err(refusal("error", "busy")));
+        let kind = &empty.providers().unwrap().kinds[0];
+        assert!(matches!(
+            empty.place_list(kind, &shaper),
+            PlaceList::NoRows("busy")
         ));
 
         // What the yard keeps takes its place once it was read later.

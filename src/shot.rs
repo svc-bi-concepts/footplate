@@ -306,6 +306,9 @@ pub const STATES: &[&str] = &[
     "agents-providers-menu",
     "agents-providers-refused",
     "agents-providers-remove",
+    "agents-harnesses",
+    "agents-harnesses-remove",
+    "agents-harnesses-new",
     "reactions",
     "reactions-hover",
     "reactions-zoom",
@@ -545,7 +548,8 @@ fn made_film() -> Vec<u8> {
 /// The `decide-film` and `decide-pictures` states' yard: an ask that is about
 /// what it shows, a film or six pictures, over its question.
 /// `decide-pictures-open` stands the second picture full size over the card.
-/// Apart from [`populate`], whose frame a test's stack only just holds.
+/// Apart from [`populate_state`], whose frame is already near half of a
+/// test's stack.
 fn film_or_pictures(yard: &Yard, state: &str) {
     yard.answer(
         "UserInbox",
@@ -611,7 +615,7 @@ fn film_or_pictures(yard: &Yard, state: &str) {
     );
 }
 
-/// The letters of the `letters` states: see their arm of [`populate`]. The
+/// The letters of the `letters` states: see their arm of [`populate_state`]. The
 /// yard is given the pictures they name.
 fn shot_letters(yard: &Yard, state: &str) -> Vec<Value> {
     let letter = |seq: u64, from: &str, text: &str, files: Vec<Value>| {
@@ -1405,6 +1409,93 @@ fn held_status_shot() -> String {
     .to_string()
 }
 
+/// What the yard answers `Providers` in the `agents-harnesses` shots, as
+/// yardr-design's frames 4 and 5 (`directions/7-accounts.html`, `harnesses`
+/// and `harnesses-new`) have it, so that a shot compares with the frame band
+/// for band: a full yard, with two lists of Claude Code that differ, and a
+/// new one, with Claude Code alone.
+fn harnesses_shot(state: &str) -> String {
+    let new = state == "agents-harnesses-new";
+    let low = ["low", "medium", "high"];
+    let max = ["low", "medium", "high", "max"];
+    let row = |id: &str, label: &str, efforts: &[&str]| json!({"id": id, "label": label, "efforts": efforts});
+    let (opus, sonnet, haiku) = (
+        row("claude-opus-5-6", "Opus 5.6", &max),
+        row("claude-sonnet-5-6", "Sonnet 5.6", &low),
+        row("claude-haiku-5-5", "Haiku 5.5", &[]),
+    );
+    let on = |names: &[&str]| -> Vec<Value> {
+        (names.iter())
+            .map(|name| json!({"name": name, "model": "", "provider": ""}))
+            .collect()
+    };
+    let many = |n: usize| -> Vec<Value> {
+        (1..=n)
+            .map(|n| json!({"id": format!("model-{n}")}))
+            .collect()
+    };
+    let claude_lists = match new {
+        true => json!([{"new": true, "read_at": minutes_ago(12), "crew": ["yardmaster"],
+            "rows": [opus, sonnet, haiku]}]),
+        false => json!([
+            {"new": true, "groups": ["builders"], "crew": ["yardmaster"],
+             "read_at": minutes_ago(12), "rows": [opus, sonnet, haiku]},
+            {"groups": ["reviewers", "scouts"], "read_at": minutes_ago(9),
+             "rows": [sonnet, haiku]}]),
+    };
+    let groups = match new {
+        true => Vec::new(),
+        false => on(&["builders", "reviewers", "scouts"]),
+    };
+    let kind = |kind: &str, label: &str, maker: &str, known: &str, fetch: bool| {
+        json!({"kind": kind, "label": label, "maker": maker, "known_as": known,
+            "installed": false, "fetch": fetch, "ways": ["login", "API key"],
+            "signed_in": "", "in_use": false, "groups": [], "crew": [], "models": [],
+            "models_unknown": "not installed", "efforts": [], "lists": []})
+    };
+    let with = |mut kind: Value, more: Value| {
+        for (key, value) in more.as_object().into_iter().flatten() {
+            kind[key] = value.clone();
+        }
+        kind
+    };
+    let claude = with(
+        kind("claude", "Claude Code", "Anthropic", "Claude", true),
+        json!({"installed": true, "signed_in": "login", "in_use": true, "groups": groups,
+            "crew": on(&["yardmaster"]), "lists": claude_lists}),
+    );
+    let mut codex = kind("codex", "Codex", "OpenAI", "ChatGPT", true);
+    let mut opencode = with(
+        kind("opencode", "opencode", "", "", true),
+        json!({"ways": []}),
+    );
+    if !new {
+        codex = with(
+            codex,
+            json!({"installed": true, "signed_in": "login",
+                "lists": [{"new": true, "read_at": minutes_ago(30), "rows": many(9)}]}),
+        );
+        opencode = with(
+            opencode,
+            json!({"installed": true,
+                "lists": [{"new": true, "read_at": minutes_ago(30), "rows": many(14)}]}),
+        );
+    }
+    json!({"result": {"kinds": [
+        claude,
+        codex,
+        opencode,
+        kind("agy", "Antigravity", "Google", "Gemini", true),
+        kind("copilot", "Copilot", "GitHub", "Copilot", true),
+        kind("grok", "Grok", "xAI", "", false),
+        kind("kimi", "Kimi", "Moonshot", "", false),
+        kind("kiro", "Kiro", "AWS", "", false),
+        kind("muse", "Muse Code", "Meta", "", false),
+        kind("pi", "pi", "", "", false)],
+        "providers": []}})
+    .to_string()
+}
+
 /// The agent groups of yardr-design's held frame of the Agent groups page
 /// (direction 3, `3-track-plan-groups.png`), in its order: each one's name,
 /// harness kind, model, prompt and whether it is paused, so that a shot of
@@ -1926,6 +2017,9 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-providers-menu"
             | "agents-providers-refused"
             | "agents-providers-remove"
+            | "agents-harnesses"
+            | "agents-harnesses-remove"
+            | "agents-harnesses-new"
     ) {
         let _ = POSTHOG.set(Posthog::start());
     }
@@ -3068,11 +3162,18 @@ fn serve_crew_run(yard: &Yard, state: &str) {
     );
 }
 
+/// The yard of a state. A `crew-run` one is the crew's with more served over
+/// it, one after the other and not from within [`populate_state`]: its frame
+/// is near half of a test's stack in a debug build, so it never calls itself.
 fn populate(yard: &Yard, state: &str) {
     if state.starts_with("crew-run") {
-        populate(yard, "crew");
+        populate_state(yard, "crew");
         return serve_crew_run(yard, state);
     }
+    populate_state(yard, state);
+}
+
+fn populate_state(yard: &Yard, state: &str) {
     let overview = state == "lines-overview";
     let state = if overview { "lines-context" } else { state };
     if state == "lines-context" {
@@ -3599,6 +3700,9 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-providers-menu"
         | "agents-providers-refused"
         | "agents-providers-remove"
+        | "agents-harnesses"
+        | "agents-harnesses-remove"
+        | "agents-harnesses-new"
         | "notice"
         | "screen"
         | "screen-hosted"
@@ -3739,6 +3843,9 @@ fn populate(yard: &Yard, state: &str) {
             } else if matches!(state, "agents-fresh" | "agents-unstaged" | "agents-menu") {
                 yard.answer("Providers", &providers_steps_shot(state));
                 yard.answer("ProviderStatus", &provider_status_steps_shot(state));
+            } else if state.starts_with("agents-harnesses") {
+                yard.answer("Providers", &harnesses_shot(state));
+                yard.answer("ProviderStatus", &frame_status_shot());
             } else if state.starts_with("agents-providers-") {
                 yard.answer("Providers", &held_providers_shot());
                 yard.answer("ProviderStatus", &held_status_shot());
@@ -3764,7 +3871,10 @@ fn populate(yard: &Yard, state: &str) {
                 | "agents-routing"
                 | "agents-providers-menu"
                 | "agents-providers-refused"
-                | "agents-providers-remove" => {
+                | "agents-providers-remove"
+                | "agents-harnesses"
+                | "agents-harnesses-remove"
+                | "agents-harnesses-new" => {
                     yard.answer("Groups", &groups_shot());
                     yard.answer("Routes", &routes_shot());
                 }
@@ -8740,7 +8850,10 @@ mod tests {
                 | "agents-menu"
                 | "agents-providers-menu"
                 | "agents-providers-refused"
-                | "agents-providers-remove" => {
+                | "agents-providers-remove"
+                | "agents-harnesses"
+                | "agents-harnesses-remove"
+                | "agents-harnesses-new" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 6, "{state}");

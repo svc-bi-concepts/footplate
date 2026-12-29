@@ -432,17 +432,26 @@ where
                         }),
                 );
             }
-            let mut line = format!("list read {}", ago(&list.read_at, now));
-            let why = failed.or((!list.unknown.is_empty()).then_some(&list.unknown));
-            if let Some(why) = why {
-                line.push_str(&format!(" \u{b7} the last read failed: {why}"));
-            }
+            let why = failed.unwrap_or(&list.unknown);
             Models {
                 rows,
-                line: Some(line),
-                read: format!("{}\n{}", list.read_at, why.map_or("", |why| why)),
+                line: Some(list_words(&list.read_at, why, now)),
+                read: format!("{}\n{why}", list.read_at),
             }
         }
+    }
+}
+
+/// When a list was read, at `read_at`, and why the last read of it failed,
+/// where `why` says.
+pub(crate) fn list_words<Tz: TimeZone>(read_at: &str, why: &str, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: Display,
+{
+    let read = format!("list read {}", ago(read_at, now));
+    match why.is_empty() {
+        true => read,
+        false => format!("{read} \u{b7} the last read failed: {why}"),
     }
 }
 
@@ -469,7 +478,7 @@ fn listed_row<'a>(
 }
 
 /// The efforts the model `chosen` takes: its own, else the kind's.
-fn levels<'a>(kind: &'a ProviderKind, row: Option<&'a ModelRow>) -> &'a [String] {
+pub(crate) fn levels<'a>(kind: &'a ProviderKind, row: Option<&'a ModelRow>) -> &'a [String] {
     match row {
         Some(row) if !row.efforts.is_empty() => &row.efforts,
         _ => kind.efforts.as_deref().unwrap_or_default(),
