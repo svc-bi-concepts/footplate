@@ -51,6 +51,8 @@ pub const STATES: &[&str] = &[
     "toast-done",
     "toast-fault",
     "decide-unfolded",
+    "decide-filtered",
+    "decide-filtered-none",
     "decide-run",
     "decide-many",
     "decide-ask-long",
@@ -3768,10 +3770,18 @@ fn populate_state(yard: &Yard, state: &str) {
         | "decide-pictures-open" => film_or_pictures(yard, state),
         "held-message" | "delivered-message" | "hook-message" => held_message_shot(yard, state),
         "weighty-trojan" => weighty_trojan_shot(yard),
-        "decide-triage" | "decide-ask" | "toast-done" | "toast-fault" | "decide-unfolded"
-        | "decide-run" | "decide-many" | "decide-ask-long" | "decide-none" | "decide-clear" => {
-            decide_rows_shot(yard, state)
-        }
+        "decide-triage"
+        | "decide-ask"
+        | "toast-done"
+        | "toast-fault"
+        | "decide-unfolded"
+        | "decide-filtered"
+        | "decide-filtered-none"
+        | "decide-run"
+        | "decide-many"
+        | "decide-ask-long"
+        | "decide-none"
+        | "decide-clear" => decide_rows_shot(yard, state),
         "setup-blocked" => setup_blocked_shot(yard),
         "frame" | "decide" | "decide-blocked" => frame_shot(yard, state),
         "teammates" => teammates_shot(yard),
@@ -10150,9 +10160,18 @@ mod tests {
                         );
                     }
                 }
-                "decide-triage" | "decide-ask" | "toast-done" | "toast-fault"
-                | "decide-unfolded" | "decide-run" | "decide-many" | "decide-ask-long"
-                | "decide-none" | "decide-clear" => {
+                "decide-triage"
+                | "decide-ask"
+                | "toast-done"
+                | "toast-fault"
+                | "decide-unfolded"
+                | "decide-filtered"
+                | "decide-filtered-none"
+                | "decide-run"
+                | "decide-many"
+                | "decide-ask-long"
+                | "decide-none"
+                | "decide-clear" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the
                     // three asks, the run's command one line.

@@ -2685,8 +2685,9 @@ impl Footplate {
         window.focus(&focus, cx);
     }
 
-    /// `/` types in the history's filter: the folded history stands open
-    /// for it. Elsewhere than decisions the key is nothing.
+    /// `/` types in the column's filter: a folded history stands open for
+    /// it, and the list at its top, where the field is. Elsewhere than
+    /// decisions, and with nothing to filter, the key is nothing.
     pub(crate) fn focus_filter(
         &mut self,
         _: &FocusFilter,
@@ -2697,14 +2698,17 @@ impl Footplate {
             || self
                 .model
                 .as_ref()
-                .is_none_or(|model| model.decided_count() == 0)
+                .is_none_or(|model| !model.decide_filterable())
         {
             return;
         }
-        self.change(cx, |m| match m.decided_expanded() {
-            false => m.toggle_decided(),
-            true => Vec::new(),
+        self.change(cx, |m| {
+            match m.decided_expanded() || m.decided_count() == 0 {
+                false => m.toggle_decided(),
+                true => Vec::new(),
+            }
         });
+        self.rows.set_offset(gpui::Point::default());
         window.focus(&self.filter.focus_handle(cx), cx);
     }
 
@@ -3000,9 +3004,10 @@ impl Footplate {
     /// old for the call one quiet line in its place, and the
     /// Decided toggle at the list's end: decided asks are unbounded
     /// history, and without the toggle they would push open decisions
-    /// off a short list. Open, the history has its filter with its chips,
-    /// and its days with their rows, look-alikes folded, a page of them
-    /// and a row for the rest.
+    /// off a short list. One filter stands over all of it, where there is
+    /// anything to filter. Open, the history has its chips, and its days
+    /// with their rows, look-alikes folded, a page of them and a row for
+    /// the rest.
     pub(crate) fn list_decisions(
         &self,
         model: &Model,
@@ -3013,6 +3018,26 @@ impl Footplate {
     ) -> impl IntoElement {
         let mut body = self.list_body();
         let decided = model.decided_count();
+        let filtering = model.decide_filtering();
+        // The asks the words find, whatever the chip: the chip All's count.
+        let found = match filtering {
+            true => model.decided_chip_counts()[0].1,
+            false => decided,
+        };
+        if model.decide_filterable() {
+            body = body.child(self.decide_filter());
+            if found == 0 && filtering && !model.decide_cards().iter().any(|c| c.matches) {
+                body = body.child(
+                    div()
+                        .debug_selector(|| "decide none found".to_string())
+                        .px_3()
+                        .py_1()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child("Nothing matches."),
+                );
+            }
+        }
         // Decide's heads and their rows: the asks, the parked beads, and
         // what is done.
         body = body.children(self.decide_column(model, palette, cx));
@@ -3028,17 +3053,20 @@ impl Footplate {
                     .child(model::WAITING_TOO_OLD),
             );
         }
-        if decided > 0 {
+        if found > 0 {
             let open = model.decided_expanded();
+            let count = match filtering {
+                true => format!("{found} of {decided}"),
+                false => decided_words(decided),
+            };
             // The dealt-with stands against what is above it, with no gap:
             // the fold's own top margin is for a head that starts a section.
             body = body.child(
-                fold_head("decided", "Decided", decided_words(decided), open, palette)
+                fold_head("decided", "Decided", count, open, palette)
                     .mt_0()
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_decided(cx))),
             );
             if open {
-                body = body.child(self.decided_filter(palette, cx));
                 body = body.child(self.decided_chips(model, cx));
                 let groups = model.decided_groups(&chrono::Local::now());
                 if groups.iter().all(|group| group.rows.is_empty()) {
@@ -3159,16 +3187,12 @@ impl Footplate {
             )
     }
 
-    /// The history's filter field: `/` types in it, and every word typed
-    /// matches a row's question, asker or outcome.
-    pub(crate) fn decided_filter(
-        &self,
-        _palette: Palette,
-        _cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// The column's filter field, over every group: `/` types in it, and it
+    /// narrows the open rows and the history to what has every word typed.
+    fn decide_filter(&self) -> impl IntoElement + use<> {
         div()
-            .id("decided filter")
-            .debug_selector(|| "decided filter".to_string())
+            .id("decide filter")
+            .debug_selector(|| "decide filter".to_string())
             .mx_1()
             .mt_1()
             .child(kit_input(&self.filter))

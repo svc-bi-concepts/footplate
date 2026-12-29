@@ -559,7 +559,9 @@ served), `decide-blocked` (that window with the yardmaster at a prompt in its
 pane: the list's top names it, with Screen at its right), `decide-triage` (36 parked triage issues, no asks, the first issue
 open), `decide-ask` (33 parked issues and three asks, the core question
 open), `decide-unfolded`
-(that queue with its parked beads unfolded), `decide-none` (no asks or parked
+(that queue with its parked beads unfolded), `decide-filtered` (that queue
+with `yardr` in its filter, which finds rows of two groups),
+`decide-filtered-none` (with words that find nothing), `decide-none` (no asks or parked
 beads), `decide-clear` (the parked issues of `decide-triage`, no asks and two
 answered today, no card open: "Nothing waits for you."), `decide-run` (the security review's run open, its real one-line
 command, and a line the clerk signed onto it under the clerk's name), `decide-many` (the last of the three asks open, above the parked

@@ -1001,6 +1001,9 @@ pub struct DecideCard {
     /// What the yard takes then, as the card says it (`2 · After Friday`);
     /// the numbers alone until the bead's options are read.
     pub takes: String,
+    /// Whether the column's filter finds the card: every card, while no
+    /// word is typed in it.
+    pub matches: bool,
 }
 
 impl DecideCard {
@@ -2841,14 +2844,15 @@ pub struct Model {
     /// another chip or filter start at the first page again.
     decided_more: usize,
     /// Where Decide's open card stood among the cards when last seen there:
-    /// whether it was an ask, and its place in its group. An answer takes
-    /// the card from the queue, and the next one opened is the one that
-    /// stands in that place now.
-    decide_place: Option<(bool, usize)>,
+    /// the ask it was, none for a parked bead, and its place in its group. An
+    /// answer takes the card from the queue, and the next one opened is the
+    /// one that stands in that place now.
+    decide_place: Option<(Option<u64>, usize)>,
     /// The history's chip: `None` shows every outcome.
     decided_chip: Option<Outcome>,
-    /// The history's filter, as typed: matches question, asker and outcome.
-    decided_filter: String,
+    /// The filter of Decide's column, as typed: it narrows the open rows and
+    /// the history alike ([`finds`]).
+    decide_filter: String,
     /// The folded history rows standing open, by their first ask.
     decided_folds: HashSet<(String, u64)>,
     /// Whether Quiet depots is unfolded.
@@ -3420,7 +3424,7 @@ impl Model {
         m.set_decided_chip(self.decided_chip);
         // How far the history's list was opened stands with it.
         m.decided_more = self.decided_more;
-        m.decided_filter = self.decided_filter.clone();
+        m.decide_filter = self.decide_filter.clone();
         m.show_folds(&self.decided_folds);
         if !m.aside {
             effects.extend(m.stand_again(self));
@@ -3999,9 +4003,35 @@ impl Model {
                     }
                 }
                 if self.decided_expanded {
-                    for ask in self.drawn_decided() {
-                        out.push(Selected::Decided(ask.bead.clone(), ask.ask));
+                    let mut history: Vec<Selected> = self
+                        .drawn_decided()
+                        .into_iter()
+                        .map(|ask| Selected::Decided(ask.bead.clone(), ask.ask))
+                        .collect();
+                    // A history card opened from elsewhere stays in the
+                    // pane even when the filter hides its row. Keep its
+                    // place in the stepping order too, so the next match
+                    // is found on the right side of it.
+                    if let Some(selected @ Selected::Decided(bead, ask)) = self.selected.as_ref()
+                        && !out.contains(selected)
+                        && !history.contains(selected)
+                        && let Some(at) = self
+                            .decided
+                            .iter()
+                            .position(|row| row.bead == *bead && row.ask == *ask)
+                    {
+                        let before = self.decided[..at]
+                            .iter()
+                            .filter(|row| {
+                                history.iter().any(|found| {
+                                    matches!(found, Selected::Decided(found_bead, found_ask)
+                                        if row.bead == *found_bead && row.ask == *found_ask)
+                                })
+                            })
+                            .count();
+                        history.insert(before, selected.clone());
                     }
+                    out.extend(history);
                 }
                 if self.is_operator() {
                     out.push(Selected::Grants);
@@ -4619,9 +4649,12 @@ impl Model {
     /// stream's `advanced` event reads the board and the flows.
     pub fn moved(&mut self, bead: &str) -> Vec<Effect> {
         // In the order Decide stands them, newest first.
-        let mut before: Vec<String> = self.parked().map(|row| row.bead.clone()).collect();
-        before.reverse();
-        let parked_at = before.iter().position(|b| b == bead);
+        let before: Vec<DecideCard> = self
+            .decide_cards()
+            .into_iter()
+            .filter(|card| card.ask.is_none())
+            .collect();
+        let parked_at = before.iter().position(|card| card.bead == bead);
         let had_bead_moves = self.bead_moves.as_ref().is_some_and(|(b, _)| b == bead);
         if parked_at.is_none() && !had_bead_moves {
             return Vec::new();
@@ -4639,12 +4672,16 @@ impl Model {
             && self.selected == Some(Selected::Waiting(bead.to_string()))
         {
             // The row that took its place, else the last, else the first
-            // card there is.
-            let next = before
-                .get(at + 1)
-                .or_else(|| at.checked_sub(1).and_then(|i| before.get(i)));
+            // card there is. What the filter finds goes before what it hides.
+            let (above, below) = (&before[..at], &before[at + 1..]);
+            let next = below
+                .iter()
+                .find(|card| card.matches)
+                .or_else(|| above.iter().rev().find(|card| card.matches))
+                .or_else(|| below.first())
+                .or_else(|| above.last());
             self.selected = match next {
-                Some(next) => Some(Selected::Waiting(next.clone())),
+                Some(next) => Some(next.selected()),
                 None => self.decide_cards().first().map(DecideCard::selected),
             };
             effects.extend(self.reselect());
@@ -4668,7 +4705,8 @@ impl Model {
     /// default of, soonest first; then each bead parked for the person's
     /// move, newest first, so that no question stands behind the parked
     /// beads. A card's depot is the parked bead's own, or an ask's bead's
-    /// by its id.
+    /// by its id. Every card is here whatever is typed in the filter, and
+    /// says whether the filter finds it.
     pub fn decide_cards(&self) -> Vec<DecideCard> {
         // The beads by their newest ask, newest first; a bead's own asks
         // oldest first, in the order they were asked, as its card reads
@@ -4715,7 +4753,21 @@ impl Model {
                         .map_or(&[][..], |full| &full.options[..]),
                 ),
             },
+            matches: finds(
+                &self.decide_filter,
+                &[
+                    &ask.question,
+                    &ask.bead_title,
+                    &ask.bead,
+                    &bead_depot(&ask.bead),
+                    &ask.asker,
+                ],
+            ),
         });
+        let depot = |row: &Parked| match row.depot.is_empty() {
+            true => bead_depot(&row.bead),
+            false => row.depot.clone(),
+        };
         let parked = self.parked().map(|row| DecideCard {
             bead: row.bead.clone(),
             ask: None,
@@ -4723,10 +4775,7 @@ impl Model {
                 "triage" => CardKind::Triage,
                 _ => CardKind::Move,
             },
-            depot: match row.depot.is_empty() {
-                true => bead_depot(&row.bead),
-                false => row.depot.clone(),
-            },
+            depot: depot(row),
             head: match row.title.is_empty() {
                 true => row.bead.clone(),
                 false => row_head(&row.title),
@@ -4734,6 +4783,7 @@ impl Model {
             since: row.since.clone(),
             default_at: String::new(),
             takes: String::new(),
+            matches: finds(&self.decide_filter, &[&row.title, &row.bead, &depot(row)]),
         });
         // The yard serves each queue oldest first; each stands newest first,
         // so that what came in last is at the top of its group.
@@ -4771,18 +4821,24 @@ impl Model {
         }
     }
 
-    /// The card `by` after the open one in the pane, stopping at the ends.
-    /// With no card open, the first of the column on the way down, parked
-    /// beads included, and none on the way up.
+    /// The card `by` after the open one in the pane, stopping at the ends,
+    /// of those the filter finds: from an open card it does not find, the
+    /// next one it does. With no card open, the first of the column on the
+    /// way down, parked beads included, and none on the way up.
     pub fn stepped_card(&self, by: isize) -> Option<DecideCard> {
         let cards = self.decide_cards();
-        let last = cards.len().checked_sub(1)?;
-        let at = match self.open_card(&cards) {
-            Some(at) => at.saturating_add_signed(by).min(last),
-            None if by > 0 => 0,
-            None => return None,
-        };
-        cards.into_iter().nth(at)
+        let mut at = self.open_card(&cards);
+        for _ in 0..by.unsigned_abs() {
+            let next = match by > 0 {
+                true => (at.map_or(0, |at| at + 1)..cards.len()).find(|i| cards[*i].matches),
+                false => (0..at.unwrap_or(0)).rev().find(|i| cards[*i].matches),
+            };
+            if next.is_none() {
+                break;
+            }
+            at = next;
+        }
+        cards.into_iter().nth(at?)
     }
 
     /// Shows the waiting cards: the open one stays, else the first question
@@ -7752,16 +7808,32 @@ impl Model {
         self.decided_chip = chip;
     }
 
-    /// Types the history's filter. Whether it changed: the window draws
-    /// again only then. Another filter starts the history at its first
-    /// page.
-    pub fn set_decided_filter(&mut self, filter: &str) -> bool {
-        if self.decided_filter == filter {
+    /// Types the filter of Decide's column. Whether it changed: the window
+    /// draws again only then. The open card stays. Another filter starts
+    /// the history at its first page.
+    pub fn set_decide_filter(&mut self, filter: &str) -> bool {
+        if self.decide_filter == filter {
             return false;
         }
-        self.decided_filter = filter.to_string();
+        self.decide_filter = filter.to_string();
         self.decided_more = 0;
         true
+    }
+
+    /// Whether a word is typed in the filter.
+    pub fn decide_filtering(&self) -> bool {
+        !self.decide_filter.trim().is_empty()
+    }
+
+    /// Whether Decide's column has anything to filter: a card, or an ask
+    /// dealt with.
+    pub fn decide_filterable(&self) -> bool {
+        !self.open.is_empty() || !self.decided.is_empty() || self.parked_count() > 0
+    }
+
+    /// Whether the filter's words find a dealt with ask, whatever the chip.
+    pub fn finds_decided(&self, ask: &DecidedAsk) -> bool {
+        decided_matches(ask, None, &self.decide_filter)
     }
 
     /// The folded history rows standing open, by their first ask.
@@ -7790,7 +7862,7 @@ impl Model {
         let mut counts = vec![(None, 0)];
         counts.extend(Outcome::CHIPS.iter().map(|chip| (Some(*chip), 0)));
         for ask in &self.decided {
-            if !decided_matches(ask, None, &self.decided_filter) {
+            if !self.finds_decided(ask) {
                 continue;
             }
             counts[0].1 += 1;
@@ -7808,7 +7880,7 @@ impl Model {
     fn visible_decided(&self) -> Vec<&DecidedAsk> {
         self.decided
             .iter()
-            .filter(|ask| decided_matches(ask, self.decided_chip, &self.decided_filter))
+            .filter(|ask| decided_matches(ask, self.decided_chip, &self.decide_filter))
             .collect()
     }
 
@@ -8316,6 +8388,7 @@ impl Model {
     pub fn select_ask(&mut self, bead: &str, ask: u64) {
         if self.open.iter().any(|a| a.bead == bead && a.ask == ask) {
             self.current.insert(bead.to_string(), ask);
+            self.note_decide_place();
         }
     }
 
@@ -10744,9 +10817,11 @@ impl Model {
     /// Opens a row of a list: a bead, one dealt with, the grants, a
     /// conversation, the yard row, a timetable row, or one travelling bead
     /// from the board, a flow, Elsewhere or No line, which has no row of
-    /// the list. A row that is not there changes nothing.
+    /// the list. A row that is not there changes nothing; the card of an ask
+    /// the history holds opens whether its row is drawn or not, since the
+    /// fold and the filter hide rows and refuse no card.
     pub fn select(&mut self, sel: Selected) -> Vec<Effect> {
-        if !self.has_row(&sel) {
+        if !self.has_row(&sel) && !self.holds_decided(&sel) {
             return Vec::new();
         }
         // A put-aside card is read afresh as it opens: whether it is still
@@ -10780,8 +10855,26 @@ impl Model {
         effects
     }
 
+    /// Whether the column's filter finds a row of Decide's list: a bead's
+    /// where it finds one of its cards. The rows of what the yard is, and
+    /// every row of another list, are none of the filter's.
+    fn found(&self, row: &Selected) -> bool {
+        match row {
+            Selected::Decision(_) | Selected::Waiting(_) => self
+                .decide_cards()
+                .iter()
+                .any(|card| card.matches && card.selected() == *row),
+            Selected::Decided(bead, ask) => self
+                .decided
+                .iter()
+                .any(|a| a.bead == *bead && a.ask == *ask && self.finds_decided(a)),
+            _ => true,
+        }
+    }
+
     /// Opens the row `by` after the open one in the mode's list, around
-    /// the ends. From a travelling bead, from the row it was opened from.
+    /// the ends, past those the column's filter hides in Decide. From a
+    /// travelling bead, from the row it was opened from.
     /// From a row the folded Quiet depots hides, from its place among them
     /// unfolded; they stay unfolded where the step ends on one of them, so
     /// that its row shows.
@@ -10799,7 +10892,13 @@ impl Model {
         let at = from
             .and_then(|from| order.iter().position(|o| *o == from))
             .unwrap_or(0) as isize;
-        let to = order[(at + by).rem_euclid(n) as usize].clone();
+        let Some(to) = (1..=n)
+            .map(|steps| &order[(at + by * steps).rem_euclid(n) as usize])
+            .find(|row| self.found(row))
+            .cloned()
+        else {
+            return Vec::new();
+        };
         if hidden && !self.in_quiet_depot(&to) {
             self.quiet_expanded = false;
         }
@@ -13645,17 +13744,20 @@ impl Model {
 
     /// Whether the open row `sel` is still there in `mode`: a row of the
     /// list as it stands (`order`), a flow its depot still has in the
-    /// timetable (the pane opens it, quiet or not), or the card of a dealt with ask while
-    /// "Decided" is folded and the history still holds it. A fold takes rows
-    /// from the list and from the keys, and no open card away: it stays
+    /// timetable (the pane opens it, quiet or not), or the card of a dealt
+    /// with ask the history still holds. A fold, a chip and the filter take
+    /// rows from the list and from the keys, and no open card away: it stays
     /// until its ask has left the history.
     fn stands(&self, mode: Mode, order: &[Selected], sel: &Selected) -> bool {
         order.contains(sel)
             || (mode == Mode::Timetable && self.flow_stands(sel))
-            || matches!(sel, Selected::Decided(bead, ask)
-                if mode == Mode::Decisions
-                    && !self.decided_expanded
-                    && self.decided.iter().any(|a| a.bead == *bead && a.ask == *ask))
+            || (mode == Mode::Decisions && self.holds_decided(sel))
+    }
+
+    /// Whether `sel` is the card of an ask the history holds.
+    fn holds_decided(&self, sel: &Selected) -> bool {
+        matches!(sel, Selected::Decided(bead, ask)
+            if self.decided.iter().any(|a| a.bead == *bead && a.ask == *ask))
     }
 
     /// Whether `sel` is a flow its depot still has: the pane opens any of a
@@ -13687,10 +13789,12 @@ impl Model {
             return Vec::new();
         }
         let order = self.order_in(self.mode);
-        if self.selected.as_ref().is_some_and(|s| {
-            (self.mode == Mode::Timetable && matches!(s, Selected::Bead(_)))
-                || self.stands(self.mode, &order, s)
-        }) {
+        if !self.falls_to_hidden()
+            && self.selected.as_ref().is_some_and(|s| {
+                (self.mode == Mode::Timetable && matches!(s, Selected::Bead(_)))
+                    || self.stands(self.mode, &order, s)
+            })
+        {
             // Asks before it may have come or gone: its place is where it
             // stands now.
             self.note_decide_place();
@@ -13725,28 +13829,56 @@ impl Model {
             return;
         };
         let asks = decide_asks(&cards);
-        self.decide_place = Some(match at < asks {
-            true => (true, at),
-            false => (false, at - asks),
-        });
+        self.decide_place = Some((cards[at].ask, if at < asks { at } else { at - asks }));
+    }
+
+    /// Whether the open bead's ask went and left the bead on an ask the
+    /// filter hides, while a question it finds waits: that one opens then,
+    /// as it does where the bead has no ask left.
+    fn falls_to_hidden(&self) -> bool {
+        let (Some(Selected::Decision(bead)), Some((Some(ask), _))) =
+            (&self.selected, self.decide_place)
+        else {
+            return false;
+        };
+        if self.open.iter().any(|a| a.bead == *bead && a.ask == ask) {
+            return false;
+        }
+        let cards = self.decide_cards();
+        self.open_card(&cards).is_some_and(|at| !cards[at].matches)
+            && cards[..decide_waits(&cards)].iter().any(|c| c.matches)
     }
 
     /// The card opened in place of a Decide card that went, answered or
     /// moved on: the one that stands in its place in its group now, which
-    /// is the next one. With none left after a question, the first question
-    /// that waits, or none: only a question that waits opens by itself. With
-    /// none left after a parked bead, the first card.
-    fn decide_next(&self) -> Option<Selected> {
+    /// is the next one, past those the filter hides, or with none after it
+    /// the first the filter finds. With none left after a question, the
+    /// first question that waits, or none: only a question that waits opens
+    /// by itself. With none left after a parked bead, the first card.
+    fn decide_next(&mut self) -> Option<Selected> {
         let (ask, at) = self.decide_place?;
-        let cards = self.decide_cards();
-        let asks = decide_asks(&cards);
-        let card = match ask {
-            true => {
-                let waits = &cards[..decide_waits(&cards)];
-                waits.get(at).or_else(|| waits.first())?
+        let mut cards = self.decide_cards();
+        let from = match ask {
+            Some(_) => {
+                cards.truncate(decide_waits(&cards));
+                at
             }
-            false => cards.get(asks + at).or_else(|| cards.first())?,
+            None => decide_asks(&cards) + at,
         };
+        let card = cards
+            .iter()
+            .skip(from)
+            .find(|card| card.matches)
+            .or_else(|| cards.iter().find(|card| card.matches))
+            .or_else(|| cards.first())?;
+        // A bead's row opens on its first ask, which may be one the filter
+        // hides: the ask it found is the one to open.
+        if let Some(ask) = card.ask
+            && card.matches
+            && self.decide_filtering()
+        {
+            self.select_ask(&card.bead, ask);
+        }
         Some(card.selected())
     }
 }
@@ -14257,26 +14389,35 @@ fn decided_outcome(ask: &DecidedAsk) -> String {
     }
 }
 
-/// Whether a dealt with ask matches the history's filter: the chip's
-/// outcome, and every word of the text in its question, asker or outcome,
-/// in any case.
+/// Whether every word of `filter` is in one of `fields`, in any case: the
+/// one rule of Decide's filter, for the open rows and the history. A filter
+/// with no word finds everything.
+fn finds(filter: &str, fields: &[&str]) -> bool {
+    if filter.trim().is_empty() {
+        return true;
+    }
+    let hay = fields.join(" ").to_lowercase();
+    filter
+        .split_whitespace()
+        .all(|word| hay.contains(&word.to_lowercase()))
+}
+
+/// Whether a dealt with ask matches the chip, and the filter in its
+/// question, bead id, asker or outcome.
 fn decided_matches(ask: &DecidedAsk, chip: Option<Outcome>, filter: &str) -> bool {
     if chip.is_some_and(|chip| outcome_of(ask) != chip) {
         return false;
     }
-    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
-    if words.is_empty() {
-        return true;
-    }
-    let hay = format!(
-        "{} {} {} {}",
-        ask.question,
-        ask.asker,
-        decided_outcome(ask),
-        outcome_of(ask).word(),
+    finds(
+        filter,
+        &[
+            &ask.question,
+            &ask.bead,
+            &ask.asker,
+            &decided_outcome(ask),
+            outcome_of(ask).word(),
+        ],
     )
-    .to_lowercase();
-    words.iter().all(|word| hay.contains(word))
 }
 
 /// A question's shape: digit runs as one `#`, so questions differing only
@@ -26267,6 +26408,147 @@ mod tests {
         assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 1)));
     }
 
+    /// The filter finds an open card by its question or title, its bead, its
+    /// depot and who asked, in any case, every word typed; the steps go
+    /// through what it finds alone, and typing moves no open card. What
+    /// waits is counted whole.
+    #[test]
+    fn the_filter_finds_the_open_cards_and_the_steps_go_through_them_alone() {
+        let ask = |bead: &str, title: &str, seq: u64, question: &str, asker: &str| {
+            let since = format!("2026-11-{seq:02}T09:00:00Z");
+            open_ask(bead, title, "", seq, question, asker, &since)
+        };
+        let mut state = yard(&[]);
+        state.asks.open = vec![
+            ask("yardr-a1", "Work", 1, "Go on?", "assembly"),
+            ask(
+                "signalbox-b2",
+                "The rings",
+                2,
+                "Ship it?\nAll of it",
+                "mayor",
+            ),
+            ask("yardr-c3", "Work", 3, "Cut the core?", "mayor"),
+        ];
+        let mut far = parked("yd-p1", "Take the Fares live", "2026-11-05T09:00:00Z");
+        far.depot = "footplate".into();
+        state.parked = vec![far, parked("yardr-p2", "Keep it", "2026-11-06T09:00:00Z")];
+        state.asks.decided = Some(week());
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        let found = |m: &mut Model, words: &str| {
+            m.set_decide_filter(words);
+            m.decide_cards()
+                .into_iter()
+                .filter(|card| card.matches)
+                .map(|card| card.bead)
+                .collect::<Vec<_>>()
+        };
+        let all = ["yardr-c3", "signalbox-b2", "yardr-a1", "yardr-p2", "yd-p1"];
+        assert_eq!(found(&mut m, ""), all);
+        assert_eq!(found(&mut m, "  "), all);
+        assert!(!m.decide_filtering());
+        for (words, beads) in [
+            // The question, past its first line too, and the titles.
+            ("CORE", &["yardr-c3"][..]),
+            ("all of", &["signalbox-b2"]),
+            ("rings", &["signalbox-b2"]),
+            ("fares", &["yd-p1"]),
+            // The id, the depot, who asked.
+            ("A1", &["yardr-a1"]),
+            ("Footplate", &["yd-p1"]),
+            ("mayor", &["yardr-c3", "signalbox-b2"]),
+            // Every word counts, across the fields.
+            ("mayor yardr", &["yardr-c3"]),
+            ("mayor fares", &[]),
+        ] {
+            assert_eq!(found(&mut m, words), beads, "{words}");
+        }
+        // No typing moved the open card, and all that waits still counts.
+        assert_eq!(m.current_ask(), Some(("yardr-c3".into(), 3)));
+        assert_eq!((m.decisions_count(), m.parked_count()), (3, 2));
+
+        // The steps pass what is hidden, and stop at the last one found.
+        found(&mut m, "yardr");
+        step_card(&mut m, 1);
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 1)));
+        step_card(&mut m, 1);
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-p2".into())));
+        step_card(&mut m, 1);
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-p2".into())));
+        // From an open card that is hidden: the next found on either side.
+        m.select(Selected::Decision("signalbox-b2".into()));
+        step_card(&mut m, 1);
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 1)));
+        m.select(Selected::Decision("signalbox-b2".into()));
+        step_card(&mut m, -1);
+        assert_eq!(m.current_ask(), Some(("yardr-c3".into(), 3)));
+        // Tab goes the same way.
+        m.step_in(Mode::Decisions, 1);
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 1)));
+        // Nothing found: no step, and the card stays through a reread.
+        found(&mut m, "zebra");
+        step_card(&mut m, 1);
+        step_card(&mut m, -1);
+        let open = m.open.clone();
+        let _ = m.open_asks(open);
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 1)));
+        // A dealt with ask the words hide opens all the same, and stays.
+        let dealt = Selected::Decided("yd-cal".into(), 1);
+        m.toggle_decided();
+        m.select(dealt.clone());
+        let _ = m.decided_asks(week());
+        assert_eq!(m.selected(), Some(&dealt));
+    }
+
+    /// With words in the filter the card that opens after an answer is the
+    /// next one they find, on the same bead or another, and with none left
+    /// the first question that waits; after a move, the next parked bead
+    /// they find.
+    #[test]
+    fn the_next_card_after_an_answer_is_the_next_the_filter_finds() {
+        let ask = |bead: &str, seq: u64, question: &str| {
+            let since = format!("2026-11-{seq:02}T09:00:00Z");
+            open_ask(bead, "Work", "", seq, question, "yardmaster", &since)
+        };
+        // As the column stands them: d 7; c 5, c 6; b 4; a 2.
+        let (a, b) = (ask("yd-a", 2, "Ship red?"), ask("yd-b", 4, "Ship blue?"));
+        let (c5, c6) = (ask("yd-c", 5, "Ship red?"), ask("yd-c", 6, "Ship blue?"));
+        let d = ask("yd-d", 7, "Ship blue?");
+        let mut state = yard(&[]);
+        state.asks.open = vec![a.clone(), b.clone(), c5.clone(), c6.clone(), d.clone()];
+        state.parked = vec![
+            parked("yd-p1", "Red one", "2026-11-01T09:00:00Z"),
+            parked("yd-p2", "Blue", "2026-11-02T09:00:00Z"),
+            parked("yd-p3", "Red two", "2026-11-03T09:00:00Z"),
+        ];
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        assert_eq!(m.current_ask(), Some(("yd-d".into(), 7)));
+        m.set_decide_filter("red");
+        // d goes: c is next, on its ask that matches.
+        let _ = m.open_asks(vec![a.clone(), b.clone(), c5, c6.clone()]);
+        assert_eq!(m.current_ask(), Some(("yd-c".into(), 5)));
+        // c's own next ask is hidden: a is the next found.
+        let _ = m.open_asks(vec![a, b.clone(), c6.clone()]);
+        assert_eq!(m.current_ask(), Some(("yd-a".into(), 2)));
+        // None is left that the words find: the first question that waits.
+        let _ = m.open_asks(vec![b.clone(), c6.clone()]);
+        assert_eq!(m.current_ask(), Some(("yd-c".into(), 6)));
+        // Found past the first ask of a bead: the ask itself opens.
+        m.set_decide_filter("green");
+        let green = ask("yd-b", 8, "Ship green?");
+        let _ = m.open_asks(vec![b, green]);
+        assert_eq!(m.current_ask(), Some(("yd-b".into(), 8)));
+
+        // A parked bead moved: p1 stands past the hidden p2; then none is
+        // left, and p2 opens as it does with no filter.
+        m.set_decide_filter("red");
+        m.select(Selected::Waiting("yd-p3".into()));
+        m.moved("yd-p3");
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-p1".into())));
+        m.moved("yd-p1");
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-p2".into())));
+    }
+
     /// An ask stands before every parked bead however new it is, and
     /// opens first: a question never waits behind the parked beads.
     #[test]
@@ -33903,27 +34185,31 @@ mod tests {
                 .map(|row| row.ask)
                 .collect::<Vec<_>>()
         };
-        assert!(m.set_decided_filter("calendar"));
+        assert!(m.set_decide_filter("calendar"));
         assert_eq!(asks(&m), [1]);
-        assert!(m.set_decided_filter("ASSEMBLY"));
+        assert!(m.set_decide_filter("ASSEMBLY"));
         assert_eq!(asks(&m), [5]);
-        assert!(m.set_decided_filter("gave"));
+        assert!(m.set_decide_filter("gave"));
         assert_eq!(asks(&m), [4]);
-        assert!(m.set_decided_filter("approved"));
+        assert!(m.set_decide_filter("approved"));
         assert_eq!(asks(&m), [7, 1, 3, 2]);
         // Every word counts, across the fields.
-        assert!(m.set_decided_filter("mayor calendar"));
+        assert!(m.set_decide_filter("mayor calendar"));
         assert_eq!(asks(&m), [1]);
-        assert!(m.set_decided_filter("mayor train"));
+        assert!(m.set_decide_filter("mayor train"));
         assert!(asks(&m).is_empty());
-        assert!(m.set_decided_filter("declined"));
+        assert!(m.set_decide_filter("declined"));
         assert_eq!(asks(&m), [5]);
+        // The bead's id too.
+        assert!(m.set_decide_filter("BEAD-D"));
+        assert_eq!(asks(&m), [5, 6]);
+        assert!(m.set_decide_filter("declined"));
         // Typing what stands changes nothing.
-        assert!(!m.set_decided_filter("declined"));
-        assert!(m.set_decided_filter(""));
+        assert!(!m.set_decide_filter("declined"));
+        assert!(m.set_decide_filter(""));
         assert_eq!(asks(&m), [7, 1, 3, 2, 4, 5, 6]);
         // The chips count what the text leaves.
-        assert!(m.set_decided_filter("mayor"));
+        assert!(m.set_decide_filter("mayor"));
         assert_eq!(
             m.decided_chip_counts(),
             [
@@ -33947,13 +34233,28 @@ mod tests {
         assert!(!m.has_row(&Selected::Decided("yd-cal".into(), 4)));
         assert!(!m.has_row(&Selected::Decided("bead-d".into(), 5)));
         m.set_decided_chip(None);
-        assert!(m.set_decided_filter("train"));
+        assert!(m.set_decide_filter("train"));
         assert!(m.has_row(&Selected::Decided("bead-d".into(), 5)));
         assert!(!m.has_row(&Selected::Decided("yd-cal".into(), 1)));
         // A fold's members stay in reach of the keys.
-        assert!(m.set_decided_filter(""));
+        assert!(m.set_decide_filter(""));
         assert!(m.has_row(&Selected::Decided("yd-cal".into(), 2)));
         assert!(m.has_row(&Selected::Decided("yd-cal".into(), 3)));
+
+        // A picked history card hidden by the filter is still the stepping
+        // origin; the first matching row after or before it is not skipped.
+        let mut state = yard(&[]);
+        state.asks.decided = Some(long_history(20));
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        m.toggle_decided();
+        m.set_decide_filter("deploy-01");
+        let hidden = Selected::Decided("yd-past".into(), 9);
+        m.select(hidden.clone());
+        m.step_in(Mode::Decisions, 1);
+        assert_eq!(m.selected(), Some(&Selected::Decided("yd-past".into(), 19)));
+        m.select(hidden);
+        m.step_in(Mode::Decisions, -1);
+        assert_eq!(m.selected(), Some(&Selected::Decided("yd-past".into(), 10)));
     }
 
     /// A history of `n` asks, newest first: the asks numbered `n` down to
@@ -34026,24 +34327,24 @@ mod tests {
 
         // The filter searches all of the history: ask 3 stands far past the
         // page, and the filter finds it, with none left to draw.
-        assert!(m.set_decided_filter("deploy-003"));
+        assert!(m.set_decide_filter("deploy-003"));
         assert_eq!(asks(&m), [3]);
         assert_eq!(m.decided_left(), 0);
         assert!(m.has_row(&ask(3)));
         // The text leaves the chips counting over the whole of what it
         // finds, not the page.
-        assert!(m.set_decided_filter("mayor"));
+        assert!(m.set_decide_filter("mayor"));
         assert_eq!(m.decided_chip_counts()[0], (None, 60));
         assert_eq!((asks(&m).len(), m.decided_left()), (50, 10));
         // A filter that finds more than a page draws one, with the rest
         // left; the same filter typed again changes nothing, the page kept.
         m.show_more_decided();
         assert_eq!((asks(&m).len(), m.decided_left()), (60, 0));
-        assert!(!m.set_decided_filter("mayor"));
+        assert!(!m.set_decide_filter("mayor"));
         assert_eq!(asks(&m).len(), 60);
         // Another filter, or another chip, starts a page again; the same
         // chip chosen again does not.
-        assert!(m.set_decided_filter(""));
+        assert!(m.set_decide_filter(""));
         assert_eq!((asks(&m).len(), m.decided_left()), (50, 70));
         m.show_more_decided();
         m.set_decided_chip(None);

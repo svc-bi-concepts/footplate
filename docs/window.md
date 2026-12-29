@@ -111,7 +111,7 @@ the answered, declined and put-aside asks and the ones taken back, newest
 first. The window reads the open questions alone when it starts and on every
 event, so that it fills at once, and reads the history whole once beside
 them, in the background: until that has come in there is no "Decided" to
-open and `/` has nothing to search. It reads it whole again when "Decided" is
+open or to search. It reads it whole again when "Decided" is
 opened, and when you answer, give, approve, put aside or decline, so that the
 ask lands in it at once; in between it stands as that read left it, and a
 question dealt with from another device joins it at the next. Open, the
@@ -119,11 +119,23 @@ history stands grouped by the day it was asked, with the
 outcome's icon first on every row, and look-alikes folded into one row with
 their count. It draws the newest fifty asks, and under them one quiet row,
 "Show more", with how many are left (`106 left`); a click on it draws the
-next fifty. `/` types in its filter, over question, asker and outcome, with
-the chips All, Approved, Words, Taken back and Put aside above the days.
-The filter and the chips search the whole history, not only the fifty
-drawn; choosing another, like closing "Decided" and opening it again,
-starts at the first fifty. Last
+next fifty. The chips All, Approved, Words, Taken back and Put aside stand
+above its days. The chips and the column's filter search the whole history,
+not only the fifty drawn; choosing another, like closing "Decided" and
+opening it again, starts at the first fifty.
+One filter stands at the top of the column, over all of it, and `/` types in
+it. A row stays where every word typed is found, in any case: in an open
+question, its bead's title and id, its depot or who asked; in a parked bead's
+title, id or depot; in a dealt-with ask's question, bead id, asker or outcome.
+While words are typed each group that has a match stands open with all its
+matches, its head counting them (`2 of 9`), and a group with none is left out;
+"Done" stays, and "Decided" keeps its fold. The open card stays in the pane,
+and its row in the column, whether it matches or not. The arrows step through
+the matches, and after an answer the next match of the group opens, or with
+none left the first question that waits. Where nothing matches the column says
+`Nothing matches.` The numbers on the rail and in the menu bar go on counting
+all that waits. Emptied, the filter leaves every group folded or open as it
+was; it is not kept when footplate quits. Last
 of them, where the window runs as the yard's operator, the Grants row:
 every source × holder × call, by source, with each call's own time and
 approver, the weighty words for update and `--as` rows in rust as on a
@@ -934,7 +946,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a click on "Decided" | folds it open, shut |
 | a click on "Show more", under the opened history | draws the next fifty of its asks |
 | a click on a folded history row | opens it to show its rows, shut |
-| `/`, in decisions | opens the history with its filter typed in; `esc` leaves the filter, and what is typed stands |
+| `/`, in decisions | types in the column's filter, and opens the history where there is one; `esc` leaves the filter, and what is typed stands |
 | `1`–`9`, on a card | chooses an option, or on a parked bead's card or the details of one in Lines a move |
 | `up`, `down` | in Decide, open the card before, the card after, from anywhere in a long card, and never scroll inside it; on a bead's details in Lines, choose a move; they act even while words are typed, from the first row of the words up and from the last down |
 | `cmd+z` (`ctrl+z` on Linux), in Decide | opens the last ask this window answered, read-only in Answered, where it can be picked again |

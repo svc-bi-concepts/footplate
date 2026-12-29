@@ -531,6 +531,12 @@ The window, its state and the yard:
     gives the Put aside and Answered lists their read-only key context;
     opening one of their rows selects `Selected::Decided`, whose card is drawn
     by `asks.rs`'s `talk_decided` and may be picked again.
+    The column's one filter (`asks.rs`'s `decide_filter`, `Model::decide_filter`)
+    narrows the open rows and the history by one rule (`model::finds`).
+    `DecideCard::matches` says whether it finds a card; `decide_cards` and
+    `order_in` keep every card, so that no filter shuts or refuses one, and the
+    steps and what opens next pass those it hides. While words are typed
+    `found_groups` draws the groups, and `standing_groups` where none are.
     An open ask that names a default (`model::waits_on_person` false) is no
     wait: `decide_cards` stands it after the waits, soonest first
     (`DecideCard::defaults`, `decide_waits`), under "Will take their

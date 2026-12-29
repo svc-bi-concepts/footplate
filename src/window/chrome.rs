@@ -1323,7 +1323,7 @@ impl Footplate {
         // The filter's field is the window's, not the yard's: what is
         // typed is this yard's filter again.
         let typed = self.filter.read(cx).value().to_string();
-        model.set_decided_filter(&typed);
+        model.set_decide_filter(&typed);
         // Back on Timetable: it is looked at again, and the dot clears.
         let looked = (mode == Mode::Timetable).then(|| model.timetable_visited(true));
         if let Some(late) = self.late.take() {
@@ -1670,7 +1670,7 @@ impl Footplate {
                 // The model read again has no filter yet: what the field
                 // holds is its filter, as on a yard switched to.
                 let typed = self.filter.read(cx).value().to_string();
-                model.set_decided_filter(&typed);
+                model.set_decide_filter(&typed);
                 if fresh {
                     // The dot starts from when Timetable was last open,
                     // caught up to the head. Opened looking, what is
@@ -2218,9 +2218,22 @@ impl Footplate {
                         // opening it would read is not read.
                         let _ = model.toggle_decided();
                         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decisions-filtered") {
-                            model.set_decided_filter("docs");
+                            model.set_decide_filter("docs");
                             set_input_value(self.handle, &self.filter, "docs".to_string(), cx);
                         }
+                    }
+                    // The filtered queue shots stand with words typed in the
+                    // column's filter: a depot's name, which finds rows of
+                    // two groups, and one that finds nothing. A debug
+                    // build's alone.
+                    #[cfg(debug_assertions)]
+                    if let Some(words) = match std::env::var("FOOTPLATE_SHOT").as_deref() {
+                        Ok("decide-filtered") => Some("yardr"),
+                        Ok("decide-filtered-none") => Some("zebra"),
+                        _ => None,
+                    } {
+                        model.set_decide_filter(words);
+                        set_input_value(self.handle, &self.filter, words.to_string(), cx);
                     }
                     // The Change shot stands with the taken card's Change
                     // open, as its button leaves it. A debug build's alone.
@@ -5779,7 +5792,7 @@ impl Footplate {
             cx.notify();
             return;
         }
-        // Esc in the history's filter leaves it, and what is typed stays.
+        // Esc in Decide's filter leaves it, and what is typed stays.
         if self.filter.focus_handle(cx).is_focused(window) {
             window.focus(&self.focus.clone(), cx);
             return;
@@ -9509,6 +9522,8 @@ fn shot_selected() -> Option<Selected> {
         }
         Ok("decide-ask" | "toast-done" | "toast-fault")
         | Ok("decide-unfolded")
+        | Ok("decide-filtered")
+        | Ok("decide-filtered-none")
         | Ok("decide-ask-long") => {
             return Some(Selected::Decision("yd-p1js".into()));
         }

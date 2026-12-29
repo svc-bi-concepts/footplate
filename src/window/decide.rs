@@ -173,6 +173,8 @@ fn quiet_toggle(
 
 /// The head over the asks, which a press folds.
 const WAITING: &str = "Waits for you";
+/// The head over the beads parked for the person's move.
+const PARKED: &str = "Parked beads";
 /// The head over what was put aside and answered.
 const DONE: &str = "Done";
 /// The head over the open asks the yard will take the default of.
@@ -182,13 +184,14 @@ const TAKEN: &str = "Taken by default";
 
 /// A head of Decide's column, in the shape every list's group head has
 /// ([`super::ask::group_head`]): its title and count quiet at the meta size,
-/// the fold's chevron at its right end. `id` is its element id and debug
-/// selector, its count's selector after it.
+/// the fold's chevron at its right end, none on a head that does not fold
+/// (`open` is none). `id` is its element id and debug selector, its count's
+/// selector after it.
 fn decide_head(
     id: &'static str,
     title: &'static str,
     count: String,
-    open: bool,
+    open: Option<bool>,
     palette: Palette,
 ) -> gpui::Stateful<Div> {
     div()
@@ -197,14 +200,16 @@ fn decide_head(
         .px_3()
         .pt_3()
         .pb_1()
-        .cursor_pointer()
         .flex()
         .items_center()
         .gap_2()
         .text_size(rems(TYPE_META))
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.faint)
-        .hover(|style| style.text_color(palette.text))
+        .when(open.is_some(), |el| {
+            el.cursor_pointer()
+                .hover(|style| style.text_color(palette.text))
+        })
         .child(title)
         .child(
             div()
@@ -213,12 +218,12 @@ fn decide_head(
                 .child(count),
         )
         .child(div().flex_1())
-        .child(
+        .children(open.map(|open| {
             div()
                 .debug_selector(move || format!("{id} chevron {open}"))
                 .flex_none()
-                .child(fold_chevron(open, palette.faint)),
-        )
+                .child(fold_chevron(open, palette.faint))
+        }))
 }
 
 /// A row of one of the column's quiet groups, in the shape of the card rows
@@ -390,8 +395,81 @@ impl Footplate {
     /// under them. Waits for you heads the asks, Parked beads the beads
     /// parked for the person's move, and Done its two rows, Put aside and
     /// Answered today. A press on Waits for you from Done's rows goes back
-    /// to the waiting cards; on it there, it folds.
+    /// to the waiting cards; on it there, it folds. While words are typed in
+    /// the filter over them, the groups are what it finds.
     pub(crate) fn decide_column(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = match model.decide_filtering() {
+            true => self.found_groups(model, palette, cx),
+            false => self.standing_groups(model, palette, cx),
+        };
+        rows.extend(self.done_group(model, palette, cx));
+        rows
+    }
+
+    /// The groups the filter finds a card in, each open with every card it
+    /// finds and with no fold, its head counting them (`2 of 9`). The open
+    /// card's row stays, found or not. How the person left the folds is kept
+    /// for when the filter is empty again.
+    fn found_groups(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let cards = model.decide_cards();
+        let open = model.open_card(&cards);
+        let seen = self.settings.asks_seen_of(&self.yard);
+        let now = chrono::Local::now();
+        let waiting = self.decide_section == DecideSection::Waiting;
+        let head = |id, title, found: usize, of: usize| {
+            decide_head(id, title, format!("{found} of {of}"), None, palette).into_any_element()
+        };
+        let group = |id, title, from: usize, to: usize, cx: &mut Context<Self>| {
+            let mut rows = Vec::new();
+            for (at, card) in cards.iter().enumerate().take(to).skip(from) {
+                let picked = open == Some(at);
+                if !card.matches && !picked {
+                    continue;
+                }
+                let chosen = waiting && picked;
+                rows.push(match card.defaults() {
+                    true => self.defaulting_row(card, chosen, &now, palette, cx),
+                    false => self.card_row(card, chosen, is_new(card, seen), &now, palette, cx),
+                });
+            }
+            if !rows.is_empty() {
+                let found = cards[from..to].iter().filter(|card| card.matches).count();
+                rows.insert(0, head(id, title, found, to - from));
+            }
+            rows
+        };
+        let (waits, asks) = (decide_waits(&cards), decide_asks(&cards));
+        let mut rows = group("decide waiting", WAITING, 0, waits, cx);
+        rows.extend(group("decide defaulting", DEFAULTING, waits, asks, cx));
+        let taken = model.taken_by_default(&now);
+        let mut taken_rows = Vec::new();
+        for ask in &taken {
+            let chosen = model.selected() == Some(&Selected::Decided(ask.bead.clone(), ask.ask));
+            if model.finds_decided(ask) || chosen {
+                taken_rows.push(self.taken_row(ask, chosen, &now, palette, cx));
+            }
+        }
+        if !taken_rows.is_empty() {
+            let found = taken.iter().filter(|ask| model.finds_decided(ask)).count();
+            rows.push(head("decide taken", TAKEN, found, taken.len()));
+            rows.extend(taken_rows);
+        }
+        rows.extend(group("decide parked", PARKED, asks, cards.len(), cx));
+        rows
+    }
+
+    /// The groups with no word in the filter, each as the person left it.
+    fn standing_groups(
         &self,
         model: &Model,
         palette: Palette,
@@ -402,10 +480,7 @@ impl Footplate {
         let seen = self.settings.asks_seen_of(&self.yard);
         let new = |card: &DecideCard| is_new(card, seen);
         let now = chrono::Local::now();
-        let aside = model.put_aside().len();
-        let answered = model.answered_today(&now).len();
-        let section = self.decide_section;
-        let waiting = section == DecideSection::Waiting;
+        let waiting = self.decide_section == DecideSection::Waiting;
         let asks = decide_asks(&cards);
         let waits = decide_waits(&cards);
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -416,7 +491,7 @@ impl Footplate {
                 "decide waiting",
                 WAITING,
                 decide_line(&cards, cards.iter().filter(|c| new(c)).count()),
-                asks_open,
+                Some(asks_open),
                 palette,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -486,9 +561,9 @@ impl Footplate {
         rows.push(
             decide_head(
                 "decide parked",
-                "Parked beads",
+                PARKED,
                 decide_parked_line(&cards[asks..]),
-                !folded,
+                Some(!folded),
                 palette,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -523,10 +598,23 @@ impl Footplate {
                     .into_any_element(),
             );
         }
-        // Done: what was put aside, and today's answers.
+        rows
+    }
+
+    /// Done: what was put aside, and today's answers.
+    fn done_group(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let aside = model.put_aside().len();
+        let answered = model.answered_today(&chrono::Local::now()).len();
+        let section = self.decide_section;
+        let mut rows: Vec<AnyElement> = Vec::new();
         let done_open = !self.groups_folded.contains(DONE);
         rows.push(
-            decide_head("decide done", DONE, String::new(), done_open, palette)
+            decide_head("decide done", DONE, String::new(), Some(done_open), palette)
                 .on_click(cx.listener(|this, _, _, cx| {
                     if !this.groups_folded.remove(DONE) {
                         this.groups_folded.insert(DONE);
@@ -666,17 +754,22 @@ impl Footplate {
         let noting = parked.is_none()
             || self.decide_note == parked
             || !self.line.read(cx).value().is_empty();
-        // With no card open none of the fields is drawn, and one that kept
-        // the keys as its card went would leave the arrows dead.
+        // With no card open none of the card's fields is drawn, nor the
+        // column's filter with nothing left to filter, and one that kept
+        // the keys as it went would leave the arrows dead.
         let undrawn = match open {
             Some(_) => !noting && self.line.focus_handle(cx).is_focused(window),
-            None => [
-                self.line.focus_handle(cx),
-                self.secret.focus_handle(cx),
-                self.typeback.focus_handle(cx),
-            ]
-            .iter()
-            .any(|field| field.is_focused(window)),
+            None => {
+                [
+                    self.line.focus_handle(cx),
+                    self.secret.focus_handle(cx),
+                    self.typeback.focus_handle(cx),
+                ]
+                .iter()
+                .any(|field| field.is_focused(window))
+                    || (!model.decide_filterable()
+                        && self.filter.focus_handle(cx).is_focused(window))
+            }
         };
         if undrawn {
             let (handle, focus) = (self.handle, self.focus.clone());
@@ -810,7 +903,9 @@ impl Footplate {
     ) -> Option<Div> {
         let answers = self.band_answers(model, &cards[at], "pinned ", palette, cx)?;
         let mono = select::mono(cx);
-        let next = cards.get(at + 1).map(|next| {
+        // The card ↓ opens, past those the filter hides.
+        let next = model.stepped_card(1).filter(|next| *next != cards[at]);
+        let next = next.map(|next| {
             let id = next.bead.clone();
             div()
                 .id("decide next")
@@ -896,8 +991,9 @@ impl Footplate {
         self.declining = None;
         self.decide_note = None;
         // A parked card opened, by the keys or the next card's line, shows
-        // its row: its section opens.
-        if card.ask.is_none() {
+        // its row: its section opens. Under the filter it stands open anyway,
+        // and is left as it was.
+        if card.ask.is_none() && !self.model.as_ref().is_some_and(Model::decide_filtering) {
             self.decide_parked_folded = false;
         }
         let row = card.selected();
@@ -1002,7 +1098,7 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        decide_head(id, title, count.to_string(), open, palette)
+        decide_head(id, title, count.to_string(), Some(open), palette)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.groups_folded.remove(title) {
                     this.groups_folded.insert(title);
@@ -1594,6 +1690,7 @@ mod tests {
             since: String::new(),
             default_at: String::new(),
             takes: String::new(),
+            matches: true,
         };
         assert_eq!(head_left(&card), "yd-p1js · question · the yard");
         assert_eq!(head_right("14d"), "waiting 14d");

@@ -325,9 +325,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("a", AskAbout, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("e", Expand, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("i", FocusWords, Some(NO_LINE_CONTEXT)),
-        // The history's filter, from anywhere its keys are the window's:
+        // Decide's filter, from anywhere its keys are the window's:
         // with the focus in a line the key is the line's text.
         KeyBinding::new("/", FocusFilter, Some(NO_LINE_CONTEXT)),
+        KeyBinding::new("/", FocusFilter, Some(DECIDE_HISTORY_CONTEXT)),
         // The cheatsheet of the open view's keys, from anywhere its
         // keys are the window's: with the focus in a line a `?` is
         // the line's text, and the "? all keys" hints open it with a
@@ -1262,9 +1263,9 @@ impl Footplate {
             }
         })
         .detach();
-        // The history's filter: what is typed is the model's, as it is
+        // The filter of Decide's column: what is typed is the model's, as it is
         // typed, and the window draws the rows again only when it changed.
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter decided ( / )"));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter ( / )"));
         cx.subscribe_in(
             &filter,
             window,
@@ -1276,7 +1277,7 @@ impl Footplate {
                 let changed = this
                     .model
                     .as_mut()
-                    .is_some_and(|m| m.set_decided_filter(&typed));
+                    .is_some_and(|m| m.set_decide_filter(&typed));
                 if changed {
                     cx.notify();
                 }
@@ -2073,6 +2074,9 @@ impl Render for Footplate {
             // letters of it, and Enter is the field's. One that is
             // reconnecting keeps its card, and its keys.
             _ if self.down.is_some() && !self.reconnecting() => CONTEXT,
+            // With the focus in Decide's filter its keys are text,
+            // whatever is open: a `d` or `/` typed there is no card's.
+            _ if self.filter.focus_handle(cx).is_focused(window) => CONTEXT,
             // Put aside and Answered show read-only lists while the last
             // waiting card may still be selected underneath them.
             _ if self.decide_history_list() => DECIDE_HISTORY_CONTEXT,
@@ -2093,9 +2097,6 @@ impl Render for Footplate {
                 CONTEXT
             }
             Some(Selected::Conversation(_)) => CONTEXT,
-            // With the focus in the history's filter its keys are text,
-            // whatever is open: a `d` or `/` typed there is no card's.
-            _ if self.filter.focus_handle(cx).is_focused(window) => CONTEXT,
             // With the focus in the Pair a phone pane's field its keys
             // are text, whatever is open: an `i` or `e` typed there is
             // no card's.
@@ -18169,7 +18170,7 @@ yardr.dev
         view.read_with(cx, |v, _| {
             assert!(v.model.as_ref().unwrap().decided_expanded())
         });
-        assert!(drawn(cx, "decided filter"));
+        assert!(drawn(cx, "decide filter"));
         assert!(drawn(cx, "decided chip all"));
         assert!(drawn(cx, "decided chip words"));
         // Typed: only the ask naming the attention set stands.
@@ -18184,10 +18185,10 @@ yardr.dev
         assert_eq!(rows, [11]);
     }
 
-    /// There is no filter to focus before the yard has decided any asks:
-    /// it is not drawn until the history has a row.
+    /// There is no filter to focus where Decide has no card and no dealt
+    /// with ask: it is not drawn until there is something to filter.
     #[gpui::test]
-    fn slash_does_not_open_an_empty_history_filter(cx: &mut TestAppContext) {
+    fn slash_does_nothing_with_nothing_to_filter(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer(
@@ -18215,7 +18216,7 @@ yardr.dev
         cx.simulate_keystrokes("/");
         cx.run_until_parked();
 
-        assert!(!drawn(cx, "decided filter"));
+        assert!(!drawn(cx, "decide filter"));
         view.read_with(cx, |v, _| {
             assert!(!v.model.as_ref().unwrap().decided_expanded());
         });
@@ -62179,6 +62180,116 @@ yardr.dev
         });
         view.read_with(cx, |v, _| assert!(!v.decide_parked_all));
         wait(cx, "folded again", |cx| drawn(cx, "decide parked more"));
+    }
+
+    /// The one filter narrows the parked beads with no dealt with ask in the
+    /// history: `/` types in it, a match past the fold is drawn under a head
+    /// that counts it, the open card stays though the words hide it, ↓ goes
+    /// to a match with the field still typed in, and the field emptied puts
+    /// the folds back as they were.
+    #[gpui::test]
+    fn the_filter_narrows_the_parked_beads_and_puts_the_folds_back(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_on_seven_parked(&yard, cx);
+        let row = |n: usize| format!("decide row signalbox-t{n:03}");
+        let (field, head) = (
+            bounds_of(cx, "decide filter"),
+            bounds_of(cx, "decide waiting"),
+        );
+        assert!(field.bottom() <= head.top(), "{field:?} {head:?}");
+        cx.simulate_keystrokes("/");
+        cx.simulate_input("ISSUE 1");
+        cx.run_until_parked();
+        // t001 stands past the fifth; t006 is the open card.
+        assert!(drawn(cx, &row(1)) && drawn(cx, &row(6)));
+        assert!(!drawn(cx, &row(5)) && !drawn(cx, &row(0)));
+        assert!(!drawn(cx, "decide parked more"));
+        // A group with no match has no head, and the others do not fold.
+        assert!(!drawn(cx, "decide waiting") && drawn(cx, "decide parked"));
+        assert!(!drawn(cx, "decide parked chevron true"));
+        assert!(drawn(cx, "decide open signalbox-t006"));
+        assert!(!drawn(cx, "decide none found"));
+        // The arrows act while the field has the keys.
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Waiting("signalbox-t001".into()))
+        );
+        assert!(!drawn(cx, &row(6)));
+        cx.simulate_input("x");
+        cx.run_until_parked();
+        assert!(drawn(cx, "decide none found"));
+        assert!(drawn(cx, &row(1)) && !drawn(cx, &row(0)));
+
+        // Emptied: the fold as it was, open past the fifth for the open card
+        // alone, and folded again on one before it.
+        cx.simulate_keystrokes(
+            "backspace backspace backspace backspace backspace backspace backspace backspace",
+        );
+        cx.run_until_parked();
+        assert!(drawn(cx, "decide waiting") && drawn(cx, &row(0)));
+        cx.simulate_keystrokes("escape up");
+        cx.run_until_parked();
+        assert!(drawn(cx, "decide parked more"));
+        assert!(!drawn(cx, &row(1)) && !drawn(cx, &row(0)));
+        // A group the person folded is open under the filter, and folded
+        // again after it.
+        click_on(cx, "decide parked");
+        assert!(!drawn(cx, &row(5)));
+        cx.simulate_keystrokes("/");
+        cx.simulate_input("signalbox");
+        cx.run_until_parked();
+        assert!((0..7).all(|n| drawn(cx, &row(n))));
+        cx.simulate_keystrokes("up");
+        for _ in "signalbox".chars() {
+            cx.simulate_keystrokes("backspace");
+        }
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.decide_parked_folded));
+        assert!(drawn(cx, "decide parked chevron false") && !drawn(cx, &row(5)));
+    }
+
+    /// Words that find nothing hide every question and leave the open card
+    /// in the pane, which never says that nothing waits; one line under the
+    /// field says that nothing matches, and the history, counted by the
+    /// words as the groups are, goes with them.
+    #[gpui::test]
+    fn a_filter_that_hides_every_question_leaves_the_open_card(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_with_parked_beads(&yard);
+        let mut asks: Value = serde_json::from_str(&asks_three()).unwrap();
+        asks["result"]["decided"] = json!([
+            {"bead": "bead-d", "bead_title": "Old business", "ask": 2,
+             "question": "Done?", "asker": "yardmaster", "state": "answered",
+             "option": 1, "option_label": "Yes", "since": "2026-10-01T09:00:00Z"}
+        ]);
+        yard.answer("UserAsks", &asks.to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        to_decisions(&view, cx);
+        wait(cx, "the card", |cx| drawn(cx, "decide open bead-a 3"));
+        cx.simulate_keystrokes("/");
+        cx.simulate_input("bead");
+        cx.run_until_parked();
+        assert!(!drawn(cx, "decide none found"));
+        assert!(drawn(cx, "decide waiting") && drawn(cx, "decide parked"));
+        assert!(drawn(cx, "decided toggle") && drawn(cx, "decided chip all"));
+        cx.simulate_input("zebra");
+        cx.run_until_parked();
+        assert!(drawn(cx, "decide none found"));
+        assert!(drawn(cx, "decide open bead-a 3") && !drawn(cx, "decide clear"));
+        assert!(drawn(cx, "decide row bead-a 3") && !drawn(cx, "decide row bead-a 4"));
+        assert!(!drawn(cx, "decide parked") && !drawn(cx, "decided toggle"));
+        assert!(drawn(cx, "decide done"));
+        // Put aside takes the pane, and `/` types there as well.
+        cx.simulate_keystrokes("escape");
+        click_on(cx, "decide aside");
+        cx.simulate_keystrokes("/ ?");
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.filter.read(cx).value().to_string(), "beadzebra?")
+        });
     }
 
     /// Walking down past the fifth parked row reveals the later picked card

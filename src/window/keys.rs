@@ -343,7 +343,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("e".into(), "expands to the bead whole, or folds it".into()),
             (
                 "/".into(),
-                "in decisions, the history with its filter typed in".into(),
+                "in decisions, filters the list; opens the history".into(),
             ),
             (
                 format!("{SECONDARY}+enter"),
@@ -376,7 +376,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("i".into(), "types the note in".into()),
             (
                 "/".into(),
-                "in decisions, the history with its filter typed in".into(),
+                "in decisions, filters the list; opens the history".into(),
             ),
             ("esc".into(), "leaves the line, the pick, then the note".into()),
             (
