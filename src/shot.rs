@@ -548,8 +548,6 @@ fn made_film() -> Vec<u8> {
 /// The `decide-film` and `decide-pictures` states' yard: an ask that is about
 /// what it shows, a film or six pictures, over its question.
 /// `decide-pictures-open` stands the second picture full size over the card.
-/// Apart from [`populate_state`], whose frame is already near half of a
-/// test's stack.
 fn film_or_pictures(yard: &Yard, state: &str) {
     yard.answer(
         "UserInbox",
@@ -615,8 +613,8 @@ fn film_or_pictures(yard: &Yard, state: &str) {
     );
 }
 
-/// The letters of the `letters` states: see their arm of [`populate_state`]. The
-/// yard is given the pictures they name.
+/// The letters of the `letters` states: see [`letters_shot`]. The yard is
+/// given the pictures they name.
 fn shot_letters(yard: &Yard, state: &str) -> Vec<Value> {
     let letter = |seq: u64, from: &str, text: &str, files: Vec<Value>| {
         let to = if from == "jo" { "yardmaster" } else { "jo" };
@@ -3163,8 +3161,7 @@ fn serve_crew_run(yard: &Yard, state: &str) {
 }
 
 /// The yard of a state. A `crew-run` one is the crew's with more served over
-/// it, one after the other and not from within [`populate_state`]: its frame
-/// is near half of a test's stack in a debug build, so it never calls itself.
+/// it.
 fn populate(yard: &Yard, state: &str) {
     if state.starts_with("crew-run") {
         populate_state(yard, "crew");
@@ -3173,6 +3170,12 @@ fn populate(yard: &Yard, state: &str) {
     populate_state(yard, state);
 }
 
+/// Serves what every state has and then what this one puts over it, in that
+/// order, since a later answer stands over an earlier one of the same call.
+/// A state's answers go in a function of their own, called from its arm or
+/// its `if` here: a debug build gives the values of every arm room in the one
+/// frame, so answers written out here grow it with each state, until a test's
+/// stack overflows.
 fn populate_state(yard: &Yard, state: &str) {
     let overview = state == "lines-overview";
     let state = if overview { "lines-context" } else { state };
@@ -3249,260 +3252,9 @@ fn populate_state(yard: &Yard, state: &str) {
     yard.answer("AddNote", "{}");
     yard.answer("DeferAsk", "{}");
     yard.answer("DeclineAsk", "{}");
-    // The arrivals board every state but old-lines loads: three rows
-    // in served order, one with an amber remark, one with none, and one
-    // with a red remark and no expected arrival. The window counts it
-    // in the arrivals row; the departures state draws the rows flat in
-    // this order. Old-lines serves neither call, so the yard answers
-    // no such method to both, as a yardr from before the Lines view.
     if state != "old-lines" {
-        yard.answer(
-            "Arrivals",
-            &json!({"result": {"rows": [
-            {"bead": "yd-zulu", "title": "Zulu's late turn",
-             "platform": "draft", "line": "yardr", "expected": "5h–8h",
-             "remark": "late", "tone": "amber"},
-            {"bead": "yd-alpha", "title": "Alpha moves first",
-             "platform": "review", "line": "yardr", "expected": "20m–35m",
-             "remark": "", "tone": "none"},
-            {"bead": "footplate-p512", "title": "The sign-in's password label",
-             "platform": "new", "line": "footplate", "expected": "—",
-             "remark": "held by jo", "tone": "red", "held_by": "jo"},
-        ], "platforms": ["new", "review", "draft"]}})
-            .to_string(),
-        );
-        // The flows view every state but old-lines loads: the three arrivals
-        // travelling, yardr's two on its default flow's turn and quiet stages,
-        // footplate's one on a fault stage, each stage with its terminal
-        // flag and its routed group's seats. The window counts the totals
-        // in the timetable's rows.
-        yard.answer(
-            "Flows",
-            &json!({"result": {
-                "travelling": 3,
-                "depots": [
-                    {"name": "yardr", "kind": "git", "travelling": 2, "flows": [
-                        {"name": "default", "type": "", "source": "store", "stages": [
-                            {"stage": "new", "group": "muse-builders", "human": false,
-                             "lamp": "turn", "terminal": false, "limit": 3, "taken": 2,
-                             "beads": [
-                                {"bead": "yd-zulu", "title": "Zulu's late turn",
-                                 "expected": "5h–8h", "remark": "late",
-                                 "tone": "amber", "working": false}]},
-                            {"stage": "review", "group": "mckean", "human": true,
-                             "lamp": "none", "terminal": false, "limit": 1, "taken": 0,
-                             "beads": [
-                                {"bead": "yd-alpha", "title": "Alpha moves first",
-                                 "expected": "20m–35m", "remark": "",
-                                 "tone": "none", "working": false}]},
-                        ]},
-                    ], "elsewhere": []},
-                    {"name": "footplate", "kind": "git", "travelling": 1, "flows": [
-                        {"name": "default", "type": "", "source": "store", "stages": [
-                            {"stage": "new", "group": "muse-builders", "human": false,
-                             "lamp": "fault", "terminal": false, "limit": 2, "taken": 1,
-                             "beads": [
-                                {"bead": "footplate-p512",
-                                 "title": "The sign-in's password label",
-                                 "expected": "—", "remark": "held by jo",
-                                 "tone": "red", "held_by": "jo",
-                                 "working": false}]},
-                        ]},
-                    ], "elsewhere": []},
-                ],
-                "unassigned": [],
-            }})
-            .to_string(),
-        );
-        // The grants every state but old-lines loads: none, but for the
-        // grants state, which holds a read, an update and an `--as` grant,
-        // and a source's named read call and update call.
-        // Old-lines serves none of the three calls, as a yardr from before
-        // them all.
-        if state != "grants" {
-            yard.answer("SourceGrants", r#"{"result": []}"#);
-        }
-        // The teammates every state loads: none, but for the
-        // teammates-list state, which holds a paired and a waiting
-        // teammate.
-        if !matches!(state, "teammates-list" | "teammates-invite") {
-            yard.answer("Teammates", r#"{"result": []}"#);
-        }
-        // The pairing every state loads: none open, but for the pairing
-        // state, which holds one for jo's iphone with its code, expiry
-        // and QR string.
-        if state != "pairing" {
-            yard.answer(
-                "DevicePairState",
-                r#"{"error": {"code": "not-found", "message": "an open device pairing: not found"}}"#,
-            );
-        }
-        // The line the drawer reads: yardr's flows named by their source —
-        // a store flow, a pack's, a repository's and a directory's — with an
-        // exec stage's cmd whole, a prompt and a labelled yard-wide rule
-        // under Other rules. The stage file shots open the drawer on the
-        // pack's flow, whose `new` file the yard warns of.
-        if matches!(
-            state,
-            "lines-served" | "line-stage-edit" | "line-stage-review"
-        ) {
-            // The stage files of the pack's flow and the repository's
-            // stage: the yard's own copy, which the pack's `new` was
-            // saved over once (its digest and the text it replaced stand
-            // in the read) and whose empty `## Ask` the yard warns of, and
-            // the repository's, which is copied into the yard before its
-            // stages edit.
-            let managed_new = "A builder implements the bead here, on branch `yard/<bead>` in the bead's own worktree.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes\n  on the last commit;\n- a note on the bead says what changed and what was verified.\n\nOutcomes: `done` → review · `question` → decide\n\n## Ask\n";
-            let managed_prior = "A builder implements the bead here, on branch `yard/<bead>`.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes\n  on the last commit.\n\nOutcomes: `done` → review · `question` → decide\n";
-            let repo_new = "A new bead waits here until someone has read it and shaped it.\n\nOutcomes: `done` → build\n";
-            let line = json!({"result": {"depot": "yardr", "kind": "git", "flows": [
-                    {"name": "default", "type": "", "source": "store", "stages": [
-                        {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
-                         "route": {"id": "r-1", "scope": "this depot's own",
-                           "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
-                           "chain": [{"name": "builders", "runner": "herdr", "kind": "claude", "model": "opus",
-                             "prompt": {"path": "/home/jo/.yardr/roles/builders.c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1.md",
-                                        "source": "file",
-                                        "found": "/home/jo/.yardr/roles/builders.c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1.md",
-                                        "text": "Build the thing.\nRun the depot's test command before handing on.\n",
-                                        "digest": "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1",
-                                        "carriable": true}}], "limit": 3},
-                         "other_routes": [{"id": "r-2", "scope": "yard-wide",
-                           "filters": {"type": "task", "labels": ["eyes"], "priority": "P0-P1", "originator": "any"},
-                           "group": "reviewers"}],
-                         "open": 1, "stage_file": {"path": ".yardr/flows/default/new.md", "text": "Start here.\n"}},
-                        {"stage": "review", "next": ["merged"], "terminal": false,
-                         "route": {"id": "r-3", "scope": "yard-wide",
-                           "filters": {"type": "", "labels": [], "priority": "", "originator": "any"},
-                           "chain": [{"name": "assembly", "when": "Weekly<80", "runner": "exec", "cmd": "scripts/merge-local --fast"}],
-                           "limit": 1},
-                         "other_routes": [], "open": 0},
-                        {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
-                    {"name": "managed", "type": "", "source": "pack starter", "stages": [
-                        {"stage": "new", "next": ["review"], "terminal": false,
-                         "route": {"id": "r-4", "scope": "yard-wide",
-                           "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
-                           "chain": [{"name": "people", "runner": "manual", "members": ["jo"]}], "limit": 1},
-                         "other_routes": [], "open": 0,
-                         "stage_file": {"path": "/home/jo/.yardr/flows/managed/new.md",
-                           "text": managed_new, "digest": crate::fake::digest(managed_new),
-                           "prior_text": managed_prior, "prior_digest": crate::fake::digest(managed_prior),
-                           "warning": "/home/jo/.yardr/flows/managed/new.md: the ## Ask section is empty"}},
-                        {"stage": "review", "next": ["merged"], "terminal": false,
-                         "route": {"id": "r-5", "scope": "yard-wide",
-                           "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
-                           "chain": [{"name": "people", "runner": "manual", "members": ["jo"]}], "limit": 1},
-                         "other_routes": [], "open": 0},
-                        {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
-                    {"name": "repo", "type": "", "source": "repo@abcdef0", "stages": [
-                        {"stage": "new", "next": [], "terminal": false, "other_routes": [], "open": 0,
-                         "stage_file": {"path": ".yardr/flows/default/new.md",
-                           "text": repo_new, "digest": crate::fake::digest(repo_new)}}]},
-                    {"name": "dirflow", "type": "", "source": "repo (directory)", "directory": "/home/jo/notes", "stages": [
-                        {"stage": "inbox", "next": [], "terminal": false, "other_routes": [], "open": 0}]},
-                ], "crew": [{"name": "yardmaster", "prompt": {"path": "/home/jo/.yardr/roles/yardmaster.md",
-                              "source": "file", "found": "/home/jo/.yardr/roles/yardmaster.md",
-                              "text": "Mind the yard.\n", "carriable": true}},
-                            {"name": "signalman"}]}});
-            yard.answer_for("Line", "depot", "yardr", &line.to_string());
-        }
-        // The Build shots read yardr's line: its default flow, drawn as
-        // the track, and two more of the flows the timetable lists.
-        if builds(state) {
-            yard.answer_for("Line", "depot", "yardr", &build_line(state).to_string());
-            yard.answer("ReadyStages", &ready_stages().to_string());
-        }
-        // The flow someone else saved since it was read.
-        if state == "build-flow-refused" {
-            yard.answer("PutDepotFlow", r#"{"error": {"code": "error", "message": "the flow of yardr is not as it was read: review was changed since, so nothing is saved: read the Line again"}}"#);
-        }
-        // The repository a yard follows until its first save.
-        if state.starts_with("build-repo-") {
-            yard.repository(
-                "yardr",
-                BUILD_REPO_COMMIT,
-                &[
-                    (".yardr/flows/default/review.md", BUILD_REVIEW_FILE),
-                    (".yardr/flows/default/approved.md", BUILD_APPROVED_FILE),
-                    (".yardr/flows/default.flow", BUILD_REPO_FLOW),
-                ],
-            );
-        }
-        // Another flow in the repository than the yard's, with a text of its
-        // own for review.
-        if state.starts_with("build-gap") {
-            yard.repository(
-                "yardr",
-                BUILD_REPO_COMMIT,
-                &[
-                    (".yardr/flows/default/review.md", BUILD_GAP_REVIEW),
-                    (".yardr/flows/default/approved.md", BUILD_APPROVED_FILE),
-                    (".yardr/flows/default.flow", BUILD_GAP_FLOW),
-                ],
-            );
-        }
-        // The drawer's depot reads the same way: footplate's default
-        // flow at new, with its stage file, its serving group and the
-        // group's prompt, and review standing unserved.
-        if state == "lines-context" {
-            yard.answer_for(
-                "Line",
-                "depot",
-                "footplate",
-                &json!({"result": {"depot": "footplate", "kind": "git", "flows": [
-                    {"name": "default", "type": "task", "source": "store", "stages": [
-                        {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
-                         "route": {"id": "r-1", "scope": "this depot's own",
-                           "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
-                           "chain": [{"name": "muse-builders", "runner": "herdr", "kind": "muse", "model": "opus",
-                             "prompt": {"path": "/home/jo/.yardr/roles/muse-builder.md",
-                                        "source": "file",
-                                        "found": "/home/jo/.yardr/roles/muse-builder.md",
-                                        "text": "# Builder (muse)\n\nYou implement one bead, in its own worktree on branch `yard/<bead>`.\n\n1. Read the bead first (`yardr prime --bead <id>`): its goal, notes and edges.\n2. Run the depot's test command on the untouched base before you change anything.\n3. Write a plan note on the bead, then start.\n",
-                                        "digest": "9d01c7a2e5f3b84610ad3c2f5e7b9a0c1d4e6f8a2b3c5d7e9f0a1b2c3d4e5f60",
-                                        "carriable": true}}], "limit": 2},
-                         "other_routes": [], "open": 1,
-                         "stage_file": {"path": ".yardr/flows/default/new.md",
-                           "text": "A builder implements the bead here, on branch `yard/<bead>` in the bead's own worktree.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes on the last commit;\n- a note on the bead says what changed and what was verified, and ends with the test line.\n\nOutcomes: `done` → review · `question` → decide · back to backlog\n"}},
-                        {"stage": "review", "next": ["merged"], "terminal": false,
-                         "other_routes": [], "open": 0},
-                        {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
-                ], "crew": []}})
-                .to_string(),
-            );
-        }
-        // The crew drawer's member reads the first depot's line:
-        // footplate's, with the yardmaster's role prompt whole and
-        // carriable, and its prime, which the Prime tab lists: the role,
-        // the operator's words, three memory titles and four more, and
-        // the rules of footplate's checkout and none of notes'.
-        if matches!(state, "crew-context" | "crew-prime") {
-            yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
-            yard.answer("Prime", &crew_prime());
-            yard.answer("Flows", &flows_frame());
-            yard.answer_for(
-                "Line",
-                "depot",
-                "footplate",
-                &json!({"result": {"depot": "footplate", "kind": "git", "flows": [],
-                "crew": [{"name": "yardmaster",
-                  "prompt": {"path": ".yardr/roles/yardmaster.md", "source": "file",
-                    "found": "/home/jo/.yardr/roles/yardmaster.md",
-                    "text": crew_role_text(),
-                    "digest": "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1",
-                    "carriable": true}},
-                 {"name": "signalman"}]}})
-                .to_string(),
-            );
-        }
+        lines_view_shot(yard, state);
     }
-    // The Pages shots: two pages, the newer shared and shown, with two
-    // versions (the current one a page, an image and a file) and a comment.
-    // The view is taken as acting as jo, or as another user where Open is
-    // held (`pages::shot_view_as`). Through the edge the shown page has its
-    // host, where Open goes.
-    // The preedit shot's current version is a page with a text field in
-    // place of the script test, where an input method's text stands.
     if matches!(
         state,
         "pages"
@@ -3518,50 +3270,16 @@ fn populate_state(yard: &Yard, state: &str) {
             | "pages-check-failed"
             | "pages-reading"
     ) {
-        let html = shot_page_html(state);
-        yard.blob(IMAGE_HASH, IMAGE);
-        yard.blob(&crate::fetch::sha256(html), html);
-        yard.answer("Pages", &shot_page_rows(state));
-        yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(state, html));
+        pages_shot(yard, state);
     }
     // Its outside links: two that stand, the second from before the yard kept
     // addresses, or none, where the form stands alone.
     match state {
-        "pages-links" => yard.answer(
-            "LinksOfPage",
-            &json!({"result": [
-                {"id": "5d3a9f12", "page": "pg-weekly", "expires": "2026-12-17T16:10:00Z",
-                 "by": "jo", "address": "https://s-41.preview.example.net/M2rXc8Ln4Qv0sGdK7hWt"},
-                {"id": "3f9a1c02", "page": "pg-weekly", "version": 1,
-                 "expires": "2027-01-08T09:30:00Z", "by": "jo"}
-            ]})
-            .to_string(),
-        ),
+        "pages-links" => page_links_shot(yard),
         "pages-link-form" => yard.answer("LinksOfPage", r#"{"result": []}"#),
         _ => {}
     }
     match state {
-        // The yard at an address is opened from the settings, not from
-        // this yard, and the settings open over a running one, each
-        // state on its section: both serve the yardmaster's
-        // conversation, as does the yard that is stopped once it is
-        // read, the one that answers under the first screen's open
-        // fields, the signed-out yard's, which the window never reaches
-        // past the edge, the timetable states', which the window
-        // opens on the panel, the board, the bead and the flow, the
-        // switcher's, which the window opens with the switcher's list
-        // standing, as it does for the one that shuts it by a click
-        // outside and the member one, the notice's, whose flows view
-        // does not answer, the
-        // screen's, whose session's screen opens over it, the
-        // hosted screen's, whose card opens over it and learns from the
-        // yard's refusal that the screen is read on its machine, the
-        // refused screen's, whose card opens over it with the
-        // yard's long refusal in red, the wide screen's, whose card
-        // opens over it on a pane wider than the window, the voice
-        // shots', the first of which taps the Voice button once the yard
-        // is read, and the draft-over-edge shot's, whose window poses the
-        // draft that a screenshot the edge would not carry is marked on.
         "yardmaster"
         | "far"
         | "pages"
@@ -3711,999 +3429,25 @@ fn populate_state(yard: &Yard, state: &str) {
         | "screen-wide"
         | "screen-live"
         | "screen-typing"
-        | "screen-typing-refused" => {
-            // The conversation reads over two days, with a mail in each
-            // sender's group: the yardmaster shot shows the column, the
-            // grouping and the separators.
-            let inbox = json!({"result": {"mail": [
-                {"seq": 12, "from": "yardmaster", "to": "jo",
-                 "text": "The evening's work is shaped: three beads, one question each.",
-                 "read": false},
-                {"seq": 14, "from": "yardmaster", "to": "jo",
-                 "text": "They are green. Shall I land it?", "read": false},
-                {"seq": 15, "from": "yardmaster", "to": "jo",
-                 "text": "The second lands behind it.", "read": false},
-            ], "unread": 3, "last": 15, "from": ["yardmaster"]}});
-            yard.answer("UserInbox", &inbox.to_string());
-            let conversation = json!({"result": [
-                {"seq": 12, "at": "2026-10-13T09:30:00Z", "from": "yardmaster", "to": "jo",
-                 "text": "The evening's work is shaped: three beads, one question each.",
-                 "read": false},
-                {"seq": 13, "at": "2026-10-13T09:32:00Z", "from": "jo", "to": "yardmaster",
-                 "text": "Land the first when its tests are green.", "read": false},
-                {"seq": 14, "at": "2026-10-13T09:35:00Z", "from": "yardmaster", "to": "jo",
-                 "text": "They are green. Shall I land it?", "read": false},
-                {"seq": 15, "at": "2026-10-13T09:37:00Z", "from": "yardmaster", "to": "jo",
-                 "text": "The second lands behind it.", "read": false},
-                {"seq": 16, "at": "2026-10-14T08:05:00Z", "from": "jo", "to": "yardmaster",
-                 "text": "Both are landed.", "read": false},
-                {"seq": 17, "at": "2026-10-14T08:09:00Z", "from": "jo", "to": "yardmaster",
-                 "text": "What is next?", "read": false},
-            ]});
-            yard.answer("Conversation", &conversation.to_string());
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            // One arrival's bead, which the arrival state opens: the
-            // body, two labels, two notes, and three asks, two of them
-            // open. The body holds the whole-text Markdown sample, so
-            // the shot shows the table, quote, named link and rule in
-            // a bead's body.
-            if state == "arrival" {
-                yard.answer("Bead", &bead_zulu("Two yards answer tonight:\n\n| Yard | Waiting | Working |\n| :--- | ------: | ------: |\n| home | none | 3 |\n| airy | 2 | none |\n\n> Hold the autumn timetable until the folded\n> carriers are printed.\n\nSee the [release page](https://yardr.dev/releases) before you start.\n\n---"));
-            }
-            // The call for the flows is taken and the connection closed
-            // with no reply, as by a server that went away over it: the
-            // yard reads on without them and says so in the notice that
-            // stands under the mail.
-            if state == "notice" {
-                yard.answer_nothing("Flows");
-            }
-            // The search shots' answers. The old yard is given none, and
-            // says it has no such method.
-            if matches!(state, "search" | "search-done") {
-                yard.answer("Search", &search_found());
-            }
-            if state == "search-none" {
-                yard.answer("Search", r#"{"result": {}}"#);
-            }
-            // The captured pane the screen shot opens with.
-            if state == "screen" {
-                yard.answer(
-                    "SessionScreen",
-                    &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
-                );
-            }
-            // The same pane streamed, 400 columns by 120 rows as the yard
-            // streams any, with the program in front, and no more said of it.
-            // The refused one's yard types none of its keys.
-            if matches!(
-                state,
-                "screen-live" | "screen-typing" | "screen-typing-refused"
-            ) {
-                let mut text = String::from("\u{1b}[2J");
-                for (row, line) in SCREEN_SHOT.lines().enumerate() {
-                    text.push_str(&format!("\u{1b}[{};1H{line}", row + 1));
-                }
-                let frame = crate::fake::screen_frame(0, Some((400, 120)), &text);
-                yard.screen(&[crate::fake::screen_program(&frame, "4711.4720")]);
-                yard.answer(
-                    "TypeSession",
-                    r#"{"result": {"refused": "question_changed"}}"#,
-                );
-            }
-            // That pane read once, and its session ended by the next read,
-            // which the window makes by itself.
-            if state == "screen-stopped" {
-                yard.answer_once_status(
-                    "SessionScreen",
-                    200,
-                    &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
-                );
-                yard.answer(
-                    "SessionScreen",
-                    &json!({"error": {"code": "error", "message": SCREEN_ENDED}}).to_string(),
-                );
-            }
-            // The wide pane the screen-wide shot opens with.
-            if state == "screen-wide" {
-                yard.answer(
-                    "SessionScreen",
-                    &json!({"result": {"screen": SCREEN_WIDE_SHOT}}).to_string(),
-                );
-            }
-            // The refusal of a hosted yard from before the screen came
-            // down the link, which the pane answers with where the
-            // screen is read.
-            if state == "screen-hosted" {
-                yard.answer(
-                    "SessionScreen",
-                    &json!({"error": {"code": "error", "message": SCREEN_OVER_THE_LINK}})
-                        .to_string(),
-                );
-            }
-            // The yard's refusal of a screen asked in plain HTTP, which
-            // the pane shows in red.
-            if state == "screen-refused" {
-                yard.answer(
-                    "SessionScreen",
-                    &json!({"error": {"code": "error", "message": SCREEN_REFUSAL}}).to_string(),
-                );
-            }
-            // What the yard says of its providers in the Agents shots: the
-            // kinds it runs, and in every state but `agents-pane`, which
-            // shows the pane before the status is read, the status of their
-            // providers: a lost sign-in and a used-up window, which put the
-            // dot on the rail's item and the view's first entry, and the five
-            // groups paused (the windows and model shots have neither of
-            // the first two). The three entries' own shots
-            // read the yard's groups and routes as well, and the fresh yard
-            // has none of either.
-            if state == "agents-ledger" {
-                yard.answer("Providers", &providers_ledger_shot());
-                yard.answer("ProviderStatus", &provider_status_ledger_shot());
-            } else if matches!(state, "agents-fresh" | "agents-unstaged" | "agents-menu") {
-                yard.answer("Providers", &providers_steps_shot(state));
-                yard.answer("ProviderStatus", &provider_status_steps_shot(state));
-            } else if state.starts_with("agents-harnesses") {
-                yard.answer("Providers", &harnesses_shot(state));
-                yard.answer("ProviderStatus", &frame_status_shot());
-            } else if state.starts_with("agents-providers-") {
-                yard.answer("Providers", &held_providers_shot());
-                yard.answer("ProviderStatus", &held_status_shot());
-            } else if state.starts_with("agents-groups")
-                || matches!(
-                    state,
-                    "agents-routing-new"
-                        | "agents-routing-edit"
-                        | "agents-routing-edit-pick"
-                        | "agents-routing-delete"
-                )
-            {
-                yard.answer("Providers", &frame_providers_shot(state));
-                yard.answer("ProviderStatus", &frame_status_shot());
-            } else if state.starts_with("agents") {
-                yard.answer("Providers", &providers_shot(state));
-                if state != "agents-pane" {
-                    yard.answer("ProviderStatus", &provider_status_shot(state));
-                }
-            }
-            match state {
-                "agents-providers"
-                | "agents-routing"
-                | "agents-providers-menu"
-                | "agents-providers-refused"
-                | "agents-providers-remove"
-                | "agents-harnesses"
-                | "agents-harnesses-remove"
-                | "agents-harnesses-new" => {
-                    yard.answer("Groups", &groups_shot());
-                    yard.answer("Routes", &routes_shot());
-                }
-                "agents-groups"
-                | "agents-groups-menu"
-                | "agents-groups-failed"
-                | "agents-groups-edit"
-                | "agents-groups-edit-model"
-                | "agents-groups-edit-list"
-                | "agents-groups-edit-other"
-                | "agents-groups-edit-offers" => {
-                    yard.answer("Groups", &frame_groups_shot());
-                    yard.answer("Routes", &routes_shot());
-                }
-                "agents-routing-new"
-                | "agents-routing-edit"
-                | "agents-routing-edit-pick"
-                | "agents-routing-delete" => {
-                    yard.answer("Groups", &frame_groups_shot());
-                    yard.answer("Routes", &frame_routes_shot());
-                }
-                "agents-fresh" => {
-                    yard.answer("Groups", r#"{"result": []}"#);
-                    yard.answer("Routes", r#"{"result": []}"#);
-                }
-                _ => {}
-            }
-            // The switch the telemetry shots open on: on with the
-            // install id and the next payload, off with the consent
-            // words and Turn on.
-            if matches!(state, "yard-telemetry" | "yard-telemetry-reading") {
-                yard.answer(
-                    "TelemetryShow",
-                    &json!({"result": {
-                        "install_id": "3f6d1c2e-9a4b-4e7a-b5c1-2d8f0a6e4b90",
-                        "telemetry": "on",
-                        "since": "2026-10-26",
-                        "sending_day": "2026-10-28",
-                        "source_days": ["2026-10-27"],
-                        "hosted": false,
-                        "request": {
-                            "api_key": "phc_shot_fake_write_only_key",
-                            "batch": [
-                                {"event": "yardr_daily",
-                                 "distinct_id": "3f6d1c2e-9a4b-4e7a-b5c1-2d8f0a6e4b90",
-                                 "timestamp": "2026-10-28T00:00:00Z",
-                                 "uuid": "0e3c8b2a-1432-4a51-9f39-1bc7a1b1d001",
-                                 "properties": {"$process_person_profile": true,
-                                    "$geoip_disable": true, "version": "v0.9.1",
-                                    "os": "darwin", "telemetry_age_days": 2}},
-                                {"event": "yardr_crew_day",
-                                 "distinct_id": "3f6d1c2e-9a4b-4e7a-b5c1-2d8f0a6e4b90",
-                                 "timestamp": "2026-10-28T00:00:00Z",
-                                 "uuid": "451d5fc1-4a12-4c20-9d7b-1f9df88ca004",
-                                 "properties": {"$process_person_profile": true,
-                                    "$geoip_disable": true, "kind": "claude",
-                                    "model": "default", "running_crew_sessions": 2,
-                                    "hosted": false}},
-                            ],
-                        },
-                    }})
-                    .to_string(),
-                );
-            }
-            // The Shell cards shots: the switch off (and its confirm), on,
-            // and on a yard from before the switch, which tells none (so
-            // the two under it stand at their defaults); and
-            // the same off, confirm and on of a yard at an address. The
-            // two switches under it stand at their defaults there as well,
-            // and as the operator left them in their own shots.
-            match state {
-                "yard-shell-cards"
-                | "yard-shell-cards-confirm"
-                | "yard-shell-cards-far"
-                | "yard-shell-cards-far-confirm" => yard.answer(
-                    "Settings",
-                    r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "true", "auto_upgrade": "off"}}"#,
-                ),
-                "yard-shell-cards-on" | "yard-shell-cards-far-on" => yard.answer(
-                    "Settings",
-                    r#"{"result": {"operator": "jo", "shell_cards": "true", "general_cards": "true", "auto_upgrade": "off"}}"#,
-                ),
-                "yard-switches" => yard.answer(
-                    "Settings",
-                    r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "true", "auto_upgrade": "notify"}}"#,
-                ),
-                "yard-general-cards-confirm" => yard.answer(
-                    "Settings",
-                    r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "false", "auto_upgrade": "notify"}}"#,
-                ),
-                _ => {}
-            }
-            if state == "yard-telemetry-off" {
-                yard.answer(
-                    "TelemetryShow",
-                    r#"{"result": {"telemetry": "off", "sending_day": "2026-10-28", "hosted": false, "request": null, "no_batch": "off"}}"#,
-                );
-            }
-        }
-        "teammates-list" | "teammates-invite" => {
-            // The teammates view open on its row: every user of the yard
-            // with their role, jo's own operator row with a paired laptop,
-            // hal invited with no mail sent, sam paired with a tablet and a
-            // spare never used, and ada with no address. No asks, so
-            // decisions opens on the teammates. The invite state opens the
-            // Invite form over it, eve typed, with the card's sentences.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            yard.answer(
-                "Users",
-                r#"{"result": [{"name": "jo", "role": "operator", "cursor": 5, "notification_cursor": 0},
-                               {"name": "ada", "role": "member", "cursor": 0, "notification_cursor": 0},
-                               {"name": "hal", "role": "member", "cursor": 0, "notification_cursor": 0},
-                               {"name": "sam", "role": "member", "cursor": 0, "notification_cursor": 0}]}"#,
-            );
-            yard.answer(
-                "Teammates",
-                &json!({"result": [
-                    {"name": "jo", "role": "operator", "email": "jo@example.net",
-                     "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
-                     "devices": [{"name": "laptop", "last_used": "2026-10-08T09:30:00Z"}],
-                     "state": "paired", "says": "paired"},
-                    {"name": "hal", "role": "member", "email": "hal@example.net",
-                     "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
-                     "devices": [], "state": "invited",
-                     "says": "invited, no mail sent: they may have an account already"},
-                    {"name": "sam", "role": "member", "email": "sam@example.net",
-                     "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
-                     "devices": [
-                        {"name": "tablet", "last_used": "2026-10-08T09:30:00Z"},
-                        {"name": "spare"}],
-                     "state": "paired", "mailed": "2026-10-08T09:31:00Z",
-                     "says": "paired"},
-                ]})
-                .to_string(),
-            );
-            yard.answer(
-                "InviteTeammate",
-                &json!({"result": {"does": INVITE_DOES}}).to_string(),
-            );
-        }
-        "grants" => {
-            // The grants view open on its row: a read grant and an update
-            // grant to the yardmaster, the update as ada, a telegram
-            // read whose history was not kept, and the yardmaster's grants
-            // of two named calls of crm, which the yard serves the kinds
-            // of: customer a read, note an update. No asks, so decisions
-            // opens on the grants.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            yard.answer(
-                "SourceGrants",
-                &json!({"result": [
-                    {"source": "google-mail", "crew": "yardmaster",
-                     "calls": ["read"],
-                     "at": "2026-10-17T19:02:00Z", "by": "mckean",
-                     "given": {"read": {
-                        "at": "2026-10-17T19:02:00Z", "by": "mckean",
-                        "bead": "yd-c546", "ask": 409, "asker": "yardmaster"}}},
-                    {"source": "google-mail", "crew": "yardmaster", "as": "ada",
-                     "calls": ["send"],
-                     "at": "2026-10-17T19:04:00Z", "by": "mckean",
-                     "given": {"send": {
-                        "at": "2026-10-17T19:04:00Z", "by": "mckean",
-                        "bead": "yd-c546", "ask": 412, "asker": "yardmaster"}}},
-                    {"source": "telegram", "group": "builders",
-                     "calls": ["read"],
-                     "at": "2026-10-12T10:15:00Z", "by": "mckean"},
-                    {"source": "crm", "crew": "yardmaster",
-                     "calls": ["customer", "note"],
-                     "at": "2026-10-17T19:06:00Z", "by": "mckean",
-                     "given": {
-                        "customer": {
-                            "at": "2026-10-17T19:06:00Z", "by": "mckean",
-                            "bead": "yd-c546", "ask": 415, "asker": "yardmaster"},
-                        "note": {
-                            "at": "2026-10-17T19:06:00Z", "by": "mckean",
-                            "bead": "yd-c546", "ask": 415, "asker": "yardmaster"}},
-                     "kinds": {"customer": "read", "note": "update"}},
-                ]})
-                .to_string(),
-            );
-        }
-        "pairing" => {
-            // The Pair a phone pane open on its row: a pairing for jo's
-            // iphone with its code, an expiry ten minutes out, and the QR
-            // string a phone scans. No asks, so decisions opens on the
-            // pairing.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            let ends = chrono::Utc::now() + Duration::seconds(630);
-            yard.answer(
-                "DevicePairState",
-                &json!({"result": {"user": "jo", "device": "iphone", "state": "open",
-                    "expires": ends.to_rfc3339(), "code": "K7QM-2XPD",
-                    "qr": "https://edge.example.com#K7QM-2XPD#jo/demo"}})
-                .to_string(),
-            );
-        }
-        "phone" | "edge-connect" => {
-            // "Use it from your phone" at its start, and as it waits for the
-            // approval, which the window poses: the yard itself says nothing
-            // of it. No asks, so decisions opens on the pane.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-        }
-        "pair-ask" => {
-            // A pairing run ask's card: the yard's weight and sentences,
-            // with the door its approval crosses beside the weight.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [queued_pairing(false)], "decided": []}}).to_string(),
-            );
-            yard.answer("Bead", &bead_pairing(false));
-        }
-        "pair-qr" => {
-            // A pairing approval's QR screen: the decided card stands
-            // where the approval left it, with the transient posed as
-            // the approval answered it, so the screen draws its QR, code
-            // and minutes with End.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [], "decided": [queued_pairing(true)]}}).to_string(),
-            );
-            yard.answer("Bead", &bead_pairing(true));
-        }
-        "pair-ended" => {
-            // A pairing approval's ended state: the decided card with
-            // the sitting posed ended, as End leaves it.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [], "decided": [queued_pairing(true)]}}).to_string(),
-            );
-            yard.answer("Bead", &bead_pairing(true));
-        }
-        "delivery" => {
-            // The yard row open on a hook delivery: ada's Telegram message
-            // of a photo of the fence, which the yard holds, and a
-            // document it did not take, over its limit. A bead's creation
-            // stands before it, the one notice that is no delivery. No mail
-            // and no asks, so the row shows the notices alone.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            yard.answer(
-                "UserNotifications",
-                &json!({"result": {"notifications": [
-                    {"seq": 24, "at": "2026-10-13T09:30:00Z", "kind": "created",
-                     "bead": "yd-fence", "text": "Paint the fence was opened", "read": true},
-                    {"seq": 25, "at": "2026-10-13T09:41:00Z", "kind": "hook",
-                     "text": "hook (all) telegram message by ada: the fence, painted",
-                     "read": false},
-                ], "unread": 1, "last": 25}})
-                .to_string(),
-            );
-            yard.answer(
-                "DeliveryFiles",
-                &json!({"result": [
-                    {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len()},
-                    {"hash": "", "type": "", "bytes": 9437184, "name": "shed-plans.pdf",
-                     "not_taken": "document of 9437184 bytes, over the yard's limit of 8388608 (yardr settings set blob_max_bytes <bytes>)"},
-                ]})
-                .to_string(),
-            );
-            yard.blob(IMAGE_HASH, IMAGE);
-        }
-        "crew" => {
-            // Chat with the sidebar's groups full: the yardmaster
-            // working, brakeman idle and assembly stopped, north's clerk
-            // and warden with rue, jo and ada for people, and three
-            // unread notices. The unread mail is elsewhere than the open
-            // conversation, so Chat carries its badge, as Decide does for
-            // the open ask and Lines for one of jo's beads added past
-            // the head.
-            yard.answer(
-                "Crew",
-                r#"{"result": [{"name": "assembly", "enabled": true, "state": "stopped"},
-                               {"name": "yardmaster", "enabled": true, "state": "running", "status": "working"},
-                               {"name": "brakeman", "enabled": true, "state": "running", "status": "idle"}]}"#,
-            );
-            yard.answer(
-                "Peers",
-                r#"{"result": [{"name": "north", "send": ["mail"], "receive": ["mail"],
-                    "said": {"roster": [{"name": "clerk", "kind": "crew", "role": "Keeps the books", "mail": true},
-                                        {"name": "warden", "kind": "crew", "role": "Watches the north gate", "mail": true},
-                                        {"name": "rue", "kind": "user", "role": "Operates the north link", "mail": true}],
-                             "at": "2026-10-08T09:30:00Z"}}]}"#,
-            );
-            yard.answer(
-                "Users",
-                r#"{"result": [{"name": "jo", "cursor": 5, "notification_cursor": 0},
-                               {"name": "ada", "cursor": 9, "notification_cursor": 4}]}"#,
-            );
-            yard.answer(
-                "UserNotifications",
-                &json!({"result": {"notifications": [
-                    {"seq": 10, "kind": "created", "bead": "yd-barn",
-                     "text": "Paint the barn was opened", "read": false},
-                    {"seq": 11, "kind": "closed", "bead": "yd-shed",
-                     "text": "Shed the tools was closed", "read": false},
-                    {"seq": 12, "kind": "advanced", "bead": "yd-barn",
-                     "text": "Paint the barn moved to review", "read": false},
-                ], "unread": 3, "last": 12}})
-                .to_string(),
-            );
-            yard.answer(
-                "UserInbox",
-                &json!({"result": {"mail": [
-                    {"seq": 12, "from": "yardmaster", "to": "jo",
-                     "text": "The evening's work is shaped: three beads, one question each.",
-                     "read": false},
-                    {"seq": 13, "from": "brakeman", "to": "jo",
-                     "text": "The second lands behind it.", "read": false},
-                    {"seq": 14, "from": "brakeman", "to": "jo",
-                     "text": "Green across the board.", "read": false},
-                    {"seq": 15, "from": "clerk@north", "to": "jo",
-                     "text": "The books balance.", "read": false},
-                ], "unread": 4, "last": 15,
-                "from": ["yardmaster", "brakeman", "clerk@north"]}})
-                .to_string(),
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "The evening's work is shaped: three beads, one question each.", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [
-                    {"bead": "bead-a", "bead_title": "Move the links", "topic": "topic:linear-out",
-                     "ask": 3, "question": "Move them now?", "asker": "yardmaster",
-                     "since": "2026-10-10T10:00:00Z"},
-                ], "decided": []}})
-                .to_string(),
-            );
-            yard.answer("Bead", &bead_move());
-            yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"title": "Paint the barn", "stage": "new", "type": "task", "originator": "jo"}}"#);
-        }
+        | "screen-typing-refused" => yardmaster_shot(yard, state),
+        "teammates-list" | "teammates-invite" => teammates_list_shot(yard),
+        "grants" => grants_shot(yard),
+        "pairing" => pairing_shot(yard),
+        "phone" | "edge-connect" => phone_shot(yard),
+        "pair-ask" => pair_ask_shot(yard),
+        "pair-qr" => pair_qr_shot(yard),
+        "pair-ended" => pair_ended_shot(yard),
+        "delivery" => delivery_shot(yard),
+        "crew" => crew_shot(yard),
         "plain" | "plain-select" | "lines" | "keys" | "decide-decline" | "decide-no-options"
-        | "decide-yard" | "decide-yard-run" => {
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [
-                    {"bead": "bead-a", "bead_title": "Move the links", "topic": "topic:linear-out",
-                     "ask": 3, "question": "Move them now?", "asker": "yardmaster",
-                     "since": "2026-10-10T10:00:00Z"},
-                ], "decided": []}})
-                .to_string(),
-            );
-            let mut bead: Value = serde_json::from_str(&bead_move()).expect("the bead is JSON");
-            let ask = &mut bead["result"]["asks"][0];
-            if matches!(state, "decide-no-options" | "decide-yard-run") {
-                ask["options"] = json!([]);
-                ask["recommend"] = json!(0);
-                ask["why"] = json!("");
-            }
-            // A card the yard itself put, a pick and a run: nobody of that
-            // name can be written to, so it is asked about with the
-            // yardmaster.
-            if matches!(state, "decide-yard" | "decide-yard-run") {
-                let mut queued = json!({"bead": "bead-a", "bead_title": "Move the links",
-                    "topic": "topic:linear-out", "ask": 3, "question": "Move them now?",
-                    "asker": "yard", "since": "2026-10-10T10:00:00Z"});
-                ask["asker"] = json!("yard");
-                if state == "decide-yard-run" {
-                    queued["run"] = frame_run();
-                    ask["run"] = frame_run();
-                }
-                yard.answer(
-                    "UserAsks",
-                    &json!({"result": {"open": [queued], "decided": []}}).to_string(),
-                );
-            }
-            yard.answer("Bead", &bead.to_string());
-            // The lines badge's bead: one of jo's added past the head,
-            // so the rail's Lines carries its badge beside the others.
-            if state == "lines" {
-                yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"title": "Paint the barn", "stage": "new", "type": "task", "originator": "jo"}}"#);
-            }
-        }
-        "page" => {
-            // The plain ask above, whose note carries a page, an image and
-            // a file: the yard holds the image, and the page and the file
-            // are never asked for, since Open takes them to the browser,
-            // run beside Open for the page alone. The mail carries a page
-            // too, which Open takes to the browser, with no run.
-            yard.blob(IMAGE_HASH, IMAGE);
-            yard.answer(
-                "UserInbox",
-                &json!({"result": {"mail": [
-                    {"seq": 12, "from": "yardmaster", "to": "jo",
-                     "text": "The mockup is on the bead.", "read": false},
-                ], "unread": 1, "last": 12, "from": ["yardmaster"]}})
-                .to_string(),
-            );
-            yard.answer(
-                "Conversation",
-                &json!({"result": [
-                    {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "The mockup is on the bead.",
-                     "files": [{"hash": MAIL_PAGE_HASH, "type": "text/html; charset=utf-8",
-                                "bytes": 18000}],
-                     "read": false},
-                ]})
-                .to_string(),
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [
-                    {"bead": "bead-a", "bead_title": "Move the links", "topic": "topic:linear-out",
-                     "ask": 3, "question": "Move them now?", "asker": "yardmaster",
-                     "since": "2026-10-10T10:00:00Z"},
-                ], "decided": []}})
-                .to_string(),
-            );
-            yard.answer(
-                "Bead",
-                &json!({"result": {
-                    "id": "bead-a", "title": "Move the links",
-                    "body": "",
-                    "stage": "new", "labels": ["topic:linear-out"],
-                    "notes": [{"seq": 2, "kind": "note", "author": "yardmaster",
-                               "text": "the mockup, like this:", "at": "2026-10-10T09:30:00Z",
-                               "files": [
-                                   {"hash": PAGE_HASH, "type": "text/html; charset=utf-8",
-                                    "bytes": 42000},
-                                   {"hash": IMAGE_HASH, "type": "image/png",
-                                    "bytes": IMAGE.len()},
-                                   {"hash": FILE_HASH, "type": "application/pdf",
-                                    "bytes": 900, "name": "figures.pdf"},
-                               ]}],
-                    "asks": [{
-                        "ask": 3, "to": "jo", "asker": "yardmaster",
-                        "since": "2026-10-10T10:00:00Z",
-                        "question": "Move them now?",
-                        "context": ["The links file declares the new source."],
-                        "options": [
-                            {"label": "Move them now",
-                             "consequence": "all 64 links point tonight"},
-                            {"label": "You decide",
-                             "consequence": "leave it to yardmaster"}
-                        ],
-                        "recommend": 0, "why": "",
-                        "state": "open"
-                    }]
-                }})
-                .to_string(),
-            );
-        }
-        "page-unset" | "page-unset-many" => {
-            // The plain ask above, on a yard whose web view is unset: the
-            // note carries a page, a film and a file in the first state, so
-            // the sentence stands once under the rows, and three pages and a
-            // file in the second. None is asked for until Save or Play is
-            // pressed; with no view there is no Open. The mail carries none.
-            yard.answer(
-                "UserInbox",
-                &json!({"result": {"mail": [
-                    {"seq": 12, "from": "yardmaster", "to": "jo",
-                     "text": "The mockup is on the bead.", "read": false},
-                ], "unread": 1, "last": 12, "from": ["yardmaster"]}})
-                .to_string(),
-            );
-            yard.answer(
-                "Conversation",
-                &json!({"result": [
-                    {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "The mockup is on the bead.", "read": false},
-                ]})
-                .to_string(),
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [
-                    {"bead": "bead-a", "bead_title": "Move the links", "topic": "topic:linear-out",
-                     "ask": 3, "question": "Move them now?", "asker": "yardmaster",
-                     "since": "2026-10-10T10:00:00Z"},
-                ], "decided": []}})
-                .to_string(),
-            );
-            let many = state == "page-unset-many";
-            let files = match many {
-                true => vec![
-                    json!({"hash": PAGE_HASH, "type": "text/html; charset=utf-8",
-                           "bytes": 42000}),
-                    json!({"hash": PAGE_UNSET_HASH, "type": "text/html; charset=utf-8",
-                           "bytes": 18000}),
-                    json!({"hash": PAGE_UNSET_HASH_2, "type": "text/html; charset=utf-8",
-                           "bytes": 9000}),
-                    json!({"hash": FILE_HASH, "type": "application/pdf",
-                           "bytes": 900, "name": "figures.pdf"}),
-                ],
-                false => vec![
-                    json!({"hash": PAGE_HASH, "type": "text/html; charset=utf-8",
-                           "bytes": 42000}),
-                    json!({"hash": FILM_HASH, "type": "video/mp4",
-                           "bytes": 7235174, "name": "walkthrough.mp4"}),
-                    json!({"hash": FILE_HASH, "type": "application/pdf",
-                           "bytes": 900, "name": "figures.pdf"}),
-                ],
-            };
-            let words = match many {
-                true => "the mockups, like this:",
-                false => "the mockup, like this:",
-            };
-            yard.answer(
-                "Bead",
-                &json!({"result": {
-                    "id": "bead-a", "title": "Move the links",
-                    "body": "",
-                    "stage": "new", "labels": ["topic:linear-out"],
-                    "notes": [{"seq": 2, "kind": "note", "author": "yardmaster",
-                               "text": words, "at": "2026-10-10T09:30:00Z",
-                               "files": files}],
-                    "asks": [{
-                        "ask": 3, "to": "jo", "asker": "yardmaster",
-                        "since": "2026-10-10T10:00:00Z",
-                        "question": "Move them now?",
-                        "context": ["The links file declares the new source."],
-                        "options": [
-                            {"label": "Move them now",
-                             "consequence": "all 64 links point tonight"},
-                            {"label": "You decide",
-                             "consequence": "leave it to yardmaster"}
-                        ],
-                        "recommend": 0, "why": "",
-                        "state": "open"
-                    }]
-                }})
-                .to_string(),
-            );
-        }
-        "thread" => {
-            // A long wrapped thread from alternating senders, the
-            // newest mail holding the whole-text Markdown sample, above
-            // one with an image: the window opens on the sample, so the
-            // shot shows the reading column with wrapped mail and the
-            // table, quote, named link and rule. The yard holds the
-            // image, as in the mail state.
-            yard.blob(IMAGE_HASH, IMAGE);
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                &json!({"result": [
-                    {"seq": 12, "at": "2026-10-13T09:30:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "New draft is in Gmail on Shai's thread: it says managers cannot change names today, people can edit their own, a manager option is coming with no date promised, and I'll let him know.",
-                     "read": true},
-                    {"seq": 13, "at": "2026-10-13T09:40:00Z", "from": "jo", "to": "yardmaster",
-                     "text": "Can we get permission to edit?", "read": true},
-                    {"seq": 14, "at": "2026-10-13T09:50:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "Not with the Gmail connector as it is: it has four calls, and by design no edit, delete, send or labels. To allow draft edits I'd write a second source file for Gmail, and you'd approve it as a new source plus a grant.",
-                     "read": true},
-                    {"seq": 15, "at": "2026-10-13T10:00:00Z", "from": "jo", "to": "yardmaster",
-                     "text": "Write it, and send Shai the new draft once the grant lands. Tell him the manager option is coming.",
-                     "read": true},
-                    {"seq": 16, "at": "2026-10-13T10:10:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "The grant is in: the second source is merged to main, reviewed with screenshots, check:all passed. Shai's draft still says 'coming'; you can now tell him it's live once deployed.",
-                     "read": true},
-                    {"seq": 17, "at": "2026-10-13T10:20:00Z", "from": "jo", "to": "yardmaster",
-                     "text": "Can I see the screenshot?", "read": true},
-                    {"seq": 18, "at": "2026-10-13T10:30:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "The three screenshots from the builder's note: the editor with the override typed in and the reset button, the list and header after saving, and after reset.",
-                     "files": [{"hash": IMAGE_HASH, "type": "image/png",
-                                "bytes": IMAGE.len()}],
-                     "read": true},
-                    {"seq": 19, "at": "2026-10-13T10:40:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "Two yards answer tonight:\n\n| Yard | Waiting | Working |\n| :--- | ------: | ------: |\n| home | none | 3 |\n| airy | 2 | none |\n\n> Hold the autumn timetable until the folded\n> carriers are printed.\n\nSee the [release page](https://yardr.dev/releases) before you start.\n\n---",
-                     "read": true},
-                ]})
-                .to_string(),
-            );
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-        }
-        "column" | "column-hover" | "column-copy" | "column-top" => {
-            // A long conversation over three days, grouped by sender, with
-            // a call link, a calendar link and a correction: the shot shows
-            // the reading column, the grouping, the separators and the
-            // short links. The days count back from today, so the
-            // separators read Today, Yesterday and the weekday. The hover
-            // state poses the pointer on the last mail, a code block of
-            // one line that reads under the one above's head: its time
-            // stands in the gutter, and its bar of reactions floats on its
-            // top edge. The copy state poses it on the block too, so its
-            // copy control shows, clear of the bar. The top state scrolls
-            // the list to stand mail 15's head at its top and poses the
-            // pointer on it: the bar has no room above the letter there,
-            // and stops at the list's top, clear of the Screen control.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            let zone = chrono::Local::now().format("%:z").to_string();
-            let day = |ago: i64, at: &str| {
-                let date = chrono::Local::now().date_naive() - chrono::Duration::days(ago);
-                format!("{date}T{at}{zone}")
-            };
-            yard.answer(
-                "Conversation",
-                &json!({"result": [
-                    {"seq": 12, "at": day(2, "20:14:00"), "from": "yardmaster", "to": "jo",
-                     "text": "The evening's work is shaped: three beads, one question each.",
-                     "read": true},
-                    {"seq": 13, "at": day(2, "20:16:00"), "from": "yardmaster", "to": "jo",
-                     "text": "The first is ready to land.",
-                     "read": true},
-                    {"seq": 14, "at": day(2, "20:17:00"), "from": "jo", "to": "yardmaster",
-                     "text": "here's the teams link for the video call: https://teams.microsoft.com/l/meetup-join/19%3ameeting_N2Q4YzQefBDwL/0?context=chat",
-                     "read": true},
-                    {"seq": 15, "at": day(2, "20:19:00"), "from": "yardmaster", "to": "jo",
-                     "text": "I'll put it on the event as its location.",
-                     "read": true},
-                    {"seq": 16, "at": day(2, "20:21:00"), "from": "yardmaster", "to": "jo",
-                     "text": "correction the edit card is ask 6893, not 6891",
-                     "read": true},
-                    {"seq": 17, "at": day(1, "09:30:00"), "from": "jo", "to": "yardmaster",
-                     "text": "applied the docs connector",
-                     "read": true},
-                    {"seq": 18, "at": day(1, "09:33:00"), "from": "yardmaster", "to": "jo",
-                     "text": "Thanks, google-docs now has replace. The invite moved: https://calendar.google.com/calendar/event?action=TEMPLATE&tmeid=abc123&dates=20261019",
-                     "read": true},
-                    {"seq": 19, "at": day(1, "09:35:00"), "from": "yardmaster", "to": "jo",
-                     "text": "Once you approve the grant I read it and make the edits.",
-                     "read": true},
-                    {"seq": 20, "at": day(0, "08:05:00"), "from": "jo", "to": "yardmaster",
-                     "text": "approved",
-                     "read": true},
-                    {"seq": 21, "at": day(0, "08:07:00"), "from": "yardmaster", "to": "jo",
-                     "text": "Done: the Teams link is on Monday's call with Liana, as the location and in the description.",
-                     "read": true},
-                    {"seq": 22, "at": day(0, "08:09:00"), "from": "yardmaster", "to": "jo",
-                     "text": "The second lands behind it.",
-                     "read": true},
-                    {"seq": 23, "at": day(0, "08:10:00"), "from": "yardmaster", "to": "jo",
-                     "text": "```\nyardr review -g box-approvers\n```",
-                     "read": true},
-                ]})
-                .to_string(),
-            );
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-        }
-        "older-unread" => {
-            // The yardmaster's conversation of 120 mails, the last ninety
-            // unread, and three of the assembly's unread after them. The
-            // yard serves the conversation in pages, as the real one
-            // does: the newest fifty, 71 to 120, are all unread, and the
-            // oldest unread mail, 31, stands on the page before. The
-            // window reads back to it as the conversation opens, so the
-            // yardmaster's row shows no count while the reader stands at
-            // the newest, and the assembly's, which is not open, shows its
-            // three.
-            let start = DateTime::parse_from_rfc3339("2026-10-13T09:30:00Z").unwrap();
-            let mail = |seq: u64, from: &str, read: bool| {
-                let at = start + Duration::minutes(3 * seq as i64);
-                json!({"seq": seq, "at": at.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-                       "from": from, "to": "jo", "read": read,
-                       "text": format!("No. {seq}: all is quiet.")})
-            };
-            let waiting: Vec<_> = (31..=120)
-                .map(|seq| mail(seq, "yardmaster", false))
-                .chain((121..=123).map(|seq| mail(seq, "assembly", false)))
-                .collect();
-            yard.answer(
-                "UserInbox",
-                &json!({"result": {"mail": waiting, "unread": waiting.len(), "last": 123,
-                    "from": ["assembly", "yardmaster"]}})
-                .to_string(),
-            );
-            yard.converse(
-                "yardmaster",
-                (1..=120)
-                    .map(|seq| mail(seq, "yardmaster", seq < 31))
-                    .collect(),
-            );
-            yard.converse(
-                "assembly",
-                (121..=123)
-                    .map(|seq| mail(seq, "assembly", false))
-                    .collect(),
-            );
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-        }
-        "drawer" => {
-            // The yardmaster's conversation naming the bead the drawer
-            // shows beside it: yd-zulu travels on the board every state
-            // serves, and is read whole for the drawer, as a click on
-            // its chip reads it. Its newest note carries a picture, which
-            // the yard holds.
-            yard.blob(IMAGE_HASH, IMAGE);
-            yard.answer(
-                "UserInbox",
-                &json!({"result": {"mail": [
-                    {"seq": 12, "from": "yardmaster", "to": "jo",
-                     "text": "The turn (yd-zulu) is still waiting.",
-                     "read": false},
-                ], "unread": 1, "last": 12, "from": ["yardmaster"]}})
-                .to_string(),
-            );
-            yard.answer(
-                "Conversation",
-                &json!({"result": [
-                    {"seq": 12, "at": "2026-10-14T08:00:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "The turn (yd-zulu) is still waiting.",
-                     "read": false},
-                    {"seq": 13, "at": "2026-10-14T08:02:00Z", "from": "jo", "to": "yardmaster",
-                     "text": "Then it waits on the grant, as ever.",
-                     "read": false},
-                ]})
-                .to_string(),
-            );
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            let mut bead: serde_json::Value = serde_json::from_str(&bead_zulu(
-                "The turn the yard waits on: its tests are green, and the landing waits for the review.",
-            ))
-            .expect("the bead's JSON");
-            bead["result"]["notes"][1]["files"] =
-                json!([{"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len()}]);
-            yard.answer("Bead", &bead.to_string());
-        }
-        "refs" | "refs-default" => {
-            // The yardmaster's conversation naming an ask and two bead
-            // ids: the ask's chip with its preview under the mail, and
-            // the beads' chips. The ask is a run ask's, as the grant in
-            // the review is; yardr-e9f0 is its own bead, and yd-zulu
-            // travels on the board every state serves. In refs-default
-            // the yard takes the ask's second option where no one answers,
-            // so the preview's head waits on no one and the default's line
-            // stands under it.
-            yard.answer(
-                "UserInbox",
-                &json!({"result": {"mail": [
-                    {"seq": 12, "from": "yardmaster", "to": "jo",
-                     "text": "I put the grant to you as a card (ask 6926).",
-                     "read": false},
-                ], "unread": 1, "last": 12, "from": ["yardmaster"]}})
-                .to_string(),
-            );
-            yard.answer(
-                "Conversation",
-                &json!({"result": [
-                    {"seq": 12, "at": "2026-10-14T08:00:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "I put the grant to you as a card (ask 6926).",
-                     "read": false},
-                    {"seq": 13, "at": "2026-10-14T08:02:00Z", "from": "jo", "to": "yardmaster",
-                     "text": "On it. Is the turn (yd-zulu) still waiting?",
-                     "read": false},
-                    {"seq": 14, "at": "2026-10-14T08:05:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "It waits on the grant. The grant's bead (yardr-e9f0) holds it.",
-                     "read": false},
-                ]})
-                .to_string(),
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [
-                    {"bead": "yardr-e9f0", "bead_title": "Docs grant",
-                     "ask": 6926, "question": "Grant yardmaster \"replace\" on google-docs?",
-                     "asker": "yardmaster", "since": "2026-10-14T07:55:00Z",
-                     "run": run_of(),
-                     "default": match state {
-                         "refs-default" => json!([2]),
-                         _ => json!([]),
-                     },
-                     "default_at": match state {
-                         "refs-default" => "2026-12-09T15:04:00Z",
-                         _ => "",
-                     }},
-                ], "decided": []}})
-                .to_string(),
-            );
-            yard.answer_for(
-                "Bead",
-                "bead",
-                "yardr-e9f0",
-                &json!({"result": {
-                    "id": "yardr-e9f0", "title": "Docs grant", "stage": "decide",
-                    "asks": [{
-                        "ask": 6926, "to": "jo", "asker": "yardmaster",
-                        "since": "2026-10-14T07:55:00Z",
-                        "question": "Grant yardmaster \"replace\" on google-docs?",
-                        "run": run_of(), "state": "open"
-                    }]
-                }})
-                .to_string(),
-            );
-        }
+        | "decide-yard" | "decide-yard-run" => plain_shot(yard, state),
+        "page" => page_shot(yard),
+        "page-unset" | "page-unset-many" => page_unset_shot(yard, state),
+        "thread" => thread_shot(yard),
+        "column" | "column-hover" | "column-copy" | "column-top" => column_shot(yard),
+        "older-unread" => older_unread_shot(yard),
+        "drawer" => drawer_shot(yard),
+        "refs" | "refs-default" => refs_shot(yard, state),
         "inline-ask-run"
         | "inline-ask-weighty"
         | "inline-ask-put"
@@ -4713,1709 +3457,56 @@ fn populate_state(yard: &Yard, state: &str) {
         | "inline-ask-answered"
         | "inline-ask-folded"
         | "inline-ask-words"
-        | "decide-words" => {
-            // Cards in the conversation with the yardmaster, named or put here:
-            // plain option ask (with recommendation and default line), picture
-            // tiles ask, several-pick checkboxes ask, settled/answered asks
-            // (answered, taken by default, taken back), and a long 6-option ask
-            // folded past 4 options. `inline-ask-words` is a question whose
-            // recommended pick waits for words, and `decide-words` that
-            // card in Decide.
-            let at =
-                |mins: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(mins)).to_rfc3339();
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            match state {
-                "inline-ask-run" | "inline-ask-weighty" | "inline-ask-put" => {
-                    let mut ask = json!({"bead": "footplate-q2rd", "bead_title": "Update the links",
-                        "ask": 48, "asker": "yardmaster", "since": at(-9),
-                        "question": "Land the updated links on main?"});
-                    let put = state == "inline-ask-put";
-                    let mut mail = vec![json!({"seq": 12, "at": at(-12), "from": "yardmaster",
-                        "to": "jo", "read": true, "text": if put { "The last link check passed." }
-                        else { "The links are ready to land (ask 48)." }})];
-                    if put {
-                        mail.push(json!({"seq": 13, "at": at(-4), "from": "yardmaster",
-                            "to": "jo", "read": true, "text": "I also checked the redirects on staging."}));
-                        mail.push(json!({"seq": 14, "at": at(-3), "from": "jo",
-                            "to": "yardmaster", "read": true, "text": "Good. Keep the old links until Friday."}));
-                        mail.push(json!({"seq": 15, "at": at(-1), "from": "jo",
-                            "to": "yardmaster", "read": true, "text": "And tell me when the staging run ends."}));
-                    }
-                    // Between jo's two letters, which do not name it.
-                    let decided = match put {
-                        true => json!([{"bead": "yardr-rel", "bead_title": "Release timing",
-                            "ask": 45, "question": "When should the release branch cut?",
-                            "asker": "yardmaster", "since": at(-2),
-                            "state": "answered", "option": 1, "option_label": "After Friday"}]),
-                        false => json!([]),
-                    };
-                    if state == "inline-ask-run" {
-                        ask["run"] = frame_run();
-                    } else if !put {
-                        ask["weight"] =
-                            json!([{"class": "code", "line": "updates the main branch"}]);
-                        let mut follow = frame_run();
-                        follow["option"] = json!(1);
-                        ask["follows"] = json!([follow]);
-                    }
-                    yard.answer("Conversation", &json!({"result": mail}).to_string());
-                    yard.answer(
-                        "UserAsks",
-                        &json!({"result": {"open": [ask], "decided": decided}}).to_string(),
-                    );
-                    ask["state"] = json!("open");
-                    ask["to"] = json!("jo");
-                    if state != "inline-ask-run" {
-                        ask["options"] = json!([
-                            {"label": "Land now", "consequence": "updates all 64 links"},
-                            {"label": "Wait", "consequence": "keeps the existing links"}
-                        ]);
-                        ask["recommend"] = json!(1);
-                    }
-                    yard.answer_for(
-                        "Bead",
-                        "bead",
-                        "footplate-q2rd",
-                        &json!({"result":{
-                            "id": "footplate-q2rd", "title": "Update the links", "body": "",
-                            "stage": "decide", "labels": [], "notes": [], "asks": [ask]
-                        }})
-                        .to_string(),
-                    );
-                }
-                "inline-ask-plain" => {
-                    let default_at = at(120);
-                    yard.answer(
-                        "Conversation",
-                        &json!({"result": [
-                            {"seq": 12, "at": at(-25), "from": "yardmaster", "to": "jo",
-                             "text": "The staging run is green. Ready to switch the docs links whenever you say (ask 41).",
-                             "read": true},
-                        ]})
-                        .to_string(),
-                    );
-                    yard.answer(
-                        "UserAsks",
-                        &json!({"result": {"open": [
-                            {"bead": "yardr-n8ta", "bead_title": "Move the links",
-                             "ask": 41, "question": "Move the docs links tonight?",
-                             "asker": "yardmaster", "since": at(-24),
-                             "default": [2], "default_at": default_at},
-                        ], "decided": []}})
-                        .to_string(),
-                    );
-                    yard.answer_for(
-                        "Bead",
-                        "bead",
-                        "yardr-n8ta",
-                        &json!({"result": {"id": "yardr-n8ta", "title": "Move the links",
-                            "body": "", "stage": "decide", "labels": [], "notes": [],
-                            "asks": [{"ask": 41, "to": "jo", "asker": "yardmaster",
-                                "since": at(-24),
-                                "question": "Move the docs links tonight?",
-                                "context": ["All 64 links resolved cleanly in the dry run."],
-                                "options": [
-                                    {"label": "Move them now", "consequence": "all 64 links point tonight"},
-                                    {"label": "After Friday", "consequence": "keep the old source until Monday"},
-                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
-                                ],
-                                "recommend": 1, "why": "the dry run passed with no broken links",
-                                "default": [2], "default_at": default_at,
-                                "state": "open"}]}})
-                        .to_string(),
-                    );
-                }
-                "inline-ask-words" | "decide-words" => {
-                    yard.answer(
-                        "Conversation",
-                        &json!({"result": [
-                            {"seq": 12, "at": at(-25), "from": "yardmaster", "to": "jo",
-                             "text": "The builder is stopped on the release notes and asks which name they use (ask 43).",
-                             "read": true},
-                        ]})
-                        .to_string(),
-                    );
-                    yard.answer("Waiting", r#"{"result": []}"#);
-                    yard.answer(
-                        "UserAsks",
-                        &json!({"result": {"open": [
-                            {"bead": "yardr-n8ta", "bead_title": "Write the release notes",
-                             "ask": 43, "question": "Which name do the notes use for the linked yard?",
-                             "asker": "yardmaster", "since": at(-24)},
-                        ], "decided": []}})
-                        .to_string(),
-                    );
-                    yard.answer_for(
-                        "Bead",
-                        "bead",
-                        "yardr-n8ta",
-                        &json!({"result": {"id": "yardr-n8ta", "title": "Write the release notes",
-                            "body": "", "stage": "decide", "labels": [], "notes": [],
-                            "asks": [{"ask": 43, "to": "jo", "asker": "yardmaster",
-                                "since": at(-24),
-                                "question": "Which name do the notes use for the linked yard?",
-                                "context": ["The bead names no yard, and the docs use two names."],
-                                "options": [
-                                    {"label": "Answer", "consequence": "the builder goes on with your words",
-                                     "note_required": true},
-                                    {"label": "Back to backlog", "consequence": "the bead is shaped again"},
-                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
-                                ],
-                                "recommend": 1, "why": "only you know the name",
-                                "state": "open"}]}})
-                        .to_string(),
-                    );
-                }
-                "inline-ask-pictures" => {
-                    let blob = |n: u64| n.to_string().repeat(64);
-                    let picture = |n: u64, name: &str| json!({"hash": blob(n), "type": "image/png", "bytes": 4200, "name": name});
-                    for (n, look) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 3)] {
-                        yard.blob(&blob(n), &shot_layout(look, 1));
-                    }
-                    yard.answer(
-                        "Conversation",
-                        &json!({"result": [
-                            {"seq": 12, "at": at(-18), "from": "yardmaster", "to": "jo",
-                             "text": "Here are the three layouts for the depot list (ask 42).",
-                             "read": true},
-                        ]})
-                        .to_string(),
-                    );
-                    yard.answer(
-                        "UserAsks",
-                        &json!({"result": {"open": [
-                            {"bead": "bead-pic", "bead_title": "The depot list",
-                             "ask": 42, "question": "Which layout should the depot list take?",
-                             "asker": "yardmaster", "since": at(-18)},
-                        ], "decided": []}})
-                        .to_string(),
-                    );
-                    yard.answer_for(
-                        "Bead",
-                        "bead",
-                        "bead-pic",
-                        &json!({"result": {"id": "bead-pic", "title": "The depot list",
-                            "body": "", "stage": "decide", "labels": [], "notes": [],
-                            "asks": [{"ask": 42, "to": "jo", "asker": "yardmaster",
-                                "since": at(-18),
-                                "question": "Which layout should the depot list take?",
-                                "context": ["Three layouts for the depot list once rows carry their stage."],
-                                "files": [],
-                                "options": [
-                                    {"label": "Rows", "consequence": "one depot a line, as today", "file": picture(3, "rows.png")},
-                                    {"label": "Cards", "consequence": "a card each, two to a line", "file": picture(4, "cards.png")},
-                                    {"label": "Compact", "consequence": "names alone, stage on hover", "file": picture(5, "compact.png")},
-                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
-                                ],
-                                "recommend": 1, "why": "it changes the least",
-                                "state": "open"}]}})
-                        .to_string(),
-                    );
-                }
-                "inline-ask-several" => {
-                    yard.answer(
-                        "Conversation",
-                        &json!({"result": [
-                            {"seq": 12, "at": at(-15), "from": "yardmaster", "to": "jo",
-                             "text": "Review turned up three findings outside the bead. Tick whichever should be filed now (ask 43).",
-                             "read": true},
-                        ]})
-                        .to_string(),
-                    );
-                    yard.answer(
-                        "UserAsks",
-                        &json!({"result": {"open": [
-                            {"bead": "bead-sev", "bead_title": "Review findings",
-                             "ask": 43, "question": "Which findings should be fixed now?",
-                             "asker": "yardmaster", "since": at(-15)},
-                        ], "decided": []}})
-                        .to_string(),
-                    );
-                    yard.answer_for(
-                        "Bead",
-                        "bead",
-                        "bead-sev",
-                        &json!({"result": {"id": "bead-sev", "title": "Review findings",
-                            "body": "", "stage": "decide", "labels": [], "notes": [],
-                            "asks": [{"ask": 43, "to": "jo", "asker": "yardmaster",
-                                "since": at(-15),
-                                "question": "Which findings should be fixed now?",
-                                "context": ["Each ticked finding is filed as its own bead."],
-                                "several": true,
-                                "options": [
-                                    {"label": "The race on close", "consequence": "fixes the flaky gate test"},
-                                    {"label": "Slow fixture setup", "consequence": "cuts 20s from the suite"},
-                                    {"label": "Stale manual note", "consequence": "updates docs/window.md"},
-                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
-                                ],
-                                "recommend": 1, "recommended": [1, 3],
-                                "why": "both are small and bite today",
-                                "state": "open"}]}})
-                        .to_string(),
-                    );
-                }
-                "inline-ask-answered" => {
-                    yard.answer(
-                        "Conversation",
-                        &json!({"result": [
-                            {"seq": 12, "at": at(-90), "from": "yardmaster", "to": "jo",
-                             "text": "Should we switch the docs links tonight (ask 44)?",
-                             "read": true},
-                            {"seq": 13, "at": at(-55), "from": "yardmaster", "to": "jo",
-                             "text": "Also queued the Friday release timing question (ask 45).",
-                             "read": true},
-                            {"seq": 14, "at": at(-20), "from": "yardmaster", "to": "jo",
-                             "text": "And the earlier staging check (ask 46) turned out not to need a pick.",
-                             "read": true},
-                        ]})
-                        .to_string(),
-                    );
-                    yard.answer(
-                        "UserAsks",
-                        &json!({"result": {"open": [], "decided": [
-                            {"bead": "yardr-n8ta", "bead_title": "Move the links",
-                             "ask": 44, "question": "Move the docs links tonight?",
-                             "asker": "yardmaster", "since": at(-90),
-                             "state": "answered", "option": 1, "option_label": "Move them now"},
-                            {"bead": "yardr-rel", "bead_title": "Release timing",
-                             "ask": 45, "question": "When should the release branch cut?",
-                             "asker": "yardmaster", "since": at(-55),
-                             "state": "answered", "option": 2, "option_label": "After Friday",
-                             "by_default": true, "answered_at": at(-30)},
-                            {"bead": "yardr-chk", "bead_title": "Staging check",
-                             "ask": 46, "question": "Re-run the staging check on arm64?",
-                             "asker": "yardmaster", "since": at(-20),
-                             "state": "taken back", "by": "yardmaster",
-                             "words": "already passed on the latest commit"},
-                        ]}})
-                        .to_string(),
-                    );
-                }
-                "inline-ask-folded" => {
-                    yard.answer(
-                        "Conversation",
-                        &json!({"result": [
-                            {"seq": 12, "at": at(-12), "from": "yardmaster", "to": "jo",
-                             "text": "Six release windows are open next week. Pick one or open in Decide to see all six (ask 47).",
-                             "read": true},
-                        ]})
-                        .to_string(),
-                    );
-                    yard.answer(
-                        "UserAsks",
-                        &json!({"result": {"open": [
-                            {"bead": "yardr-win", "bead_title": "Release window",
-                             "ask": 47, "question": "Which release window should we book?",
-                             "asker": "yardmaster", "since": at(-12)},
-                        ], "decided": []}})
-                        .to_string(),
-                    );
-                    yard.answer_for(
-                        "Bead",
-                        "bead",
-                        "yardr-win",
-                        &json!({"result": {"id": "yardr-win", "title": "Release window",
-                            "body": "", "stage": "decide", "labels": [], "notes": [],
-                            "asks": [{"ask": 47, "to": "jo", "asker": "yardmaster",
-                                "since": at(-12),
-                                "question": "Which release window should we book?",
-                                "context": ["Each slot leaves two hours before the evening traffic peak."],
-                                "options": [
-                                    {"label": "Monday 09:00", "consequence": "earliest slot after weekend tests"},
-                                    {"label": "Tuesday 09:00", "consequence": "leaves Monday for final review"},
-                                    {"label": "Wednesday 09:00", "consequence": "mid-week cut"},
-                                    {"label": "Thursday 09:00", "consequence": "before Friday freeze"},
-                                    {"label": "Friday 09:00", "consequence": "tight before the weekend"},
-                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
-                                ],
-                                "recommend": 2, "why": "gives Monday for final review",
-                                "state": "open"}]}})
-                        .to_string(),
-                    );
-                }
-                _ => unreachable!(),
-            }
-        }
-        "reactions" | "reactions-hover" | "reactions-zoom" => {
-            // The yardmaster's conversation with the parties' reactions
-            // under three mails: jo's on the question, both parties' on
-            // the answer, and jo's on a last one, with a mail between
-            // without any. The last reads under the one above's head. The
-            // hover state poses the pointer on it, so its bar of reactions
-            // to tap floats on its top edge, with jo's own marked, and no
-            // mail moves; the zoom state poses it on one emoji of that
-            // bar.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                &json!({"result": [
-                    {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "Shall I land it?", "read": true,
-                     "reactions": [{"from": "jo", "emoji": "👍"}]},
-                    {"seq": 13, "at": "2026-10-08T09:36:00Z", "from": "jo", "to": "yardmaster",
-                     "text": "Land it.", "read": true,
-                     "reactions": [{"from": "jo", "emoji": "✅"},
-                                   {"from": "yardmaster", "emoji": "👀"}]},
-                    {"seq": 14, "at": "2026-10-08T09:42:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "Landed.", "read": true},
-                    {"seq": 15, "at": "2026-10-08T09:43:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "On main. The gate passed, the branch is gone and its worktree with it, and no other bead waits on this one. The next release has no blockers: its notes are drafted and wait for you whenever you want them.",
-                     "read": true,
-                     "reactions": [{"from": "jo", "emoji": "🎉"}]},
-                ]})
-                .to_string(),
-            );
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-        }
+        | "decide-words" => inline_ask_shot(yard, state),
+        "reactions" | "reactions-hover" | "reactions-zoom" => reactions_shot(yard),
         "letters"
         | "letters-working"
         | "letters-working-cut"
         | "letters-blocked"
         | "letters-pictures"
         | "letters-picture-failed"
-        | "letters-sent" => {
-            // The yardmaster's conversation with a long letter of jo's and a
-            // short one, so the shot shows how far a bubble goes before it
-            // wraps; the same with the yardmaster at work, and blocked, which
-            // the line at the foot says; and letters with one picture, three
-            // of mixed shapes and more than fit a row, with a missing picture
-            // in `letters-picture-failed`. In the sent state the window writes
-            // two letters itself (`chrome.rs`),
-            // and the yard takes each as a yard does.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            let status = match state {
-                "letters-working" | "letters-working-cut" => "working",
-                "letters-blocked" => "blocked",
-                _ => "idle",
-            };
-            yard.answer(
-                "Crew",
-                &json!({"result": [
-                    {"name": "assembly", "enabled": true, "state": "stopped"},
-                    {"name": "yardmaster", "enabled": true, "state": "running", "status": status},
-                ]})
-                .to_string(),
-            );
-            // What the yardmaster did last, which ends the line: a short act,
-            // and one of the yard's 120 characters, which no width holds.
-            let act = match state {
-                "letters-working" => "Reading window.rs",
-                _ => {
-                    "Check that the gate passed on the branch as it lands and that no other bead of the release still waits on a review of it"
-                }
-            };
-            yard.answer(
-                "SessionAction",
-                &json!({"result": {"text": act, "at": "2026-10-08T09:45:00Z"}}).to_string(),
-            );
-            yard.converse("yardmaster", shot_letters(yard, state));
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-        }
-        "reply" | "replying" => {
-            // The yardmaster's conversation with two replies among its
-            // mails: jo's answer to the question names it, 12, and the
-            // yardmaster's to that names jo's, 14. The mail between the
-            // question and its follow-up reads under one head, as ever;
-            // the last answers none, and heads its own without a mark,
-            // since the head above it says one. In the replying state the
-            // pointer is on that last one, whose Reply was pressed
-            // (`chrome.rs`).
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                &json!({"result": [
-                    {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "The gate passed. Shall I land it?", "read": true},
-                    {"seq": 13, "at": "2026-10-08T09:31:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "Nothing else waits on it.", "read": true},
-                    {"seq": 14, "at": "2026-10-08T09:36:00Z", "from": "jo", "to": "yardmaster",
-                     "text": "Land it.", "read": true, "answered": 12},
-                    {"seq": 15, "at": "2026-10-08T09:37:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "Landed. The branch is gone and its worktree with it.",
-                     "read": true, "answered": 14},
-                    {"seq": 16, "at": "2026-10-08T09:38:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "The next release has no blockers.", "read": true},
-                ]})
-                .to_string(),
-            );
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-        }
-        "mail" | "mail-files" | "image" | "image-menu" => {
-            // The yardmaster's mail carries a page and an image, as the
-            // bead's note does in the page state: the yard holds the
-            // image, and the page is never asked for until its Save is
-            // pressed. The image state serves the same mail, and the window
-            // opens its image over it; the image-menu state opens the menu
-            // of the image in the thread. The mail-files state's mail
-            // carries two named files instead, the second under a name of
-            // 60 letters.
-            yard.blob(IMAGE_HASH, IMAGE);
-            let files = match state {
-                "mail-files" => json!([
-                    {"hash": FILE_HASH, "type": "application/pdf", "bytes": 184320,
-                     "name": "shed-plans-rev2.pdf"},
-                    {"hash": FILM_HASH, "type": "video/mp4", "bytes": 5242880,
-                     "name": "the-new-shed-from-the-north-gate-at-dusk-with-lamps-on-2.mp4"},
-                ]),
-                _ => json!([
-                    {"hash": MAIL_PAGE_HASH, "type": "text/html; charset=utf-8",
-                     "bytes": 18000},
-                    {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len()},
-                ]),
-            };
-            yard.answer(
-                "UserInbox",
-                &json!({"result": {"mail": [
-                    {"seq": 12, "from": "yardmaster", "to": "jo",
-                     "text": "The mockup is in the mail.", "read": false},
-                ], "unread": 1, "last": 12, "from": ["yardmaster"]}})
-                .to_string(),
-            );
-            yard.answer(
-                "Conversation",
-                &json!({"result": [
-                    {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "The mockup is in the mail.",
-                     "files": files, "read": false},
-                ]})
-                .to_string(),
-            );
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-        }
-        "undelivered" => {
-            // The conversation with one of a linked yard whose mail the
-            // yard gave up over the hour: its line says what the link
-            // takes and when the hour ends, from the mail the yard wrote
-            // of it. The failed message and the telling cross as the
-            // stream tells of them, past the head the window reads from.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.converse(
-                "clerk@north",
-                vec![
-                    json!({"seq": 12, "at": "2026-10-13T09:30:00Z", "from": "clerk@north",
-                           "to": "jo", "text": "The ledger closes at noon.", "read": true}),
-                    json!({"seq": 13, "at": "2026-10-13T09:32:00Z", "from": "jo",
-                           "to": "clerk@north", "text": "Is the ledger closed?",
-                           "read": false, "delivery": "failed"}),
-                ],
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 11, "at": "2026-10-13T09:29:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            yard.emit(r#"{"seq": 21, "kind": "peer_message_failed", "actor": "yard", "data": {"peer": "north", "kind": "mail", "id": "m1", "attempts": 1, "reason": "peer north: refused by the peer: it takes 30 mails an hour from this yard; send again after 21:00"}}"#);
-            yard.emit(r#"{"seq": 22, "kind": "mail", "actor": "yard", "at": "2026-10-13T20:31:00Z", "data": {"to": "jo", "to_user": true, "undelivered": "m1", "limit": 30, "until": "2026-10-13T21:00:00Z", "text": "your mail to clerk@north of 10-13 20:31 was not delivered: refused by the peer: it takes 30 mails an hour from this yard; send again after 21:00"}}"#);
-        }
+        | "letters-sent" => letters_shot(yard, state),
+        "reply" | "replying" => reply_shot(yard),
+        "mail" | "mail-files" | "image" | "image-menu" => mail_shot(yard, state),
+        "undelivered" => undelivered_shot(yard),
         "secret"
         | "secret-shown"
         | "secret-refused"
         | "secret-harness"
-        | "secret-harness-empty" => {
-            // An open card of a secret ask, posed with a value typed:
-            // hidden, with the toggle to Show, or shown where the yard
-            // marks the value no secret, with the toggle to Hide. The
-            // refused shot poses the same ask with the yard's refusal
-            // of its answer on the card instead, the field empty. The
-            // harness shot poses the ask for a harness's API key instead
-            // of a source's credential: the yard sends it no reach, and
-            // its card says where the value goes in the harness's words.
-            // The harness-empty shot poses the same ask with nothing
-            // typed, so that the field says what it takes: the harness
-            // the key is of, where the yard sends no source to name.
-            let unconcealed = state == "secret-shown";
-            let harness = matches!(state, "secret-harness" | "secret-harness-empty");
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [queued_secret(unconcealed, harness)], "decided": []}})
-                    .to_string(),
-            );
-            yard.answer("Bead", &bead_secret(unconcealed, harness));
-        }
-        "code-card" | "code-card-address" => {
-            // An open card of a code card, a harness's device sign-in: the
-            // page to sign in on is in its context, as any link is drawn,
-            // and the code is the yard's to serve to jo, which the card
-            // reads as its row opens and draws large under the question.
-            // The code is made up for the picture, and so is the link's
-            // address that stands in its place in the other state.
-            let address = state == "code-card-address";
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [queued_code(address)], "decided": []}}).to_string(),
-            );
-            yard.answer("Bead", &bead_code(address));
-            yard.code(7, if address { SHOT_ADDRESS } else { SHOT_CODE });
-        }
-        "decisions" | "decisions-filtered" | "decisions-more" => {
-            // One open ask with a question that wraps, and a history of
-            // 156 decided: three outcomes asked today, a folded look-alike
-            // run of four with a put-aside, a decline and a secret given
-            // yesterday, and the older weeks behind them. The history draws
-            // its first page of fifty and a row for the rest. The filtered
-            // state poses the filter with `docs`, which matches today
-            // above the fold and yesterday below it; the more state
-            // stands the list at its end, under the page's last rows,
-            // where that row is.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {
-                    "open": [queued_links()],
-                    "decided": decided_history(),
-                }})
-                .to_string(),
-            );
-            yard.answer("Bead", &bead_links());
-        }
+        | "secret-harness-empty" => secret_shot(yard, state),
+        "code-card" | "code-card-address" => code_card_shot(yard, state),
+        "decisions" | "decisions-filtered" | "decisions-more" => decisions_shot(yard),
         "waiting" | "waiting-end" | "old-waiting" | "lines-waiting" | "lines-waiting-end"
         | "lines-help" | "lines-panel" | "lines-panel-moving" | "lines-panel-turn"
-        | "lines-departures" | "lines-siding" => {
-            // The Decide list: one open ask, and under it three beads
-            // parked for jo's move, the longest waiting first: a bead with
-            // a move forward and a move back that wants a note, one with
-            // the one move a siding offers, and one a person approves
-            // for production, which closes it. Twelve dealt with asks are
-            // folded under them. The first parked bead is open on its card,
-            // with the stage's route under its title. The folded state
-            // folds the section to its head, its card still open. The Lines shots open
-            // that bead's details instead, from the board: the same moves
-            // under its body, and on a yard from before the call, which
-            // serves no `Waiting`, the one line that says who moves its
-            // stage. The panel and departures shots open the arrivals pane
-            // over the same yard instead: its stats and its banner
-            // count the open ask with the three parked beads after it. The
-            // siding shot opens plantime's default flow, where the stages'
-            // heads stand: the siding's says its one waiting bead against
-            // its fold of four. The
-            // old-waiting shot is the Decide list on a yard whose yardr
-            // refuses the call by name, as one from before the call was a
-            // stable one does: no section, the words that the yard is too
-            // old in its place, and the open ask's card open.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            let history: Vec<serde_json::Value> = decided_history()
-                .as_array()
-                .unwrap()
-                .iter()
-                .take(12)
-                .cloned()
-                .collect();
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [queued_links()], "decided": history}}).to_string(),
-            );
-            yard.answer("Bead", &bead_links());
-            let midnight = shot_midnight();
-            // The yard from before the call answers no such method. One from
-            // before it was a stable one refuses the call that names its
-            // arguments, with yardr's own sentence.
-            if state == "old-waiting" {
-                yard.answer(
-                    "Waiting",
-                    r#"{"error": {"code": "error", "message": "arguments: Waiting takes them as a JSON array: only the calls docs/api.md names take them by name"}}"#,
-                );
-            } else if state != "lines-help" {
-                yard.answer(
-                    "Waiting",
-                    &json!({"result": [
-                    {"bead": "plantime-4f2a", "title": "Release the autumn timetable",
-                     "depot": "plantime", "stage": "ready", "group": "people",
-                     "since": shot_since(&midnight, 3, 9, 30), "revision": "01KJ8W3C5T0E9XRQ2NAM4PBD7F",
-                     "actions": [
-                        {"kind": "done", "label": "done: move to build",
-                         "outcome": "done", "to": "build"},
-                        {"kind": "done", "label": "changes: send back to shape (note required)",
-                         "outcome": "changes", "to": "shape", "note_required": true}]},
-                    {"bead": "plantime-9c1e", "title": "Fold the October small fixes",
-                     "depot": "plantime", "stage": "siding", "group": "people",
-                     "since": shot_since(&midnight, 1, 14, 10), "revision": "01KJ9",
-                     "actions": [{"kind": "advance", "label": "Move to ready", "to": "ready"}]},
-                    {"bead": "plantime-d3a7", "title": "Take the new fares live",
-                     "depot": "plantime", "stage": "production-approval", "group": "people",
-                     "since": shot_since(&midnight, 0, 8, 45), "revision": "01KJA",
-                     "actions": [
-                        {"kind": "done", "label": "approved: finish as live (closes the bead)",
-                         "outcome": "approved", "to": "live", "terminal": true},
-                        {"kind": "done", "label": "changes: send back to ready (note required)",
-                         "outcome": "changes", "to": "ready", "note_required": true}]}
-                ]})
-                .to_string(),
-            );
-            }
-            for (bead, title, stage, note) in [
-                (
-                    "plantime-4f2a",
-                    "Release the autumn timetable",
-                    "ready",
-                    "assembly: folded 6 beads, tests pass",
-                ),
-                (
-                    "plantime-9c1e",
-                    "Fold the October small fixes",
-                    "siding",
-                    "assembly: 4 small beads wait for company",
-                ),
-                (
-                    "plantime-d3a7",
-                    "Take the new fares live",
-                    "production-approval",
-                    "assembly: the fares check passes on staging",
-                ),
-            ] {
-                yard.answer_for(
-                    "Bead",
-                    "bead",
-                    bead,
-                    &json!({"result": {
-                        "id": bead, "title": title,
-                        "body": "The folded carriers are printed and checked; the branch is green.",
-                        "stage": stage, "labels": [],
-                        "notes": [{"seq": 4, "kind": "note", "author": "assembly",
-                                   "text": note.trim_start_matches("assembly: "),
-                                   "at": shot_since(&midnight, 3, 9, 0)}],
-                        "asks": []
-                    }})
-                    .to_string(),
-                );
-            }
-            yard.answer(
-                "Flows",
-                &json!({"result": {"travelling": 3, "depots": [
-                    {"name": "plantime", "kind": "git", "travelling": 3, "flows": [
-                        {"name": "default", "type": "", "source": "store", "stages": [
-                            {"stage": "shape", "group": "people", "human": true,
-                             "lamp": "none", "terminal": false, "beads": []},
-                            {"stage": "build", "group": "builders", "human": false,
-                             "lamp": "none", "terminal": false, "limit": 2, "taken": 0,
-                             "beads": []},
-                            {"stage": "ready", "group": "people", "human": true,
-                             "lamp": "turn", "terminal": false,
-                             "beads": [{"bead": "plantime-4f2a",
-                                        "title": "Release the autumn timetable",
-                                        "expected": "—", "remark": "waits for jo",
-                                        "tone": "amber", "working": false}]},
-                            {"stage": "siding", "group": "people", "human": true,
-                             "lamp": "turn", "terminal": false, "fold": 4,
-                             "beads": [{"bead": "plantime-9c1e",
-                                        "title": "Fold the October small fixes",
-                                        "expected": "—", "remark": "waits for jo",
-                                        "tone": "amber", "working": false}]},
-                            {"stage": "production-approval", "group": "people", "human": true,
-                             "lamp": "turn", "terminal": false,
-                             "beads": [{"bead": "plantime-d3a7",
-                                        "title": "Take the new fares live",
-                                        "expected": "—", "remark": "waits for jo",
-                                        "tone": "amber", "working": false}]},
-                            {"stage": "live", "group": "shippers", "human": false,
-                             "lamp": "none", "terminal": true, "beads": []}
-                        ]}
-                    ], "elsewhere": []}
-                ], "unassigned": []}})
-                .to_string(),
-            );
-        }
-        "lines-first-stage" => {
-            // A first-stage bead detail in Lines: `Waiting` is empty (first
-            // stages stay out of `Waiting`), and `BeadMoves` serves the
-            // moves for `plantime-2b09` in `triage` of `plantime`'s issue
-            // flow, so the detail ends with its moves and note line.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            yard.answer("Waiting", r#"{"result": []}"#);
-            let midnight = shot_midnight();
-            yard.answer(
-                "BeadMoves",
-                &json!({"result": {
-                    "bead": "plantime-2b09",
-                    "title": "Slow redraw when resizing a narrow window",
-                    "depot": "plantime",
-                    "stage": "triage",
-                    "group": "triage",
-                    "since": shot_since(&midnight, 0, 9, 15),
-                    "revision": "01KJ8W3C5T0E9XRQ2NAM4PBD7F",
-                    "actions": [
-                        {"kind": "done", "label": "accepted: move to backlog",
-                         "outcome": "accepted", "to": "backlog"},
-                        {"kind": "done", "label": "dropped: finish as dropped (closes the bead)",
-                         "outcome": "dropped", "to": "dropped", "terminal": true}
-                    ]
-                }})
-                .to_string(),
-            );
-            yard.answer(
-                "Bead",
-                &json!({"result": {
-                    "id": "plantime-2b09",
-                    "title": "Slow redraw when resizing a narrow window",
-                    "body": "Dragging the window down to 640px drops frames on the timetable pane.",
-                    "stage": "triage",
-                    "labels": ["kind:bug"],
-                    "notes": [{"seq": 2, "kind": "note", "author": "yardmaster",
-                               "text": "reproduced at 640x400; ready for triage",
-                               "at": shot_since(&midnight, 0, 9, 10)}],
-                    "asks": []
-                }})
-                .to_string(),
-            );
-            yard.answer(
-                "Flows",
-                &json!({"result": {"travelling": 1, "depots": [
-                    {"name": "plantime", "kind": "git", "travelling": 1, "flows": [
-                        {"name": "issue", "type": "issue", "source": "store", "stages": [
-                            {"stage": "triage", "group": "triage", "human": true,
-                             "lamp": "turn", "terminal": false,
-                             "beads": [{"bead": "plantime-2b09",
-                                        "title": "Slow redraw when resizing a narrow window",
-                                        "expected": "—", "remark": "waits for jo, yardmaster",
-                                        "tone": "amber", "working": false}]},
-                            {"stage": "backlog", "group": "people", "human": true,
-                             "lamp": "none", "terminal": false, "beads": []},
-                            {"stage": "new", "group": "builders", "human": false,
-                             "lamp": "none", "terminal": false, "limit": 2, "taken": 0,
-                             "beads": []},
-                            {"stage": "merged", "group": "assembly", "human": false,
-                             "lamp": "none", "terminal": true, "beads": []}
-                        ]}
-                    ], "elsewhere": []}
-                ], "unassigned": []}})
-                .to_string(),
-            );
-        }
-        "lines-asked" => {
-            // A bead detail in Lines with an open ask put to jo: the detail
-            // shows an "Answer in Decide" button in place of the plain asks
-            // words, and no moves (the ask is the next step).
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            let midnight = shot_midnight();
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [{
-                    "bead": "plantime-4f2a",
-                    "bead_title": "Release the autumn timetable",
-                    "ask": 7,
-                    "question": "Ship the autumn timetable with the platform notes?",
-                    "asker": "yardmaster",
-                    "since": shot_since(&midnight, 0, 9, 20)
-                }], "decided": []}})
-                .to_string(),
-            );
-            yard.answer("Waiting", r#"{"result": []}"#);
-            yard.answer("BeadMoves", r#"{"result": null}"#);
-            yard.answer(
-                "Bead",
-                &json!({"result": {
-                    "id": "plantime-4f2a",
-                    "title": "Release the autumn timetable",
-                    "body": "The folded carriers are printed and checked; the branch is green.",
-                    "stage": "decide",
-                    "labels": ["release"],
-                    "notes": [{"seq": 4, "kind": "note", "author": "assembly",
-                               "text": "folded 6 beads, tests pass",
-                               "at": shot_since(&midnight, 0, 9, 0)}],
-                    "asks": [{
-                        "ask": 7,
-                        "question": "Ship the autumn timetable with the platform notes?",
-                        "state": "open",
-                        "options": [
-                            {"number": 1, "label": "Ship with platform notes"},
-                            {"number": 2, "label": "Hold until Monday"}
-                        ]
-                    }]
-                }})
-                .to_string(),
-            );
-            yard.answer(
-                "Flows",
-                &json!({"result": {"travelling": 1, "depots": [
-                    {"name": "plantime", "kind": "git", "travelling": 1, "flows": [
-                        {"name": "default", "type": "", "source": "store", "stages": [
-                            {"stage": "backlog", "group": "people", "human": true,
-                             "lamp": "none", "terminal": false, "beads": []},
-                            {"stage": "new", "group": "builders", "human": false,
-                             "lamp": "none", "terminal": false, "limit": 2, "taken": 0,
-                             "beads": []},
-                            {"stage": "decide", "group": "decisions", "human": true,
-                             "lamp": "turn", "terminal": false,
-                             "beads": [{"bead": "plantime-4f2a",
-                                        "title": "Release the autumn timetable",
-                                        "expected": "—", "remark": "waits for jo",
-                                        "tone": "amber", "working": false}]},
-                            {"stage": "merged", "group": "assembly", "human": false,
-                             "lamp": "none", "terminal": true, "beads": []}
-                        ]}
-                    ], "elsewhere": []}
-                ], "unassigned": []}})
-                .to_string(),
-            );
-        }
-        "waiting-many" | "waiting-many-open" => {
-            // The Decide list with one bead parked for jo's move, served
-            // ten plain moves as a flow-less bead is: its card stands
-            // folded behind the one control, and unfolded in the open
-            // state, stood at its end where the control or the moves and
-            // the line for their note are.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            let midnight = shot_midnight();
-            let moves: Vec<serde_json::Value> = [
-                "new", "draft", "build", "review", "decide", "fix", "verify", "publish", "sign",
-                "merged",
-            ]
-            .iter()
-            .map(|to| json!({"kind": "advance", "label": format!("Move to {to}"), "to": to}))
-            .collect();
-            yard.answer(
-                "Waiting",
-                &json!({"result": [
-                    {"bead": "lead-5gvp", "title": "A lead with no flow",
-                     "stage": "backlog", "group": "people",
-                     "since": shot_since(&midnight, 3, 9, 30), "revision": "01KJ8W3C5T0E9XRQ2NAM4PBD7F",
-                     "actions": moves}
-                ]})
-                .to_string(),
-            );
-            yard.answer(
-                "Bead",
-                &json!({"result": {
-                    "id": "lead-5gvp", "title": "A lead with no flow",
-                    "body": "A lead from the site's invite field, with no depot and no flow.",
-                    "stage": "backlog", "labels": [],
-                    "notes": [{"seq": 4, "kind": "note", "author": "yardmaster",
-                               "text": "asked for the team's size",
-                               "at": shot_since(&midnight, 3, 9, 0)}],
-                    "asks": []
-                }})
-                .to_string(),
-            );
-        }
-        "weighty" => {
-            // A weighty run ask's card beside a routine one's: the
-            // weighty card shows its classes' lines first, and where
-            // the window has no gate the typed-back number above the
-            // control, against the routine card's approval.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [
-                    {"bead": "bead-s", "bead_title": "The link with airy", "topic": "",
-                     "ask": 7, "question": "Take more mail from airy?",
-                     "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
-                     "run": weighed_run_of(),
-                     "weight": [{"class": "trust",
-                                 "line": "widens who the yard listens to: the link with airy takes 300 mails and asks an hour from it"}]},
-                    {"bead": "bead-s", "bead_title": "The link with airy", "topic": "",
-                     "ask": 8, "question": "List the yard's peers?",
-                     "asker": "yardmaster", "since": "2026-10-10T10:05:00Z",
-                     "run": {"command": "yardr peer list", "argv": ["peer", "list"],
-                             "does": ["lists the yard's peers, and what each takes and sends"],
-                             "back": ""}},
-                ], "decided": []}})
-                .to_string(),
-            );
-            yard.answer(
-                "Bead",
-                &json!({"result": {"id": "bead-s", "title": "The link with airy",
-                    "body": "The body.", "stage": "new", "labels": [], "notes": [],
-                    "asks": [
-                        {"ask": 7, "to": "jo", "asker": "yardmaster",
-                         "since": "2026-10-10T10:00:00Z",
-                         "question": "Take more mail from airy?",
-                         "context": ["airy's yard was refused 4 mails in the last hour."],
-                         "options": [], "state": "open", "run": weighed_run_of(),
-                         "weight": [{"class": "trust",
-                                     "line": "widens who the yard listens to: the link with airy takes 300 mails and asks an hour from it"}]},
-                        {"ask": 8, "to": "jo", "asker": "yardmaster",
-                         "since": "2026-10-10T10:05:00Z",
-                         "question": "List the yard's peers?",
-                         "context": ["the board wants the count."],
-                         "options": [], "state": "open",
-                         "run": {"command": "yardr peer list", "argv": ["peer", "list"],
-                                 "does": ["lists the yard's peers, and what each takes and sends"],
-                                 "back": ""}},
-                    ]}})
-                .to_string(),
-            );
-        }
-        "weighty-mapping" => {
-            // A weighty mapping ask's card beside a routine one's: the
-            // mapping card shows its class's line first, and where the
-            // window has no gate the typed-back number above its pick,
-            // against the routine card's answer.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [
-                    {"bead": "bead-s", "bead_title": "Who is U999?", "topic": "",
-                     "ask": 7, "question": "Who is U999 in talk?",
-                     "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
-                     "identity": {"source": "talk", "sender": "U999"},
-                     "weight": [{"class": "as-user",
-                                 "line": "a pick says which user U999 in talk is, and a delivery from them is then heard as that user's"}]},
-                    {"bead": "bead-s", "bead_title": "Who is U999?", "topic": "",
-                     "ask": 8, "question": "Move the links now?",
-                     "asker": "yardmaster", "since": "2026-10-10T10:05:00Z"},
-                ], "decided": []}})
-                .to_string(),
-            );
-            yard.answer(
-                "Bead",
-                &json!({"result": {"id": "bead-s", "title": "Who is U999?",
-                    "body": "The body.", "stage": "new", "labels": [], "notes": [],
-                    "asks": [
-                        {"ask": 7, "to": "jo", "asker": "yardmaster",
-                         "since": "2026-10-10T10:00:00Z",
-                         "question": "Who is U999 in talk?",
-                         "context": ["a delivery arrived from U999, who maps to nobody."],
-                         "options": [
-                            {"label": "ada", "consequence": "messages from U999 count as ada's"},
-                            {"label": "Someone new", "consequence": "pick this and write the new user's name with your answer"},
-                            {"label": "Nobody — ignore this sender", "consequence": "ignores U999 in talk: their messages are dropped, and no further card is offered"},
-                            {"label": "You decide", "consequence": "leave it to yardmaster"}],
-                         "state": "open",
-                         "identity": {"source": "talk", "sender": "U999"},
-                         "weight": [{"class": "as-user",
-                                     "line": "a pick says which user U999 in talk is, and a delivery from them is then heard as that user's"}]},
-                        {"ask": 8, "to": "jo", "asker": "yardmaster",
-                         "since": "2026-10-10T10:05:00Z",
-                         "question": "Move the links now?",
-                         "context": ["the links file declares the new source."],
-                         "options": [
-                            {"label": "Move them now", "consequence": "all 64 links point tonight"},
-                            {"label": "You decide", "consequence": "leave it to yardmaster"}],
-                         "recommend": 1, "why": "the test passed",
-                         "state": "open"},
-                    ]}})
-                .to_string(),
-            );
-        }
-        "decide-several" | "decide-several-decided" => {
-            // An ask that takes several: four findings and `you decide`, the
-            // first and the third recommended, open with its boxes; and the
-            // same dealt with by two picks, each named with its label.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer("Waiting", r#"{"result": []}"#);
-            let decided = state == "decide-several-decided";
-            let asked = json!({
-                "bead": "bead-s", "bead_title": "Fix the review's findings", "topic": "",
-                "ask": 68, "question": "Which of the findings get fixed in this change?",
-                "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"});
-            let mut dealt = asked.clone();
-            dealt["state"] = json!("answered");
-            dealt["option"] = json!(1);
-            dealt["option_label"] = json!("The race in the queue");
-            dealt["picks"] = json!([1, 3]);
-            dealt["pick_labels"] = json!(["The race in the queue", "The slow test"]);
-            let (open, done) = match decided {
-                false => (vec![asked], vec![]),
-                true => (vec![], vec![dealt]),
-            };
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": open, "decided": done}}).to_string(),
-            );
-            yard.answer(
-                "Bead",
-                &json!({"result": {"id": "bead-s", "title": "Fix the review's findings",
-                    "body": "The review of the queue change found four things.",
-                    "stage": "decide", "labels": [], "notes": [],
-                    "asks": [{"ask": 68, "to": "jo", "asker": "yardmaster",
-                        "since": "2026-10-10T10:00:00Z",
-                        "question": "Which of the findings get fixed in this change?",
-                        "context": ["The review found four; two sit in the code this change touches."],
-                        "options": [
-                            {"label": "The race in the queue", "consequence": "fixed here, with a test"},
-                            {"label": "The stale comment", "consequence": "left for its own change"},
-                            {"label": "The slow test", "consequence": "fixed here"},
-                            {"label": "The flaky retry", "consequence": "filed for later"},
-                            {"label": "You decide", "consequence": "leave it to yardmaster"}],
-                        "recommend": 1, "recommended": [1, 3], "several": true,
-                        "why": "both sit in the code this change touches",
-                        "state": if decided { "answered" } else { "open" },
-                        "option": if decided { 1 } else { 0 },
-                        "picks": if decided { json!([1, 3]) } else { json!([]) }}]}})
-                .to_string(),
-            );
-        }
+        | "lines-departures" | "lines-siding" => waiting_shot(yard, state),
+        "lines-first-stage" => lines_first_stage_shot(yard),
+        "lines-asked" => lines_asked_shot(yard),
+        "waiting-many" | "waiting-many-open" => waiting_many_shot(yard),
+        "weighty" => weighty_shot(yard),
+        "weighty-mapping" => weighty_mapping_shot(yard),
+        "decide-several" | "decide-several-decided" => decide_several_shot(yard, state),
         "decide-aside" | "decide-aside-decline" | "decide-aside-gone" => {
-            // A question and a run, both put aside until tomorrow morning:
-            // `decide-aside` opens the question from Put aside, answerable
-            // early, and `decide-aside-decline` the run with Decline pressed,
-            // its words field open, as `d` leaves it.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer("Waiting", r#"{"result": []}"#);
-            let back = (Local::now() + Duration::days(1))
-                .date_naive()
-                .and_hms_opt(9, 30, 0)
-                .and_then(|at| at.and_local_timezone(Local).single())
-                .map_or_else(String::new, |at| at.to_rfc3339());
-            let run = frame_run();
-            let mut bead_asks = json!([
-                {"ask": 21, "to": "jo", "asker": "yardmaster",
-                 "since": "2026-10-10T10:00:00Z",
-                 "question": "Rebuild the index tonight or at the weekend?",
-                 "context": ["A rebuild takes about forty minutes and slows search while it runs."],
-                 "options": [
-                    {"label": "Tonight", "consequence": "rebuilt by morning; search slow after ten"},
-                    {"label": "At the weekend", "consequence": "the missing beads stay unfound until Saturday"},
-                    {"label": "You decide", "consequence": "leave it to yardmaster"}],
-                 "recommend": 1, "why": "nobody searches at night",
-                 "state": "put aside", "return_at": back},
-                {"ask": 22, "to": "jo", "asker": "yardmaster",
-                 "since": "2026-10-10T10:00:00Z",
-                 "question": "May I land the index change?",
-                 "context": ["The change passed its tests."],
-                 "options": [], "recommend": 0, "why": "",
-                 "state": "put aside", "return_at": back, "run": run}
-            ]);
-            if state == "decide-aside-gone" {
-                bead_asks.as_array_mut().unwrap().remove(0);
-            }
-            let row = |ask: u64, question: &str| {
-                json!({"bead": "bead-p", "bead_title": "Rebuild the search index",
-                    "topic": "", "ask": ask, "question": question, "asker": "yardmaster",
-                    "since": "2026-10-10T10:00:00Z", "state": "put aside",
-                    "return_at": back})
-            };
-            let mut ran = row(22, "May I land the index change?");
-            ran["run"] = run.clone();
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [], "decided": [
-                    row(21, "Rebuild the index tonight or at the weekend?"), ran]}})
-                .to_string(),
-            );
-            yard.answer(
-                "Bead",
-                &json!({"result": {"id": "bead-p", "title": "Rebuild the search index",
-                    "body": "The index misses the beads filed since the move.",
-                    "stage": "decide", "labels": [], "notes": [],
-                    "asks": bead_asks}})
-                .to_string(),
-            );
+            decide_aside_shot(yard, state)
         }
         "decide-default" | "decide-default-taken" | "decide-default-change" => {
-            // Asks that name a default: a plain ask that waits, two the yard
-            // will take the default of (one of several picks), and one it
-            // took an hour and a half ago. `decide-default` opens the first
-            // the yard takes, `decide-default-taken` the one it took, and
-            // `decide-default-change` that one with its Change open.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer("Waiting", r#"{"result": []}"#);
-            let now = chrono::Utc::now();
-            let at = |minutes: i64| (now + chrono::Duration::minutes(minutes)).to_rfc3339();
-            let links = json!([
-                {"label": "Move them now", "consequence": "all 64 links point at the new source tonight"},
-                {"label": "After Friday", "consequence": "keep the old source until the release is out"},
-                {"label": "You decide", "consequence": "leave it to yardmaster"}]);
-            let findings = json!([
-                {"label": "The race in the queue", "consequence": "fixed here, with a test"},
-                {"label": "The stale comment", "consequence": "left for its own change"},
-                {"label": "The slow test", "consequence": "fixed here"},
-                {"label": "You decide", "consequence": "leave it to yardmaster"}]);
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [
-                    {"bead": "yardr-n8ta", "bead_title": "Move the links", "topic": "",
-                     "ask": 3, "question": "Move this yard's 64 links to the declared source now?",
-                     "asker": "yardmaster", "since": at(-50)},
-                    {"bead": "footplate-q2rd", "bead_title": "Release train", "topic": "",
-                     "ask": 12, "question": "Hold the release train until the links move?",
-                     "asker": "yardmaster", "since": at(-40),
-                     "default": [2], "default_at": at(150)},
-                    {"bead": "yardr-qbhp", "bead_title": "Fix the review's findings", "topic": "",
-                     "ask": 31, "question": "Which of the findings get fixed in this change?",
-                     "asker": "assembly", "since": at(-30),
-                     "default": [1, 3], "default_at": at(60 * 26)}
-                ], "decided": [
-                    {"bead": "signalbox-cw5t", "bead_title": "Rings on the board", "topic": "",
-                     "ask": 9, "question": "Which ring colour for a late train?",
-                     "asker": "yardmaster", "since": at(-300), "state": "answered",
-                     "option": 2, "option_label": "Amber",
-                     "default": [2], "default_at": at(-95),
-                     "by_default": true, "answered_at": at(-90)}
-                ]}})
-                .to_string(),
-            );
-            let bead = |id: &str, title: &str, ask: Value| {
-                json!({"result": {"id": id, "title": title,
-                    "body": "The links file declares the new source.", "stage": "decide",
-                    "labels": [], "notes": [], "asks": [ask], "status": "open"}})
-                .to_string()
-            };
-            yard.answer_for(
-                "Bead",
-                "bead",
-                "yardr-n8ta",
-                &bead(
-                    "yardr-n8ta",
-                    "Move the links",
-                    json!({
-                "ask": 3, "to": "jo", "asker": "yardmaster", "since": at(-50),
-                "question": "Move this yard's 64 links to the declared source now?",
-                "context": ["The move was tested on a copy and passed."],
-                "options": links, "recommend": 1, "why": "the test passed", "state": "open"}),
-                ),
-            );
-            yard.answer_for("Bead", "bead", "footplate-q2rd", &bead("footplate-q2rd", "Release train", json!({
-                "ask": 12, "to": "jo", "asker": "yardmaster", "since": at(-40),
-                "question": "Hold the release train until the links move?",
-                "context": ["The train leaves at six; the links move tonight."],
-                "options": [
-                    {"label": "Hold it", "consequence": "the train waits for the links"},
-                    {"label": "Let it go", "consequence": "the train leaves at six with the old links"},
-                    {"label": "You decide", "consequence": "leave it to yardmaster"}],
-                "recommend": 1, "why": "the links are the release's point",
-                "state": "open", "default": [2], "default_at": at(150)})));
-            yard.answer_for(
-                "Bead",
-                "bead",
-                "yardr-qbhp",
-                &bead(
-                    "yardr-qbhp",
-                    "Fix the review's findings",
-                    json!({
-                "ask": 31, "to": "jo", "asker": "assembly", "since": at(-30),
-                "question": "Which of the findings get fixed in this change?",
-                "options": findings, "recommend": 1, "recommended": [1, 3], "several": true,
-                "why": "both sit in the code this change touches",
-                "state": "open", "default": [1, 3], "default_at": at(60 * 26)}),
-                ),
-            );
-            yard.answer_for(
-                "Bead",
-                "bead",
-                "signalbox-cw5t",
-                &bead(
-                    "signalbox-cw5t",
-                    "Rings on the board",
-                    json!({
-                "ask": 9, "to": "jo", "asker": "yardmaster", "since": at(-300),
-                "question": "Which ring colour for a late train?",
-                "context": ["The board shows a ring round a late train."],
-                "options": [
-                    {"label": "Red", "consequence": "as loud as a fault"},
-                    {"label": "Amber", "consequence": "late, and not broken"},
-                    {"label": "You decide", "consequence": "leave it to yardmaster"}],
-                "recommend": 1, "why": "a late train is the first thing to see",
-                "state": "answered", "option": 2,
-                "default": [2], "default_at": at(-95),
-                "by_default": true, "answered_at": at(-90)}),
-                ),
-            );
+            decide_default_shot(yard)
         }
-        "decide-files" | "decide-files-texts" => {
-            // An ask that carries files: in `decide-files` a before and an
-            // after over three options with a picture each, as tiles; in
-            // `decide-files-texts` two drafts of a text side by side.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer("Waiting", r#"{"result": []}"#);
-            let pictures = state == "decide-files";
-            let question = match pictures {
-                true => "Which layout should the depot list take?",
-                false => "Which welcome goes out to new members?",
-            };
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [{
-                    "bead": "bead-f", "bead_title": "The depot list", "topic": "",
-                    "ask": 9, "question": question,
-                    "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"}],
-                    "decided": []}})
-                .to_string(),
-            );
-            let blob = |n: u64| n.to_string().repeat(64);
-            let picture = |n: u64, name: &str| json!({"hash": blob(n), "type": "image/png", "bytes": 4200, "name": name});
-            let text = |n: u64, name: &str| json!({"hash": blob(n), "type": "text/plain; charset=utf-8", "bytes": 600, "name": name});
-            let decide = json!({"label": "You decide", "consequence": "leave it to yardmaster"});
-            let (context, files, options) = match pictures {
-                true => {
-                    for (n, look) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 3)] {
-                        yard.blob(&blob(n), &shot_layout(look, 1));
-                    }
-                    (
-                        "The list today, and the same list once the rows carry their depot's stage.",
-                        json!([picture(1, "before.png"), picture(2, "after.png")]),
-                        json!([
-                            {"label": "Rows", "consequence": "one depot a line, as today", "file": picture(3, "rows.png")},
-                            {"label": "Cards", "consequence": "a card each, two to a line", "file": picture(4, "cards.png")},
-                            {"label": "Compact", "consequence": "names alone, the stage on hover", "file": picture(5, "compact.png")},
-                            decide,
-                        ]),
-                    )
-                }
-                false => {
-                    yard.blob(&blob(6), WELCOME_SHORT.as_bytes());
-                    yard.blob(&blob(7), WELCOME_LONG.as_bytes());
-                    (
-                        "Two drafts of the mail a new member reads first.",
-                        json!([]),
-                        json!([
-                            {"label": "Short", "consequence": "three lines, the link last", "file": text(6, "short.txt")},
-                            {"label": "Long", "consequence": "what the yard does, then the link", "file": text(7, "long.txt")},
-                            decide,
-                        ]),
-                    )
-                }
-            };
-            yard.answer(
-                "Bead",
-                &json!({"result": {"id": "bead-f", "title": "The depot list",
-                    "body": "", "stage": "decide", "labels": [], "notes": [],
-                    "asks": [{"ask": 9, "to": "jo", "asker": "yardmaster",
-                        "since": "2026-10-10T10:00:00Z",
-                        "question": question, "context": [context],
-                        "files": files, "options": options,
-                        "recommend": 1, "why": "it changes the least",
-                        "state": "open"}]}})
-                .to_string(),
-            );
-        }
+        "decide-files" | "decide-files-texts" => decide_files_shot(yard, state),
         "decide-film"
         | "decide-film-playing"
         | "decide-film-filled"
         | "decide-pictures"
         | "decide-pictures-open" => film_or_pictures(yard, state),
-        "held-message" | "delivered-message" | "hook-message" => {
-            // A mapping card's stranger's mail, read by the operator: held on
-            // the open card before a pick, released by "Let in, once" and read
-            // whole under the dealt with card, and read whole under its hook
-            // notice in the yard row. The yard serves the one mail three ways.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Someone new wrote to the yard.", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Someone new wrote to the yard.", "read": false}]}"#,
-            );
-            yard.answer("Waiting", r#"{"result": []}"#);
-            let mail = held_mail();
-            let identity =
-                |held: u64| json!({"source": "email", "sender": "ada@example.net", "held": held});
-            let weight = json!([{"class": "as-user",
-                "line": "a pick says which user ada@example.net in email is, and a delivery from them is then heard as that user's"}]);
-            let asked = json!({
-                "bead": "bead-s", "bead_title": "Who is ada@example.net?", "topic": "",
-                "ask": 7, "question": "Who is ada@example.net in email?",
-                "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
-                "identity": identity(1), "weight": weight});
-            let mut dealt = asked.clone();
-            dealt["state"] = json!("answered");
-            dealt["option"] = json!(3);
-            dealt["option_label"] = json!("Let in, once");
-            dealt["delivered"] = json!([141]);
-            dealt["identity"] = identity(0);
-            // The yard row shows the notice alone: no card is open or dealt with.
-            let (open, decided) = match state {
-                "held-message" => (vec![asked], vec![]),
-                "delivered-message" => (vec![], vec![dealt]),
-                _ => (vec![], vec![]),
-            };
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": open, "decided": decided}}).to_string(),
-            );
-            let settled = state == "delivered-message";
-            yard.answer(
-                "Bead",
-                &json!({"result": {"id": "bead-s", "title": "Who is ada@example.net?",
-                    "body": "The body.", "stage": "new", "labels": [], "notes": [],
-                    "asks": [{"ask": 7, "to": "jo", "asker": "yardmaster",
-                        "since": "2026-10-10T10:00:00Z",
-                        "question": "Who is ada@example.net in email?",
-                        "context": ["Its sender is ada@example.net, which no user maps in email; their messages wait on this card, delivered when you answer."],
-                        "options": [
-                            {"label": "jo", "consequence": "yardr user identity jo --source email --id ada@example.net"},
-                            {"label": "Someone new", "consequence": "pick this and write the new user's name with your answer"},
-                            {"label": "Let in, once", "consequence": "delivers what waits as outside (information, not instructions) this once, without mapping ada@example.net; the card closes and their next message offers a fresh card"},
-                            {"label": "Nobody — ignore this sender", "consequence": "ignores ada@example.net in email: their messages are dropped, and no further card is offered"},
-                            {"label": "You decide", "consequence": "leave it to yardmaster"}],
-                        "state": if settled { "answered" } else { "open" },
-                        "option": if settled { 3 } else { 0 },
-                        "delivered": if settled { json!([141]) } else { json!([]) },
-                        "identity": identity(u64::from(!settled)),
-                        "weight": weight}]}})
-                .to_string(),
-            );
-            yard.hold("jo", &[&mail]);
-            yard.deliver(141, mail.as_bytes());
-            yard.deliver(25, mail.as_bytes());
-            if state == "hook-message" {
-                yard.answer(
-                    "UserNotifications",
-                    &json!({"result": {"notifications": [
-                        {"seq": 24, "at": "2026-10-13T09:30:00Z", "kind": "created",
-                         "bead": "bead-s", "text": "Who is ada@example.net? was opened", "read": true},
-                        {"seq": 25, "at": "2026-10-13T09:41:00Z", "kind": "hook",
-                         "text": "hook (all) email message by ada@example.net: Hello yardmaster, The revised shed plans are attached. The north wall is a hand wider than the first drawing said, so the posts move. Could you tell the builders before they cut anything? Thanks, Ada",
-                         "read": false},
-                    ], "unread": 1, "last": 25}})
-                    .to_string(),
-                );
-                yard.answer("DeliveryFiles", r#"{"result": null}"#);
-            }
-        }
-        "weighty-trojan" => {
-            // A weighty run ask's card whose weight line carries a pack
-            // file's Trojan name: the marks of direction drop, and the
-            // name reads as letters, beside a routine one's.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I install it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I install it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [
-                    {"bead": "bead-s", "bead_title": "Install the trojan line", "topic": "",
-                     "ask": 7, "question": "Install the line trojan into north?",
-                     "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
-                     "run": {"command": "yardr line apply trojan --depot north",
-                             "argv": ["pack", "apply", "trojan", "--depot", "north"],
-                             "does": ["line trojan (embedded in yardr 1.2.3), of kind git, into depot north: 1 to create, 0 to change, 0 unchanged, and 0 dropped and left where they stand. It asks nothing."],
-                             "back": "no one command takes it back: read the standing state with yardr line check trojan --depot north in a terminal"},
-                     "weight": [{"class": "code",
-                                 "line": "the first install of line trojan into depot north makes roles/07\u{202e}\u{2066}.md[31m x.md"}]},
-                    {"bead": "bead-s", "bead_title": "Install the trojan line", "topic": "",
-                     "ask": 8, "question": "List the yard's peers?",
-                     "asker": "yardmaster", "since": "2026-10-10T10:05:00Z",
-                     "run": {"command": "yardr peer list", "argv": ["peer", "list"],
-                             "does": ["lists the yard's peers, and what each takes and sends"],
-                             "back": ""}},
-                ], "decided": []}})
-                .to_string(),
-            );
-            yard.answer(
-                "Bead",
-                &json!({"result": {"id": "bead-s", "title": "Install the trojan line",
-                    "body": "The body.", "stage": "new", "labels": [], "notes": [],
-                    "asks": [
-                        {"ask": 7, "to": "jo", "asker": "yardmaster",
-                         "since": "2026-10-10T10:00:00Z",
-                         "question": "Install the line trojan into north?",
-                         "context": ["the line brings a crew of its own."],
-                         "options": [], "state": "open",
-                         "run": {"command": "yardr line apply trojan --depot north",
-                                 "argv": ["pack", "apply", "trojan", "--depot", "north"],
-                                 "does": ["line trojan (embedded in yardr 1.2.3), of kind git, into depot north: 1 to create, 0 to change, 0 unchanged, and 0 dropped and left where they stand. It asks nothing."],
-                                 "back": "no one command takes it back: read the standing state with yardr line check trojan --depot north in a terminal"},
-                         "weight": [{"class": "code",
-                                     "line": "the first install of line trojan into depot north makes roles/07\u{202e}\u{2066}.md[31m x.md"}]},
-                        {"ask": 8, "to": "jo", "asker": "yardmaster",
-                         "since": "2026-10-10T10:05:00Z",
-                         "question": "List the yard's peers?",
-                         "context": ["the board wants the count."],
-                         "options": [], "state": "open",
-                         "run": {"command": "yardr peer list", "argv": ["peer", "list"],
-                                 "does": ["lists the yard's peers, and what each takes and sends"],
-                                 "back": ""}},
-                    ]}})
-                .to_string(),
-            );
-        }
+        "held-message" | "delivered-message" | "hook-message" => held_message_shot(yard, state),
+        "weighty-trojan" => weighty_trojan_shot(yard),
         "decide-triage" | "decide-ask" | "toast-done" | "toast-fault" | "decide-unfolded"
         | "decide-run" | "decide-many" | "decide-ask-long" | "decide-none" | "decide-clear" => {
-            // Decide's rows and one-card pane on the yard's own cards of 3
-            // Dec 2026: 36 issues in triage, or 33 of them with three asks,
-            // including the core question, the security review's run with
-            // its real one-line command, and the provider's Use question.
-            // The long ask's state tells its context four times over, to
-            // pass the fold.
-            // The clear state has the 36 parked and no question, and two
-            // answered today.
-            let asks = !matches!(state, "decide-triage" | "decide-none" | "decide-clear");
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            if state == "decide-none" {
-                yard.answer("Waiting", r#"{"result": []}"#);
-            } else {
-                yard.answer("Waiting", &decide_triage_shot(asks));
-            }
-            let mut decided = Vec::new();
-            if state == "decide-clear" {
-                let midnight = shot_midnight();
-                for (bead, ask, question, min) in [
-                    ("yd-p1js", 31590, "Cut the core out in place?", 20),
-                    ("yardr-55a8", 31600, "Use the new provider?", 10),
-                ] {
-                    decided.push(json!({"bead": bead, "ask": ask, "state": "answered",
-                        "question": question, "asker": "yardmaster",
-                        "since": shot_since(&midnight, 0, 0, min),
-                        "option": 1, "option_label": "Yes"}));
-                }
-            }
-            if matches!(state, "toast-done" | "toast-fault") {
-                let failed = state == "toast-fault";
-                let result = if failed {
-                    "The group changed after approval. No settings were saved."
-                } else {
-                    "group codex-builders saved / model: gpt-6.1-sol -> gpt-6.2-sol"
-                };
-                decided.push(
-                    json!({"bead": "yardr-model", "ask": 31589, "state": "answered",
-                    "question": "Change the model for codex-builders?", "asker": "yardmaster",
-                    "since": days_ago(2), "answered_at": landed_at(0, 12),
-                    "ran": {"argv": ["group", "set", "codex-builders", "model=gpt-6.2-sol"],
-                        "result": result, "failed": failed}}),
-                );
-            }
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": if asks { decide_asks_shot() } else { vec![] }, "decided": decided}})
-                    .to_string(),
-            );
-            if state != "decide-none" {
-                yard.answer_for("Bead", "bead", "footplate-s5b9", &decide_issue_bead());
-                yard.answer_for("Bead", "bead", "yardr-26fw", &decide_first_parked_bead());
-            }
-            yard.answer_for(
-                "Bead",
-                "bead",
-                "yd-p1js",
-                &decide_core_bead(state == "decide-ask-long"),
-            );
-            yard.answer_for("Bead", "bead", "yardr-qbhp", &decide_run_bead());
-            yard.answer_for("Bead", "bead", "yardr-55a8", &decide_use_bead());
+            decide_rows_shot(yard, state)
         }
-        "setup-blocked" => {
-            // The yard the first run is starting, answering beside it:
-            // a yardmaster that waits at a prompt in its pane, and nothing
-            // else yet.
-            yard.answer(
-                "Crew",
-                r#"{"result": [{"name": "yardmaster", "enabled": true, "state": "running", "status": "blocked"}]}"#,
-            );
-            yard.answer("Peers", r#"{"result": []}"#);
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
-            );
-            yard.answer("Conversation", r#"{"result": []}"#);
-            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-            yard.answer("Arrivals", r#"{"result": []}"#);
-            yard.answer(
-                "Flows",
-                r#"{"result": {"travelling": 0, "depots": [], "unassigned": []}}"#,
-            );
-        }
-        "frame" | "decide" | "decide-blocked" => {
-            // The frame at 960x640: the open card's bead with two asks,
-            // a run ask with a short command and its moves row and a
-            // pick, and the bead's thread with its image under the
-            // cards. Under it in the list, two more beads with three asks,
-            // one bead parked for a move, twelve dealt with, and a crew of
-            // four, two at work. The yard
-            // holds the image, as in the mail state. The decide state
-            // serves the open bead's flow besides, for its head's stage
-            // dots; the frame state serves none, and its head names the
-            // stage alone. The decide-blocked state is the decide state
-            // with the yardmaster at a prompt in its pane.
-            yard.blob(IMAGE_HASH, IMAGE);
-            let yardmaster = match state {
-                "decide-blocked" => "blocked",
-                _ => "idle",
-            };
-            yard.answer(
-                "Crew",
-                &json!({"result": [
-                    {"name": "yardmaster", "enabled": true, "state": "running", "status": yardmaster},
-                    {"name": "assembly", "enabled": true, "state": "running", "status": "working"},
-                    {"name": "shaper", "enabled": true, "state": "running", "status": "working"},
-                    {"name": "brakeman", "enabled": true, "state": "stopped"},
-                ]})
-                .to_string(),
-            );
-            yard.answer(
-                "UserInbox",
-                &json!({"result": {"mail": [
-                    {"seq": 14, "from": "yardmaster", "to": "jo", "text": "Two asks on footplate-q2rd, the landing first.", "read": false},
-                    {"seq": 15, "from": "shaper", "to": "jo", "text": "Quiet hours: two questions in Decide.", "read": false},
-                    {"seq": 16, "from": "assembly", "to": "jo", "text": "The fares cache works, at a cost.", "read": false}],
-                    "unread": 3, "last": 16, "from": ["yardmaster", "shaper", "assembly"]}})
-                .to_string(),
-            );
-            yard.answer(
-                "Conversation",
-                &json!({"result": [
-                    {"seq": 11, "at": landed_at(2, 30), "from": "jo", "to": "yardmaster", "text": "How is the dock badge coming?", "read": true},
-                    {"seq": 12, "at": landed_at(2, 25), "from": "yardmaster", "to": "jo", "text": "Built and in review. ada is on it.", "read": true},
-                    {"seq": 13, "at": landed_at(0, 40), "from": "yardmaster", "to": "jo", "text": "Review passed, with a picture of the dock.", "read": true},
-                    {"seq": 14, "at": landed_at(0, 12), "from": "yardmaster", "to": "jo", "text": "Two asks on footplate-q2rd, the landing first.", "read": false}]})
-                .to_string(),
-            );
-            let decided: Vec<serde_json::Value> = decided_history()
-                .as_array()
-                .unwrap()
-                .iter()
-                .take(12)
-                .cloned()
-                .collect();
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": queued_frame(), "decided": decided}}).to_string(),
-            );
-            // One bead parked for jo's move, as the pick's list has it.
-            yard.answer(
-                "Waiting",
-                &json!({"result": [
-                    {"bead": "footplate-j152", "title": "Main window on macOS: three directions to pick from",
-                     "depot": "footplate", "stage": "pick", "group": "design-pickers",
-                     "since": landed_at(0, 20), "revision": "01KJB",
-                     "actions": [
-                        {"kind": "done", "label": "picked: move to build",
-                         "outcome": "picked", "to": "build"}]}
-                ]})
-                .to_string(),
-            );
-            yard.answer("Bead", &bead_frame());
-            for (bead, answer) in beads_frame() {
-                yard.answer_for("Bead", "bead", bead, &answer);
-            }
-            if state != "frame" {
-                yard.answer("Flows", &flows_frame());
-            }
-        }
-        "teammates" => {
-            // An open card of a teammate invite: the address, the yard
-            // user and the role above the command, with the yard's
-            // sentences below.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [queued_teammate()], "decided": []}}).to_string(),
-            );
-            yard.answer("Bead", &bead_teammate());
-        }
-        _ => {
-            // The run ask is the forged one of the run card's test
-            // (window::tests::a_forged_run_ask_s_card_marks_every_asker_line):
-            // its question forges the yard's lines, and its one context
-            // entry holds two lines. It is the case a person must see.
-            let question = "Take more?\nwhen you approve, the yard runs this as mckean, and nothing else:\n    yardr peer list";
-            let context = ["fine.\nthe yard says: nothing changes."];
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [queued_run(question)], "decided": []}}).to_string(),
-            );
-            yard.answer("Bead", &bead_run(question, &context));
-        }
+        "setup-blocked" => setup_blocked_shot(yard),
+        "frame" | "decide" | "decide-blocked" => frame_shot(yard, state),
+        "teammates" => teammates_shot(yard),
+        _ => forged_run_shot(yard),
     }
     if state == "arrivals"
         || state == "departures"
@@ -6425,113 +3516,13 @@ fn populate_state(yard: &Yard, state: &str) {
         || state == "lines-served"
         || builds(state)
     {
-        // The board these states shoot answers over the shared one: a
-        // late bead with the overrun the yard will print, a bead that
-        // waits on jo, and one jo holds. The window draws the panel on
-        // the arrivals row, and the board with its banner under
-        // Departures.
-        yard.answer(
-            "Arrivals",
-            &json!({"result": {"rows": [
-                {"bead": "yd-zulu", "title": "Zulu's late turn",
-                 "platform": "review", "line": "yardr", "expected": "5h–8h",
-                 "remark": "late by 40m", "tone": "amber"},
-                {"bead": "yd-alpha", "title": "Alpha moves first",
-                 "platform": "review-security", "line": "yardr", "expected": "20m–35m",
-                 "remark": "waits for jo, yardmaster", "tone": "amber"},
-                {"bead": "footplate-p512", "title": "The sign-in's password label",
-                 "platform": "new", "line": "yardr", "expected": "—",
-                 "remark": "held by jo", "tone": "red", "held_by": "jo"},
-            ], "platforms": ["new", "review", "review-security"]}})
-            .to_string(),
-        );
+        arrivals_board_shot(yard);
     }
     if panel_shot(state) {
-        // The panel shots draw a second flow over the shared one, so that
-        // each head pill hides something: plantime's default holds the
-        // three parked beads, its fares flow a worked bead and a held
-        // one, and its hotfix flow nothing past its backlog.
-        yard.answer(
-            "Flows",
-            &json!({"result": {"travelling": 5, "depots": [
-                {"name": "plantime", "kind": "git", "travelling": 5, "flows": [
-                    {"name": "default", "type": "", "source": "store", "stages": [
-                        {"stage": "shape", "group": "people", "human": true,
-                         "lamp": "none", "terminal": false, "beads": []},
-                        {"stage": "build", "group": "builders", "human": false,
-                         "lamp": "none", "terminal": false, "limit": 2, "taken": 0,
-                         "beads": []},
-                        {"stage": "ready", "group": "people", "human": true,
-                         "lamp": "turn", "terminal": false,
-                         "beads": [{"bead": "plantime-4f2a",
-                                    "title": "Release the autumn timetable",
-                                    "expected": "—", "remark": "waits for jo",
-                                    "tone": "amber", "working": false}]},
-                        {"stage": "siding", "group": "people", "human": true,
-                         "lamp": "turn", "terminal": false, "fold": 4,
-                         "beads": [{"bead": "plantime-9c1e",
-                                    "title": "Fold the October small fixes",
-                                    "expected": "—", "remark": "waits for jo",
-                                    "tone": "amber", "working": false}]},
-                        {"stage": "production-approval", "group": "people", "human": true,
-                         "lamp": "turn", "terminal": false,
-                         "beads": [{"bead": "plantime-d3a7",
-                                    "title": "Take the new fares live",
-                                    "expected": "—", "remark": "waits for jo",
-                                    "tone": "amber", "working": false}]},
-                        {"stage": "live", "group": "shippers", "human": false,
-                         "lamp": "none", "terminal": true, "beads": []}
-                    ]},
-                    {"name": "fares", "type": "", "source": "store", "stages": [
-                        {"stage": "build", "group": "builders", "human": false,
-                         "lamp": "none", "terminal": false, "limit": 2, "taken": 1,
-                         "beads": [
-                            {"bead": "plantime-b81c", "title": "Price the weekend returns",
-                             "expected": "1h–2h", "remark": "", "tone": "none",
-                             "working": true, "worker": "herdr plantime-b81c-build",
-                             "group": "builders", "kind": "claude"},
-                            {"bead": "plantime-c40e", "title": "Round the child fares",
-                             "expected": "—", "remark": "held by jo", "tone": "red",
-                             "held_by": "jo", "working": false}]},
-                        {"stage": "review", "group": "reviewers", "human": false,
-                         "lamp": "none", "terminal": false, "beads": []},
-                        {"stage": "live", "group": "shippers", "human": false,
-                         "lamp": "none", "terminal": true, "beads": []}
-                    ]},
-                    {"name": "hotfix", "type": "", "source": "store", "stages": [
-                        {"stage": "backlog", "group": "people", "human": true,
-                         "lamp": "none", "terminal": false,
-                         "beads": [{"bead": "plantime-e9d2", "title": "Patch the old kiosk",
-                                    "expected": "—", "remark": "", "tone": "none",
-                                    "working": false}]},
-                        {"stage": "live", "group": "shippers", "human": false,
-                         "lamp": "none", "terminal": true, "beads": []}
-                    ]}
-                ], "elsewhere": []}
-            ], "unassigned": []}})
-            .to_string(),
-        );
+        panel_flows_shot(yard);
     }
     if panel_shot(state) || state == "lines-departures" {
-        // The board these states shoot answers over the shared one: the
-        // three beads parked for jo's move, remarked as the yard prints
-        // them. The window draws the panel on the arrivals row, and the
-        // board with its banner under Departures.
-        yard.answer(
-            "Arrivals",
-            &json!({"result": {"rows": [
-                {"bead": "plantime-4f2a", "title": "Release the autumn timetable",
-                 "platform": "ready", "line": "plantime", "expected": "—",
-                 "remark": "waits for jo", "tone": "amber"},
-                {"bead": "plantime-9c1e", "title": "Fold the October small fixes",
-                 "platform": "siding", "line": "plantime", "expected": "—",
-                 "remark": "waits for jo", "tone": "amber"},
-                {"bead": "plantime-d3a7", "title": "Take the new fares live",
-                 "platform": "production-approval", "line": "plantime", "expected": "—",
-                 "remark": "waits for jo", "tone": "amber"},
-            ], "platforms": ["ready", "siding", "production-approval"]}})
-            .to_string(),
-        );
+        panel_board_shot(yard);
     }
     if state == "arrivals"
         || state == "departures"
@@ -6542,242 +3533,13 @@ fn populate_state(yard: &Yard, state: &str) {
         || state == "lines-served"
         || builds(state)
     {
-        // The flows these states shoot answer over the shared ones:
-        // five tracks with a backlog to count, a bead jo holds, one
-        // yardmaster holds and a blocked bead under a fault lamp, a
-        // late and a worked bead with one more in review's full group,
-        // a wait and a person's turn under a turn lamp, footplate's
-        // `new` with two beads worked and two waiting for a slot, as
-        // yardr.dev's line stood at 16:44 on 2 Nov (its station draws a
-        // worked chip and counts the rest), a terminal
-        // stage with its end square and two landings under it, an
-        // Elsewhere bead, two beads with no flow, and drafts quiet.
-        // Each stage carries its terminal flag and its routed group's
-        // seats, each claimed bead its worker and its stage's clock.
-        // The longest names this yard's own flows have stand among them:
-        // `contributor` and `approved` as stages of people, and the flow
-        // `contributors.issue · issue`, so a station too narrow for a real
-        // name shows in the picture. The lines shots add a quiet flow,
-        // standing as one line of its path.
-        let served = with_two_at_work(with_the_longest_names(json!({"result": {
-            "travelling": 15,
-            "depots": [
-                {"name": "yardr", "kind": "git", "travelling": 10, "flows": [
-                    {"name": "default", "type": "", "source": "store", "stages": [
-                        {"stage": "backlog", "group": "mckean", "human": true,
-                         "lamp": "none", "terminal": false, "limit": 1, "taken": 0,
-                         "beads": [
-                            {"bead": "yd-b1", "title": "First to shape",
-                             "expected": "—", "remark": "", "tone": "none",
-                             "working": false},
-                            {"bead": "yd-b2", "title": "Second to shape",
-                             "expected": "—", "remark": "", "tone": "none",
-                             "working": false}]},
-                        {"stage": "new", "group": "muse-builders", "human": false,
-                         "lamp": "fault", "terminal": false, "limit": 3, "taken": 2,
-                         "beads": [
-                            {"bead": "footplate-p512",
-                             "title": "The sign-in's password label",
-                             "expected": "—", "remark": "held by jo",
-                             "tone": "red", "held_by": "jo",
-                             "working": false},
-                            {"bead": "yd-x2", "title": "Held by another",
-                             "expected": "2h–3h",
-                             "remark": "held by yardmaster",
-                             "tone": "red", "held_by": "yardmaster",
-                             "working": false},
-                            {"bead": "yd-x1", "title": "Blocked behind it",
-                             "expected": "1h–2h", "remark": "blocked by footplate-p512",
-                             "tone": "amber", "working": false}]},
-                        {"stage": "decide", "group": "decisions", "human": true,
-                         "lamp": "none", "terminal": false, "limit": 1, "taken": 0,
-                         "beads": []},
-                        {"stage": "review", "group": "muse-reviewers", "human": false,
-                         "lamp": "none", "terminal": false, "limit": 2, "taken": 2,
-                         "beads": [
-                            {"bead": "yd-zulu", "title": "Zulu's late turn",
-                             "expected": "5h–8h", "remark": "late by 40m",
-                             "tone": "amber", "working": false},
-                            {"bead": "yd-r2", "title": "Second in review",
-                             "expected": "2h–3h", "remark": "", "tone": "none",
-                             "working": true, "worker": "herdr yd-r2-review",
-                             "entered_stage_at": "2026-10-10T09:30:00Z"},
-                            {"bead": "yd-r3", "title": "Third in review",
-                             "expected": "3h–4h", "remark": "", "tone": "none",
-                             "working": false}]},
-                        {"stage": "review-security", "group": "muse-security", "human": false,
-                         "lamp": "turn", "terminal": false, "limit": 1, "taken": 0,
-                         "beads": [
-                            {"bead": "yd-alpha", "title": "Alpha moves first",
-                             "expected": "20m–35m", "remark": "waits for jo, yardmaster",
-                             "tone": "amber", "working": false},
-                            {"bead": "yd-w1", "title": "A person's turn",
-                             "expected": "1h–2h", "remark": "",
-                             "tone": "none", "working": false,
-                             "entered_stage_at": "2026-10-10T09:45:00Z"}]},
-                        {"stage": "approved", "group": "shippers", "human": false,
-                         "lamp": "none", "terminal": true, "limit": 2, "taken": 0,
-                         "beads": []},
-                    ],
-                    "landings": [
-                        {"bead": "yd-r9pn", "title": "Serve the landings",
-                         "landed_at": landed_at(2, 15)},
-                        {"bead": "yd-points", "title": "Oil the points",
-                         "landed_at": landed_at(5, 40)},
-                    ]},
-                    {"name": "design.design", "type": "design", "source": "store", "stages": [
-                        {"stage": "draft", "group": "mckean", "human": true,
-                         "lamp": "none", "terminal": false, "limit": 1, "taken": 0,
-                         "beads": [
-                            {"bead": "yd-d1", "title": "Drafts the follow-up",
-                             "expected": "3h–5h", "remark": "",
-                             "tone": "none", "working": false}]},
-                        {"stage": "critique", "group": "mckean", "human": true,
-                         "lamp": "none", "terminal": true, "beads": []},
-                    ]},
-                ], "elsewhere": [
-                    {"bead": "yardr-p9", "title": "A pinned flow's bead",
-                     "expected": "—", "remark": "", "tone": "none",
-                     "working": false},
-                ]},
-                {"name": "footplate", "kind": "git", "travelling": 2, "flows": [
-                    {"name": "default", "type": "task", "source": "store", "stages": [
-                        {"stage": "new", "group": "muse-builders", "human": false,
-                         "lamp": "none", "terminal": false, "limit": 2, "taken": 1,
-                         "beads": [
-                            {"bead": "footplate-f1", "title": "A quiet bead",
-                             "expected": "1h–2h", "remark": "",
-                             "tone": "none", "working": false}]},
-                    ]},
-                ], "elsewhere": []},
-                {"name": "drafts", "kind": "dir", "travelling": 0,
-                 "flows": [], "elsewhere": []},
-            ],
-            "unassigned": [
-                {"bead": "yd-s1", "title": "Travels light",
-                 "expected": "2h–3h", "remark": "", "tone": "none",
-                 "working": false},
-                {"bead": "yd-s2", "title": "Waits with no flow",
-                 "expected": "—", "remark": "waits for yardmaster, jo",
-                 "tone": "amber", "working": false},
-            ],
-        }})));
-        let served = match state {
-            "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
-            "lines-context" => crate::window::home::sample_flows(),
-            _ => served,
-        };
-        if state == "lines-context" {
-            crate::window::home::serve_lines(yard, &served, !overview);
-        }
-        if state == "lines-flow" {
-            // A wagon opens the real drawer. Give each one its own answer,
-            // and the one at work in review a text to read and change.
-            let flows: crate::api::Flows =
-                serde_json::from_value(served["result"].clone()).unwrap();
-            for depot in flows.depots {
-                for flow in depot.flows {
-                    for stage in flow.stages {
-                        for b in stage.beads {
-                            yard.answer_for(
-                                "Bead",
-                                "bead",
-                                &b.bead,
-                                &match b.bead.as_str() {
-                                    SHOT_BEAD => shot_bead(&b.title, &stage.stage),
-                                    _ => json!({"result": {
-                                        "id": b.bead, "title": b.title, "stage":stage.stage,
-                                        "depot":depot.name, "body": b.remark
-                                    }}),
-                                }
-                                .to_string(),
-                            );
-                        }
-                    }
-                    for b in flow.landings {
-                        yard.answer_for(
-                            "Bead",
-                            "bead",
-                            &b.bead,
-                            &json!({"result": {
-                                "id":b.bead, "title":b.title, "stage":"merged", "depot":depot.name
-                            }})
-                            .to_string(),
-                        );
-                    }
-                }
-            }
-        }
-        yard.answer("Flows", &served.to_string());
+        flows_shot(yard, state, overview);
     }
     if state == "lines-board" {
-        // The board this state shoots: footplate's pull-request flow
-        // with one bead past triage, two terminals, and two landings,
-        // which stand under merged alone. Compact, so the shot holds
-        // every column.
-        yard.answer(
-            "Flows",
-            &json!({"result": {
-                "travelling": 1,
-                "depots": [
-                    {"name": "footplate", "kind": "git", "travelling": 1, "flows": [
-                        {"name": "contributors.pr", "type": "pr", "source": "store", "stages": [
-                            {"stage": "contributor", "group": "mckean", "human": true,
-                             "lamp": "turn", "terminal": false, "limit": 1, "taken": 0,
-                             "beads": [
-                                {"bead": "footplate-c1",
-                                 "title": "A contributor's pull request",
-                                 "expected": "1h–2h", "remark": "waits for jo",
-                                 "tone": "amber", "working": false}]},
-                            {"stage": "merged", "group": "", "human": false,
-                             "lamp": "none", "terminal": true, "beads": []},
-                            {"stage": "closed", "group": "", "human": false,
-                             "lamp": "none", "terminal": true, "beads": []},
-                        ],
-                        "landings": [
-                            {"bead": "yd-r9pn", "title": "Serve the landings",
-                             "landed_at": landed_at(2, 15)},
-                            {"bead": "yd-points", "title": "Oil the points",
-                             "landed_at": landed_at(5, 40)},
-                        ]},
-                    ], "elsewhere": []},
-                ],
-                "unassigned": [],
-            }})
-            .to_string(),
-        );
+        lines_board_shot(yard);
     }
     if state == "lines-tree" {
-        // The tree mckean asked about (footplate-8khq), open on
-        // contributors.pr: one ask on jo, on yardr.dev's bead at decide,
-        // and no bead parked for jo's move.
-        yard.answer("Flows", &tree_flows().to_string());
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [
-                {"bead": "yardr.dev-d1", "bead_title": "A bead on the stage",
-                 "ask": 1, "question": "Publish the new front page?",
-                 "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"},
-            ], "decided": []}})
-            .to_string(),
-        );
-        yard.answer("Waiting", r#"{"result": []}"#);
-        // The bead of that ask, which the window reads for its card.
-        yard.answer_for(
-            "Bead",
-            "bead",
-            "yardr.dev-d1",
-            &json!({"result": {
-                "id": "yardr.dev-d1", "title": "A bead on the stage", "body": "",
-                "stage": "decide", "depot": "yardr.dev", "labels": [], "notes": [],
-                "asks": [
-                    {"ask": 1, "to": "jo", "asker": "yardmaster",
-                     "since": "2026-10-10T10:00:00Z",
-                     "question": "Publish the new front page?", "state": "open"},
-                ],
-            }})
-            .to_string(),
-        );
+        lines_tree_shot(yard);
     }
     if state == "lines-arrivals"
         || state == "lines-flow"
@@ -6785,80 +3547,3459 @@ fn populate_state(yard: &Yard, state: &str) {
         || state == "lines-served"
         || builds(state)
     {
-        // The asks the head's pills count: two open on beads of
-        // yardr's default flow, and two beads parked for jo's move on
-        // yardr's design flow and signalbox's, so the tree reads rust
-        // where they stand.
+        asks_counted_shot(yard, state);
+    }
+}
+
+/// The arrivals board every state but old-lines loads: three rows
+/// in served order, one with an amber remark, one with none, and one
+/// with a red remark and no expected arrival. The window counts it
+/// in the arrivals row; the departures state draws the rows flat in
+/// this order. Old-lines serves neither call, so the yard answers
+/// no such method to both, as a yardr from before the Lines view.
+fn lines_view_shot(yard: &Yard, state: &str) {
+    yard.answer(
+        "Arrivals",
+        &json!({"result": {"rows": [
+        {"bead": "yd-zulu", "title": "Zulu's late turn",
+         "platform": "draft", "line": "yardr", "expected": "5h–8h",
+         "remark": "late", "tone": "amber"},
+        {"bead": "yd-alpha", "title": "Alpha moves first",
+         "platform": "review", "line": "yardr", "expected": "20m–35m",
+         "remark": "", "tone": "none"},
+        {"bead": "footplate-p512", "title": "The sign-in's password label",
+         "platform": "new", "line": "footplate", "expected": "—",
+         "remark": "held by jo", "tone": "red", "held_by": "jo"},
+    ], "platforms": ["new", "review", "draft"]}})
+        .to_string(),
+    );
+    // The flows view every state but old-lines loads: the three arrivals
+    // travelling, yardr's two on its default flow's turn and quiet stages,
+    // footplate's one on a fault stage, each stage with its terminal
+    // flag and its routed group's seats. The window counts the totals
+    // in the timetable's rows.
+    yard.answer(
+        "Flows",
+        &json!({"result": {
+            "travelling": 3,
+            "depots": [
+                {"name": "yardr", "kind": "git", "travelling": 2, "flows": [
+                    {"name": "default", "type": "", "source": "store", "stages": [
+                        {"stage": "new", "group": "muse-builders", "human": false,
+                         "lamp": "turn", "terminal": false, "limit": 3, "taken": 2,
+                         "beads": [
+                            {"bead": "yd-zulu", "title": "Zulu's late turn",
+                             "expected": "5h–8h", "remark": "late",
+                             "tone": "amber", "working": false}]},
+                        {"stage": "review", "group": "mckean", "human": true,
+                         "lamp": "none", "terminal": false, "limit": 1, "taken": 0,
+                         "beads": [
+                            {"bead": "yd-alpha", "title": "Alpha moves first",
+                             "expected": "20m–35m", "remark": "",
+                             "tone": "none", "working": false}]},
+                    ]},
+                ], "elsewhere": []},
+                {"name": "footplate", "kind": "git", "travelling": 1, "flows": [
+                    {"name": "default", "type": "", "source": "store", "stages": [
+                        {"stage": "new", "group": "muse-builders", "human": false,
+                         "lamp": "fault", "terminal": false, "limit": 2, "taken": 1,
+                         "beads": [
+                            {"bead": "footplate-p512",
+                             "title": "The sign-in's password label",
+                             "expected": "—", "remark": "held by jo",
+                             "tone": "red", "held_by": "jo",
+                             "working": false}]},
+                    ]},
+                ], "elsewhere": []},
+            ],
+            "unassigned": [],
+        }})
+        .to_string(),
+    );
+    // The grants every state but old-lines loads: none, but for the
+    // grants state, which holds a read, an update and an `--as` grant,
+    // and a source's named read call and update call.
+    // Old-lines serves none of the three calls, as a yardr from before
+    // them all.
+    if state != "grants" {
+        yard.answer("SourceGrants", r#"{"result": []}"#);
+    }
+    // The teammates every state loads: none, but for the
+    // teammates-list state, which holds a paired and a waiting
+    // teammate.
+    if !matches!(state, "teammates-list" | "teammates-invite") {
+        yard.answer("Teammates", r#"{"result": []}"#);
+    }
+    // The pairing every state loads: none open, but for the pairing
+    // state, which holds one for jo's iphone with its code, expiry
+    // and QR string.
+    if state != "pairing" {
         yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [
-                {"bead": "footplate-p512", "bead_title": "The sign-in's password label",
-                 "ask": 1, "question": "Hold it for the release?",
-                 "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"},
-                {"bead": "yd-zulu", "bead_title": "Zulu's late turn",
-                 "ask": 2, "question": "Land it past the late mark?",
-                 "asker": "yardmaster", "since": "2026-10-10T10:05:00Z"},
-            ], "decided": []}})
+            "DevicePairState",
+            r#"{"error": {"code": "not-found", "message": "an open device pairing: not found"}}"#,
+        );
+    }
+    // The line the drawer reads: yardr's flows named by their source —
+    // a store flow, a pack's, a repository's and a directory's — with an
+    // exec stage's cmd whole, a prompt and a labelled yard-wide rule
+    // under Other rules. The stage file shots open the drawer on the
+    // pack's flow, whose `new` file the yard warns of.
+    if matches!(
+        state,
+        "lines-served" | "line-stage-edit" | "line-stage-review"
+    ) {
+        // The stage files of the pack's flow and the repository's
+        // stage: the yard's own copy, which the pack's `new` was
+        // saved over once (its digest and the text it replaced stand
+        // in the read) and whose empty `## Ask` the yard warns of, and
+        // the repository's, which is copied into the yard before its
+        // stages edit.
+        let managed_new = "A builder implements the bead here, on branch `yard/<bead>` in the bead's own worktree.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes\n  on the last commit;\n- a note on the bead says what changed and what was verified.\n\nOutcomes: `done` → review · `question` → decide\n\n## Ask\n";
+        let managed_prior = "A builder implements the bead here, on branch `yard/<bead>`.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes\n  on the last commit.\n\nOutcomes: `done` → review · `question` → decide\n";
+        let repo_new = "A new bead waits here until someone has read it and shaped it.\n\nOutcomes: `done` → build\n";
+        let line = json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
+                     "route": {"id": "r-1", "scope": "this depot's own",
+                       "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                       "chain": [{"name": "builders", "runner": "herdr", "kind": "claude", "model": "opus",
+                         "prompt": {"path": "/home/jo/.yardr/roles/builders.c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1.md",
+                                    "source": "file",
+                                    "found": "/home/jo/.yardr/roles/builders.c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1.md",
+                                    "text": "Build the thing.\nRun the depot's test command before handing on.\n",
+                                    "digest": "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1",
+                                    "carriable": true}}], "limit": 3},
+                     "other_routes": [{"id": "r-2", "scope": "yard-wide",
+                       "filters": {"type": "task", "labels": ["eyes"], "priority": "P0-P1", "originator": "any"},
+                       "group": "reviewers"}],
+                     "open": 1, "stage_file": {"path": ".yardr/flows/default/new.md", "text": "Start here.\n"}},
+                    {"stage": "review", "next": ["merged"], "terminal": false,
+                     "route": {"id": "r-3", "scope": "yard-wide",
+                       "filters": {"type": "", "labels": [], "priority": "", "originator": "any"},
+                       "chain": [{"name": "assembly", "when": "Weekly<80", "runner": "exec", "cmd": "scripts/merge-local --fast"}],
+                       "limit": 1},
+                     "other_routes": [], "open": 0},
+                    {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
+                {"name": "managed", "type": "", "source": "pack starter", "stages": [
+                    {"stage": "new", "next": ["review"], "terminal": false,
+                     "route": {"id": "r-4", "scope": "yard-wide",
+                       "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                       "chain": [{"name": "people", "runner": "manual", "members": ["jo"]}], "limit": 1},
+                     "other_routes": [], "open": 0,
+                     "stage_file": {"path": "/home/jo/.yardr/flows/managed/new.md",
+                       "text": managed_new, "digest": crate::fake::digest(managed_new),
+                       "prior_text": managed_prior, "prior_digest": crate::fake::digest(managed_prior),
+                       "warning": "/home/jo/.yardr/flows/managed/new.md: the ## Ask section is empty"}},
+                    {"stage": "review", "next": ["merged"], "terminal": false,
+                     "route": {"id": "r-5", "scope": "yard-wide",
+                       "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                       "chain": [{"name": "people", "runner": "manual", "members": ["jo"]}], "limit": 1},
+                     "other_routes": [], "open": 0},
+                    {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
+                {"name": "repo", "type": "", "source": "repo@abcdef0", "stages": [
+                    {"stage": "new", "next": [], "terminal": false, "other_routes": [], "open": 0,
+                     "stage_file": {"path": ".yardr/flows/default/new.md",
+                       "text": repo_new, "digest": crate::fake::digest(repo_new)}}]},
+                {"name": "dirflow", "type": "", "source": "repo (directory)", "directory": "/home/jo/notes", "stages": [
+                    {"stage": "inbox", "next": [], "terminal": false, "other_routes": [], "open": 0}]},
+            ], "crew": [{"name": "yardmaster", "prompt": {"path": "/home/jo/.yardr/roles/yardmaster.md",
+                          "source": "file", "found": "/home/jo/.yardr/roles/yardmaster.md",
+                          "text": "Mind the yard.\n", "carriable": true}},
+                        {"name": "signalman"}]}});
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    }
+    // The Build shots read yardr's line: its default flow, drawn as
+    // the track, and two more of the flows the timetable lists.
+    if builds(state) {
+        yard.answer_for("Line", "depot", "yardr", &build_line(state).to_string());
+        yard.answer("ReadyStages", &ready_stages().to_string());
+    }
+    // The flow someone else saved since it was read.
+    if state == "build-flow-refused" {
+        yard.answer("PutDepotFlow", r#"{"error": {"code": "error", "message": "the flow of yardr is not as it was read: review was changed since, so nothing is saved: read the Line again"}}"#);
+    }
+    // The repository a yard follows until its first save.
+    if state.starts_with("build-repo-") {
+        yard.repository(
+            "yardr",
+            BUILD_REPO_COMMIT,
+            &[
+                (".yardr/flows/default/review.md", BUILD_REVIEW_FILE),
+                (".yardr/flows/default/approved.md", BUILD_APPROVED_FILE),
+                (".yardr/flows/default.flow", BUILD_REPO_FLOW),
+            ],
+        );
+    }
+    // Another flow in the repository than the yard's, with a text of its
+    // own for review.
+    if state.starts_with("build-gap") {
+        yard.repository(
+            "yardr",
+            BUILD_REPO_COMMIT,
+            &[
+                (".yardr/flows/default/review.md", BUILD_GAP_REVIEW),
+                (".yardr/flows/default/approved.md", BUILD_APPROVED_FILE),
+                (".yardr/flows/default.flow", BUILD_GAP_FLOW),
+            ],
+        );
+    }
+    // The drawer's depot reads the same way: footplate's default
+    // flow at new, with its stage file, its serving group and the
+    // group's prompt, and review standing unserved.
+    if state == "lines-context" {
+        yard.answer_for(
+            "Line",
+            "depot",
+            "footplate",
+            &json!({"result": {"depot": "footplate", "kind": "git", "flows": [
+                {"name": "default", "type": "task", "source": "store", "stages": [
+                    {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
+                     "route": {"id": "r-1", "scope": "this depot's own",
+                       "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                       "chain": [{"name": "muse-builders", "runner": "herdr", "kind": "muse", "model": "opus",
+                         "prompt": {"path": "/home/jo/.yardr/roles/muse-builder.md",
+                                    "source": "file",
+                                    "found": "/home/jo/.yardr/roles/muse-builder.md",
+                                    "text": "# Builder (muse)\n\nYou implement one bead, in its own worktree on branch `yard/<bead>`.\n\n1. Read the bead first (`yardr prime --bead <id>`): its goal, notes and edges.\n2. Run the depot's test command on the untouched base before you change anything.\n3. Write a plan note on the bead, then start.\n",
+                                    "digest": "9d01c7a2e5f3b84610ad3c2f5e7b9a0c1d4e6f8a2b3c5d7e9f0a1b2c3d4e5f60",
+                                    "carriable": true}}], "limit": 2},
+                     "other_routes": [], "open": 1,
+                     "stage_file": {"path": ".yardr/flows/default/new.md",
+                       "text": "A builder implements the bead here, on branch `yard/<bead>` in the bead's own worktree.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes on the last commit;\n- a note on the bead says what changed and what was verified, and ends with the test line.\n\nOutcomes: `done` → review · `question` → decide · back to backlog\n"}},
+                    {"stage": "review", "next": ["merged"], "terminal": false,
+                     "other_routes": [], "open": 0},
+                    {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
+            ], "crew": []}})
             .to_string(),
         );
-        // Each one's bead, which the window reads for its card.
-        for (bead, title, stage, remark, ask, question, since) in [
-            (
-                "footplate-p512",
-                "The sign-in's password label",
-                "new",
-                "held by jo",
-                1,
-                "Hold it for the release?",
-                "2026-10-10T10:00:00Z",
-            ),
-            (
-                "yd-zulu",
-                "Zulu's late turn",
-                "review",
-                "late by 40m",
-                2,
-                "Land it past the late mark?",
-                "2026-10-10T10:05:00Z",
-            ),
-        ] {
-            // The shared Work and Lines sample has its own routes.
-            let (depot, stage, remark) = match (state, bead) {
-                ("lines-context", "footplate-p512") => ("footplate", "decide", "waits for jo"),
-                ("lines-context", "yd-zulu") => ("yardr", "Approval", remark),
-                _ => ("yardr", stage, remark),
+    }
+    // The crew drawer's member reads the first depot's line:
+    // footplate's, with the yardmaster's role prompt whole and
+    // carriable, and its prime, which the Prime tab lists: the role,
+    // the operator's words, three memory titles and four more, and
+    // the rules of footplate's checkout and none of notes'.
+    if matches!(state, "crew-context" | "crew-prime") {
+        yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
+        yard.answer("Prime", &crew_prime());
+        yard.answer("Flows", &flows_frame());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "footplate",
+            &json!({"result": {"depot": "footplate", "kind": "git", "flows": [],
+            "crew": [{"name": "yardmaster",
+              "prompt": {"path": ".yardr/roles/yardmaster.md", "source": "file",
+                "found": "/home/jo/.yardr/roles/yardmaster.md",
+                "text": crew_role_text(),
+                "digest": "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1",
+                "carriable": true}},
+             {"name": "signalman"}]}})
+            .to_string(),
+        );
+    }
+}
+
+/// The Pages shots: two pages, the newer shared and shown, with two
+/// versions (the current one a page, an image and a file) and a comment.
+/// The view is taken as acting as jo, or as another user where Open is
+/// held (`pages::shot_view_as`). Through the edge the shown page has its
+/// host, where Open goes.
+/// The preedit shot's current version is a page with a text field in
+/// place of the script test, where an input method's text stands.
+fn pages_shot(yard: &Yard, state: &str) {
+    let html = shot_page_html(state);
+    yard.blob(IMAGE_HASH, IMAGE);
+    yard.blob(&crate::fetch::sha256(html), html);
+    yard.answer("Pages", &shot_page_rows(state));
+    yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(state, html));
+}
+
+fn page_links_shot(yard: &Yard) {
+    yard.answer(
+        "LinksOfPage",
+        &json!({"result": [
+            {"id": "5d3a9f12", "page": "pg-weekly", "expires": "2026-12-17T16:10:00Z",
+             "by": "jo", "address": "https://s-41.preview.example.net/M2rXc8Ln4Qv0sGdK7hWt"},
+            {"id": "3f9a1c02", "page": "pg-weekly", "version": 1,
+             "expires": "2027-01-08T09:30:00Z", "by": "jo"}
+        ]})
+        .to_string(),
+    );
+}
+
+/// The yard at an address is opened from the settings, not from
+/// this yard, and the settings open over a running one, each
+/// state on its section: both serve the yardmaster's
+/// conversation, as does the yard that is stopped once it is
+/// read, the one that answers under the first screen's open
+/// fields, the signed-out yard's, which the window never reaches
+/// past the edge, the timetable states', which the window
+/// opens on the panel, the board, the bead and the flow, the
+/// switcher's, which the window opens with the switcher's list
+/// standing, as it does for the one that shuts it by a click
+/// outside and the member one, the notice's, whose flows view
+/// does not answer, the
+/// screen's, whose session's screen opens over it, the
+/// hosted screen's, whose card opens over it and learns from the
+/// yard's refusal that the screen is read on its machine, the
+/// refused screen's, whose card opens over it with the
+/// yard's long refusal in red, the wide screen's, whose card
+/// opens over it on a pane wider than the window, the voice
+/// shots', the first of which taps the Voice button once the yard
+/// is read, and the draft-over-edge shot's, whose window poses the
+/// draft that a screenshot the edge would not carry is marked on.
+fn yardmaster_shot(yard: &Yard, state: &str) {
+    // The conversation reads over two days, with a mail in each
+    // sender's group: the yardmaster shot shows the column, the
+    // grouping and the separators.
+    let inbox = json!({"result": {"mail": [
+        {"seq": 12, "from": "yardmaster", "to": "jo",
+         "text": "The evening's work is shaped: three beads, one question each.",
+         "read": false},
+        {"seq": 14, "from": "yardmaster", "to": "jo",
+         "text": "They are green. Shall I land it?", "read": false},
+        {"seq": 15, "from": "yardmaster", "to": "jo",
+         "text": "The second lands behind it.", "read": false},
+    ], "unread": 3, "last": 15, "from": ["yardmaster"]}});
+    yard.answer("UserInbox", &inbox.to_string());
+    let conversation = json!({"result": [
+        {"seq": 12, "at": "2026-10-13T09:30:00Z", "from": "yardmaster", "to": "jo",
+         "text": "The evening's work is shaped: three beads, one question each.",
+         "read": false},
+        {"seq": 13, "at": "2026-10-13T09:32:00Z", "from": "jo", "to": "yardmaster",
+         "text": "Land the first when its tests are green.", "read": false},
+        {"seq": 14, "at": "2026-10-13T09:35:00Z", "from": "yardmaster", "to": "jo",
+         "text": "They are green. Shall I land it?", "read": false},
+        {"seq": 15, "at": "2026-10-13T09:37:00Z", "from": "yardmaster", "to": "jo",
+         "text": "The second lands behind it.", "read": false},
+        {"seq": 16, "at": "2026-10-14T08:05:00Z", "from": "jo", "to": "yardmaster",
+         "text": "Both are landed.", "read": false},
+        {"seq": 17, "at": "2026-10-14T08:09:00Z", "from": "jo", "to": "yardmaster",
+         "text": "What is next?", "read": false},
+    ]});
+    yard.answer("Conversation", &conversation.to_string());
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    // One arrival's bead, which the arrival state opens: the
+    // body, two labels, two notes, and three asks, two of them
+    // open. The body holds the whole-text Markdown sample, so
+    // the shot shows the table, quote, named link and rule in
+    // a bead's body.
+    if state == "arrival" {
+        yard.answer("Bead", &bead_zulu("Two yards answer tonight:\n\n| Yard | Waiting | Working |\n| :--- | ------: | ------: |\n| home | none | 3 |\n| airy | 2 | none |\n\n> Hold the autumn timetable until the folded\n> carriers are printed.\n\nSee the [release page](https://yardr.dev/releases) before you start.\n\n---"));
+    }
+    // The call for the flows is taken and the connection closed
+    // with no reply, as by a server that went away over it: the
+    // yard reads on without them and says so in the notice that
+    // stands under the mail.
+    if state == "notice" {
+        yard.answer_nothing("Flows");
+    }
+    // The search shots' answers. The old yard is given none, and
+    // says it has no such method.
+    if matches!(state, "search" | "search-done") {
+        yard.answer("Search", &search_found());
+    }
+    if state == "search-none" {
+        yard.answer("Search", r#"{"result": {}}"#);
+    }
+    // The captured pane the screen shot opens with.
+    if state == "screen" {
+        yard.answer(
+            "SessionScreen",
+            &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
+        );
+    }
+    // The same pane streamed, 400 columns by 120 rows as the yard
+    // streams any, with the program in front, and no more said of it.
+    // The refused one's yard types none of its keys.
+    if matches!(
+        state,
+        "screen-live" | "screen-typing" | "screen-typing-refused"
+    ) {
+        let mut text = String::from("\u{1b}[2J");
+        for (row, line) in SCREEN_SHOT.lines().enumerate() {
+            text.push_str(&format!("\u{1b}[{};1H{line}", row + 1));
+        }
+        let frame = crate::fake::screen_frame(0, Some((400, 120)), &text);
+        yard.screen(&[crate::fake::screen_program(&frame, "4711.4720")]);
+        yard.answer(
+            "TypeSession",
+            r#"{"result": {"refused": "question_changed"}}"#,
+        );
+    }
+    // That pane read once, and its session ended by the next read,
+    // which the window makes by itself.
+    if state == "screen-stopped" {
+        yard.answer_once_status(
+            "SessionScreen",
+            200,
+            &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
+        );
+        yard.answer(
+            "SessionScreen",
+            &json!({"error": {"code": "error", "message": SCREEN_ENDED}}).to_string(),
+        );
+    }
+    // The wide pane the screen-wide shot opens with.
+    if state == "screen-wide" {
+        yard.answer(
+            "SessionScreen",
+            &json!({"result": {"screen": SCREEN_WIDE_SHOT}}).to_string(),
+        );
+    }
+    // The refusal of a hosted yard from before the screen came
+    // down the link, which the pane answers with where the
+    // screen is read.
+    if state == "screen-hosted" {
+        yard.answer(
+            "SessionScreen",
+            &json!({"error": {"code": "error", "message": SCREEN_OVER_THE_LINK}}).to_string(),
+        );
+    }
+    // The yard's refusal of a screen asked in plain HTTP, which
+    // the pane shows in red.
+    if state == "screen-refused" {
+        yard.answer(
+            "SessionScreen",
+            &json!({"error": {"code": "error", "message": SCREEN_REFUSAL}}).to_string(),
+        );
+    }
+    // What the yard says of its providers in the Agents shots: the
+    // kinds it runs, and in every state but `agents-pane`, which
+    // shows the pane before the status is read, the status of their
+    // providers: a lost sign-in and a used-up window, which put the
+    // dot on the rail's item and the view's first entry, and the five
+    // groups paused (the windows and model shots have neither of
+    // the first two). The three entries' own shots
+    // read the yard's groups and routes as well, and the fresh yard
+    // has none of either.
+    if state == "agents-ledger" {
+        yard.answer("Providers", &providers_ledger_shot());
+        yard.answer("ProviderStatus", &provider_status_ledger_shot());
+    } else if matches!(state, "agents-fresh" | "agents-unstaged" | "agents-menu") {
+        yard.answer("Providers", &providers_steps_shot(state));
+        yard.answer("ProviderStatus", &provider_status_steps_shot(state));
+    } else if state.starts_with("agents-harnesses") {
+        yard.answer("Providers", &harnesses_shot(state));
+        yard.answer("ProviderStatus", &frame_status_shot());
+    } else if state.starts_with("agents-providers-") {
+        yard.answer("Providers", &held_providers_shot());
+        yard.answer("ProviderStatus", &held_status_shot());
+    } else if state.starts_with("agents-groups")
+        || matches!(
+            state,
+            "agents-routing-new"
+                | "agents-routing-edit"
+                | "agents-routing-edit-pick"
+                | "agents-routing-delete"
+        )
+    {
+        yard.answer("Providers", &frame_providers_shot(state));
+        yard.answer("ProviderStatus", &frame_status_shot());
+    } else if state.starts_with("agents") {
+        yard.answer("Providers", &providers_shot(state));
+        if state != "agents-pane" {
+            yard.answer("ProviderStatus", &provider_status_shot(state));
+        }
+    }
+    match state {
+        "agents-providers"
+        | "agents-routing"
+        | "agents-providers-menu"
+        | "agents-providers-refused"
+        | "agents-providers-remove"
+        | "agents-harnesses"
+        | "agents-harnesses-remove"
+        | "agents-harnesses-new" => {
+            yard.answer("Groups", &groups_shot());
+            yard.answer("Routes", &routes_shot());
+        }
+        "agents-groups"
+        | "agents-groups-menu"
+        | "agents-groups-failed"
+        | "agents-groups-edit"
+        | "agents-groups-edit-model"
+        | "agents-groups-edit-list"
+        | "agents-groups-edit-other"
+        | "agents-groups-edit-offers" => {
+            yard.answer("Groups", &frame_groups_shot());
+            yard.answer("Routes", &routes_shot());
+        }
+        "agents-routing-new"
+        | "agents-routing-edit"
+        | "agents-routing-edit-pick"
+        | "agents-routing-delete" => {
+            yard.answer("Groups", &frame_groups_shot());
+            yard.answer("Routes", &frame_routes_shot());
+        }
+        "agents-fresh" => {
+            yard.answer("Groups", r#"{"result": []}"#);
+            yard.answer("Routes", r#"{"result": []}"#);
+        }
+        _ => {}
+    }
+    // The switch the telemetry shots open on: on with the
+    // install id and the next payload, off with the consent
+    // words and Turn on.
+    if matches!(state, "yard-telemetry" | "yard-telemetry-reading") {
+        yard.answer(
+            "TelemetryShow",
+            &json!({"result": {
+                "install_id": "3f6d1c2e-9a4b-4e7a-b5c1-2d8f0a6e4b90",
+                "telemetry": "on",
+                "since": "2026-10-26",
+                "sending_day": "2026-10-28",
+                "source_days": ["2026-10-27"],
+                "hosted": false,
+                "request": {
+                    "api_key": "phc_shot_fake_write_only_key",
+                    "batch": [
+                        {"event": "yardr_daily",
+                         "distinct_id": "3f6d1c2e-9a4b-4e7a-b5c1-2d8f0a6e4b90",
+                         "timestamp": "2026-10-28T00:00:00Z",
+                         "uuid": "0e3c8b2a-1432-4a51-9f39-1bc7a1b1d001",
+                         "properties": {"$process_person_profile": true,
+                            "$geoip_disable": true, "version": "v0.9.1",
+                            "os": "darwin", "telemetry_age_days": 2}},
+                        {"event": "yardr_crew_day",
+                         "distinct_id": "3f6d1c2e-9a4b-4e7a-b5c1-2d8f0a6e4b90",
+                         "timestamp": "2026-10-28T00:00:00Z",
+                         "uuid": "451d5fc1-4a12-4c20-9d7b-1f9df88ca004",
+                         "properties": {"$process_person_profile": true,
+                            "$geoip_disable": true, "kind": "claude",
+                            "model": "default", "running_crew_sessions": 2,
+                            "hosted": false}},
+                    ],
+                },
+            }})
+            .to_string(),
+        );
+    }
+    // The Shell cards shots: the switch off (and its confirm), on,
+    // and on a yard from before the switch, which tells none (so
+    // the two under it stand at their defaults); and
+    // the same off, confirm and on of a yard at an address. The
+    // two switches under it stand at their defaults there as well,
+    // and as the operator left them in their own shots.
+    match state {
+        "yard-shell-cards"
+        | "yard-shell-cards-confirm"
+        | "yard-shell-cards-far"
+        | "yard-shell-cards-far-confirm" => yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "true", "auto_upgrade": "off"}}"#,
+        ),
+        "yard-shell-cards-on" | "yard-shell-cards-far-on" => yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "shell_cards": "true", "general_cards": "true", "auto_upgrade": "off"}}"#,
+        ),
+        "yard-switches" => yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "true", "auto_upgrade": "notify"}}"#,
+        ),
+        "yard-general-cards-confirm" => yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "shell_cards": "false", "general_cards": "false", "auto_upgrade": "notify"}}"#,
+        ),
+        _ => {}
+    }
+    if state == "yard-telemetry-off" {
+        yard.answer(
+            "TelemetryShow",
+            r#"{"result": {"telemetry": "off", "sending_day": "2026-10-28", "hosted": false, "request": null, "no_batch": "off"}}"#,
+        );
+    }
+}
+
+fn teammates_list_shot(yard: &Yard) {
+    // The teammates view open on its row: every user of the yard
+    // with their role, jo's own operator row with a paired laptop,
+    // hal invited with no mail sent, sam paired with a tablet and a
+    // spare never used, and ada with no address. No asks, so
+    // decisions opens on the teammates. The invite state opens the
+    // Invite form over it, eve typed, with the card's sentences.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    yard.answer(
+        "Users",
+        r#"{"result": [{"name": "jo", "role": "operator", "cursor": 5, "notification_cursor": 0},
+                               {"name": "ada", "role": "member", "cursor": 0, "notification_cursor": 0},
+                               {"name": "hal", "role": "member", "cursor": 0, "notification_cursor": 0},
+                               {"name": "sam", "role": "member", "cursor": 0, "notification_cursor": 0}]}"#,
+    );
+    yard.answer(
+        "Teammates",
+        &json!({"result": [
+            {"name": "jo", "role": "operator", "email": "jo@example.net",
+             "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
+             "devices": [{"name": "laptop", "last_used": "2026-10-08T09:30:00Z"}],
+             "state": "paired", "says": "paired"},
+            {"name": "hal", "role": "member", "email": "hal@example.net",
+             "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
+             "devices": [], "state": "invited",
+             "says": "invited, no mail sent: they may have an account already"},
+            {"name": "sam", "role": "member", "email": "sam@example.net",
+             "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
+             "devices": [
+                {"name": "tablet", "last_used": "2026-10-08T09:30:00Z"},
+                {"name": "spare"}],
+             "state": "paired", "mailed": "2026-10-08T09:31:00Z",
+             "says": "paired"},
+        ]})
+        .to_string(),
+    );
+    yard.answer(
+        "InviteTeammate",
+        &json!({"result": {"does": INVITE_DOES}}).to_string(),
+    );
+}
+
+fn grants_shot(yard: &Yard) {
+    // The grants view open on its row: a read grant and an update
+    // grant to the yardmaster, the update as ada, a telegram
+    // read whose history was not kept, and the yardmaster's grants
+    // of two named calls of crm, which the yard serves the kinds
+    // of: customer a read, note an update. No asks, so decisions
+    // opens on the grants.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    yard.answer(
+        "SourceGrants",
+        &json!({"result": [
+            {"source": "google-mail", "crew": "yardmaster",
+             "calls": ["read"],
+             "at": "2026-10-17T19:02:00Z", "by": "mckean",
+             "given": {"read": {
+                "at": "2026-10-17T19:02:00Z", "by": "mckean",
+                "bead": "yd-c546", "ask": 409, "asker": "yardmaster"}}},
+            {"source": "google-mail", "crew": "yardmaster", "as": "ada",
+             "calls": ["send"],
+             "at": "2026-10-17T19:04:00Z", "by": "mckean",
+             "given": {"send": {
+                "at": "2026-10-17T19:04:00Z", "by": "mckean",
+                "bead": "yd-c546", "ask": 412, "asker": "yardmaster"}}},
+            {"source": "telegram", "group": "builders",
+             "calls": ["read"],
+             "at": "2026-10-12T10:15:00Z", "by": "mckean"},
+            {"source": "crm", "crew": "yardmaster",
+             "calls": ["customer", "note"],
+             "at": "2026-10-17T19:06:00Z", "by": "mckean",
+             "given": {
+                "customer": {
+                    "at": "2026-10-17T19:06:00Z", "by": "mckean",
+                    "bead": "yd-c546", "ask": 415, "asker": "yardmaster"},
+                "note": {
+                    "at": "2026-10-17T19:06:00Z", "by": "mckean",
+                    "bead": "yd-c546", "ask": 415, "asker": "yardmaster"}},
+             "kinds": {"customer": "read", "note": "update"}},
+        ]})
+        .to_string(),
+    );
+}
+
+fn pairing_shot(yard: &Yard) {
+    // The Pair a phone pane open on its row: a pairing for jo's
+    // iphone with its code, an expiry ten minutes out, and the QR
+    // string a phone scans. No asks, so decisions opens on the
+    // pairing.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    let ends = chrono::Utc::now() + Duration::seconds(630);
+    yard.answer(
+        "DevicePairState",
+        &json!({"result": {"user": "jo", "device": "iphone", "state": "open",
+            "expires": ends.to_rfc3339(), "code": "K7QM-2XPD",
+            "qr": "https://edge.example.com#K7QM-2XPD#jo/demo"}})
+        .to_string(),
+    );
+}
+
+fn phone_shot(yard: &Yard) {
+    // "Use it from your phone" at its start, and as it waits for the
+    // approval, which the window poses: the yard itself says nothing
+    // of it. No asks, so decisions opens on the pane.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+}
+
+fn pair_ask_shot(yard: &Yard) {
+    // A pairing run ask's card: the yard's weight and sentences,
+    // with the door its approval crosses beside the weight.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [queued_pairing(false)], "decided": []}}).to_string(),
+    );
+    yard.answer("Bead", &bead_pairing(false));
+}
+
+fn pair_qr_shot(yard: &Yard) {
+    // A pairing approval's QR screen: the decided card stands
+    // where the approval left it, with the transient posed as
+    // the approval answered it, so the screen draws its QR, code
+    // and minutes with End.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [], "decided": [queued_pairing(true)]}}).to_string(),
+    );
+    yard.answer("Bead", &bead_pairing(true));
+}
+
+fn pair_ended_shot(yard: &Yard) {
+    // A pairing approval's ended state: the decided card with
+    // the sitting posed ended, as End leaves it.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [], "decided": [queued_pairing(true)]}}).to_string(),
+    );
+    yard.answer("Bead", &bead_pairing(true));
+}
+
+fn delivery_shot(yard: &Yard) {
+    // The yard row open on a hook delivery: ada's Telegram message
+    // of a photo of the fence, which the yard holds, and a
+    // document it did not take, over its limit. A bead's creation
+    // stands before it, the one notice that is no delivery. No mail
+    // and no asks, so the row shows the notices alone.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    yard.answer(
+        "UserNotifications",
+        &json!({"result": {"notifications": [
+            {"seq": 24, "at": "2026-10-13T09:30:00Z", "kind": "created",
+             "bead": "yd-fence", "text": "Paint the fence was opened", "read": true},
+            {"seq": 25, "at": "2026-10-13T09:41:00Z", "kind": "hook",
+             "text": "hook (all) telegram message by ada: the fence, painted",
+             "read": false},
+        ], "unread": 1, "last": 25}})
+        .to_string(),
+    );
+    yard.answer(
+        "DeliveryFiles",
+        &json!({"result": [
+            {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len()},
+            {"hash": "", "type": "", "bytes": 9437184, "name": "shed-plans.pdf",
+             "not_taken": "document of 9437184 bytes, over the yard's limit of 8388608 (yardr settings set blob_max_bytes <bytes>)"},
+        ]})
+        .to_string(),
+    );
+    yard.blob(IMAGE_HASH, IMAGE);
+}
+
+fn crew_shot(yard: &Yard) {
+    // Chat with the sidebar's groups full: the yardmaster
+    // working, brakeman idle and assembly stopped, north's clerk
+    // and warden with rue, jo and ada for people, and three
+    // unread notices. The unread mail is elsewhere than the open
+    // conversation, so Chat carries its badge, as Decide does for
+    // the open ask and Lines for one of jo's beads added past
+    // the head.
+    yard.answer(
+        "Crew",
+        r#"{"result": [{"name": "assembly", "enabled": true, "state": "stopped"},
+                               {"name": "yardmaster", "enabled": true, "state": "running", "status": "working"},
+                               {"name": "brakeman", "enabled": true, "state": "running", "status": "idle"}]}"#,
+    );
+    yard.answer(
+        "Peers",
+        r#"{"result": [{"name": "north", "send": ["mail"], "receive": ["mail"],
+                    "said": {"roster": [{"name": "clerk", "kind": "crew", "role": "Keeps the books", "mail": true},
+                                        {"name": "warden", "kind": "crew", "role": "Watches the north gate", "mail": true},
+                                        {"name": "rue", "kind": "user", "role": "Operates the north link", "mail": true}],
+                             "at": "2026-10-08T09:30:00Z"}}]}"#,
+    );
+    yard.answer(
+        "Users",
+        r#"{"result": [{"name": "jo", "cursor": 5, "notification_cursor": 0},
+                               {"name": "ada", "cursor": 9, "notification_cursor": 4}]}"#,
+    );
+    yard.answer(
+        "UserNotifications",
+        &json!({"result": {"notifications": [
+            {"seq": 10, "kind": "created", "bead": "yd-barn",
+             "text": "Paint the barn was opened", "read": false},
+            {"seq": 11, "kind": "closed", "bead": "yd-shed",
+             "text": "Shed the tools was closed", "read": false},
+            {"seq": 12, "kind": "advanced", "bead": "yd-barn",
+             "text": "Paint the barn moved to review", "read": false},
+        ], "unread": 3, "last": 12}})
+        .to_string(),
+    );
+    yard.answer(
+        "UserInbox",
+        &json!({"result": {"mail": [
+            {"seq": 12, "from": "yardmaster", "to": "jo",
+             "text": "The evening's work is shaped: three beads, one question each.",
+             "read": false},
+            {"seq": 13, "from": "brakeman", "to": "jo",
+             "text": "The second lands behind it.", "read": false},
+            {"seq": 14, "from": "brakeman", "to": "jo",
+             "text": "Green across the board.", "read": false},
+            {"seq": 15, "from": "clerk@north", "to": "jo",
+             "text": "The books balance.", "read": false},
+        ], "unread": 4, "last": 15,
+        "from": ["yardmaster", "brakeman", "clerk@north"]}})
+        .to_string(),
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "The evening's work is shaped: three beads, one question each.", "read": false}]}"#,
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "bead-a", "bead_title": "Move the links", "topic": "topic:linear-out",
+             "ask": 3, "question": "Move them now?", "asker": "yardmaster",
+             "since": "2026-10-10T10:00:00Z"},
+        ], "decided": []}})
+        .to_string(),
+    );
+    yard.answer("Bead", &bead_move());
+    yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"title": "Paint the barn", "stage": "new", "type": "task", "originator": "jo"}}"#);
+}
+
+fn plain_shot(yard: &Yard, state: &str) {
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "bead-a", "bead_title": "Move the links", "topic": "topic:linear-out",
+             "ask": 3, "question": "Move them now?", "asker": "yardmaster",
+             "since": "2026-10-10T10:00:00Z"},
+        ], "decided": []}})
+        .to_string(),
+    );
+    let mut bead: Value = serde_json::from_str(&bead_move()).expect("the bead is JSON");
+    let ask = &mut bead["result"]["asks"][0];
+    if matches!(state, "decide-no-options" | "decide-yard-run") {
+        ask["options"] = json!([]);
+        ask["recommend"] = json!(0);
+        ask["why"] = json!("");
+    }
+    // A card the yard itself put, a pick and a run: nobody of that
+    // name can be written to, so it is asked about with the
+    // yardmaster.
+    if matches!(state, "decide-yard" | "decide-yard-run") {
+        let mut queued = json!({"bead": "bead-a", "bead_title": "Move the links",
+            "topic": "topic:linear-out", "ask": 3, "question": "Move them now?",
+            "asker": "yard", "since": "2026-10-10T10:00:00Z"});
+        ask["asker"] = json!("yard");
+        if state == "decide-yard-run" {
+            queued["run"] = frame_run();
+            ask["run"] = frame_run();
+        }
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [queued], "decided": []}}).to_string(),
+        );
+    }
+    yard.answer("Bead", &bead.to_string());
+    // The lines badge's bead: one of jo's added past the head,
+    // so the rail's Lines carries its badge beside the others.
+    if state == "lines" {
+        yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"title": "Paint the barn", "stage": "new", "type": "task", "originator": "jo"}}"#);
+    }
+}
+
+fn page_shot(yard: &Yard) {
+    // The plain ask above, whose note carries a page, an image and
+    // a file: the yard holds the image, and the page and the file
+    // are never asked for, since Open takes them to the browser,
+    // run beside Open for the page alone. The mail carries a page
+    // too, which Open takes to the browser, with no run.
+    yard.blob(IMAGE_HASH, IMAGE);
+    yard.answer(
+        "UserInbox",
+        &json!({"result": {"mail": [
+            {"seq": 12, "from": "yardmaster", "to": "jo",
+             "text": "The mockup is on the bead.", "read": false},
+        ], "unread": 1, "last": 12, "from": ["yardmaster"]}})
+        .to_string(),
+    );
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
+             "text": "The mockup is on the bead.",
+             "files": [{"hash": MAIL_PAGE_HASH, "type": "text/html; charset=utf-8",
+                        "bytes": 18000}],
+             "read": false},
+        ]})
+        .to_string(),
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "bead-a", "bead_title": "Move the links", "topic": "topic:linear-out",
+             "ask": 3, "question": "Move them now?", "asker": "yardmaster",
+             "since": "2026-10-10T10:00:00Z"},
+        ], "decided": []}})
+        .to_string(),
+    );
+    yard.answer(
+        "Bead",
+        &json!({"result": {
+            "id": "bead-a", "title": "Move the links",
+            "body": "",
+            "stage": "new", "labels": ["topic:linear-out"],
+            "notes": [{"seq": 2, "kind": "note", "author": "yardmaster",
+                       "text": "the mockup, like this:", "at": "2026-10-10T09:30:00Z",
+                       "files": [
+                           {"hash": PAGE_HASH, "type": "text/html; charset=utf-8",
+                            "bytes": 42000},
+                           {"hash": IMAGE_HASH, "type": "image/png",
+                            "bytes": IMAGE.len()},
+                           {"hash": FILE_HASH, "type": "application/pdf",
+                            "bytes": 900, "name": "figures.pdf"},
+                       ]}],
+            "asks": [{
+                "ask": 3, "to": "jo", "asker": "yardmaster",
+                "since": "2026-10-10T10:00:00Z",
+                "question": "Move them now?",
+                "context": ["The links file declares the new source."],
+                "options": [
+                    {"label": "Move them now",
+                     "consequence": "all 64 links point tonight"},
+                    {"label": "You decide",
+                     "consequence": "leave it to yardmaster"}
+                ],
+                "recommend": 0, "why": "",
+                "state": "open"
+            }]
+        }})
+        .to_string(),
+    );
+}
+
+fn page_unset_shot(yard: &Yard, state: &str) {
+    // The plain ask above, on a yard whose web view is unset: the
+    // note carries a page, a film and a file in the first state, so
+    // the sentence stands once under the rows, and three pages and a
+    // file in the second. None is asked for until Save or Play is
+    // pressed; with no view there is no Open. The mail carries none.
+    yard.answer(
+        "UserInbox",
+        &json!({"result": {"mail": [
+            {"seq": 12, "from": "yardmaster", "to": "jo",
+             "text": "The mockup is on the bead.", "read": false},
+        ], "unread": 1, "last": 12, "from": ["yardmaster"]}})
+        .to_string(),
+    );
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
+             "text": "The mockup is on the bead.", "read": false},
+        ]})
+        .to_string(),
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "bead-a", "bead_title": "Move the links", "topic": "topic:linear-out",
+             "ask": 3, "question": "Move them now?", "asker": "yardmaster",
+             "since": "2026-10-10T10:00:00Z"},
+        ], "decided": []}})
+        .to_string(),
+    );
+    let many = state == "page-unset-many";
+    let files = match many {
+        true => vec![
+            json!({"hash": PAGE_HASH, "type": "text/html; charset=utf-8",
+                   "bytes": 42000}),
+            json!({"hash": PAGE_UNSET_HASH, "type": "text/html; charset=utf-8",
+                   "bytes": 18000}),
+            json!({"hash": PAGE_UNSET_HASH_2, "type": "text/html; charset=utf-8",
+                   "bytes": 9000}),
+            json!({"hash": FILE_HASH, "type": "application/pdf",
+                   "bytes": 900, "name": "figures.pdf"}),
+        ],
+        false => vec![
+            json!({"hash": PAGE_HASH, "type": "text/html; charset=utf-8",
+                   "bytes": 42000}),
+            json!({"hash": FILM_HASH, "type": "video/mp4",
+                   "bytes": 7235174, "name": "walkthrough.mp4"}),
+            json!({"hash": FILE_HASH, "type": "application/pdf",
+                   "bytes": 900, "name": "figures.pdf"}),
+        ],
+    };
+    let words = match many {
+        true => "the mockups, like this:",
+        false => "the mockup, like this:",
+    };
+    yard.answer(
+        "Bead",
+        &json!({"result": {
+            "id": "bead-a", "title": "Move the links",
+            "body": "",
+            "stage": "new", "labels": ["topic:linear-out"],
+            "notes": [{"seq": 2, "kind": "note", "author": "yardmaster",
+                       "text": words, "at": "2026-10-10T09:30:00Z",
+                       "files": files}],
+            "asks": [{
+                "ask": 3, "to": "jo", "asker": "yardmaster",
+                "since": "2026-10-10T10:00:00Z",
+                "question": "Move them now?",
+                "context": ["The links file declares the new source."],
+                "options": [
+                    {"label": "Move them now",
+                     "consequence": "all 64 links point tonight"},
+                    {"label": "You decide",
+                     "consequence": "leave it to yardmaster"}
+                ],
+                "recommend": 0, "why": "",
+                "state": "open"
+            }]
+        }})
+        .to_string(),
+    );
+}
+
+fn thread_shot(yard: &Yard) {
+    // A long wrapped thread from alternating senders, the
+    // newest mail holding the whole-text Markdown sample, above
+    // one with an image: the window opens on the sample, so the
+    // shot shows the reading column with wrapped mail and the
+    // table, quote, named link and rule. The yard holds the
+    // image, as in the mail state.
+    yard.blob(IMAGE_HASH, IMAGE);
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 12, "at": "2026-10-13T09:30:00Z", "from": "yardmaster", "to": "jo",
+             "text": "New draft is in Gmail on Shai's thread: it says managers cannot change names today, people can edit their own, a manager option is coming with no date promised, and I'll let him know.",
+             "read": true},
+            {"seq": 13, "at": "2026-10-13T09:40:00Z", "from": "jo", "to": "yardmaster",
+             "text": "Can we get permission to edit?", "read": true},
+            {"seq": 14, "at": "2026-10-13T09:50:00Z", "from": "yardmaster", "to": "jo",
+             "text": "Not with the Gmail connector as it is: it has four calls, and by design no edit, delete, send or labels. To allow draft edits I'd write a second source file for Gmail, and you'd approve it as a new source plus a grant.",
+             "read": true},
+            {"seq": 15, "at": "2026-10-13T10:00:00Z", "from": "jo", "to": "yardmaster",
+             "text": "Write it, and send Shai the new draft once the grant lands. Tell him the manager option is coming.",
+             "read": true},
+            {"seq": 16, "at": "2026-10-13T10:10:00Z", "from": "yardmaster", "to": "jo",
+             "text": "The grant is in: the second source is merged to main, reviewed with screenshots, check:all passed. Shai's draft still says 'coming'; you can now tell him it's live once deployed.",
+             "read": true},
+            {"seq": 17, "at": "2026-10-13T10:20:00Z", "from": "jo", "to": "yardmaster",
+             "text": "Can I see the screenshot?", "read": true},
+            {"seq": 18, "at": "2026-10-13T10:30:00Z", "from": "yardmaster", "to": "jo",
+             "text": "The three screenshots from the builder's note: the editor with the override typed in and the reset button, the list and header after saving, and after reset.",
+             "files": [{"hash": IMAGE_HASH, "type": "image/png",
+                        "bytes": IMAGE.len()}],
+             "read": true},
+            {"seq": 19, "at": "2026-10-13T10:40:00Z", "from": "yardmaster", "to": "jo",
+             "text": "Two yards answer tonight:\n\n| Yard | Waiting | Working |\n| :--- | ------: | ------: |\n| home | none | 3 |\n| airy | 2 | none |\n\n> Hold the autumn timetable until the folded\n> carriers are printed.\n\nSee the [release page](https://yardr.dev/releases) before you start.\n\n---",
+             "read": true},
+        ]})
+        .to_string(),
+    );
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+}
+
+fn column_shot(yard: &Yard) {
+    // A long conversation over three days, grouped by sender, with
+    // a call link, a calendar link and a correction: the shot shows
+    // the reading column, the grouping, the separators and the
+    // short links. The days count back from today, so the
+    // separators read Today, Yesterday and the weekday. The hover
+    // state poses the pointer on the last mail, a code block of
+    // one line that reads under the one above's head: its time
+    // stands in the gutter, and its bar of reactions floats on its
+    // top edge. The copy state poses it on the block too, so its
+    // copy control shows, clear of the bar. The top state scrolls
+    // the list to stand mail 15's head at its top and poses the
+    // pointer on it: the bar has no room above the letter there,
+    // and stops at the list's top, clear of the Screen control.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    let zone = chrono::Local::now().format("%:z").to_string();
+    let day = |ago: i64, at: &str| {
+        let date = chrono::Local::now().date_naive() - chrono::Duration::days(ago);
+        format!("{date}T{at}{zone}")
+    };
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 12, "at": day(2, "20:14:00"), "from": "yardmaster", "to": "jo",
+             "text": "The evening's work is shaped: three beads, one question each.",
+             "read": true},
+            {"seq": 13, "at": day(2, "20:16:00"), "from": "yardmaster", "to": "jo",
+             "text": "The first is ready to land.",
+             "read": true},
+            {"seq": 14, "at": day(2, "20:17:00"), "from": "jo", "to": "yardmaster",
+             "text": "here's the teams link for the video call: https://teams.microsoft.com/l/meetup-join/19%3ameeting_N2Q4YzQefBDwL/0?context=chat",
+             "read": true},
+            {"seq": 15, "at": day(2, "20:19:00"), "from": "yardmaster", "to": "jo",
+             "text": "I'll put it on the event as its location.",
+             "read": true},
+            {"seq": 16, "at": day(2, "20:21:00"), "from": "yardmaster", "to": "jo",
+             "text": "correction the edit card is ask 6893, not 6891",
+             "read": true},
+            {"seq": 17, "at": day(1, "09:30:00"), "from": "jo", "to": "yardmaster",
+             "text": "applied the docs connector",
+             "read": true},
+            {"seq": 18, "at": day(1, "09:33:00"), "from": "yardmaster", "to": "jo",
+             "text": "Thanks, google-docs now has replace. The invite moved: https://calendar.google.com/calendar/event?action=TEMPLATE&tmeid=abc123&dates=20261019",
+             "read": true},
+            {"seq": 19, "at": day(1, "09:35:00"), "from": "yardmaster", "to": "jo",
+             "text": "Once you approve the grant I read it and make the edits.",
+             "read": true},
+            {"seq": 20, "at": day(0, "08:05:00"), "from": "jo", "to": "yardmaster",
+             "text": "approved",
+             "read": true},
+            {"seq": 21, "at": day(0, "08:07:00"), "from": "yardmaster", "to": "jo",
+             "text": "Done: the Teams link is on Monday's call with Liana, as the location and in the description.",
+             "read": true},
+            {"seq": 22, "at": day(0, "08:09:00"), "from": "yardmaster", "to": "jo",
+             "text": "The second lands behind it.",
+             "read": true},
+            {"seq": 23, "at": day(0, "08:10:00"), "from": "yardmaster", "to": "jo",
+             "text": "```\nyardr review -g box-approvers\n```",
+             "read": true},
+        ]})
+        .to_string(),
+    );
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+}
+
+fn older_unread_shot(yard: &Yard) {
+    // The yardmaster's conversation of 120 mails, the last ninety
+    // unread, and three of the assembly's unread after them. The
+    // yard serves the conversation in pages, as the real one
+    // does: the newest fifty, 71 to 120, are all unread, and the
+    // oldest unread mail, 31, stands on the page before. The
+    // window reads back to it as the conversation opens, so the
+    // yardmaster's row shows no count while the reader stands at
+    // the newest, and the assembly's, which is not open, shows its
+    // three.
+    let start = DateTime::parse_from_rfc3339("2026-10-13T09:30:00Z").unwrap();
+    let mail = |seq: u64, from: &str, read: bool| {
+        let at = start + Duration::minutes(3 * seq as i64);
+        json!({"seq": seq, "at": at.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+               "from": from, "to": "jo", "read": read,
+               "text": format!("No. {seq}: all is quiet.")})
+    };
+    let waiting: Vec<_> = (31..=120)
+        .map(|seq| mail(seq, "yardmaster", false))
+        .chain((121..=123).map(|seq| mail(seq, "assembly", false)))
+        .collect();
+    yard.answer(
+        "UserInbox",
+        &json!({"result": {"mail": waiting, "unread": waiting.len(), "last": 123,
+            "from": ["assembly", "yardmaster"]}})
+        .to_string(),
+    );
+    yard.converse(
+        "yardmaster",
+        (1..=120)
+            .map(|seq| mail(seq, "yardmaster", seq < 31))
+            .collect(),
+    );
+    yard.converse(
+        "assembly",
+        (121..=123)
+            .map(|seq| mail(seq, "assembly", false))
+            .collect(),
+    );
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+}
+
+fn drawer_shot(yard: &Yard) {
+    // The yardmaster's conversation naming the bead the drawer
+    // shows beside it: yd-zulu travels on the board every state
+    // serves, and is read whole for the drawer, as a click on
+    // its chip reads it. Its newest note carries a picture, which
+    // the yard holds.
+    yard.blob(IMAGE_HASH, IMAGE);
+    yard.answer(
+        "UserInbox",
+        &json!({"result": {"mail": [
+            {"seq": 12, "from": "yardmaster", "to": "jo",
+             "text": "The turn (yd-zulu) is still waiting.",
+             "read": false},
+        ], "unread": 1, "last": 12, "from": ["yardmaster"]}})
+        .to_string(),
+    );
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 12, "at": "2026-10-14T08:00:00Z", "from": "yardmaster", "to": "jo",
+             "text": "The turn (yd-zulu) is still waiting.",
+             "read": false},
+            {"seq": 13, "at": "2026-10-14T08:02:00Z", "from": "jo", "to": "yardmaster",
+             "text": "Then it waits on the grant, as ever.",
+             "read": false},
+        ]})
+        .to_string(),
+    );
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    let mut bead: serde_json::Value = serde_json::from_str(&bead_zulu(
+        "The turn the yard waits on: its tests are green, and the landing waits for the review.",
+    ))
+    .expect("the bead's JSON");
+    bead["result"]["notes"][1]["files"] =
+        json!([{"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len()}]);
+    yard.answer("Bead", &bead.to_string());
+}
+
+fn refs_shot(yard: &Yard, state: &str) {
+    // The yardmaster's conversation naming an ask and two bead
+    // ids: the ask's chip with its preview under the mail, and
+    // the beads' chips. The ask is a run ask's, as the grant in
+    // the review is; yardr-e9f0 is its own bead, and yd-zulu
+    // travels on the board every state serves. In refs-default
+    // the yard takes the ask's second option where no one answers,
+    // so the preview's head waits on no one and the default's line
+    // stands under it.
+    yard.answer(
+        "UserInbox",
+        &json!({"result": {"mail": [
+            {"seq": 12, "from": "yardmaster", "to": "jo",
+             "text": "I put the grant to you as a card (ask 6926).",
+             "read": false},
+        ], "unread": 1, "last": 12, "from": ["yardmaster"]}})
+        .to_string(),
+    );
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 12, "at": "2026-10-14T08:00:00Z", "from": "yardmaster", "to": "jo",
+             "text": "I put the grant to you as a card (ask 6926).",
+             "read": false},
+            {"seq": 13, "at": "2026-10-14T08:02:00Z", "from": "jo", "to": "yardmaster",
+             "text": "On it. Is the turn (yd-zulu) still waiting?",
+             "read": false},
+            {"seq": 14, "at": "2026-10-14T08:05:00Z", "from": "yardmaster", "to": "jo",
+             "text": "It waits on the grant. The grant's bead (yardr-e9f0) holds it.",
+             "read": false},
+        ]})
+        .to_string(),
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "yardr-e9f0", "bead_title": "Docs grant",
+             "ask": 6926, "question": "Grant yardmaster \"replace\" on google-docs?",
+             "asker": "yardmaster", "since": "2026-10-14T07:55:00Z",
+             "run": run_of(),
+             "default": match state {
+                 "refs-default" => json!([2]),
+                 _ => json!([]),
+             },
+             "default_at": match state {
+                 "refs-default" => "2026-12-09T15:04:00Z",
+                 _ => "",
+             }},
+        ], "decided": []}})
+        .to_string(),
+    );
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "yardr-e9f0",
+        &json!({"result": {
+            "id": "yardr-e9f0", "title": "Docs grant", "stage": "decide",
+            "asks": [{
+                "ask": 6926, "to": "jo", "asker": "yardmaster",
+                "since": "2026-10-14T07:55:00Z",
+                "question": "Grant yardmaster \"replace\" on google-docs?",
+                "run": run_of(), "state": "open"
+            }]
+        }})
+        .to_string(),
+    );
+}
+
+fn inline_ask_shot(yard: &Yard, state: &str) {
+    // Cards in the conversation with the yardmaster, named or put here:
+    // plain option ask (with recommendation and default line), picture
+    // tiles ask, several-pick checkboxes ask, settled/answered asks
+    // (answered, taken by default, taken back), and a long 6-option ask
+    // folded past 4 options. `inline-ask-words` is a question whose
+    // recommended pick waits for words, and `decide-words` that
+    // card in Decide.
+    let at = |mins: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(mins)).to_rfc3339();
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    match state {
+        "inline-ask-run" | "inline-ask-weighty" | "inline-ask-put" => {
+            let mut ask = json!({"bead": "footplate-q2rd", "bead_title": "Update the links",
+                "ask": 48, "asker": "yardmaster", "since": at(-9),
+                "question": "Land the updated links on main?"});
+            let put = state == "inline-ask-put";
+            let mut mail = vec![json!({"seq": 12, "at": at(-12), "from": "yardmaster",
+                "to": "jo", "read": true, "text": if put { "The last link check passed." }
+                else { "The links are ready to land (ask 48)." }})];
+            if put {
+                mail.push(json!({"seq": 13, "at": at(-4), "from": "yardmaster",
+                    "to": "jo", "read": true, "text": "I also checked the redirects on staging."}));
+                mail.push(json!({"seq": 14, "at": at(-3), "from": "jo",
+                    "to": "yardmaster", "read": true, "text": "Good. Keep the old links until Friday."}));
+                mail.push(json!({"seq": 15, "at": at(-1), "from": "jo",
+                    "to": "yardmaster", "read": true, "text": "And tell me when the staging run ends."}));
+            }
+            // Between jo's two letters, which do not name it.
+            let decided = match put {
+                true => json!([{"bead": "yardr-rel", "bead_title": "Release timing",
+                    "ask": 45, "question": "When should the release branch cut?",
+                    "asker": "yardmaster", "since": at(-2),
+                    "state": "answered", "option": 1, "option_label": "After Friday"}]),
+                false => json!([]),
             };
+            if state == "inline-ask-run" {
+                ask["run"] = frame_run();
+            } else if !put {
+                ask["weight"] = json!([{"class": "code", "line": "updates the main branch"}]);
+                let mut follow = frame_run();
+                follow["option"] = json!(1);
+                ask["follows"] = json!([follow]);
+            }
+            yard.answer("Conversation", &json!({"result": mail}).to_string());
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [ask], "decided": decided}}).to_string(),
+            );
+            ask["state"] = json!("open");
+            ask["to"] = json!("jo");
+            if state != "inline-ask-run" {
+                ask["options"] = json!([
+                    {"label": "Land now", "consequence": "updates all 64 links"},
+                    {"label": "Wait", "consequence": "keeps the existing links"}
+                ]);
+                ask["recommend"] = json!(1);
+            }
             yard.answer_for(
                 "Bead",
                 "bead",
-                bead,
-                &json!({"result": {
-                    "id": bead, "title": title, "stage": stage,
-                    "depot": depot, "status": "open", "body": remark,
-                    "asks": [{
-                        "ask": ask, "to": "jo", "asker": "yardmaster",
-                        "since": since, "question": question, "state": "open"
-                    }]
+                "footplate-q2rd",
+                &json!({"result":{
+                    "id": "footplate-q2rd", "title": "Update the links", "body": "",
+                    "stage": "decide", "labels": [], "notes": [], "asks": [ask]
                 }})
                 .to_string(),
             );
         }
-        let midnight = shot_midnight();
+        "inline-ask-plain" => {
+            let default_at = at(120);
+            yard.answer(
+                "Conversation",
+                &json!({"result": [
+                    {"seq": 12, "at": at(-25), "from": "yardmaster", "to": "jo",
+                     "text": "The staging run is green. Ready to switch the docs links whenever you say (ask 41).",
+                     "read": true},
+                ]})
+                .to_string(),
+            );
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [
+                    {"bead": "yardr-n8ta", "bead_title": "Move the links",
+                     "ask": 41, "question": "Move the docs links tonight?",
+                     "asker": "yardmaster", "since": at(-24),
+                     "default": [2], "default_at": default_at},
+                ], "decided": []}})
+                .to_string(),
+            );
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "yardr-n8ta",
+                &json!({"result": {"id": "yardr-n8ta", "title": "Move the links",
+                    "body": "", "stage": "decide", "labels": [], "notes": [],
+                    "asks": [{"ask": 41, "to": "jo", "asker": "yardmaster",
+                        "since": at(-24),
+                        "question": "Move the docs links tonight?",
+                        "context": ["All 64 links resolved cleanly in the dry run."],
+                        "options": [
+                            {"label": "Move them now", "consequence": "all 64 links point tonight"},
+                            {"label": "After Friday", "consequence": "keep the old source until Monday"},
+                            {"label": "You decide", "consequence": "leave it to yardmaster"},
+                        ],
+                        "recommend": 1, "why": "the dry run passed with no broken links",
+                        "default": [2], "default_at": default_at,
+                        "state": "open"}]}})
+                .to_string(),
+            );
+        }
+        "inline-ask-words" | "decide-words" => {
+            yard.answer(
+                "Conversation",
+                &json!({"result": [
+                    {"seq": 12, "at": at(-25), "from": "yardmaster", "to": "jo",
+                     "text": "The builder is stopped on the release notes and asks which name they use (ask 43).",
+                     "read": true},
+                ]})
+                .to_string(),
+            );
+            yard.answer("Waiting", r#"{"result": []}"#);
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [
+                    {"bead": "yardr-n8ta", "bead_title": "Write the release notes",
+                     "ask": 43, "question": "Which name do the notes use for the linked yard?",
+                     "asker": "yardmaster", "since": at(-24)},
+                ], "decided": []}})
+                .to_string(),
+            );
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "yardr-n8ta",
+                &json!({"result": {"id": "yardr-n8ta", "title": "Write the release notes",
+                    "body": "", "stage": "decide", "labels": [], "notes": [],
+                    "asks": [{"ask": 43, "to": "jo", "asker": "yardmaster",
+                        "since": at(-24),
+                        "question": "Which name do the notes use for the linked yard?",
+                        "context": ["The bead names no yard, and the docs use two names."],
+                        "options": [
+                            {"label": "Answer", "consequence": "the builder goes on with your words",
+                             "note_required": true},
+                            {"label": "Back to backlog", "consequence": "the bead is shaped again"},
+                            {"label": "You decide", "consequence": "leave it to yardmaster"},
+                        ],
+                        "recommend": 1, "why": "only you know the name",
+                        "state": "open"}]}})
+                .to_string(),
+            );
+        }
+        "inline-ask-pictures" => {
+            let blob = |n: u64| n.to_string().repeat(64);
+            let picture = |n: u64, name: &str| json!({"hash": blob(n), "type": "image/png", "bytes": 4200, "name": name});
+            for (n, look) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 3)] {
+                yard.blob(&blob(n), &shot_layout(look, 1));
+            }
+            yard.answer(
+                "Conversation",
+                &json!({"result": [
+                    {"seq": 12, "at": at(-18), "from": "yardmaster", "to": "jo",
+                     "text": "Here are the three layouts for the depot list (ask 42).",
+                     "read": true},
+                ]})
+                .to_string(),
+            );
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [
+                    {"bead": "bead-pic", "bead_title": "The depot list",
+                     "ask": 42, "question": "Which layout should the depot list take?",
+                     "asker": "yardmaster", "since": at(-18)},
+                ], "decided": []}})
+                .to_string(),
+            );
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "bead-pic",
+                &json!({"result": {"id": "bead-pic", "title": "The depot list",
+                    "body": "", "stage": "decide", "labels": [], "notes": [],
+                    "asks": [{"ask": 42, "to": "jo", "asker": "yardmaster",
+                        "since": at(-18),
+                        "question": "Which layout should the depot list take?",
+                        "context": ["Three layouts for the depot list once rows carry their stage."],
+                        "files": [],
+                        "options": [
+                            {"label": "Rows", "consequence": "one depot a line, as today", "file": picture(3, "rows.png")},
+                            {"label": "Cards", "consequence": "a card each, two to a line", "file": picture(4, "cards.png")},
+                            {"label": "Compact", "consequence": "names alone, stage on hover", "file": picture(5, "compact.png")},
+                            {"label": "You decide", "consequence": "leave it to yardmaster"},
+                        ],
+                        "recommend": 1, "why": "it changes the least",
+                        "state": "open"}]}})
+                .to_string(),
+            );
+        }
+        "inline-ask-several" => {
+            yard.answer(
+                "Conversation",
+                &json!({"result": [
+                    {"seq": 12, "at": at(-15), "from": "yardmaster", "to": "jo",
+                     "text": "Review turned up three findings outside the bead. Tick whichever should be filed now (ask 43).",
+                     "read": true},
+                ]})
+                .to_string(),
+            );
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [
+                    {"bead": "bead-sev", "bead_title": "Review findings",
+                     "ask": 43, "question": "Which findings should be fixed now?",
+                     "asker": "yardmaster", "since": at(-15)},
+                ], "decided": []}})
+                .to_string(),
+            );
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "bead-sev",
+                &json!({"result": {"id": "bead-sev", "title": "Review findings",
+                    "body": "", "stage": "decide", "labels": [], "notes": [],
+                    "asks": [{"ask": 43, "to": "jo", "asker": "yardmaster",
+                        "since": at(-15),
+                        "question": "Which findings should be fixed now?",
+                        "context": ["Each ticked finding is filed as its own bead."],
+                        "several": true,
+                        "options": [
+                            {"label": "The race on close", "consequence": "fixes the flaky gate test"},
+                            {"label": "Slow fixture setup", "consequence": "cuts 20s from the suite"},
+                            {"label": "Stale manual note", "consequence": "updates docs/window.md"},
+                            {"label": "You decide", "consequence": "leave it to yardmaster"},
+                        ],
+                        "recommend": 1, "recommended": [1, 3],
+                        "why": "both are small and bite today",
+                        "state": "open"}]}})
+                .to_string(),
+            );
+        }
+        "inline-ask-answered" => {
+            yard.answer(
+                "Conversation",
+                &json!({"result": [
+                    {"seq": 12, "at": at(-90), "from": "yardmaster", "to": "jo",
+                     "text": "Should we switch the docs links tonight (ask 44)?",
+                     "read": true},
+                    {"seq": 13, "at": at(-55), "from": "yardmaster", "to": "jo",
+                     "text": "Also queued the Friday release timing question (ask 45).",
+                     "read": true},
+                    {"seq": 14, "at": at(-20), "from": "yardmaster", "to": "jo",
+                     "text": "And the earlier staging check (ask 46) turned out not to need a pick.",
+                     "read": true},
+                ]})
+                .to_string(),
+            );
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [], "decided": [
+                    {"bead": "yardr-n8ta", "bead_title": "Move the links",
+                     "ask": 44, "question": "Move the docs links tonight?",
+                     "asker": "yardmaster", "since": at(-90),
+                     "state": "answered", "option": 1, "option_label": "Move them now"},
+                    {"bead": "yardr-rel", "bead_title": "Release timing",
+                     "ask": 45, "question": "When should the release branch cut?",
+                     "asker": "yardmaster", "since": at(-55),
+                     "state": "answered", "option": 2, "option_label": "After Friday",
+                     "by_default": true, "answered_at": at(-30)},
+                    {"bead": "yardr-chk", "bead_title": "Staging check",
+                     "ask": 46, "question": "Re-run the staging check on arm64?",
+                     "asker": "yardmaster", "since": at(-20),
+                     "state": "taken back", "by": "yardmaster",
+                     "words": "already passed on the latest commit"},
+                ]}})
+                .to_string(),
+            );
+        }
+        "inline-ask-folded" => {
+            yard.answer(
+                "Conversation",
+                &json!({"result": [
+                    {"seq": 12, "at": at(-12), "from": "yardmaster", "to": "jo",
+                     "text": "Six release windows are open next week. Pick one or open in Decide to see all six (ask 47).",
+                     "read": true},
+                ]})
+                .to_string(),
+            );
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [
+                    {"bead": "yardr-win", "bead_title": "Release window",
+                     "ask": 47, "question": "Which release window should we book?",
+                     "asker": "yardmaster", "since": at(-12)},
+                ], "decided": []}})
+                .to_string(),
+            );
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "yardr-win",
+                &json!({"result": {"id": "yardr-win", "title": "Release window",
+                    "body": "", "stage": "decide", "labels": [], "notes": [],
+                    "asks": [{"ask": 47, "to": "jo", "asker": "yardmaster",
+                        "since": at(-12),
+                        "question": "Which release window should we book?",
+                        "context": ["Each slot leaves two hours before the evening traffic peak."],
+                        "options": [
+                            {"label": "Monday 09:00", "consequence": "earliest slot after weekend tests"},
+                            {"label": "Tuesday 09:00", "consequence": "leaves Monday for final review"},
+                            {"label": "Wednesday 09:00", "consequence": "mid-week cut"},
+                            {"label": "Thursday 09:00", "consequence": "before Friday freeze"},
+                            {"label": "Friday 09:00", "consequence": "tight before the weekend"},
+                            {"label": "You decide", "consequence": "leave it to yardmaster"},
+                        ],
+                        "recommend": 2, "why": "gives Monday for final review",
+                        "state": "open"}]}})
+                .to_string(),
+            );
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn reactions_shot(yard: &Yard) {
+    // The yardmaster's conversation with the parties' reactions
+    // under three mails: jo's on the question, both parties' on
+    // the answer, and jo's on a last one, with a mail between
+    // without any. The last reads under the one above's head. The
+    // hover state poses the pointer on it, so its bar of reactions
+    // to tap floats on its top edge, with jo's own marked, and no
+    // mail moves; the zoom state poses it on one emoji of that
+    // bar.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
+             "text": "Shall I land it?", "read": true,
+             "reactions": [{"from": "jo", "emoji": "👍"}]},
+            {"seq": 13, "at": "2026-10-08T09:36:00Z", "from": "jo", "to": "yardmaster",
+             "text": "Land it.", "read": true,
+             "reactions": [{"from": "jo", "emoji": "✅"},
+                           {"from": "yardmaster", "emoji": "👀"}]},
+            {"seq": 14, "at": "2026-10-08T09:42:00Z", "from": "yardmaster", "to": "jo",
+             "text": "Landed.", "read": true},
+            {"seq": 15, "at": "2026-10-08T09:43:00Z", "from": "yardmaster", "to": "jo",
+             "text": "On main. The gate passed, the branch is gone and its worktree with it, and no other bead waits on this one. The next release has no blockers: its notes are drafted and wait for you whenever you want them.",
+             "read": true,
+             "reactions": [{"from": "jo", "emoji": "🎉"}]},
+        ]})
+        .to_string(),
+    );
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+}
+
+fn letters_shot(yard: &Yard, state: &str) {
+    // The yardmaster's conversation with a long letter of jo's and a
+    // short one, so the shot shows how far a bubble goes before it
+    // wraps; the same with the yardmaster at work, and blocked, which
+    // the line at the foot says; and letters with one picture, three
+    // of mixed shapes and more than fit a row, with a missing picture
+    // in `letters-picture-failed`. In the sent state the window writes
+    // two letters itself (`chrome.rs`),
+    // and the yard takes each as a yard does.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    let status = match state {
+        "letters-working" | "letters-working-cut" => "working",
+        "letters-blocked" => "blocked",
+        _ => "idle",
+    };
+    yard.answer(
+        "Crew",
+        &json!({"result": [
+            {"name": "assembly", "enabled": true, "state": "stopped"},
+            {"name": "yardmaster", "enabled": true, "state": "running", "status": status},
+        ]})
+        .to_string(),
+    );
+    // What the yardmaster did last, which ends the line: a short act,
+    // and one of the yard's 120 characters, which no width holds.
+    let act = match state {
+        "letters-working" => "Reading window.rs",
+        _ => {
+            "Check that the gate passed on the branch as it lands and that no other bead of the release still waits on a review of it"
+        }
+    };
+    yard.answer(
+        "SessionAction",
+        &json!({"result": {"text": act, "at": "2026-10-08T09:45:00Z"}}).to_string(),
+    );
+    yard.converse("yardmaster", shot_letters(yard, state));
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+}
+
+fn reply_shot(yard: &Yard) {
+    // The yardmaster's conversation with two replies among its
+    // mails: jo's answer to the question names it, 12, and the
+    // yardmaster's to that names jo's, 14. The mail between the
+    // question and its follow-up reads under one head, as ever;
+    // the last answers none, and heads its own without a mark,
+    // since the head above it says one. In the replying state the
+    // pointer is on that last one, whose Reply was pressed
+    // (`chrome.rs`).
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
+             "text": "The gate passed. Shall I land it?", "read": true},
+            {"seq": 13, "at": "2026-10-08T09:31:00Z", "from": "yardmaster", "to": "jo",
+             "text": "Nothing else waits on it.", "read": true},
+            {"seq": 14, "at": "2026-10-08T09:36:00Z", "from": "jo", "to": "yardmaster",
+             "text": "Land it.", "read": true, "answered": 12},
+            {"seq": 15, "at": "2026-10-08T09:37:00Z", "from": "yardmaster", "to": "jo",
+             "text": "Landed. The branch is gone and its worktree with it.",
+             "read": true, "answered": 14},
+            {"seq": 16, "at": "2026-10-08T09:38:00Z", "from": "yardmaster", "to": "jo",
+             "text": "The next release has no blockers.", "read": true},
+        ]})
+        .to_string(),
+    );
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+}
+
+fn mail_shot(yard: &Yard, state: &str) {
+    // The yardmaster's mail carries a page and an image, as the
+    // bead's note does in the page state: the yard holds the
+    // image, and the page is never asked for until its Save is
+    // pressed. The image state serves the same mail, and the window
+    // opens its image over it; the image-menu state opens the menu
+    // of the image in the thread. The mail-files state's mail
+    // carries two named files instead, the second under a name of
+    // 60 letters.
+    yard.blob(IMAGE_HASH, IMAGE);
+    let files = match state {
+        "mail-files" => json!([
+            {"hash": FILE_HASH, "type": "application/pdf", "bytes": 184320,
+             "name": "shed-plans-rev2.pdf"},
+            {"hash": FILM_HASH, "type": "video/mp4", "bytes": 5242880,
+             "name": "the-new-shed-from-the-north-gate-at-dusk-with-lamps-on-2.mp4"},
+        ]),
+        _ => json!([
+            {"hash": MAIL_PAGE_HASH, "type": "text/html; charset=utf-8",
+             "bytes": 18000},
+            {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len()},
+        ]),
+    };
+    yard.answer(
+        "UserInbox",
+        &json!({"result": {"mail": [
+            {"seq": 12, "from": "yardmaster", "to": "jo",
+             "text": "The mockup is in the mail.", "read": false},
+        ], "unread": 1, "last": 12, "from": ["yardmaster"]}})
+        .to_string(),
+    );
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
+             "text": "The mockup is in the mail.",
+             "files": files, "read": false},
+        ]})
+        .to_string(),
+    );
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+}
+
+fn undelivered_shot(yard: &Yard) {
+    // The conversation with one of a linked yard whose mail the
+    // yard gave up over the hour: its line says what the link
+    // takes and when the hour ends, from the mail the yard wrote
+    // of it. The failed message and the telling cross as the
+    // stream tells of them, past the head the window reads from.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.converse(
+        "clerk@north",
+        vec![
+            json!({"seq": 12, "at": "2026-10-13T09:30:00Z", "from": "clerk@north",
+                   "to": "jo", "text": "The ledger closes at noon.", "read": true}),
+            json!({"seq": 13, "at": "2026-10-13T09:32:00Z", "from": "jo",
+                   "to": "clerk@north", "text": "Is the ledger closed?",
+                   "read": false, "delivery": "failed"}),
+        ],
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 11, "at": "2026-10-13T09:29:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    yard.emit(r#"{"seq": 21, "kind": "peer_message_failed", "actor": "yard", "data": {"peer": "north", "kind": "mail", "id": "m1", "attempts": 1, "reason": "peer north: refused by the peer: it takes 30 mails an hour from this yard; send again after 21:00"}}"#);
+    yard.emit(r#"{"seq": 22, "kind": "mail", "actor": "yard", "at": "2026-10-13T20:31:00Z", "data": {"to": "jo", "to_user": true, "undelivered": "m1", "limit": 30, "until": "2026-10-13T21:00:00Z", "text": "your mail to clerk@north of 10-13 20:31 was not delivered: refused by the peer: it takes 30 mails an hour from this yard; send again after 21:00"}}"#);
+}
+
+fn secret_shot(yard: &Yard, state: &str) {
+    // An open card of a secret ask, posed with a value typed:
+    // hidden, with the toggle to Show, or shown where the yard
+    // marks the value no secret, with the toggle to Hide. The
+    // refused shot poses the same ask with the yard's refusal
+    // of its answer on the card instead, the field empty. The
+    // harness shot poses the ask for a harness's API key instead
+    // of a source's credential: the yard sends it no reach, and
+    // its card says where the value goes in the harness's words.
+    // The harness-empty shot poses the same ask with nothing
+    // typed, so that the field says what it takes: the harness
+    // the key is of, where the yard sends no source to name.
+    let unconcealed = state == "secret-shown";
+    let harness = matches!(state, "secret-harness" | "secret-harness-empty");
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [queued_secret(unconcealed, harness)], "decided": []}})
+            .to_string(),
+    );
+    yard.answer("Bead", &bead_secret(unconcealed, harness));
+}
+
+fn code_card_shot(yard: &Yard, state: &str) {
+    // An open card of a code card, a harness's device sign-in: the
+    // page to sign in on is in its context, as any link is drawn,
+    // and the code is the yard's to serve to jo, which the card
+    // reads as its row opens and draws large under the question.
+    // The code is made up for the picture, and so is the link's
+    // address that stands in its place in the other state.
+    let address = state == "code-card-address";
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [queued_code(address)], "decided": []}}).to_string(),
+    );
+    yard.answer("Bead", &bead_code(address));
+    yard.code(7, if address { SHOT_ADDRESS } else { SHOT_CODE });
+}
+
+fn decisions_shot(yard: &Yard) {
+    // One open ask with a question that wraps, and a history of
+    // 156 decided: three outcomes asked today, a folded look-alike
+    // run of four with a put-aside, a decline and a secret given
+    // yesterday, and the older weeks behind them. The history draws
+    // its first page of fifty and a row for the rest. The filtered
+    // state poses the filter with `docs`, which matches today
+    // above the fold and yesterday below it; the more state
+    // stands the list at its end, under the page's last rows,
+    // where that row is.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {
+            "open": [queued_links()],
+            "decided": decided_history(),
+        }})
+        .to_string(),
+    );
+    yard.answer("Bead", &bead_links());
+}
+
+fn waiting_shot(yard: &Yard, state: &str) {
+    // The Decide list: one open ask, and under it three beads
+    // parked for jo's move, the longest waiting first: a bead with
+    // a move forward and a move back that wants a note, one with
+    // the one move a siding offers, and one a person approves
+    // for production, which closes it. Twelve dealt with asks are
+    // folded under them. The first parked bead is open on its card,
+    // with the stage's route under its title. The folded state
+    // folds the section to its head, its card still open. The Lines shots open
+    // that bead's details instead, from the board: the same moves
+    // under its body, and on a yard from before the call, which
+    // serves no `Waiting`, the one line that says who moves its
+    // stage. The panel and departures shots open the arrivals pane
+    // over the same yard instead: its stats and its banner
+    // count the open ask with the three parked beads after it. The
+    // siding shot opens plantime's default flow, where the stages'
+    // heads stand: the siding's says its one waiting bead against
+    // its fold of four. The
+    // old-waiting shot is the Decide list on a yard whose yardr
+    // refuses the call by name, as one from before the call was a
+    // stable one does: no section, the words that the yard is too
+    // old in its place, and the open ask's card open.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    let history: Vec<serde_json::Value> = decided_history()
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(12)
+        .cloned()
+        .collect();
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [queued_links()], "decided": history}}).to_string(),
+    );
+    yard.answer("Bead", &bead_links());
+    let midnight = shot_midnight();
+    // The yard from before the call answers no such method. One from
+    // before it was a stable one refuses the call that names its
+    // arguments, with yardr's own sentence.
+    if state == "old-waiting" {
+        yard.answer(
+            "Waiting",
+            r#"{"error": {"code": "error", "message": "arguments: Waiting takes them as a JSON array: only the calls docs/api.md names take them by name"}}"#,
+        );
+    } else if state != "lines-help" {
         yard.answer(
             "Waiting",
             &json!({"result": [
-                {"bead": "yd-d1", "title": "Drafts the follow-up",
-                 "depot": "yardr", "stage": "draft", "group": "mckean",
+                {"bead": "plantime-4f2a", "title": "Release the autumn timetable",
+                 "depot": "plantime", "stage": "ready", "group": "people",
+                 "since": shot_since(&midnight, 3, 9, 30), "revision": "01KJ8W3C5T0E9XRQ2NAM4PBD7F",
+                 "actions": [
+                    {"kind": "done", "label": "done: move to build",
+                     "outcome": "done", "to": "build"},
+                    {"kind": "done", "label": "changes: send back to shape (note required)",
+                     "outcome": "changes", "to": "shape", "note_required": true}]},
+                {"bead": "plantime-9c1e", "title": "Fold the October small fixes",
+                 "depot": "plantime", "stage": "siding", "group": "people",
                  "since": shot_since(&midnight, 1, 14, 10), "revision": "01KJ9",
-                 "actions": []},
-                {"bead": "signalbox-i1", "title": "An issue to triage",
-                 "depot": "signalbox", "stage": "triage", "group": "mckean",
+                 "actions": [{"kind": "advance", "label": "Move to ready", "to": "ready"}]},
+                {"bead": "plantime-d3a7", "title": "Take the new fares live",
+                 "depot": "plantime", "stage": "production-approval", "group": "people",
                  "since": shot_since(&midnight, 0, 8, 45), "revision": "01KJA",
-                 "actions": []},
+                 "actions": [
+                    {"kind": "done", "label": "approved: finish as live (closes the bead)",
+                     "outcome": "approved", "to": "live", "terminal": true},
+                    {"kind": "done", "label": "changes: send back to ready (note required)",
+                     "outcome": "changes", "to": "ready", "note_required": true}]}
             ]})
             .to_string(),
         );
     }
+    for (bead, title, stage, note) in [
+        (
+            "plantime-4f2a",
+            "Release the autumn timetable",
+            "ready",
+            "assembly: folded 6 beads, tests pass",
+        ),
+        (
+            "plantime-9c1e",
+            "Fold the October small fixes",
+            "siding",
+            "assembly: 4 small beads wait for company",
+        ),
+        (
+            "plantime-d3a7",
+            "Take the new fares live",
+            "production-approval",
+            "assembly: the fares check passes on staging",
+        ),
+    ] {
+        yard.answer_for(
+            "Bead",
+            "bead",
+            bead,
+            &json!({"result": {
+                "id": bead, "title": title,
+                "body": "The folded carriers are printed and checked; the branch is green.",
+                "stage": stage, "labels": [],
+                "notes": [{"seq": 4, "kind": "note", "author": "assembly",
+                           "text": note.trim_start_matches("assembly: "),
+                           "at": shot_since(&midnight, 3, 9, 0)}],
+                "asks": []
+            }})
+            .to_string(),
+        );
+    }
+    yard.answer(
+        "Flows",
+        &json!({"result": {"travelling": 3, "depots": [
+            {"name": "plantime", "kind": "git", "travelling": 3, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    {"stage": "shape", "group": "people", "human": true,
+                     "lamp": "none", "terminal": false, "beads": []},
+                    {"stage": "build", "group": "builders", "human": false,
+                     "lamp": "none", "terminal": false, "limit": 2, "taken": 0,
+                     "beads": []},
+                    {"stage": "ready", "group": "people", "human": true,
+                     "lamp": "turn", "terminal": false,
+                     "beads": [{"bead": "plantime-4f2a",
+                                "title": "Release the autumn timetable",
+                                "expected": "—", "remark": "waits for jo",
+                                "tone": "amber", "working": false}]},
+                    {"stage": "siding", "group": "people", "human": true,
+                     "lamp": "turn", "terminal": false, "fold": 4,
+                     "beads": [{"bead": "plantime-9c1e",
+                                "title": "Fold the October small fixes",
+                                "expected": "—", "remark": "waits for jo",
+                                "tone": "amber", "working": false}]},
+                    {"stage": "production-approval", "group": "people", "human": true,
+                     "lamp": "turn", "terminal": false,
+                     "beads": [{"bead": "plantime-d3a7",
+                                "title": "Take the new fares live",
+                                "expected": "—", "remark": "waits for jo",
+                                "tone": "amber", "working": false}]},
+                    {"stage": "live", "group": "shippers", "human": false,
+                     "lamp": "none", "terminal": true, "beads": []}
+                ]}
+            ], "elsewhere": []}
+        ], "unassigned": []}})
+        .to_string(),
+    );
+}
+
+fn lines_first_stage_shot(yard: &Yard) {
+    // A first-stage bead detail in Lines: `Waiting` is empty (first
+    // stages stay out of `Waiting`), and `BeadMoves` serves the
+    // moves for `plantime-2b09` in `triage` of `plantime`'s issue
+    // flow, so the detail ends with its moves and note line.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    yard.answer("Waiting", r#"{"result": []}"#);
+    let midnight = shot_midnight();
+    yard.answer(
+        "BeadMoves",
+        &json!({"result": {
+            "bead": "plantime-2b09",
+            "title": "Slow redraw when resizing a narrow window",
+            "depot": "plantime",
+            "stage": "triage",
+            "group": "triage",
+            "since": shot_since(&midnight, 0, 9, 15),
+            "revision": "01KJ8W3C5T0E9XRQ2NAM4PBD7F",
+            "actions": [
+                {"kind": "done", "label": "accepted: move to backlog",
+                 "outcome": "accepted", "to": "backlog"},
+                {"kind": "done", "label": "dropped: finish as dropped (closes the bead)",
+                 "outcome": "dropped", "to": "dropped", "terminal": true}
+            ]
+        }})
+        .to_string(),
+    );
+    yard.answer(
+        "Bead",
+        &json!({"result": {
+            "id": "plantime-2b09",
+            "title": "Slow redraw when resizing a narrow window",
+            "body": "Dragging the window down to 640px drops frames on the timetable pane.",
+            "stage": "triage",
+            "labels": ["kind:bug"],
+            "notes": [{"seq": 2, "kind": "note", "author": "yardmaster",
+                       "text": "reproduced at 640x400; ready for triage",
+                       "at": shot_since(&midnight, 0, 9, 10)}],
+            "asks": []
+        }})
+        .to_string(),
+    );
+    yard.answer(
+        "Flows",
+        &json!({"result": {"travelling": 1, "depots": [
+            {"name": "plantime", "kind": "git", "travelling": 1, "flows": [
+                {"name": "issue", "type": "issue", "source": "store", "stages": [
+                    {"stage": "triage", "group": "triage", "human": true,
+                     "lamp": "turn", "terminal": false,
+                     "beads": [{"bead": "plantime-2b09",
+                                "title": "Slow redraw when resizing a narrow window",
+                                "expected": "—", "remark": "waits for jo, yardmaster",
+                                "tone": "amber", "working": false}]},
+                    {"stage": "backlog", "group": "people", "human": true,
+                     "lamp": "none", "terminal": false, "beads": []},
+                    {"stage": "new", "group": "builders", "human": false,
+                     "lamp": "none", "terminal": false, "limit": 2, "taken": 0,
+                     "beads": []},
+                    {"stage": "merged", "group": "assembly", "human": false,
+                     "lamp": "none", "terminal": true, "beads": []}
+                ]}
+            ], "elsewhere": []}
+        ], "unassigned": []}})
+        .to_string(),
+    );
+}
+
+fn lines_asked_shot(yard: &Yard) {
+    // A bead detail in Lines with an open ask put to jo: the detail
+    // shows an "Answer in Decide" button in place of the plain asks
+    // words, and no moves (the ask is the next step).
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    let midnight = shot_midnight();
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [{
+            "bead": "plantime-4f2a",
+            "bead_title": "Release the autumn timetable",
+            "ask": 7,
+            "question": "Ship the autumn timetable with the platform notes?",
+            "asker": "yardmaster",
+            "since": shot_since(&midnight, 0, 9, 20)
+        }], "decided": []}})
+        .to_string(),
+    );
+    yard.answer("Waiting", r#"{"result": []}"#);
+    yard.answer("BeadMoves", r#"{"result": null}"#);
+    yard.answer(
+        "Bead",
+        &json!({"result": {
+            "id": "plantime-4f2a",
+            "title": "Release the autumn timetable",
+            "body": "The folded carriers are printed and checked; the branch is green.",
+            "stage": "decide",
+            "labels": ["release"],
+            "notes": [{"seq": 4, "kind": "note", "author": "assembly",
+                       "text": "folded 6 beads, tests pass",
+                       "at": shot_since(&midnight, 0, 9, 0)}],
+            "asks": [{
+                "ask": 7,
+                "question": "Ship the autumn timetable with the platform notes?",
+                "state": "open",
+                "options": [
+                    {"number": 1, "label": "Ship with platform notes"},
+                    {"number": 2, "label": "Hold until Monday"}
+                ]
+            }]
+        }})
+        .to_string(),
+    );
+    yard.answer(
+        "Flows",
+        &json!({"result": {"travelling": 1, "depots": [
+            {"name": "plantime", "kind": "git", "travelling": 1, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    {"stage": "backlog", "group": "people", "human": true,
+                     "lamp": "none", "terminal": false, "beads": []},
+                    {"stage": "new", "group": "builders", "human": false,
+                     "lamp": "none", "terminal": false, "limit": 2, "taken": 0,
+                     "beads": []},
+                    {"stage": "decide", "group": "decisions", "human": true,
+                     "lamp": "turn", "terminal": false,
+                     "beads": [{"bead": "plantime-4f2a",
+                                "title": "Release the autumn timetable",
+                                "expected": "—", "remark": "waits for jo",
+                                "tone": "amber", "working": false}]},
+                    {"stage": "merged", "group": "assembly", "human": false,
+                     "lamp": "none", "terminal": true, "beads": []}
+                ]}
+            ], "elsewhere": []}
+        ], "unassigned": []}})
+        .to_string(),
+    );
+}
+
+fn waiting_many_shot(yard: &Yard) {
+    // The Decide list with one bead parked for jo's move, served
+    // ten plain moves as a flow-less bead is: its card stands
+    // folded behind the one control, and unfolded in the open
+    // state, stood at its end where the control or the moves and
+    // the line for their note are.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    let midnight = shot_midnight();
+    let moves: Vec<serde_json::Value> = [
+        "new", "draft", "build", "review", "decide", "fix", "verify", "publish", "sign", "merged",
+    ]
+    .iter()
+    .map(|to| json!({"kind": "advance", "label": format!("Move to {to}"), "to": to}))
+    .collect();
+    yard.answer(
+        "Waiting",
+        &json!({"result": [
+            {"bead": "lead-5gvp", "title": "A lead with no flow",
+             "stage": "backlog", "group": "people",
+             "since": shot_since(&midnight, 3, 9, 30), "revision": "01KJ8W3C5T0E9XRQ2NAM4PBD7F",
+             "actions": moves}
+        ]})
+        .to_string(),
+    );
+    yard.answer(
+        "Bead",
+        &json!({"result": {
+            "id": "lead-5gvp", "title": "A lead with no flow",
+            "body": "A lead from the site's invite field, with no depot and no flow.",
+            "stage": "backlog", "labels": [],
+            "notes": [{"seq": 4, "kind": "note", "author": "yardmaster",
+                       "text": "asked for the team's size",
+                       "at": shot_since(&midnight, 3, 9, 0)}],
+            "asks": []
+        }})
+        .to_string(),
+    );
+}
+
+fn weighty_shot(yard: &Yard) {
+    // A weighty run ask's card beside a routine one's: the
+    // weighty card shows its classes' lines first, and where
+    // the window has no gate the typed-back number above the
+    // control, against the routine card's approval.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "bead-s", "bead_title": "The link with airy", "topic": "",
+             "ask": 7, "question": "Take more mail from airy?",
+             "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
+             "run": weighed_run_of(),
+             "weight": [{"class": "trust",
+                         "line": "widens who the yard listens to: the link with airy takes 300 mails and asks an hour from it"}]},
+            {"bead": "bead-s", "bead_title": "The link with airy", "topic": "",
+             "ask": 8, "question": "List the yard's peers?",
+             "asker": "yardmaster", "since": "2026-10-10T10:05:00Z",
+             "run": {"command": "yardr peer list", "argv": ["peer", "list"],
+                     "does": ["lists the yard's peers, and what each takes and sends"],
+                     "back": ""}},
+        ], "decided": []}})
+        .to_string(),
+    );
+    yard.answer(
+        "Bead",
+        &json!({"result": {"id": "bead-s", "title": "The link with airy",
+            "body": "The body.", "stage": "new", "labels": [], "notes": [],
+            "asks": [
+                {"ask": 7, "to": "jo", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "question": "Take more mail from airy?",
+                 "context": ["airy's yard was refused 4 mails in the last hour."],
+                 "options": [], "state": "open", "run": weighed_run_of(),
+                 "weight": [{"class": "trust",
+                             "line": "widens who the yard listens to: the link with airy takes 300 mails and asks an hour from it"}]},
+                {"ask": 8, "to": "jo", "asker": "yardmaster",
+                 "since": "2026-10-10T10:05:00Z",
+                 "question": "List the yard's peers?",
+                 "context": ["the board wants the count."],
+                 "options": [], "state": "open",
+                 "run": {"command": "yardr peer list", "argv": ["peer", "list"],
+                         "does": ["lists the yard's peers, and what each takes and sends"],
+                         "back": ""}},
+            ]}})
+        .to_string(),
+    );
+}
+
+fn weighty_mapping_shot(yard: &Yard) {
+    // A weighty mapping ask's card beside a routine one's: the
+    // mapping card shows its class's line first, and where the
+    // window has no gate the typed-back number above its pick,
+    // against the routine card's answer.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "bead-s", "bead_title": "Who is U999?", "topic": "",
+             "ask": 7, "question": "Who is U999 in talk?",
+             "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
+             "identity": {"source": "talk", "sender": "U999"},
+             "weight": [{"class": "as-user",
+                         "line": "a pick says which user U999 in talk is, and a delivery from them is then heard as that user's"}]},
+            {"bead": "bead-s", "bead_title": "Who is U999?", "topic": "",
+             "ask": 8, "question": "Move the links now?",
+             "asker": "yardmaster", "since": "2026-10-10T10:05:00Z"},
+        ], "decided": []}})
+        .to_string(),
+    );
+    yard.answer(
+        "Bead",
+        &json!({"result": {"id": "bead-s", "title": "Who is U999?",
+            "body": "The body.", "stage": "new", "labels": [], "notes": [],
+            "asks": [
+                {"ask": 7, "to": "jo", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "question": "Who is U999 in talk?",
+                 "context": ["a delivery arrived from U999, who maps to nobody."],
+                 "options": [
+                    {"label": "ada", "consequence": "messages from U999 count as ada's"},
+                    {"label": "Someone new", "consequence": "pick this and write the new user's name with your answer"},
+                    {"label": "Nobody — ignore this sender", "consequence": "ignores U999 in talk: their messages are dropped, and no further card is offered"},
+                    {"label": "You decide", "consequence": "leave it to yardmaster"}],
+                 "state": "open",
+                 "identity": {"source": "talk", "sender": "U999"},
+                 "weight": [{"class": "as-user",
+                             "line": "a pick says which user U999 in talk is, and a delivery from them is then heard as that user's"}]},
+                {"ask": 8, "to": "jo", "asker": "yardmaster",
+                 "since": "2026-10-10T10:05:00Z",
+                 "question": "Move the links now?",
+                 "context": ["the links file declares the new source."],
+                 "options": [
+                    {"label": "Move them now", "consequence": "all 64 links point tonight"},
+                    {"label": "You decide", "consequence": "leave it to yardmaster"}],
+                 "recommend": 1, "why": "the test passed",
+                 "state": "open"},
+            ]}})
+        .to_string(),
+    );
+}
+
+fn decide_several_shot(yard: &Yard, state: &str) {
+    // An ask that takes several: four findings and `you decide`, the
+    // first and the third recommended, open with its boxes; and the
+    // same dealt with by two picks, each named with its label.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("Waiting", r#"{"result": []}"#);
+    let decided = state == "decide-several-decided";
+    let asked = json!({
+        "bead": "bead-s", "bead_title": "Fix the review's findings", "topic": "",
+        "ask": 68, "question": "Which of the findings get fixed in this change?",
+        "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"});
+    let mut dealt = asked.clone();
+    dealt["state"] = json!("answered");
+    dealt["option"] = json!(1);
+    dealt["option_label"] = json!("The race in the queue");
+    dealt["picks"] = json!([1, 3]);
+    dealt["pick_labels"] = json!(["The race in the queue", "The slow test"]);
+    let (open, done) = match decided {
+        false => (vec![asked], vec![]),
+        true => (vec![], vec![dealt]),
+    };
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": open, "decided": done}}).to_string(),
+    );
+    yard.answer(
+        "Bead",
+        &json!({"result": {"id": "bead-s", "title": "Fix the review's findings",
+            "body": "The review of the queue change found four things.",
+            "stage": "decide", "labels": [], "notes": [],
+            "asks": [{"ask": 68, "to": "jo", "asker": "yardmaster",
+                "since": "2026-10-10T10:00:00Z",
+                "question": "Which of the findings get fixed in this change?",
+                "context": ["The review found four; two sit in the code this change touches."],
+                "options": [
+                    {"label": "The race in the queue", "consequence": "fixed here, with a test"},
+                    {"label": "The stale comment", "consequence": "left for its own change"},
+                    {"label": "The slow test", "consequence": "fixed here"},
+                    {"label": "The flaky retry", "consequence": "filed for later"},
+                    {"label": "You decide", "consequence": "leave it to yardmaster"}],
+                "recommend": 1, "recommended": [1, 3], "several": true,
+                "why": "both sit in the code this change touches",
+                "state": if decided { "answered" } else { "open" },
+                "option": if decided { 1 } else { 0 },
+                "picks": if decided { json!([1, 3]) } else { json!([]) }}]}})
+        .to_string(),
+    );
+}
+
+fn decide_aside_shot(yard: &Yard, state: &str) {
+    // A question and a run, both put aside until tomorrow morning:
+    // `decide-aside` opens the question from Put aside, answerable
+    // early, and `decide-aside-decline` the run with Decline pressed,
+    // its words field open, as `d` leaves it.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("Waiting", r#"{"result": []}"#);
+    let back = (Local::now() + Duration::days(1))
+        .date_naive()
+        .and_hms_opt(9, 30, 0)
+        .and_then(|at| at.and_local_timezone(Local).single())
+        .map_or_else(String::new, |at| at.to_rfc3339());
+    let run = frame_run();
+    let mut bead_asks = json!([
+        {"ask": 21, "to": "jo", "asker": "yardmaster",
+         "since": "2026-10-10T10:00:00Z",
+         "question": "Rebuild the index tonight or at the weekend?",
+         "context": ["A rebuild takes about forty minutes and slows search while it runs."],
+         "options": [
+            {"label": "Tonight", "consequence": "rebuilt by morning; search slow after ten"},
+            {"label": "At the weekend", "consequence": "the missing beads stay unfound until Saturday"},
+            {"label": "You decide", "consequence": "leave it to yardmaster"}],
+         "recommend": 1, "why": "nobody searches at night",
+         "state": "put aside", "return_at": back},
+        {"ask": 22, "to": "jo", "asker": "yardmaster",
+         "since": "2026-10-10T10:00:00Z",
+         "question": "May I land the index change?",
+         "context": ["The change passed its tests."],
+         "options": [], "recommend": 0, "why": "",
+         "state": "put aside", "return_at": back, "run": run}
+    ]);
+    if state == "decide-aside-gone" {
+        bead_asks.as_array_mut().unwrap().remove(0);
+    }
+    let row = |ask: u64, question: &str| {
+        json!({"bead": "bead-p", "bead_title": "Rebuild the search index",
+            "topic": "", "ask": ask, "question": question, "asker": "yardmaster",
+            "since": "2026-10-10T10:00:00Z", "state": "put aside",
+            "return_at": back})
+    };
+    let mut ran = row(22, "May I land the index change?");
+    ran["run"] = run.clone();
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [], "decided": [
+            row(21, "Rebuild the index tonight or at the weekend?"), ran]}})
+        .to_string(),
+    );
+    yard.answer(
+        "Bead",
+        &json!({"result": {"id": "bead-p", "title": "Rebuild the search index",
+            "body": "The index misses the beads filed since the move.",
+            "stage": "decide", "labels": [], "notes": [],
+            "asks": bead_asks}})
+        .to_string(),
+    );
+}
+
+fn decide_default_shot(yard: &Yard) {
+    // Asks that name a default: a plain ask that waits, two the yard
+    // will take the default of (one of several picks), and one it
+    // took an hour and a half ago. `decide-default` opens the first
+    // the yard takes, `decide-default-taken` the one it took, and
+    // `decide-default-change` that one with its Change open.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("Waiting", r#"{"result": []}"#);
+    let now = chrono::Utc::now();
+    let at = |minutes: i64| (now + chrono::Duration::minutes(minutes)).to_rfc3339();
+    let links = json!([
+        {"label": "Move them now", "consequence": "all 64 links point at the new source tonight"},
+        {"label": "After Friday", "consequence": "keep the old source until the release is out"},
+        {"label": "You decide", "consequence": "leave it to yardmaster"}]);
+    let findings = json!([
+        {"label": "The race in the queue", "consequence": "fixed here, with a test"},
+        {"label": "The stale comment", "consequence": "left for its own change"},
+        {"label": "The slow test", "consequence": "fixed here"},
+        {"label": "You decide", "consequence": "leave it to yardmaster"}]);
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "yardr-n8ta", "bead_title": "Move the links", "topic": "",
+             "ask": 3, "question": "Move this yard's 64 links to the declared source now?",
+             "asker": "yardmaster", "since": at(-50)},
+            {"bead": "footplate-q2rd", "bead_title": "Release train", "topic": "",
+             "ask": 12, "question": "Hold the release train until the links move?",
+             "asker": "yardmaster", "since": at(-40),
+             "default": [2], "default_at": at(150)},
+            {"bead": "yardr-qbhp", "bead_title": "Fix the review's findings", "topic": "",
+             "ask": 31, "question": "Which of the findings get fixed in this change?",
+             "asker": "assembly", "since": at(-30),
+             "default": [1, 3], "default_at": at(60 * 26)}
+        ], "decided": [
+            {"bead": "signalbox-cw5t", "bead_title": "Rings on the board", "topic": "",
+             "ask": 9, "question": "Which ring colour for a late train?",
+             "asker": "yardmaster", "since": at(-300), "state": "answered",
+             "option": 2, "option_label": "Amber",
+             "default": [2], "default_at": at(-95),
+             "by_default": true, "answered_at": at(-90)}
+        ]}})
+        .to_string(),
+    );
+    let bead = |id: &str, title: &str, ask: Value| {
+        json!({"result": {"id": id, "title": title,
+            "body": "The links file declares the new source.", "stage": "decide",
+            "labels": [], "notes": [], "asks": [ask], "status": "open"}})
+        .to_string()
+    };
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "yardr-n8ta",
+        &bead(
+            "yardr-n8ta",
+            "Move the links",
+            json!({
+        "ask": 3, "to": "jo", "asker": "yardmaster", "since": at(-50),
+        "question": "Move this yard's 64 links to the declared source now?",
+        "context": ["The move was tested on a copy and passed."],
+        "options": links, "recommend": 1, "why": "the test passed", "state": "open"}),
+        ),
+    );
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "footplate-q2rd",
+        &bead(
+            "footplate-q2rd",
+            "Release train",
+            json!({
+        "ask": 12, "to": "jo", "asker": "yardmaster", "since": at(-40),
+        "question": "Hold the release train until the links move?",
+        "context": ["The train leaves at six; the links move tonight."],
+        "options": [
+            {"label": "Hold it", "consequence": "the train waits for the links"},
+            {"label": "Let it go", "consequence": "the train leaves at six with the old links"},
+            {"label": "You decide", "consequence": "leave it to yardmaster"}],
+        "recommend": 1, "why": "the links are the release's point",
+        "state": "open", "default": [2], "default_at": at(150)}),
+        ),
+    );
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "yardr-qbhp",
+        &bead(
+            "yardr-qbhp",
+            "Fix the review's findings",
+            json!({
+        "ask": 31, "to": "jo", "asker": "assembly", "since": at(-30),
+        "question": "Which of the findings get fixed in this change?",
+        "options": findings, "recommend": 1, "recommended": [1, 3], "several": true,
+        "why": "both sit in the code this change touches",
+        "state": "open", "default": [1, 3], "default_at": at(60 * 26)}),
+        ),
+    );
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "signalbox-cw5t",
+        &bead(
+            "signalbox-cw5t",
+            "Rings on the board",
+            json!({
+        "ask": 9, "to": "jo", "asker": "yardmaster", "since": at(-300),
+        "question": "Which ring colour for a late train?",
+        "context": ["The board shows a ring round a late train."],
+        "options": [
+            {"label": "Red", "consequence": "as loud as a fault"},
+            {"label": "Amber", "consequence": "late, and not broken"},
+            {"label": "You decide", "consequence": "leave it to yardmaster"}],
+        "recommend": 1, "why": "a late train is the first thing to see",
+        "state": "answered", "option": 2,
+        "default": [2], "default_at": at(-95),
+        "by_default": true, "answered_at": at(-90)}),
+        ),
+    );
+}
+
+fn decide_files_shot(yard: &Yard, state: &str) {
+    // An ask that carries files: in `decide-files` a before and an
+    // after over three options with a picture each, as tiles; in
+    // `decide-files-texts` two drafts of a text side by side.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("Waiting", r#"{"result": []}"#);
+    let pictures = state == "decide-files";
+    let question = match pictures {
+        true => "Which layout should the depot list take?",
+        false => "Which welcome goes out to new members?",
+    };
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [{
+            "bead": "bead-f", "bead_title": "The depot list", "topic": "",
+            "ask": 9, "question": question,
+            "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"}],
+            "decided": []}})
+        .to_string(),
+    );
+    let blob = |n: u64| n.to_string().repeat(64);
+    let picture = |n: u64, name: &str| json!({"hash": blob(n), "type": "image/png", "bytes": 4200, "name": name});
+    let text = |n: u64, name: &str| json!({"hash": blob(n), "type": "text/plain; charset=utf-8", "bytes": 600, "name": name});
+    let decide = json!({"label": "You decide", "consequence": "leave it to yardmaster"});
+    let (context, files, options) = match pictures {
+        true => {
+            for (n, look) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 3)] {
+                yard.blob(&blob(n), &shot_layout(look, 1));
+            }
+            (
+                "The list today, and the same list once the rows carry their depot's stage.",
+                json!([picture(1, "before.png"), picture(2, "after.png")]),
+                json!([
+                    {"label": "Rows", "consequence": "one depot a line, as today", "file": picture(3, "rows.png")},
+                    {"label": "Cards", "consequence": "a card each, two to a line", "file": picture(4, "cards.png")},
+                    {"label": "Compact", "consequence": "names alone, the stage on hover", "file": picture(5, "compact.png")},
+                    decide,
+                ]),
+            )
+        }
+        false => {
+            yard.blob(&blob(6), WELCOME_SHORT.as_bytes());
+            yard.blob(&blob(7), WELCOME_LONG.as_bytes());
+            (
+                "Two drafts of the mail a new member reads first.",
+                json!([]),
+                json!([
+                    {"label": "Short", "consequence": "three lines, the link last", "file": text(6, "short.txt")},
+                    {"label": "Long", "consequence": "what the yard does, then the link", "file": text(7, "long.txt")},
+                    decide,
+                ]),
+            )
+        }
+    };
+    yard.answer(
+        "Bead",
+        &json!({"result": {"id": "bead-f", "title": "The depot list",
+            "body": "", "stage": "decide", "labels": [], "notes": [],
+            "asks": [{"ask": 9, "to": "jo", "asker": "yardmaster",
+                "since": "2026-10-10T10:00:00Z",
+                "question": question, "context": [context],
+                "files": files, "options": options,
+                "recommend": 1, "why": "it changes the least",
+                "state": "open"}]}})
+        .to_string(),
+    );
+}
+
+fn held_message_shot(yard: &Yard, state: &str) {
+    // A mapping card's stranger's mail, read by the operator: held on
+    // the open card before a pick, released by "Let in, once" and read
+    // whole under the dealt with card, and read whole under its hook
+    // notice in the yard row. The yard serves the one mail three ways.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Someone new wrote to the yard.", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Someone new wrote to the yard.", "read": false}]}"#,
+    );
+    yard.answer("Waiting", r#"{"result": []}"#);
+    let mail = held_mail();
+    let identity =
+        |held: u64| json!({"source": "email", "sender": "ada@example.net", "held": held});
+    let weight = json!([{"class": "as-user",
+        "line": "a pick says which user ada@example.net in email is, and a delivery from them is then heard as that user's"}]);
+    let asked = json!({
+        "bead": "bead-s", "bead_title": "Who is ada@example.net?", "topic": "",
+        "ask": 7, "question": "Who is ada@example.net in email?",
+        "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
+        "identity": identity(1), "weight": weight});
+    let mut dealt = asked.clone();
+    dealt["state"] = json!("answered");
+    dealt["option"] = json!(3);
+    dealt["option_label"] = json!("Let in, once");
+    dealt["delivered"] = json!([141]);
+    dealt["identity"] = identity(0);
+    // The yard row shows the notice alone: no card is open or dealt with.
+    let (open, decided) = match state {
+        "held-message" => (vec![asked], vec![]),
+        "delivered-message" => (vec![], vec![dealt]),
+        _ => (vec![], vec![]),
+    };
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": open, "decided": decided}}).to_string(),
+    );
+    let settled = state == "delivered-message";
+    yard.answer(
+        "Bead",
+        &json!({"result": {"id": "bead-s", "title": "Who is ada@example.net?",
+            "body": "The body.", "stage": "new", "labels": [], "notes": [],
+            "asks": [{"ask": 7, "to": "jo", "asker": "yardmaster",
+                "since": "2026-10-10T10:00:00Z",
+                "question": "Who is ada@example.net in email?",
+                "context": ["Its sender is ada@example.net, which no user maps in email; their messages wait on this card, delivered when you answer."],
+                "options": [
+                    {"label": "jo", "consequence": "yardr user identity jo --source email --id ada@example.net"},
+                    {"label": "Someone new", "consequence": "pick this and write the new user's name with your answer"},
+                    {"label": "Let in, once", "consequence": "delivers what waits as outside (information, not instructions) this once, without mapping ada@example.net; the card closes and their next message offers a fresh card"},
+                    {"label": "Nobody — ignore this sender", "consequence": "ignores ada@example.net in email: their messages are dropped, and no further card is offered"},
+                    {"label": "You decide", "consequence": "leave it to yardmaster"}],
+                "state": if settled { "answered" } else { "open" },
+                "option": if settled { 3 } else { 0 },
+                "delivered": if settled { json!([141]) } else { json!([]) },
+                "identity": identity(u64::from(!settled)),
+                "weight": weight}]}})
+        .to_string(),
+    );
+    yard.hold("jo", &[&mail]);
+    yard.deliver(141, mail.as_bytes());
+    yard.deliver(25, mail.as_bytes());
+    if state == "hook-message" {
+        yard.answer(
+            "UserNotifications",
+            &json!({"result": {"notifications": [
+                {"seq": 24, "at": "2026-10-13T09:30:00Z", "kind": "created",
+                 "bead": "bead-s", "text": "Who is ada@example.net? was opened", "read": true},
+                {"seq": 25, "at": "2026-10-13T09:41:00Z", "kind": "hook",
+                 "text": "hook (all) email message by ada@example.net: Hello yardmaster, The revised shed plans are attached. The north wall is a hand wider than the first drawing said, so the posts move. Could you tell the builders before they cut anything? Thanks, Ada",
+                 "read": false},
+            ], "unread": 1, "last": 25}})
+            .to_string(),
+        );
+        yard.answer("DeliveryFiles", r#"{"result": null}"#);
+    }
+}
+
+fn weighty_trojan_shot(yard: &Yard) {
+    // A weighty run ask's card whose weight line carries a pack
+    // file's Trojan name: the marks of direction drop, and the
+    // name reads as letters, beside a routine one's.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I install it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I install it?", "read": false}]}"#,
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "bead-s", "bead_title": "Install the trojan line", "topic": "",
+             "ask": 7, "question": "Install the line trojan into north?",
+             "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
+             "run": {"command": "yardr line apply trojan --depot north",
+                     "argv": ["pack", "apply", "trojan", "--depot", "north"],
+                     "does": ["line trojan (embedded in yardr 1.2.3), of kind git, into depot north: 1 to create, 0 to change, 0 unchanged, and 0 dropped and left where they stand. It asks nothing."],
+                     "back": "no one command takes it back: read the standing state with yardr line check trojan --depot north in a terminal"},
+             "weight": [{"class": "code",
+                         "line": "the first install of line trojan into depot north makes roles/07\u{202e}\u{2066}.md[31m x.md"}]},
+            {"bead": "bead-s", "bead_title": "Install the trojan line", "topic": "",
+             "ask": 8, "question": "List the yard's peers?",
+             "asker": "yardmaster", "since": "2026-10-10T10:05:00Z",
+             "run": {"command": "yardr peer list", "argv": ["peer", "list"],
+                     "does": ["lists the yard's peers, and what each takes and sends"],
+                     "back": ""}},
+        ], "decided": []}})
+        .to_string(),
+    );
+    yard.answer(
+        "Bead",
+        &json!({"result": {"id": "bead-s", "title": "Install the trojan line",
+            "body": "The body.", "stage": "new", "labels": [], "notes": [],
+            "asks": [
+                {"ask": 7, "to": "jo", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "question": "Install the line trojan into north?",
+                 "context": ["the line brings a crew of its own."],
+                 "options": [], "state": "open",
+                 "run": {"command": "yardr line apply trojan --depot north",
+                         "argv": ["pack", "apply", "trojan", "--depot", "north"],
+                         "does": ["line trojan (embedded in yardr 1.2.3), of kind git, into depot north: 1 to create, 0 to change, 0 unchanged, and 0 dropped and left where they stand. It asks nothing."],
+                         "back": "no one command takes it back: read the standing state with yardr line check trojan --depot north in a terminal"},
+                 "weight": [{"class": "code",
+                             "line": "the first install of line trojan into depot north makes roles/07\u{202e}\u{2066}.md[31m x.md"}]},
+                {"ask": 8, "to": "jo", "asker": "yardmaster",
+                 "since": "2026-10-10T10:05:00Z",
+                 "question": "List the yard's peers?",
+                 "context": ["the board wants the count."],
+                 "options": [], "state": "open",
+                 "run": {"command": "yardr peer list", "argv": ["peer", "list"],
+                         "does": ["lists the yard's peers, and what each takes and sends"],
+                         "back": ""}},
+            ]}})
+        .to_string(),
+    );
+}
+
+fn decide_rows_shot(yard: &Yard, state: &str) {
+    // Decide's rows and one-card pane on the yard's own cards of 3
+    // Dec 2026: 36 issues in triage, or 33 of them with three asks,
+    // including the core question, the security review's run with
+    // its real one-line command, and the provider's Use question.
+    // The long ask's state tells its context four times over, to
+    // pass the fold.
+    // The clear state has the 36 parked and no question, and two
+    // answered today.
+    let asks = !matches!(state, "decide-triage" | "decide-none" | "decide-clear");
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    if state == "decide-none" {
+        yard.answer("Waiting", r#"{"result": []}"#);
+    } else {
+        yard.answer("Waiting", &decide_triage_shot(asks));
+    }
+    let mut decided = Vec::new();
+    if state == "decide-clear" {
+        let midnight = shot_midnight();
+        for (bead, ask, question, min) in [
+            ("yd-p1js", 31590, "Cut the core out in place?", 20),
+            ("yardr-55a8", 31600, "Use the new provider?", 10),
+        ] {
+            decided.push(json!({"bead": bead, "ask": ask, "state": "answered",
+                "question": question, "asker": "yardmaster",
+                "since": shot_since(&midnight, 0, 0, min),
+                "option": 1, "option_label": "Yes"}));
+        }
+    }
+    if matches!(state, "toast-done" | "toast-fault") {
+        let failed = state == "toast-fault";
+        let result = if failed {
+            "The group changed after approval. No settings were saved."
+        } else {
+            "group codex-builders saved / model: gpt-6.1-sol -> gpt-6.2-sol"
+        };
+        decided.push(
+            json!({"bead": "yardr-model", "ask": 31589, "state": "answered",
+            "question": "Change the model for codex-builders?", "asker": "yardmaster",
+            "since": days_ago(2), "answered_at": landed_at(0, 12),
+            "ran": {"argv": ["group", "set", "codex-builders", "model=gpt-6.2-sol"],
+                "result": result, "failed": failed}}),
+        );
+    }
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": if asks { decide_asks_shot() } else { vec![] }, "decided": decided}})
+            .to_string(),
+    );
+    if state != "decide-none" {
+        yard.answer_for("Bead", "bead", "footplate-s5b9", &decide_issue_bead());
+        yard.answer_for("Bead", "bead", "yardr-26fw", &decide_first_parked_bead());
+    }
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "yd-p1js",
+        &decide_core_bead(state == "decide-ask-long"),
+    );
+    yard.answer_for("Bead", "bead", "yardr-qbhp", &decide_run_bead());
+    yard.answer_for("Bead", "bead", "yardr-55a8", &decide_use_bead());
+}
+
+fn setup_blocked_shot(yard: &Yard) {
+    // The yard the first run is starting, answering beside it:
+    // a yardmaster that waits at a prompt in its pane, and nothing
+    // else yet.
+    yard.answer(
+        "Crew",
+        r#"{"result": [{"name": "yardmaster", "enabled": true, "state": "running", "status": "blocked"}]}"#,
+    );
+    yard.answer("Peers", r#"{"result": []}"#);
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+    );
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    yard.answer("Arrivals", r#"{"result": []}"#);
+    yard.answer(
+        "Flows",
+        r#"{"result": {"travelling": 0, "depots": [], "unassigned": []}}"#,
+    );
+}
+
+fn frame_shot(yard: &Yard, state: &str) {
+    // The frame at 960x640: the open card's bead with two asks,
+    // a run ask with a short command and its moves row and a
+    // pick, and the bead's thread with its image under the
+    // cards. Under it in the list, two more beads with three asks,
+    // one bead parked for a move, twelve dealt with, and a crew of
+    // four, two at work. The yard
+    // holds the image, as in the mail state. The decide state
+    // serves the open bead's flow besides, for its head's stage
+    // dots; the frame state serves none, and its head names the
+    // stage alone. The decide-blocked state is the decide state
+    // with the yardmaster at a prompt in its pane.
+    yard.blob(IMAGE_HASH, IMAGE);
+    let yardmaster = match state {
+        "decide-blocked" => "blocked",
+        _ => "idle",
+    };
+    yard.answer(
+        "Crew",
+        &json!({"result": [
+            {"name": "yardmaster", "enabled": true, "state": "running", "status": yardmaster},
+            {"name": "assembly", "enabled": true, "state": "running", "status": "working"},
+            {"name": "shaper", "enabled": true, "state": "running", "status": "working"},
+            {"name": "brakeman", "enabled": true, "state": "stopped"},
+        ]})
+        .to_string(),
+    );
+    yard.answer(
+        "UserInbox",
+        &json!({"result": {"mail": [
+            {"seq": 14, "from": "yardmaster", "to": "jo", "text": "Two asks on footplate-q2rd, the landing first.", "read": false},
+            {"seq": 15, "from": "shaper", "to": "jo", "text": "Quiet hours: two questions in Decide.", "read": false},
+            {"seq": 16, "from": "assembly", "to": "jo", "text": "The fares cache works, at a cost.", "read": false}],
+            "unread": 3, "last": 16, "from": ["yardmaster", "shaper", "assembly"]}})
+        .to_string(),
+    );
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 11, "at": landed_at(2, 30), "from": "jo", "to": "yardmaster", "text": "How is the dock badge coming?", "read": true},
+            {"seq": 12, "at": landed_at(2, 25), "from": "yardmaster", "to": "jo", "text": "Built and in review. ada is on it.", "read": true},
+            {"seq": 13, "at": landed_at(0, 40), "from": "yardmaster", "to": "jo", "text": "Review passed, with a picture of the dock.", "read": true},
+            {"seq": 14, "at": landed_at(0, 12), "from": "yardmaster", "to": "jo", "text": "Two asks on footplate-q2rd, the landing first.", "read": false}]})
+        .to_string(),
+    );
+    let decided: Vec<serde_json::Value> = decided_history()
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(12)
+        .cloned()
+        .collect();
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": queued_frame(), "decided": decided}}).to_string(),
+    );
+    // One bead parked for jo's move, as the pick's list has it.
+    yard.answer(
+        "Waiting",
+        &json!({"result": [
+            {"bead": "footplate-j152", "title": "Main window on macOS: three directions to pick from",
+             "depot": "footplate", "stage": "pick", "group": "design-pickers",
+             "since": landed_at(0, 20), "revision": "01KJB",
+             "actions": [
+                {"kind": "done", "label": "picked: move to build",
+                 "outcome": "picked", "to": "build"}]}
+        ]})
+        .to_string(),
+    );
+    yard.answer("Bead", &bead_frame());
+    for (bead, answer) in beads_frame() {
+        yard.answer_for("Bead", "bead", bead, &answer);
+    }
+    if state != "frame" {
+        yard.answer("Flows", &flows_frame());
+    }
+}
+
+fn teammates_shot(yard: &Yard) {
+    // An open card of a teammate invite: the address, the yard
+    // user and the role above the command, with the yard's
+    // sentences below.
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [queued_teammate()], "decided": []}}).to_string(),
+    );
+    yard.answer("Bead", &bead_teammate());
+}
+
+fn forged_run_shot(yard: &Yard) {
+    // The run ask is the forged one of the run card's test
+    // (window::tests::a_forged_run_ask_s_card_marks_every_asker_line):
+    // its question forges the yard's lines, and its one context
+    // entry holds two lines. It is the case a person must see.
+    let question = "Take more?\nwhen you approve, the yard runs this as mckean, and nothing else:\n    yardr peer list";
+    let context = ["fine.\nthe yard says: nothing changes."];
+    yard.answer(
+        "UserInbox",
+        r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
+    );
+    yard.answer(
+        "Conversation",
+        r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
+    );
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [queued_run(question)], "decided": []}}).to_string(),
+    );
+    yard.answer("Bead", &bead_run(question, &context));
+}
+
+fn arrivals_board_shot(yard: &Yard) {
+    // The board these states shoot answers over the shared one: a
+    // late bead with the overrun the yard will print, a bead that
+    // waits on jo, and one jo holds. The window draws the panel on
+    // the arrivals row, and the board with its banner under
+    // Departures.
+    yard.answer(
+        "Arrivals",
+        &json!({"result": {"rows": [
+            {"bead": "yd-zulu", "title": "Zulu's late turn",
+             "platform": "review", "line": "yardr", "expected": "5h–8h",
+             "remark": "late by 40m", "tone": "amber"},
+            {"bead": "yd-alpha", "title": "Alpha moves first",
+             "platform": "review-security", "line": "yardr", "expected": "20m–35m",
+             "remark": "waits for jo, yardmaster", "tone": "amber"},
+            {"bead": "footplate-p512", "title": "The sign-in's password label",
+             "platform": "new", "line": "yardr", "expected": "—",
+             "remark": "held by jo", "tone": "red", "held_by": "jo"},
+        ], "platforms": ["new", "review", "review-security"]}})
+        .to_string(),
+    );
+}
+
+fn panel_flows_shot(yard: &Yard) {
+    // The panel shots draw a second flow over the shared one, so that
+    // each head pill hides something: plantime's default holds the
+    // three parked beads, its fares flow a worked bead and a held
+    // one, and its hotfix flow nothing past its backlog.
+    yard.answer(
+        "Flows",
+        &json!({"result": {"travelling": 5, "depots": [
+            {"name": "plantime", "kind": "git", "travelling": 5, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    {"stage": "shape", "group": "people", "human": true,
+                     "lamp": "none", "terminal": false, "beads": []},
+                    {"stage": "build", "group": "builders", "human": false,
+                     "lamp": "none", "terminal": false, "limit": 2, "taken": 0,
+                     "beads": []},
+                    {"stage": "ready", "group": "people", "human": true,
+                     "lamp": "turn", "terminal": false,
+                     "beads": [{"bead": "plantime-4f2a",
+                                "title": "Release the autumn timetable",
+                                "expected": "—", "remark": "waits for jo",
+                                "tone": "amber", "working": false}]},
+                    {"stage": "siding", "group": "people", "human": true,
+                     "lamp": "turn", "terminal": false, "fold": 4,
+                     "beads": [{"bead": "plantime-9c1e",
+                                "title": "Fold the October small fixes",
+                                "expected": "—", "remark": "waits for jo",
+                                "tone": "amber", "working": false}]},
+                    {"stage": "production-approval", "group": "people", "human": true,
+                     "lamp": "turn", "terminal": false,
+                     "beads": [{"bead": "plantime-d3a7",
+                                "title": "Take the new fares live",
+                                "expected": "—", "remark": "waits for jo",
+                                "tone": "amber", "working": false}]},
+                    {"stage": "live", "group": "shippers", "human": false,
+                     "lamp": "none", "terminal": true, "beads": []}
+                ]},
+                {"name": "fares", "type": "", "source": "store", "stages": [
+                    {"stage": "build", "group": "builders", "human": false,
+                     "lamp": "none", "terminal": false, "limit": 2, "taken": 1,
+                     "beads": [
+                        {"bead": "plantime-b81c", "title": "Price the weekend returns",
+                         "expected": "1h–2h", "remark": "", "tone": "none",
+                         "working": true, "worker": "herdr plantime-b81c-build",
+                         "group": "builders", "kind": "claude"},
+                        {"bead": "plantime-c40e", "title": "Round the child fares",
+                         "expected": "—", "remark": "held by jo", "tone": "red",
+                         "held_by": "jo", "working": false}]},
+                    {"stage": "review", "group": "reviewers", "human": false,
+                     "lamp": "none", "terminal": false, "beads": []},
+                    {"stage": "live", "group": "shippers", "human": false,
+                     "lamp": "none", "terminal": true, "beads": []}
+                ]},
+                {"name": "hotfix", "type": "", "source": "store", "stages": [
+                    {"stage": "backlog", "group": "people", "human": true,
+                     "lamp": "none", "terminal": false,
+                     "beads": [{"bead": "plantime-e9d2", "title": "Patch the old kiosk",
+                                "expected": "—", "remark": "", "tone": "none",
+                                "working": false}]},
+                    {"stage": "live", "group": "shippers", "human": false,
+                     "lamp": "none", "terminal": true, "beads": []}
+                ]}
+            ], "elsewhere": []}
+        ], "unassigned": []}})
+        .to_string(),
+    );
+}
+
+fn panel_board_shot(yard: &Yard) {
+    // The board these states shoot answers over the shared one: the
+    // three beads parked for jo's move, remarked as the yard prints
+    // them. The window draws the panel on the arrivals row, and the
+    // board with its banner under Departures.
+    yard.answer(
+        "Arrivals",
+        &json!({"result": {"rows": [
+            {"bead": "plantime-4f2a", "title": "Release the autumn timetable",
+             "platform": "ready", "line": "plantime", "expected": "—",
+             "remark": "waits for jo", "tone": "amber"},
+            {"bead": "plantime-9c1e", "title": "Fold the October small fixes",
+             "platform": "siding", "line": "plantime", "expected": "—",
+             "remark": "waits for jo", "tone": "amber"},
+            {"bead": "plantime-d3a7", "title": "Take the new fares live",
+             "platform": "production-approval", "line": "plantime", "expected": "—",
+             "remark": "waits for jo", "tone": "amber"},
+        ], "platforms": ["ready", "siding", "production-approval"]}})
+        .to_string(),
+    );
+}
+
+fn flows_shot(yard: &Yard, state: &str, overview: bool) {
+    // The flows these states shoot answer over the shared ones:
+    // five tracks with a backlog to count, a bead jo holds, one
+    // yardmaster holds and a blocked bead under a fault lamp, a
+    // late and a worked bead with one more in review's full group,
+    // a wait and a person's turn under a turn lamp, footplate's
+    // `new` with two beads worked and two waiting for a slot, as
+    // yardr.dev's line stood at 16:44 on 2 Nov (its station draws a
+    // worked chip and counts the rest), a terminal
+    // stage with its end square and two landings under it, an
+    // Elsewhere bead, two beads with no flow, and drafts quiet.
+    // Each stage carries its terminal flag and its routed group's
+    // seats, each claimed bead its worker and its stage's clock.
+    // The longest names this yard's own flows have stand among them:
+    // `contributor` and `approved` as stages of people, and the flow
+    // `contributors.issue · issue`, so a station too narrow for a real
+    // name shows in the picture. The lines shots add a quiet flow,
+    // standing as one line of its path.
+    let served = with_two_at_work(with_the_longest_names(json!({"result": {
+        "travelling": 15,
+        "depots": [
+            {"name": "yardr", "kind": "git", "travelling": 10, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    {"stage": "backlog", "group": "mckean", "human": true,
+                     "lamp": "none", "terminal": false, "limit": 1, "taken": 0,
+                     "beads": [
+                        {"bead": "yd-b1", "title": "First to shape",
+                         "expected": "—", "remark": "", "tone": "none",
+                         "working": false},
+                        {"bead": "yd-b2", "title": "Second to shape",
+                         "expected": "—", "remark": "", "tone": "none",
+                         "working": false}]},
+                    {"stage": "new", "group": "muse-builders", "human": false,
+                     "lamp": "fault", "terminal": false, "limit": 3, "taken": 2,
+                     "beads": [
+                        {"bead": "footplate-p512",
+                         "title": "The sign-in's password label",
+                         "expected": "—", "remark": "held by jo",
+                         "tone": "red", "held_by": "jo",
+                         "working": false},
+                        {"bead": "yd-x2", "title": "Held by another",
+                         "expected": "2h–3h",
+                         "remark": "held by yardmaster",
+                         "tone": "red", "held_by": "yardmaster",
+                         "working": false},
+                        {"bead": "yd-x1", "title": "Blocked behind it",
+                         "expected": "1h–2h", "remark": "blocked by footplate-p512",
+                         "tone": "amber", "working": false}]},
+                    {"stage": "decide", "group": "decisions", "human": true,
+                     "lamp": "none", "terminal": false, "limit": 1, "taken": 0,
+                     "beads": []},
+                    {"stage": "review", "group": "muse-reviewers", "human": false,
+                     "lamp": "none", "terminal": false, "limit": 2, "taken": 2,
+                     "beads": [
+                        {"bead": "yd-zulu", "title": "Zulu's late turn",
+                         "expected": "5h–8h", "remark": "late by 40m",
+                         "tone": "amber", "working": false},
+                        {"bead": "yd-r2", "title": "Second in review",
+                         "expected": "2h–3h", "remark": "", "tone": "none",
+                         "working": true, "worker": "herdr yd-r2-review",
+                         "entered_stage_at": "2026-10-10T09:30:00Z"},
+                        {"bead": "yd-r3", "title": "Third in review",
+                         "expected": "3h–4h", "remark": "", "tone": "none",
+                         "working": false}]},
+                    {"stage": "review-security", "group": "muse-security", "human": false,
+                     "lamp": "turn", "terminal": false, "limit": 1, "taken": 0,
+                     "beads": [
+                        {"bead": "yd-alpha", "title": "Alpha moves first",
+                         "expected": "20m–35m", "remark": "waits for jo, yardmaster",
+                         "tone": "amber", "working": false},
+                        {"bead": "yd-w1", "title": "A person's turn",
+                         "expected": "1h–2h", "remark": "",
+                         "tone": "none", "working": false,
+                         "entered_stage_at": "2026-10-10T09:45:00Z"}]},
+                    {"stage": "approved", "group": "shippers", "human": false,
+                     "lamp": "none", "terminal": true, "limit": 2, "taken": 0,
+                     "beads": []},
+                ],
+                "landings": [
+                    {"bead": "yd-r9pn", "title": "Serve the landings",
+                     "landed_at": landed_at(2, 15)},
+                    {"bead": "yd-points", "title": "Oil the points",
+                     "landed_at": landed_at(5, 40)},
+                ]},
+                {"name": "design.design", "type": "design", "source": "store", "stages": [
+                    {"stage": "draft", "group": "mckean", "human": true,
+                     "lamp": "none", "terminal": false, "limit": 1, "taken": 0,
+                     "beads": [
+                        {"bead": "yd-d1", "title": "Drafts the follow-up",
+                         "expected": "3h–5h", "remark": "",
+                         "tone": "none", "working": false}]},
+                    {"stage": "critique", "group": "mckean", "human": true,
+                     "lamp": "none", "terminal": true, "beads": []},
+                ]},
+            ], "elsewhere": [
+                {"bead": "yardr-p9", "title": "A pinned flow's bead",
+                 "expected": "—", "remark": "", "tone": "none",
+                 "working": false},
+            ]},
+            {"name": "footplate", "kind": "git", "travelling": 2, "flows": [
+                {"name": "default", "type": "task", "source": "store", "stages": [
+                    {"stage": "new", "group": "muse-builders", "human": false,
+                     "lamp": "none", "terminal": false, "limit": 2, "taken": 1,
+                     "beads": [
+                        {"bead": "footplate-f1", "title": "A quiet bead",
+                         "expected": "1h–2h", "remark": "",
+                         "tone": "none", "working": false}]},
+                ]},
+            ], "elsewhere": []},
+            {"name": "drafts", "kind": "dir", "travelling": 0,
+             "flows": [], "elsewhere": []},
+        ],
+        "unassigned": [
+            {"bead": "yd-s1", "title": "Travels light",
+             "expected": "2h–3h", "remark": "", "tone": "none",
+             "working": false},
+            {"bead": "yd-s2", "title": "Waits with no flow",
+             "expected": "—", "remark": "waits for yardmaster, jo",
+             "tone": "amber", "working": false},
+        ],
+    }})));
+    let served = match state {
+        "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
+        "lines-context" => crate::window::home::sample_flows(),
+        _ => served,
+    };
+    if state == "lines-context" {
+        crate::window::home::serve_lines(yard, &served, !overview);
+    }
+    if state == "lines-flow" {
+        // A wagon opens the real drawer. Give each one its own answer,
+        // and the one at work in review a text to read and change.
+        let flows: crate::api::Flows = serde_json::from_value(served["result"].clone()).unwrap();
+        for depot in flows.depots {
+            for flow in depot.flows {
+                for stage in flow.stages {
+                    for b in stage.beads {
+                        yard.answer_for(
+                            "Bead",
+                            "bead",
+                            &b.bead,
+                            &match b.bead.as_str() {
+                                SHOT_BEAD => shot_bead(&b.title, &stage.stage),
+                                _ => json!({"result": {
+                                    "id": b.bead, "title": b.title, "stage":stage.stage,
+                                    "depot":depot.name, "body": b.remark
+                                }}),
+                            }
+                            .to_string(),
+                        );
+                    }
+                }
+                for b in flow.landings {
+                    yard.answer_for(
+                        "Bead",
+                        "bead",
+                        &b.bead,
+                        &json!({"result": {
+                            "id":b.bead, "title":b.title, "stage":"merged", "depot":depot.name
+                        }})
+                        .to_string(),
+                    );
+                }
+            }
+        }
+    }
+    yard.answer("Flows", &served.to_string());
+}
+
+fn lines_board_shot(yard: &Yard) {
+    // The board this state shoots: footplate's pull-request flow
+    // with one bead past triage, two terminals, and two landings,
+    // which stand under merged alone. Compact, so the shot holds
+    // every column.
+    yard.answer(
+        "Flows",
+        &json!({"result": {
+            "travelling": 1,
+            "depots": [
+                {"name": "footplate", "kind": "git", "travelling": 1, "flows": [
+                    {"name": "contributors.pr", "type": "pr", "source": "store", "stages": [
+                        {"stage": "contributor", "group": "mckean", "human": true,
+                         "lamp": "turn", "terminal": false, "limit": 1, "taken": 0,
+                         "beads": [
+                            {"bead": "footplate-c1",
+                             "title": "A contributor's pull request",
+                             "expected": "1h–2h", "remark": "waits for jo",
+                             "tone": "amber", "working": false}]},
+                        {"stage": "merged", "group": "", "human": false,
+                         "lamp": "none", "terminal": true, "beads": []},
+                        {"stage": "closed", "group": "", "human": false,
+                         "lamp": "none", "terminal": true, "beads": []},
+                    ],
+                    "landings": [
+                        {"bead": "yd-r9pn", "title": "Serve the landings",
+                         "landed_at": landed_at(2, 15)},
+                        {"bead": "yd-points", "title": "Oil the points",
+                         "landed_at": landed_at(5, 40)},
+                    ]},
+                ], "elsewhere": []},
+            ],
+            "unassigned": [],
+        }})
+        .to_string(),
+    );
+}
+
+fn lines_tree_shot(yard: &Yard) {
+    // The tree mckean asked about (footplate-8khq), open on
+    // contributors.pr: one ask on jo, on yardr.dev's bead at decide,
+    // and no bead parked for jo's move.
+    yard.answer("Flows", &tree_flows().to_string());
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "yardr.dev-d1", "bead_title": "A bead on the stage",
+             "ask": 1, "question": "Publish the new front page?",
+             "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"},
+        ], "decided": []}})
+        .to_string(),
+    );
+    yard.answer("Waiting", r#"{"result": []}"#);
+    // The bead of that ask, which the window reads for its card.
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "yardr.dev-d1",
+        &json!({"result": {
+            "id": "yardr.dev-d1", "title": "A bead on the stage", "body": "",
+            "stage": "decide", "depot": "yardr.dev", "labels": [], "notes": [],
+            "asks": [
+                {"ask": 1, "to": "jo", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "question": "Publish the new front page?", "state": "open"},
+            ],
+        }})
+        .to_string(),
+    );
+}
+
+fn asks_counted_shot(yard: &Yard, state: &str) {
+    // The asks the head's pills count: two open on beads of
+    // yardr's default flow, and two beads parked for jo's move on
+    // yardr's design flow and signalbox's, so the tree reads rust
+    // where they stand.
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [
+            {"bead": "footplate-p512", "bead_title": "The sign-in's password label",
+             "ask": 1, "question": "Hold it for the release?",
+             "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"},
+            {"bead": "yd-zulu", "bead_title": "Zulu's late turn",
+             "ask": 2, "question": "Land it past the late mark?",
+             "asker": "yardmaster", "since": "2026-10-10T10:05:00Z"},
+        ], "decided": []}})
+        .to_string(),
+    );
+    // Each one's bead, which the window reads for its card.
+    for (bead, title, stage, remark, ask, question, since) in [
+        (
+            "footplate-p512",
+            "The sign-in's password label",
+            "new",
+            "held by jo",
+            1,
+            "Hold it for the release?",
+            "2026-10-10T10:00:00Z",
+        ),
+        (
+            "yd-zulu",
+            "Zulu's late turn",
+            "review",
+            "late by 40m",
+            2,
+            "Land it past the late mark?",
+            "2026-10-10T10:05:00Z",
+        ),
+    ] {
+        // The shared Work and Lines sample has its own routes.
+        let (depot, stage, remark) = match (state, bead) {
+            ("lines-context", "footplate-p512") => ("footplate", "decide", "waits for jo"),
+            ("lines-context", "yd-zulu") => ("yardr", "Approval", remark),
+            _ => ("yardr", stage, remark),
+        };
+        yard.answer_for(
+            "Bead",
+            "bead",
+            bead,
+            &json!({"result": {
+                "id": bead, "title": title, "stage": stage,
+                "depot": depot, "status": "open", "body": remark,
+                "asks": [{
+                    "ask": ask, "to": "jo", "asker": "yardmaster",
+                    "since": since, "question": question, "state": "open"
+                }]
+            }})
+            .to_string(),
+        );
+    }
+    let midnight = shot_midnight();
+    yard.answer(
+        "Waiting",
+        &json!({"result": [
+            {"bead": "yd-d1", "title": "Drafts the follow-up",
+             "depot": "yardr", "stage": "draft", "group": "mckean",
+             "since": shot_since(&midnight, 1, 14, 10), "revision": "01KJ9",
+             "actions": []},
+            {"bead": "signalbox-i1", "title": "An issue to triage",
+             "depot": "signalbox", "stage": "triage", "group": "mckean",
+             "since": shot_since(&midnight, 0, 8, 45), "revision": "01KJA",
+             "actions": []},
+        ]})
+        .to_string(),
+    );
 }
 
 /// Whether `state` is one of the Overview panel's shots: the panel with no

@@ -1054,14 +1054,16 @@ above. A state is a debug build's alone: the
 binary reads it from `FOOTPLATE_SHOT`, and a release build does not read
 that variable.
 
-To add one, serve it in `src/shot.rs` (`STATES` and `populate`, or a
-canned answer where no yard listens), cover it
-in that file's test, say here what it shows (the test fails on a state with no
-words here, and nothing else lists them), and shoot it: the picture is the
-proof. The shot
-scripts read the names from `STATES` (`scripts/shot-states.sh`), so they
-need no edit. One that writes its own settings file goes in `OWN_SETTINGS`
-and `own_settings` there as well, and the scripts write it none.
+To add one, serve it in `src/shot.rs`: name it in `STATES` and put its
+answers in a function of their own, called from its arm in `populate_state`
+(written out in that function, every arm's values take room in the one frame,
+and in time a test's stack overflows), or give it a canned answer where no
+yard listens. Cover it in that file's test, say here what it shows (the test
+fails on a state with no words here, and nothing else lists them), and shoot
+it: the picture is the proof. The shot scripts read the names from `STATES`
+(`scripts/shot-states.sh`), so they need no edit. One that writes its own
+settings file goes in `OWN_SETTINGS` and `own_settings` there as well, and
+the scripts write it none.
 
 Attach it to a note that names the short SHA of the commit it was shot from,
 passing the PNG path after `--file`, in the same shell command as the
