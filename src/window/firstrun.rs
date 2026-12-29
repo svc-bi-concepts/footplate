@@ -288,6 +288,9 @@ struct Signed {
     kind: String,
     /// What its row says of that.
     words: String,
+    /// The sign-in was made here, whether or not the agent then answered:
+    /// the yard is told of it as it is created. Not of a person's word.
+    here: bool,
     /// The sign-in was made here and nothing came of it that did not work:
     /// the row offers no other.
     sure: bool,
@@ -444,7 +447,7 @@ impl FirstRun {
         this.doctor = Some(doctor);
         this.again_in = this.waits().then_some(7);
         match state {
-            "setup-agents-installed" => this.signed_in("claude", "Signed in here", true),
+            "setup-agents-installed" => this.signed_in("claude", "Signed in here", true, true),
             "setup-login" => {
                 this.login = Some(("codex".to_string(), Login::posed()));
                 this.page = Some(setup_page());
@@ -920,12 +923,14 @@ impl FirstRun {
             .find(|item| item.harness.as_deref() == Some(kind))
     }
 
-    /// The agent of `kind` is signed in to, with `words` on its row.
-    fn signed_in(&mut self, kind: &str, words: &str, sure: bool) {
+    /// The agent of `kind` is signed in to, with `words` on its row; `here`
+    /// and `sure` as [`Signed`] has them.
+    fn signed_in(&mut self, kind: &str, words: &str, here: bool, sure: bool) {
         self.failed.remove(kind);
         let now = Signed {
             kind: kind.to_string(),
             words: words.to_string(),
+            here,
             sure,
         };
         // Signed in to again, it keeps its turn.
@@ -944,7 +949,7 @@ impl FirstRun {
         if self.signing() == Some(kind) {
             self.leave_login(cx);
         }
-        self.signed_in(kind, "You said it is signed in", false);
+        self.signed_in(kind, "You said it is signed in", false, false);
         cx.notify();
     }
 
@@ -983,6 +988,11 @@ impl FirstRun {
             .map(|offer| offer.model.clone())
             .unwrap_or_default();
         self.form.harness = kind;
+        self.form.signed_in = self
+            .signed()
+            .filter(|signed| signed.here)
+            .map(|signed| signed.kind.clone())
+            .collect();
         let asked = self.form.clone();
         self.work(
             STARTING,
@@ -1048,11 +1058,11 @@ impl FirstRun {
                 // Signed in either way: the sign-in is made, and what it
                 // came to when it was tried is yardr's to say.
                 match proved || said.trim().is_empty() {
-                    true => self.signed_in(&kind, "Signed in here", true),
+                    true => self.signed_in(&kind, "Signed in here", true, true),
                     false => {
                         let name = self.name_of(&kind);
                         let words = format!("Signed in here, but {name} did not answer: {said}");
-                        self.signed_in(&kind, &words, false)
+                        self.signed_in(&kind, &words, true, false)
                     }
                 }
             }

@@ -52176,7 +52176,8 @@ yardr.dev
     /// until the person gives it to another; with neither moved the yard is
     /// created on the first. A sign-in started while another waits ends that
     /// one. Where yardr refuses the yard its words stand, and the yardmaster
-    /// can still be moved.
+    /// can still be moved. The yard is told of the sign-ins made here, in
+    /// their order, and not of one the person only said.
     #[cfg(unix)]
     #[gpui::test]
     fn the_first_agent_signed_in_to_runs_the_yardmaster_until_it_is_moved(cx: &mut TestAppContext) {
@@ -52225,7 +52226,8 @@ yardr.dev
             ui::measured_text("setup count").0,
             "2 signed in. You can sign in to more now, or later in Config, under Providers."
         );
-        sign_in_to(&view, cx, "claude");
+        click_on(cx, "setup already claude");
+        frames(cx);
         assert_eq!(setup_runs(&view, cx).as_deref(), Some("codex"));
         assert!(
             ui::measured_text("setup count")
@@ -52236,7 +52238,7 @@ yardr.dev
         let yard = dir.path().display();
         let asked = |kind: &str, model: &str| {
             format!(
-                "[init] [--harness={kind}] [--operator=me] [--yardmaster=yardmaster] [--style=guide] [--model={model}] [--json] [--home] [{yard}] [--actor=me]"
+                "[init] [--harness={kind}] [--operator=me] [--yardmaster=yardmaster] [--style=guide] [--model={model}] [--json] [--signed-in=codex] [--signed-in=agy] [--json] [--home] [{yard}] [--actor=me]"
             )
         };
         standin::answers(
@@ -52270,8 +52272,8 @@ yardr.dev
     /// lights "Go on" with no sign-in, on an agent yardr cannot sign in too.
     /// A sign-in that fails leaves yardr's words at its row, which can be
     /// tried again; one that is made and does not answer is signed in to all
-    /// the same, with yardr's words. With no model recommended none is
-    /// named, which is the agent's own choice.
+    /// the same, with yardr's words, and the yard is told of it. With no
+    /// model recommended none is named, which is the agent's own choice.
     #[cfg(unix)]
     #[gpui::test]
     fn a_sign_in_is_the_person_s_word_or_yardr_s(cx: &mut TestAppContext) {
@@ -52354,7 +52356,7 @@ yardr.dev
         assert_eq!(
             created(&program),
             [format!(
-                "[init] [--harness=opencode] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--json] [--home] [{yard}] [--actor=jo]"
+                "[init] [--harness=opencode] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--json] [--signed-in=claude] [--json] [--home] [{yard}] [--actor=jo]"
             )]
         );
     }
@@ -52580,7 +52582,9 @@ yardr.dev
         // "Go on" creates the yard, with nothing asked: its names, its
         // style and the model yardr recommends are the defaults. What yardr
         // could not start is said in its words, and the yard that then runs
-        // is followed by itself, under the first run.
+        // is followed by itself, under the first run. This yardr is from
+        // before `--signed-in`: it refuses that, and makes the yard without.
+        standin::before_signed_in(&program);
         standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
         standin::answers(
             &program,
@@ -52652,6 +52656,7 @@ yardr.dev
         // Before the yard is created nobody is said to act.
         let own = format!("[--json] [--home] [{yard}]");
         let tail = format!("{own} [--actor=jo]");
+        let init = "[init] [--harness=claude] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--model=opus]";
         let calls = standin::calls(&program);
         let from_login: Vec<&str> = calls
             .iter()
@@ -52665,9 +52670,8 @@ yardr.dev
                 format!("[harness] [login] {own} [--] [claude]"),
                 format!("[harness] [login] {own} [--] [claude]"),
                 format!("[harness] [login] {own} [--] [claude]"),
-                format!(
-                    "[init] [--harness=claude] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--model=opus] {tail}"
-                ),
+                format!("{init} [--json] [--signed-in=claude] {tail}"),
+                format!("{init} {tail}"),
                 format!("[up] {tail}"),
                 format!("[up] {tail}"),
                 format!("[edge] [status] {tail}"),

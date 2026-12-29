@@ -183,7 +183,9 @@ impl Yardr {
     }
 
     /// Creates the yard, and starts nothing. Run again it makes nothing
-    /// twice.
+    /// twice. A yardr from before `--signed-in` (v0.28.0 and older) refuses
+    /// the flag before it writes anything, and is asked once more without:
+    /// its yard is made, and does not know of the sign-ins.
     pub fn init(&self, form: &Form) -> Result<(), String> {
         let mut words = vec![
             "init".to_string(),
@@ -198,8 +200,19 @@ impl Yardr {
         if !form.about.is_empty() {
             words.push(format!("--about={}", form.about));
         }
+        let before = words.len();
+        if !form.signed_in.is_empty() {
+            // yardr words the refusal of a flag as JSON only where `--json`
+            // stands before that flag, and `command` puts it after them all.
+            words.push("--json".to_string());
+            words.extend(form.signed_in.iter().map(|it| format!("--signed-in={it}")));
+        }
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        self.run(&words, &[])?.done("init").map(|_| ())
+        let init = |words: &[&str]| self.run(words, &[])?.done("init").map(|_| ());
+        match init(&words) {
+            Err(why) if why.contains("unknown flag: --signed-in") => init(&words[..before]),
+            ended => ended,
+        }
     }
 
     /// Starts what the yard needs that does not run: herdr's server, the
@@ -859,6 +872,9 @@ pub struct Form {
     pub model: String,
     pub style: String,
     pub about: String,
+    /// The kinds of the harnesses whose sign-in was made here, while there
+    /// was no yard to record it.
+    pub signed_in: Vec<String>,
 }
 
 /// Who the operator of a new yard is, for the person whose login is `login`:
@@ -1558,6 +1574,8 @@ pub mod standin {
 # same name ending in .status, else 0. A login is led as Claude Code's is, or,
 # where answers/harness-login.json stands, says that page alone and waits for
 # its input to close, as a device sign-in does until the person has signed in.
+# Where the file no-signed-in stands it is a yardr from before `--signed-in`,
+# which refuses the flag as JSON only where `--json` came before it.
 D=$(dirname "$0")
 key=$1
 case "$2" in ''|-*) ;; *) key="$1-$2" ;; esac
@@ -1596,6 +1614,19 @@ if [ "$key" = harness-login ]; then
     esac
     exit 0
 fi
+if [ -e "$D/no-signed-in" ]; then
+    json=
+    for a in "$@"; do
+        case "$a" in
+        --json) json=1 ;;
+        --signed-in=*)
+            why='unknown flag: --signed-in'
+            if [ "$json" ]; then echo '{"error":"'"$why"'"}'; else echo "yardr: $why" >&2; fi
+            exit 1
+            ;;
+        esac
+    done
+fi
 if [ "$key" = edge-connect ]; then
     echo $$ > "$D/edge-pid"
     [ -e "$D/answers/edge-connect.first.json" ] && cat "$D/answers/edge-connect.first.json"
@@ -1632,6 +1663,11 @@ exit 0
         let answers = program.parent().unwrap().join("answers");
         fs::write(answers.join(format!("{key}.json")), json.to_string()).unwrap();
         fs::write(answers.join(format!("{key}.status")), status.to_string()).unwrap();
+    }
+
+    /// The stand-in beside `program` is a yardr from before `--signed-in`.
+    pub fn before_signed_in(program: &Path) {
+        fs::write(program.with_file_name("no-signed-in"), "").unwrap();
     }
 
     /// The one page the stand-in beside `program` says to a login from here
@@ -2473,6 +2509,7 @@ mod tests {
             model: String::new(),
             style: "guide".into(),
             about: "$(touch /tmp/x); `id`".into(),
+            signed_in: Vec::new(),
         };
         yardr.init(&form).unwrap();
 
@@ -2778,9 +2815,12 @@ mod tests {
         );
         let form = Form {
             harness: "hal".into(),
+            signed_in: vec!["claude".into()],
             ..Form::default()
         };
         assert_eq!(yardr.init(&form).unwrap_err(), "unknown harness \"hal\"");
+        // Only a yardr that does not know the flag is asked once more.
+        assert_eq!(standin::calls(&yardr.program).len(), 1);
 
         std::fs::write(dir.path().join("answers/up.json"), "<html>").unwrap();
         assert!(
@@ -2829,6 +2869,7 @@ mod tests {
             model: String::new(),
             style: "guide".into(),
             about: "-a line that starts with a dash".into(),
+            signed_in: vec!["claude".into()],
         };
         let ran = (|| {
             yardr.init(&form)?;
