@@ -1004,6 +1004,14 @@ pace and Kimi and Muse off: Muse's ⋯ menu open; Codex's off refused, its
 popover at the switch in the yard's words for a group removed since; and
 Kimi's Remove sign-in… popover; shoot them at `SHOT_SIZE=1200x800` beside the
 frame),
+`agents-accounts`, `agents-accounts-states`, `agents-accounts-new` and
+`agents-accounts-none` (the Providers entry by account, as yardr-design's frames
+`providers`, `states`, `new` and `none` of `directions/7-accounts.html` have it:
+a full yard with the first account's ⋯ menu open, the states without windows
+with a lost sign-in of an env file, a new yard with one account, and one with
+none; shoot them at `SHOT_SIZE=1200x800` beside the frames and at
+`SHOT_SIZE=624x418`; the entry's other states above are of a yard that tells no
+accounts),
 `agents-harnesses`, `agents-harnesses-remove` and `agents-harnesses-new` (the
 Harnesses entry as yardr-design's frames `harnesses`, `remove` and
 `harnesses-new` of `directions/7-accounts.html` have it: Claude Code's two

@@ -28,6 +28,7 @@ use crate::theme::Palette;
 use crate::titlebar;
 use crate::yard::Env;
 
+mod accounts;
 mod agents;
 mod arrivals;
 mod ask;
@@ -30876,6 +30877,51 @@ yardr.dev
         );
     }
 
+    /// Two lists of one harness on two accounts: each part is headed by the
+    /// names of its accounts, and the line over them says why there are two.
+    #[gpui::test]
+    fn an_open_harness_heads_each_list_by_its_accounts(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_on_harnesses(&yard, true, cx);
+        let mut told: Value = serde_json::from_str(&harnesses_answer(true)).unwrap();
+        told["result"]["accounts"] = json!([
+            account(
+                "claude",
+                "claude",
+                "ambient",
+                "jo@example.com",
+                json!({"groups": ["builders"], "crew": ["yardmaster"],
+                       "crew_main": ["yardmaster"]})
+            ),
+            account(
+                "claude",
+                "claude",
+                "env:2",
+                "ada's key",
+                json!({"way": "key", "by": "key", "groups": ["scouts"]})
+            )
+        ]);
+        yard.answer("Providers", &told.to_string());
+        yard.emit(r#"{"seq": 21, "kind": "group_set", "actor": "jo", "data": {}}"#);
+        wait(cx, "the accounts", |cx| {
+            providers_of(&view, cx).is_some_and(|told| told.accounts().len() == 2)
+        });
+        click_on(cx, "harnesses models claude");
+        assert!(drawn(cx, "harnesses list claude"));
+        let words = |key: &str| ui::measured_text(key).0;
+        assert_eq!(words("harnesses part claude 0"), "jo@example.com");
+        assert_eq!(words("harnesses part claude 1"), "ada's key");
+        let read = words("harnesses read claude");
+        assert!(
+            read.starts_with("list read ") && read.ends_with(" \u{b7} the lists differ by account"),
+            "{read}"
+        );
+        // Codex's one list has nothing to differ from.
+        click_on(cx, "harnesses models codex");
+        assert!(drawn(cx, "harnesses list codex"));
+        assert!(!words("harnesses read codex").contains("differ"));
+    }
+
     /// A new yard: Claude Code is installed and stands with its Sign in, the
     /// others with their Install, each in the place of the ⋯, and each asks
     /// for its card. At the window's floor a band wraps, its button beside
@@ -35856,6 +35902,485 @@ yardr.dev
         assert!(!drawn(cx, "agents group builders"));
     }
 
+    /// An account as the yard tells it: its provider's word, its harness, its
+    /// login and its name; `more` stands over a sign-in that holds and that
+    /// aiquokka reads the limits of.
+    fn account(provider: &str, kind: &str, login: &str, name: &str, more: Value) -> Value {
+        let label = match provider {
+            "claude" => "Anthropic",
+            "codex" => "OpenAI",
+            other => other,
+        };
+        let mut account = json!({"provider": provider, "label": label, "kind": kind,
+            "login": login, "name": name, "unknown": "", "way": "program", "by": "login",
+            "user": "jo", "signed_in": "yes", "sources": ["aiquokka"], "groups": [],
+            "crew": [], "crew_main": []});
+        if login != "ambient" {
+            account["way"] = json!("env_file");
+        }
+        for (key, value) in more.as_object().into_iter().flatten() {
+            account[key] = value.clone();
+        }
+        account
+    }
+
+    /// What the yard answers `Providers` where it tells `accounts`: Claude
+    /// Code, Codex and opencode, each with who runs on its accounts. The yard
+    /// can sign in to the first two.
+    fn accounts_answer(accounts: &Value) -> String {
+        let kinds: Vec<Value> = [
+            ("claude", "Claude Code", json!(["login"])),
+            ("codex", "Codex", json!(["login"])),
+            ("opencode", "opencode", json!([])),
+        ]
+        .into_iter()
+        .map(|(kind, label, ways)| {
+            let on = |who: &str| -> Vec<Value> {
+                (accounts.as_array().into_iter().flatten())
+                    .filter(|account| account["kind"] == kind)
+                    .flat_map(|account| account[who].as_array().into_iter().flatten())
+                    .map(|name| json!({"name": name, "model": "", "provider": kind}))
+                    .collect()
+            };
+            json!({"kind": kind, "label": label, "maker": "", "in_use": true,
+                "installed": true, "fetch": true, "ways": ways, "signed_in": "login",
+                "groups": on("groups"), "crew": on("crew"), "models": [],
+                "models_unknown": "", "lists": []})
+        })
+        .collect();
+        json!({"result": {"kinds": kinds, "providers": [], "accounts": accounts}}).to_string()
+    }
+
+    /// The Providers page of a yard of `accounts`, in a window of 1200 by 800.
+    fn opened_on_accounts<'a>(
+        yard: &Yard,
+        accounts: Value,
+        limits: Value,
+        paused: Value,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        yard.answer("Providers", &accounts_answer(&accounts));
+        yard.answer("Groups", &groups_answer());
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(limits, json!([]), paused, json!([])),
+        );
+        let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some()
+                && status_of(&view, cx).is_some()
+                && groups_of(&view, cx).is_some()
+        });
+        open_config(cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
+        (view, cx)
+    }
+
+    /// A limits row of `source` for a login, with a 5h window.
+    fn five_hours(source: &str, provider: &str, login: &str, plan: &str, used: u32) -> Value {
+        json!({"source": source, "provider": provider, "login": login, "at": in_minutes(-4),
+            "plan": plan, "unknown": "", "windows": [
+                {"label": "5h", "used_percent": used, "target_percent": 60,
+                 "resets_at": in_minutes(90)}]})
+    }
+
+    /// The design's first hard case: two accounts of one harness at one
+    /// provider are two lines of one band, each with its own plan, windows
+    /// and groups. The work account's lost sign-in, set by an env file, turns
+    /// its own line red and leaves the other green; it has no button, and says
+    /// whole what to do instead. Turning one off names its groups alone.
+    #[gpui::test]
+    fn two_accounts_at_one_provider_are_two_lines_with_a_switch_each(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let work = "env:9c2e";
+        let accounts = json!([
+            account(
+                "claude",
+                "claude",
+                "ambient",
+                "jo@example.com",
+                json!({"groups": ["builders", "drafters"]})
+            ),
+            account(
+                "claude",
+                "claude",
+                work,
+                "own sign-in of nightshift",
+                json!({"groups": ["nightshift"], "signed_in": "lost", "lost_at": in_minutes(-125)})
+            ),
+        ]);
+        let limits = json!([
+            five_hours("aiquokka", "claude", "ambient", "Max 20x", 46),
+            five_hours("aiquokka", "claude", work, "Team", 12)
+        ]);
+        let (view, cx) = opened_on_accounts(&yard, accounts, limits, json!([]), cx);
+        let (own, lost) = (
+            "account claude claude ambient",
+            "account claude claude env:9c2e",
+        );
+        assert_eq!(
+            said(cx, "agents entry providers count"),
+            "2 accounts \u{b7} 1 needs you"
+        );
+        for pill in ["on 1", "red 1", "off 0"] {
+            assert!(drawn(cx, &format!("providers pill {pill}")), "{pill}");
+        }
+        assert_eq!(ui::measured_text("providers head Anthropic").0, "Anthropic");
+        assert!(drawn(cx, &format!("providers {own} lamp Ok")));
+        assert!(drawn(cx, &format!("providers {lost} lamp Failed")));
+        assert!(drawn(cx, &format!("providers {own} window aiquokka 0")));
+        let words = |key: &str| ui::measured_text(key).0;
+        assert_eq!(
+            words(&format!("providers {own} name words")),
+            "jo@example.com"
+        );
+        assert_eq!(words(&format!("providers {own} plan")), "Max 20x");
+        assert_eq!(words(&format!("providers {own} uses")), "2 groups");
+        // The lost one draws no window and no button, and its words are whole.
+        assert!(!drawn(cx, &format!("providers {lost} window aiquokka 0")));
+        assert!(!drawn(cx, &format!("providers step {lost}")));
+        assert_eq!(
+            words(&format!("providers {lost} limits 0")),
+            "sign-in lost 2h ago. Set by the env file of nightshift: \
+             sign in again on the yard's machine"
+        );
+        let (said_at, line) = (
+            bounds_of(cx, &format!("providers {lost} limits 0")),
+            bounds_of(cx, &format!("providers {lost}")),
+        );
+        assert!(said_at.size.height > px(20.), "wrapped: {said_at:?}");
+        assert!(line.top() <= said_at.top() && said_at.bottom() <= line.bottom());
+        let harness = ui::measured_text(&format!("providers {lost} harness")).1;
+        assert!(harness.left() - said_at.right() >= px(8.));
+        // Both stand in the one band, whose columns are one down the page.
+        let band = bounds_of(cx, "providers block Anthropic");
+        for key in [own, lost] {
+            let line = bounds_of(cx, &format!("providers {key}"));
+            assert!(band.top() < line.top() && line.bottom() <= band.bottom());
+        }
+        assert_eq!(
+            bounds_of(cx, &format!("providers menu {own}")).left(),
+            bounds_of(cx, &format!("providers menu {lost}")).left()
+        );
+        // What is Harnesses' is not here, and an env file's sign-in is not the
+        // yard's to lead.
+        assert!(!drawn(cx, "providers offer codex"));
+        click_on(cx, &format!("providers menu {lost}"));
+        assert!(drawn(cx, &format!("providers menu item {lost} groups")));
+        assert!(!drawn(cx, "providers menu item claude sign_in"));
+        assert!(!drawn(cx, &format!("providers menu item {lost} limits")));
+        cx.simulate_keystrokes("escape");
+
+        // Tab walks the lines, and space pulls the walked one's switch.
+        cx.simulate_keystrokes("tab tab");
+        assert!(drawn(cx, &format!("providers walked {lost}")));
+        yard.answer(
+            "ProviderStep",
+            r#"{"result": {"done": "nightshift is paused"}}"#,
+        );
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([]),
+                json!([]),
+                json!([{"group": "nightshift", "kind": "claude"}]),
+                json!([]),
+            ),
+        );
+        cx.simulate_keystrokes("space");
+        wait(cx, "the account off", |cx| {
+            drawn(cx, &format!("providers switch {lost} off"))
+        });
+        assert_eq!(
+            yard.asked("ProviderStep"),
+            [json!({"groups": ["nightshift"], "step": "off", "actor": "jo", "weighed": false})]
+        );
+        assert!(drawn(cx, &format!("providers switch {own} on")));
+        // Refused, the switch stays and says so of the account by its name.
+        yard.answer(
+            "ProviderStep",
+            r#"{"error": {"code": "error", "message": "group builders: not found"}}"#,
+        );
+        click_on(cx, &format!("providers switch {own}"));
+        wait(cx, "the refusal", |cx| {
+            drawn(cx, &format!("providers {own} why"))
+        });
+        assert!(!drawn(cx, &format!("providers {lost} why")));
+        assert!(view.read_with(cx, |v, _| v.agents_open));
+
+        // At the window's floor a line is three: the name with the ⋯ and the
+        // switch, the windows, and the harness with who runs on it.
+        cx.simulate_keystrokes("escape");
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        let own = |part: &str| format!("providers {own} {part}");
+        let measured = |key: &str| ui::measured_text(key).1;
+        assert!(drawn(cx, &own("name")));
+        let (name, uses) = (measured(&own("name words")), measured(&own("uses")));
+        assert_eq!(words(&own("uses")), "\u{b7} 2 groups");
+        let harness = measured(&own("harness"));
+        assert!(name.bottom() < harness.top() && harness.right() < uses.left());
+        assert_eq!(measured("providers head Anthropic").left(), name.left());
+        let menu = bounds_of(cx, "providers menu account claude claude ambient");
+        assert!(menu.top() < name.bottom() && name.top() < menu.bottom());
+    }
+
+    /// The design's second hard case: a harness that pays whoever its model
+    /// belongs to has an account at each, and a second at the one where a
+    /// group has a key of its own; a group with no model stands under
+    /// `Provider not known`, which says what settles it. Its third: a key in
+    /// place of a subscription is `billed by use`, and needs nobody.
+    #[gpui::test]
+    fn an_account_says_why_it_has_no_windows(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let unread = |groups: Value| json!({"sources": [], "groups": groups});
+        let of = |provider: &str, login: &str, name: &str, more: Value| {
+            account(provider, "opencode", login, name, more)
+        };
+        let accounts = json!([
+            account(
+                "claude",
+                "claude",
+                "env:77",
+                "ada's key",
+                json!({"way": "key", "by": "key", "user": "ada", "sources": [],
+                       "signed_in": "", "groups": ["scouts"]})
+            ),
+            of(
+                "deepseek",
+                "ambient",
+                "your sign-in",
+                unread(json!(["reviewers"]))
+            ),
+            of(
+                "zai",
+                "ambient",
+                "your sign-in",
+                json!({"groups": ["builders"]})
+            ),
+            of(
+                "zai",
+                "env:12",
+                "env file of drafts",
+                unread(json!(["drafts"]))
+            ),
+            account(
+                "codex",
+                "codex",
+                "ambient",
+                "your sign-in",
+                json!({"groups": ["testers"]})
+            ),
+            json!({"provider": "", "label": "", "kind": "opencode", "login": "ambient",
+                "name": "your sign-in", "way": "program", "signed_in": "yes",
+                "sources": [], "groups": ["plain"], "crew": []})
+        ]);
+        let answered = |provider: &str, unknown: &str| {
+            json!({"source": "aiquokka", "provider": provider, "login": "ambient",
+                "at": in_minutes(-4), "plan": "", "windows": [], "unknown": unknown})
+        };
+        let limits = json!([
+            answered("zai", ""),
+            answered("codex", "source aiquokka: exit status 1: not logged in")
+        ]);
+        let (_, cx) = opened_on_accounts(&yard, accounts, limits, json!([]), cx);
+        for (key, words) in [
+            ("claude claude env:77", "billed by use"),
+            ("deepseek opencode ambient", "limits not known"),
+            ("zai opencode ambient", "limits not known"),
+            ("zai opencode env:12", "limits not known"),
+            ("codex codex ambient", "usage not read"),
+            (" opencode ambient", "limits not known"),
+        ] {
+            let line = format!("providers account {key}");
+            assert_eq!(said(cx, &format!("{line} limits 0")), words, "{key}");
+            // Nothing of it needs the person, a source that did not answer too.
+            assert!(drawn(cx, &format!("{line} lamp Ok")), "{key}");
+        }
+        assert_eq!(said(cx, "agents entry providers count"), "6 accounts");
+        assert!(drawn(cx, "providers pill on 6"));
+        // One harness at three providers is three bands, and zai's has two.
+        for head in ["zai", "deepseek", "Provider not known"] {
+            assert!(drawn(cx, &format!("providers block {head}")), "{head}");
+        }
+        assert_eq!(
+            ui::measured_text("providers account  opencode ambient under").0,
+            "choose a model, or set provider"
+        );
+    }
+
+    /// Two sources that both read an account name themselves before their
+    /// windows, and one that failed says so beside the other's. A lost
+    /// sign-in of the machine's own is said in place of its windows, with the
+    /// button that signs in again, whose card opens in Decide as any step's.
+    #[gpui::test]
+    fn an_account_of_two_sources_names_each_and_the_machines_own_is_signed_in_again(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        let two = json!({"sources": ["aiquokka", "codexbar"], "groups": ["builders"]});
+        let failed = json!({"source": "codexbar", "provider": "zai", "login": "ambient",
+            "at": in_minutes(-1), "plan": "", "windows": [], "unknown": "timed out"});
+        let accounts = json!([
+            account("claude", "claude", "ambient", "jo@example.com", two.clone()),
+            account("zai", "opencode", "ambient", "your sign-in", two),
+            account(
+                "codex",
+                "codex",
+                "ambient",
+                "your sign-in",
+                json!({
+                "groups": ["testers"], "signed_in": "lost", "lost_at": in_minutes(-30)})
+            )
+        ]);
+        let limits = json!([
+            five_hours("aiquokka", "claude", "ambient", "Max", 40),
+            five_hours("codexbar", "claude", "ambient", "Max", 41),
+            // Another login's row is not this account's.
+            five_hours("codexbar", "claude", "env:3", "Team", 99),
+            five_hours("aiquokka", "zai", "ambient", "", 7),
+            failed,
+            five_hours("aiquokka", "codex", "ambient", "Plus", 8)
+        ]);
+        let (view, cx) = opened_on_accounts(&yard, accounts, limits, json!([]), cx);
+        let claude = "providers account claude claude ambient";
+        assert_eq!(
+            ui::measured_text(&format!("{claude} window aiquokka 0 label")).0,
+            "aiquokka 5h"
+        );
+        assert_eq!(
+            ui::measured_text(&format!("{claude} window codexbar 0 label")).0,
+            "codexbar 5h"
+        );
+        let zai = "providers account zai opencode ambient";
+        assert!(drawn(cx, &format!("{zai} window aiquokka 0")));
+        assert_eq!(said(cx, &format!("{zai} limits 0")), "usage not read");
+
+        let codex = "account codex codex ambient";
+        assert_eq!(
+            said(cx, &format!("providers {codex} limits 0")),
+            "sign-in lost 30m ago"
+        );
+        assert!(!drawn(cx, &format!("providers {codex} window aiquokka 0")));
+        assert_eq!(view.read_with(cx, |v, _| v.agents_needing()), 1);
+        click_on(cx, &format!("providers menu {codex}"));
+        assert!(drawn(cx, "providers menu item codex sign_in"));
+        cx.simulate_keystrokes("escape");
+        yard.answer(
+            "ProviderStep",
+            r#"{"result": {"bead": "yard-providers", "ask": 100}}"#,
+        );
+        click_on(cx, &format!("providers step {codex}"));
+        wait(cx, "the step asked", |_| {
+            !yard.asked("ProviderStep").is_empty()
+        });
+        let asked = &yard.asked("ProviderStep")[0];
+        assert_eq!(
+            (&asked["kind"], &asked["step"]),
+            (&json!("codex"), &json!("sign_in"))
+        );
+    }
+
+    /// A new yard's one account runs the yardmaster alone: one line, the
+    /// account's name under the provider's, with no switch, and the key bar
+    /// says so. With a group on it too it has one, and turned off it says who
+    /// goes on. An account nothing runs on has a hollow lamp and no switch.
+    #[gpui::test]
+    fn an_account_has_a_switch_where_a_group_runs_on_it(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let key = "account claude claude ambient";
+        let crew = json!({"crew": ["yardmaster"], "crew_main": ["yardmaster"]});
+        let accounts = |more: Value| {
+            json!([account(
+                "claude",
+                "claude",
+                "ambient",
+                "jo@example.com",
+                more
+            )])
+        };
+        let (view, cx) = opened_on_accounts(&yard, accounts(crew), json!([]), json!([]), cx);
+        assert_eq!(said(cx, "agents entry providers count"), "1 account");
+        let words = |part: &str| ui::measured_text(&format!("providers {key} {part}")).0;
+        assert_eq!(words("uses"), "1 crew");
+        assert_eq!(words("name words"), "jo@example.com");
+        assert!(
+            ui::measured_text("providers head Anthropic").1.bottom()
+                <= ui::measured_text(&format!("providers {key} name words"))
+                    .1
+                    .top()
+        );
+        assert!(drawn(cx, &format!("providers {key} lamp Ok")));
+        assert!(!drawn(cx, &format!("providers switch {key} on")));
+        assert!(!drawn(cx, &format!("providers {key} limits 0")));
+        assert!(drawn(cx, "agents key tab") && !drawn(cx, "agents key space"));
+        cx.simulate_keystrokes("tab space");
+        assert!(yard.asked("ProviderStep").is_empty());
+        // G shows where its crew stand.
+        cx.simulate_keystrokes("g");
+        assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
+        click_on(cx, "agents entry providers");
+
+        // A group set on it is an event, and the page follows.
+        let both = json!({"groups": ["builders"], "crew": ["yardmaster"]});
+        let idle = account("codex", "codex", "ambient", "your sign-in", json!({}));
+        let mut now = accounts(both);
+        now.as_array_mut().unwrap().push(idle);
+        yard.answer("Providers", &accounts_answer(&now));
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([]),
+                json!([]),
+                json!([{"group": "builders", "kind": "claude"}]),
+                json!([]),
+            ),
+        );
+        yard.emit(
+            r#"{"seq": 21, "kind": "group_set", "actor": "jo", "data": {"name": "builders"}}"#,
+        );
+        wait(cx, "the group on it", |cx| {
+            drawn(cx, &format!("providers switch {key} off"))
+        });
+        assert_eq!(words("under"), "off \u{b7} yardmaster still runs on it");
+        assert_eq!(words("uses"), "1 group \u{b7} 1 crew");
+        assert!(drawn(cx, "agents key space"));
+        let idle = "account codex codex ambient";
+        assert_eq!(
+            ui::measured_text(&format!("providers {idle} under")).0,
+            "nothing runs on it yet"
+        );
+        assert!(drawn(cx, &format!("providers {idle} lamp Off")));
+        assert!(!drawn(cx, &format!("providers switch {idle} on")));
+        assert!(drawn(cx, "providers pill off 2"));
+    }
+
+    /// A yard with no account is one quiet sentence, with no pills; one from
+    /// before it told accounts is drawn by provider, as it was.
+    #[gpui::test]
+    fn a_yard_with_no_account_says_so_and_an_older_one_has_its_bands(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (_, cx) = opened_on_accounts(&yard, json!([]), json!([]), json!([]), cx);
+        assert_eq!(
+            said(cx, "providers no account"),
+            "No account yet. Sign in to an agent under Harnesses."
+        );
+        assert_eq!(said(cx, "agents entry providers count"), "no account yet");
+        assert!(!drawn(cx, "providers pill on 0") && drawn(cx, "agents key tab"));
+        assert!(!drawn(cx, "agents key ."));
+
+        let older = Yard::start();
+        a_yard_of_jo(&older);
+        older.answer("Providers", &providers_answer(""));
+        let (view, cx) = opened(&older, &["Shall I land it?"], cx);
+        wait(cx, "the read", |cx| providers_of(&view, cx).is_some());
+        open_config(cx);
+        assert!(drawn(cx, "providers block Anthropic"));
+        assert!(drawn(cx, "providers menu block word claude"));
+        assert!(!drawn(cx, "providers no account"));
+    }
+
     /// Each band says the account it runs on, between its harness and its
     /// model: two accounts of one provider, a key, a login that cannot be
     /// told. Edit has it to read, with who set it, and a model saved there
@@ -35903,6 +36428,22 @@ yardr.dev
             says("crew yardmaster"),
             "Anthropic \u{b7} jo@studio.example"
         );
+        // A yard that says whose main session is on which is believed: here it
+        // is on the machine's login, beside another of the operator's.
+        for account in providers["result"]["accounts"].as_array_mut().unwrap() {
+            let main = account["login"] == "ambient";
+            account["crew_main"] = if main {
+                json!(["yardmaster"])
+            } else {
+                json!([])
+            };
+        }
+        yard.answer("Providers", &providers.to_string());
+        view.update(cx, |v, cx| v.change(cx, Model::ask_providers));
+        wait(cx, "the main session's", |cx| {
+            drawn(cx, "agents crew yardmaster account")
+                && says("crew yardmaster") == "Anthropic \u{b7} jo@example.com"
+        });
         // Its column is one down the page, and a group that no account names
         // leaves it empty.
         let column = |cx: &mut VisualTestContext, band: &str, field: &str| {

@@ -15,7 +15,7 @@ use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{
-    self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
+    self, AboutBead, Account, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
     CrewMember, DecidedAsk, DepotPush, DevicePairing, Event, Flow, FlowBead, FlowDepot, FlowSave,
     FlowText, Flows, Follow, GrantGiven, Group, Identity, Invited, Letter, Line, LineFilters,
     LineFlow, LineOutcome, LinePrompt, LineStage, LineStageFile, ListFor, Me, ModelList, ModelRow,
@@ -2590,8 +2590,14 @@ pub struct Model {
     /// A newer Providers read supersedes every answer from an earlier one:
     /// each takes up to 20 seconds, and the pane may open again meanwhile.
     providers_generation: u64,
-    /// The newest read is out and its answer has not come.
+    /// The newest read is out and its answer has not come: one the view, the
+    /// window or the yard's return asked for, which the pane says.
     providers_asking: bool,
+    /// The newest read is out, whoever asked for it: an event's is not said.
+    providers_out: bool,
+    /// An event that changes who runs on what came while a read was out: one
+    /// more is made when that read is back.
+    providers_wanted: bool,
     /// Whether the yard keeps lists of models, as its last answer to
     /// `skip_models` said: none until it has answered, and again once the
     /// yard is read whole, since it may have been upgraded since.
@@ -6034,12 +6040,7 @@ impl Model {
             .collect();
         for limits in status.iter().flat_map(|status| &status.limits) {
             for window in limits.windows.iter().filter(|w| window_used_up(w, now)) {
-                let used_up = Need::UsedUp {
-                    provider: &limits.provider,
-                    window: &window.label,
-                    model: &window.model,
-                    resets_at: &window.resets_at,
-                };
+                let used_up = used_up(limits, window);
                 // One provider read under two logins may be used up in the
                 // same window: it is the one thing that needs the person.
                 if !needing.contains(&used_up) {
@@ -6063,12 +6064,84 @@ impl Model {
         needing
     }
 
+    /// The yard's accounts, each with what of it needs the person, in the
+    /// order the causes are given: its sign-in lost, a window used up of its
+    /// own limits, and a harness that lists no models for those who run on
+    /// it. None where the yard tells no accounts, or was not read yet.
+    pub fn accounts_needing(&self, now: &DateTime<Utc>) -> Option<Vec<(&Account, Vec<Need<'_>>)>> {
+        let providers = self.providers.as_ref()?;
+        let accounts = providers.accounts.as_ref()?;
+        Some(
+            (accounts.iter())
+                .map(|account| (account, self.account_needs(account, now)))
+                .collect(),
+        )
+    }
+
+    fn account_needs<'a>(&'a self, account: &'a Account, now: &DateTime<Utc>) -> Vec<Need<'a>> {
+        let mut needing = Vec::new();
+        if account.signed_in == "lost" {
+            needing.push(Need::SignedOut {
+                kind: &account.kind,
+                at: &account.lost_at,
+                who: String::new(),
+            });
+        }
+        let limits = self.provider_status.iter();
+        for limits in limits.flat_map(|status| account_limits(account, status)) {
+            for window in limits.windows.iter().filter(|w| window_used_up(w, now)) {
+                needing.push(used_up(limits, window));
+            }
+        }
+        let crew = account.crew_main.as_ref().unwrap_or(&account.crew);
+        let places = (account.groups.iter().cloned().map(ListFor::Group))
+            .chain(crew.iter().cloned().map(ListFor::Crew));
+        let kind = (self.providers.iter())
+            .flat_map(|providers| &providers.kinds)
+            .find(|kind| kind.kind == account.kind);
+        // A lost sign-in is why its harness lists none.
+        if let Some(kind) = kind
+            && account.signed_in != "lost"
+            && !(account.groups.is_empty() && account.crew.is_empty())
+        {
+            let said = self.models_said_to(kind, places);
+            needing.extend(said.needs.then_some(Need::ModelsUnknown {
+                kind,
+                why: said.why,
+            }));
+        }
+        needing
+    }
+
+    /// How many things need the person, as the dots and the list's count say
+    /// it: the accounts that do, or at a yard that tells none the causes.
+    pub fn needing_count(&self, now: &DateTime<Utc>) -> usize {
+        match self.accounts_needing(now) {
+            Some(accounts) => accounts
+                .iter()
+                .filter(|(_, needs)| !needs.is_empty())
+                .count(),
+            None => self.providers_needing(now).len(),
+        }
+    }
+
     /// What `kind` lists for those who run it, for the Providers view and
     /// for what needs the person alike. At a yard that keeps lists it is
     /// read from the list of each group and crew member on the kind, and
     /// `models_unknown`, which says there only that no list was asked for,
     /// is not read: a list nobody has read yet needs nobody.
     pub fn models_said(&self, kind: &ProviderKind) -> ModelsSaid {
+        let groups = kind.groups.iter().map(|on| ListFor::Group(on.name.clone()));
+        let crew = kind.crew.iter().map(|on| ListFor::Crew(on.name.clone()));
+        self.models_said_to(kind, groups.chain(crew))
+    }
+
+    /// What `kind` lists for `places`, of those who run it.
+    fn models_said_to(
+        &self,
+        kind: &ProviderKind,
+        places: impl Iterator<Item = ListFor>,
+    ) -> ModelsSaid {
         if kind.lists.is_none() {
             return ModelsSaid {
                 names: kind.models.clone(),
@@ -6084,9 +6157,7 @@ impl Model {
             said.needs = kind.in_use;
             return said;
         }
-        let groups = kind.groups.iter().map(|on| ListFor::Group(on.name.clone()));
-        let crew = kind.crew.iter().map(|on| ListFor::Crew(on.name.clone()));
-        for place in groups.chain(crew) {
+        for place in places {
             match self.list_of(kind, &place) {
                 Some(list) if list.rows.is_empty() => {
                     if said.why.is_empty() {
@@ -6209,7 +6280,7 @@ impl Model {
                 ),
             };
             match place {
-                ListFor::Group(name) | ListFor::Crew(name) => list.who.push(name),
+                ListFor::Group(_) | ListFor::Crew(_) => list.who.push(place),
                 ListFor::New if nobody || kept.is_some() => {}
                 ListFor::New => continue,
             }
@@ -6405,7 +6476,9 @@ impl Model {
                     }
                 }
                 self.providers_read(generation, providers);
-                self.lists_wanted_now()
+                let mut effects = self.lists_wanted_now();
+                effects.extend(self.providers_again());
+                effects
             }
             Err(err) if !matches!(err, api::Error::Refused { .. }) || err.edge_link() => {
                 self.providers_failed(generation, &err);
@@ -6413,13 +6486,15 @@ impl Model {
                 let kept = (self.providers.iter())
                     .flat_map(|providers| &providers.kinds)
                     .any(|kind| kind.lists.is_some());
-                match kept {
+                let mut effects = match kept {
                     true => self.lists_wanted_now(),
                     false => {
                         self.lists_wanted.clear();
                         Vec::new()
                     }
-                }
+                };
+                effects.extend(self.providers_again());
+                effects
             }
             _ => {
                 self.keeps_lists = Some(false);
@@ -6447,17 +6522,21 @@ impl Model {
     /// since; the view is not offered while `Providers` is refused, so its
     /// opening never asks then. The call is `skip_models` until the yard has
     /// said that it keeps no lists of models ([`Model::providers_kept`]).
-    /// At such a yard each answer runs the yard's
+    /// At a yard that keeps none each answer runs the yard's
     /// agents for up to 20 seconds, so only the window's becoming the
     /// operator's, the yard's being read whole, the view's opening and that
-    /// of a crew member's menu beside its line ask it, and no event, clock or refresh does; the status is cheap and is asked
-    /// again on events ([`Model::status_changed`]).
+    /// of a crew member's menu beside its line ask it, and no event, clock or
+    /// refresh does. At one that keeps them it is as cheap as the status, and
+    /// both are asked again on events ([`Model::providers_changed`],
+    /// [`Model::status_changed`]).
     pub fn ask_providers(&mut self) -> Vec<Effect> {
         if !self.is_operator() {
             return Vec::new();
         }
         self.providers_generation = self.providers_generation.wrapping_add(1);
         self.providers_asking = true;
+        self.providers_out = true;
+        self.providers_wanted = false;
         let generation = self.providers_generation;
         let mut effects = vec![match self.keeps_lists {
             Some(false) => Effect::Providers { generation },
@@ -6486,6 +6565,40 @@ impl Model {
         self.providers_notice = None;
         self.providers_unserved = false;
         self.providers_asking = false;
+        self.providers_out = false;
+    }
+
+    /// An event of the yard changed who runs on what, or whether a sign-in
+    /// holds: the providers are read again, where the yard keeps lists of
+    /// models, since the call runs nothing there. At an older one an event
+    /// asks nothing: each answer runs its agents. A burst asks once and once
+    /// more, as the status does ([`Model::status_changed`]).
+    fn providers_changed(&mut self) -> Vec<Effect> {
+        if !self.is_operator() || self.keeps_lists == Some(false) {
+            return Vec::new();
+        }
+        // The first read may still say which yard it is.
+        if self.providers_out {
+            self.providers_wanted = true;
+            return Vec::new();
+        }
+        if self.keeps_lists.is_none() {
+            return Vec::new();
+        }
+        self.providers_generation = self.providers_generation.wrapping_add(1);
+        self.providers_out = true;
+        self.providers_wanted = false;
+        vec![Effect::ProvidersKept {
+            generation: self.providers_generation,
+        }]
+    }
+
+    /// The one more read that events which came while a read was out ask for.
+    fn providers_again(&mut self) -> Vec<Effect> {
+        match std::mem::take(&mut self.providers_wanted) {
+            true => self.providers_changed(),
+            false => Vec::new(),
+        }
     }
 
     /// The providers could not be read. A yard without the call has none
@@ -6498,6 +6611,7 @@ impl Model {
             return;
         }
         self.providers_asking = false;
+        self.providers_out = false;
         match line_too_old(err) {
             true => {
                 self.providers = None;
@@ -12813,6 +12927,8 @@ impl Model {
                 self.providers_notice = None;
                 self.providers_generation = self.providers_generation.wrapping_add(1);
                 self.providers_asking = false;
+                self.providers_out = false;
+                self.providers_wanted = false;
                 self.keeps_lists = None;
                 self.list_reads.clear();
                 self.lists_wanted.clear();
@@ -12889,6 +13005,16 @@ impl Model {
             "session_harness_error" if e.text("reason") == "not_logged_in" => self.status_changed(),
             _ => Vec::new(),
         });
+        // Who runs on which account, and whether its sign-in holds, are what
+        // `Providers` says.
+        match e.kind.as_str() {
+            "group_set" | "group_removed" | "group_renamed" | "crew_defined" | "crew_deleted"
+            | "login_led" => effects.extend(self.providers_changed()),
+            "session_harness_error" if e.text("reason") == "not_logged_in" => {
+                effects.extend(self.providers_changed())
+            }
+            _ => {}
+        }
         // The groups and routes the Agents view draws move with the events
         // that set, remove or rename a group and add, set or remove a route.
         effects.extend(self.groups_changed(e.kind.as_str()));
@@ -14751,6 +14877,31 @@ pub enum Need<'a> {
     ModelsUnknown { kind: &'a ProviderKind, why: String },
 }
 
+fn used_up<'a>(limits: &'a api::ProviderLimits, window: &'a api::LimitWindow) -> Need<'a> {
+    Need::UsedUp {
+        provider: &limits.provider,
+        window: &window.label,
+        model: &window.model,
+        resets_at: &window.resets_at,
+    }
+}
+
+/// The rows of the status that are an account's: of one of its sources, its
+/// provider and its login, so one for each source at the most. Two accounts of
+/// two harnesses on the machine's login may lead to the same row.
+pub fn account_limits<'a>(
+    account: &Account,
+    status: &'a ProviderStatus,
+) -> Vec<&'a api::ProviderLimits> {
+    (status.limits.iter())
+        .filter(|row| {
+            account.sources.contains(&row.source)
+                && row.provider == account.provider
+                && row.login == account.login
+        })
+        .collect()
+}
+
 /// Why a harness that is not on the yard's machine lists no models.
 const NOT_INSTALLED: &str = "not installed";
 
@@ -14791,7 +14942,7 @@ pub enum PlaceList<'a> {
 pub struct HarnessList<'a> {
     /// The groups and crew members on the harness whose list it is; none
     /// for the list of one not made yet.
-    pub who: Vec<String>,
+    pub who: Vec<ListFor>,
     pub rows: Cow<'a, [ModelRow]>,
     /// When the rows were read; empty where there are none, and from a yard
     /// that does not say.
@@ -30758,6 +30909,144 @@ mod tests {
         }
     }
 
+    /// Who runs on which account moves with a group or a crew member set or
+    /// removed and with a sign-in, so the providers are read again: once at
+    /// once and once more for what came while that read was out, and only at a
+    /// yard that keeps its lists of models, since the call runs an older one's
+    /// agents.
+    #[test]
+    fn the_events_that_move_an_account_read_the_providers_again() {
+        let mut seq = 40;
+        let mut kept = |m: &mut Model, kind: &str, data: Value| -> Vec<u64> {
+            seq += 1;
+            (m.event(&event(seq, kind, "", data)).into_iter())
+                .filter_map(|effect| match effect {
+                    Effect::ProvidersKept { generation } => Some(generation),
+                    Effect::Providers { .. } => panic!("an event ran the yard's agents"),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut m = operators();
+        m.ask_providers();
+        // While the first read is out nothing says which yard it is.
+        assert!(kept(&mut m, "group_set", json!({})).is_empty());
+        let again = m.providers_kept(1, Ok(listing(json!([]))));
+        assert_eq!(again, [Effect::ProvidersKept { generation: 2 }]);
+        // An event's read is not said to be under way.
+        assert!(!m.providers_asking());
+        assert!(m.providers_kept(2, Ok(listing(json!([])))).is_empty());
+        let mut generation = 2;
+        for (kind, data) in [
+            ("group_set", json!({})),
+            ("group_removed", json!({})),
+            ("group_renamed", json!({})),
+            ("crew_defined", json!({"name": "shaper"})),
+            ("crew_deleted", json!({"name": "shaper"})),
+            ("login_led", json!({})),
+            ("session_harness_error", json!({"reason": "not_logged_in"})),
+        ] {
+            generation += 1;
+            assert_eq!(kept(&mut m, kind, data), [generation], "{kind}");
+            // Two more while it is out are one read when it is back, whether
+            // it was answered or not.
+            assert!(kept(&mut m, "group_set", json!({})).is_empty());
+            assert!(kept(&mut m, "crew_defined", json!({})).is_empty());
+            let lost = Err(refusal("away", "away"));
+            assert_eq!(
+                m.providers_kept(generation, lost),
+                [Effect::ProvidersKept {
+                    generation: generation + 1
+                }]
+            );
+            generation += 1;
+            let read = m.providers_kept(generation, Ok(listing(json!([]))));
+            assert!(read.is_empty());
+        }
+        for (kind, data) in [
+            ("limits_read", json!({})),
+            ("crew_status", json!({"name": "shaper", "status": "idle"})),
+            ("session_harness_error", json!({"reason": "rate_limited"})),
+        ] {
+            assert!(kept(&mut m, kind, data).is_empty(), "{kind}");
+        }
+
+        // A yard that keeps no lists is asked nothing by an event.
+        let mut m = operators();
+        m.ask_providers();
+        m.providers_kept(1, Err(refusal("error", "unknown field skip_models")));
+        m.providers_read(m.providers_generation, listing(Value::Null));
+        assert!(kept(&mut m, "group_set", json!({})).is_empty());
+    }
+
+    /// What of an account needs the person: its own lost sign-in, a window
+    /// used up of its own rows, and a harness that lists no models for those
+    /// on it; another account of the same harness has none of it. The dots
+    /// count accounts, not causes.
+    #[test]
+    fn an_account_needs_the_person_for_its_own_causes_alone() {
+        let now: DateTime<Utc> = "2026-10-08T12:00:00Z".parse().unwrap();
+        let account = |login: &str, more: Value| {
+            let mut account = json!({"provider": "claude", "label": "Anthropic",
+                "kind": "claude", "login": login, "name": login, "signed_in": "yes",
+                "sources": ["codexbar", "limits"], "groups": [], "crew": []});
+            for (key, value) in more.as_object().unwrap() {
+                account[key] = value.clone();
+            }
+            account
+        };
+        let mut yard = listing(json!([
+            {"groups": ["builders"], "read_at": "", "unknown": "timed out", "rows": []},
+            {"crew": ["shaper", "yardmaster"], "read_at": "2026-10-08T09:00:00Z",
+             "rows": [{"id": "opus"}]}]));
+        let accounts = json!([
+            account(
+                "ambient",
+                json!({"signed_in": "lost", "lost_at": "2026-10-08T10:00:00Z",
+                "crew": ["yardmaster"], "crew_main": ["yardmaster"]})
+            ),
+            account(
+                "env:1",
+                json!({"crew": ["shaper"], "crew_main": ["shaper"]})
+            ),
+            account("env:2", json!({"groups": ["builders"]})),
+            account("env:3", json!({"provider": "other"}))
+        ]);
+        yard.accounts = serde_json::from_value(accounts).unwrap();
+        let used = |source: &str, login: &str| {
+            json!({"source": source, "provider": "claude", "login": login, "at": "",
+                "windows": [{"label": "5h", "used_percent": 100.0,
+                             "resets_at": "2026-10-08T14:00:00Z"}]})
+        };
+        let status = json!({"limits": [
+            used("codexbar", "env:1"), used("limits", "env:1"),
+            used("elsewhere", "env:2"), used("codexbar", "env:3")]});
+        let mut m = operators();
+        assert!(m.accounts_needing(&now).is_none());
+        m.ask_providers();
+        m.providers_kept(1, Ok(yard));
+        m.provider_status_read(
+            m.provider_status_generation,
+            serde_json::from_value(status).unwrap(),
+        );
+        let needs = m.accounts_needing(&now).unwrap();
+        let of = |at: usize| &needs[at].1;
+        assert!(matches!(
+            of(0)[..],
+            [Need::SignedOut {
+                at: "2026-10-08T10:00:00Z",
+                ..
+            }]
+        ));
+        assert!(matches!(
+            of(1)[..],
+            [Need::UsedUp { .. }, Need::UsedUp { .. }]
+        ));
+        assert!(matches!(&of(2)[..], [Need::ModelsUnknown { why, .. }] if why == "timed out"));
+        assert!(of(3).is_empty());
+        assert_eq!(m.needing_count(&now), 3);
+    }
+
     /// The Harnesses page has each list of a harness once, by the names on
     /// the harness that have it, and asks for each once. A later read of a
     /// list by one of its names stands for all of them, and a call that
@@ -30784,7 +31073,13 @@ mod tests {
                 .into_iter())
             .map(|list| {
                 let ids = list.rows.iter().map(|row| row.id.clone()).collect();
-                (list.who, ids, list.failed.to_string(), list.reading)
+                let who = (list.who.iter())
+                    .map(|who| match who {
+                        ListFor::Group(name) | ListFor::Crew(name) => name.clone(),
+                        ListFor::New => panic!("one not made yet has no name"),
+                    })
+                    .collect();
+                (who, ids, list.failed.to_string(), list.reading)
             })
             .collect()
         };

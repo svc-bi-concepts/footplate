@@ -27,11 +27,12 @@ use super::agents::{
 };
 use super::crewrun::{levels, list_words};
 use super::providers::{
-    Next, can_sign_in, confirm_panel, counted, idle_line, label, meta_line, quiet, remove_entry,
-    row_state, sign_in_entry, step_control, step_lamps_with_failure, step_why, waiting,
+    Next, can_sign_in, confirm_panel, counted, crew_accounts, group_account, idle_line, label,
+    meta_line, quiet, remove_entry, row_state, sign_in_entry, step_control,
+    step_lamps_with_failure, step_why, waiting,
 };
 use super::ui::{fold_chevron, note_chevron, text_measured};
-use crate::api::{ModelRow, ProviderKind, ProviderStatus, Providers};
+use crate::api::{Account, ListFor, ModelRow, ProviderKind, ProviderStatus, Providers};
 use crate::model::{HarnessList, Model, Need, ProviderStep, StepCard};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
@@ -213,17 +214,43 @@ pub(crate) fn models_words(lists: &[HarnessList]) -> String {
 /// One part of an open list: the accounts whose lists have the same rows.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Part<'a> {
-    pub who: Vec<&'a str>,
+    pub who: Vec<&'a ListFor>,
     pub list: &'a HarnessList<'a>,
 }
 
 impl Part<'_> {
-    /// The part's heading, where the lists differ. A list that nobody here
-    /// runs on is the one a new group or crew member would have.
-    pub fn heading(&self) -> String {
-        match self.who.is_empty() {
+    /// The part's heading, where the lists differ: the names of the accounts
+    /// whose list it is, each once. A list that nobody here runs on is the
+    /// one a new group or crew member would have, on the operator's own
+    /// sign-in, which has a name where the yard lists it with nobody on it.
+    /// A yard that tells no accounts has the groups and crew members named.
+    pub fn heading(&self, kind: &str, providers: &Providers, operator: &str) -> String {
+        let own = |account: &&Account| {
+            account.kind == kind
+                && (account.groups.is_empty() && account.crew.is_empty())
+                && (account.way == "program" || (account.way == "key" && account.user == operator))
+        };
+        let mut names: Vec<&str> = Vec::new();
+        for who in &self.who {
+            let (name, account) = match who {
+                ListFor::Group(name) => (name.as_str(), group_account(providers, name)),
+                ListFor::Crew(name) => {
+                    let accounts = crew_accounts(providers, name, operator);
+                    (name.as_str(), accounts.first().copied())
+                }
+                ListFor::New => continue,
+            };
+            let name = account.map_or(name, |account| &account.name);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        if names.is_empty() {
+            names.extend((providers.accounts().iter().find(own)).map(|own| own.name.as_str()));
+        }
+        match names.is_empty() {
             true => "a new group or crew member".to_string(),
-            false => self.who.join(" \u{b7} "),
+            false => names.join(" \u{b7} "),
         }
     }
 
@@ -245,7 +272,7 @@ impl Part<'_> {
 pub(crate) fn parts<'a>(lists: &'a [HarnessList<'a>]) -> Vec<Part<'a>> {
     let mut parts: Vec<Part> = Vec::new();
     for list in lists.iter().filter(|list| !list.reading) {
-        let who = list.who.iter().map(String::as_str);
+        let who = list.who.iter();
         match (parts.iter_mut())
             .find(|part| part.list.rows == list.rows && part.list.failed == list.failed)
         {
@@ -661,9 +688,12 @@ impl Footplate {
         .child(face)
         .when(open, |shell| {
             let share = mono_share(mono.as_ref(), cx);
+            let none = Providers::default();
             shell.child(models_open(
                 kind,
                 &lists,
+                model.providers().unwrap_or(&none),
+                model.me(),
                 share,
                 mono.as_ref(),
                 narrow,
@@ -748,11 +778,18 @@ fn small(selector: String, words: String, palette: Palette) -> Div {
         .debug_selector(move || selector.clone())
 }
 
+/// What an open list says after when it was read, where it has several parts
+/// and the yard tells whose they are.
+const DIFFER: &str = "the lists differ by account";
+
 /// A band's open list, under a hairline: when it was read, then its models,
 /// under a heading for each part where the lists differ.
+#[allow(clippy::too_many_arguments)]
 fn models_open(
     kind: &ProviderKind,
     lists: &[HarnessList],
+    providers: &Providers,
+    operator: &str,
     share: f32,
     mono: Option<&SharedString>,
     narrow: bool,
@@ -775,7 +812,11 @@ fn models_open(
         ID_MOST,
     );
     let word = kind.kind.clone();
-    let line = read_line(lists, &parts, &chrono::Local::now());
+    let line = read_line(lists, &parts, &chrono::Local::now())
+        .into_iter()
+        .chain((several && providers.accounts.is_some()).then(|| DIFFER.to_string()))
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
     div()
         .debug_selector({
             let word = word.clone();
@@ -792,7 +833,9 @@ fn models_open(
         .flex()
         .flex_col()
         .gap_2()
-        .children(line.map(|line| small(format!("harnesses read {word}"), line, palette)))
+        .when(!line.is_empty(), |el| {
+            el.child(small(format!("harnesses read {word}"), line, palette))
+        })
         .when(lists.iter().any(|list| list.reading), |el| {
             el.child(waiting(
                 format!("harnesses reading {word}"),
@@ -814,7 +857,10 @@ fn models_open(
                             .text_size(rems(TYPE_CODE))
                             .text_color(palette.faint)
                             .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-                            .child(text_measured(&selector, part.heading())),
+                            .child(text_measured(
+                                &selector,
+                                part.heading(&kind.kind, providers, operator),
+                            )),
                     )
                     .children(
                         (part.trouble())
@@ -924,7 +970,9 @@ mod tests {
 
     fn list(who: &[&str], ids: &[&str], read_at: &'static str) -> HarnessList<'static> {
         HarnessList {
-            who: who.iter().map(|name| name.to_string()).collect(),
+            who: (who.iter())
+                .map(|name| ListFor::Group(name.to_string()))
+                .collect(),
             rows: ids.iter().map(|id| row(id, &[], "")).collect(),
             read_at,
             ..HarnessList::default()
@@ -1054,7 +1102,11 @@ mod tests {
         ];
         let one = parts(&same);
         assert_eq!(one.len(), 1);
-        assert_eq!(one[0].heading(), "builders \u{b7} scouts");
+        let mut yard = Providers::default();
+        assert_eq!(
+            one[0].heading("claude", &yard, "jo"),
+            "builders \u{b7} scouts"
+        );
         assert_eq!(models_words(&same), "2 models");
         assert_eq!(
             read_line(&same, &one, &now).as_deref(),
@@ -1074,7 +1126,7 @@ mod tests {
         ];
         let several = parts(&differ);
         let said: Vec<(String, Option<String>)> = (several.iter())
-            .map(|part| (part.heading(), part.trouble()))
+            .map(|part| (part.heading("claude", &yard, "jo"), part.trouble()))
             .collect();
         assert_eq!(
             said,
@@ -1087,6 +1139,24 @@ mod tests {
                 ("scouts".to_string(), Some("not listed: no key".to_string()))
             ]
         );
+        // Where the yard tells its accounts a part has their names, each
+        // once, and the operator's own that nobody runs on.
+        let account = |name: &str, way: &str, groups: &[&str]| Account {
+            name: name.into(),
+            kind: "claude".into(),
+            way: way.into(),
+            user: "jo".into(),
+            groups: groups.iter().map(|group| group.to_string()).collect(),
+            ..Account::default()
+        };
+        yard.accounts = Some(vec![
+            account("jo@example.com", "program", &[]),
+            account("ada's key", "env_file", &["scouts", "builders"]),
+        ]);
+        let named =
+            |parts: &[Part], at: usize| -> String { parts[at].heading("claude", &yard, "jo") };
+        assert_eq!(named(&one, 0), "ada's key");
+        assert_eq!(named(&several, 1), "jo@example.com");
         assert_eq!(models_words(&differ), "3 models");
         // The time is the oldest list's, so that it is true of them all.
         assert_eq!(

@@ -2054,6 +2054,18 @@ impl Footplate {
                             self.agents_open = true;
                             self.providers_confirm = Some("kimi".to_string());
                         }
+                        // The page by account: the full yard's with the first
+                        // account's ⋯ menu open, as the frame has it.
+                        Ok(
+                            state @ ("agents-accounts"
+                            | "agents-accounts-states"
+                            | "agents-accounts-new"
+                            | "agents-accounts-none"),
+                        ) => {
+                            self.agents_open = true;
+                            self.providers_menu = (state == "agents-accounts")
+                                .then(|| "account claude claude ambient".to_string());
+                        }
                         // The Harnesses frames: Claude Code's models open
                         // with Codex's ⋯ menu; Codex's Remove sign-in…
                         // asking; and a new yard, with neither.

@@ -56,6 +56,21 @@ The window, its state and the yard:
   picks what the window shows (the list with the open conversation, the
   settings, the first run, the away screen) and stacks the layers over it.
   The rest is in `src/window/`:
+  - `src/window/accounts.rs`: the Providers page of the Agents view at a yard
+    that tells its accounts (`Providers::accounts` is some): a band for each
+    provider and a line for each account (`accounts_page`, `account_line`,
+    `name_cell`, `limits_cell`, `line_end`), drawn with `providers.rs`'s and
+    `agents.rs`'s pieces. What a line's acts reach is `account_acts`, a
+    `providers.rs` `BandActs` keyed by `account_key`, so that the walk, the menu
+    (`provider_menu_entries`), the pull and its refusal are the ones there;
+    `Footplate::provider_band_acts` answers these where the yard tells accounts.
+    `led` says whether the yard can lead a sign-in. The rows and words are plain
+    functions (`limits_said`, `line_under`, `uses`, `accounts_count`,
+    `bar_keys`), tested with no screen; the width a line needs is
+    `accounts_least`, by the most windows an account has (`most_windows`).
+    What needs the person is `Model::accounts_needing`, each account with its
+    causes, whose windows are `model::account_limits`' rows; the dots and the
+    list count `Model::needing_count`.
   - `src/window/agents.rs`: the open yard's Config (the Agents view, or the
     Yard view, of the code and of this file, whose names and selectors keep
     the words), which changes no mode of work: an agent group's switch changes its limit,
@@ -64,7 +79,7 @@ The window, its state and the yard:
     `SwitchRow::Config`, selector "switch config"), which stands for every
     window with a yard open (`yard.rs`'s `yard_open`), the yard away or not.
     That row and the chip carry one dot (`rail_dot`, `ringed_dot`) where
-    `Model::providers_needing` names anything (`agents_needing`, `marked`:
+    `Model::needing_count` counts anything (`agents_needing`, `marked`:
     none while the yard is away), and the words of `tip`, which names the
     key, in their tooltips. `OpenYard` (`secondary-shift-y`, an application action
     as `OpenSettings` is) calls `toggle_agents`. The view
@@ -749,8 +764,9 @@ The window, its state and the yard:
     `preedit`, `caret_bounds`.
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
-  - `src/window/providers.rs`: the Providers page of the Agents view
-    (`agents.rs`), drawn as yardr-design's held Providers frame (585f,
+  - `src/window/providers.rs`: the Providers page of a yard that tells no
+    accounts (yardr 0.28 and older; its head says what can go when), and the
+    pieces `accounts.rs` and `harnesses.rs` share with it. It is drawn as yardr-design's held Providers frame (585f,
     `6-held.png`). "Providers" (`providers_available`) is a `Ledger` band for
     each provider that a group or crew member burns, on `agents.rs`'s
     `band_shell`, in the frame's cells: `lamp_cell` (`band_lamp`: red for a
@@ -923,7 +939,7 @@ The window, its state and the yard:
     switch. `Footplate::harness_open` is the one whose models stand open in
     its band (`toggle_harness_models`, which asks for them by
     `Model::ask_harness_lists`), drawn from `Model::harness_lists` as `parts`,
-    one for each list that differs. Enter is `harness_enter`, from
+    one for each list that differs, headed by its accounts (`Part::heading`). Enter is `harness_enter`, from
     `edit_walked`, and `.` is `walked_harness_end`. The rows and words are
     plain functions, tested with no screen.
   - `src/window/inspector.rs`: a bead's sidebar and the bead expanded from it.
@@ -1283,7 +1299,10 @@ The window, its state and the yard:
   seconds, so `Model::ask_providers` is asked by nothing but the window's
   becoming the operator's, the yard's being read whole (both `Update::Up`
   arms of `src/window/chrome.rs`, beside `seed`) and the view's opening, all
-  through `Model::ask_agents`, which asks the Agents view's other two reads
+  through `Model::ask_agents` (but at a yard that keeps lists of models, whose
+  answer runs nothing: `Model::providers_changed` asks it again on the events
+  that move who runs on which account, once and once more), which asks the
+  Agents view's other two reads
   with it: `Groups` and `Routes` (`Effect::Groups`, `Effect::Routes`,
   `Model::groups`, `routes`, each with its notice, unserved flag and
   generation in one `Listed` holder), which the yard answers from its store,

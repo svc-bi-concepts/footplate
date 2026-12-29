@@ -1529,10 +1529,18 @@ pub struct Providers {
     /// word it has no maker for has no entry.
     #[serde(default, deserialize_with = "or_default")]
     pub providers: Vec<ProviderName>,
-    /// The yard's accounts, each with who runs on it. Empty from a yard from
-    /// before it told them.
-    #[serde(default, deserialize_with = "or_default")]
-    pub accounts: Vec<Account>,
+    /// The yard's accounts, each with who runs on it: an empty list where it
+    /// has none, and none from a yard from before it told them (yardr 0.28 and
+    /// older).
+    #[serde(default)]
+    pub accounts: Option<Vec<Account>>,
+}
+
+impl Providers {
+    /// The accounts the yard tells of, none from a yard from before them.
+    pub fn accounts(&self) -> &[Account] {
+        self.accounts.as_deref().unwrap_or_default()
+    }
 }
 
 /// One sign-in of one harness at a provider, as the yard works it out at each
@@ -1576,6 +1584,9 @@ pub struct Account {
     /// several logins stands in each.
     #[serde(deserialize_with = "or_default")]
     pub crew: Vec<String>,
+    /// Those of `crew` whose main session runs on it. None from a yard that
+    /// tells its accounts and not this.
+    pub crew_main: Option<Vec<String>>,
 }
 
 /// A provider word as the yard's sources use it (`claude`, `codex`), and the

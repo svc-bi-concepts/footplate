@@ -2044,7 +2044,7 @@ if you went from one sheet to another.
 
 Each entry's name in
 the list has what it holds counted under it in quiet words, once the yard has
-answered (`5 in use · 2 need you`, `3 on the yard's machine`, `17 groups · 5 paused`, `the yard default ·
+answered (`6 accounts · 2 need you`, `3 on the yard's machine`, `17 groups · 5 paused`, `the yard default ·
 9 routes`, `Show me · shell cards off`, `off`, `on`). The content stands as a mode's pane does (Decide's Grants): from
 the list column to the window's right edge, a head with the entry's name and
 its counts as pills at the right, and under it a body that scrolls, with no
@@ -2073,8 +2073,10 @@ many (`Config (cmd+shift+y): 1 needs you`). Three causes need you: a harness kin
 sign-in was lost, a usage window that is used up, and a kind that a group or
 a crew member runs and whose agent could not list its models where the yard
 has no earlier list (it is not installed, or the list of someone who runs it
-is empty and says why; a list that was not read yet needs nobody). A kind that is signed out and lists no models counts once, as
-signed out. A window is used up where its provider says it is used to 100% or
+is empty and says why; a list that was not read yet needs nobody). They are
+counted by account, each account that needs you once, whatever its causes. At a
+yard that tells no accounts each cause counts, and a kind that is signed out
+and lists no models counts once, as signed out. A window is used up where its provider says it is used to 100% or
 more, or has used all of its limit, and the reset it names is still ahead:
 one whose reset has passed stops counting at the next frame, before the yard
 tells so. A group that is paused (one that starts agents and has a limit of
@@ -2167,9 +2169,78 @@ live switch turns the same way for the operator's window, with the same
 confirm, since the yard serves the change to a device of its operator; the
 style and line above them stay read-only there. The page's keys are its line's: a letter typed there is text.
 
-"Providers" is what is available, as the yard last answered `Providers` and
-`ProviderStatus`, drawn as yardr-design's held Providers frame (585f,
-`directions/6-held.png`). Its head has three count pills, each a lamp and a
+"Providers" is the yard's sign-ins and keys, its accounts, as the yard last
+answered `Providers` and `ProviderStatus`, drawn as yardr-design's frames of
+`directions/7-accounts.html`: a band for each provider, who is paid, and in it
+a line for each account there. Its head has three count pills, each a lamp and
+a number: the accounts whose lamp is green, red and hollow, in that order. A
+provider with one account is one line, the account's name under the
+provider's; with several, the provider's name stands on a line of its own with
+no lamp, and the accounts under it with a hairline between.
+
+- An account's line reads: its lamp; its name in the code face as the yard has
+  it (`jo@example.com`, `ada's key`, `your sign-in`, `env file of drafts`) with
+  its plan after it in grey, which gives up its room first; its usage windows;
+  "Harness" over the harness; who runs on it (`4 groups`, `1 group · 1 crew`,
+  `1 crew`, with `1 paused` where some of its groups are and not all); its ⋯
+  and its switch.
+- Under the name stands the one line that needs saying, or none: `off`, or
+  `off · yardmaster still runs on it` where crew are on it; why the yard cannot
+  tell its login; `choose a model, or set provider` under a band headed
+  `Provider not known`; `nothing runs on it yet`; or what turned the lamp red
+  where its limits do not say it (`over pace`, `5h used up until 02:21`).
+- The lamp is red for a lost sign-in, a window used up or past its pace, or a
+  refused act; hollow where the account is off or nothing runs on it, whose
+  pace turns nothing red; ringed in rust where its harness lists no models for
+  those on it, counted with the hollow; green otherwise. A band with a red line
+  has a red edge.
+- Its windows are the rows of the yard's status that one of its sources
+  answered for its provider and its login, and no other account's: each a label
+  over a grey bar 72 pixels long, with a 2-pixel tick where the yard would have
+  it by now, and the percent. The bar is never coloured. When it resets, and
+  when the yard was last told of it, are under the pointer. Where two sources
+  answer, each window's label begins with its source's name.
+- Where there is no window, "Limits" stands over why, and the pointer has the
+  rest: `billed by use` (`A key: it costs money as it runs, and nothing here
+  will stop it.`), `usage not read` (the source's name and its own words), or
+  `limits not known` (`No source of this yard reads zai's limits.`, or
+  `codexbar answered with no limits for zai.`). None of the three needs you. A
+  source that has told nothing yet leaves the place empty.
+- A lost sign-in stands there in red, in place of the windows: `sign-in lost 2h
+  ago`, with `Sign in again` beside it where the yard can lead that sign-in
+  (the machine's own, or the operator's key). Any other has no button and says
+  what to do, whole: `sign-in lost 2h ago. Set by the env file of nightshift:
+  sign in again on the yard's machine`.
+
+The switch is on until every group of the account is paused. A pull turns the
+account off or on at once (`ProviderStep` `off` or `on`, with the names of the
+groups on its line and no other's): the yard pauses those groups, or gives each
+its earlier limit back. Crew go on. No card, no question, no Undo: pulling it
+back is the undo. An account that no group runs on has no switch. A refused
+pull springs back, with the yard's words in a popover at the switch under where
+it went back to (`jo@example.com stayed on`), until the next act, `esc`, or the
+view shut.
+
+The ⋯ menu has `Show its groups` (G: Agent groups, walked to the first of the
+account's groups, or the page alone where only crew run on it) and, where the
+yard can lead the sign-in, `Sign in again…`, whatever the yard believes of it:
+it asks for the step's card (`ProviderStep` `sign_in`), which opens in Decide,
+and reads `in Decide →` while that card is open. Installing, signing in to a
+harness not in use and Remove sign-in are on "Harnesses".
+
+The page's foot is the key hint bar: `tab switch`, `space pull`, `. menu`,
+`G its groups`. Tab walks the accounts, the walked one edged in the accent, and
+past either end goes on to the next entry. Where no account has a switch the
+bar says `tab account` and no `space`. Where the pane has no room for the
+line, as at the window's least size, it wraps to three: the name with the ⋯ and
+the switch, the windows, and the harness with who runs on it (`Claude Code · 4
+groups`). A yard with no account has one quiet sentence, `No account yet. Sign
+in to an agent under Harnesses.`, no pills, and `no account yet` in the list.
+
+**A yard that tells no accounts** (yardr 0.28 and older) has a band for each
+provider instead, with the kinds not in use under them, drawn as yardr-design's
+held Providers frame (585f, `directions/6-held.png`). The rest of this part is
+that page. Its head has three count pills, each a lamp and a
 number: the bands whose lamp is green, red and hollow, in that order, which
 add up to the bands. Under the head, with no line of words, key or names of
 columns over them, stands one band for each provider that a group or a crew
@@ -2333,8 +2404,10 @@ stands when they were read, and why the last read failed where it did (`list
 read 4m ago · the last read failed: …`), then a line for each model: its name,
 its id in the code face, and its efforts, where there is one to choose. Where
 the sign-ins of a harness list different models there is a part for each,
-headed by the groups and crew members on it (`builders · yardmaster`), with
-its own line where its read failed; the count is of the models of all the
+headed by the names of its accounts (`jo@example.com`, `jo@studio.example ·
+ada's key`), with its own line where its read failed, and `the lists differ by
+account` stands after when they were read. A yard that tells no accounts has the
+groups and crew members on each in their place (`builders · yardmaster`); the count is of the models of all the
 parts, each once. `models not read` stands until the yard has read a list.
 
 The ⋯ menu has `Its models`, `Sign in again…` where the harness is signed in
@@ -2368,10 +2441,10 @@ How many sessions of the group may run at once, its limit, is its switch's
 tooltip (`3 at once`; `paused · 2 at once when on`). A yard too old to tell its
 accounts (`accounts` in `Providers`) has bands without that field. A crew
 member's band has the same fields but the prompt. Where its sessions run on
-several accounts it shows its main session's, and the others stand under the
-pointer; the yard does not mark which is the main one, so of the member's
-accounts the window takes the operator's, one of its own before the machine's
-login. The names
+several accounts it shows its main session's, as the yard says it
+(`crew_main`), and the others stand under the pointer. A yard that tells
+accounts and not that has it worked out: of the member's accounts the
+operator's, one of its own before the machine's login. The names
 stand in one column, as wide as the page's longest name needs, so that no name
 is cut while the band has the room; where it has not (a long name beside the
 list in a window of 1200), the column is the room the fields leave, and a
@@ -2581,10 +2654,12 @@ back. A yard with no default route says so in one line.
 It is read in four calls, and writes in three, `ProviderStep`, an agent
 group's `PutGroupSettings`, above, and a route's `PutRoute`. `Providers`
 is read when the window becomes the operator's, when the yard is read whole,
-and each time the view opens, and never by an event or a clock: what is read
-stands until the next of those. A yard that keeps lists of models answers it
-from what it keeps, and is asked for one list as a menu or a panel shows it.
-An older yard runs its agents for each answer, for up to 20 seconds. `ProviderStatus` answers from the yard's store and runs nothing: the
+and each time the view opens. A yard that keeps lists of models answers it
+from what it keeps, and is asked for one list as a menu or a panel shows it; it
+is asked again when a group is set, removed or renamed, a crew member set or
+removed, a login led, or a harness stopped at its login screen, a burst once and
+once more. An older yard runs its agents for each answer, for up to 20 seconds,
+and no event or clock asks it: what is read stands until the next of those. `ProviderStatus` answers from the yard's store and runs nothing: the
 plans and windows, the groups paused and the sign-ins lost. It is read with
 `Providers`, and again on each event that changes what it says, so that both
 dots and the pane follow the yard as it happens, with the view shut or open:

@@ -1,18 +1,24 @@
-//! The Providers page of the Agents view: the open yard's harness kinds as
-//! the yard's `Providers` call answers them, and what its store says of its
-//! providers as `ProviderStatus` does, read, with a row's steps asked of the
-//! yard. "Providers" is what is available: what needs the person first (a
-//! sign-in lost, a usage window used up, a kind whose agent lists no models),
-//! then one band for each provider that a group or crew member burns, on
-//! one line: its name and plan, its usage windows, and at its right end each
-//! kind that reaches it (the models its agent lists behind the pointer) and
-//! its steps, one as a button and several behind a "…" whose menu floats
-//! over the page; then the kinds not in use as dashed bands of their own, and
-//! one line for the kinds the yard cannot bring in. The
-//! rail's item, the list column and the other two pages are
-//! [`super::agents`]'s. The rows are plain functions of the reads, tested
-//! with no screen; the model decides what needs the person
-//! ([`Model::providers_needing`]) and when the yard is asked.
+//! What the pages of Config draw their providers with, and the Providers page
+//! of a yard that tells no accounts.
+//!
+//! **The bands by provider can go** once no yard followed runs yardr 0.28 or
+//! older: the first release after it tells its `accounts`, and is drawn by
+//! account ([`super::accounts`]). What goes with them is what only
+//! [`providers_available`] and [`band_acts`] use: `Key`, `Block` and
+//! [`blocks`], `block_limits`, `needs_by_block`, `Ledger`, `Extra`, `Offer`,
+//! the cells of a band and "Not in use", with
+//! [`Model::providers_needing`]'s other two causes.
+//!
+//! That page is the open yard's harness kinds as the yard's `Providers` call
+//! answers them, and what its store says of its providers as `ProviderStatus`
+//! does, with a row's steps asked of the yard: one band for each provider
+//! that a group or crew member burns, on one line (its name and plan, its
+//! usage windows, the kinds that reach it, its groups, its "…" and its
+//! switch); then the kinds not in use as dashed bands of their own, and one
+//! line for the kinds the yard cannot bring in. The rail's item, the list
+//! column and the other pages are [`super::agents`]'s. The rows are plain
+//! functions of the reads, tested with no screen; the model decides what
+//! needs the person and when the yard is asked.
 
 use std::fmt::Display;
 
@@ -27,6 +33,7 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
+use super::accounts::account_acts;
 use super::agents::{
     BAND_GAP, MenuEntry, MenuMore, PanelSpots, Tone, band_shell, confirm_popover, dots_control,
     failed_edge, kit_hang, menu_frame, switch_control, why_panel,
@@ -46,14 +53,14 @@ use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, mix};
 pub(crate) const DEFAULT_MODEL: &str = "harness default";
 
 /// What stands for the provider of an account where nothing says who is paid.
-const NO_PROVIDER: &str = "Provider not known";
+pub(crate) const NO_PROVIDER: &str = "Provider not known";
 
 /// The one quiet line while the yard is asked, over what was read or alone.
 pub(crate) const ASKING: &str = "asking the yard";
 
 /// What a provider's block says where the source could not read its usage:
 /// the source's own words stand behind the pointer.
-const USAGE_NOT_READ: &str = "usage not read";
+pub(crate) const USAGE_NOT_READ: &str = "usage not read";
 
 /// What a provider's usage says where the yard has its answers and none
 /// tells of a window: the source read it, and the provider knows of no limit.
@@ -128,22 +135,27 @@ pub(crate) fn account_words(account: &Account) -> String {
 
 /// The account a group's agents run on.
 pub(crate) fn group_account<'a>(providers: &'a Providers, name: &str) -> Option<&'a Account> {
-    (providers.accounts.iter()).find(|account| account.groups.iter().any(|on| on == name))
+    (providers.accounts().iter()).find(|account| account.groups.iter().any(|on| on == name))
 }
 
-/// The accounts a crew member's sessions run on, its main session's first.
-/// The yard does not say which that is. It is on the operator's login, and a
-/// conversation with no login of its own falls to the machine's, which is the
-/// operator's too: so another of theirs comes before the machine's.
+/// The accounts a crew member's sessions run on, its main session's first, as
+/// the yard says it (`crew_main`). One from before it said is worked out: the
+/// main session is on the operator's login, and a conversation with no login
+/// of its own falls to the machine's, which is the operator's too, so another
+/// of theirs comes before the machine's.
 pub(crate) fn crew_accounts<'a>(
     providers: &'a Providers,
     name: &str,
     operator: &str,
 ) -> Vec<&'a Account> {
-    let mut accounts: Vec<&Account> = (providers.accounts.iter())
+    let mut accounts: Vec<&Account> = (providers.accounts().iter())
         .filter(|account| account.crew.iter().any(|on| on == name))
         .collect();
-    accounts.sort_by_key(|account| (account.user != operator, account.way == "program"));
+    let main = |account: &Account| (account.crew_main.iter().flatten()).any(|on| on == name);
+    accounts.sort_by_key(|account| {
+        let guess = (account.user != operator, account.way == "program");
+        (!main(account), guess)
+    });
     accounts
 }
 
@@ -874,7 +886,7 @@ fn need_key(need: &Need) -> String {
 
 /// A line of small words in the faint colour, as the quiet lines of the
 /// pane and the words under a provider's name are.
-pub(crate) fn meta_line(words: String, palette: Palette) -> Div {
+pub(crate) fn meta_line(words: impl IntoElement, palette: Palette) -> Div {
     div()
         .text_size(rems(TYPE_META))
         .text_color(palette.faint)
@@ -884,7 +896,7 @@ pub(crate) fn meta_line(words: String, palette: Palette) -> Div {
 /// A quiet line, as the view says what it has no rows for: small and in the
 /// faint colour, with no red.
 pub(crate) fn quiet(selector: &'static str, words: String, palette: Palette) -> Div {
-    meta_line(words, palette).debug_selector(move || selector.to_string())
+    meta_line(text_measured(selector, words), palette).debug_selector(move || selector.to_string())
 }
 
 /// A turning mark and what it waits for, in the type of where they stand.
@@ -1114,7 +1126,7 @@ const BAND_FACE: f32 = 50.;
 /// over 14, and 17).
 const CAPTION: f32 = 11. / 16.;
 const CAPTION_LINE: f32 = 14. / 16.;
-const VALUE_LINE: f32 = 17. / 16.;
+pub(crate) const VALUE_LINE: f32 = 17. / 16.;
 
 /// The usage bar, in pixels: the frame's 72 by 4, its pace tick 2 wide and
 /// standing 4 over it at each end.
@@ -1128,15 +1140,17 @@ const TICK_OVER: f32 = 4.;
 pub(crate) const OVER_PACE: &str = "over pace";
 
 /// What stands over a band's line where it has no window to draw.
-const LIMITS: &str = "Limits";
+pub(crate) const LIMITS: &str = "Limits";
 
 /// One usage window, as it stands inline in its band (the frame's H2): its
 /// label over a grey bar of how far it is used with a tick in the ink where
 /// the yard would have it by now, and the percent after it; the reset is
 /// under the pointer ([`window_tip`]). The bar is never coloured, used up or
-/// over its pace: the band's lamp says so.
-fn window_line(
+/// over its pace: the band's lamp says so. `told`, when the yard was last told
+/// of it, stands after the reset where the page says it there.
+pub(crate) fn window_line(
     shown: &WindowRow,
+    told: &str,
     selector: String,
     mono: Option<&SharedString>,
     palette: Palette,
@@ -1175,7 +1189,11 @@ fn window_line(
             }))
     };
     let percent_selector = format!("{selector} percent");
-    let tip = window_tip(shown);
+    let label = text_measured(&format!("{selector} label"), shown.label.clone());
+    let tip = match told.is_empty() {
+        true => window_tip(shown),
+        false => format!("{} \u{b7} {told}", window_tip(shown)),
+    };
     div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
@@ -1184,7 +1202,7 @@ fn window_line(
         .flex()
         .flex_col()
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(caption(shown.label.clone(), palette))
+        .child(caption(label, palette))
         .child(
             div().flex().items_center().gap_2().child(bar).child(
                 div()
@@ -1200,7 +1218,7 @@ fn window_line(
 }
 
 /// A field's small caption, over its value (the frame's `cap`).
-fn caption(words: impl Into<SharedString>, palette: Palette) -> Div {
+pub(crate) fn caption(words: impl IntoElement, palette: Palette) -> Div {
     div()
         .min_w_0()
         .truncate()
@@ -1208,7 +1226,7 @@ fn caption(words: impl Into<SharedString>, palette: Palette) -> Div {
         .text_size(rems(CAPTION))
         .line_height(rems(CAPTION_LINE))
         .text_color(palette.faint)
-        .child(words.into())
+        .child(words)
 }
 
 /// One provider's band, as the providers page has it: what it needs of the
@@ -1319,12 +1337,17 @@ fn block_names<'a>(block: &Block<'_>, uses: &'a [ProviderUse]) -> Vec<&'a str> {
 /// groups and no crew member. None where no crew does.
 pub(crate) fn crew_goes_on(block: &Block<'_>, kind: &ProviderKind) -> Option<String> {
     let crew = block_names(block, &kind.crew);
+    (!crew.is_empty()).then(|| still_on(&crew))
+}
+
+/// `off \u{b7} yardmaster still runs on it`, of the crew that goes on.
+pub(crate) fn still_on<S: AsRef<str>>(crew: &[S]) -> String {
     let run = match crew.len() {
-        0 => return None,
         1 => "runs",
         _ => "run",
     };
-    Some(format!("off \u{b7} {} still {run} on it", crew.join(", ")))
+    let names: Vec<&str> = crew.iter().map(AsRef::as_ref).collect();
+    format!("off \u{b7} {} still {run} on it", names.join(", "))
 }
 
 /// The acts of every band the keys walk, in the page's order: a band for
@@ -1547,7 +1570,7 @@ impl<'a> Ledger<'a> {
 
 /// A lister can fail while the harness keeps working. Its warning gives
 /// way to a lost sign-in, a used-up or over-pace window or a refused act.
-fn band_lamp(needs: &[&Need], red: bool, off: bool) -> Lamp {
+pub(crate) fn band_lamp(needs: &[&Need], red: bool, off: bool) -> Lamp {
     if red
         || needs
             .iter()
@@ -1759,7 +1782,8 @@ pub(crate) fn provider_menu_entries(
 ) -> Vec<MenuEntry> {
     let key = acts.key.clone();
     let mut entries = Vec::new();
-    if !acts.groups.is_empty() {
+    // An account's has it with no group too: its crew stand on that page.
+    if !acts.groups.is_empty() || key.starts_with("account ") {
         let key = key.clone();
         entries.push(MenuEntry {
             selector: format!("providers menu item {key} groups"),
@@ -1782,7 +1806,8 @@ pub(crate) fn provider_menu_entries(
             more: MenuMore::default(),
         });
     }
-    let mut need_sep = !entries.is_empty();
+    // An account's has two entries at the most: no group of its own for each.
+    let mut need_sep = !entries.is_empty() && !key.starts_with("account ");
     for (kind, label, on) in &acts.turns {
         let (kind, on) = (kind.clone(), *on);
         let groups = acts.groups_for(&kind).unwrap_or_default().to_vec();
@@ -2181,6 +2206,7 @@ where
             }
             windows = windows.child(window_line(
                 &shown,
+                "",
                 format!("{} {n}", named("window")),
                 mono,
                 palette,
@@ -2346,7 +2372,7 @@ pub(crate) struct LampCounts {
 }
 
 impl LampCounts {
-    fn count(&mut self, state: Lamp) {
+    pub(crate) fn count(&mut self, state: Lamp) {
         match state {
             Lamp::Ok => self.green += 1,
             Lamp::Failed => self.red += 1,
@@ -2496,8 +2522,12 @@ impl Footplate {
         let Some(model) = self.model.as_ref() else {
             return Vec::new();
         };
+        let status = model.provider_status();
         match model.providers() {
-            Some(providers) => band_acts(providers, model.provider_status()),
+            Some(providers) if providers.accounts.is_some() => {
+                account_acts(providers, status, model.me())
+            }
+            Some(providers) => band_acts(providers, status),
             None => Vec::new(),
         }
     }
@@ -3296,7 +3326,7 @@ mod tests {
         let opencode = burning("a", "opencode", "claude");
         let spare = bringable(true, true, "ChatGPT");
         let providers = Providers {
-            accounts: Vec::new(),
+            accounts: None,
             kinds: vec![
                 burning("e", "claude", "claude"),
                 burning("f", "codex", "codex"),
@@ -3648,7 +3678,7 @@ mod tests {
     #[test]
     fn a_provider_word_is_shown_by_its_maker_and_as_it_comes_where_the_yard_names_none() {
         let providers = Providers {
-            accounts: Vec::new(),
+            accounts: None,
             providers: vec![maker("claude", "Anthropic"), maker("kimi", "")],
             ..Default::default()
         };
@@ -3665,7 +3695,7 @@ mod tests {
     #[test]
     fn the_blocks_are_the_providers_that_have_a_kind_in_use() {
         let providers = Providers {
-            accounts: Vec::new(),
+            accounts: None,
             kinds: vec![
                 kind("claude", "Claude Code", "Anthropic", true),
                 kind("codex", "Codex", "OpenAI", false),
@@ -3724,7 +3754,7 @@ mod tests {
         let mut pi = kind("pi", "pi", "", true);
         pi.groups = vec![used("e", "", "kimi")];
         let mut providers = Providers {
-            accounts: Vec::new(),
+            accounts: None,
             kinds: vec![
                 claude,
                 codex,
@@ -3788,7 +3818,7 @@ mod tests {
         opencode.groups = vec![used("sonnet-reviewers", "anthropic/sonnet", "claude")];
         opencode.crew = vec![used("signalman", "", "")];
         let providers = Providers {
-            accounts: Vec::new(),
+            accounts: None,
             kinds: vec![
                 claude.clone(),
                 codex,
@@ -3916,7 +3946,7 @@ mod tests {
         // Two kinds of one maker that no use names a word for: one block, the
         // words of the status's table, both to `claude`.
         let providers = Providers {
-            accounts: Vec::new(),
+            accounts: None,
             kinds: vec![
                 claude,
                 opencode,
@@ -4218,7 +4248,7 @@ mod tests {
     fn each_cause_of_needing_the_person_says_its_own_words() {
         let now = noon();
         let providers = Providers {
-            accounts: Vec::new(),
+            accounts: None,
             kinds: vec![kind("codex", "Codex", "OpenAI", true)],
             providers: vec![maker("claude", "Anthropic")],
         };
@@ -4342,7 +4372,7 @@ mod tests {
         // maker, whose rows come through the status's table.
         let gemini = kind("gemini", "Gemini", "Google", true);
         let providers = Providers {
-            accounts: Vec::new(),
+            accounts: None,
             kinds: vec![
                 claude,
                 codex,
@@ -4451,7 +4481,7 @@ mod tests {
         lone.crew = vec![used("e", "", "")];
         let unused = kind("agy", "Antigravity", "Google", true);
         let providers = Providers {
-            accounts: Vec::new(),
+            accounts: None,
             kinds: vec![claude, codex, opencode, lone, unused],
             providers: vec![maker("claude", "Anthropic"), maker("codex", "OpenAI")],
         };

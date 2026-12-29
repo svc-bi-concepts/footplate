@@ -309,6 +309,10 @@ pub const STATES: &[&str] = &[
     "agents-harnesses",
     "agents-harnesses-remove",
     "agents-harnesses-new",
+    "agents-accounts",
+    "agents-accounts-states",
+    "agents-accounts-new",
+    "agents-accounts-none",
     "reactions",
     "reactions-hover",
     "reactions-zoom",
@@ -554,7 +558,6 @@ fn film_or_pictures(yard: &Yard, state: &str) {
         r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
     );
     yard.answer("Conversation", r#"{"result": []}"#);
-    yard.answer("Waiting", r#"{"result": []}"#);
     let script = "8".repeat(64);
     let (title, question, context, files) = match state {
         "decide-film" | "decide-film-playing" | "decide-film-filled" => (
@@ -1407,6 +1410,235 @@ fn held_status_shot() -> String {
     .to_string()
 }
 
+/// An account of the `agents-accounts` shots: its provider's word and label,
+/// its harness, its login, its name, its way, and the groups and crew on it.
+/// What else a shot says of it stands over that.
+#[allow(clippy::too_many_arguments)]
+fn account_shot(
+    (provider, label): (&str, &str),
+    kind: &str,
+    login: &str,
+    name: &str,
+    way: &str,
+    groups: &[&str],
+    crew: &[&str],
+    more: Value,
+) -> Value {
+    let mut account = json!({"provider": provider, "label": label, "kind": kind,
+        "login": login, "name": name, "unknown": "", "way": way, "by": "login", "user": "jo",
+        "signed_in": "yes", "sources": ["codexbar"], "groups": groups, "crew": crew,
+        "crew_main": crew});
+    for (key, value) in more.as_object().into_iter().flatten() {
+        account[key] = value.clone();
+    }
+    account
+}
+
+/// The accounts of the `agents-accounts` shots, as yardr-design's frames of
+/// the page have them (`directions/7-accounts.html`, `providers`, `states`,
+/// `new` and `none`), in the frames' order, so that a shot compares with its
+/// frame line for line.
+fn shot_accounts(state: &str) -> Vec<Value> {
+    let (anthropic, openai, zai) = (("claude", "Anthropic"), ("codex", "OpenAI"), ("zai", "zai"));
+    let own = "your sign-in";
+    let key = json!({"by": "key", "sources": [], "signed_in": "", "user": "ada"});
+    let unread = json!({"sources": []});
+    let lost = json!({"signed_in": "lost", "lost_at": minutes_ago(120)});
+    let of = account_shot;
+    let jo = "jo@example.com";
+    let machine = "ambient";
+    match state {
+        "agents-accounts-none" => Vec::new(),
+        "agents-accounts-new" => vec![of(
+            anthropic,
+            "claude",
+            machine,
+            jo,
+            "program",
+            &[],
+            &["yardmaster"],
+            json!({}),
+        )],
+        "agents-accounts-states" => vec![
+            of(
+                openai,
+                "codex",
+                machine,
+                own,
+                "program",
+                &["testers", "fixers"],
+                &[],
+                json!({}),
+            ),
+            of(
+                zai,
+                "opencode",
+                machine,
+                own,
+                "program",
+                &["light"],
+                &[],
+                unread,
+            ),
+            of(
+                anthropic,
+                "claude",
+                "env:1",
+                "own sign-in of nightshift",
+                "env_file",
+                &["nightshift"],
+                &[],
+                lost,
+            ),
+            of(
+                anthropic,
+                "claude",
+                "env:2",
+                "ada's key",
+                "key",
+                &["scouts"],
+                &[],
+                key,
+            ),
+        ],
+        _ => vec![
+            of(
+                anthropic,
+                "claude",
+                machine,
+                jo,
+                "program",
+                &["builders", "drafters", "planners", "shapers"],
+                &[],
+                json!({}),
+            ),
+            of(
+                anthropic,
+                "claude",
+                "env:1",
+                "jo@studio.example",
+                "env_file",
+                &["reviewers"],
+                &["yardmaster"],
+                json!({}),
+            ),
+            of(
+                anthropic,
+                "claude",
+                "env:2",
+                "ada's key",
+                "key",
+                &["scouts"],
+                &[],
+                key,
+            ),
+            of(
+                zai,
+                "opencode",
+                machine,
+                own,
+                "program",
+                &["light"],
+                &[],
+                unread.clone(),
+            ),
+            of(
+                zai,
+                "opencode",
+                "env:3",
+                "env file of drafts",
+                "env_file",
+                &["drafts"],
+                &[],
+                unread,
+            ),
+            of(
+                openai,
+                "codex",
+                machine,
+                own,
+                "program",
+                &["testers", "fixers"],
+                &[],
+                lost,
+            ),
+        ],
+    }
+}
+
+/// What the yard answers `Providers` in the `agents-accounts` shots: the
+/// harnesses of the frames' accounts, with who runs each.
+fn accounts_shot(state: &str) -> String {
+    let accounts = shot_accounts(state);
+    let kinds: Vec<Value> = [
+        ("claude", "Claude Code", "Anthropic"),
+        ("codex", "Codex", "OpenAI"),
+        ("opencode", "opencode", ""),
+    ]
+    .iter()
+    .map(|(kind, label, maker)| {
+        let on = |who: &str| -> Vec<Value> {
+            (accounts.iter())
+                .filter(|account| account["kind"] == *kind)
+                .flat_map(|account| account[who].as_array().into_iter().flatten())
+                .map(|name| json!({"name": name, "model": "", "provider": kind, "routed": true}))
+                .collect()
+        };
+        let (groups, crew) = (on("groups"), on("crew"));
+        let ways = match *kind {
+            "opencode" => json!([]),
+            _ => json!(["login", "API key"]),
+        };
+        json!({"kind": kind, "label": label, "maker": maker, "fetch": true, "ways": ways,
+            "installed": state != "agents-accounts-new" || *kind == "claude",
+            "signed_in": if groups.is_empty() && crew.is_empty() { "" } else { "login" },
+            "in_use": !groups.is_empty() || !crew.is_empty(),
+            "groups": groups, "crew": crew, "models": [], "models_unknown": "", "lists": []})
+    })
+    .collect();
+    json!({"result": {"kinds": kinds, "providers": [], "accounts": accounts}}).to_string()
+}
+
+/// What the yard answers `ProviderStatus` in the same shots: the frames'
+/// windows, Codex's source refused in `agents-accounts-states`, and the
+/// groups of the two accounts that are off.
+fn accounts_status_shot(state: &str) -> String {
+    let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
+    let row =
+        |provider: &str, login: &str, plan: &str, (five, weekly): ((u32, u32), (u32, u32))| {
+            json!({"source": "codexbar", "provider": provider, "login": login, "at": at(-4),
+            "plan": plan, "unknown": "", "windows": [
+                {"label": "5h", "used_percent": five.0, "target_percent": five.1,
+                 "resets_at": at(140)},
+                {"label": "Weekly", "used_percent": weekly.0, "target_percent": weekly.1,
+                 "resets_at": at(60 * 60)}]})
+        };
+    let (limits, paused) = match state {
+        "agents-accounts-none" => (json!([]), json!([])),
+        "agents-accounts-new" => (
+            json!([row("claude", "ambient", "Pro", ((3, 20), (1, 6)))]),
+            json!([]),
+        ),
+        "agents-accounts-states" => (
+            json!([{"source": "codexbar", "provider": "codex", "login": "ambient", "at": at(-4),
+                "plan": "Plus", "windows": [],
+                "unknown": "source codexbar: Codex usage could not be read: 401, not signed in."}]),
+            json!([]),
+        ),
+        _ => (
+            json!([
+                row("claude", "ambient", "Max 20x", ((46, 52), (38, 41))),
+                row("claude", "env:1", "Team", ((12, 52), (61, 41))),
+                {"source": "codexbar", "provider": "codex", "login": "ambient", "at": at(-120),
+                 "plan": "Plus", "windows": [], "unknown": ""}]),
+            json!([{"group": "reviewers", "kind": "claude"},
+                   {"group": "drafts", "kind": "opencode"}]),
+        ),
+    };
+    json!({"result": {"limits": limits, "kinds": [], "paused": paused, "signed_out": []}})
+        .to_string()
+}
+
 /// What the yard answers `Providers` in the `agents-harnesses` shots, as
 /// yardr-design's frames 4 and 5 (`directions/7-accounts.html`, `harnesses`
 /// and `harnesses-new`) have it, so that a shot compares with the frame band
@@ -1479,6 +1711,29 @@ fn harnesses_shot(state: &str) -> String {
                 "lists": [{"new": true, "read_at": minutes_ago(30), "rows": many(14)}]}),
         );
     }
+    // Whose the lists are: the machine's sign-in, an env file's and a key.
+    let anthropic = ("claude", "Anthropic");
+    let of = |login, name, way, groups: &[&str], crew: &[&str], more| {
+        account_shot(anthropic, "claude", login, name, way, groups, crew, more)
+    };
+    let jo = "jo@example.com";
+    let builders: &[&str] = if new { &[] } else { &["builders"] };
+    let mut accounts = vec![of(
+        "ambient",
+        jo,
+        "program",
+        builders,
+        &["yardmaster"],
+        json!({}),
+    )];
+    if !new {
+        let key = json!({"by": "key", "sources": [], "signed_in": ""});
+        let studio = "jo@studio.example";
+        accounts.extend([
+            of("env:1", studio, "env_file", &["reviewers"], &[], json!({})),
+            of("env:2", "ada's key", "key", &["scouts"], &[], key),
+        ]);
+    }
     json!({"result": {"kinds": [
         claude,
         codex,
@@ -1490,7 +1745,7 @@ fn harnesses_shot(state: &str) -> String {
         kind("kiro", "Kiro", "AWS", "", false),
         kind("muse", "Muse Code", "Meta", "", false),
         kind("pi", "pi", "", "", false)],
-        "providers": []}})
+        "providers": [], "accounts": accounts}})
     .to_string()
 }
 
@@ -2016,6 +2271,10 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-providers-refused"
             | "agents-providers-remove"
             | "agents-harnesses"
+            | "agents-accounts"
+            | "agents-accounts-states"
+            | "agents-accounts-new"
+            | "agents-accounts-none"
             | "agents-harnesses-remove"
             | "agents-harnesses-new"
     ) {
@@ -3198,6 +3457,12 @@ fn populate_state(yard: &Yard, state: &str) {
     // the yard's operator, and the login name is no user of it, so the
     // window is for jo whatever it runs as.
     yard.answer("Head", r#"{"result": 20}"#);
+    // No bead waits for a person's move, but where a state's own answer below
+    // stands over this one. Two yards are from before the call and have none,
+    // as `old-waiting`, whose refusal does.
+    if !matches!(state, "old-lines" | "lines-help") {
+        yard.answer("Waiting", r#"{"result": []}"#);
+    }
     yard.answer(
         "Crew",
         r#"{"result": [{"name": "assembly", "enabled": true, "state": "stopped"},
@@ -3419,6 +3684,10 @@ fn populate_state(yard: &Yard, state: &str) {
         | "agents-providers-refused"
         | "agents-providers-remove"
         | "agents-harnesses"
+        | "agents-accounts"
+        | "agents-accounts-states"
+        | "agents-accounts-new"
+        | "agents-accounts-none"
         | "agents-harnesses-remove"
         | "agents-harnesses-new"
         | "notice"
@@ -3982,6 +4251,9 @@ fn yardmaster_shot(yard: &Yard, state: &str) {
     } else if state.starts_with("agents-harnesses") {
         yard.answer("Providers", &harnesses_shot(state));
         yard.answer("ProviderStatus", &frame_status_shot());
+    } else if state.starts_with("agents-accounts") {
+        yard.answer("Providers", &accounts_shot(state));
+        yard.answer("ProviderStatus", &accounts_status_shot(state));
     } else if state.starts_with("agents-providers-") {
         yard.answer("Providers", &held_providers_shot());
         yard.answer("ProviderStatus", &held_status_shot());
@@ -4009,6 +4281,8 @@ fn yardmaster_shot(yard: &Yard, state: &str) {
         | "agents-providers-refused"
         | "agents-providers-remove"
         | "agents-harnesses"
+        | "agents-accounts"
+        | "agents-accounts-states"
         | "agents-harnesses-remove"
         | "agents-harnesses-new" => {
             yard.answer("Groups", &groups_shot());
@@ -4032,7 +4306,7 @@ fn yardmaster_shot(yard: &Yard, state: &str) {
             yard.answer("Groups", &frame_groups_shot());
             yard.answer("Routes", &frame_routes_shot());
         }
-        "agents-fresh" => {
+        "agents-fresh" | "agents-accounts-new" | "agents-accounts-none" => {
             yard.answer("Groups", r#"{"result": []}"#);
             yard.answer("Routes", r#"{"result": []}"#);
         }
@@ -4980,7 +5254,6 @@ fn inline_ask_shot(yard: &Yard, state: &str) {
                 ]})
                 .to_string(),
             );
-            yard.answer("Waiting", r#"{"result": []}"#);
             yard.answer(
                 "UserAsks",
                 &json!({"result": {"open": [
@@ -5613,7 +5886,6 @@ fn lines_first_stage_shot(yard: &Yard) {
         r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
     );
     yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
-    yard.answer("Waiting", r#"{"result": []}"#);
     let midnight = shot_midnight();
     yard.answer(
         "BeadMoves",
@@ -5699,7 +5971,6 @@ fn lines_asked_shot(yard: &Yard) {
         }], "decided": []}})
         .to_string(),
     );
-    yard.answer("Waiting", r#"{"result": []}"#);
     yard.answer("BeadMoves", r#"{"result": null}"#);
     yard.answer(
         "Bead",
@@ -5921,7 +6192,6 @@ fn decide_several_shot(yard: &Yard, state: &str) {
         r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
     );
     yard.answer("Conversation", r#"{"result": []}"#);
-    yard.answer("Waiting", r#"{"result": []}"#);
     let decided = state == "decide-several-decided";
     let asked = json!({
         "bead": "bead-s", "bead_title": "Fix the review's findings", "topic": "",
@@ -5975,7 +6245,6 @@ fn decide_aside_shot(yard: &Yard, state: &str) {
         r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
     );
     yard.answer("Conversation", r#"{"result": []}"#);
-    yard.answer("Waiting", r#"{"result": []}"#);
     let back = (Local::now() + Duration::days(1))
         .date_naive()
         .and_hms_opt(9, 30, 0)
@@ -6038,7 +6307,6 @@ fn decide_default_shot(yard: &Yard) {
         r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
     );
     yard.answer("Conversation", r#"{"result": []}"#);
-    yard.answer("Waiting", r#"{"result": []}"#);
     let now = chrono::Utc::now();
     let at = |minutes: i64| (now + chrono::Duration::minutes(minutes)).to_rfc3339();
     let links = json!([
@@ -6160,7 +6428,6 @@ fn decide_files_shot(yard: &Yard, state: &str) {
         r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
     );
     yard.answer("Conversation", r#"{"result": []}"#);
-    yard.answer("Waiting", r#"{"result": []}"#);
     let pictures = state == "decide-files";
     let question = match pictures {
         true => "Which layout should the depot list take?",
@@ -6236,7 +6503,6 @@ fn held_message_shot(yard: &Yard, state: &str) {
         "Conversation",
         r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Someone new wrote to the yard.", "read": false}]}"#,
     );
-    yard.answer("Waiting", r#"{"result": []}"#);
     let mail = held_mail();
     let identity =
         |held: u64| json!({"source": "email", "sender": "ada@example.net", "held": held});
@@ -6381,9 +6647,7 @@ fn decide_rows_shot(yard: &Yard, state: &str) {
         r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
     );
     yard.answer("Conversation", r#"{"result": []}"#);
-    if state == "decide-none" {
-        yard.answer("Waiting", r#"{"result": []}"#);
-    } else {
+    if state != "decide-none" {
         yard.answer("Waiting", &decide_triage_shot(asks));
     }
     let mut decided = Vec::new();
@@ -6907,7 +7171,6 @@ fn lines_tree_shot(yard: &Yard) {
         ], "decided": []}})
         .to_string(),
     );
-    yard.answer("Waiting", r#"{"result": []}"#);
     // The bead of that ask, which the window reads for its card.
     yard.answer_for(
         "Bead",
@@ -8860,6 +9123,13 @@ mod tests {
                 );
             }
             assert_eq!(loaded.me, "jo", "{state}");
+            // A state that answers no `Waiting` says of itself that its yard is
+            // too old, over whatever it was to show.
+            assert_eq!(
+                loaded.waiting_too_old,
+                matches!(*state, "old-waiting" | "old-lines" | "lines-help"),
+                "{state}"
+            );
             if *state == "yard-agents-you-member" {
                 assert_ne!(loaded.me, loaded.operator, "{state}");
             }
@@ -8993,6 +9263,10 @@ mod tests {
                 | "agents-providers-refused"
                 | "agents-providers-remove"
                 | "agents-harnesses"
+                | "agents-accounts"
+                | "agents-accounts-states"
+                | "agents-accounts-new"
+                | "agents-accounts-none"
                 | "agents-harnesses-remove"
                 | "agents-harnesses-new" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");

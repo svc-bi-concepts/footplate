@@ -48,6 +48,7 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
+use super::accounts::{self, accounts_count, accounts_least, accounts_page, most_windows};
 use super::chrome::row_shell;
 use super::crewrun::{
     Models, OTHER_MODEL, Offer, ask_model, efforts_for, keeps_effort, list_line, model_field,
@@ -164,7 +165,7 @@ type Columns = &'static [(&'static str, f32)];
 
 /// The columns of the page's bands, by whether the yard tells its accounts.
 fn columns(providers: Option<&Providers>) -> Columns {
-    match providers.is_some_and(|providers| !providers.accounts.is_empty()) {
+    match providers.is_some_and(|providers| !providers.accounts().is_empty()) {
         true => COLUMNS,
         false => COLUMNS_BARE,
     }
@@ -1892,9 +1893,12 @@ impl Footplate {
         }
     }
 
-    /// ⌘R (Ctrl+R) on Providers: Ask its limits again.
+    /// ⌘R (Ctrl+R) on Providers: Ask its limits again, at a yard that tells
+    /// no accounts.
     pub(crate) fn walked_limits(&mut self, cx: &mut Context<Self>) {
-        if self.yard_entry() == YardEntry::Providers {
+        let told = (self.model.as_ref().and_then(Model::providers))
+            .is_some_and(|providers| providers.accounts.is_some());
+        if self.yard_entry() == YardEntry::Providers && !told {
             self.ask_limits_again(cx);
         }
     }
@@ -2602,9 +2606,7 @@ impl Footplate {
     pub(crate) fn agents_needing(&self) -> usize {
         (self.model.as_ref())
             .filter(|model| self.yard_open() && model.providers_offered())
-            .map_or(0, |model| {
-                model.providers_needing(&chrono::Utc::now()).len()
-            })
+            .map_or(0, |model| model.needing_count(&chrono::Utc::now()))
     }
 
     /// The view's list: the entries the window lists ([`Footplate::yard_entries`])
@@ -2630,7 +2632,7 @@ impl Footplate {
     ) -> Div {
         let live = self.down.is_none();
         let now = chrono::Utc::now();
-        let needing = model.map_or(0, |model| model.providers_needing(&now).len());
+        let needing = model.map_or(0, |model| model.needing_count(&now));
         let dot = marked(live, needing);
         let status = model.and_then(Model::provider_status);
         let stages = model.map(routed).unwrap_or_default();
@@ -2643,9 +2645,14 @@ impl Footplate {
             }
             let model = model?;
             match entry {
-                YardEntry::Providers => model
-                    .providers()
-                    .map(|providers| providers_count(blocks(providers).len(), needing)),
+                YardEntry::Providers => {
+                    model
+                        .providers()
+                        .map(|providers| match &providers.accounts {
+                            Some(accounts) => accounts_count(accounts.len(), needing),
+                            None => providers_count(blocks(providers).len(), needing),
+                        })
+                }
                 YardEntry::Harnesses => (model.providers())
                     .filter(|providers| told(providers))
                     .map(|providers| harnesses_count(Sections::of(providers).here.len())),
@@ -2691,7 +2698,7 @@ impl Footplate {
                                     .child(entry.name()),
                             )
                             .children(count(entry).map(|words| {
-                                meta_line(words, palette)
+                                meta_line(text_measured(&count_selector, words), palette)
                                     .debug_selector(move || count_selector.clone())
                             })),
                     )
@@ -2826,8 +2833,13 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         let entry = self.yard_entry();
-        let narrow = match entry {
-            YardEntry::Harnesses => pane < HARNESS_LEAST * rem,
+        let telling = (model.and_then(Model::providers)).filter(|yard| yard.accounts.is_some());
+        let narrow = match (entry, telling) {
+            (YardEntry::Harnesses, _) => pane < HARNESS_LEAST * rem,
+            (YardEntry::Providers, Some(yard)) => {
+                let status = model.and_then(Model::provider_status);
+                pane < accounts_least(most_windows(yard, status)) * rem
+            }
             _ => !ledger_fits(pane, rem),
         };
         // Agents & you's page and Connection's are no read of the yard: they
@@ -2976,30 +2988,26 @@ impl Footplate {
                         let words = model.provider_step_refused(kind)?;
                         Some((kind.as_str(), *step, groups.as_slice(), words))
                     });
-                let (body, counts) = providers_available(
-                    body,
-                    model,
-                    &needing,
-                    providers,
-                    status,
-                    narrow,
-                    PageActs {
-                        open: self.providers_menu.as_deref(),
-                        menu: self.open_menu.as_ref().map(|open| &open.menu),
-                        spots: &self.panel_spots,
-                        confirm: self.providers_confirm.as_deref(),
-                        failed,
-                        pulled: self.providers_pulled.as_ref(),
-                        focused: self.agents_band.as_deref(),
-                    },
-                    palette,
-                    cx,
-                );
+                let page = PageActs {
+                    open: self.providers_menu.as_deref(),
+                    menu: self.open_menu.as_ref().map(|open| &open.menu),
+                    spots: &self.panel_spots,
+                    confirm: self.providers_confirm.as_deref(),
+                    failed,
+                    pulled: self.providers_pulled.as_ref(),
+                    focused: self.agents_band.as_deref(),
+                };
+                let (body, counts) = match telling {
+                    Some(yard) => accounts_page(body, model, yard, narrow, page, palette, cx),
+                    None => providers_available(
+                        body, model, &needing, providers, status, narrow, page, palette, cx,
+                    ),
+                };
                 // The head's count pills (the frame's H1): green, red and
                 // hollow, adding up to the bands.
                 // Each pill's selector carries its number, so that a test
                 // reads the count the head draws.
-                if providers.is_some() || counts != LampCounts::default() {
+                if (providers.is_some() && telling.is_none()) || counts != LampCounts::default() {
                     for (word, count, state) in [
                         ("on", counts.green, Lamp::Ok),
                         ("red", counts.red, Lamp::Failed),
@@ -3039,6 +3047,10 @@ impl Footplate {
                 let asking = self.providers_confirm.is_some();
                 key_bar(&harness_bar_keys(asking, walked.as_ref()), narrow, palette)
             }),
+            YardEntry::Providers if telling.is_some() => {
+                let keys = accounts::bar_keys(&self.provider_band_acts());
+                Some(key_bar(&keys, narrow, palette))
+            }
             YardEntry::Providers => (!self.provider_band_acts().is_empty()).then(|| {
                 key_bar(
                     &[
@@ -5316,13 +5328,13 @@ mod tests {
         // The account it runs on, where the yard tells it, with why one
         // cannot be told under the pointer.
         let mut telling = providers.clone();
-        telling.accounts = vec![Account {
+        telling.accounts = Some(vec![Account {
             label: "Anthropic".into(),
             name: "not known".into(),
             unknown: "the env file line 1: want KEY=VALUE".into(),
             groups: vec!["builders".into()],
             ..Default::default()
-        }];
+        }]);
         let fields = group_fields(&builders, Some(&telling));
         assert_eq!(
             pairs(&fields)[..2],
@@ -5382,10 +5394,10 @@ mod tests {
         impl Render for Bands {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 let mut telling = providers();
-                telling.accounts = vec![Account {
+                telling.accounts = Some(vec![Account {
                     groups: vec!["builders".into()],
                     ..Default::default()
-                }];
+                }]);
                 let builders = herdr("builders", "claude", "opus", "builder.md", 1);
                 let elders = Group {
                     members: vec!["jo".into(), "sam".into()],
