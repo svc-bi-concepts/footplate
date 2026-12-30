@@ -8,8 +8,8 @@ manual; the [README](../README.md) is the front door.
 footplate runs on Windows (x86_64) against a yard at an address, and against
 no other: a yard of this machine is reached by a unix socket, which Windows
 has not, so the yard is on another machine, or in WSL2. The window offers
-no "yard of this machine", sets none up ("set up a yard here" is not
-there), fetches no yardr, and has no Start or Stop. The entry
+no "yard of this machine", makes none (the first screens and "Make a yard
+here" are not there), fetches no yardr, and has no Start or Stop. The entry
 `this machine`, which the settings always list, cannot be opened: opening it
 says so and offers the other ways, "pair with a yard at an address" and "open a
 hosted yard", which [A yard at an address](yards.md#a-yard-at-an-address) and [A
@@ -59,7 +59,7 @@ in a folder of its run's own, `%LOCALAPPDATA%\footplate\WebView2\process-<pid>`
 (the temporary folder's `footplate-WebView2` where there is no
 `%LOCALAPPDATA%`). footplate removes it once WebView2's browser process has
 let go of it, when the last view is gone. On closing the window footplate
-waits up to 1.75 seconds for that notification; when the wait runs out, it
+waits up to 1.25 seconds for that notification; when the wait runs out, it
 says in the log that the browser process had not exited and that the folder
 is left for the next run. At a run's first view it also removes the
 `process-*` folders of runs that no longer run. A folder it cannot remove
@@ -85,8 +85,8 @@ limit, reopen it to see it again.
 
 **Left out of Windows for now.** The system's unlock before a weighty
 approval: the card asks for the ask's number typed back, as it does where a
-system offers none, and a stage file's save or a repository flow's copy asks
-for the stage's or the depot's name typed back. System notifications, which the settings say there are
+system offers none, and a save of a stage file, a flow or a repository flow's copy asks
+for the stage's, the flow's or the depot's name typed back. System notifications, which the settings say there are
 none of; the item in the tray, whose settings are not shown; the number on
 the taskbar. The title bar is the system's. An installer, and signing, are
 for later. The release's zip is not signed, and [Installing](../README.md#windows-pc) says

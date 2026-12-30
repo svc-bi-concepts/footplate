@@ -43,12 +43,10 @@ maybe_skip_uncompiled() {
         echo "test: full run (deleted file since $base: $first_del)"
         return 0
     fi
-    set --
-    [ -e src ] && set -- "$@" src
-    [ -e build.rs ] && set -- "$@" build.rs
     n=0
     compiled=
     view_changed=
+    shots_changed=
     git_failed=
     while IFS= read -r path; do
         [ -n "$path" ] || continue
@@ -61,21 +59,37 @@ maybe_skip_uncompiled() {
             .yardr/flows/type/view.flow|.yardr/flows/type/view/*|scripts/view-stage|scripts/test-view-stage.sh|scripts/proof-view-mac.py|scripts/sign-view-mac.sh|scripts/codesign-retry.sh|scripts/notarize.sh)
                 view_changed=1
                 ;;
-            src/*|assets/*|vendor/gpui-pre-apple/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh)
+            scripts/shot-*|scripts/test-shot-*|scripts/test-shots.sh|scripts/linux-container.sh)
+                shots_changed=1
+                ;;
+            src/*|assets/*|vendor/gpui-pre-apple/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh|scripts/check-windows.sh)
                 compiled="$path"
                 break
                 ;;
         esac
-        if [ $# -gt 0 ]; then
+        # Documents differ, because fixtures hold their names: the sample yards
+        # in src/ name roles, flows and AGENTS.md as plain strings that nothing
+        # opens. src/ reads a document by an include alone, whose path goes from
+        # the source file and so has ../ before it from any depth of src/.
+        # build.rs reads by paths from the root, and is searched as for any file.
+        in_src=$path
+        case "$path" in
+            *.md|.yardr/flows/*|.yardr/roles/*) in_src="../$path" ;;
+        esac
+        # git grep answers 1 where it finds nothing, and where there is no src/
+        # or build.rs to search.
+        rc=0
+        git grep -q -F -e "$in_src" -- src 2>/dev/null || rc=$?
+        if [ "$rc" -eq 1 ]; then
             rc=0
-            git grep -q -F -e "$path" -- "$@" 2>/dev/null || rc=$?
-            if [ "$rc" -eq 0 ]; then
-                compiled="$path (named in src/ or build.rs)"
-                break
-            elif [ "$rc" -ne 1 ]; then
-                git_failed=1
-                break
-            fi
+            git grep -q -F -e "$path" -- build.rs 2>/dev/null || rc=$?
+        fi
+        if [ "$rc" -eq 0 ]; then
+            compiled="$path (named in src/ or build.rs)"
+            break
+        elif [ "$rc" -ne 1 ]; then
+            git_failed=1
+            break
         fi
     done <<EOF
 $changed
@@ -91,6 +105,10 @@ EOF
     # A view flow or script can change without touching compiled code.
     if [ -n "$view_changed" ]; then
         sh scripts/test-view-stage.sh
+    fi
+    # So can a shot script, or the helper the shot scripts source.
+    if [ -n "$shots_changed" ]; then
+        sh scripts/test-shots.sh
     fi
     echo "test: nothing compiled changed since $base ($n files): fmt, clippy, tests and build skipped"
     exit 0
@@ -200,19 +218,19 @@ fi
 # held for days) would pass the gate as the copy's tree and not as itself.
 # Cleaning the package leaves cargo no build of it to trust, so it compiles
 # footplate from these sources whatever their times; the dependencies stay
-# cached. The steps below build the host's debug and check its release, but such
-# a copy is the whole target of a worktree that passed, with the other builds of
-# footplate that worktree left: a release (before scripts/bundle-mac.sh) and
-# builds for a target (the Windows cross-check, the release's two Macs), each in
-# a directory of its own. A build of those outside the steps below would finish
-# at once on that tree's, so each directory the copy has is cleaned. Cargo is
-# asked to clean each, and no find deletes their fingerprints: a layout cargo
-# does not know is an error that shows, where a pattern that stopped matching
-# would keep the stale builds quietly. This target is the worktree's own, so no
-# lock is held. A target built here is fresh by its own sources, and nothing is
-# cleaned before it is built. --locked as in the steps below: cargo clean would
-# otherwise write a stale Cargo.lock out and hide it from them. A clean that
-# fails drops the seed.
+# cached. The steps below build the host's debug, check its release and check
+# Windows, but such a copy is the whole target of a worktree that passed, with
+# the other builds of footplate that worktree left: a release (before
+# scripts/bundle-mac.sh) and builds for a target (that Windows check, the
+# release's two Macs), each in a directory of its own. A build of those outside
+# the steps below would finish at once on that tree's, so each directory the
+# copy has is cleaned. Cargo is asked to clean each, and no find deletes their
+# fingerprints: a layout cargo does not know is an error that shows, where a
+# pattern that stopped matching would keep the stale builds quietly. This target
+# is the worktree's own, so no lock is held. A target built here is fresh by its
+# own sources, and nothing is cleaned before it is built. --locked as in the
+# steps below: cargo clean would otherwise write a stale Cargo.lock out and hide
+# it from them. A clean that fails drops the seed.
 # scripts/test-gate.sh holds the gate to all of this.
 if [ -n "$seeded" ]; then
     clean_footplate_everywhere || rm -rf target
@@ -228,6 +246,13 @@ cargo clippy --all-targets --locked -- -D warnings
 # beside their debug builds: in a seeded worktree it is a pass over footplate's
 # own sources, where with no metadata in the copy it is one over the whole tree.
 cargo clippy --release --locked -- -D warnings
+# The steps above compile for the Mac alone, so a name that only unix has, as in
+# a test, would break Windows unseen: this type-checks the tree for it. The
+# throwaway crates of scripts/test-gate.sh have no scripts/ directory, so it is
+# not run in them.
+if [ -f scripts/check-windows.sh ]; then
+    sh scripts/check-windows.sh
+fi
 cargo test --locked
 cargo build --locked
 # The throwaway crates used by scripts/test-gate.sh have no scripts/ directory,
@@ -235,6 +260,7 @@ cargo build --locked
 if [ -f scripts/test-gate.sh ]; then
     sh scripts/test-gate.sh
     sh scripts/test-view-stage.sh
+    sh scripts/test-shots.sh
 fi
 # The gate passed: clean footplate out of this worktree's target, and leave the
 # dependencies for the next fresh worktree. Each compile of footplate leaves
@@ -249,7 +275,7 @@ if [ -z "$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR" ]; then
     if clean_footplate_everywhere && warm_lock; then
         rm -rf "$warm.tmp" || true
         if mkdir -p "$warm.tmp" 2>/dev/null && warm_copy target "$warm.tmp/target" 2>/dev/null; then
-            rm -rf "$warm.tmp/target/debug/incremental" || true
+            rm -rf "$warm.tmp/target/debug/incremental" "$warm.tmp"/target/*/debug/incremental || true
             # This mark only says the copy is complete. It no longer feeds a path rewrite.
             printf '%s' "$PWD" > "$warm.tmp/from" || true
             if [ -f "$warm.tmp/from" ]; then

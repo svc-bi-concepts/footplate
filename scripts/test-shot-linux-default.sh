@@ -146,12 +146,12 @@ if grep -F -q -- "unconfined" "$tmp/log-first"; then
     fail "the default shot relaxed docker's profile"
 fi
 
-# SHOT_IMAGE starts another image, with the profile bubblewrap needs and
-# /dev/net/tun, in a container and a build volume of its own.
+# SHOT_IMAGE starts another image, with the profile bubblewrap needs, in a
+# container and a build volume of its own.
 sid=$(SHOT_IMAGE=debian:sid run_shot "$tmp/log-sid")
 sid_dir=$(dirname "$sid")
 sid_name=$name-debian-sid
-grep -F -q -- "--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined --device /dev/net/tun -d --name $sid_name " "$tmp/log-sid" \
+grep -F -q -- "--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined -d --name $sid_name " "$tmp/log-sid" \
     || fail "the SHOT_IMAGE shot started no container of its own with bubblewrap's profile: $(cat "$tmp/log-sid")"
 grep -F -q -- "-v footplate-shot-cargo:/cargo -v footplate-shot-target-debian-sid:/target" "$tmp/log-sid" \
     || fail "the SHOT_IMAGE shot did not build in a volume of its image's own"

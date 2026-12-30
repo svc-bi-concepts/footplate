@@ -10,15 +10,12 @@
 //! the PATH footplate was started with, and after it the directories
 //! `yardr doctor --json` names, where the person's login shell finds a
 //! program (`login_shell_path`) and where one is fetched to (`fetch`). The
-//! login shells in all of it are doctor's own, and the two questions
-//! `fetch::Machine` asks: where yardr is, and the PATH a terminal starts
-//! with. The one file written is a shell's startup file, one line of it, and
-//! only on the person's yes ([`Reach::add`]), so that a terminal finds the
-//! programs that are fetched to `~/.local/bin`.
+//! login shells in all of it are doctor's own, and the one question
+//! `fetch::Machine` asks: where yardr is. No file of the person's is written.
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::thread;
@@ -27,7 +24,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::fetch::{Machine, Wanted, started};
+use crate::fetch::{Wanted, started};
 
 /// How long a command of yardr may take. Doctor asks the login shell, and
 /// `up` waits for three servers; none of them is near this.
@@ -50,6 +47,18 @@ pub struct Yardr {
     /// Who the commands act as, once the person said their name: the
     /// yard's operator, whatever the login is called.
     pub actor: Option<String>,
+}
+
+/// Registration returned by a local yard's `depot show --json`.
+#[derive(Debug, Deserialize)]
+pub struct DepotInfo {
+    pub name: String,
+    pub kind: String,
+    pub path: String,
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    pub test: String,
 }
 
 /// What a command of yardr came to: its exit status, and the one JSON
@@ -177,7 +186,9 @@ impl Yardr {
     }
 
     /// Creates the yard, and starts nothing. Run again it makes nothing
-    /// twice.
+    /// twice. A yardr from before `--signed-in` (v0.28.0 and older) refuses
+    /// the flag before it writes anything, and is asked once more without:
+    /// its yard is made, and does not know of the sign-ins.
     pub fn init(&self, form: &Form) -> Result<(), String> {
         let mut words = vec![
             "init".to_string(),
@@ -192,8 +203,19 @@ impl Yardr {
         if !form.about.is_empty() {
             words.push(format!("--about={}", form.about));
         }
+        let before = words.len();
+        if !form.signed_in.is_empty() {
+            // yardr words the refusal of a flag as JSON only where `--json`
+            // stands before that flag, and `command` puts it after them all.
+            words.push("--json".to_string());
+            words.extend(form.signed_in.iter().map(|it| format!("--signed-in={it}")));
+        }
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        self.run(&words, &[])?.done("init").map(|_| ())
+        let init = |words: &[&str]| self.run(words, &[])?.done("init").map(|_| ());
+        match init(&words) {
+            Err(why) if why.contains("unknown flag: --signed-in") => init(&words[..before]),
+            ended => ended,
+        }
     }
 
     /// Starts what the yard needs that does not run: herdr's server, the
@@ -225,6 +247,15 @@ impl Yardr {
         })
     }
 
+    /// Where the yard stands with its edge: what the last connect wrote,
+    /// read from the yard. The edge is not asked.
+    pub fn edge_status(&self) -> Result<EdgeStatus, String> {
+        let said = self.run(&["edge", "status"], &[])?.done("edge status")?;
+        serde_json::from_value(said).map_err(|err| {
+            format!("yardr edge status answered what footplate cannot read ({err}).")
+        })
+    }
+
     /// Stops the yard: its agents, the daemon and the server. Without
     /// `yes`, on a yard with any agent, nothing is stopped: the answer
     /// asks to confirm, with the agents it would stop. With `yes` it stops
@@ -243,9 +274,9 @@ impl Yardr {
     }
 
     /// Starts what does not run, and installs the login services: herdr's
-    /// server's and the daemon's, with the web view's and the BDP
-    /// server's where their settings name an address. One that is
-    /// installed already is found, not installed again.
+    /// server's and the daemon's, with the web view's where its setting
+    /// names an address. One that is installed already is found, not
+    /// installed again.
     pub fn up_login(&self) -> Result<Up, String> {
         let ran = self.run(&["up", "--login"], &[])?;
         if let Some(error) = ran.error() {
@@ -318,111 +349,16 @@ impl Yardr {
             .map(|_| ())
     }
 
-    /// Installs the BDP server's login service, or writes it anew: its
-    /// file names the yardr that runs this. The address is the yard's
-    /// own: its setting's, where it names one.
-    pub fn bdp_install(&self) -> Result<(), String> {
-        self.run(&["bdp", "install"], &[])?
-            .done("bdp install")
-            .map(|_| ())
-    }
-
-    /// What of the BDP server runs, and what of it starts at login.
-    /// `status` carries no BDP service, so its server is asked itself.
-    pub fn bdp_status(&self) -> Result<BdpStatus, String> {
-        let ran = self.run(&["bdp", "status"], &[])?;
-        if let Some(error) = ran.error() {
-            return Err(error);
+    /// Read one registration using the same home as the local yard switch.
+    pub fn depot_info(&self, name: &str) -> Result<DepotInfo, String> {
+        let value = self.run(&["depot", "show"], &[name])?.done("depot show")?;
+        let info: DepotInfo = serde_json::from_value(value)
+            .map_err(|err| format!("Could not read depot settings ({err})."))?;
+        if info.name != name {
+            return Err("The yard returned a different depot.".into());
         }
-        serde_json::from_value(ran.json)
-            .map_err(|err| format!("yardr bdp status answered what footplate cannot read ({err})."))
+        Ok(info)
     }
-
-    /// Makes `dir` a depot called `name` and sets it up from the yard's
-    /// pack. What the import still asks for is answered as the first run
-    /// does: a group of agents works on `harness`, and a group of people
-    /// is anyone, but for the decisions, which are the `operator`'s.
-    pub fn depot(
-        &self,
-        name: &str,
-        dir: &Path,
-        base: Option<&str>,
-        harness: &str,
-        operator: &str,
-    ) -> Result<(), String> {
-        let dir = dir.to_str().ok_or("The folder's path is no text.")?;
-        let base = base.map(|base| format!("--base={base}"));
-        let mut words = vec!["depot", "add"];
-        words.extend(base.as_deref());
-        self.run(&words, &[name, dir])?.done("depot add")?;
-
-        let mut answers: Vec<String> = Vec::new();
-        // The import asks for what it lacks, and for nothing twice: a few
-        // rounds answer it, or it is asking for what is not known here.
-        for _ in 0..4 {
-            let mut words = vec!["depot", "init", "--yes"];
-            words.extend(answers.iter().map(String::as_str));
-            let ran = self.run(&words, &[name])?;
-            let missing = match ran.json.get("missing").and_then(Value::as_array) {
-                Some(missing) if ran.status == 2 => missing.clone(),
-                _ => return ran.done("depot init").map(|_| ()),
-            };
-            let before = answers.len();
-            for flag in missing.iter().filter_map(Value::as_str) {
-                let answer = answer(flag, harness, operator).ok_or_else(|| {
-                    format!("yardr asks for something footplate has no answer to: {flag}")
-                })?;
-                for word in answer {
-                    if !answers.contains(&word) || word.starts_with("--") {
-                        answers.push(word);
-                    }
-                }
-            }
-            if answers.len() == before {
-                break;
-            }
-        }
-        Err("yardr went on asking for the depot's groups, and the depot is not set up.".to_string())
-    }
-
-    /// Creates the first bead and hands it to the builders. Its id.
-    pub fn bead(&self, depot: &str, title: &str, goal: &str) -> Result<String, String> {
-        let depot = format!("--depot={depot}");
-        let created = self
-            .run(&["bead", "create", &depot, "-b", goal], &[title])?
-            .done("bead create")?;
-        let id = created
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or("yardr created a bead and did not say which.")?
-            .to_string();
-        self.run(&["bead", "advance", "--to=new"], &[&id])?
-            .done("bead advance")?;
-        Ok(id)
-    }
-
-    /// Has `operator` told when a bead of `depot` lands.
-    pub fn subscribe(&self, operator: &str, depot: &str) -> Result<(), String> {
-        let depot = format!("--where=depot={depot}");
-        self.run(&["subscribe", "--done", &depot], &[operator, "yardr"])?
-            .done("subscribe")
-            .map(|_| ())
-    }
-}
-
-/// The flag that answers one entry of the import's `missing`, which is
-/// `--<flag> <name>=<what is wanted>`: the flag and the name are kept, and
-/// the answer put after the `=`.
-fn answer(missing: &str, harness: &str, operator: &str) -> Option<[String; 2]> {
-    let (flag, rest) = missing.split_once(' ')?;
-    let (name, _) = rest.split_once('=')?;
-    let value = match flag {
-        "--bind" => harness,
-        "--members" if name == "decisions" => operator,
-        "--members" => "",
-        _ => return None,
-    };
-    Some([flag.to_string(), format!("{name}={value}")])
 }
 
 /// `yardr doctor --json`, of which the machine's programs are read.
@@ -489,9 +425,20 @@ pub struct Item {
     /// carries it ("Claude Code").
     #[serde(default)]
     pub label: Option<String>,
-    /// The harness's maker, where doctor carries it ("Anthropic").
+    /// The name the people who use the harness know it by ("ChatGPT" of
+    /// Codex): it is one of the agents setup asks a person about. Absent
+    /// for every other kind, and from an older doctor.
     #[serde(default)]
-    pub provider: Option<String>,
+    pub known_as: Option<String>,
+    /// Why the harness cannot be used on this machine, in a sentence for a
+    /// person. Absent where it can be.
+    #[serde(default)]
+    pub unavailable: Option<String>,
+    /// The harness's maker, where doctor carries it ("Anthropic"). A yardr
+    /// from before yardr-fcqg (0.28 and older) says `provider`: the alias is
+    /// spent once no such yardr is run.
+    #[serde(default, alias = "provider")]
+    pub maker: Option<String>,
     /// The models the kind's file suggests a person pick, where it names
     /// any.
     #[serde(default)]
@@ -542,8 +489,20 @@ pub struct Offer {
     pub recommended: Option<String>,
 }
 
+/// The kinds setup asks about in the order they stand side by side; one it
+/// does not know stands after them, in doctor's order. Doctor names the
+/// installed ones first, so in its order alone a button would move once its
+/// program is installed.
+const SIDE_BY_SIDE: [&str; 4] = ["claude", "codex", "agy", "copilot"];
+
+/// The kind that another one took the place of, and that other: Google moved
+/// personal accounts from its gemini program to Antigravity, and yardr has no
+/// file for gemini, so it cannot lead its sign-in. Beside Antigravity's its
+/// row would be a second way to Gemini that ends nowhere.
+const REPLACED: (&str, &str) = ("gemini", "agy");
+
 impl Doctor {
-    fn item(&self, program: &str) -> Option<&Item> {
+    pub fn item(&self, program: &str) -> Option<&Item> {
         self.machine.iter().find(|item| item.program == program)
     }
 
@@ -580,7 +539,7 @@ impl Doctor {
     /// there.
     pub fn installed(&self) -> Vec<&Item> {
         let mut found = self.harnesses();
-        found.retain(|item| item.found && !item.answers_as_another());
+        found.retain(|item| item.installed());
         found
     }
 
@@ -601,26 +560,59 @@ impl Doctor {
             .collect()
     }
 
-    /// Whether a yard can be created: git, herdr and one harness are
-    /// installed. herdr's server may still be down, which starting the
-    /// yard sees to.
-    pub fn ready(&self) -> bool {
-        let found = |program| self.item(program).is_some_and(|item| item.found);
-        found("git") && found("herdr") && !self.installed().is_empty()
+    /// The agents people know by a name, installed or not, in one order.
+    pub fn known(&self) -> Vec<&Item> {
+        let mut known = self.harnesses();
+        known.retain(|item| item.known().is_some());
+        known.sort_by_key(|item| {
+            let kind = item.harness.as_deref();
+            SIDE_BY_SIDE
+                .iter()
+                .position(|has| Some(*has) == kind)
+                .unwrap_or(SIDE_BY_SIDE.len())
+        });
+        known
     }
 
-    /// Whether herdr is installed and its server does not answer.
-    pub fn server_waits(&self) -> bool {
-        self.item("herdr").is_some_and(|herdr| {
-            herdr.found
-                && herdr
-                    .server
-                    .as_ref()
-                    .is_some_and(|server| server.state != "running")
-        })
+    /// The harnesses that are installed and have no name people know, but
+    /// for the one whose place another took ([`REPLACED`]), where doctor
+    /// knows that other by a name, installed or not.
+    pub fn others(&self) -> Vec<&Item> {
+        let (old, new) = REPLACED;
+        let replaced = self
+            .known()
+            .iter()
+            .any(|item| item.harness.as_deref() == Some(new));
+        let mut others = self.installed();
+        others.retain(|item| {
+            item.known().is_none() && !(replaced && item.harness.as_deref() == Some(old))
+        });
+        others
     }
 
-    /// The rows of what a yard needs: git, herdr, then the harnesses.
+    /// The agents on this computer, as the first run lists them: those
+    /// people know by a name, then the others.
+    pub fn here(&self) -> Vec<&Item> {
+        let mut here = self.known();
+        here.retain(|item| item.installed());
+        here.extend(self.others());
+        here
+    }
+
+    /// The agents that are not on this computer and can be. From a yardr
+    /// that knows none by name they are listed only where none is installed:
+    /// the ones it names, or its one line for them all.
+    pub fn missing(&self) -> Vec<&Item> {
+        let mut missing = self.known();
+        if missing.is_empty() && self.installed().is_empty() {
+            missing = self.rows();
+            missing.retain(|item| !matches!(item.program.as_str(), "git" | "herdr"));
+        }
+        missing.retain(|item| !item.installed());
+        missing
+    }
+
+    /// The rows of what the machine has: git, herdr, then the harnesses.
     /// Where none is installed and doctor names none to choose from, its
     /// one line for the harness stands for them.
     pub fn rows(&self) -> Vec<&Item> {
@@ -678,14 +670,43 @@ impl Item {
             .is_some_and(|version| version.state == "not_harness")
     }
 
-    /// The harness as people write it: doctor's label, else its kind.
-    fn called(&self) -> &str {
+    /// Whether the harness is there, and is no other program that answers
+    /// under its name.
+    pub fn installed(&self) -> bool {
+        self.found && !self.answers_as_another()
+    }
+
+    /// The name people know the harness by, where doctor carries one.
+    pub fn known(&self) -> Option<&str> {
+        self.known_as.as_deref().filter(|name| !name.is_empty())
+    }
+
+    /// The harness as people write it: doctor's label where that holds the
+    /// name people know (`Claude Code`), else that name with the label behind
+    /// it (`Gemini (Antigravity)`). One with no such name is its label, else
+    /// its kind.
+    pub fn called(&self) -> Cow<'_, str> {
         let named = |name: &&str| !name.is_empty();
-        self.label
+        let label = self.label.as_deref().filter(named);
+        match (self.known(), label) {
+            (Some(known), Some(label)) if !label.contains(known) => {
+                format!("{known} ({label})").into()
+            }
+            (known, label) => label
+                .or(known)
+                .or(self.harness.as_deref().filter(named))
+                .unwrap_or(&self.program)
+                .into(),
+        }
+    }
+
+    /// Whose page a person signs in to it on: its maker's, or its own where
+    /// doctor names no maker.
+    pub fn maker(&self) -> Cow<'_, str> {
+        self.maker
             .as_deref()
-            .filter(named)
-            .or(self.harness.as_deref().filter(named))
-            .unwrap_or(&self.program)
+            .filter(|maker| !maker.is_empty())
+            .map_or_else(|| self.called(), Cow::Borrowed)
     }
 
     /// What the row says in place of "not installed" of a program that
@@ -799,240 +820,6 @@ pub fn widened(inherited: &OsStr, doctor: &Doctor) -> OsString {
     std::env::join_paths(dirs).unwrap_or_else(|_| inherited.to_os_string())
 }
 
-/// The shells whose startup file footplate knows.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Shell {
-    Zsh,
-    Bash,
-    Fish,
-}
-
-impl Shell {
-    /// The shell the program `$SHELL` names is, by the program's name: one
-    /// of the three, else none. A shell that is not one of them is never
-    /// given a file by a guess.
-    pub fn of(program: Option<&Path>) -> Option<Shell> {
-        match program?.file_name()?.to_str()? {
-            "zsh" => Some(Shell::Zsh),
-            "bash" => Some(Shell::Bash),
-            "fish" => Some(Shell::Fish),
-            _ => None,
-        }
-    }
-}
-
-/// The line that puts `~/.local/bin` first on a PATH: fish has its own
-/// syntax, and every other shell is shown the one the POSIX shells read.
-pub fn path_line(shell: Option<Shell>) -> &'static str {
-    match shell {
-        Some(Shell::Fish) => "set -gx PATH $HOME/.local/bin $PATH",
-        _ => r#"export PATH="$HOME/.local/bin:$PATH""#,
-    }
-}
-
-/// The file the line goes to, which a terminal's shell reads as it opens.
-/// zsh's is `.zshrc` in `ZDOTDIR` where the environment sets one, else in
-/// the home. A login bash reads the first of three
-/// files that is there and no other, so a `.bash_profile` made beside a
-/// `.profile` would hide the `.profile`: the first that is there is the
-/// file, and `.bash_profile` where none is, the one Terminal's login shells
-/// read. Off macOS a terminal's bash is not a login shell and reads
-/// `.bashrc`.
-pub fn startup_file(shell: Shell, home: &Path, zdotdir: Option<&Path>) -> PathBuf {
-    match shell {
-        Shell::Zsh => zdotdir
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .unwrap_or(home)
-            .join(".zshrc"),
-        Shell::Bash if !cfg!(target_os = "macos") => home.join(".bashrc"),
-        Shell::Bash => [".bash_profile", ".bash_login", ".profile"]
-            .map(|name| home.join(name))
-            .into_iter()
-            .find(|file| file.exists())
-            .unwrap_or_else(|| home.join(".bash_profile")),
-        Shell::Fish => home.join(".config/fish/config.fish"),
-    }
-}
-
-/// Whether the startup file `text` has a PATH entry that names
-/// `.local/bin`: a line that holds both. A comment names nothing; the
-/// stock `.zshrc` of oh-my-zsh carries one, `# export PATH=$HOME/bin:$HOME/.local/bin:…`.
-pub fn names_local_bin(text: &str) -> bool {
-    text.lines().any(|line| {
-        !line.trim_start().starts_with('#') && line.contains("PATH") && line.contains(".local/bin")
-    })
-}
-
-/// Whether `dir` is one of the directories of `path`, a PATH as a shell
-/// has it.
-pub fn on_path(path: &OsStr, dir: &Path) -> bool {
-    std::env::split_paths(path).any(|has| has == dir)
-}
-
-/// What setup can do so that a terminal finds the programs in
-/// `~/.local/bin`, where there is anything to do ([`reach`]).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Reach {
-    /// The programs setup knows that are in the directory, by name.
-    pub programs: Vec<String>,
-    /// The shell the terminal runs, by the program's name ("zsh", or
-    /// "tcsh" for one that is not known); none where `$SHELL` names none.
-    pub shell: Option<String>,
-    /// The file the line goes to. None for a shell that is not known, to
-    /// which nothing is written.
-    pub file: Option<PathBuf>,
-    /// The line, which a person is shown whatever the shell is.
-    pub line: &'static str,
-    /// The person's home, which the file is said under.
-    pub home: PathBuf,
-}
-
-/// What adding the line came to, where nothing failed.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Added {
-    /// The line is the last of the file now.
-    Written,
-    /// The file names `.local/bin` on a PATH already: nothing was written.
-    Named,
-}
-
-impl Reach {
-    /// The programs as a sentence names them: "yardr, herdr and claude".
-    pub fn named(&self) -> String {
-        match self.programs.split_last() {
-            None => String::new(),
-            Some((last, [])) => last.clone(),
-            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        }
-    }
-
-    /// The file as the person is told of it: `~/.zshrc` for one under the
-    /// home.
-    pub fn shown(&self) -> Option<String> {
-        let file = self.file.as_deref()?;
-        Some(match file.strip_prefix(&self.home) {
-            Ok(rest) => format!("~/{}", rest.display()),
-            Err(_) => file.display().to_string(),
-        })
-    }
-
-    /// Adds the line to the shell's file, on the person's yes, and says in
-    /// the refusal's own words why not where it cannot. The line goes at
-    /// the end, on a line of its own, and only where the file names
-    /// `.local/bin` on a PATH nowhere, so that no run adds a second. A file
-    /// that is a link is written through, and stays one.
-    pub fn add(&self) -> Result<Added, String> {
-        let (Some(file), Some(shown)) = (self.file.as_deref(), self.shown()) else {
-            return Err(match self.shell.as_deref() {
-                Some(shell) => format!(
-                    "footplate does not know where {shell} keeps its startup file, so it wrote nothing."
-                ),
-                None => {
-                    "footplate does not know which shell a terminal runs here, so it wrote nothing."
-                        .to_string()
-                }
-            });
-        };
-        let text = match fs::read(file) {
-            Ok(text) => text,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => {
-                return Err(format!(
-                    "{shown} could not be read ({err}). Nothing was added."
-                ));
-            }
-        };
-        if names_local_bin(&String::from_utf8_lossy(&text)) {
-            return Ok(Added::Named);
-        }
-        // One write, so that the line is never separated from the newline
-        // that parts it from a last line without one.
-        let mut add = Vec::new();
-        if !text.is_empty() && !text.ends_with(b"\n") {
-            add.push(b'\n');
-        }
-        add.extend_from_slice(self.line.as_bytes());
-        add.push(b'\n');
-        file.parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| OpenOptions::new().append(true).create(true).open(file))
-            .and_then(|mut file| file.write_all(&add))
-            .map(|()| Added::Written)
-            .map_err(|err| format!("{shown} could not be written ({err}). Nothing was added."))
-    }
-}
-
-/// What setup can do so that a terminal finds the programs setup knows
-/// that are in `~/.local/bin`: where fetching puts them, and where a
-/// terminal does not look. None where there is nothing to do: no such
-/// program is there, or the shell's file names the directory already, or,
-/// on a Mac (`apple`), the PATH of its login shell does. The file is asked
-/// first, which costs no shell; a login shell started to read its PATH does
-/// not read zsh's `.zshrc`, so only the file knows of a line that was added.
-/// Off a Mac the login shell is not asked and the file alone decides: a
-/// Linux desktop's terminal is no login shell, and Debian's stock
-/// `~/.profile` puts `~/.local/bin` on a login shell's PATH as soon as the
-/// directory exists, so that shell says "found" where a terminal opened now
-/// does not find it. The cost is that a person whose PATH carries the
-/// directory some other way is offered the step once, and the line it
-/// writes does no harm there.
-pub fn reach(machine: &Machine, yardr: &Path, doctor: &Doctor, apple: bool) -> Option<Reach> {
-    let home = machine.home.as_deref()?;
-    let dir = home.join(".local/bin");
-    let programs = programs_in(&dir, yardr, doctor);
-    if programs.is_empty() {
-        return None;
-    }
-    let known = Shell::of(machine.shell.as_deref());
-    let file = known.map(|shell| startup_file(shell, home, machine.zdotdir.as_deref()));
-    let text = file.as_deref().and_then(|file| fs::read(file).ok());
-    if text.is_some_and(|text| names_local_bin(&String::from_utf8_lossy(&text))) {
-        return None;
-    }
-    if apple
-        && machine
-            .login_path()
-            .is_some_and(|path| on_path(&path, &dir))
-    {
-        return None;
-    }
-    Some(Reach {
-        programs,
-        shell: machine
-            .shell
-            .as_deref()
-            .and_then(Path::file_name)
-            .map(|name| name.to_string_lossy().into_owned()),
-        file,
-        line: path_line(known),
-        home: home.to_path_buf(),
-    })
-}
-
-/// The programs in `dir`: the yardr that is run, and each program doctor
-/// found there, in doctor's order.
-fn programs_in(dir: &Path, yardr: &Path, doctor: &Doctor) -> Vec<String> {
-    let mut programs: Vec<String> = Vec::new();
-    if yardr.parent() == Some(dir) {
-        programs.extend(
-            yardr
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned()),
-        );
-    }
-    for item in doctor
-        .machine
-        .iter()
-        .flat_map(|item| std::iter::once(item).chain(&item.any_of))
-    {
-        let there = item.found && item.path.as_deref().and_then(Path::parent) == Some(dir);
-        if there && !programs.contains(&item.program) {
-            programs.push(item.program.clone());
-        }
-    }
-    programs
-}
-
 /// How agents work with the operator: `operator_style`, with the words
 /// the onboarding has for each.
 pub const STYLES: [(&str, &str, &str); 4] = [
@@ -1079,7 +866,7 @@ pub struct OperatorSettings {
     pub note: String,
 }
 
-/// What the person said of the yard to create.
+/// The yard to create.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Form {
     pub operator: String,
@@ -1088,6 +875,24 @@ pub struct Form {
     pub model: String,
     pub style: String,
     pub about: String,
+    /// The kinds of the harnesses whose sign-in was made here, while there
+    /// was no yard to record it.
+    pub signed_in: Vec<String>,
+}
+
+/// Who the operator of a new yard is, for the person whose login is `login`:
+/// that name, and `me` where there is none, or one that yardr would refuse as
+/// a user's (`jo@corp.example`), since nothing here asks for another.
+pub fn operator_name(login: &str) -> String {
+    let taken = login.len() <= 64
+        && login.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && login
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'));
+    match taken {
+        true => login.to_string(),
+        false => "me".to_string(),
+    }
 }
 
 /// `yardr up --json`.
@@ -1170,7 +975,7 @@ struct WebRuns {
 }
 
 /// A login service as yardr reports one: the daemon's, the web view's,
-/// the BDP server's, or herdr's server's.
+/// or herdr's server's.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Service {
     /// The system has a service manager yardr writes to.
@@ -1221,16 +1026,6 @@ impl Status {
         self.daemon_service().installed
             && (self.herdr_service().installed || !self.herdr_service().foreign.is_empty())
     }
-}
-
-/// `yardr bdp status --json`: whether the BDP server runs, and its login
-/// service.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct BdpStatus {
-    #[serde(default)]
-    pub running: bool,
-    #[serde(default)]
-    pub service: Service,
 }
 
 /// What `status` came to instead of the yard: the home holds no yard, or
@@ -1354,7 +1149,7 @@ impl Agent {
 /// found or left.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct LoginUnit {
-    /// herdr, daemon, web, bdp.
+    /// herdr, daemon, web.
     #[serde(default)]
     pub part: String,
     /// What this run did: installed, found or left. Empty with an error.
@@ -1380,7 +1175,6 @@ impl LoginUnit {
             "herdr" => "herdr's server",
             "daemon" => "daemon",
             "web" => "web view",
-            "bdp" => "BDP server",
             part => part,
         };
         if let Some(error) = self.error.as_deref() {
@@ -1416,51 +1210,6 @@ pub struct Uninstalled {
     pub unloaded: bool,
 }
 
-/// The base branch to offer for the folder `dir`: the branch it has
-/// checked out, where it is a git checkout. None is a folder that is none,
-/// which becomes a depot of the plain kind. git is asked two things, both
-/// of which only read.
-pub fn branch_of(dir: &Path, path: &OsStr) -> Option<String> {
-    let git = |args: &[&str]| {
-        let out = Command::new("git")
-            // Nothing of the folder's own configuration is to start a
-            // program for a question about its branch.
-            .args(["-c", "core.fsmonitor=false", "-C"])
-            .arg(dir)
-            .args(args)
-            .env("PATH", path)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-    };
-    if git(&["rev-parse", "--is-inside-work-tree"])? != "true" {
-        return None;
-    }
-    git(&["branch", "--show-current"])
-}
-
-/// The name a folder's depot gets to begin with: the folder's, in small
-/// letters, with what is no letter, digit, `-` or `_` as a `-`.
-pub fn depot_name(dir: &Path) -> String {
-    let name = dir
-        .file_name()
-        .map(|name| name.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let name: String = name
-        .chars()
-        .map(|c| match c.is_alphanumeric() || matches!(c, '-' | '_') {
-            true => c,
-            false => '-',
-        })
-        .collect();
-    name.trim_matches('-').to_string()
-}
-
 /// Asks Apple's own installer for the command line tools, git among them:
 /// it shows its dialog and footplate waits for nothing.
 pub fn apple_tools() -> Result<(), String> {
@@ -1474,13 +1223,36 @@ pub fn apple_tools() -> Result<(), String> {
         .map_err(|err| format!("Apple's installer could not be asked ({err})."))
 }
 
+/// The page a login is signed in on, with what yardr says beside it.
+#[derive(Clone, Default, PartialEq)]
+pub struct Page {
+    /// Always an `https://` address.
+    pub url: String,
+    /// The code to type on the page, where the sign-in is a device's: yardr
+    /// asks for nothing back then. It is kept nowhere.
+    pub code: Option<String>,
+    /// A sentence to read before signing in.
+    pub note: Option<String>,
+}
+
+/// The code is left out, so that no line of the log can hold it.
+impl std::fmt::Debug for Page {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Page")
+            .field("url", &self.url)
+            .field("code", &self.code.as_ref().map(|_| ".."))
+            .field("note", &self.note)
+            .finish()
+    }
+}
+
 /// What a login needs next of the person, or how it ended.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Need {
     /// One of these ways to log in.
     Choose { text: String, options: Vec<String> },
-    /// The page to sign in on: always an `https://` address.
-    Page(String),
+    /// The page to sign in on.
+    Page(Page),
     /// What the page gave, to type in. It is kept nowhere.
     Input { text: String },
     /// Whether to make the one real call that proves the login.
@@ -1532,7 +1304,14 @@ impl Need {
                     .unwrap_or_default(),
             }),
             // Nothing but a page on the web is ever opened.
-            "open_url" => is_page(&text("url")).then(|| Need::Page(text("url"))),
+            "open_url" => is_page(&text("url")).then(|| {
+                let said = |key: &str| Some(text(key)).filter(|said| !said.trim().is_empty());
+                Need::Page(Page {
+                    url: text("url"),
+                    code: said("code"),
+                    note: said("note"),
+                })
+            }),
             "input" => Some(Need::Input { text: text("text") }),
             "confirm" => Some(Need::Confirm { text: text("text") }),
             _ => None,
@@ -1621,6 +1400,19 @@ impl Login {
     }
 }
 
+/// A login for a screenshot: nothing runs, and it asks for nothing. A debug
+/// build's alone, and a unix one's, as the first run's poses are.
+#[cfg(all(debug_assertions, unix))]
+impl Login {
+    pub fn posed() -> Login {
+        Login {
+            child: None,
+            input: None,
+            needs: async_channel::unbounded().1,
+        }
+    }
+}
+
 impl Drop for Login {
     fn drop(&mut self) {
         // Its input closing is how yardr is told to stop the login.
@@ -1642,6 +1434,132 @@ impl Drop for Login {
     }
 }
 
+/// The edge a yard is connected to from the window. Another one, and
+/// another name for the yard there, are the terminal's (`yardr edge connect
+/// <url> --as <name>`).
+pub const EDGE: &str = "https://my.yardr.dev";
+
+/// Where a yard stands with its edge, as `yardr edge status` and the end of
+/// `yardr edge connect` say it. A yardr says more than this, which is passed
+/// over.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct EdgeStatus {
+    pub connected: bool,
+    #[serde(default)]
+    pub url: String,
+    /// The account's handle at the edge, and this yard's name among its
+    /// yards.
+    #[serde(default)]
+    pub handle: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// What a connect shows while it waits for the approval: the keys both
+/// sides are known by, and the code the person enters on the edge's page.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct EdgeCode {
+    #[serde(default)]
+    pub edge_key: String,
+    #[serde(default)]
+    pub yard_key: String,
+    /// The name the yard proposes for itself at the edge.
+    #[serde(default)]
+    pub name: String,
+    pub code: String,
+    #[serde(default)]
+    pub connect_url: String,
+    /// When the code ends, empty where the edge does not say.
+    #[serde(default)]
+    pub expires: String,
+}
+
+/// What `yardr edge connect` says as it goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EdgeSaid {
+    /// The edge asks for the person's approval.
+    Code(EdgeCode),
+    /// The yard is connected.
+    Done(EdgeStatus),
+    /// It is not, in yardr's words. Nothing was written.
+    Failed(String),
+}
+
+impl EdgeSaid {
+    /// One document of the command. None for the keys alone, which is what
+    /// it prints first where the edge knows the yard already and asks for no
+    /// approval: how it ended follows.
+    fn read(json: Value) -> Option<EdgeSaid> {
+        if let Some(error) = json.get("error").and_then(Value::as_str) {
+            return Some(EdgeSaid::Failed(error.to_string()));
+        }
+        if json.get("code").is_some() {
+            return serde_json::from_value(json).ok().map(EdgeSaid::Code);
+        }
+        serde_json::from_value(json)
+            .ok()
+            .filter(|edge: &EdgeStatus| edge.connected)
+            .map(EdgeSaid::Done)
+    }
+}
+
+/// `yardr edge connect`, which waits for the person to approve the yard on
+/// the edge's page: what it says comes out of [`EdgeConnect::said`]. yardr
+/// ends the wait itself, after 15 minutes. Dropped, the command is killed:
+/// it writes nothing before the approval, so the yard stays as it was.
+pub struct EdgeConnect {
+    child: Option<Child>,
+    pub said: async_channel::Receiver<EdgeSaid>,
+}
+
+impl EdgeConnect {
+    pub fn start(yardr: &Yardr) -> Result<EdgeConnect, String> {
+        let mut child = started(
+            yardr
+                .command(&["edge", "connect", EDGE], &[])?
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )
+        .map_err(|err| format!("yardr could not be started ({err})."))?;
+        let (tell, said) = async_channel::unbounded();
+        let out = child.stdout.take();
+        thread::spawn(move || {
+            // The documents are indented, so they are read as a stream of
+            // values and not by the line.
+            let documents = out.into_iter().flat_map(|out| {
+                serde_json::Deserializer::from_reader(BufReader::new(out.take(MOST)))
+                    .into_iter::<Value>()
+            });
+            for said in documents.map_while(Result::ok).filter_map(EdgeSaid::read) {
+                let ended = !matches!(said, EdgeSaid::Code(_));
+                if tell.send_blocking(said).is_err() || ended {
+                    return;
+                }
+            }
+            let _ = tell.send_blocking(EdgeSaid::Failed(
+                "yardr edge connect ended without saying how.".to_string(),
+            ));
+        });
+        Ok(EdgeConnect {
+            child: Some(child),
+            said,
+        })
+    }
+}
+
+impl Drop for EdgeConnect {
+    fn drop(&mut self) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let _ = child.kill();
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
 /// A stand-in for yardr, for the tests of this module and of the window's
 /// first run: a script that answers each command with the JSON a file
 /// gives for it, and writes down what it was called with. A shell script,
@@ -1656,7 +1574,11 @@ pub mod standin {
 # A stand-in for yardr in footplate's tests. The answer to a command is the
 # file answers/<command>.json beside this script, or answers/<command>.<n>.json
 # for its n-th call where there is one; its exit status is in a file of the
-# same name ending in .status, else 0.
+# same name ending in .status, else 0. A login is led as Claude Code's is, or,
+# where answers/harness-login.json stands, says that page alone and waits for
+# its input to close, as a device sign-in does until the person has signed in.
+# Where the file no-signed-in stands it is a yardr from before `--signed-in`,
+# which refuses the flag as JSON only where `--json` came before it.
 D=$(dirname "$0")
 key=$1
 case "$2" in ''|-*) ;; *) key="$1-$2" ;; esac
@@ -1670,6 +1592,12 @@ case "$2" in ''|-*) ;; *) key="$1-$2" ;; esac
     fi
     printf '\n'
 } >> "$D/calls"
+if [ "$key" = harness-login ] && [ -e "$D/answers/harness-login.json" ]; then
+    cat "$D/answers/harness-login.json"
+    echo
+    cat > /dev/null
+    exit 1
+fi
 if [ "$key" = harness-login ]; then
     echo '{"need":"choose","text":"How do you log in to Claude Code?","options":["Claude subscription","Anthropic Console (API usage billing)"]}'
     IFS= read -r line || { echo '{"error":"stdin closed before a method was chosen"}'; exit 1; }
@@ -1688,6 +1616,25 @@ if [ "$key" = harness-login ]; then
     *) echo '{"done":true,"kind":"claude","proved":false,"try":{"state":"not_tried"}}' ;;
     esac
     exit 0
+fi
+if [ -e "$D/no-signed-in" ]; then
+    json=
+    for a in "$@"; do
+        case "$a" in
+        --json) json=1 ;;
+        --signed-in=*)
+            why='unknown flag: --signed-in'
+            if [ "$json" ]; then echo '{"error":"'"$why"'"}'; else echo "yardr: $why" >&2; fi
+            exit 1
+            ;;
+        esac
+    done
+fi
+if [ "$key" = edge-connect ]; then
+    echo $$ > "$D/edge-pid"
+    [ -e "$D/answers/edge-connect.first.json" ] && cat "$D/answers/edge-connect.first.json"
+    # Until a test lets it end; never past the test, whose directory goes.
+    while [ ! -e "$D/edge-go" ]; do [ -e "$0" ] || exit 1; sleep 0.02; done
 fi
 n=$(cat "$D/count.$key" 2>/dev/null || echo 0)
 n=$((n + 1))
@@ -1719,6 +1666,80 @@ exit 0
         let answers = program.parent().unwrap().join("answers");
         fs::write(answers.join(format!("{key}.json")), json.to_string()).unwrap();
         fs::write(answers.join(format!("{key}.status")), status.to_string()).unwrap();
+    }
+
+    /// The stand-in beside `program` is a yardr from before `--signed-in`.
+    pub fn before_signed_in(program: &Path) {
+        fs::write(program.with_file_name("no-signed-in"), "").unwrap();
+    }
+
+    /// The one page the stand-in beside `program` says to a login from here
+    /// on; None is the login that is led as Claude Code's.
+    pub fn login_page(program: &Path, page: Option<&serde_json::Value>) {
+        match page {
+            Some(page) => answers(program, "harness-login", 0, page),
+            None => {
+                let answers = program.parent().unwrap().join("answers");
+                fs::remove_file(answers.join("harness-login.json")).unwrap();
+            }
+        }
+    }
+
+    /// What the stand-in beside `program` says to `edge connect`: `first` at
+    /// once, indented as yardr prints it, where there is one, and `last`
+    /// once [`edge_go`] lets it end.
+    pub fn edge_connect(
+        program: &Path,
+        first: Option<&serde_json::Value>,
+        last: &serde_json::Value,
+    ) {
+        let dir = program.parent().unwrap();
+        let _ = fs::remove_file(dir.join("edge-go"));
+        let _ = fs::remove_file(dir.join("edge-pid"));
+        let at = dir.join("answers/edge-connect.first.json");
+        match first {
+            Some(first) => fs::write(at, serde_json::to_string_pretty(first).unwrap()).unwrap(),
+            None => drop(fs::remove_file(at)),
+        }
+        let failed = last.get("error").is_some();
+        answers(program, "edge-connect", i32::from(failed), last);
+    }
+
+    /// The person approved the yard, or the edge gave up: an `edge connect`
+    /// that waits prints its last document and ends.
+    pub fn edge_go(program: &Path) {
+        fs::write(program.with_file_name("edge-go"), "").unwrap();
+    }
+
+    /// Whether an `edge connect` was started and has not ended. Asked of the
+    /// kernel, since a `/bin/kill` program comes with procps, which the image
+    /// linux.yml runs in does not have.
+    pub fn edge_waits(program: &Path) -> bool {
+        let pid = fs::read_to_string(program.with_file_name("edge-pid")).unwrap_or_default();
+        let Ok(pid) = pid.trim().parse::<i32>() else {
+            return false;
+        };
+        // SAFETY: signal 0 only asks whether the process is there.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// The first document of an `edge connect` that asks for an approval.
+    pub fn edge_code() -> serde_json::Value {
+        let ends = chrono::Utc::now() + chrono::TimeDelta::seconds(9 * 60 + 30);
+        serde_json::json!({
+            "edge": "https://my.yardr.dev", "edge_key": "ZWRnZQ==", "yard_key": "eWFyZA==",
+            "name": "airy", "code": "WQ4F-7K2M",
+            "connect_url": "https://my.yardr.dev/connect", "expires": ends.to_rfc3339(),
+        })
+    }
+
+    /// `edge status` of a connected yard, and the end of an `edge connect`,
+    /// with fields a later yardr says beside those the window reads.
+    pub fn edge_connected() -> serde_json::Value {
+        serde_json::json!({
+            "connected": true, "url": "https://my.yardr.dev", "handle": "jo", "name": "airy",
+            "approved_by": "jo@example.com", "findable": true, "address": "jo/airy",
+        })
     }
 
     /// The commands the stand-in was called with, in order: the arguments
@@ -1794,7 +1815,7 @@ exit 0
         let get = "npm install -g @anthropic-ai/claude-code (https://claude.com/claude-code)";
         let claude = serde_json::json!({
             "program": "claude", "for": "a harness a yard can be created on", "found": false,
-            "get": get, "harness": "claude", "label": "Claude Code", "provider": "Anthropic",
+            "get": get, "harness": "claude", "label": "Claude Code", "maker": "Anthropic",
             "harness_login": true,
             "fetch": {"version": "2.1.296", "url": "https://downloads.claude.ai/claude/2.1.296",
                       "sha256": "00", "size": 1, "path": bin.join("claude"),
@@ -1899,6 +1920,74 @@ exit 0
         })
     }
 
+    /// Doctor's answer on a Linux box with git and herdr and no password
+    /// store, from a yardr that knows the first agents by the names people
+    /// do (docs/doctor.md of the yardr repository, "The first agents"):
+    /// opencode and gemini, which have no such name, and the first agents of
+    /// `installed` come before the ones that are missing. Codex can be
+    /// fetched to `home`, Claude Code and Antigravity are by hand, and Copilot
+    /// cannot be used.
+    pub fn doctor_asks(home: &Path, installed: &[&str]) -> serde_json::Value {
+        let for_yard = "a harness a yard can be created on";
+        let mut agents = vec![
+            serde_json::json!({"program": "claude", "for": for_yard, "harness": "claude",
+                "harness_login": true, "label": "Claude Code", "maker": "Anthropic",
+                "known_as": "Claude", "get": "https://claude.com/claude-code",
+                "offers": [
+                    {"model": "opus", "label": "Opus 5.5", "recommended": "yardmaster"},
+                    {"model": "sonnet", "label": "Sonnet 5"}]}),
+            serde_json::json!({"program": "codex", "for": for_yard, "harness": "codex",
+                "harness_login": true, "label": "Codex", "maker": "OpenAI",
+                "known_as": "ChatGPT", "get": "npm install -g @openai/codex",
+                "fetch": {"version": "0.162.1", "url": "https://github.com/openai/codex/releases/codex",
+                          "sha256": "00", "size": 1, "path": home.join(".local/bin/codex")},
+                "offers": [
+                    {"model": "gpt-6-astra", "label": "GPT-6 Astra"},
+                    {"model": "gpt-6-luna", "label": "GPT-6 Luna", "recommended": "yardmaster"}]}),
+            serde_json::json!({"program": "agy", "for": for_yard, "harness": "agy",
+                "harness_login": true, "label": "Antigravity", "maker": "Google",
+                "known_as": "Gemini", "get": "https://antigravity.google/download"}),
+            serde_json::json!({"program": "copilot", "for": for_yard, "harness": "copilot",
+                "harness_login": true, "label": "Copilot CLI", "maker": "GitHub",
+                "known_as": "Copilot", "get": "npm install -g @github/copilot",
+                "unavailable": "Copilot keeps its sign-in in the computer's password store, and this computer has none."}),
+        ];
+        for agent in &mut agents {
+            let found = installed.contains(&agent["harness"].as_str().unwrap());
+            agent["found"] = serde_json::json!(found);
+            agent["optional"] = serde_json::json!(!found);
+            if found {
+                let program = agent["program"].as_str().unwrap();
+                agent["path"] = serde_json::json!(format!("/opt/stand-in/bin/{program}"));
+                agent["get"].take();
+                agent["fetch"].take();
+            }
+        }
+        agents.sort_by_key(|agent| agent["found"] != true);
+        let mut machine = vec![
+            serde_json::json!({"program": "herdr", "for": "it starts every agent in a pane of its own",
+                "found": true, "path": "/opt/stand-in/bin/herdr",
+                "server": {"state": "not_running", "output": "no server"}}),
+            serde_json::json!({"program": "git", "for": "a depot is a git repository", "found": true,
+                "path": "/usr/bin/git"}),
+        ];
+        if installed.contains(&"opencode") {
+            machine.push(
+                serde_json::json!({"program": "opencode", "for": for_yard, "found": true,
+                "path": "/opt/stand-in/bin/opencode", "harness": "opencode", "label": "opencode"}),
+            );
+        }
+        // yardr has no file for it, so doctor names its kind and no more.
+        if installed.contains(&"gemini") {
+            machine.push(
+                serde_json::json!({"program": "gemini", "for": for_yard, "found": true,
+                "path": "/opt/stand-in/bin/gemini", "harness": "gemini"}),
+            );
+        }
+        machine.extend(agents);
+        serde_json::json!({"yard": false, "machine": machine, "faults": []})
+    }
+
     /// Doctor's answer where the harnesses name their maker and
     /// program and the models they offer, one recommended for a
     /// yardmaster each.
@@ -1911,14 +2000,14 @@ exit 0
                 {"program": "git", "for": "a depot is a git repository", "found": true, "path": "/usr/bin/git"},
                 {"program": "claude", "for": "a harness a yard can be created on", "found": true,
                  "path": "/opt/stand-in/bin/claude", "harness": "claude", "harness_login": true,
-                 "provider": "Anthropic", "label": "Claude Code",
+                 "maker": "Anthropic", "label": "Claude Code",
                  "offers": [
                      {"model": "opus", "label": "Opus 5.5", "recommended": "yardmaster"},
                      {"model": "fable", "label": "Fable 5.1"},
                      {"model": "sonnet", "label": "Sonnet 5"}]},
                 {"program": "codex", "for": "a harness a yard can be created on", "found": true,
                  "path": "/opt/stand-in/bin/codex", "harness": "codex",
-                 "provider": "OpenAI", "label": "Codex",
+                 "maker": "OpenAI", "label": "Codex",
                  "offers": [
                      {"model": "gpt-6-luna", "label": "GPT-6 Luna", "recommended": "yardmaster"},
                      {"model": "gpt-6-astra", "label": "GPT-6 Astra"}]}
@@ -1943,6 +2032,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn lines_depot_info_reads_the_selected_home_and_optional_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let yardr = yardr(dir.path());
+        standin::answers(
+            &yardr.program,
+            "depot-show",
+            0,
+            &json!({
+                "name":"docs", "kind":"dir", "path":"/home/jo/My docs"
+            }),
+        );
+        let got = yardr.depot_info("docs").unwrap();
+        assert_eq!(got.path, "/home/jo/My docs");
+        assert!(got.test.is_empty() && got.base.is_empty());
+        assert_eq!(
+            standin::calls(&yardr.program),
+            [format!(
+                "[depot] [show] [--json] [--home] [{}] [--] [docs]",
+                yardr.home.as_ref().unwrap().display()
+            )]
+        );
+        assert!(yardr.depot_info("other").is_err());
+        standin::answers(
+            &yardr.program,
+            "depot-show",
+            0,
+            &json!({
+                "name":"web", "kind":"git", "path":"/web", "base":"origin/main", "test":"make test"
+            }),
+        );
+        let got = yardr.depot_info("web").unwrap();
+        assert_eq!(got.base, "origin/main");
+        assert_eq!(got.test, "make test");
+    }
+
     /// Doctor's rows come from its JSON, and the PATH of what is started
     /// after it from its data: the directories the login shell found a
     /// program in and those a program is fetched to, after the PATH
@@ -1965,7 +2090,7 @@ mod tests {
         );
         assert_eq!(standin::calls(&yardr.program), [call.clone(), call]);
 
-        assert!(!doctor.ready());
+        assert!(doctor.here().is_empty());
         let rows: Vec<&str> = doctor.rows().iter().map(|r| r.program.as_str()).collect();
         assert_eq!(rows, ["git", "herdr", "claude", "opencode"]);
         let herdr = doctor.item("herdr").unwrap();
@@ -2013,24 +2138,23 @@ mod tests {
         assert_eq!(standin::paths(&yardr.program)[3], wide);
     }
 
-    /// A herdr whose server is down waits, and keeps nothing from being
-    /// created; a machine with no harness does.
+    /// The agents as the first run lists them, from a yardr that knows none
+    /// by a name: the installed ones by their labels, and only with none
+    /// installed the ones that are missing, or doctor's one line for them.
     #[test]
-    fn a_stopped_herdr_server_does_not_keep_a_yard_from_being_created() {
+    fn a_yardr_that_knows_no_agent_by_name_lists_what_is_there() {
+        let kinds = |items: Vec<&Item>| -> Vec<String> {
+            items.iter().map(|item| item.program.clone()).collect()
+        };
         let doctor: Doctor = serde_json::from_value(standin::doctor_ready()).unwrap();
-        assert!(doctor.ready() && doctor.server_waits());
         assert_eq!(doctor.yardmaster(), None);
+        assert_eq!(kinds(doctor.here()), ["claude", "codex"]);
+        assert!(doctor.missing().is_empty());
         let running: Doctor = serde_json::from_value(
             json!({"yard": true, "state": {"server": "running", "yardmaster": {"name": "ym"}}}),
         )
         .unwrap();
         assert_eq!(running.yardmaster(), Some("ym"));
-        let kinds: Vec<_> = doctor
-            .installed()
-            .iter()
-            .map(|item| item.harness.clone().unwrap())
-            .collect();
-        assert_eq!(kinds, ["claude", "codex"]);
 
         // No harness, on Linux: doctor's one line for it is the row.
         let none: Doctor = serde_json::from_value(json!({"machine": [
@@ -2038,8 +2162,8 @@ mod tests {
             {"program": "a harness", "found": false, "get": "https://claude.com/claude-code"}
         ]}))
         .unwrap();
-        assert!(!none.ready() && !none.server_waits());
         assert_eq!(none.rows().len(), 3);
+        assert_eq!(kinds(none.missing()), ["a harness"]);
         // And on a Mac it names the ones that can be fetched.
         let some: Doctor = serde_json::from_value(json!({"machine": [
             {"program": "a harness", "found": false, "any_of": [
@@ -2055,15 +2179,63 @@ mod tests {
         );
     }
 
+    /// The agents people know by a name stand in one order in each group,
+    /// the installed ones first and one with no such name after those. What
+    /// a home's yard is changes none of it.
+    #[test]
+    fn the_agents_are_listed_by_whether_they_are_here() {
+        let home = Path::new("/home/jo");
+        let read = |installed: &[&str]| -> Doctor {
+            serde_json::from_value(standin::doctor_asks(home, installed)).unwrap()
+        };
+        let programs = |items: Vec<&Item>| -> Vec<String> {
+            items.iter().map(|item| item.program.clone()).collect()
+        };
+        let none = read(&[]);
+        assert!(none.here().is_empty());
+        assert_eq!(
+            programs(none.missing()),
+            ["claude", "codex", "agy", "copilot"]
+        );
+        assert!(none.missing()[3].unavailable.is_some());
+        assert_eq!(none.missing()[1].maker(), "OpenAI");
+
+        let mut some = standin::doctor_asks(home, &["agy", "opencode", "codex"]);
+        some["yard"] = json!(true);
+        let some: Doctor = serde_json::from_value(some).unwrap();
+        assert_eq!(programs(some.here()), ["codex", "agy", "opencode"]);
+        assert_eq!(programs(some.missing()), ["claude", "copilot"]);
+        assert_eq!(some.here()[2].maker(), "opencode");
+
+        // Google's older program is no second way to Gemini, beside an
+        // Antigravity that is here or one that can be.
+        let both = read(&["agy", "gemini"]);
+        assert_eq!(programs(both.here()), ["agy"]);
+        assert_eq!(programs(both.missing()), ["claude", "codex", "copilot"]);
+        let old = read(&["gemini"]);
+        assert!(old.here().is_empty());
+        assert_eq!(
+            programs(old.missing()),
+            ["claude", "codex", "agy", "copilot"]
+        );
+        // A yardr that knows none by a name lists it as any other.
+        let mut unnamed = standin::doctor_asks(home, &["agy", "gemini"]);
+        for item in unnamed["machine"].as_array_mut().unwrap() {
+            item.as_object_mut().unwrap().remove("known_as");
+        }
+        let unnamed: Doctor = serde_json::from_value(unnamed).unwrap();
+        assert_eq!(programs(unnamed.here()), ["gemini", "agy"]);
+        assert!(unnamed.missing().is_empty());
+    }
+
     /// A harness names its maker and program and the models it
     /// offers, one recommended for a yardmaster; one that names none
     /// of them has none, and only the yardmaster's mark counts.
     #[test]
     fn a_harness_names_its_label_and_the_models_it_offers() {
         let doctor: Doctor = serde_json::from_value(standin::doctor_ready_with_offers()).unwrap();
-        assert!(doctor.ready());
         let claude = doctor.item("claude").unwrap();
-        assert_eq!(claude.provider.as_deref(), Some("Anthropic"));
+        assert_eq!(claude.maker.as_deref(), Some("Anthropic"));
         assert_eq!(claude.label.as_deref(), Some("Claude Code"));
         assert_eq!(claude.offers.len(), 3);
         assert_eq!(
@@ -2071,7 +2243,7 @@ mod tests {
             "opus".to_string()
         );
         let codex = doctor.item("codex").unwrap();
-        assert_eq!(codex.provider.as_deref(), Some("OpenAI"));
+        assert_eq!(codex.maker.as_deref(), Some("OpenAI"));
         assert_eq!(codex.label.as_deref(), Some("Codex"));
         assert_eq!(
             codex.recommended_offer().unwrap().model,
@@ -2082,10 +2254,18 @@ mod tests {
         // the name, and the harness's own choice for the model.
         let bare: Doctor = serde_json::from_value(standin::doctor_ready()).unwrap();
         let claude = bare.item("claude").unwrap();
-        assert_eq!(claude.provider, None);
+        assert_eq!(claude.maker, None);
         assert_eq!(claude.label, None);
         assert!(claude.offers.is_empty());
         assert_eq!(claude.recommended_offer(), None);
+
+        // An older yardr says `provider` for the maker.
+        let older: Item = serde_json::from_value(json!({
+            "program": "claude", "for": "a harness", "found": true,
+            "harness": "claude", "provider": "Anthropic"}))
+        .unwrap();
+        assert_eq!(older.maker.as_deref(), Some("Anthropic"));
+        assert_eq!(older.maker(), "Anthropic");
 
         // A mark for another role is not the yardmaster's.
         let other: Item = serde_json::from_value(json!({
@@ -2094,6 +2274,23 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(other.recommended_offer(), None);
+
+        // The name on its row is the one people know, with the program's
+        // behind it where that does not say it.
+        let all = ["claude", "codex", "agy", "copilot", "opencode"];
+        let doctor: Doctor =
+            serde_json::from_value(standin::doctor_asks(Path::new("/home/jo"), &all)).unwrap();
+        let names: Vec<_> = doctor.here().iter().map(|item| item.called()).collect();
+        assert_eq!(
+            names,
+            [
+                "Claude Code",
+                "ChatGPT (Codex)",
+                "Gemini (Antigravity)",
+                "Copilot CLI",
+                "opencode"
+            ]
+        );
     }
 
     /// Setup believes doctor about a harness's version, and not only about
@@ -2167,7 +2364,6 @@ mod tests {
                 usize::from(installed),
                 "{found} {version}"
             );
-            assert_eq!(doctor.ready(), installed, "{found} {version}");
             assert_eq!(claude.version_warning(), warning, "{found} {version}");
         }
 
@@ -2259,7 +2455,7 @@ mod tests {
         let claude = rows[2];
         assert!(claude.answers_as_another());
         assert_eq!(claude.fetch.as_ref().unwrap().path, fetched);
-        assert!(doctor.installed().is_empty() && !doctor.ready());
+        assert!(doctor.installed().is_empty());
 
         // Nothing stands: nothing is shadowed. The file stands: claude is,
         // and codex, which no other program answers for, is not.
@@ -2316,6 +2512,7 @@ mod tests {
             model: String::new(),
             style: "guide".into(),
             about: "$(touch /tmp/x); `id`".into(),
+            signed_in: Vec::new(),
         };
         yardr.init(&form).unwrap();
 
@@ -2334,54 +2531,6 @@ mod tests {
             ["herdr: herdr is not on PATH. Install herdr."]
         );
 
-        standin::answers(
-            &program,
-            "depot-add",
-            0,
-            &json!({"name": "essays", "kind": "git"}),
-        );
-        standin::answers(
-            &program,
-            "depot-init.1",
-            2,
-            &json!({
-            "error": "depot init cannot ask without a terminal",
-            "missing": ["--bind builders=<kind>[:<model>]", "--bind reviewers=<kind>[:<model>]",
-                        "--members backlog=<users>", "--members decisions=<users>"]}),
-        );
-        standin::answers(
-            &program,
-            "depot-init",
-            0,
-            &json!({"result": {"created": 9}}),
-        );
-        let folder = dir.path().join("My Essays");
-        yardr
-            .depot("essays", &folder, Some("main"), "claude", "Jo")
-            .unwrap();
-
-        standin::answers(
-            &program,
-            "bead-create",
-            0,
-            &json!({"id": "essays-1a2b", "stage": "backlog"}),
-        );
-        standin::answers(
-            &program,
-            "bead-advance",
-            0,
-            &json!({"id": "essays-1a2b", "stage": "new"}),
-        );
-        assert_eq!(
-            yardr
-                .bead("essays", "-rf is a title", "Done when it reads well.")
-                .unwrap(),
-            "essays-1a2b"
-        );
-        standin::answers(&program, "subscribe", 0, &json!([]));
-        yardr.subscribe("Jo", "essays").unwrap();
-
-        let answers = "[--bind] [builders=claude] [--bind] [reviewers=claude] [--members] [backlog=] [--members] [decisions=Jo]";
         assert_eq!(
             standin::calls(&program),
             [
@@ -2389,17 +2538,6 @@ mod tests {
                     "[init] [--harness=claude] [--operator=Jo] [--yardmaster=yardmaster] [--style=guide] [--about=$(touch /tmp/x); `id`] {tail}"
                 ),
                 format!("[up] {tail}"),
-                format!(
-                    "[depot] [add] [--base=main] {tail} [--] [essays] [{}]",
-                    folder.display()
-                ),
-                format!("[depot] [init] [--yes] {tail} [--] [essays]"),
-                format!("[depot] [init] [--yes] {answers} {tail} [--] [essays]"),
-                format!(
-                    "[bead] [create] [--depot=essays] [-b] [Done when it reads well.] {tail} [--] [-rf is a title]"
-                ),
-                format!("[bead] [advance] [--to=new] {tail} [--] [essays-1a2b]"),
-                format!("[subscribe] [--done] [--where=depot=essays] {tail} [--] [Jo] [yardr]"),
             ]
         );
     }
@@ -2666,10 +2804,10 @@ mod tests {
         );
     }
 
-    /// What yardr refuses is said in its words, and an import that asks
-    /// for what footplate has no answer to is not answered with a guess.
+    /// What yardr refuses is said in its words, and what is no JSON is not
+    /// shown as it came.
     #[test]
-    fn a_refusal_is_yardr_s_words_and_an_unknown_question_ends_the_import() {
+    fn a_refusal_is_yardr_s_words() {
         let dir = tempfile::tempdir().unwrap();
         let yardr = yardr(dir.path());
         standin::answers(
@@ -2680,27 +2818,13 @@ mod tests {
         );
         let form = Form {
             harness: "hal".into(),
+            signed_in: vec!["claude".into()],
             ..Form::default()
         };
         assert_eq!(yardr.init(&form).unwrap_err(), "unknown harness \"hal\"");
+        // Only a yardr that does not know the flag is asked once more.
+        assert_eq!(standin::calls(&yardr.program).len(), 1);
 
-        standin::answers(&yardr.program, "depot-add", 0, &json!({"name": "essays"}));
-        standin::answers(
-            &yardr.program,
-            "depot-init",
-            2,
-            &json!({
-            "error": "depot init cannot ask without a terminal", "missing": ["--line <name>"]}),
-        );
-        let refused = yardr.depot("essays", dir.path(), None, "claude", "jo");
-        assert_eq!(
-            refused.unwrap_err(),
-            "yardr asks for something footplate has no answer to: --line <name>"
-        );
-        // A dir depot has no base.
-        assert!(standin::calls(&yardr.program)[1].starts_with("[depot] [add] [--json]"));
-
-        // What is no JSON is not shown as it came.
         std::fs::write(dir.path().join("answers/up.json"), "<html>").unwrap();
         assert!(
             yardr
@@ -2748,6 +2872,7 @@ mod tests {
             model: String::new(),
             style: "guide".into(),
             about: "-a line that starts with a dash".into(),
+            signed_in: vec!["claude".into()],
         };
         let ran = (|| {
             yardr.init(&form)?;
@@ -2771,14 +2896,6 @@ mod tests {
                 }
             );
             yardr.set_operator("guide", "-a line that starts with a dash")?;
-            let folder = home.parent().unwrap().join("My Essays");
-            std::fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
-            let name = depot_name(&folder);
-            let base = branch_of(&folder, &yardr.path);
-            yardr.depot(&name, &folder, base.as_deref(), "claude", "Jo")?;
-            let bead = yardr.bead(&name, "-a first draft", "Done when it reads well.")?;
-            assert!(bead.starts_with(&name), "{bead}");
-            yardr.subscribe("Jo", &name)?;
             let doctor = yardr.doctor()?;
             assert!(doctor.yard);
             assert_eq!(doctor.yardmaster(), Some("yardmaster"));
@@ -2819,7 +2936,10 @@ mod tests {
         login.choose(&options[0]).unwrap();
         assert_eq!(
             next(&login),
-            Need::Page("https://claude.com/cai/oauth/authorize?code=true".into())
+            Need::Page(Page {
+                url: "https://claude.com/cai/oauth/authorize?code=true".into(),
+                ..Page::default()
+            })
         );
         assert!(matches!(next(&login), Need::Input { .. }));
         login.input("good#code".to_string()).unwrap();
@@ -2871,485 +2991,130 @@ mod tests {
         );
     }
 
-    /// A login shell for a test: a script called `name` that runs `script`
-    /// whatever it is asked, and keeps what it was asked beside it.
-    fn login_shell(dir: &Path, name: &str, script: &str) -> PathBuf {
-        let script = format!("#!/bin/sh\nprintf '%s|' \"$@\" >> \"$0.asked\"\n{script}\n");
-        crate::fetch::keep(&dir.join("shell"), name, script.as_bytes()).unwrap()
-    }
-
-    /// How many times a test's login shell was asked anything.
-    fn asks(dir: &Path, name: &str) -> usize {
-        let asked = fs::read_to_string(dir.join("shell").join(format!("{name}.asked")));
-        asked.unwrap_or_default().matches("-l|-c|").count()
-    }
-
-    /// Doctor's answer once herdr and claude are fetched to `home`'s
-    /// `.local/bin`, with git where the system has it.
-    fn fetched(home: &Path) -> Doctor {
-        let bin = home.join(".local/bin");
-        serde_json::from_value(json!({
-            "yard": false,
-            "machine": [
-                {"program": "herdr", "found": true, "path": bin.join("herdr")},
-                {"program": "git", "found": true, "path": "/usr/bin/git"},
-                {"program": "claude", "found": true, "path": bin.join("claude"), "harness": "claude"},
-                {"program": "codex", "found": false, "harness": "codex"}
-            ]
-        }))
-        .unwrap()
-    }
-
-    /// A shell is known by its program's name, and has the file a terminal
-    /// reads it from and the line its syntax wants. zsh's file follows
-    /// `ZDOTDIR`; a Mac's login bash reads the first of three files, so the
-    /// first that is there is its file, and off a Mac bash's is `.bashrc`;
-    /// any other shell has none, and is never given one by a guess.
+    /// Where the yard stands with its edge is read past what a later yardr
+    /// says beside it, and a refusal is yardr's words.
+    #[cfg(unix)]
     #[test]
-    fn a_shell_has_the_file_and_the_line_that_are_its_own() {
+    fn edge_status_reads_its_own_fields_alone() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path();
-        let known = |program: &str| Shell::of(Some(Path::new(program)));
-        assert_eq!(known("/bin/zsh"), Some(Shell::Zsh));
-        assert_eq!(known("/usr/local/bin/bash"), Some(Shell::Bash));
-        assert_eq!(known("/opt/homebrew/bin/fish"), Some(Shell::Fish));
-        for other in ["/bin/tcsh", "/bin/sh", "/usr/bin/nu", "/bin/zsh5"] {
-            assert_eq!(known(other), None, "{other}");
-        }
-        assert_eq!(Shell::of(None), None);
-
-        let posix = r#"export PATH="$HOME/.local/bin:$PATH""#;
-        assert_eq!(path_line(Some(Shell::Zsh)), posix);
-        assert_eq!(path_line(Some(Shell::Bash)), posix);
-        assert_eq!(
-            path_line(Some(Shell::Fish)),
-            "set -gx PATH $HOME/.local/bin $PATH"
+        let (yardr, program) = edge_yardr(dir.path());
+        standin::answers(
+            &program,
+            "edge-status",
+            0,
+            &json!({"connected": false, "findable": false}),
         );
-        assert_eq!(path_line(None), posix);
-
-        assert_eq!(startup_file(Shell::Zsh, home, None), home.join(".zshrc"));
-        let moved = home.join("dotfiles/zsh");
-        assert_eq!(
-            startup_file(Shell::Zsh, home, Some(&moved)),
-            moved.join(".zshrc")
+        assert_eq!(yardr.edge_status(), Ok(EdgeStatus::default()));
+        standin::answers(&program, "edge-status", 0, &standin::edge_connected());
+        assert_eq!(yardr.edge_status(), Ok(connected()));
+        standin::answers(
+            &program,
+            "edge-status",
+            1,
+            &json!({"error": "no yard answers"}),
         );
-        // zsh accepts a relative ZDOTDIR; it is relative to the working
-        // directory from which zsh starts.
+        assert_eq!(yardr.edge_status(), Err("no yard answers".to_string()));
         assert_eq!(
-            startup_file(Shell::Zsh, home, Some(Path::new("zsh"))),
-            PathBuf::from("zsh/.zshrc")
+            standin::calls(&program)[0],
+            "[edge] [status] [--json]".to_string()
         );
-        assert_eq!(
-            startup_file(Shell::Zsh, home, Some(Path::new(""))),
-            home.join(".zshrc")
-        );
-        assert_eq!(
-            startup_file(Shell::Fish, home, None),
-            home.join(".config/fish/config.fish")
-        );
-
-        // A Mac's Terminal opens login shells: the first of three files that
-        // is there.
-        #[cfg(target_os = "macos")]
-        {
-            assert_eq!(
-                startup_file(Shell::Bash, home, None),
-                home.join(".bash_profile")
-            );
-            for (made, file) in [
-                (".profile", ".profile"),
-                (".bash_login", ".bash_login"),
-                (".bash_profile", ".bash_profile"),
-            ] {
-                fs::write(home.join(made), "").unwrap();
-                assert_eq!(startup_file(Shell::Bash, home, None), home.join(file));
-            }
-        }
-        // Any other terminal's bash is no login shell: it reads `.bashrc`,
-        // whether or not that file or the three a login bash reads are there.
-        #[cfg(not(target_os = "macos"))]
-        {
-            assert_eq!(startup_file(Shell::Bash, home, None), home.join(".bashrc"));
-            for made in [".profile", ".bash_login", ".bash_profile", ".bashrc"] {
-                fs::write(home.join(made), "").unwrap();
-                assert_eq!(startup_file(Shell::Bash, home, None), home.join(".bashrc"));
-            }
-        }
     }
 
-    /// A file names the directory by a line that holds a PATH and
-    /// `.local/bin`, whatever else is in it; a comment does not.
+    /// A connect says its code as soon as yardr prints it, and how it ended
+    /// once yardr does: approved, refused, or ended without a word. An edge
+    /// that knows the yard sends no code, and an error may be all there is.
+    /// Dropped while it waits, the command is over.
+    #[cfg(unix)]
     #[test]
-    fn a_line_with_a_path_and_local_bin_names_the_directory() {
-        for yes in [
-            r#"export PATH="$HOME/.local/bin:$PATH""#,
-            "PATH=$PATH:~/.local/bin",
-            "  export PATH=/opt/homebrew/bin:$HOME/.local/bin:$PATH  ",
-            "set -gx PATH $HOME/.local/bin $PATH",
-            "alias a=b\nexport PATH=\"$HOME/.local/bin:$PATH\"\nalias c=d",
-            "export PATH=$HOME/.local/bin:$PATH # for pipx",
-        ] {
-            assert!(names_local_bin(yes), "{yes}");
-        }
-        for no in [
-            "",
-            "export PATH=/opt/homebrew/bin:$PATH",
-            "alias lb='ls ~/.local/bin'",
-            "# export PATH=$HOME/bin:$HOME/.local/bin:/usr/local/bin:$PATH",
-            "   #export PATH=\"$HOME/.local/bin:$PATH\"",
-        ] {
-            assert!(!names_local_bin(no), "{no}");
-        }
-    }
-
-    /// A directory is on a PATH when one of its entries is that directory,
-    /// whatever follows a slash.
-    #[test]
-    fn a_directory_is_on_a_path_when_it_is_one_of_its_entries() {
-        let dir = Path::new("/Users/jo/.local/bin");
-        for yes in [
-            "/Users/jo/.local/bin",
-            "/usr/bin:/Users/jo/.local/bin:/bin",
-            "/usr/bin:/Users/jo/.local/bin/",
-        ] {
-            assert!(on_path(yes.as_ref(), dir), "{yes}");
-        }
-        for no in [
-            "",
-            "/usr/bin:/bin",
-            "/Users/jo/.local/bin/x:/usr/bin",
-            "/Users/jo/.local:/Users/jo/bin",
-            "~/.local/bin",
-        ] {
-            assert!(!on_path(no.as_ref(), dir), "{no}");
-        }
-    }
-
-    /// Yes adds the line to the end of the file on a line of its own, and
-    /// once: a file that has one that names the directory is not touched,
-    /// and neither is one that is a link, which the line goes through.
-    #[test]
-    fn the_line_is_added_once_on_a_line_of_its_own() {
+    fn a_connect_says_its_code_and_how_it_ended() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().to_path_buf();
-        let reach = |file: &Path| Reach {
-            programs: vec!["herdr".to_string()],
-            shell: Some("zsh".to_string()),
-            file: Some(file.to_path_buf()),
-            line: path_line(Some(Shell::Zsh)),
-            home: home.clone(),
-        };
-        let line = format!("{}\n", path_line(Some(Shell::Zsh)));
-        let read = |file: &Path| fs::read_to_string(file).unwrap();
-
-        // A file that is not there is made, with the line alone in it.
-        let zshrc = home.join(".zshrc");
-        assert_eq!(reach(&zshrc).add(), Ok(Added::Written));
-        assert_eq!(read(&zshrc), line);
-        // Again, it adds no second.
-        assert_eq!(reach(&zshrc).add(), Ok(Added::Named));
-        assert_eq!(read(&zshrc), line);
-
-        // A last line without its newline is not joined by the line; one
-        // with it gets no blank line.
-        let bare = home.join("bare");
-        fs::write(&bare, "alias ll='ls -l'").unwrap();
-        assert_eq!(reach(&bare).add(), Ok(Added::Written));
-        assert_eq!(read(&bare), format!("alias ll='ls -l'\n{line}"));
-        let ended = home.join("ended");
-        fs::write(&ended, "alias ll='ls -l'\n\n").unwrap();
-        assert_eq!(reach(&ended).add(), Ok(Added::Written));
-        assert_eq!(read(&ended), format!("alias ll='ls -l'\n\n{line}"));
-
-        // A file that names the directory is left byte for byte, and its
-        // time as it was.
-        let named = home.join("named");
-        fs::write(&named, "export PATH=$PATH:~/.local/bin").unwrap();
-        let before = fs::metadata(&named).unwrap().modified().unwrap();
-        assert_eq!(reach(&named).add(), Ok(Added::Named));
-        assert_eq!(read(&named), "export PATH=$PATH:~/.local/bin");
-        assert_eq!(fs::metadata(&named).unwrap().modified().unwrap(), before);
-
-        // A comment is no PATH entry.
-        let commented = home.join("commented");
-        fs::write(&commented, "# export PATH=$HOME/.local/bin:$PATH\n").unwrap();
-        assert_eq!(reach(&commented).add(), Ok(Added::Written));
-        assert_eq!(
-            read(&commented),
-            format!("# export PATH=$HOME/.local/bin:$PATH\n{line}")
-        );
-
-        // A link stays one, and what it leads to has the line.
-        let target = home.join("dotfiles/zshrc");
-        fs::create_dir_all(target.parent().unwrap()).unwrap();
-        fs::write(&target, "alias ll='ls -l'\n").unwrap();
-        let link = home.join("linked");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert_eq!(reach(&link).add(), Ok(Added::Written));
-        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
-        assert_eq!(read(&target), format!("alias ll='ls -l'\n{line}"));
-        assert_eq!(reach(&link).add(), Ok(Added::Named));
-
-        // The directory of fish's file is made.
-        let fish = home.join(".config/fish/config.fish");
-        let mut reach_fish = reach(&fish);
-        reach_fish.line = path_line(Some(Shell::Fish));
-        assert_eq!(reach_fish.add(), Ok(Added::Written));
-        assert_eq!(read(&fish), "set -gx PATH $HOME/.local/bin $PATH\n");
-    }
-
-    /// A file that cannot be read, or cannot be written, is said so in the
-    /// system's words, and nothing is added.
-    #[test]
-    fn a_file_that_cannot_be_read_or_written_says_so_and_adds_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().to_path_buf();
-        let reach = |file: PathBuf| Reach {
-            programs: vec!["herdr".to_string()],
-            shell: Some("zsh".to_string()),
-            file: Some(file),
-            line: path_line(Some(Shell::Zsh)),
-            home: home.clone(),
-        };
-
-        // A folder where the file would be cannot be read.
-        let folder = home.join(".zshrc");
-        fs::create_dir(&folder).unwrap();
-        let said = reach(folder.clone()).add().unwrap_err();
-        assert!(
-            said.starts_with("~/.zshrc could not be read (")
-                && said.ends_with(" Nothing was added."),
-            "{said}"
-        );
-        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
-
-        // A file the person's account may not write: only without root,
-        // which no mode holds.
-        if crate::yard::running_as_root() {
-            return;
-        }
-        let locked = home.join("locked");
-        fs::write(&locked, "alias ll='ls -l'\n").unwrap();
-        fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o444)).unwrap();
-        let said = reach(locked.clone()).add().unwrap_err();
-        assert!(
-            said.starts_with("~/locked could not be written (")
-                && said.ends_with(" Nothing was added."),
-            "{said}"
-        );
-        assert_eq!(fs::read_to_string(&locked).unwrap(), "alias ll='ls -l'\n");
-    }
-
-    /// A shell that is not known has no file: yes writes nothing for it,
-    /// in words that say so, and no file or folder is made.
-    #[test]
-    fn a_shell_that_is_not_known_is_shown_the_line_and_written_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        fs::create_dir_all(&home).unwrap();
-        let doctor = fetched(&home);
-        let yardr = home.join(".local/bin/yardr");
-        let machine = |shell: &Path| Machine {
-            home: Some(home.clone()),
-            shell: Some(shell.to_path_buf()),
-            within: Duration::from_secs(60),
-            ..Machine::default()
-        };
-
-        let tcsh = login_shell(dir.path(), "tcsh", "echo /usr/bin:/bin");
-        let reach_tcsh = reach(&machine(&tcsh), &yardr, &doctor, true).unwrap();
-        assert_eq!(reach_tcsh.file, None);
-        assert_eq!(reach_tcsh.shell.as_deref(), Some("tcsh"));
-        assert_eq!(reach_tcsh.line, r#"export PATH="$HOME/.local/bin:$PATH""#);
-        assert_eq!(
-            reach_tcsh.add(),
-            Err(
-                "footplate does not know where tcsh keeps its startup file, so it wrote nothing."
-                    .to_string()
-            )
-        );
-        // None named at all.
-        let none = reach(
-            &Machine {
-                shell: None,
-                ..machine(&tcsh)
-            },
-            &yardr,
-            &doctor,
-            true,
-        )
-        .unwrap();
-        assert_eq!((none.file.clone(), none.shell.clone()), (None, None));
-        assert_eq!(
-            none.add(),
-            Err(
-                "footplate does not know which shell a terminal runs here, so it wrote nothing."
-                    .to_string()
-            )
-        );
-        // Nothing was made in the home.
-        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
-    }
-
-    /// Setup has something to do for a terminal where a program is in
-    /// `~/.local/bin` and neither the file of the person's shell nor the
-    /// PATH its login shell reports names the directory. The file is asked
-    /// first, and is what stops a second step after a yes: a login shell
-    /// started to answer `-l -c` does not read zsh's `.zshrc`, so it says
-    /// what it said before. Off a Mac the login shell is not asked and the
-    /// file alone decides.
-    #[test]
-    fn a_terminal_is_given_a_step_only_where_nothing_names_the_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        let bin = home.join(".local/bin");
-        fs::create_dir_all(&bin).unwrap();
-        let (yardr, doctor) = (bin.join("yardr"), fetched(&home));
-        let machine = |shell: &Path| Machine {
-            home: Some(home.clone()),
-            shell: Some(shell.to_path_buf()),
-            within: Duration::from_secs(60),
-            ..Machine::default()
-        };
-        let zsh = login_shell(dir.path(), "zsh", "echo /usr/bin:/bin");
-        let zshrc = home.join(".zshrc");
-
-        // yardr, herdr and claude are there, and a terminal does not look
-        // in the directory: the step, with the file and the line.
-        let step = reach(&machine(&zsh), &yardr, &doctor, true).unwrap();
-        assert_eq!(step.programs, ["yardr", "herdr", "claude"]);
-        assert_eq!(step.named(), "yardr, herdr and claude");
-        assert_eq!(step.file, Some(zshrc.clone()));
-        assert_eq!(step.shown().as_deref(), Some("~/.zshrc"));
-        assert_eq!(step.line, r#"export PATH="$HOME/.local/bin:$PATH""#);
-        assert_eq!(asks(dir.path(), "zsh"), 1);
-        assert!(!zshrc.exists(), "asking writes nothing");
-
-        // Yes. A second run has no step, though the login shell still says
-        // what it said: the file does, and the shell is not even asked.
-        assert_eq!(step.add(), Ok(Added::Written));
-        assert_eq!(reach(&machine(&zsh), &yardr, &doctor, true), None);
-        assert_eq!(asks(dir.path(), "zsh"), 1);
-        assert_eq!(
-            fs::read_to_string(&zshrc).unwrap(),
-            format!("{}\n", step.line)
-        );
-        fs::remove_file(&zshrc).unwrap();
-
-        // The login shell's PATH names it already: no step, and no file.
-        let on = login_shell(
-            dir.path(),
-            "zsh",
-            &format!("echo /usr/bin:{}", bin.display()),
-        );
-        assert_eq!(reach(&machine(&on), &yardr, &doctor, true), None);
-        assert!(!zshrc.exists());
-
-        // A shell that fails or takes too long has not said it is there.
-        let failing = login_shell(dir.path(), "zsh", "exit 1");
-        assert!(reach(&machine(&failing), &yardr, &doctor, true).is_some());
-
-        // A comment is no entry.
-        fs::write(&zshrc, "# export PATH=$HOME/bin:$HOME/.local/bin:$PATH\n").unwrap();
-        assert!(reach(&machine(&zsh), &yardr, &doctor, true).is_some());
-        fs::remove_file(&zshrc).unwrap();
-
-        // No program of setup's is in the directory: nothing to do, and the
-        // shell is not asked. The yardr elsewhere, herdr and claude found
-        // elsewhere, one not found with a path doctor does not vouch for.
-        let before = asks(dir.path(), "zsh");
-        let elsewhere: Doctor = serde_json::from_value(json!({"machine": [
-            {"program": "herdr", "found": true, "path": "/opt/stand-in/bin/herdr"},
-            {"program": "claude", "found": false, "path": bin.join("claude")},
-        ]}))
-        .unwrap();
-        assert_eq!(
-            reach(
-                &machine(&zsh),
-                Path::new("/opt/yardr/bin/yardr"),
-                &elsewhere,
-                true
+        let (yardr, program) = edge_yardr(dir.path());
+        let code = standin::edge_code();
+        let refused = json!({"error": "nobody approved this yard within 15m"});
+        let keys =
+            json!({"edge": EDGE, "edge_key": "ZWRnZQ==", "yard_key": "eWFyZA==", "name": "airy"});
+        let failed = |why: &str| EdgeSaid::Failed(why.to_string());
+        let shown = EdgeSaid::Code(serde_json::from_value(code.clone()).unwrap());
+        for (first, last, ends) in [
+            (
+                Some(&code),
+                standin::edge_connected(),
+                EdgeSaid::Done(connected()),
             ),
-            None
+            (
+                Some(&code),
+                refused.clone(),
+                failed("nobody approved this yard within 15m"),
+            ),
+            (
+                Some(&keys),
+                standin::edge_connected(),
+                EdgeSaid::Done(connected()),
+            ),
+            (
+                None,
+                refused.clone(),
+                failed("nobody approved this yard within 15m"),
+            ),
+            (
+                Some(&code),
+                json!({}),
+                failed("yardr edge connect ended without saying how."),
+            ),
+        ] {
+            standin::edge_connect(&program, first, &last);
+            let connect = EdgeConnect::start(&yardr).unwrap();
+            if first == Some(&code) {
+                assert_eq!(connect.said.recv_blocking().unwrap(), shown);
+            }
+            standin::edge_go(&program);
+            assert_eq!(connect.said.recv_blocking().unwrap(), ends);
+        }
+        assert_eq!(
+            standin::calls(&program)[0],
+            format!("[edge] [connect] [{EDGE}] [--json]")
         );
-        assert_eq!(asks(dir.path(), "zsh"), before);
-        // Only the yardr is: it is the step's one program.
-        let alone = reach(&machine(&zsh), &yardr, &elsewhere, true).unwrap();
-        assert_eq!(alone.named(), "yardr");
 
-        // Doctor can name a found harness under its "a harness" item.
-        // It is still one of the programs this step tells the person about.
-        let nested: Doctor = serde_json::from_value(json!({"machine": [
-            {"program": "a harness", "found": false, "any_of": [
-                {"program": "codex", "harness": "codex", "found": true,
-                 "path": bin.join("codex")}
-            ]}
-        ]}))
-        .unwrap();
-        let nested = reach(&machine(&zsh), &yardr, &nested, true).unwrap();
-        assert_eq!(nested.programs, ["yardr", "codex"]);
-
-        // bash writes the file its terminal reads: on a Mac the first of a
-        // login bash's three that is there (`.profile`, here), anywhere else
-        // `.bashrc`. A line in it makes no step, and no `.bash_profile` is
-        // made to hide it.
-        let bash = login_shell(dir.path(), "bash", "echo /usr/bin:/bin");
-        let bash_file = home.join(if cfg!(target_os = "macos") {
-            ".profile"
-        } else {
-            ".bashrc"
-        });
-        fs::write(&bash_file, "export PATH=\"$HOME/.local/bin:$PATH\"\n").unwrap();
-        assert_eq!(reach(&machine(&bash), &yardr, &doctor, true), None);
-        assert!(!home.join(".bash_profile").exists());
-        fs::write(&bash_file, "alias ll='ls -l'\n").unwrap();
-        let step = reach(&machine(&bash), &yardr, &doctor, true).unwrap();
-        assert_eq!(step.file, Some(bash_file));
-        assert_eq!(step.add(), Ok(Added::Written));
-        assert!(!home.join(".bash_profile").exists());
-        assert_eq!(reach(&machine(&bash), &yardr, &doctor, true), None);
-
-        // zsh keeps its files in ZDOTDIR where the environment says so.
-        let moved = dir.path().join("dotfiles/zsh");
-        let step = reach(
-            &Machine {
-                zdotdir: Some(moved.clone()),
-                ..machine(&zsh)
-            },
-            &yardr,
-            &doctor,
-            true,
-        )
-        .unwrap();
-        assert_eq!(step.file, Some(moved.join(".zshrc")));
-        assert_eq!(step.add(), Ok(Added::Written));
-        assert!(moved.join(".zshrc").exists() && !zshrc.exists());
-
-        // Off a Mac the login shell is not asked, and the file alone
-        // decides. Its PATH names the directory, as Debian's `~/.profile`
-        // makes a login shell's do while a terminal opened now has no such
-        // entry: the step is there, and nothing asked the shell. A line in
-        // the file ends it, as it does on a Mac. The shell has a folder of
-        // its own, since a shell's name is its kind and every zsh of this
-        // test would otherwise be the one script. (zsh, too: bash's file
-        // follows the system the test is built for, which it cannot change.)
-        let debian = dir.path().join("debian");
-        let named = login_shell(&debian, "zsh", &format!("echo /usr/bin:{}", bin.display()));
-        let step = reach(&machine(&named), &yardr, &doctor, false).unwrap();
-        assert_eq!(step.programs, ["yardr", "herdr", "claude"]);
-        assert_eq!(step.file, Some(zshrc.clone()));
-        assert_eq!(asks(&debian, "zsh"), 0);
-        assert_eq!(step.add(), Ok(Added::Written));
-        assert_eq!(reach(&machine(&named), &yardr, &doctor, false), None);
-        assert_eq!(asks(&debian, "zsh"), 0);
-        // On a Mac the same shell is believed: where the file names
-        // nothing there is no step either, and the shell was asked.
-        fs::remove_file(&zshrc).unwrap();
-        assert_eq!(reach(&machine(&named), &yardr, &doctor, true), None);
-        assert_eq!(asks(&debian, "zsh"), 1);
+        standin::edge_connect(&program, Some(&code), &standin::edge_connected());
+        let connect = EdgeConnect::start(&yardr).unwrap();
+        let said = connect.said.clone();
+        assert_eq!(said.recv_blocking().unwrap(), shown);
+        assert!(standin::edge_waits(&program));
+        drop(connect);
+        // Its output closing is the command being gone.
+        assert_eq!(
+            said.recv_blocking().unwrap(),
+            failed("yardr edge connect ended without saying how.")
+        );
     }
 
-    /// Only a page on the web is handed to the system's opener.
+    /// The stand-in for the edge's commands, on no home of its own.
+    #[cfg(unix)]
+    fn edge_yardr(dir: &Path) -> (Yardr, PathBuf) {
+        let program = standin::make(dir);
+        let yardr = Yardr {
+            program: program.clone(),
+            home: None,
+            path: "/usr/bin:/bin".into(),
+            actor: None,
+        };
+        (yardr, program)
+    }
+
+    /// What [`standin::edge_connected`] is read as.
+    #[cfg(unix)]
+    fn connected() -> EdgeStatus {
+        EdgeStatus {
+            connected: true,
+            url: EDGE.to_string(),
+            handle: "jo".to_string(),
+            name: "airy".to_string(),
+        }
+    }
+
+    /// Only a page on the web is handed to the system's opener. What yardr
+    /// says beside its address is read where it is there, and the code is in
+    /// nothing that is printed of it.
     #[test]
     fn only_an_https_address_is_a_page() {
         assert!(is_page("https://claude.com/cai/oauth/authorize?x=1"));
@@ -3364,26 +3129,50 @@ mod tests {
             assert!(!is_page(no), "{no}");
         }
         assert_eq!(
-            Need::read(r#"{"need":"open_url","url":"file:///etc/passwd"}"#),
+            Need::read(r#"{"need":"open_url","url":"file:///etc/passwd","code":"ABCD-1234"}"#),
             None
         );
+        let url = "https://auth.openai.com/codex/device";
+        for (beside, code, note) in [
+            ("", None, None),
+            (r#","code":"","note":"""#, None, None),
+            (r#","code":"ABCD-1234""#, Some("ABCD-1234"), None),
+            (r#","note":"Turn it on.""#, None, Some("Turn it on.")),
+            (
+                r#","code":"ABCD-1234","note":"Turn it on.""#,
+                Some("ABCD-1234"),
+                Some("Turn it on."),
+            ),
+        ] {
+            let need = Need::read(&format!(r#"{{"need":"open_url","url":"{url}"{beside}}}"#));
+            assert_eq!(
+                need,
+                Some(Need::Page(Page {
+                    url: url.into(),
+                    code: code.map(str::to_string),
+                    note: note.map(str::to_string),
+                })),
+                "{beside}"
+            );
+            assert!(!format!("{need:?}").contains("ABCD-1234"), "{beside}");
+        }
     }
 
-    /// The base branch of a folder is the one it has checked out, and a
-    /// folder that is no checkout has none.
+    /// The operator of a new yard is the login name where yardr takes it as
+    /// a user's, and `me` where it is empty or would be refused.
     #[test]
-    fn a_folder_s_branch_is_read_from_git_and_a_plain_folder_has_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        assert_eq!(branch_of(dir.path(), &path), None);
-        let init = Command::new("git")
-            .args(["init", "-q", "-b", "trunk"])
-            .arg(dir.path())
-            .status();
-        if init.is_ok_and(|status| status.success()) {
-            assert_eq!(branch_of(dir.path(), &path).as_deref(), Some("trunk"));
+    fn a_new_yard_s_operator_is_the_login_name_or_me() {
+        let long = "j".repeat(65);
+        for (login, operator) in [
+            ("jo", "jo"),
+            ("jo.deed-2", "jo.deed-2"),
+            (&long[..64], &long[..64]),
+            ("", "me"),
+            ("jo@corp.example", "me"),
+            ("_jo", "me"),
+            (&long, "me"),
+        ] {
+            assert_eq!(operator_name(login), operator, "{login:?}");
         }
-        assert_eq!(depot_name(Path::new("/Users/jo/My Essays!")), "my-essays");
-        assert_eq!(depot_name(Path::new("/")), "");
     }
 }

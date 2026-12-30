@@ -68,11 +68,6 @@ const SHELL_WITHIN: Duration = Duration::from_secs(5);
 /// The one question the login shell is asked, as yardr's doctor asks it.
 const SHELL_ASKS: &str = "command -v yardr";
 
-/// What the login shell is asked to learn whether a terminal finds a
-/// directory: the PATH it has once its profile has run. `printenv` rather
-/// than the shell's own `$PATH`, which fish keeps as a list.
-const PATH_ASKS: &str = "printenv PATH";
-
 /// What is said where no yardr is found. The window offers the installer
 /// under exactly these words, and "try again" under any others.
 pub const NOT_THERE: &str = "There is no yardr on this machine.";
@@ -177,9 +172,6 @@ pub struct Machine {
     /// The person's login shell, and how long it has to answer.
     pub shell: Option<PathBuf>,
     pub within: Duration,
-    /// Where zsh keeps its startup files when the environment footplate
-    /// was started in moves them from the home (`ZDOTDIR`).
-    pub zdotdir: Option<PathBuf>,
     /// footplate's own directory for programs ([`dir`]).
     pub own: Option<PathBuf>,
     /// The yards of this machine, by their homes: each may have a login
@@ -210,7 +202,6 @@ impl Machine {
             path: env::var_os("PATH").unwrap_or_default(),
             shell: env::var_os("SHELL").map(PathBuf::from),
             within: SHELL_WITHIN,
-            zdotdir: env::var_os("ZDOTDIR").map(PathBuf::from),
             own: dir(),
             yards,
         }
@@ -256,15 +247,6 @@ impl Machine {
                 let shell = self.shell.as_deref()?;
                 login_shell(shell, self.within).filter(usable)
             })
-    }
-
-    /// The PATH the login shell starts with, asked as yardr is
-    /// ([`login_shell`]): the directories a terminal of the person's looks
-    /// in. None where no shell is named, and where it fails, takes too long
-    /// or says nothing.
-    pub fn login_path(&self) -> Option<OsString> {
-        let said = login_shell_says(self.shell.as_deref()?, PATH_ASKS, self.within)?;
-        Some(OsString::from(said))
     }
 
     /// The yardr to run. Where nothing but the kept one is there, the kept
@@ -334,10 +316,10 @@ impl Machine {
     }
 
     /// Runs each login service's install from `program` on each yard
-    /// with one: the daemon's, the web view's, and the BDP server's,
-    /// whose units name the yardr that installed them. Doctor widens the
-    /// PATH first: a unit keeps the PATH it was installed with. Where one
-    /// fails, how many were done before it, and why.
+    /// with one: the daemon's and the web view's, whose units name the
+    /// yardr that installed them. Doctor widens the PATH first: a unit
+    /// keeps the PATH it was installed with. Where one fails, how many
+    /// were done before it, and why.
     fn reinstalled(&self, program: &Path) -> Result<usize, (usize, String)> {
         let mut done = 0;
         for home in &self.yards {
@@ -356,13 +338,6 @@ impl Machine {
                     }
                     if status.web_service().installed {
                         yardr.web_install().map_err(|why| (done, why))?;
-                        done += 1;
-                    }
-                    // `status` says nothing of the BDP server's service,
-                    // so it is asked itself.
-                    let bdp = yardr.bdp_status().map_err(|why| (done, why))?;
-                    if bdp.service.installed {
-                        yardr.bdp_install().map_err(|why| (done, why))?;
                         done += 1;
                     }
                 }
@@ -1453,7 +1428,6 @@ mod tests {
                 path: self.at("path").into(),
                 shell: None,
                 within: Duration::from_secs(60),
-                zdotdir: None,
                 own: Some(self.at("own")),
                 yards: vec![self.at("yard")],
             }
@@ -1523,15 +1497,6 @@ mod tests {
         serde_json::json!({
             "daemon": {"service": service(daemon)},
             "web": {"views": [], "service": service(web)},
-        })
-    }
-
-    /// What `bdp status` answers: whether the BDP server's login service
-    /// is installed.
-    fn bdp_answer(installed: bool) -> serde_json::Value {
-        serde_json::json!({
-            "running": false,
-            "service": {"supported": true, "installed": installed},
         })
     }
 
@@ -1683,32 +1648,6 @@ mod tests {
         );
     }
 
-    /// The PATH of a terminal is what the login shell prints to
-    /// `printenv PATH`, its last line as with yardr: asked with `-l -c`
-    /// like the other, and none from a shell that is none, fails, or says
-    /// nothing.
-    #[test]
-    fn the_login_shell_is_asked_for_its_path() {
-        let stage = Stage::new();
-        let mut machine = stage.machine();
-        assert_eq!(machine.login_path(), None);
-
-        machine.shell = Some(stage.shell("echo Welcome back; echo /usr/bin:/home/jo/.local/bin"));
-        assert_eq!(
-            machine.login_path(),
-            Some("/usr/bin:/home/jo/.local/bin".into())
-        );
-        let asked = fs::read_to_string(stage.at("shell/zsh.asked")).unwrap();
-        assert_eq!(asked, "-l|-c|printenv PATH|");
-
-        machine.shell = Some(stage.shell("exit 1"));
-        assert_eq!(machine.login_path(), None);
-        machine.shell = Some(stage.shell("echo"));
-        assert_eq!(machine.login_path(), None);
-        machine.shell = Some(stage.at("no/shell"));
-        assert_eq!(machine.login_path(), None);
-    }
-
     /// Whether the process `pid` is gone but not reaped: a zombie, which
     /// `kill(pid, 0)` still finds. On Linux the state is the field of
     /// `/proc/<pid>/stat` after the command's name, which stands in
@@ -1814,7 +1753,7 @@ mod tests {
     /// old one goes.
     #[test]
     fn the_kept_yardr_moves_with_its_login_service() {
-        for (daemon, web, bdp) in [(true, true, true), (false, false, true)] {
+        for (daemon, web) in [(true, true), (true, false), (false, true)] {
             let stage = Stage::new();
             let kept = stage.kept(0, &with_services(daemon, web));
             fs::write(
@@ -1822,8 +1761,7 @@ mod tests {
                 kept.display().to_string(),
             )
             .unwrap();
-            standin::answers(&stage.local(), "bdp-status", 0, &bdp_answer(bdp));
-            for part in ["daemon", "web", "bdp"] {
+            for part in ["daemon", "web"] {
                 standin::answers(
                     &stage.local(),
                     &format!("{part}-install"),
@@ -1842,7 +1780,7 @@ mod tests {
             assert!(!kept.exists() && !stage.at("own").join(VERSION_FILE).exists());
             let calls = fs::read_to_string(stage.at("home/.local/bin/calls")).unwrap();
             let mut installs = Vec::new();
-            for (part, installed) in [("daemon", daemon), ("web", web), ("bdp", bdp)] {
+            for (part, installed) in [("daemon", daemon), ("web", web)] {
                 let at = calls
                     .lines()
                     .position(|line| line.starts_with(&format!("ARGS [{part}] [install]")));
@@ -1881,7 +1819,6 @@ mod tests {
         ] {
             let stage = Stage::new();
             let kept = stage.kept(status, &answer);
-            standin::answers(&stage.local(), "bdp-status", 0, &bdp_answer(false));
             assert_eq!(stage.machine().yardr(), Ok((stage.local(), None)));
             assert!(!kept.exists() && !stage.at("own").join(VERSION_FILE).exists());
             let calls = fs::read_to_string(stage.at("home/.local/bin/calls")).unwrap();
@@ -1960,7 +1897,6 @@ mod tests {
         // old one, so both stay.
         let stage = Stage::new();
         let kept = stage.kept(0, &with_services(true, false));
-        standin::answers(&stage.local(), "bdp-status", 0, &bdp_answer(false));
         standin::answers(
             &stage.local(),
             "daemon-install.1",
@@ -1984,7 +1920,6 @@ mod tests {
         // executable in place and reaches the person in the same note.
         let stage = Stage::new();
         let kept = stage.kept(0, &with_services(false, false));
-        standin::answers(&stage.local(), "bdp-status", 0, &bdp_answer(false));
         let marker = kept.with_file_name(VERSION_FILE);
         fs::remove_file(&marker).unwrap();
         fs::create_dir(&marker).unwrap();

@@ -1,5 +1,4 @@
 //! Installed presentations share the Lines selection and the native bead drawer.
-use super::metrics::DRAWER_WIDTH;
 use super::{
     Footplate,
     agents::key_bar_fitted,
@@ -190,6 +189,12 @@ impl Panel {
         self.plugin = None;
         self.reset();
     }
+    /// Whether the line is asked of the view and stands: what a test asks
+    /// after, where no view draws a frame.
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> bool {
+        self.requested.is_some()
+    }
     fn reset(&mut self) {
         self.crop = None;
         self.animation = None;
@@ -328,7 +333,7 @@ impl Panel {
 // Keep a steady cadence through small scheduling delays. A slow frame
 // starts the clock afresh instead of queuing catch-up requests.
 fn next_frame(previous: Instant, now: Instant) -> Instant {
-    (previous + Duration::from_secs(1) / 12).max(now)
+    (previous + Duration::from_secs(1) / 30).max(now)
 }
 
 // macOS can coalesce a 50 ms dispatch_after into over 100 ms. Use the
@@ -384,7 +389,7 @@ fn reveal(right: f32, width: f32, drawer: f32) -> f32 {
 impl Footplate {
     fn view_drawer_width(&self) -> f32 {
         if self.drawer.is_some() {
-            DRAWER_WIDTH.max(DRAWER_WIDTH / 16. * f32::from(self.settings.rem()))
+            self.inspector.width
         } else {
             0.
         }
@@ -453,30 +458,20 @@ impl Footplate {
             palette,
         ));
         for depot in model.depots() {
-            list = list
-                .child(self.depot_tree_row(model, depot, palette, cx))
-                .children(self.open_depot_flows(model, depot, palette, cx));
+            list = list.child(self.depot_group(model, depot, false, palette, cx));
         }
         self.column(list, palette, top, window, cx)
     }
 
     pub(super) fn step_panel(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_main(cx);
         let Some(model) = self.model.as_ref() else {
             return;
         };
         let mut rows = Vec::new();
         for d in model.depots() {
             rows.push(Selected::Line(d.name.clone()));
-            for f in Model::moving_flows(d)
-                .into_iter()
-                .chain(Model::quiet_flows(d))
-            {
-                rows.push(Selected::Flow(
-                    d.name.clone(),
-                    f.name.clone(),
-                    f.flow_type.clone(),
-                ));
-            }
+            rows.extend(model.flow_stops(d));
         }
         if rows.is_empty() {
             return;
@@ -500,12 +495,14 @@ impl Footplate {
                 .model
                 .as_ref()
                 .is_none_or(|m| matches!(m.selected(), Some(Selected::Bead(_) | Selected::NoLine)));
-        let hidden = self.sheet_open()
+        let hidden = self.covered()
             || self.switch_question.is_some()
             || self.first_run.is_some()
-            || self.down.is_some();
+            || !self.keeps_view();
         let drawer = self.view_drawer_width();
-        let active = self.front && window.is_visible();
+        // While the yard is reconnected to the picture stands as it was,
+        // and nothing in it moves: what moves says that work goes on.
+        let active = self.front && window.is_visible() && self.down.is_none();
         let panel = &mut self.panel;
         if inactive && panel.plugin.is_some() {
             panel.leave();
@@ -644,6 +641,16 @@ impl Footplate {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
+            // In the head, not a strip of its own: a strip would size the
+            // view anew, and the camera would go back to the whole line.
+            .children(self.says_reconnecting().then(|| {
+                div()
+                    .debug_selector(|| "reconnecting".to_string())
+                    .flex_none()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child("Reconnecting…")
+            }))
             .children(
                 frame
                     .and_then(|p| panel.cursor.and_then(|i| p.wagons.get(i)))
@@ -912,8 +919,8 @@ mod tests {
     #[test]
     fn external_views_keep_the_wagon_visible_without_rescaling() {
         let start = Instant::now();
-        let tick = next_frame(start, start + Duration::from_millis(50));
-        assert_eq!(tick - start, Duration::from_secs(1) / 12);
+        let tick = next_frame(start, start + Duration::from_millis(20));
+        assert_eq!(tick - start, Duration::from_secs(1) / 30);
         let late = start + Duration::from_millis(190);
         assert_eq!(next_frame(tick, late), late);
         let screen = Screen {

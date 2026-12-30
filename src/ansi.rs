@@ -4,8 +4,10 @@
 //! the standard robust part, and not by hand. Only the text and its SGR
 //! styling are kept: every other sequence is dropped, never shown and
 //! never executed — no cursor moves, no clears, a static snapshot renders.
+//! A live screen, whose frames do move a cursor, is `grid.rs`'s, which draws
+//! the same lines and reads the same styling.
 
-use vte::{Parser, Perform};
+use vte::{Params, ParamsIter, Parser, Perform};
 
 /// A colour a span is drawn in: one of the 256, or an RGB triple.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +70,113 @@ pub struct Style {
     pub inverse: bool,
     pub fg: Option<Color>,
     pub bg: Option<Color>,
+    /// The pane's cursor stands here: the span is that one character, drawn
+    /// with a hollow box. A live screen's alone (`grid.rs`), since a
+    /// snapshot says nothing of it.
+    pub cursor: bool,
+}
+
+impl Style {
+    /// Takes in the codes of one SGR sequence, as a snapshot's text and a
+    /// live screen's frames both carry them.
+    pub fn sgr(&mut self, params: &Params) {
+        let mut groups = params.iter();
+        // No codes is a reset, as `\x1b[m` is.
+        if params.is_empty() {
+            *self = Style::default();
+        }
+        while let Some(group) = groups.next() {
+            match group {
+                [38] => self.extended(false, &mut groups),
+                [48] => self.extended(true, &mut groups),
+                // A colon group (vte splits semicolons apart): the extended
+                // colours come in that form, and an underline's kind, which
+                // is drawn as the plain one whatever it is.
+                [38, 5, n] => {
+                    if let Ok(n) = u8::try_from(*n) {
+                        self.fg = Some(Color::Ansi(n));
+                    }
+                }
+                [48, 5, n] => {
+                    if let Ok(n) = u8::try_from(*n) {
+                        self.bg = Some(Color::Ansi(n));
+                    }
+                }
+                [38, 2, r, g, b] => {
+                    if let (Ok(r), Ok(g), Ok(b)) =
+                        (u8::try_from(*r), u8::try_from(*g), u8::try_from(*b))
+                    {
+                        self.fg = Some(Color::Rgb(r, g, b));
+                    }
+                }
+                [48, 2, r, g, b] => {
+                    if let (Ok(r), Ok(g), Ok(b)) =
+                        (u8::try_from(*r), u8::try_from(*g), u8::try_from(*b))
+                    {
+                        self.bg = Some(Color::Rgb(r, g, b));
+                    }
+                }
+                [4, kind] => self.underline = *kind != 0,
+                [n] => self.code(*n),
+                _ => {}
+            }
+        }
+    }
+
+    /// Applies one SGR code: the subset panes style with. Any other code
+    /// is ignored.
+    fn code(&mut self, n: u16) {
+        match n {
+            0 => *self = Style::default(),
+            1 => self.bold = true,
+            2 => self.dim = true,
+            3 => self.italic = true,
+            4 => self.underline = true,
+            7 => self.inverse = true,
+            22 => {
+                self.bold = false;
+                self.dim = false;
+            }
+            23 => self.italic = false,
+            24 => self.underline = false,
+            27 => self.inverse = false,
+            30..=37 => self.fg = Some(Color::Ansi((n - 30) as u8)),
+            39 => self.fg = None,
+            40..=47 => self.bg = Some(Color::Ansi((n - 40) as u8)),
+            49 => self.bg = None,
+            90..=97 => self.fg = Some(Color::Ansi((n - 90) as u8 + 8)),
+            100..=107 => self.bg = Some(Color::Ansi((n - 100) as u8 + 8)),
+            _ => {}
+        }
+    }
+
+    /// Applies an extended colour, `38` for the foreground or `48` for
+    /// the background, with the groups after it: `5` and one palette
+    /// index, or `2` and three triples. Anything else is dropped, with
+    /// what it stood with: a malformed extended colour styles nothing.
+    fn extended(&mut self, ground: bool, groups: &mut ParamsIter<'_>) {
+        let color = match groups.next() {
+            Some([5]) => match groups.next() {
+                Some([n]) => u8::try_from(*n).ok().map(Color::Ansi),
+                _ => None,
+            },
+            Some([2]) => match (groups.next(), groups.next(), groups.next()) {
+                (Some([r]), Some([g]), Some([b])) => {
+                    match (u8::try_from(*r), u8::try_from(*g), u8::try_from(*b)) {
+                        (Ok(r), Ok(g), Ok(b)) => Some(Color::Rgb(r, g, b)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        match (color, ground) {
+            (Some(color), true) => self.bg = Some(color),
+            (Some(color), false) => self.fg = Some(color),
+            (None, _) => {}
+        }
+    }
 }
 
 /// One styled run of a line: text drawn whole in its style.
@@ -90,7 +199,7 @@ impl Screen {
     /// The lines' plain text, styling dropped: what a test reads the
     /// shape by.
     #[cfg(test)]
-    fn plain(&self) -> Vec<String> {
+    pub fn plain(&self) -> Vec<String> {
         self.lines
             .iter()
             .map(|line| line.iter().map(|span| span.text.as_str()).collect())
@@ -162,63 +271,6 @@ impl Reading {
         self.width = 0;
         self.lines.push(Vec::new());
     }
-
-    /// Applies one SGR code: the subset panes style with. Any other code
-    /// is ignored.
-    fn code(&mut self, n: u16) {
-        match n {
-            0 => self.style = Style::default(),
-            1 => self.style.bold = true,
-            2 => self.style.dim = true,
-            3 => self.style.italic = true,
-            4 => self.style.underline = true,
-            7 => self.style.inverse = true,
-            22 => {
-                self.style.bold = false;
-                self.style.dim = false;
-            }
-            23 => self.style.italic = false,
-            24 => self.style.underline = false,
-            27 => self.style.inverse = false,
-            30..=37 => self.style.fg = Some(Color::Ansi((n - 30) as u8)),
-            39 => self.style.fg = None,
-            40..=47 => self.style.bg = Some(Color::Ansi((n - 40) as u8)),
-            49 => self.style.bg = None,
-            90..=97 => self.style.fg = Some(Color::Ansi((n - 90) as u8 + 8)),
-            100..=107 => self.style.bg = Some(Color::Ansi((n - 100) as u8 + 8)),
-            _ => {}
-        }
-    }
-
-    /// Applies an extended colour, `38` for the foreground or `48` for
-    /// the background, with the groups after it: `5` and one palette
-    /// index, or `2` and three triples. Anything else is dropped, with
-    /// what it stood with: a malformed extended colour styles nothing.
-    fn extended(&mut self, ground: bool, groups: &mut std::iter::Peekable<vte::ParamsIter<'_>>) {
-        let set = |reading: &mut Reading, color: Color| match ground {
-            true => reading.style.bg = Some(color),
-            false => reading.style.fg = Some(color),
-        };
-        match groups.next() {
-            Some([5]) => {
-                if let Some([n]) = groups.next()
-                    && let Ok(n) = u8::try_from(*n)
-                {
-                    set(self, Color::Ansi(n));
-                }
-            }
-            Some([2]) => {
-                if let (Some([r]), Some([g]), Some([b])) =
-                    (groups.next(), groups.next(), groups.next())
-                    && let (Ok(r), Ok(g), Ok(b)) =
-                        (u8::try_from(*r), u8::try_from(*g), u8::try_from(*b))
-                {
-                    set(self, Color::Rgb(r, g, b));
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 impl Perform for Reading {
@@ -246,59 +298,14 @@ impl Perform for Reading {
         }
     }
 
-    fn csi_dispatch(
-        &mut self,
-        params: &vte::Params,
-        intermediates: &[u8],
-        ignore: bool,
-        action: char,
-    ) {
+    fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
         // SGR alone styles; any other CSI (a cursor move, a clear, a
         // scroll) is dropped, as is one vte or the terminal would not
         // take: SGR takes no intermediates.
         if action != 'm' || ignore || !intermediates.is_empty() {
             return;
         }
-        let mut groups = params.iter().peekable();
-        // No codes is a reset, as `\x1b[m` is.
-        if groups.peek().is_none() {
-            self.style = Style::default();
-            return;
-        }
-        while let Some(group) = groups.next() {
-            match group {
-                [38] => self.extended(false, &mut groups),
-                [48] => self.extended(true, &mut groups),
-                // A colon group (vte splits semicolons apart): only the
-                // extended colours come in that form.
-                [38, 5, n] => {
-                    if let Ok(n) = u8::try_from(*n) {
-                        self.style.fg = Some(Color::Ansi(n));
-                    }
-                }
-                [48, 5, n] => {
-                    if let Ok(n) = u8::try_from(*n) {
-                        self.style.bg = Some(Color::Ansi(n));
-                    }
-                }
-                [38, 2, r, g, b] => {
-                    if let (Ok(r), Ok(g), Ok(b)) =
-                        (u8::try_from(*r), u8::try_from(*g), u8::try_from(*b))
-                    {
-                        self.style.fg = Some(Color::Rgb(r, g, b));
-                    }
-                }
-                [48, 2, r, g, b] => {
-                    if let (Ok(r), Ok(g), Ok(b)) =
-                        (u8::try_from(*r), u8::try_from(*g), u8::try_from(*b))
-                    {
-                        self.style.bg = Some(Color::Rgb(r, g, b));
-                    }
-                }
-                [n] => self.code(*n),
-                _ => {}
-            }
-        }
+        self.style.sgr(params);
     }
 }
 
@@ -413,6 +420,9 @@ mod tests {
                 .iter()
                 .all(|span| !span.style.underline)
         );
+        // An underline of any kind draws as the plain one, and kind 0 is none.
+        assert!(styled("\x1b[4:3mx")[0].style.underline);
+        assert!(!styled("\x1b[4m\x1b[4:0mx")[0].style.underline);
         assert!(styled("\x1b[7mx").iter().all(|span| span.style.inverse));
         assert!(
             styled("\x1b[7m\x1b[27mx")
@@ -483,12 +493,10 @@ mod tests {
         assert_eq!(plain("a\x1b"), "a");
         assert_eq!(plain("a\x1b[38;5"), "a");
         assert_eq!(plain("a\x1b[38;2;1;2"), "a");
-        // Unknown SGR is ignored: out of range, no triple of its own, or
-        // a colon styling this draws none of.
+        // Unknown SGR is ignored: out of range, or no triple of its own.
         let style = |text: &str| parse(text).lines[0][0].style;
         assert_eq!(style("\x1b[999mx"), Style::default());
         assert_eq!(style("\x1b[21mx"), Style::default());
-        assert_eq!(style("\x1b[4:3mx"), Style::default());
         assert_eq!(style("\x1b[38;5;999mx"), Style::default());
         assert_eq!(style("\x1b[38;2;1;2;999mx"), Style::default());
         assert_eq!(style("\x1b[38;1mx"), Style::default());

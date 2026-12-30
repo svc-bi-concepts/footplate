@@ -1,26 +1,15 @@
-//! Build, the third view of a flow's pane: the depot's line drawn from the
-//! yard's `Line` read as one track of round stages, the way the kit draws it
-//! (`Build.jsx` and `window.css` of yardr-design). Each stage is a disc with
-//! its runner's glyph, its name and who works it under it; a run of stages
-//! with one way in and one way out that the pane has no room for is one fold
-//! stop, which a press opens in place; the outcomes that go back or past the
-//! next stage are dashed curves under the track with their words. A press on a
-//! stage picks it, and its panel opens under the track: the stage's type as
-//! three tiles, read only, who works it, and the texts it reads, each read in
-//! place and folded at eight lines. The stage file's Edit opens the window's
-//! stage file editor (`src/window/stagefile.rs`, unchanged) in a sheet over
-//! the pane below the line's name, and the save is that editor's: a review,
-//! the weighty gate, then a write to the yard. A group's prompt has the same
-//! Edit, sheet and save over the prompt (`PutPrompt`). The read is the
-//! drawer's `Line` read (`Model::read_build_line`); the rules of
-//! what folds and what is drawn are the model's (`build_runs`,
-//! `build_routes`, `build_works`).
-
-use std::collections::HashSet;
+//! The line editor. Each stage has a place on the vertical track.
+//! A selection opens the stage beside the track or on its own page.
+//! Stage files and group prompts are edited in the window's one editor
+//! (`editor_pane` in `stagefile.rs`).
+//! What is changed of a flow is kept on the line until Review changes, whose
+//! Save puts it in force in the yard, one call a flow (`put_line_in` in
+//! `stagefile.rs`). A command, a new group and a route are still filed by the
+//! yardmaster, from the same review once no flow is left to save.
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Rgba, SharedString, Window,
-    canvas, div, prelude::*, px, rems,
+    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, SharedString, Window, div,
+    prelude::*, px, rems,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
@@ -32,27 +21,28 @@ use gpui_kit::component::{
 
 use super::line::filed_said;
 use super::metrics::{
-    BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
-    BUILD_NAME_WIDE, BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, BUILD_PLUS, BUILD_PLUS_HALO,
-    BUILD_SHEET_HIGH, BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE, BUILD_TILES_WIDE,
-    BuildHead, build_floor, build_head, build_levels, build_margin, build_notch, build_panel_inner,
-    build_room, build_sheet_wide, build_track, build_widths,
+    BUILD_DISC, BUILD_FOLD_LINES, BUILD_PLUS, BUILD_PLUS_HALO, BUILD_STAGE_GAP, BUILD_TILE_HIGH,
+    BUILD_TILE_LEAST, BUILD_TILE_WIDE, READING_WIDTH, build_floor, build_margin, build_rail,
+    build_review_low, build_sheet_wide,
 };
-use super::stagefile::{StageAt, change_box};
+use super::providers::waiting;
+use super::repo::RepoAct;
+use super::stagefile::{NOT_LANDED, SaveFrom, StageAt, change_box};
 use super::ui::{
     Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, kit_link, person_glyph, plus_glyph,
-    select as kit_select, terminal_glyph_at, text_measured, track_glyph_at,
+    select as kit_select, set_input_value, terminal_glyph_at, text_measured, track_glyph_at,
 };
 use super::{Footplate, expanded_text_key};
-use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, ReadyStage};
+use crate::api::{FlowSave, LineFlow, LineGroup, LinePrompt, LineStage, ReadyStage};
 use crate::model::{
-    self, BuildCard, BuildStop, Change, ChangeKey, ChangeNow, FlowDoor, FlowView, Model,
-    PromptOwner, ReadyPick, ReadyWorks, Selected, StageNameHeld, StageType, TextHeld,
+    self, BuildCard, Change, ChangeKey, ChangeNow, FlowReview, FlowView, Model, PromptOwner,
+    ReadyPick, ReadyWorks, RoleSet, Selected, StageNameHeld, StageType, TextHeld,
 };
 use crate::select;
 use crate::theme::{
     Palette, TYPE_BODY, TYPE_CODE, TYPE_META, TYPE_QUESTION, TYPE_SECTION, TYPE_TITLE,
 };
+use crate::unlock;
 
 /// The stage Build has picked: its depot, flow (name and type) and stage.
 /// A press on a stage picks it, and another press on it lets it go.
@@ -64,9 +54,69 @@ pub(crate) struct BuildPick {
     pub(crate) stage: String,
 }
 
-/// A run of the track a press opened: its depot, its flow's key and its
-/// first stage.
-pub(crate) type BuildOpen = (String, String, String);
+/// Build's review of the changes of a depot, while it stands over the pane:
+/// one flow at a time with its Save, then what the yardmaster files.
+pub(crate) struct BuildSheet {
+    pub(crate) depot: String,
+    /// The flow's name typed back, where no unlock is offered.
+    pub(crate) typeback: Entity<InputState>,
+    /// The flow and the save that is on its way, or whose answer was lost.
+    pub(crate) sent: Option<(String, FlowSave)>,
+    pub(crate) sending: bool,
+    /// Why the last save did not go.
+    pub(crate) said: Option<String>,
+    /// The yard has no call that saves a flow, so a bead is offered.
+    pub(crate) too_old: bool,
+    pub(crate) lost: bool,
+    /// The window is too low for a flow's changes to scroll between the words
+    /// over them and the buttons: they stand whole, and the sheet scrolls.
+    low: bool,
+}
+
+impl BuildSheet {
+    fn high(&self) -> LayerHigh {
+        match self.low {
+            true => LayerHigh::Content,
+            false => LayerHigh::Pane,
+        }
+    }
+}
+
+/// How high a layer over Build's pane is.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum LayerHigh {
+    /// As high as what it holds, up to the pane's own height: a review's
+    /// changes scroll between its words and its buttons.
+    Pane,
+    /// As high as what it holds, the layer scrolling.
+    Content,
+}
+
+/// Whether `window` is too low for a review whose changes scroll inside it.
+pub(super) fn build_low(window: &Window) -> bool {
+    build_review_low(
+        f32::from(window.viewport_size().height),
+        f32::from(window.rem_size()),
+    )
+}
+
+/// The fields of the stage picked, of who works it: its role's Select and
+/// the number typed for its `max`, with what the line last said the number
+/// is, and why what is typed or pressed does not stand.
+pub(crate) struct BuildRole {
+    pub(crate) pick: BuildPick,
+    pub(crate) role: Picker,
+    pub(crate) max: Entity<InputState>,
+    given: Option<u64>,
+    held: Option<&'static str>,
+}
+
+/// The question that gives a bead type its own flow in a depot: the field
+/// the type is typed in.
+pub(crate) struct BuildKind {
+    pub(crate) depot: String,
+    pub(crate) field: Entity<InputState>,
+}
 
 /// Build's command editor: the group whose `cmd` a change is proposed to,
 /// in its depot, and the field the command is typed in.
@@ -117,33 +167,54 @@ const GLYPH: f32 = 18.;
 /// grows with the window's text size.
 const PILL_HIGH: f32 = 20.;
 
-/// How far above the track's centre the words of an exit stand, and how far
-/// below the disc's foot the stage's name does, in pixels, as drawn.
-const EXIT_ABOVE: f32 = 40.;
-const NAME_BELOW: f32 = 10.;
-
-/// What a char of the meta role takes across at the usual text size, in
-/// pixels, as DejaVu Sans draws it: the room the words under a curve ask of
-/// the levels it is stacked in.
-const META_CHAR: f32 = 6.4;
-
-/// What a curve's stubs and corner take before its run: the stub the kit
-/// draws, and the corner's radius.
-const CURVE_STUB: f32 = 6.;
-const CURVE_CORNER: f32 = 20.;
-
 impl Footplate {
-    /// The head's segmented sets which view of the flow stands. Build reads
-    /// the depot's line, and what a press opened on its track stands only
-    /// while it does.
+    /// Editing replaces the list in place. Keep drafts and proposals on
+    /// exit. Only the explicit Save action opens the proposal review.
     pub(crate) fn set_flow_view(&mut self, view: FlowView, cx: &mut Context<Self>) {
-        if view != FlowView::Build {
-            self.build_open.clear();
-            self.build_whole.clear();
-            self.build_cmd = None;
-            self.build_plus = None;
-            self.build_cards = None;
+        if let Some(open) = &self.context {
+            // Keep the stage the operator was already inspecting.
+            if view == FlowView::Build
+                && self.build_cmd.is_none()
+                && !self.editor_open()
+                && let model::ContextSubject::Stage {
+                    depot,
+                    flow,
+                    flow_type,
+                    stage,
+                } = &open.subject
+                && self
+                    .model
+                    .as_ref()
+                    .and_then(Model::build_place)
+                    .is_some_and(|(of, _, kind)| (of, kind) == (depot.as_str(), flow_type.as_str()))
+            {
+                self.build_pick = Some(BuildPick {
+                    depot: depot.clone(),
+                    flow: flow.clone(),
+                    flow_type: flow_type.clone(),
+                    stage: stage.clone(),
+                });
+            }
+            self.shut_context(cx);
         }
+        let selected = self.model.as_ref().and_then(Model::selected);
+        let mut offset = self.decision.offset();
+        if view == FlowView::Build {
+            self.build_return = selected.cloned().map(|row| (row, offset.y));
+            offset.y = px(0.);
+        } else {
+            offset.y = self
+                .build_return
+                .take()
+                .filter(|(row, _)| Some(row) == selected)
+                .map_or(px(0.), |(_, y)| y);
+            self.build_cards = None;
+            self.build_kind = None;
+            self.build_whole.clear();
+        }
+        self.source_details = None;
+        self.repo_sheet = None;
+        self.decision.set_offset(offset);
         self.build_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.change(cx, |m| m.set_flow_view(view));
     }
@@ -151,6 +222,7 @@ impl Footplate {
     /// A press on a stage picks it, and a press on the one picked lets it
     /// go.
     fn build_pick_stage(&mut self, pick: BuildPick, cx: &mut Context<Self>) {
+        self.decision.set_offset(gpui::point(px(0.), px(0.)));
         self.build_pick = match self.build_pick.as_ref() == Some(&pick) {
             true => None,
             false => Some(pick),
@@ -158,12 +230,7 @@ impl Footplate {
         // The command editor is of the stage that was picked: what is typed
         // in it goes with the pick, as Cancel drops it.
         self.build_cmd = None;
-        cx.notify();
-    }
-
-    /// A press on a fold stop opens its run, in place.
-    fn build_open_run(&mut self, run: BuildOpen, cx: &mut Context<Self>) {
-        self.build_open.insert(run);
+        self.build_kind = None;
         cx.notify();
     }
 
@@ -214,6 +281,129 @@ impl Footplate {
             picker.open_later(window, cx);
         }
         self.build_depot_picker = Some(picker);
+        if let Some(sheet) = &mut self.build_cards {
+            sheet.low = build_low(window);
+        }
+        self.sync_build_role(window, cx);
+    }
+
+    /// The flow a pick is of, as the yard read it.
+    fn build_pick_flow(&self, pick: &BuildPick) -> Option<LineFlow> {
+        let model = self.model.as_ref()?;
+        let flow = model.line_flow(&pick.depot, &pick.flow, &pick.flow_type)?;
+        Some(flow.into_owned())
+    }
+
+    /// The fields of who works the stage picked: made where another stage is
+    /// picked, and given the roles and what the line says of the stage now.
+    fn sync_build_role(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.build_pick.clone().and_then(|pick| {
+            let flow = self.build_pick_flow(&pick)?;
+            let model = self.model.as_ref()?;
+            let shown = model.build_flow(&pick.depot, &flow);
+            let stage = shown.stages.iter().find(|s| s.stage == pick.stage)?.clone();
+            let editable = !stage.terminal && model::line_stage_source(&flow).editable();
+            editable.then(|| (pick.clone(), stage, model.build_roles(&pick.depot)))
+        });
+        let Some((pick, stage, mut roles)) = shown else {
+            self.build_role = None;
+            return;
+        };
+        let role = (stage.role.as_ref()).map_or(String::new(), |record| record.role.clone());
+        if !role.is_empty() && !roles.contains(&role) {
+            roles.push(role.clone());
+        }
+        let mut items = vec![Choice::new(
+            String::new(),
+            "No role".to_string(),
+            "build role none".to_string(),
+        )];
+        items.extend(roles.into_iter().map(|role| {
+            let selector = format!("build role {role}");
+            Choice::new(role.clone(), role, selector)
+        }));
+        let make = |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
+            Picker::new(
+                searchable,
+                |this, value, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.build_set_role(RoleSet::Role(value), cx);
+                },
+                window,
+                cx,
+            )
+        };
+        let max = model::stage_max(&stage);
+        let text = max.map_or(String::new(), |max| max.to_string());
+        let mut fields = match self.build_role.take().filter(|fields| fields.pick == pick) {
+            Some(fields) => fields,
+            None => {
+                let seed = text.clone();
+                let field = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder("No limit of its own")
+                        .default_value(seed)
+                });
+                cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.build_type_max(cx);
+                    }
+                })
+                .detach();
+                BuildRole {
+                    pick,
+                    role: make(items.len() > SEARCH_AT, window, cx),
+                    max: field,
+                    given: max,
+                    held: None,
+                }
+            }
+        };
+        // The number moved other than by what is typed: an Undo, a save or
+        // the line read again.
+        if fields.given != max {
+            fields.given = max;
+            if typed_max(&fields.max.read(cx).value()) != Some(max) {
+                (fields.max).update(cx, |field, cx| field.set_value(text, window, cx));
+            }
+            fields.held = None;
+        }
+        fields.role.sync(items, &role, make, window, cx);
+        self.build_role = Some(fields);
+    }
+
+    /// A number typed for the picked stage's `max`: it stands on the line at
+    /// once where it is one, or empty.
+    fn build_type_max(&mut self, cx: &mut Context<Self>) {
+        let Some(fields) = self.build_role.as_mut() else {
+            return;
+        };
+        match typed_max(&fields.max.read(cx).value()) {
+            Some(max) => self.build_set_role(RoleSet::Max(max), cx),
+            None => {
+                fields.held = Some(MAX_RULE);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Sets one field of who works the picked stage, on the flow's change.
+    pub(crate) fn build_set_role(&mut self, set: RoleSet, cx: &mut Context<Self>) {
+        let Some(pick) = self.build_role.as_ref().map(|fields| fields.pick.clone()) else {
+            return;
+        };
+        let Some(flow) = self.build_pick_flow(&pick) else {
+            return;
+        };
+        let mut stands = true;
+        self.change(cx, |m| {
+            stands = m.build_set_role(&pick.depot, &flow, &pick.stage, set);
+            Vec::new()
+        });
+        if let Some(fields) = self.build_role.as_mut() {
+            fields.held = (!stands).then_some(OWN_STANDS);
+        }
+        cx.notify();
     }
 
     /// Whether Build's depot picker list stands open and in view.
@@ -227,10 +417,18 @@ impl Footplate {
     /// stage's name): its keys are text, as the editor's are. The prompt's
     /// and the stage file's fields are the editor's (`stage_field_focused`).
     pub(crate) fn build_field_focused(&self, window: &Window, cx: &App) -> bool {
+        if !self.model.as_ref().is_some_and(Model::building) {
+            return false;
+        }
         let focused = |field: &Entity<InputState>| field.focus_handle(cx).is_focused(window);
-        self.build_cmd
-            .as_ref()
-            .is_some_and(|edit| focused(&edit.field))
+        (self.build_cards.as_ref()).is_some_and(|sheet| focused(&sheet.typeback))
+            || (self.repo_sheet.as_ref()).is_some_and(|sheet| focused(&sheet.typeback))
+            || (self.build_role.as_ref()).is_some_and(|fields| focused(&fields.max))
+            || (self.build_kind.as_ref()).is_some_and(|kind| focused(&kind.field))
+            || self
+                .build_cmd
+                .as_ref()
+                .is_some_and(|edit| focused(&edit.field))
             || self.build_plus.as_ref().is_some_and(|edit| {
                 focused(&edit.field)
                     || edit
@@ -351,42 +549,275 @@ impl Footplate {
         });
     }
 
-    /// Save: lays out the cards the changes of the depot that are not
-    /// mailed will ask the yardmaster for, in a view over the pane, and
-    /// mails nothing: the mail goes from there (`build_mail`).
-    fn build_save(&mut self, depot: &str, cx: &mut Context<Self>) {
-        let any = self
-            .model
-            .as_ref()
-            .is_some_and(|m| !m.build_to_file(depot).is_empty());
-        if any {
-            self.build_cards = Some(depot.to_string());
+    /// Review changes: lays out the first flow with changes, with its Save,
+    /// or the cards of what the yardmaster files where no flow has any, in a
+    /// view over the pane. Nothing is saved or mailed before its button.
+    pub(crate) fn build_save(&mut self, depot: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.build_left(depot) {
+            self.source_details = None;
+            self.repo_sheet = None;
+            self.build_kind = None;
+            let typeback = cx.new(|cx| InputState::new(window, cx));
+            // Enter saves, as it does in a stage file's review.
+            cx.subscribe_in(
+                &typeback,
+                window,
+                |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => this.build_save_flow(cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            )
+            .detach();
+            window.focus(&self.focus.clone(), cx);
+            self.build_cards = Some(BuildSheet {
+                depot: depot.to_string(),
+                typeback,
+                sent: None,
+                sending: false,
+                said: None,
+                too_old: false,
+                lost: false,
+                low: build_low(window),
+            });
             cx.notify();
         }
+    }
+
+    /// Whether anything of `depot` is left to save or to mail.
+    fn build_left(&self, depot: &str) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|m| m.flow_review(depot).is_some() || !m.build_to_file(depot).is_empty())
+    }
+
+    /// Save, on the review of a flow: through the weighty gate (the system's
+    /// unlock, or the flow's name typed back) and then in one call, the flow
+    /// with every text that goes with it.
+    pub(crate) fn build_save_flow(&mut self, cx: &mut Context<Self>) {
+        if self.reconnecting() {
+            return;
+        }
+        let (Some(sheet), Some(model)) = (self.build_cards.as_ref(), self.model.as_ref()) else {
+            return;
+        };
+        if sheet.sending || sheet.too_old || model.line_rereading() {
+            return;
+        }
+        let Some(review) = model.flow_review(&sheet.depot) else {
+            return;
+        };
+        let typeback = sheet.typeback.clone();
+        let typed_back = !self.unlock_available();
+        let named = typeback.read(cx).value().trim() == review.flow;
+        let Some(sheet) = self.build_cards.as_mut() else {
+            return;
+        };
+        if typed_back && !named {
+            sheet.said = Some(format!("Not saved: type {} to save it.", review.flow));
+            return cx.notify();
+        }
+        sheet.sending = true;
+        sheet.said = None;
+        sheet.sent = Some((review.flow.clone(), review.save.clone()));
+        cx.notify();
+        let reason = unlock::line_reason(&review.place, &self.yard);
+        let go = move |this: &mut Self, session: u64, cx: &mut Context<Self>| {
+            this.put_line_in(session, review.save, review.flow, SaveFrom::Build, cx)
+        };
+        let session = self.session;
+        if typed_back {
+            set_input_value(self.handle, &typeback, String::new(), cx);
+            return go(self, session, cx);
+        }
+        self.unlock_then(session, reason, cx, go, move |this, session, cx| {
+            if session == this.session
+                && let Some(sheet) = this.build_cards.as_mut()
+            {
+                sheet.sending = false;
+            }
+            cx.notify();
+        });
+    }
+
+    /// A flow of `depot` was saved or filed from its review, which goes on
+    /// to what is left, or closes.
+    pub(super) fn build_sheet_on(&mut self, depot: &str, cx: &mut Context<Self>) {
+        let left = self.build_left(depot);
+        if let Some(sheet) = self
+            .build_cards
+            .as_mut()
+            .filter(|sheet| sheet.depot == depot)
+        {
+            (sheet.sending, sheet.lost, sheet.too_old) = (false, false, false);
+            (sheet.sent, sheet.said) = (None, None);
+            if !left {
+                self.build_cards = None;
+            }
+        }
+        cx.notify();
+    }
+
+    /// The line of `depot` was read while its review stood: a save whose
+    /// answer was lost went where nothing of it is a change any more.
+    pub(super) fn build_sheet_read(&mut self, depot: &str, cx: &mut Context<Self>) {
+        let Some(sheet) = (self.build_cards.as_mut())
+            .filter(|sheet| sheet.depot == depot && !sheet.sending && sheet.lost)
+        else {
+            return;
+        };
+        sheet.lost = false;
+        let Some((flow, save)) = sheet.sent.take() else {
+            return;
+        };
+        let model = self.model.as_ref();
+        let waits = model.is_some_and(|m| {
+            (m.build_saves(depot).iter()).any(|(_, kind)| *kind == save.bead_type)
+        });
+        if waits {
+            sheet.said = Some(NOT_LANDED.to_string());
+            return cx.notify();
+        }
+        let read = model.and_then(|m| m.line_flow(depot, &flow, &save.bead_type));
+        let read = read.map(|flow| flow.into_owned());
+        let name = read.as_ref().map_or(flow, |read| read.name.clone());
+        self.line_saved(&save, read.as_ref(), name, &SaveFrom::Build, cx);
+    }
+
+    /// File a bead, on a review the yard has no call to save: the bead
+    /// carries the flow and its texts whole, and the changes are let go once
+    /// it is filed.
+    fn build_file_flow(&mut self, cx: &mut Context<Self>) {
+        if self.reconnecting() {
+            return;
+        }
+        let (Some(sheet), Some(model)) = (self.build_cards.as_mut(), self.model.as_ref()) else {
+            return;
+        };
+        let review = model.flow_review(&sheet.depot);
+        let Some(review) = review.filter(|_| sheet.too_old && !sheet.sending) else {
+            return;
+        };
+        let (depot, save, flow) = (sheet.depot.clone(), review.save, review.flow);
+        let Some(read) = model.line_flow(&depot, &flow, &save.bead_type) else {
+            return;
+        };
+        let (title, body) = model::flow_save_bead(&save, &read);
+        sheet.sending = true;
+        sheet.said = None;
+        cx.notify();
+        let (session, project) = (self.session, depot.clone());
+        self.ask_in(
+            session,
+            cx,
+            move |client, me| client.file_bead(&title, &body, &project, me),
+            move |this, filed, cx| {
+                match filed {
+                    Ok(bead) => {
+                        this.change_in(session, cx, |m| {
+                            m.flow_saved(&depot, &flow, &save, None);
+                            Vec::new()
+                        });
+                        if this.session == session {
+                            this.line_filed_as(&save, flow, bead.id);
+                            this.build_sheet_on(&depot, cx);
+                        }
+                    }
+                    Err(err) if this.session == session => {
+                        if let Some(sheet) = this.build_cards.as_mut() {
+                            sheet.sending = false;
+                            sheet.said = Some(format!("Not filed: {err}"));
+                        }
+                    }
+                    Err(_) => {}
+                }
+                cx.notify();
+            },
+        );
     }
 
     /// What Build shows, as the line its mails say they were written from,
     /// and the yardmaster's column beside it too: the flow it stands on in
     /// its depot, and the stage picked on that flow, if one is.
     pub(crate) fn build_on(&self) -> String {
-        let Some(Selected::Flow(depot, flow, flow_type)) =
-            self.model.as_ref().and_then(Model::selected)
+        let Some((depot, flow, flow_type)) = self.model.as_ref().and_then(Model::build_place)
         else {
             return model::on_line(&["Build"]);
         };
         let stage = self
             .build_pick
             .as_ref()
-            .filter(|pick| (&pick.depot, &pick.flow, &pick.flow_type) == (depot, flow, flow_type))
+            .filter(|pick| (pick.depot.as_str(), pick.flow_type.as_str()) == (depot, flow_type))
             .map_or("", |pick| pick.stage.as_str());
         model::on_line(&["Build", depot, flow, stage])
     }
 
+    pub(super) fn build_keys(
+        &mut self,
+        e: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !e.keystroke.modifiers.alt
+            || self.show_keys
+            || self.sheet_open()
+            || self.home_open
+            || self.drawer.is_some()
+            || self.context.is_some()
+            || self.panel.plugin.is_some()
+            || self.switch_question.is_some()
+            || self.image_open.is_some()
+            || self.film_fills()
+            || self.screen_open.is_some()
+            || !self.model.as_ref().is_some_and(Model::building)
+            || self.editor_open()
+            || self.build_cards.is_some()
+            || self.build_field_focused(window, cx)
+        {
+            return;
+        }
+        match e.keystroke.key.as_str() {
+            "y" => self.toggle_build_chat(window, cx),
+            "s" => self.toggle_line_source(cx),
+            "a" => self.repo_key(RepoAct::Apply, window, cx),
+            "t" => self.repo_key(RepoAct::Back(model::GoBack::Take), window, cx),
+            "f" => self.repo_key(RepoAct::Back(model::GoBack::Follow), window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+    }
+
+    pub(super) fn toggle_build_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(model) = self
+            .model
+            .as_ref()
+            .filter(|m| m.building() && m.can_write(model::YARDMASTER))
+        else {
+            return;
+        };
+        if model.beside() {
+            self.change_in_window(Some(window), cx, |m| m.set_build_chat(false));
+            window.focus(&self.focus, cx);
+        } else {
+            // Chat has no line context of its own at the narrowest sizes.
+            let context = if model.room() {
+                String::new()
+            } else {
+                format!("{} — ", self.build_on())
+            };
+            self.open_line_chat(context, window, cx);
+        }
+    }
+
     /// Mail the yardmaster, from the view of the cards: mails once with
-    /// every change of the depot that is not mailed yet, and asks for no
-    /// more than that: each becomes its own card in Decide (or, for a
-    /// repository flow, a bead in the depot), which this window approves none
-    /// of. The mail goes through `file_line_mail`, with its words and its
+    /// every change of the depot that no save here takes and is not mailed
+    /// yet, and asks for no
+    /// more than that: each becomes its own card in Decide, which this window
+    /// approves none of. The mail goes through `file_line_mail`, with its words and its
     /// guards, and the view closes once it has gone.
     fn build_mail(&mut self, depot: &str, cx: &mut Context<Self>) {
         let changes: Vec<Change> = self
@@ -399,8 +830,16 @@ impl Footplate {
         if changes.is_empty() {
             return;
         }
-        let mail = model::build_save_mail(depot, &changes, line);
-        let words = model::build_filed_words(depot, &changes);
+        if self
+            .build_cards
+            .as_ref()
+            .is_none_or(|sheet| sheet.depot != depot)
+        {
+            return;
+        }
+        let review = model::build_review(depot, &changes, line);
+        let mail = review.mail;
+        let words = review.receipt;
         let on = self.build_on();
         self.file_line_mail(
             depot.to_string(),
@@ -414,15 +853,214 @@ impl Footplate {
         );
     }
 
-    /// Close, on the view of the cards: nothing was mailed, and the changes
-    /// stand on the line as they did.
-    fn build_close_cards(&mut self, cx: &mut Context<Self>) {
-        self.build_cards = None;
+    /// Close, on the review: the changes stand on the line as they did. Held
+    /// while a save is on its way, whose answer is said there.
+    pub(super) fn build_close_cards(&mut self, cx: &mut Context<Self>) {
+        if self.build_cards.as_ref().is_none_or(|sheet| !sheet.sending) {
+            self.build_cards = None;
+        }
         cx.notify();
     }
 
+    /// Asks which bead type to give a flow of its own in `depot`.
+    pub(crate) fn build_ask_kind(
+        &mut self,
+        depot: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder("A bead type"));
+        cx.subscribe_in(
+            &field,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => {
+                    let typed = (this.build_kind.as_ref())
+                        .map(|kind| kind.field.read(cx).value().to_string());
+                    if let Some(typed) = typed {
+                        this.build_start_kind(&typed, window, cx)
+                    }
+                }
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
+        .detach();
+        window.focus(&field.focus_handle(cx), cx);
+        self.build_plus = None;
+        self.build_kind = Some(BuildKind {
+            depot: depot.to_string(),
+            field,
+        });
+        cx.notify();
+    }
+
+    /// Drafts the first flow of the bead type `kind`, over the depot's own,
+    /// and shows it. Nothing is saved by it.
+    pub(crate) fn build_start_kind(
+        &mut self,
+        kind: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(depot) = self.build_kind.as_ref().map(|kind| kind.depot.clone()) else {
+            return;
+        };
+        let mut started = false;
+        self.change(cx, |m| {
+            started = m.build_first(&depot, kind);
+            Vec::new()
+        });
+        if started {
+            self.build_kind = None;
+            self.build_pick = None;
+            window.focus(&self.focus.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows the flow of `kind` that is drafted in `depot`, or with an empty
+    /// type the open row's again.
+    fn build_show_kind(&mut self, depot: &str, kind: &str, cx: &mut Context<Self>) {
+        self.build_pick = None;
+        self.build_plus = None;
+        self.build_kind = None;
+        self.change(cx, |m| {
+            m.build_show(depot, kind);
+            Vec::new()
+        });
+    }
+
+    /// What stands under the name of a depot's own flow, or of a type's
+    /// flow that is not saved yet: the offer to give a bead type its own flow
+    /// and the ones drafted, or the way back to the depot's own.
+    fn build_kinds_row(
+        &self,
+        model: &Model,
+        depot: &str,
+        flow: &LineFlow,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let row = div().px_6().pt_3().flex().flex_col().gap_2();
+        let line = || div().flex().flex_row().flex_wrap().items_center().gap_1();
+        let words = |at: &'static str, words: String| {
+            div()
+                .debug_selector(move || at.to_string())
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(words)
+        };
+        if model::line_stage_source(flow) == model::StageSource::Draft {
+            let of = depot.to_string();
+            return Some(row.child(words(
+                "build draft",
+                format!(
+                    "Nothing of this is in the yard yet. Until it is saved, {} follow the depot's own flow.",
+                    model::place_words(depot, &flow.flow_type)
+                ),
+            )).child(line().child(
+                kit_link("build own flow".to_string(), "Back to the depot's own flow").on_click(
+                    cx.listener(move |this, _, _, cx| this.build_show_kind(&of, "", cx)),
+                ),
+            )));
+        }
+        if !flow.flow_type.is_empty() || !model::line_stage_source(flow).editable() {
+            return None;
+        }
+        let mut drafts = line();
+        for kind in model.build_drafts(depot) {
+            let (of, to) = (depot.to_string(), kind.to_string());
+            drafts = drafts.child(
+                choice_chip(
+                    format!("build draft {kind}"),
+                    format!("{kind}, not saved"),
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.build_show_kind(&of, &to, cx))),
+            );
+        }
+        let Some(asked) = self.build_kind.as_ref().filter(|kind| kind.depot == depot) else {
+            let of = depot.to_string();
+            return Some(
+                row.child(
+                    drafts.child(
+                        Button::new("build kind")
+                            .outline()
+                            .small()
+                            .label("Give a bead type its own flow")
+                            .debug_selector(|| "build kind".to_string())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.build_ask_kind(&of, window, cx)
+                            })),
+                    ),
+                ),
+            );
+        };
+        let typed = asked.field.read(cx).value().trim().to_string();
+        let held = model.build_kind_held(depot, &typed);
+        let says = match held {
+            Some(StageNameHeld::Malformed) => model::STAGE_NAME_RULE.to_string(),
+            Some(StageNameHeld::Taken) => format!("{typed} has a flow of its own already."),
+            Some(StageNameHeld::Blank) | None => KIND_SAYS.to_string(),
+        };
+        let mut chips = line();
+        for kind in model.build_kinds(depot) {
+            let to = kind.clone();
+            chips = chips.child(
+                choice_chip(format!("build kind {kind}"), kind, false).on_click(
+                    cx.listener(move |this, _, window, cx| this.build_start_kind(&to, window, cx)),
+                ),
+            );
+        }
+        Some(
+            row.child(drafts)
+                .child(chips)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .debug_selector(|| "build kind field".to_string())
+                                .flex_1()
+                                .min_w_0()
+                                .max_w(px(280.))
+                                .child(kit_input(&asked.field)),
+                        )
+                        .child(
+                            Button::new("build kind cancel")
+                                .outline()
+                                .label("Cancel")
+                                .debug_selector(|| "build kind cancel".to_string())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.build_kind = None;
+                                    window.focus(&this.focus.clone(), cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("build kind start")
+                                .primary()
+                                .label("Start")
+                                .debug_selector(|| "build kind start".to_string())
+                                .disabled(held.is_some())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.build_start_kind(&typed, window, cx)
+                                })),
+                        ),
+                )
+                .child(words("build kind says", says)),
+        )
+    }
+
     /// A press on a "+": asks for the name of a stage to stand after `after`
-    /// in `flow` (depot, name and type), in a row under the track, with the
+    /// in `flow` (depot, name and type), in the stage panel, with the
     /// focus in its field. A press on the one that asks only takes the focus
     /// back, and one on another moves the question there.
     fn build_press_plus(
@@ -461,6 +1099,7 @@ impl Footplate {
         // The type tiles stand first, with no field: the window keeps the
         // focus, so that esc shuts the question.
         window.focus(&self.focus.clone(), cx);
+        self.decision.set_offset(gpui::point(px(0.), px(0.)));
         self.build_plus = Some(BuildPlus {
             depot: depot.to_string(),
             flow: flow.to_string(),
@@ -639,13 +1278,11 @@ impl Footplate {
     ) -> Option<(LineFlow, String, Option<StageNameHeld>)> {
         let model = self.model.as_ref()?;
         let read = model
-            .line_read_for(&plus.depot)?
-            .flows
-            .iter()
-            .find(|flow| flow.name == plus.flow && flow.flow_type == plus.flow_type)?;
+            .line_flow(&plus.depot, &plus.flow, &plus.flow_type)?
+            .into_owned();
         let typed = plus.field.read(cx).value().to_string();
-        let held = model::build_stage_held(&typed, &model.build_flow(&plus.depot, read).stages);
-        Some((read.clone(), typed, held))
+        let held = model::build_stage_held(&typed, &model.build_flow(&plus.depot, &read).stages);
+        Some((read, typed, held))
     }
 
     /// Add, on the naming of a stage: puts the stage on the line where the
@@ -701,7 +1338,7 @@ impl Footplate {
 
     /// Read again: reads the depot's line again, which says what became of
     /// what was mailed.
-    fn build_read_again(&mut self, depot: &str, cx: &mut Context<Self>) {
+    pub(super) fn build_read_again(&mut self, depot: &str, cx: &mut Context<Self>) {
         let depot = depot.to_string();
         self.change(cx, move |m| m.reread_line(&depot));
     }
@@ -722,8 +1359,8 @@ impl Footplate {
 
     /// Build's changes in its head: how many wait for Save (else how many
     /// were mailed and wait in Decide, else none), and where any wait for
-    /// Save, Undo, which takes back the newest, and Save, which lays out the
-    /// cards the yardmaster will be asked for before one mail files them.
+    /// Save, Undo, which takes back the newest, and Review changes, where they
+    /// are saved.
     pub(crate) fn build_changes(
         &self,
         model: &Model,
@@ -759,9 +1396,11 @@ impl Footplate {
                 .child(
                     Button::new("build save")
                         .primary()
-                        .label("Save")
+                        .label("Review changes")
                         .debug_selector(|| "build save".to_string())
-                        .on_click(cx.listener(move |this, _, _, cx| this.build_save(&save_at, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.build_save(&save_at, window, cx)
+                        })),
                 )
             })
     }
@@ -793,7 +1432,7 @@ impl Footplate {
         Some(
             filed_said(
                 "build filed",
-                &model::build_filed_words(depot, &filed),
+                &model::build_filed_words(&filed),
                 answer,
                 palette,
             )
@@ -847,6 +1486,10 @@ impl Footplate {
         }) else {
             return cx.notify();
         };
+        self.build_scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.decision.set_offset(gpui::point(px(0.), px(0.)));
+        self.source_details = None;
+        self.repo_sheet = None;
         self.select(to, window, cx);
     }
 
@@ -907,25 +1550,30 @@ impl Footplate {
             return body
                 .overflow_y_scroll()
                 .track_scroll(&self.decision)
-                .child(quiet("build operator", "Build is the operator's.".into()))
+                .child(quiet(
+                    "build operator",
+                    "Only the yard operator can edit this line.".into(),
+                ))
                 .into_any_element();
         }
         let Some(line) = model.line_read_for(depot) else {
-            let words = match model.line_notice() {
-                Some(notice) => notice.to_string(),
-                None => "Reading the line…".to_string(),
+            let said = match model.line_notice() {
+                Some(notice) => quiet("build reading", notice.to_string()),
+                None => waiting("build reading", "Reading the line…", palette).p_4(),
             };
             return body
                 .overflow_y_scroll()
                 .track_scroll(&self.decision)
-                .child(quiet("build reading", words))
+                .child(said)
                 .into_any_element();
         };
-        let Some(flow) = line
-            .flows
-            .iter()
-            .find(|flow| flow.name == name && flow.flow_type == flow_type)
-        else {
+        // The open row's flow, under the name the line has for it, or the
+        // one Build draws in its place.
+        let (name, flow_type) = match model.build_place() {
+            Some((of, name, kind)) if of == depot => (name, kind),
+            _ => (name, flow_type),
+        };
+        let Some(flow) = model.line_flow(depot, name, flow_type) else {
             let words = format!("The line has no flow {name}.");
             return body
                 .overflow_y_scroll()
@@ -938,46 +1586,20 @@ impl Footplate {
         // The flow as the line shows it: as the yard read it, with the
         // stages added to it that are on the line or mailed and waiting for
         // their card, each where it was put.
-        let read = flow;
+        let read: &LineFlow = &flow;
         let shown = model.build_flow(depot, read);
         let flow: &LineFlow = &shown;
-        let added: Vec<String> = model
-            .flow_change(depot, read)
-            .map(|change| {
-                model::build_flow_new(change)
-                    .into_iter()
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        // A "+" stands where a card or a bead can be filed for the flow.
-        let adds = model::line_flow_door(flow) != FlowDoor::Closed;
-        let key = model::line_flow_key(flow);
-        let open: HashSet<String> = self
-            .build_open
-            .iter()
-            .filter(|(at, which, _)| at == depot && *which == key)
-            .map(|(_, _, stage)| stage.clone())
-            .collect();
-        let stops = model::build_stops(&flow.stages, build_room(pane, rem), &open);
-        let folded = stops
-            .iter()
-            .filter(|stop| matches!(stop, BuildStop::Fold(_)))
-            .count();
-        // Where the flow's stage files come from, with its Copy flows into
-        // yard….
-        let source = self.flow_source_line(depot, flow, "build source", palette, cx);
-        let name = build_name(flow, folded, source, palette);
+        let changed = model.build_touched(depot, read);
+        // A "+" stands where the flow can be saved.
+        let adds = model::line_stage_source(flow).editable();
+        let rail = build_rail(pane, rem);
+        let detail = pane - rail.unwrap_or(0.);
+        let source = self.flow_source_line(depot, flow, palette, cx);
+        let name = build_name(flow, source, palette);
         let filed = self.build_filed(model, depot, palette, cx);
         let moved = self.build_flow_moved(model, depot, read, palette, cx);
-        let naming = self.build_naming(depot, flow, pane, palette, cx);
-        let editing = self
-            .stage_edit
-            .as_ref()
-            .and_then(|edit| edit.at.stage())
-            .filter(|at| {
-                at.depot == depot && at.flow == flow.name && at.flow_type == flow.flow_type
-            });
+        let kinds = self.build_kinds_row(model, depot, read, palette, cx);
+        let naming = self.build_naming(depot, flow, palette, cx);
         let picked = self
             .build_pick
             .as_ref()
@@ -989,373 +1611,214 @@ impl Footplate {
                     .iter()
                     .position(|stage| stage.stage == pick.stage)
             });
-        // The layer over the pane, where one stands: the stage file's
-        // editor, a group's prompt's (of a group a stage of this flow names),
-        // or the cards a Save laid out. One stands at a time, since each is
-        // a layer that takes the presses.
-        let prompting =
-            self.stage_edit
-                .as_ref()
-                .and_then(|edit| match edit.at.prompt_of() {
-                    Some((at, PromptOwner::Group(group))) if at == depot => Some(group.as_str()),
-                    _ => None,
-                })
-                .filter(|group| {
-                    flow.stages.iter().any(|stage| {
-                        stage.route.as_ref().is_some_and(|route| {
-                            route.chain.iter().any(|served| served.name == *group)
-                        })
-                    })
-                });
-        let sheet: Option<AnyElement> = if let Some(at) = editing {
-            Some(self.build_sheet(at, flow, floor, pane, palette, cx))
-        } else if let Some(group) = prompting {
-            Some(self.build_prompt_sheet(depot, group, flow, floor, pane, palette, cx))
-        } else if self.build_cards.as_deref() == Some(depot) {
-            self.build_cards_sheet(model, depot, line, floor, pane, palette, cx)
-        } else {
-            None
-        };
-        if let Some(sheet) = sheet {
-            // The editor is a layer over this pane, as Feedback is over the
-            // window: the flow's name stays above it, and its track and
-            // panel stand under it until Cancel or a save.
-            if floor {
-                let place = editing
-                    .and_then(|at| flow.stages.iter().position(|stage| stage.stage == at.stage))
-                    .or(picked);
-                let body = body.relative().overflow_hidden();
-                let body = match place {
-                    Some(place) => {
-                        body.child(self.build_page(depot, flow, place, pane, palette, cx))
+        let single = rail.is_none() && (picked.is_some() || naming.is_some());
+        // The layer over the pane, where one stands. One stands at a time,
+        // since each is a layer that takes the presses.
+        let sheet: Option<AnyElement> =
+            if let Some(sheet) = self.build_cards.as_ref().filter(|s| s.depot == depot) {
+                match model.flow_review(depot) {
+                    Some(review) => {
+                        Some(self.build_flow_sheet(model, sheet, &review, floor, pane, palette, cx))
                     }
-                    None => body,
-                };
-                return body.child(sheet).into_any_element();
-            }
-
-            let mut content =
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(self.build_row(
-                        depot,
-                        flow,
-                        (&key, adds, &added),
-                        &stops,
-                        floor,
-                        pane,
-                        rem,
-                        palette,
-                        cx,
+                    None => self.build_cards_sheet(model, depot, line, floor, pane, palette, cx),
+                }
+            } else if let Some(sheet) = (self.repo_sheet.as_ref()).filter(|sheet| {
+                (&sheet.at.depot, &sheet.at.flow_type) == (&line.depot, &flow.flow_type)
+            }) {
+                Some(self.repo_sheet_view(sheet, read, line, floor, pane, palette, cx))
+            } else {
+                self.source_panel(depot, flow, palette, cx).map(|panel| {
+                    let panel = panel.id("source content").on_mouse_down_out(cx.listener(
+                        |this, _: &gpui::MouseDownEvent, _, cx| {
+                            this.source_details = None;
+                            cx.notify();
+                        },
                     ));
-            if let Some(place) = picked {
-                let track = build_track(pane, rem, stops.len());
-                let stop = stops
-                    .iter()
-                    .position(|stop| stop.places().contains(&place))
-                    .unwrap_or(0);
-                let notch = build_notch(
-                    track.left + stop as f32 * track.step,
-                    f32::from(self.build_scroll.offset().x),
-                    pane,
-                );
-                content = content.child(self.build_panel(
-                    depot,
-                    flow,
-                    place,
-                    Some(notch),
-                    pane,
-                    palette,
-                    cx,
-                ));
-            }
-            content = content.child(sheet);
-            return body
-                .child(name)
+                    // The narrow page has its own source trigger beside Back.
+                    // Leave both controls visible above the floating panel.
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .when(single && picked.is_some(), |el| el.top(rems(2.5)))
+                        .bg(gpui::Rgba {
+                            a: 0.62,
+                            ..palette.ground
+                        })
+                        .child(self.build_layer(
+                            "build source panel",
+                            vec![panel.into_any_element()],
+                            LayerHigh::Pane,
+                            floor,
+                            pane,
+                            palette,
+                        ))
+                        .into_any_element()
+                })
+            };
+        let mut content = div().relative().flex().flex_1().min_h_0().overflow_hidden();
+        if !single {
+            let track = self.build_vertical(depot, flow, adds, &changed, palette, cx);
+            content = content.child(track);
+        }
+        let panel = if let Some(naming) = naming {
+            Some(naming.into_any_element())
+        } else {
+            picked.map(|place| {
+                if single {
+                    self.build_page(depot, flow, place, palette, cx)
+                } else {
+                    self.build_panel(depot, flow, place, palette, cx)
+                }
+            })
+        };
+        if let Some(panel) = panel {
+            content = content.child(
+                div()
+                    .id("stage details")
+                    .w(px(detail))
+                    .flex_none()
+                    .min_h_0()
+                    .when(!single, |el| el.border_l_1().border_color(palette.line))
+                    .when(sheet.is_none(), |el| {
+                        el.overflow_y_scroll().track_scroll(&self.decision)
+                    })
+                    .when(sheet.is_some(), |el| el.overflow_hidden())
+                    .child(panel),
+            );
+        }
+        let body = if single && (floor || sheet.is_none() || self.source_details.is_some()) {
+            body
+        } else {
+            body.child(name)
+                .children(kinds)
                 .children(filed)
                 .children(moved)
-                .child(content)
-                .into_any_element();
-        }
-
-        let body = body.overflow_y_scroll().track_scroll(&self.decision);
-        // At the floor the panel of a picked stage is a page, with a way back
-        // to the line, where the line stood.
-        if let (true, Some(place)) = (floor, picked) {
-            return body
-                .child(self.build_page(depot, flow, place, pane, palette, cx))
-                .into_any_element();
-        }
-        let mut body = body.child(name).children(filed).children(moved);
-        body = body.child(self.build_row(
-            depot,
-            flow,
-            (&key, adds, &added),
-            &stops,
-            floor,
-            pane,
-            rem,
-            palette,
-            cx,
-        ));
-        body = body.children(naming);
-        if let Some(place) = picked {
-            // The notch points at the stop the stage stands in, wherever
-            // the track is scrolled to.
-            let track = build_track(pane, rem, stops.len());
-            let stop = stops
-                .iter()
-                .position(|stop| stop.places().contains(&place))
-                .unwrap_or(0);
-            let notch = build_notch(
-                track.left + stop as f32 * track.step,
-                f32::from(self.build_scroll.offset().x),
-                pane,
-            );
-            body = body.child(self.build_panel(depot, flow, place, Some(notch), pane, palette, cx));
-        }
-        body.into_any_element()
+        };
+        body.child(content.children(sheet)).into_any_element()
     }
 
-    /// The track: the stops across the pane, each a column of its disc and
-    /// its words, the line under the discs, the words over the exits and the
-    /// ways back and past as dashed curves with their words under it. Placed
-    /// in pixels as the kit places it, in a row that scrolls sideways past
-    /// the pane's edge where the stops do not fit at the least step.
-    #[allow(clippy::too_many_arguments)]
-    fn build_row(
+    /// Each gap carries the insertion control and the named routes out
+    /// of the stage above it. Return routes stay next to their source.
+    fn build_vertical(
         &self,
         depot: &str,
         flow: &LineFlow,
-        (key, adds, added): (&str, bool, &[String]),
-        stops: &[BuildStop],
-        floor: bool,
-        pane: f32,
-        rem: f32,
+        adds: bool,
+        changed: &[String],
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let scale = rem / 16.;
-        let track = build_track(pane, rem, stops.len());
-        let xs: Vec<f32> = (0..stops.len())
-            .map(|at| track.left + at as f32 * track.step)
-            .collect();
-        // The disc's centre stands below the words that may stand over the
-        // exits; the stage's words below it, and the curves below those.
-        let ty = EXIT_ABOVE + 4.;
-        let labels = (NAME_BELOW + 20. + 18.) * scale;
-        let curve_top = ty + BUILD_DISC / 2. + labels + 26.;
-        let room = (track.step - 12.).min(140.);
+        let mut track = div()
+            .id("build row")
+            .debug_selector(|| "build row".to_owned())
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.build_scroll)
+            .p_6()
+            .flex()
+            .flex_col();
         let mono = select::mono(cx);
-        let (exits, ways) = model::build_routes(&flow.stages, stops);
-
-        // The curves' rooms: the span from stop to stop, or the words
-        // under it where they are wider (capped so a long route's label
-        // truncates cleanly instead of pushing levels apart).
-        let curves: Vec<(f32, f32, f32, String)> = ways
-            .iter()
-            .map(|way| {
-                let (from, to) = (xs[way.from], xs[way.to]);
-                let wide = (way.words.chars().count() as f32 * META_CHAR * scale).min(240. * scale);
-                (from, to, wide, way.words.clone())
-            })
-            .collect();
-        let rooms: Vec<(f32, f32)> = curves
-            .iter()
-            .map(|(from, to, wide, _)| {
-                let mid = (from + to) / 2.;
-                (
-                    from.min(*to).min(mid - wide / 2.),
-                    from.max(*to).max(mid + wide / 2.),
-                )
-            })
-            .collect();
-        let levels = build_levels(&rooms);
-        let deepest = levels.iter().copied().max().map_or(0, |level| level + 1);
-        let below = match deepest {
-            0 => 16.,
-            deepest => 26. + 4. + 16. * scale + (deepest - 1) as f32 * BUILD_LEVEL + 16.,
-        };
-        let height = curve_top + below;
-
-        let mut inner = div()
-            .relative()
-            .flex_none()
-            .w(px(track.width))
-            .h(px(height))
-            .debug_selector(|| "build track".to_string());
-
-        // The line under the discs, and the curves under it.
-        let geometry: Vec<(f32, f32, f32)> = curves
-            .iter()
-            .zip(&levels)
-            .map(|((from, to, _, _), level)| {
-                (
-                    *from,
-                    *to,
-                    curve_top + CURVE_STUB + CURVE_CORNER + *level as f32 * BUILD_LEVEL,
-                )
-            })
-            .collect();
-        inner = inner.child(
-            canvas(|_, _, _| (), {
-                // Where "+" stands the line runs on half a step past the
-                // last stop to it, as the kit draws.
-                let on = if adds { track.step / 2. } else { 0. };
-                let line = (xs.first().copied(), xs.last().map(|last| last + on));
-                let (strong, curve) = (palette.strong, palette.curve());
-                move |bounds, _, window, _| {
-                    paint_track(
-                        bounds.origin,
-                        line,
-                        ty,
-                        curve_top,
-                        &geometry,
-                        strong,
-                        curve,
-                        window,
-                    )
-                }
-            })
-            .absolute()
-            .top_0()
-            .left_0()
-            .w(px(track.width))
-            .h(px(height)),
-        );
-
-        for (at, stop) in stops.iter().enumerate() {
-            inner = inner.child(match stop {
-                BuildStop::Stage(place) => self.build_stage_column(
-                    depot,
-                    flow,
-                    &flow.stages[*place],
-                    (xs[at], ty, room),
-                    (mono.clone(), added.contains(&flow.stages[*place].stage)),
-                    palette,
-                    cx,
-                ),
-                BuildStop::Fold(run) => {
-                    self.build_fold_column(depot, key, flow, run, (xs[at], ty, room), palette, cx)
-                }
-            });
-        }
-        // A "+" between every two stops and after the last, on the track:
-        // it adds a stage after the last stage of the stop before it.
-        if adds {
-            for (at, stop) in stops.iter().enumerate() {
-                let x = match xs.get(at + 1) {
-                    Some(next) => (xs[at] + next) / 2.,
-                    None => xs[at] + track.step / 2.,
-                };
-                let after = flow.stages[stop.places().end - 1].stage.clone();
-                inner = inner.child(self.build_plus_control(
+        let (exits, ways) = model::build_routes(&flow.stages);
+        for (at, stage) in flow.stages.iter().enumerate() {
+            let last = at + 1 == flow.stages.len();
+            let mut item = div().relative().flex_none().flex().flex_col();
+            if !last || adds {
+                item = item.child(
+                    div()
+                        .absolute()
+                        .left(px(BUILD_DISC / 2.))
+                        .top(px(BUILD_DISC / 2.))
+                        .bottom(px(if last {
+                            BUILD_STAGE_GAP / 2.
+                        } else {
+                            -BUILD_DISC / 2.
+                        }))
+                        .w_px()
+                        .bg(palette.strong),
+                );
+            }
+            item = item.child(self.build_stage_row(
+                depot,
+                flow,
+                stage,
+                (mono.clone(), changed.contains(&stage.stage)),
+                palette,
+                cx,
+            ));
+            let branching = ways.iter().any(|way| way.from == at);
+            let mut gap = div()
+                .relative()
+                .flex_none()
+                .min_h(px(BUILD_STAGE_GAP))
+                .when(branching, |el| el.pt_1().pb_3().gap_1())
+                .flex()
+                .flex_col()
+                .justify_center()
+                .pl(px(BUILD_DISC + 12.))
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint);
+            if adds {
+                gap = gap.child(self.build_plus_control(
                     at,
-                    (x, ty),
+                    (BUILD_DISC / 2., BUILD_STAGE_GAP / 2.),
                     (depot, &flow.name, &flow.flow_type),
-                    after,
+                    stage.stage.clone(),
                     palette,
                     cx,
                 ));
             }
-        }
-        // The words over the exits that go straight on.
-        for exit in &exits {
-            let mid = (xs[exit.from] + xs[exit.from + 1]) / 2.;
-            inner = inner.child(centred(
-                mid,
-                ty - EXIT_ABOVE,
-                120.,
-                palette.faint,
-                TYPE_META,
-                true,
-                exit.word.clone(),
-            ));
-        }
-        // The words under the curves.
-        for ((from, to, wide, words), level) in curves.iter().zip(&levels) {
-            let top = curve_top + CURVE_STUB + CURVE_CORNER + *level as f32 * BUILD_LEVEL + 4.;
-            let mid = (from + to) / 2.;
-            inner = inner.child(centred(
-                mid,
-                top,
-                wide + 8.,
-                palette.faint,
-                TYPE_META,
-                false,
-                words.clone(),
-            ));
-        }
-
-        let mut scroll = div()
-            .id("build row")
-            .debug_selector(|| "build row".to_string())
-            .w_full()
-            .flex_none()
-            .overflow_x_scroll()
-            .track_scroll(&self.build_scroll)
-            .child(inner);
-        scroll.style().restrict_scroll_to_axis = Some(true);
-        // Where the track runs on past the pane, a › at its edge says so, as
-        // the flow's strip does.
-        let more = track.width > pane + 1.;
-        div()
-            .relative()
-            .pt(px(match floor {
-                true => 8.,
-                false => 24.,
-            }))
-            .child(scroll)
-            .when(more, |el| {
-                el.child(
+            for exit in exits.iter().filter(|exit| exit.from == at) {
+                gap = gap.child(format!("{} → {}", exit.word, flow.stages[at + 1].stage));
+            }
+            for way in ways.iter().filter(|way| way.from == at) {
+                gap = gap.child(
                     div()
-                        .debug_selector(|| "build more".to_string())
-                        .absolute()
-                        .right_0()
-                        .top(px(match floor {
-                            true => 8.,
-                            false => 24.,
-                        } + ty
-                            - 10.))
-                        .px_2()
-                        .bg(palette.ground)
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child("›"),
-                )
-            })
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .debug_selector({
+                            let key = format!("build route {}", way.words);
+                            move || key.clone()
+                        })
+                        .child(div().text_color(palette.curve()).child(if way.to < at {
+                            "↰"
+                        } else {
+                            "↳"
+                        }))
+                        .child(div().flex_1().min_w_0().child(way.words.clone())),
+                );
+            }
+            track = track.child(item.child(gap));
+        }
+        track
     }
 
-    /// One stage's column on the track: its disc, with its runner's glyph,
-    /// and its name and who works it under it, set where the track puts it.
-    #[allow(clippy::too_many_arguments)]
-    fn build_stage_column(
+    fn build_stage_row(
         &self,
         depot: &str,
         flow: &LineFlow,
         stage: &LineStage,
-        at: (f32, f32, f32),
-        (mono, added): (Option<SharedString>, bool),
+        (mono, changed): (Option<SharedString>, bool),
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (x, ty, room) = at;
         let pick = BuildPick {
             depot: depot.to_string(),
             flow: flow.name.clone(),
             flow_type: flow.flow_type.clone(),
             stage: stage.stage.clone(),
         };
-        let picked = self.build_pick.as_ref() == Some(&pick);
+        let inserting = self.build_plus.as_ref().is_some_and(|plus| {
+            plus.depot == depot && plus.flow == flow.name && plus.flow_type == flow.flow_type
+        });
+        let picked = !inserting && self.build_pick.as_ref() == Some(&pick);
         // A change on the line, or mailed and waiting, marks every stage the
         // group serves, and where it is a command the words under the disc
         // are the command it proposes, in the code face as a command is. A
-        // stage added to the flow is marked the same way: it is on the line
-        // and not in the yard's flow yet.
+        // stage added to the flow, or changed in it, is marked the same way:
+        // what it says is on the line and not in the yard yet.
         let marked = self
             .model
             .as_ref()
@@ -1365,7 +1828,7 @@ impl Footplate {
             who = change.proposed.clone();
             code = true;
         }
-        let proposed = marked.is_some() || added;
+        let proposed = marked.is_some() || changed;
         let name = stage.stage.clone();
         let lit = picked || proposed;
         let tint = match lit {
@@ -1376,7 +1839,14 @@ impl Footplate {
             "agents" => Some(bot_glyph(GLYPH, tint).into_any_element()),
             "script" => Some(terminal_glyph_at(GLYPH, tint).into_any_element()),
             "people" => Some(person_glyph(GLYPH, tint).into_any_element()),
-            _ => None,
+            _ => Some(
+                div()
+                    .size(px(if stage.terminal { 9. } else { 7. }))
+                    .when(!stage.terminal, |el| el.rounded_full())
+                    .when(stage.terminal, |el| el.rounded_sm())
+                    .bg(tint)
+                    .into_any_element(),
+            ),
         };
         let who_selector = format!("build who {name}");
         let mut who_words = div()
@@ -1409,9 +1879,7 @@ impl Footplate {
             .flex()
             .items_center()
             .justify_center()
-            // A stage that is only proposed has nothing to read yet: no
-            // panel opens for it, and it takes no press.
-            .when(!added, |el| el.cursor_pointer())
+            .when(!inserting, |el| el.cursor_pointer())
             .when(!picked && !proposed, |el| {
                 el.border_1()
                     .border_color(palette.strong)
@@ -1424,122 +1892,58 @@ impl Footplate {
                     .bg(palette.picked())
             })
             // Proposed, picked or not: the dashed ring, on the window's own
-            // ground, is the one mark of what is not approved yet.
+            // ground, is the one mark of what is not in force yet.
             .when(proposed, |el| {
                 el.border_2()
                     .border_dashed()
                     .border_color(palette.accent)
                     .bg(palette.ground)
             })
-            .children(glyph)
-            .when(!added, |el| {
-                el.on_click(
-                    cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)),
-                )
-            });
+            .children(glyph);
         let name_selector = format!("build name {name}");
-        column(x, ty, room)
-            .child(disc)
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_0p5()
             .child(
                 div()
                     .debug_selector({
-                        let name_selector = name_selector.clone();
-                        move || name_selector.clone()
+                        let id = name_selector.clone();
+                        move || id.clone()
                     })
-                    .max_w_full()
                     .min_w_0()
                     .truncate()
                     .overflow_hidden()
-                    .mt(px(NAME_BELOW))
                     .text_size(rems(TYPE_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(match lit {
-                        true => palette.text_accent,
-                        false => palette.text,
-                    })
+                    .when(lit, |el| el.text_color(palette.text_accent))
                     .child(text_measured(&name_selector, name.clone())),
             )
             .child(who_words)
-            .children(
-                proposed.then(|| {
-                    proposed_tag(format!("build stage proposed {name}"), palette).mt(px(4.))
-                }),
-            )
-            .into_any_element()
-    }
-
-    /// A fold stop's column: the stop, carrying how many stages it folds,
-    /// and their names under it. A press opens the run in place.
-    #[allow(clippy::too_many_arguments)]
-    fn build_fold_column(
-        &self,
-        depot: &str,
-        key: &str,
-        flow: &LineFlow,
-        run: &std::ops::Range<usize>,
-        at: (f32, f32, f32),
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (x, ty, room) = at;
-        let names: Vec<&str> = flow.stages[run.clone()]
-            .iter()
-            .map(|stage| stage.stage.as_str())
-            .collect();
-        let first = names[0].to_string();
-        let opens = (depot.to_string(), key.to_string(), first.clone());
-        let stop = div()
-            .id(SharedString::from(format!("build fold {first}")))
-            .debug_selector({
-                let first = first.clone();
-                move || format!("build fold {first}")
-            })
-            .w(px(BUILD_FOLD))
-            .h(px(BUILD_DISC))
-            .flex_none()
-            .rounded_full()
-            .border_1()
-            .border_color(palette.strong)
-            .bg(palette.raised)
+            .when(proposed, |el| {
+                el.child(div().flex().child(proposed_tag(
+                    format!("build stage proposed {name}"),
+                    palette,
+                )))
+            });
+        div()
+            .id(SharedString::from(format!("stage row {name}")))
+            .debug_selector(move || format!("build stage row {name}"))
             .flex()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(move |this, _, _, cx| this.build_open_run(opens.clone(), cx)))
-            .child(
-                div()
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(names.len().to_string()),
-            )
-            .child(
-                div()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child("›"),
-            );
-        column(x, ty, room)
-            .child(stop)
-            .child(
-                div()
-                    .debug_selector({
-                        let first = first.clone();
-                        move || format!("build fold names {first}")
-                    })
-                    .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .mt(px(NAME_BELOW))
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.faint)
-                    .text_center()
-                    // Two lines, since nothing stands under it but these.
-                    .child(model::build_fold_words(&names)),
-            )
+            .items_start()
+            .gap(px(12.))
+            .min_w_0()
+            .when(!inserting, |el| {
+                el.cursor_pointer()
+                    .hover(|style| style.text_color(palette.text_accent))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)),
+                    )
+            })
+            .child(disc)
+            .child(words)
             .into_any_element()
     }
 }
@@ -1550,16 +1954,39 @@ const COMMAND_NOTE: &str = "The yard has the command and not the file it names, 
 
 /// What the command editor says under its field: what Propose does, and,
 /// where several words are typed, why it is held, in the kit's words.
-const CMD_SAYS: &str =
-    "Propose keeps this command on the line, marked proposed. Nothing is filed until you Save.";
-const CMD_GENERAL: &str = "No group set card carries a command of several words, so the yardmaster files a general card, which shows it whole and unchecked. Nothing is filed until you Save.";
+const CMD_SAYS: &str = "Propose keeps this command on the line, marked proposed. Nothing is filed until you review it.";
+const CMD_GENERAL: &str = "No group set card carries a command of several words, so the yardmaster files a general card, which shows it whole and unchecked. Nothing is filed until you review it.";
 const CMD_LINES: &str = "A command is one line, so Propose is held.";
 
 /// What the question a "+" asks says of what Add does.
-const NAMING_SAYS: &str = "Add puts the stage on the line, marked proposed, with no moves, no stage file and no group yet. Nothing is filed until you Save.";
+const NAMING_SAYS: &str = "Add puts the stage on the line, marked proposed, between this one and the next. Write its instructions and pick its role there. Nothing is in force until you save it.";
 
 /// What a ready stage's Add says where nothing holds it.
-const READY_SAYS: &str = "Add puts the stage on the line, marked proposed, with its moves, its stage file and who works it. Nothing is filed until you Save.";
+const READY_SAYS: &str = "Add puts the stage on the line, marked proposed, with its moves and its instructions. Nothing is in force until you save it, and who works it goes to the yardmaster.";
+
+/// What the question for a type's own flow says of what Start does.
+const KIND_SAYS: &str = "It starts as the depot's own flow is now, with its instructions. Until you save it, beads of the type follow the depot's own flow.";
+
+/// What a review says of what its Save does.
+const SAVE_NOW: &str = "Save puts this in force in the yard at once.";
+
+/// What the view of the cards says of them.
+const CARDS_SAY: &str = "The yardmaster files a card for each of these. This window approves nothing: the cards will stand in Decide.";
+
+/// What a number typed for `max` has to be.
+const MAX_RULE: &str = "A whole number from 1, or nothing for no limit of its own.";
+
+/// Why a value the flow already has cannot take the place of the depot's own.
+const OWN_STANDS: &str = "The flow says this already and the depot's own setting is in front of it. The yard takes that one away only when the flow's own changes, so this cannot be set here.";
+
+/// The number typed for a `max`: none where nothing is typed, and no answer
+/// where it is no whole number from 1.
+fn typed_max(typed: &str) -> Option<Option<u64>> {
+    match typed.trim() {
+        "" => Some(None),
+        typed => typed.parse().ok().filter(|max| *max > 0).map(Some),
+    }
+}
 
 /// Why a ready stage's Add is held while who works it is unchosen.
 const WORKS_UNCHOSEN: &str = "Choose who works it.";
@@ -1588,301 +2015,250 @@ fn group_held_words(held: StageNameHeld, typed: &str) -> String {
     }
 }
 
-/// What the view of the cards says under its head: that these are what the
-/// yardmaster is asked for, and that nothing stands in Decide yet.
-const CARDS_WORDS: &str = "These are the cards the yardmaster will be asked to file. Nothing is filed until you mail it, each card then stands in Decide, and this window approves nothing.";
-
 /// What the panel says of a person's stage's members, and of one that names
 /// none.
-const MEMBERS_NOTE: &str = "Who may move a bead out of this stage. A card carries no member list, so it is changed in a terminal.";
+const MEMBERS_NOTE: &str = "Who may move a bead out of this stage. To change it, ask the yardmaster, who puts the change on a card for the operator to approve.";
 const MEMBERS_NONE: &str = "Anyone may move a bead on.";
 
-/// The three runners the yard has, as the panel's tiles name them: the flow
-/// map's word for who works the stage (`model::line_who`), the tile's label
-/// and its runner. There is no fourth.
-const TYPES: [(&str, &str, &str); 3] = [
-    ("agents", "Agents", "herdr"),
-    ("script", "Command", "exec"),
-    ("people", "A person", "manual"),
-];
-
 impl Footplate {
-    /// The picked stage's panel, under the track at the pane's width where
-    /// `notch` says where the stage stands over it, or a page where it is
-    /// `None`: the name, the three types as tiles, read only, who works
-    /// the stage, and what it reads, each text in place and folded at
-    /// eight lines. What a stage reads depends on who works it: an agents'
-    /// stage its stage file and its group's prompt, a script's stage its
-    /// command whole, a person's stage its members and the stage file that
-    /// holds its `## Ask`. Nothing here files a card: the stage file's Edit
-    /// opens its sheet, and the rest is read.
-    #[allow(clippy::too_many_arguments)]
+    /// Stage details share one layout in the side panel and narrow page.
     fn build_panel(
         &self,
         depot: &str,
         flow: &LineFlow,
         place: usize,
-        notch: Option<f32>,
-        pane: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let stage = &flow.stages[place];
-        let mono = select::mono(cx);
         let who = model::line_who(stage);
         let group = stage.route.as_ref().and_then(|route| route.chain.first());
-        let (works, served, meta) = model::build_works(stage);
-        let label = |words: &'static str| {
-            div()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(words)
-        };
-
-        let name = div()
-            .w(px(BUILD_NAME_WIDE))
-            .flex_none()
+        let (kind, served, meta) = model::build_works(stage);
+        let title = div()
             .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(label("Name"))
+            .items_center()
+            .gap_3()
             .child(
                 div()
                     .debug_selector(|| "build panel name".to_string())
                     .min_w_0()
-                    .truncate()
-                    .overflow_hidden()
-                    .pt(px(2.))
-                    .pb(px(6.))
-                    .border_b_1()
-                    .border_color(palette.strong)
-                    .text_size(rems(TYPE_TITLE))
+                    .text_size(rems(TYPE_QUESTION))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(stage.stage.clone()),
-            );
-        let tiles = TYPES.iter().map(|(key, words, runner)| {
-            let on = who == *key;
-            let tint = match on {
-                true => palette.text_accent,
-                false => palette.faint,
-            };
-            let glyph: AnyElement = match *key {
-                "agents" => bot_glyph(GLYPH, tint).into_any_element(),
-                "script" => terminal_glyph_at(GLYPH, tint).into_any_element(),
-                _ => person_glyph(GLYPH, tint).into_any_element(),
-            };
-            let mut runner_words = div()
-                .text_size(rems(TYPE_CODE))
-                .text_color(palette.faint)
-                .child(*runner);
-            if let Some(mono) = &mono {
-                runner_words = runner_words.font_family(mono.clone());
-            }
-            let at = format!("build type {runner} {}", if on { "on" } else { "off" });
-            // 96 across where the panel has the room, and as much as it has
-            // down to 64 where it has not: three stand in a row of the
-            // floor's 258.
-            div()
-                .debug_selector(move || at.clone())
-                .w(px(BUILD_TILE_WIDE))
-                .min_w(px(BUILD_TILE_LEAST))
-                .min_h(px(BUILD_TILE_HIGH))
-                .rounded_md()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(2.))
-                .when(on, |el| {
-                    el.border_2()
-                        .border_color(palette.accent)
-                        .bg(palette.picked())
-                })
-                .when(!on, |el| {
-                    el.border_1()
-                        .border_color(palette.strong)
-                        .bg(palette.raised)
-                })
-                .child(glyph)
-                .child(
-                    div()
-                        .text_size(rems(TYPE_BODY))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text)
-                        .child(*words),
-                )
-                .child(runner_words)
-        });
-        // The head is set in the panel's width: the name, the tiles and who
-        // works the stage in a row where there is the room, else the name and
-        // the tiles over who works it, else each on its own. Every part has
-        // the width it stands in, which the text in it wraps to.
-        let inner = build_panel_inner(pane, notch.is_none());
-        let set = build_head(inner);
-        let tiles_wide = match set {
-            BuildHead::Stack => inner.min(BUILD_TILES_WIDE),
-            _ => BUILD_TILES_WIDE,
-        };
-        let who_wide = match set {
-            BuildHead::Row => inner - BUILD_NAME_WIDE - tiles_wide - 2. * BUILD_COLUMN_GAP,
-            _ => inner,
-        };
-        let types = div()
-            .w(px(tiles_wide))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(label("Type"))
-            .child(div().flex().flex_row().gap(px(8.)).children(tiles));
-        let who_col = div()
-            .w(px(who_wide))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(label(works))
-            .child(
-                div()
-                    .debug_selector(|| "build works name".to_string())
-                    .mt(px(6.))
-                    .min_h(px(32.))
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .text_size(rems(TYPE_BODY))
-                    .child(div().min_w_0().truncate().overflow_hidden().child(served)),
             )
             .child(
                 div()
-                    .debug_selector(|| "build works meta".to_string())
+                    .flex_none()
                     .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(format!("Stage {} of {}", place + 1, flow.stages.len())),
+            );
+        // Existing stage types are read-only. The type picker belongs to
+        // insertion, where choosing a type actually changes the new stage.
+        let fact = |id: String, label: &'static str, value: String| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .w(rems(7.))
+                        .flex_none()
+                        .text_size(rems(TYPE_BODY))
+                        .text_color(palette.faint)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .debug_selector(move || id.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(rems(TYPE_TITLE))
+                        .child(value),
+                )
+        };
+        let mut facts = div().flex().flex_col().gap_2();
+        if let Some(group) = group.filter(|_| !matches!(who, "end" | "nobody")) {
+            facts = facts
+                .child(fact(
+                    format!("build type {}", group.runner),
+                    "Type",
+                    kind.into(),
+                ))
+                .child(fact("build works name".into(), "Group", served))
+                .child(fact("build works meta".into(), "Runner", meta));
+            if who == "agents" && group.prompt.is_none() {
+                facts = facts.child(fact(
+                    "build read prompt none".into(),
+                    "Group prompt",
+                    "None".into(),
+                ));
+            }
+        } else {
+            facts = facts.child(
+                div()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(meta),
             );
-        let top = match set {
-            BuildHead::Row => div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap_x(px(BUILD_COLUMN_GAP))
-                .child(name)
-                .child(types)
-                .child(who_col),
-            BuildHead::Pair => div()
-                .flex()
-                .flex_col()
-                .gap_y(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap_x(px(BUILD_COLUMN_GAP))
-                        .child(name)
-                        .child(types),
-                )
-                .child(who_col),
-            BuildHead::Stack => div()
-                .flex()
-                .flex_col()
-                .gap_y(px(12.))
-                .child(name)
-                .child(types)
-                .child(who_col),
-        };
-
-        // What the stage reads, by who works it: two columns where the panel
-        // has the room for them, else one under the other, each as wide as it
-        // is set.
-        let members = (who == "people").then_some(BUILD_MEMBERS_WIDE);
-        let widths = build_widths(inner, members);
-        let column = |at: usize, el: Div| match widths {
-            Some((first, second)) => el.w(px(if at == 0 { first } else { second })).flex_none(),
-            None => el.w(px(inner)),
-        };
-        let mut body = div().flex();
-        body = match widths {
-            Some(_) => body.flex_row().gap_x(px(BUILD_COLUMN_GAP)),
-            None => body.flex_col().gap_y(px(16.)),
-        };
-        match (who, group) {
-            ("script", group) => {
-                body = body.child(
-                    self.build_command(depot, group, mono.clone(), palette, cx)
-                        .w(px(inner)),
-                );
-            }
-            ("people", Some(group)) => {
-                body = body
-                    .child(column(0, self.build_members(group, palette)))
-                    .child(column(
-                        1,
-                        self.build_stage_read(depot, flow, stage, palette, cx),
-                    ));
-            }
-            ("agents", Some(group)) => {
-                body = body
-                    .child(column(
-                        0,
-                        self.build_stage_read(depot, flow, stage, palette, cx),
-                    ))
-                    .child(column(
-                        1,
-                        self.build_prompt_read(depot, flow, stage, group, palette, cx),
-                    ));
-            }
-            _ => {
-                body = body.child(
-                    self.build_stage_read(depot, flow, stage, palette, cx)
-                        .w(px(inner)),
-                );
-            }
         }
-
-        let panel = div()
-            .debug_selector(|| "build panel".to_string())
+        if !stage.terminal && !stage.next.is_empty() {
+            facts = facts.child(fact(
+                "build next".into(),
+                if stage.next.len() == 1 {
+                    "Next stage"
+                } else {
+                    "Next stages"
+                },
+                stage.next.join(", "),
+            ));
+        }
+        let section = |content: Div| {
+            div()
+                .border_t_1()
+                .border_color(palette.line)
+                .pt_5()
+                .child(content)
+        };
+        if let Some(fields) = self.build_role_fields(depot, flow, stage, palette, cx) {
+            facts = facts.child(fields);
+        }
+        let mut column = div()
+            .w_full()
+            .max_w(px(READING_WIDTH))
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
-            .bg(palette.raised)
-            .when(notch.is_some(), |el| {
-                el.rounded_lg()
-                    .border_1()
-                    .border_color(palette.line)
-                    .shadow(vec![gpui::BoxShadow {
-                        color: palette.shadow.into(),
-                        offset: gpui::point(px(0.), px(6.)),
-                        blur_radius: px(20.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-            })
-            .child(top)
-            .child(body);
-        match notch {
-            // Under the track, in from the pane's sides, with its notch over
-            // the panel's edge where the stage's disc stands.
-            Some(at) => div()
-                .relative()
-                .mx(px(build_margin(pane)))
-                .mt(px(BUILD_NOTCH_HIGH + 8.))
-                .mb_4()
-                .child(panel)
-                .child(
-                    canvas(|_, _, _| (), {
-                        let (fill, edge) = (palette.raised, palette.line);
-                        move |bounds, _, window, _| paint_notch(bounds.origin, fill, edge, window)
-                    })
-                    .absolute()
-                    .top(px(-BUILD_NOTCH_HIGH))
-                    .left(px(at - BUILD_NOTCH_WIDE / 2.))
-                    .w(px(BUILD_NOTCH_WIDE))
-                    .h(px(BUILD_NOTCH_HIGH + 1.)),
-                )
-                .into_any_element(),
-            None => panel.into_any_element(),
+            .gap_6()
+            .child(div().flex().flex_col().gap_4().child(title).child(facts));
+        if who == "script" {
+            column = column.child(section(self.build_command(
+                depot,
+                group,
+                select::mono(cx),
+                palette,
+                cx,
+            )));
+        } else {
+            if let ("people", Some(group)) = (who, group) {
+                column = column.child(section(self.build_members(group, palette)));
+            }
+            column = column.child(section(
+                self.build_stage_read(depot, flow, stage, palette, cx),
+            ));
+            if let ("agents", Some(group)) = (who, group)
+                && let Some(prompt) = &group.prompt
+            {
+                column = column.child(section(
+                    self.build_prompt_read(depot, flow, stage, group, prompt, palette, cx),
+                ));
+            }
         }
+        div()
+            .debug_selector(|| "build panel".to_string())
+            .p_6()
+            .child(column)
+            .into_any_element()
+    }
+
+    /// Who works the stage by its record in the flow: the role that takes it,
+    /// how many of its beads run at once and whether its seats' conditions
+    /// hold. Each stands on the line as it is set and is saved with the flow.
+    /// Where the depot has a number or a pace of its own, that is the one in
+    /// force and the one shown. None on a stage that ends the flow, or on a
+    /// flow this window cannot save.
+    fn build_role_fields(
+        &self,
+        depot: &str,
+        flow: &LineFlow,
+        stage: &LineStage,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let fields = self.build_role.as_ref().filter(|fields| {
+            let pick = &fields.pick;
+            (pick.depot.as_str(), &pick.flow_type, &pick.stage)
+                == (depot, &flow.flow_type, &stage.stage)
+        })?;
+        let row = |label: &'static str, at: &'static str, control: Div| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .w(rems(7.))
+                        .flex_none()
+                        .text_size(rems(TYPE_BODY))
+                        .text_color(palette.faint)
+                        .child(label),
+                )
+                .child(
+                    control
+                        .debug_selector(move || at.to_string())
+                        .flex_1()
+                        .min_w_0()
+                        .max_w(px(280.)),
+                )
+        };
+        let quiet = |at: &'static str, words: String| {
+            div()
+                .debug_selector(move || at.to_string())
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(words)
+        };
+        let off = model::stage_pace_off(stage);
+        let pace = [("on", "Hold to pace", false), ("off", "Off", true)];
+        let pace = pace.map(|(at, word, set)| {
+            choice_chip(format!("build pace {at}"), word.to_string(), off == set).on_click(
+                cx.listener(move |this, _, _, cx| this.build_set_role(RoleSet::PaceOff(set), cx)),
+            )
+        });
+        let own = match (stage.depot_max.is_some(), !stage.depot_pace.is_empty()) {
+            (true, true) => Some("max and pace are"),
+            (true, false) => Some("max is"),
+            (false, true) => Some("pace is"),
+            (false, false) => None,
+        };
+        let entries = stage.role.as_ref().map_or(0, |record| record.entries.len());
+        Some(
+            div()
+                .debug_selector(|| "build role fields".to_string())
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(row(
+                    "Role",
+                    "build role",
+                    div().child(kit_select(&fields.role).placeholder("No role")),
+                ))
+                .child(row("Max", "build max", div().child(kit_input(&fields.max))))
+                .child(row(
+                    "Pace",
+                    "build pace",
+                    div().flex().flex_row().gap_1().children(pace),
+                ))
+                .children(own.map(|own| {
+                    quiet(
+                        "build role own",
+                        format!("The {own} {depot}'s own, in front of the flow's."),
+                    )
+                }))
+                .when(entries > 0, |el| {
+                    el.child(quiet(
+                        "build role entries",
+                        format!(
+                            "{} for some of its beads, which a save keeps as they are.",
+                            model::count_phrase(entries, "rule", "rules")
+                        ),
+                    ))
+                })
+                .children(
+                    fields
+                        .held
+                        .map(|held| quiet("build role held", held.to_string())),
+                ),
+        )
     }
 
     /// At the floor a picked stage's panel is a page under the head, in
@@ -1892,15 +2268,12 @@ impl Footplate {
         depot: &str,
         flow: &LineFlow,
         place: usize,
-        pane: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let back = Button::new("build back")
             .ghost()
             .debug_selector(|| "build back".to_string())
-            .mx_2()
-            .mt_2()
             .max_w_full()
             .min_w_0()
             .justify_start()
@@ -1921,17 +2294,33 @@ impl Footplate {
         div()
             .flex()
             .flex_col()
-            .child(back)
-            .child(self.build_panel(depot, flow, place, None, pane, palette, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .pl_3()
+                    .pr_6()
+                    .pt_2()
+                    .child(back)
+                    .child(
+                        div()
+                            .debug_selector(|| "build page source".into())
+                            .child(self.source_trigger(depot, flow, palette, cx)),
+                    ),
+            )
+            .child(self.build_panel(depot, flow, place, palette, cx))
             .into_any_element()
     }
 
     /// The stage file read in place: its name, its first eight lines and
     /// the fold, with an Edit (an Add stage file where the stage has none),
-    /// which opens the sheet, on every flow whose source the window knows: a
-    /// repository's too, whose first save copies the depot's flows, which the
-    /// review says. On a flow of a source it does not know the stage file's
-    /// section (`stage_file_source`) stands under it instead.
+    /// which opens the editor in the main area, on every flow whose file the
+    /// window can save, and under it the card of its draft or what its last
+    /// save left. On one of a source it does not
+    /// know the stage file's section (`stage_file_source`) stands under it
+    /// instead.
     fn build_stage_read(
         &self,
         depot: &str,
@@ -1947,23 +2336,15 @@ impl Footplate {
             let (opens, shown) = (at.clone(), file.cloned());
             let words = match file {
                 Some(_) => "Edit",
-                None => "Add stage file",
+                None => "Add instructions",
             };
             Button::new("build read stagefile edit")
                 .outline()
-                .label(words.to_string())
+                .small()
+                .label(words)
                 .debug_selector(|| "build read stagefile edit".to_string())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.edit_stage_file(opens.clone(), shown.as_ref(), false, window, cx);
-                    // The sheet opens at its top, however far down the page
-                    // its button was.
-                    if this
-                        .stage_edit
-                        .as_ref()
-                        .is_some_and(|edit| edit.at.stage() == Some(&opens))
-                    {
-                        this.decision.set_offset(gpui::point(px(0.), px(0.)));
-                    }
                 }))
                 .into_any_element()
         });
@@ -1977,12 +2358,16 @@ impl Footplate {
                 &flow.flow_type,
                 &stage.stage,
             )),
-            "Stage file",
+            "Stage instructions",
             file.map(|file| model::build_path_words(&file.path, 1)),
             file.map(|file| file.text.as_str()),
-            "No stage file.".to_string(),
+            "No instructions for this stage.".to_string(),
             control,
-            None,
+            match self.stage_draft(&at) {
+                Some(draft) => Some(self.draft_card(draft, palette, cx)),
+                None if source.editable() => self.line_said(&at, "build read stagefile", palette),
+                None => None,
+            },
             palette,
             cx,
         );
@@ -1992,7 +2377,6 @@ impl Footplate {
                 flow,
                 stage,
                 &format!("build stagefile {}", stage.stage),
-                true,
                 palette,
                 cx,
             )
@@ -2005,31 +2389,19 @@ impl Footplate {
     /// The group's prompt read in place, as the stage file is, with an Edit
     /// where the read says a card can carry it: a prompt that no card can
     /// carry has its reason where an Edit would stand, and a group with no
-    /// prompt says why. Edit opens the editor in a sheet over the pane; what
-    /// a save of the prompt left stands under the read.
+    /// prompt says why. Edit opens the editor in the main area; the card of
+    /// its draft, and what a save of the prompt left, stand under the read.
+    #[allow(clippy::too_many_arguments)]
     fn build_prompt_read(
         &self,
         depot: &str,
         flow: &LineFlow,
         stage: &LineStage,
         group: &LineGroup,
+        prompt: &LinePrompt,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let Some(prompt) = group.prompt.as_ref() else {
-            return div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(read_title("Prompt"))
-                .child(
-                    div()
-                        .debug_selector(|| "build read prompt none".to_string())
-                        .text_size(rems(TYPE_BODY))
-                        .text_color(palette.faint)
-                        .child(model::line_no_prompt_words(group)),
-                );
-        };
         let owner = PromptOwner::Group(group.name.clone());
         let control = match (model::prompt_editable(prompt), prompt.why.is_empty()) {
             (true, _) => {
@@ -2037,15 +2409,11 @@ impl Footplate {
                 Some(
                     Button::new("build read prompt edit")
                         .outline()
+                        .small()
                         .label("Edit")
                         .debug_selector(|| "build read prompt edit".to_string())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_prompt(&depot, &owner, &prompt, window, cx);
-                            // The sheet opens at its top, however far down
-                            // the page its button was.
-                            if this.prompt_edit_at(&depot, &owner).is_some() {
-                                this.decision.set_offset(gpui::point(px(0.), px(0.)));
-                            }
                         }))
                         .into_any_element(),
                 )
@@ -2072,18 +2440,17 @@ impl Footplate {
                 &stage.stage,
                 &group.name,
             )),
-            "Prompt",
+            "Group prompt",
             Some(model::build_path_words(&prompt.path, 2)),
             (!prompt.text.is_empty()).then_some(prompt.text.as_str()),
             prompt_empty(prompt),
             control,
-            None,
+            self.prompt_draft(depot, &owner)
+                .map(|draft| self.draft_card(draft, palette, cx)),
             palette,
             cx,
         );
-        if let Some(saved) =
-            self.prompt_saved(depot, &owner, prompt, "build prompt", true, palette, cx)
-        {
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "build prompt", palette, cx) {
             read = read.child(saved);
         }
         read
@@ -2094,10 +2461,8 @@ impl Footplate {
     /// cannot carry the text), then its first eight lines as the window's
     /// Markdown, and where more stand "N more lines · Show the whole file",
     /// which opens this text whole until Build is left. `empty` says what
-    /// stands where there is no text. A text a change can stand on is framed
-    /// (`mark` is `Some`): the frame is there at rest with no colour, so
-    /// that the mark moves nothing, and is dashed in the accent with
-    /// "proposed" after the title where the text is one proposed.
+    /// stands where there is no text. A depot-wide copy notice belongs
+    /// immediately below the action, before even a long file preview.
     #[allow(clippy::too_many_arguments)]
     fn build_read(
         &self,
@@ -2109,7 +2474,7 @@ impl Footplate {
         text: Option<&str>,
         empty: String,
         control: Option<AnyElement>,
-        mark: Option<bool>,
+        notice: Option<Div>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -2135,10 +2500,6 @@ impl Footplate {
             .gap_2()
             .min_h(px(32.))
             .child(read_title(title))
-            .children(
-                (mark == Some(true))
-                    .then(|| proposed_tag(format!("build read {which} proposed"), palette)),
-            )
             .child(path_words.children(path))
             .children(control);
         let body = match text.filter(|text| !text.trim().is_empty()) {
@@ -2203,24 +2564,13 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child(empty),
         };
-        let edge: gpui::Hsla = match mark {
-            Some(true) => palette.accent.into(),
-            _ => gpui::transparent_black(),
-        };
         div()
             .debug_selector(move || selector.clone())
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .when(mark.is_some(), |el| {
-                el.p(px(8.))
-                    .m(px(-8.))
-                    .rounded_md()
-                    .border_1()
-                    .border_color(edge)
-                    .when(mark == Some(true), |el| el.border_dashed())
-            })
+            .gap_2()
             .child(head)
+            .children(notice)
             .child(body)
     }
 
@@ -2413,7 +2763,7 @@ impl Footplate {
     }
 
     /// A person's stage's members, one to a line, with what the list is:
-    /// who may move a bead out of the stage, which no card carries.
+    /// who may move a bead out of the stage, which Build does not change.
     fn build_members(&self, group: &LineGroup, palette: Palette) -> Div {
         let mut members = div()
             .debug_selector(|| "build members".to_string())
@@ -2457,55 +2807,15 @@ impl Footplate {
         )
     }
 
-    /// The sheet the stage file's editor stands in, over the stage `at` of
-    /// this flow: 756 wide at the most and 584 high, in from the pane's
-    /// sides and under the line's name, or the whole pane at the floor.
-    /// Its head names the file and the stage, under it stand where the text
-    /// comes from, and the editor of `src/window/stagefile.rs` is drawn
-    /// whole under that over a field that takes what the sheet leaves. Its
-    /// Cancel, Save…, review and Confirm save are that editor's.
-    fn build_sheet(
-        &self,
-        at: &StageAt,
-        flow: &LineFlow,
-        floor: bool,
-        pane: f32,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let stage = flow.stages.iter().find(|stage| stage.stage == at.stage);
-        let mono = select::mono(cx);
-        let head = sheet_head(
-            "stage file",
-            &at.stage,
-            model::line_flow_heading(flow),
-            mono.clone(),
-            palette,
-        );
-        let path = stage
-            .and_then(|stage| stage.stage_file.as_ref())
-            .map(|file| model::build_path_words(&file.path, 4));
-        let from = sheet_from(path, model::line_stage_source(flow).words(), mono, palette);
-        let editor =
-            self.stage_file_sheet(at, &format!("build stagefile {}", at.stage), palette, cx);
-        let mut parts = vec![head.into_any_element(), from.into_any_element()];
-        parts.extend(editor.map(IntoElement::into_any_element));
-        self.build_layer("build sheet", parts, true, floor, pane, palette)
-    }
-
     /// A layer over Build's pane under the line's name, named `name` in the
     /// selectors a test finds it by: a card of `parts`, 756 wide at the most,
     /// in from the pane's sides, with the pane under it taking no press; at
-    /// the floor it covers the pane. An editor's sheet `fills` it, 584 high at
-    /// the most, and its field takes what its words and buttons leave; the
-    /// view of the cards a Save lays out is as high as its cards are, up to
-    /// the pane's own height as the kit's card is, and scrolls them between
-    /// its words and its buttons.
-    fn build_layer(
+    /// the floor it covers the pane. How high it is is `high`'s to say.
+    pub(super) fn build_layer(
         &self,
         name: &'static str,
         parts: Vec<AnyElement>,
-        fills: bool,
+        high: LayerHigh,
         floor: bool,
         pane: f32,
         palette: Palette,
@@ -2513,12 +2823,14 @@ impl Footplate {
         let card = div()
             .id(name)
             .debug_selector(move || name.to_string())
-            .when(fills || floor, |el| el.flex_1())
-            .when(!fills && !floor, |el| el.flex_none())
+            .map(|el| match high {
+                LayerHigh::Content if floor => el.flex_none().min_h_full(),
+                LayerHigh::Pane if floor => el.flex_1(),
+                LayerHigh::Pane | LayerHigh::Content => el.flex_none(),
+            })
             // The cards' view is no higher than its pane, however many cards
-            // there are: they scroll inside it. An editor's sheet is as high
-            // as its field, words and buttons need, and its layer scrolls.
-            .when(!fills, |el| el.min_h_0())
+            // there are: they scroll inside it.
+            .when(high == LayerHigh::Pane, |el| el.min_h_0())
             .flex()
             .flex_col()
             // Closer at the floor, where the pane is no higher than the
@@ -2537,22 +2849,29 @@ impl Footplate {
             .bottom_0()
             .block_mouse_except_scroll()
             .overflow_y_scroll()
-            .track_scroll(&self.decision)
+            .when(name != "build source panel", |el| {
+                el.track_scroll(&self.decision)
+            })
             .flex()
             .flex_col();
         match floor {
             true => overlay.child(card.w_full()).into_any_element(),
             false => {
-                let margin = build_margin(pane);
+                let source = name == "build source panel";
+                let margin = if source { 24. } else { build_margin(pane) };
+                let width = if source {
+                    (pane - 2. * margin).min(440.)
+                } else {
+                    build_sheet_wide(pane)
+                };
                 overlay
                     .px(px(margin))
                     .pt_4()
                     .pb(px(8.))
-                    .items_center()
+                    .when(!source, |el| el.items_center())
                     .child(
-                        card.w(px(build_sheet_wide(pane)))
-                            .when(fills, |el| el.max_h(px(BUILD_SHEET_HIGH)))
-                            .when(!fills, |el| el.max_h_full())
+                        card.w(px(width))
+                            .when(high == LayerHigh::Pane && !source, |el| el.max_h_full())
                             .rounded_lg()
                             .border_1()
                             .border_color(palette.line)
@@ -2569,54 +2888,137 @@ impl Footplate {
         }
     }
 
-    /// The sheet a group's prompt is edited in, over the flow whose stage
-    /// the group serves: 756 wide at the most and 584 high, as the stage
-    /// file's is. Its head names the prompt and its group, under it stand
-    /// the prompt's file and what it is, and the editor of
-    /// `src/window/stagefile.rs` is drawn whole under that over a field that
-    /// takes what the sheet leaves. Its Cancel, Save…, review and Confirm
-    /// save are that editor's.
+    /// The review of one flow's changes, in a sheet over the pane: the flow's
+    /// stages and each text that changes, line by line, whom else it changes,
+    /// the gate and Save. A save that did not go is said over the buttons,
+    /// with nothing of the changes gone.
     #[allow(clippy::too_many_arguments)]
-    fn build_prompt_sheet(
+    fn build_flow_sheet(
         &self,
-        depot: &str,
-        group: &str,
-        flow: &LineFlow,
+        model: &Model,
+        sheet: &BuildSheet,
+        review: &FlowReview,
         floor: bool,
         pane: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let owner = PromptOwner::Group(group.to_string());
         let mono = select::mono(cx);
         let head = sheet_head(
-            "prompt",
-            group,
-            model::line_flow_heading(flow),
+            "save",
+            &review.flow,
+            review.place.clone(),
             mono.clone(),
             palette,
         );
-        let path = self
-            .model
-            .as_ref()
-            .and_then(|m| m.line_read_for(depot))
-            .and_then(|line| model::line_prompt_of(line, &owner))
-            .map(|prompt| model::build_path_words(&prompt.path, 4));
-        let from = sheet_from(
-            path,
-            Some(format!(
-                "the prompt of the group {group} · read when each of its sessions starts"
-            )),
-            mono,
-            palette,
+        let words = |at: &'static str, words: String, color: gpui::Rgba| {
+            div()
+                .debug_selector(move || at.to_string())
+                .flex_none()
+                .text_size(rems(TYPE_META))
+                .text_color(color)
+                .child(words)
+        };
+        let mut list = div()
+            .id("build cards list")
+            .debug_selector(|| "build cards list".to_string())
+            .map(|el| match sheet.high() {
+                LayerHigh::Pane => el.flex_auto().min_h_0().overflow_y_scroll(),
+                LayerHigh::Content => el.flex_none(),
+            })
+            .flex()
+            .flex_col()
+            .gap_3();
+        for (n, part) in review.parts.iter().enumerate() {
+            let at = format!("build review {n}");
+            list = list.child(review_part(part, &at, mono.clone(), palette));
+        }
+        let mut parts = vec![head.into_any_element(), list.into_any_element()];
+        let rest = model.build_saves(&sheet.depot).len().saturating_sub(1)
+            + model.build_to_file(&sheet.depot).len();
+        if rest > 0 {
+            parts.push(
+                words(
+                    "build review rest",
+                    format!(
+                        "{} after this one.",
+                        model::count_phrase(rest, "more change", "more changes")
+                    ),
+                    palette.faint,
+                )
+                .into_any_element(),
+            );
+        }
+        if let Some(others) = &review.others {
+            parts.push(
+                words("build review others", others.clone(), palette.text).into_any_element(),
+            );
+        }
+        parts.push(
+            words(
+                "build review weight",
+                SAVE_NOW.to_string(),
+                palette.text_accent,
+            )
+            .into_any_element(),
         );
-        let editor = self.prompt_sheet(depot, &owner, "build prompt", palette, cx);
-        let mut parts = vec![head.into_any_element(), from.into_any_element()];
-        parts.extend(editor.map(IntoElement::into_any_element));
-        self.build_layer("build sheet", parts, true, floor, pane, palette)
+        if !self.unlock_available() && !sheet.too_old {
+            parts.push(
+                Self::stage_typeback(
+                    &sheet.typeback,
+                    format!("Type {} to save it.", review.flow),
+                    "build review",
+                    palette,
+                )
+                .flex_none()
+                .into_any_element(),
+            );
+        }
+        if let Some(said) = &sheet.said {
+            parts.push(words("build review said", said.clone(), palette.warn).into_any_element());
+        }
+        let ready = !sheet.sending && !model.line_rereading();
+        let foot = div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("build cards close")
+                    .outline()
+                    .label("Close")
+                    .disabled(sheet.sending)
+                    .debug_selector(|| "build cards close".to_string())
+                    .on_click(cx.listener(|this, _, _, cx| this.build_close_cards(cx))),
+            )
+            .child(match sheet.too_old {
+                true => Button::new("build review bead")
+                    .primary()
+                    .label(match sheet.sending {
+                        true => "Filing…",
+                        false => "File a bead",
+                    })
+                    .debug_selector(|| "build review bead".to_string())
+                    .disabled(sheet.sending)
+                    .on_click(cx.listener(|this, _, _, cx| this.build_file_flow(cx))),
+                false => Button::new("build review save")
+                    .primary()
+                    .label(match sheet.sending {
+                        true => "Saving…",
+                        false => "Save",
+                    })
+                    .debug_selector(|| "build review save".to_string())
+                    .disabled(!ready)
+                    .on_click(cx.listener(|this, _, _, cx| this.build_save_flow(cx))),
+            });
+        parts.push(foot.into_any_element());
+        let high = sheet.high();
+        self.build_layer("build cards", parts, high, floor, pane, palette)
     }
 
-    /// The view of the cards a Save lays out, in the sheet's place: one card
+    /// The view of what the yardmaster files, in the sheet's place once no
+    /// flow is left to save: one card
     /// for each change that will be mailed, as the card the yardmaster is
     /// asked to file will read it (`model::build_card`), then Close and
     /// Mail the yardmaster. Nothing is filed until the mail goes, so the
@@ -2634,15 +3036,15 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let changes = model.build_to_file(depot);
-        let cards = model::build_cards(depot, &changes, line);
-        if cards.is_empty() {
+        if changes.is_empty() {
             return None;
         }
+        let cards = model::build_review(depot, &changes, line).cards;
         let mono = select::mono(cx);
         let head = sheet_head(
             "save",
-            "Cards to file",
-            model::count_phrase(cards.len(), "card", "cards"),
+            "Review changes",
+            model::count_phrase(changes.len(), "change", "changes"),
             mono.clone(),
             palette,
         );
@@ -2657,6 +3059,13 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_3();
+        list = list.child(
+            div()
+                .debug_selector(|| "build cards words".into())
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(CARDS_SAY),
+        );
         for (n, card) in cards.iter().enumerate() {
             list = list.child(self.build_card(n, card, mono.clone(), palette));
         }
@@ -2689,21 +3098,14 @@ impl Footplate {
             );
         let parts = vec![
             head.into_any_element(),
-            div()
-                .flex_none()
-                .debug_selector(|| "build cards words".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(CARDS_WORDS)
-                .into_any_element(),
             list.into_any_element(),
             foot.into_any_element(),
         ];
-        Some(self.build_layer("build cards", parts, false, floor, pane, palette))
+        Some(self.build_layer("build cards", parts, LayerHigh::Pane, floor, pane, palette))
     }
 
     /// One card of the view: its weight line in the accent's text, its
-    /// question, what it is, a flow's stages as a route strip, and its
+    /// question, what it is, and its
     /// command block: what approving runs, whole, in the code face, what the
     /// change box says of itself and the box, and the yard's sentences for
     /// what approving does. `n` numbers it among the cards for the
@@ -2794,16 +3196,6 @@ impl Footplate {
                     .child(line.clone()),
             );
         }
-        if let Some((names, added)) = &card.strip {
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            frame = frame.child(Self::stage_strip(
-                &names,
-                added.first().copied(),
-                &format!("{n}"),
-                palette,
-                "build card",
-            ));
-        }
         frame.child(block)
     }
 
@@ -2822,7 +3214,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = SharedString::from(format!("build plus {at}"));
-        // Held in its fill while its question stands under the track, as a
+        // Held in its fill while the insertion form is open, as a
         // shot holds one for the pointer it has none of.
         let asking = self.build_plus.as_ref().is_some_and(|open| {
             open.depot == flow.0
@@ -2891,7 +3283,7 @@ impl Footplate {
             .into_any_element()
     }
 
-    /// The question a "+" asks, under the track, in its steps: who works the
+    /// The insertion form in the stage panel asks who works the
     /// stage first, as four type tiles; then "Write a new one" (the field
     /// its name is typed in, what Add does or why it is held, Cancel and
     /// Add) with the ready stages of the type under it, by line; and for a
@@ -2901,7 +3293,6 @@ impl Footplate {
         &self,
         depot: &str,
         flow: &LineFlow,
-        pane: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -2919,16 +3310,11 @@ impl Footplate {
         };
         let mut block = div()
             .debug_selector(|| "build naming".to_string())
-            .mx(px(build_margin(pane)))
-            .mt_2()
-            .p_3()
-            .rounded_lg()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.raised)
+            .p_6()
+            .max_w(px(READING_WIDTH))
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_4()
             .child(
                 div()
                     .flex()
@@ -3041,8 +3427,7 @@ impl Footplate {
     }
 
     /// The four type tiles a "+" asks first: who works the stage, each with
-    /// its glyph and word, as the panel's tiles are drawn, and a press on
-    /// one picks it.
+    /// its glyph and word. A press on one picks it.
     fn build_type_tiles(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
         let tiles = StageType::ALL.map(|kind| {
             let tint = palette.faint;
@@ -3128,7 +3513,8 @@ impl Footplate {
         let rows = match (model.ready_stages(kind), model.ready_notice()) {
             (_, Some(notice)) => return Some(list.child(quiet(notice.to_string()))),
             (None, None) => {
-                return Some(list.child(quiet("Reading the yard's lines…".to_string())));
+                let words = "Reading the yard's lines…";
+                return Some(list.child(waiting("build ready says", words, palette)));
             }
             (Some(rows), None) => rows,
         };
@@ -3395,10 +3781,48 @@ fn build_moved(change: &Change) -> Option<()> {
     matches!(change.now, ChangeNow::Moved(_)).then_some(())
 }
 
+/// One text of a review: what it is, the change counted, and its lines, where
+/// it has them. A test finds it by `at`.
+pub(super) fn review_part(
+    part: &model::ReviewPart,
+    at: &str,
+    mono: Option<SharedString>,
+    palette: Palette,
+) -> Div {
+    let name = at.to_string();
+    div()
+        .debug_selector(move || name.clone())
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_baseline()
+                .gap_2()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(part.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(part.words.clone()),
+                ),
+        )
+        .when(!part.rows.is_empty(), |el| {
+            el.child(change_box(&part.rows, at, mono, palette))
+        })
+}
+
 /// The head of a sheet over Build's pane: the kicker chip of the context
 /// drawer (what is edited), its name in the title role and what it is of in
 /// the meta.
-fn sheet_head(
+pub(super) fn sheet_head(
     kicker: &str,
     title: &str,
     meta: String,
@@ -3446,55 +3870,14 @@ fn sheet_head(
         )
 }
 
-/// Under a sheet's head, where its text comes from: its path as a chip on
-/// the code ground, and the words that say what it is.
-fn sheet_from(
-    path: Option<String>,
-    source: Option<String>,
-    mono: Option<SharedString>,
-    palette: Palette,
-) -> Div {
-    let mut from = div().flex().flex_row().flex_wrap().items_center().gap_2();
-    if let Some(path) = path {
-        let mut chip = div()
-            .debug_selector(|| "build sheet path".to_string())
-            .flex_none()
-            .px(px(6.))
-            .rounded_sm()
-            .bg(palette.code)
-            .text_color(palette.text)
-            .text_size(rems(TYPE_CODE))
-            .child(path);
-        if let Some(mono) = mono {
-            chip = chip.font_family(mono);
-        }
-        from = from.child(chip);
-    }
-    if let Some(words) = source {
-        from = from.child(
-            div()
-                .debug_selector(|| "build sheet source".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(words),
-        );
-    }
-    from
-}
-
-/// The line's name and what it holds, which stand over the track and over
-/// the sheet, and under them where its stage files come from (`source`, the
-/// flow's top line, which has the copy's confirmation under it where that
-/// stands open).
-fn build_name(
-    flow: &LineFlow,
-    folded: usize,
-    source: Option<gpui::Div>,
-    palette: Palette,
-) -> gpui::Div {
+/// The source control stays in place while its panel is open.
+fn build_name(flow: &LineFlow, source: Div, palette: Palette) -> Div {
     div()
-        .px_4()
-        .pt_4()
+        .px_6()
+        .py_4()
+        .border_b_1()
+        .border_color(palette.line)
+        .flex_none()
         .flex()
         .flex_col()
         .gap_1()
@@ -3506,16 +3889,9 @@ fn build_name(
                 .overflow_hidden()
                 .text_size(rems(TYPE_QUESTION))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(model::line_flow_heading(flow)),
+                .child(flow.name.clone()),
         )
-        .child(
-            div()
-                .debug_selector(|| "build meta".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(model::build_meta(flow, folded)),
-        )
-        .children(source)
+        .child(source)
 }
 
 /// The key a text of the panel stands open under: its depot, its flow, its
@@ -3545,11 +3921,11 @@ fn proposed_tag(at: String, palette: Palette) -> gpui::Div {
     )
 }
 
-/// A text's title in the panel, in the section role.
+/// Section heading in the stage detail column.
 fn read_title(title: &str) -> gpui::Div {
     div()
         .flex_none()
-        .text_size(rems(TYPE_SECTION))
+        .text_size(rems(TYPE_TITLE))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.to_string())
 }
@@ -3564,139 +3940,10 @@ fn prompt_empty(prompt: &LinePrompt) -> String {
     }
 }
 
-/// Paints the notch under which the panel points at its stage: a triangle
-/// of the panel's ground standing on its top edge, which it covers there,
-/// with its two slanted sides in the panel's hairline.
-pub(crate) fn paint_notch(
-    origin: gpui::Point<gpui::Pixels>,
-    fill: Rgba,
-    edge: Rgba,
-    window: &mut Window,
-) {
-    let at = |x: f32, y: f32| gpui::point(origin.x + px(x), origin.y + px(y));
-    let (wide, high) = (BUILD_NOTCH_WIDE, BUILD_NOTCH_HIGH);
-    let mut ground = gpui::PathBuilder::fill();
-    ground.move_to(at(0., high + 1.));
-    ground.line_to(at(wide / 2., 0.));
-    ground.line_to(at(wide, high + 1.));
-    ground.close();
-    if let Ok(path) = ground.build() {
-        window.paint_path(path, fill);
-    }
-    let mut sides = gpui::PathBuilder::stroke(px(1.));
-    sides.move_to(at(0., high));
-    sides.line_to(at(wide / 2., 0.));
-    sides.line_to(at(wide, high));
-    if let Ok(path) = sides.build() {
-        window.paint_path(path, edge);
-    }
-}
-
 /// A line of Build's pane that says where the line is not drawn: quiet, in
 /// no red, and set in the pane's body padding.
 fn body_quiet(el: gpui::Div, palette: Palette) -> gpui::Div {
     el.p_4().text_color(palette.faint)
-}
-
-/// A stop's column on the track: as wide as its words may be, centred on
-/// `x`, from `ty` less the disc's half. Its parts stand centred in it.
-fn column(x: f32, ty: f32, room: f32) -> gpui::Div {
-    div()
-        .absolute()
-        .left(px(x - room / 2.))
-        .top(px(ty - BUILD_DISC / 2.))
-        .w(px(room))
-        .flex()
-        .flex_col()
-        .items_center()
-}
-
-/// Words centred on `x` at `top`, in a box `wide` across: the words over an
-/// exit, and under a curve. `bold` is the exit's.
-fn centred(
-    x: f32,
-    top: f32,
-    wide: f32,
-    color: Rgba,
-    size: f32,
-    bold: bool,
-    words: String,
-) -> gpui::Div {
-    div()
-        .absolute()
-        .left(px(x - wide / 2.))
-        .top(px(top))
-        .w(px(wide))
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .overflow_hidden()
-                .text_size(rems(size))
-                .text_color(color)
-                .when(bold, |el| el.font_weight(FontWeight::SEMIBOLD))
-                .child(words),
-        )
-}
-
-/// Paints the track's line, from the first stop's centre to the last's, and
-/// each curve: a dashed stroke down from under a stop's words, round a
-/// corner, along under the track and up to the stop it reaches, with an
-/// arrowhead there. The dashes are the gear's call, `dash_array`, at the
-/// kit's five and four.
-#[allow(clippy::too_many_arguments)]
-fn paint_track(
-    origin: gpui::Point<gpui::Pixels>,
-    line: (Option<f32>, Option<f32>),
-    ty: f32,
-    top: f32,
-    curves: &[(f32, f32, f32)],
-    strong: Rgba,
-    curve: Rgba,
-    window: &mut Window,
-) {
-    let at = |x: f32, y: f32| gpui::point(origin.x + px(x), origin.y + px(y));
-    if let (Some(first), Some(last)) = line {
-        let mut track = gpui::PathBuilder::stroke(px(2.));
-        track.move_to(at(first, ty));
-        track.line_to(at(last, ty));
-        if let Ok(path) = track.build() {
-            window.paint_path(path, strong);
-        }
-    }
-    let dashes = [px(5.), px(4.)];
-    let radii = gpui::point(px(CURVE_CORNER), px(CURVE_CORNER));
-    for &(from, to, run) in curves {
-        // Left of its start the curve turns clockwise, right of it the
-        // other way, down and then up.
-        let turn = to < from;
-        let sign = if turn { -1. } else { 1. };
-        let mut way = gpui::PathBuilder::stroke(px(1.5)).dash_array(&dashes);
-        way.move_to(at(from, top));
-        way.line_to(at(from, run - CURVE_CORNER));
-        way.arc_to(
-            radii,
-            px(0.),
-            false,
-            turn,
-            at(from + sign * CURVE_CORNER, run),
-        );
-        way.line_to(at(to - sign * CURVE_CORNER, run));
-        way.arc_to(radii, px(0.), false, turn, at(to, run - CURVE_CORNER));
-        way.line_to(at(to, top));
-        if let Ok(path) = way.build() {
-            window.paint_path(path, curve);
-        }
-        let mut head = gpui::PathBuilder::stroke(px(1.5));
-        head.move_to(at(to - 6., top + 4.));
-        head.line_to(at(to, top - 3.));
-        head.line_to(at(to + 6., top + 4.));
-        if let Ok(path) = head.build() {
-            window.paint_path(path, curve);
-        }
-    }
 }
 
 /// Who works a stage of `kind`, as a head says it: `New AI stage`.
@@ -3715,7 +3962,7 @@ fn kind_words(kind: StageType) -> &'static str {
 fn no_group_words(kind: Option<StageType>) -> &'static str {
     match kind {
         Some(StageType::Person | StageType::Linked) => {
-            "No group of this line works stages of this type. Add one in a terminal first: a card carries no members and no linked yard."
+            "No group of this line works stages of this type. Ask the yardmaster to add one first."
         }
         _ => {
             "No group of this line works stages of this type, and the line's own cannot be carried on a card."

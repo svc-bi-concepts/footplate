@@ -19,10 +19,42 @@ pub(crate) fn key<A: Action>(keys: &str, action: A, context: Option<&str>, cx: &
 
 pub(crate) const CONTEXT: &str = "Footplate";
 
+/// While the keys are a pane's (`typing.rs`): nothing is bound here, so a key
+/// that is let through, as text or as an input method's own, does nothing of
+/// the window's.
+pub(crate) const TYPING_CONTEXT: &str = "FootplateTyping";
+
+/// The first run, inside the window's own context: Enter is its step's
+/// filled button. The code's field and a focused control have it first.
+pub(crate) const SETUP_CONTEXT: &str = "FootplateSetup";
+
+/// Where the yard runs (`welcome.rs`), which has no field: Enter is its
+/// filled button, and a letter opens the details at its foot.
+pub(crate) const WELCOME_CONTEXT: &str = "FootplateWelcome";
+
 /// F6 walks the thread from its composer or a card. Only a focused
 /// card itself takes the pick and approval keys.
 pub(crate) const THREAD_CONTEXT: &str = "FootplateThread";
 pub(crate) const INLINE_CONTEXT: &str = "FootplateInline";
+
+/// The popover of a crew member's switch, over its conversation: Tab and the
+/// arrows walk its Selects, each of which has its own keys while it is
+/// focused, and Enter is Switch. The window's esc shuts it.
+pub(crate) const CREW_RUN_CONTEXT: &str = "FootplateCrewRun";
+
+/// The keys of what a crew member runs on, where it may be switched.
+pub(super) fn run_keys() -> [(String, String); 2] {
+    [
+        (
+            super::crewrun::run_key(),
+            "what the member runs on: its model, effort and harness".into(),
+        ),
+        (
+            "↑↓ · tab · enter · esc".into(),
+            "in its menu and popover: move, switch, leave".into(),
+        ),
+    ]
+}
 
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = footplate, no_json)]
@@ -63,6 +95,15 @@ pub(super) fn inline_keys() -> [(String, String); 6] {
 /// those keys are the line's text.
 pub(crate) const NO_LINE_CONTEXT: &str = "FootplateNoLine";
 
+/// Beside the window's own context while an ask's picture stands full size
+/// with others to step to: left and right step. The window holds the focus
+/// then, so no line wants them for its caret.
+pub(crate) const IMAGE_CONTEXT: &str = "FootplateImage";
+
+/// Beside the window's own context while a film fills the window: space plays
+/// and pauses it. The window holds the focus then too.
+pub(crate) const FILM_CONTEXT: &str = "FootplateFilm";
+
 /// Where the number of a weighty card with no gate is typed back: its
 /// approval's key approves from the field too, with what the field holds.
 /// Only that key is bound here: a decline's words must not approve, and
@@ -71,8 +112,9 @@ pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
 
 /// Where the Yard view's operator pages stand: no field takes text there,
 /// so space, `.` and Copy are the Agent groups and Providers pages' (space
-/// pulls the band walked to, `.` opens its menu, Copy copies a group's command),
-/// Enter and ⌘Z an agent group's or a route's (its Edit,
+/// pulls the band walked to, `.` opens its menu, as on Harnesses, Copy copies
+/// a group's command), Enter a harness's models, and Enter and ⌘Z an agent
+/// group's or a route's (its Edit,
 /// or the Save of the one open, a route's Delete in its popover, and the
 /// undo of the last change), `n` Routing's New route…, and `g`, ⌘R and ⌘⌫ a
 /// Providers band's (its groups, its limits asked again, its sign-in's
@@ -85,11 +127,15 @@ pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
 
 /// Where the Pages sheet draws in the proved web view, with the note box
 /// unfocused: `↑` and `↓` walk its list, and `alt+↑` and `alt+↓` walk the
-/// open page's versions; `[` and `]` do too. `c` and `f` open and shut the
-/// comments and the version's files; `o` opens a page's requested address
+/// open page's versions; `[` and `]` do too. `c`, `f` and `l` open and shut
+/// the comments, the version's files and the outside links; `o` opens a page's requested address
 /// after a second, `x` dismisses it, and `r` reloads a stopped page. With the
 /// focus in the note box the keys are its text.
 pub(crate) const PAGES_CONTEXT: &str = "FootplatePages";
+
+/// The Pages sheet's row and form controls: Enter and Space act on the
+/// focused control while the rest of the Pages keys remain available.
+pub(crate) const PAGE_LINKS_CONTEXT: &str = "FootplatePageLinks";
 
 /// Where a page painted in the Pages pane holds the keys (Linux's, after a
 /// press in it): the arrows walk the list and its versions, and the window's
@@ -143,6 +189,8 @@ pub(crate) enum KeysView {
     Grants,
     Teammates,
     Pairing,
+    /// Pair a phone while it shows "Use it from your phone".
+    Phone,
     Yard,
     Timetable,
     /// Build, which draws no list: no row is stepped, and the yardmaster's
@@ -157,7 +205,7 @@ impl KeysView {
         match self {
             KeysView::Switcher => "the switcher",
             KeysView::Settings => "the settings",
-            KeysView::Agents => "Yard",
+            KeysView::Agents => "Config",
             KeysView::Pages => "Pages",
             KeysView::PagesHosted => "Pages",
             KeysView::PagesFallback => "Pages",
@@ -169,6 +217,7 @@ impl KeysView {
             KeysView::Grants => "Grants",
             KeysView::Teammates => "Teammates",
             KeysView::Pairing => "Pair a phone",
+            KeysView::Phone => super::edge::PHONE_TITLE,
             KeysView::Yard => "the yard row",
             KeysView::Timetable => "Lines",
             KeysView::Build => "Build",
@@ -185,7 +234,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = match view {
         KeysView::Switcher => vec![
             ("↑↓".into(), "move in the list".into()),
-            ("enter".into(), "opens the yard they are on".into()),
+            ("enter".into(), "opens the row they are on".into()),
             ("esc".into(), "leaves the list".into()),
             ("+".into(), "adds a yard".into()),
             ("?".into(), "this list".into()),
@@ -200,7 +249,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("space".into(), "pulls the band's switch".into()),
             (
                 "enter".into(),
-                "edits an agent group or a route's links, or saves the edit".into(),
+                "a harness's models; edits an agent group or a route's links, or saves the edit".into(),
             ),
             (
                 format!("{SECONDARY}+z"),
@@ -231,6 +280,15 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
                 ("[ · ]".into(), "the version before, after".into()),
                 ("c".into(), "opens or shuts the comments".into()),
                 ("f".into(), "opens or shuts the version's words and files".into()),
+                ("l".into(), "opens or shuts the page's outside links".into()),
+                (
+                    "tab · shift+tab · enter · space".into(),
+                    "with outside links open, move between and use their controls".into(),
+                ),
+                (
+                    "a".into(),
+                    "lists the slides or frames a comment can point at".into(),
+                ),
                 (
                     "o".into(),
                     "opens what the page asked to, in the browser, a second after it asked".into(),
@@ -250,6 +308,10 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         KeysView::PagesFallback => vec![
             ("↑↓".into(), "the page before, after".into()),
             ("alt+↑ · alt+↓".into(), "the newer, older version".into()),
+            (
+                "tab · shift+tab · enter · space".into(),
+                "with outside links open, move between and use their controls".into(),
+            ),
             ("esc".into(), "back to what was open".into()),
         ],
         KeysView::Conversation => vec![
@@ -281,7 +343,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("e".into(), "expands to the bead whole, or folds it".into()),
             (
                 "/".into(),
-                "in decisions, the history with its filter typed in".into(),
+                "in decisions, filters the list; opens the history".into(),
             ),
             (
                 format!("{SECONDARY}+enter"),
@@ -314,7 +376,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("i".into(), "types the note in".into()),
             (
                 "/".into(),
-                "in decisions, the history with its filter typed in".into(),
+                "in decisions, filters the list; opens the history".into(),
             ),
             ("esc".into(), "leaves the line, the pick, then the note".into()),
             (
@@ -378,6 +440,26 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("pageup · pagedown".into(), "scroll by a page".into()),
             ("?".into(), "this list".into()),
         ],
+        KeysView::Phone => vec![
+            (
+                "enter".into(),
+                "the filled button: makes an account, connects, or opens the page to approve on"
+                    .into(),
+            ),
+            (
+                "esc".into(),
+                "stops a connect that waits, then not now: the yardmaster".into(),
+            ),
+            ("h".into(), "you have the account, then the app".into()),
+            ("i".into(), "types the phone's name in".into()),
+            ("s".into(), "starts the yard with this computer".into()),
+            (
+                "tab · shift+tab".into(),
+                "the next, the previous row".into(),
+            ),
+            ("pageup · pagedown".into(), "scroll by a page".into()),
+            ("?".into(), "this list".into()),
+        ],
         KeysView::Yard => vec![
             ("x".into(), "marks one notice read".into()),
             ("shift+x".into(), "marks every notice read".into()),
@@ -401,6 +483,12 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("?".into(), "this list".into()),
         ],
         KeysView::Build => vec![
+            ("alt+y".into(), "open or close Yardmaster chat".into()),
+            ("alt+s".into(), "show or hide line source details".into()),
+            (
+                "alt+f".into(),
+                "edits the flow's file, where a repository holds it".into(),
+            ),
             (
                 "enter".into(),
                 "in the yardmaster's line, sends the draft as one mail".into(),
@@ -415,9 +503,20 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         KeysView::Away => vec![
             (
                 "enter".into(),
-                "opens the details, where no fields stand open".into(),
+                "the filled button, or what the open fields are for".into(),
             ),
-            ("esc".into(), "leaves the way's fields".into()),
+            (
+                "tab · shift+tab".into(),
+                "the next or the previous control, before there is a yard".into(),
+            ),
+            (
+                "d".into(),
+                "opens the details, where it asks where your yard runs".into(),
+            ),
+            (
+                "esc".into(),
+                "leaves the way's fields, or goes back one screen".into(),
+            ),
         ],
     };
     // With the bead drawer open, esc shuts it: the views whose reading
@@ -426,11 +525,26 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
     // leaves the list, the settings shut the drawer as they open, and
     // the away screen stands in place of the reading pane it shuts from.
     if drawer {
+        rows.push((
+            "alt+1 · alt+2 · alt+3".into(),
+            "bead description, activity or details".into(),
+        ));
+        rows.push(("alt+c".into(), "copy the bead ID".into()));
+        rows.push(("alt+y".into(), "draft a question for the yardmaster".into()));
+        rows.push((
+            "alt+w".into(),
+            "watch the worker’s terminal when available".into(),
+        ));
+        rows.push((
+            "alt+enter".into(),
+            "expand the bead or return to the sidebar".into(),
+        ));
         match view {
             KeysView::Conversation
             | KeysView::Grants
             | KeysView::Teammates
             | KeysView::Pairing
+            | KeysView::Phone
             | KeysView::Yard
             | KeysView::Timetable
             | KeysView::Build => {
@@ -466,7 +580,18 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             format!("{SECONDARY}+[ · {SECONDARY}+]"),
             "the modes back, forth".into(),
         ),
-        (format!("{SECONDARY}+y"), "lists the yards".into()),
+        (
+            format!("{SECONDARY}+k"),
+            "searches beads, depots, lines and crew".into(),
+        ),
+        (
+            super::typing::typing_key(),
+            "types into the pane of an open Screen, and takes the keys back".into(),
+        ),
+        (
+            format!("{SECONDARY}+y"),
+            "the yard's menu: its Config, and the yards".into(),
+        ),
         (
             format!("{SECONDARY}+1–9"),
             "opens the yard at that place".into(),
@@ -477,7 +602,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         ),
         (
             format!("{SECONDARY}+shift+y"),
-            "the yard, and what was open again".into(),
+            "the yard's Config, and what was open again".into(),
         ),
         (
             format!("{SECONDARY}+= · {SECONDARY}+- · {SECONDARY}+0"),

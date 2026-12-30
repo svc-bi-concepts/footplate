@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>footplate Lines tree mock</title>
+<!--
+  The sketches of docs/design/2026-12-20-footplate-8khq-lines-tree.md.
+  Open it with no query for the index; ?f=<a|b>&t=<dark|light> draws one frame at 624 by 800,
+  the window's floor width, which is how the PNGs beside it were taken (at scale 2, as the Mac's
+  before-*.png are). Frame a is direction A (recommended), frame b direction B. &s=shut draws
+  either with yardr collapsed while contributors.pr stays selected: the collapsed depot row
+  stands for its hidden selection and takes the open fill (section 3.2 of the doc).
+  The colours are footplate's palette (src/theme.rs `Palette::of`), each the yardr-design token
+  named beside it (tokens/colors.css at 3a2f54c); the sizes are tokens/typography.css and
+  spacing.css. The state is the lines-tree shot's (src/shot.rs `tree_flows`): the same yard,
+  depots, flows and counts as before-dark.png and before-light.png. Only the list column changes;
+  the rail and the pane are drawn as the shots have them, so the eye goes to the column.
+-->
+<style>
+:root{
+/* footplate's dark palette = the token */
+--ground:#161718;   /* --surface-app */
+--side:#101112;     /* --surface-sunken */
+--line:#27282B;     /* --border-subtle */
+--strong:#333538;   /* --border-strong */
+--text:#E3E5E8;     /* --text-primary (the palette keeps it a shade off ink-100) */
+--faint:#ABADB0;    /* --text-secondary */
+--disabled:#808286; /* --text-disabled */
+--open:#2A2B2E;     /* --surface-pressed */
+--accent:#D3602F;   /* --accent */
+--text-accent:#E2794A; /* --text-accent */
+--ok:#4CC38A;       /* --status-running */
+--link:#7AA2F7;     /* --text-link */
+--font-sans:"IBM Plex Sans","Noto Sans","Cantarell","Segoe UI",system-ui,sans-serif;
+--font-mono:"IBM Plex Mono","JetBrains Mono","DejaVu Sans Mono",ui-monospace,monospace;
+--type-label:500 13px/18px var(--font-sans);
+--type-meta:400 12px/16px var(--font-sans);
+--type-section:600 13px/18px var(--font-sans);
+--radius-md:6px;
+}
+[data-theme="light"]{
+--ground:#F7F7F6;--side:#EDEDEB;--line:#E2E2DF;--strong:#CFCFCB;
+--text:#22242A;--faint:#5B5E64;--disabled:#8E9196;--open:#E2E2DF;
+--text-accent:#8F3C19;--ok:#1F9A60;--link:#1A56C8;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#808080;font:var(--type-label);-webkit-font-smoothing:antialiased}
+.win{width:624px;height:800px;display:flex;overflow:hidden;background:var(--ground);color:var(--text);position:relative;border-radius:10px}
+
+/* the rail, as the shots have it */
+.rail{width:64px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding-top:40px}
+.chip{width:40px;height:40px;border-radius:var(--radius-md);background:var(--accent);color:#161718;font:600 13px/40px var(--font-sans);text-align:center}
+[data-theme="light"] .chip{background:#B54E22;color:#fff}
+.tile{width:52px;margin-top:10px;padding:6px 0;border-radius:var(--radius-md);text-align:center;font-size:10px;line-height:12px;color:var(--faint);position:relative}
+.tile.on{background:var(--open);color:var(--text)}
+.tile svg{display:block;margin:0 auto 4px;width:22px;height:22px}
+.badge{position:absolute;top:0;right:2px;min-width:16px;height:16px;border-radius:999px;background:var(--accent);color:#161718;font:600 11px/16px var(--font-sans)}
+.foot{margin-top:auto;padding-bottom:14px;display:flex;flex-direction:column;align-items:center;gap:14px;font-size:10px;color:var(--faint)}
+.lights{position:absolute;left:10px;top:10px;display:flex;gap:8px}
+.lights i{width:12px;height:12px;border-radius:50%;display:block}
+
+/* the list column: 270 at the floor (metrics.rs list_cap) */
+.list{width:270px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column}
+.status{height:32px;display:flex;align-items:center;gap:8px;padding:0 12px 0 22px;font:var(--type-label);border-bottom:1px solid var(--line)}
+.status i{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.status .s{flex:1}
+.rows{padding:4px 0}
+
+/* one row: four columns, chevron 16 | lamp 16 | name | count; a child level one 16 further in */
+.row{margin:1px 4px;padding:0 8px;height:32px;border-radius:var(--radius-md);display:flex;align-items:center;border:1px solid transparent;position:relative}
+.row.sel{background:var(--open)}
+.row.hover{border-color:var(--line)}
+.col{width:16px;flex:none;height:100%;display:flex;align-items:center;justify-content:center;position:relative}
+.chev{width:12px;height:12px;color:var(--faint)}
+.lamp{width:8px;height:8px;border-radius:50%}
+.lamp.moving{background:var(--ok)}
+.lamp.you{background:var(--accent)}
+.lamp.turn{background:var(--strong)}
+.name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.count{flex:none;margin-left:8px;font:var(--type-meta);font-variant-numeric:tabular-nums;color:var(--faint);text-align:right}
+.count.you{color:var(--text-accent)}
+.depot .name{font:var(--type-section)}           /* semibold at the label size */
+.flow .name{font:var(--type-meta);color:var(--text)} /* regular, one step smaller */
+.flow.quiet .name{color:var(--faint)}
+.fold .name{font:var(--type-meta);color:var(--faint)}
+.top .name{font:400 13px/18px var(--font-sans)}  /* Overview, Arrivals, No flow: regular label size */
+.head{display:flex;align-items:center;gap:8px;padding:12px 12px 4px 12px;font:500 12px/16px var(--font-sans);color:var(--faint)}
+.head .c{font-weight:400}
+.rule{height:1px;background:var(--line);margin:8px 12px}
+
+/* the expanded group: its depot and its children on the recessed ground */
+.group{margin:2px 4px;padding:1px 0;border-radius:var(--radius-md);background:var(--side);position:relative}
+.group .row{margin:1px 0}
+.guide{position:absolute;width:1px;left:16.5px}
+[data-dir="a"] .guide{background:var(--strong)}   /* --border-strong */
+[data-dir="b"] .guide{background:var(--faint)}    /* --text-secondary */
+[data-dir="b"] .group{box-shadow:inset 0 0 0 1px var(--line)} /* --border-subtle */
+
+/* the pane, as the shot has it */
+.pane{flex:1;min-width:0;display:flex;flex-direction:column}
+.crumbs{padding:12px 16px 0;font:var(--type-label);color:var(--link)}
+.crumbs span{color:var(--faint);margin-left:6px}
+.ftitle{display:flex;align-items:center;justify-content:space-between;padding:8px 16px 0}
+.ftitle b{font:600 13px/18px var(--font-sans)}
+.seg{display:flex;border:1px solid var(--strong);border-radius:var(--radius-md);overflow:hidden}
+.seg span{padding:2px 8px;border-right:1px solid var(--strong);font:400 13px/18px var(--font-sans)}
+.seg span:last-child{border-right:0}
+.seg span.on{background:var(--open)}
+.src{padding:6px 16px 10px;font:12px/16px var(--font-mono);color:var(--faint);border-bottom:1px solid var(--line)}
+.strip{padding:10px 16px;font:var(--type-meta);border-bottom:1px solid var(--line);color:var(--text)}
+.note{padding:10px 16px;font:var(--type-meta);color:var(--faint);border-bottom:1px solid var(--line)}
+.gh{padding:10px 16px;display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);font:var(--type-meta);color:var(--faint)}
+.gh b{font:600 13px/18px var(--font-sans);color:var(--text)}
+.br{padding:10px 16px 10px 32px;display:flex;gap:16px;border-bottom:1px solid var(--line);font:var(--type-meta);color:var(--faint)}
+.br code{font:12px/16px var(--font-mono);color:var(--faint)}
+.br b{font-weight:500;color:var(--text)}
+
+/* the index */
+.index{padding:24px;display:grid;grid-template-columns:repeat(2,624px);gap:24px}
+.index h2{grid-column:1/-1;font:600 15px/20px var(--font-sans);color:#fff}
+</style></head>
+<body>
+<script>
+const q = new URLSearchParams(location.search);
+const CHEV_OPEN = '<svg class="chev" viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const CHEV_SHUT = '<svg class="chev" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+// One row: its kind, chevron (open, shut or none), lamp, name, count and its level.
+function row({kind, chev, lamp, name, count, you, level = 0, sel, quiet, hover}) {
+  const cls = ['row', kind, sel ? 'sel' : '', quiet ? 'quiet' : '', hover ? 'hover' : ''].join(' ');
+  const cols = [];
+  for (let i = 0; i < level; i++) cols.push('<span class="col"></span>');
+  cols.push(`<span class="col">${chev === 'open' ? CHEV_OPEN : chev === 'shut' ? CHEV_SHUT : ''}</span>`);
+  cols.push(`<span class="col">${lamp ? `<span class="lamp ${lamp}"></span>` : ''}</span>`);
+  return `<div class="${cls}">${cols.join('')}<span class="name">${name}</span>` +
+    (count ? `<span class="count${you ? ' you' : ''}">${count}</span>` : '') + '</div>';
+}
+
+function tree(shut) {
+  // yardr, expanded: its four visible flows and the fold of three; the guide from
+  // under its chevron to the middle of its last child, inside the recessed group.
+  const children = [
+    row({kind:'flow', level:1, lamp:'moving', name:'default', count:'2 working'}),
+    row({kind:'flow', level:1, lamp:'turn', name:'contributors.issue', count:'5'}),
+    row({kind:'flow', level:1, lamp:'turn', name:'contributors.pr', count:'2', sel:true}),
+    row({kind:'flow', level:1, quiet:true, name:'design.design', count:'17 backlog'}),
+    row({kind:'fold', level:1, chev:'shut', name:'Quiet flows', count:'3'}),
+  ];
+  // Row pitch 34 (32 and a margin of 1 each side), the group's padding 1:
+  // the guide starts under the depot row and ends at the middle of the fifth child.
+  const top = 1 + 34, end = 1 + 34 * 5 + 17;
+  return [
+    row({kind:'top', name:'Overview', count:'15'}),
+    row({kind:'top', name:'Arrivals'}),
+    '<div class="head"><span>Depots</span><span class="c">3 with beads</span></div>',
+    // Collapsed: no recess and no guide; the row stands for the flow it hides, so it is filled.
+    shut ? row({kind:'depot', chev:'shut', lamp:'moving', name:'yardr', count:'10', sel:true}) :
+    '<div class="group">' +
+      `<div class="guide" style="top:${top + 2}px;height:${end - top - 2}px"></div>` +
+      row({kind:'depot', chev:'open', lamp:'moving', name:'yardr', count:'10'}) +
+      children.join('') +
+    '</div>',
+    row({kind:'depot', chev:'shut', lamp:'you', name:'yardr.dev', count:'1 on you', you:true}),
+    row({kind:'depot', chev:'shut', lamp:'moving', name:'footplate', count:'2'}),
+    '<div class="rule"></div>',
+    row({kind:'top', name:'No flow', count:'2'}),
+    row({kind:'fold top', chev:'shut', name:'Quiet depots', count:'2'}),
+  ].join('');
+}
+
+const RAIL = `<div class="rail">
+  <div class="chip">th</div>
+  <div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="7" r="3"/><path d="M12 10v9"/></svg>Crew<span class="badge">3</span></div>
+  <div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 21V4l10 6"/></svg>Decide<span class="badge">1</span></div>
+  <div class="tile on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3v18M17 3v18M5 7h14M5 12h14M5 17h14"/></svg>Lines</div>
+  <div class="foot"><span>Pages</span><span>Yard</span><span>Settings</span></div>
+</div>`;
+
+const PANE = `<div class="pane">
+  <div class="crumbs">yardr<span>›</span></div>
+  <div class="ftitle"><b>contributors.pr</b><div class="seg"><span class="on">List</span><span>Board</span><span>Build</span></div></div>
+  <div class="src">store</div>
+  <div class="strip">○ triage — ○ contributor · 2 — ■ — ›</div>
+  <div class="note">Grouped by stage · moving a bead goes through a Decide card</div>
+  <div class="gh"><b>contributor</b> 2 · outside · waiting on…</div>
+  <div class="br"><code>pr1</code><b>A bead…</b> waits for the contr…</div>
+  <div class="br"><code>pr2</code><b>A bead…</b> waits for the contr…</div>
+  <div class="gh">› <b>3 empty stages</b> triage · merged · clo…</div>
+</div>`;
+
+function frame(dir, theme, shut) {
+  return `<div class="win" data-dir="${dir}" data-theme="${theme}">
+    <div class="lights"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+    ${RAIL}
+    <div class="list">
+      <div class="status"><i></i><span class="s">Yard running</span><span>Stop</span></div>
+      <div class="rows">${tree(shut)}</div>
+    </div>
+    ${PANE}
+  </div>`;
+}
+
+const f = q.get('f'), t = q.get('t') || 'dark';
+if (f === 'a' || f === 'b') {
+  document.body.style.background = 'transparent';
+  document.body.innerHTML = frame(f, t, q.get('s') === 'shut');
+} else {
+  document.body.innerHTML = '<div class="index"><h2>A (recommended): the recessed group, and the guide in the strong border colour</h2>' +
+    frame('a','dark') + frame('a','light') +
+    '<h2>B: the group framed by a hairline, and the guide in the secondary text colour</h2>' +
+    frame('b','dark') + frame('b','light') +
+    '<h2>A with yardr collapsed while contributors.pr stays selected: the depot row stands for it</h2>' +
+    frame('a','dark',true) + frame('a','light',true) + '</div>';
+}
+</script>
+</body></html>

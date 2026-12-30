@@ -17,7 +17,7 @@
 //! view and toplevel of footplate's own, and hands each frame out as bytes.
 //! WebKit aborts the process it runs in when its sandbox cannot start, so a
 //! run starts it only after `footplate --page-check` passed in a child
-//! (`sandbox_failed`, through `run_child`, which a later proof runs the same
+//! (`check_failed`, through `run_child`, which a later proof runs the same
 //! way).
 //!
 //! The rules are plain functions, tested on any system; what calls the
@@ -108,13 +108,13 @@ pub fn wpe_allowed(proved: &[ProvedWpe], kept: &[Kept], proof: &str, hash: Optio
     })
 }
 
-/// The fixture the Linux proof draws, and the layout check it compiles:
-/// both part of what a kept pass was proved by (`proof_hash`).
+/// The fixture the Linux proof draws: part of what a kept pass was proved
+/// by (`proof_hash`).
 pub(crate) const PROOF_FIXTURE: &str = include_str!("fixtures/page-cage.html");
-pub(crate) const LAYOUT_CHECK: &str = include_str!("../scripts/page-layout.c");
 
-/// The proof's own code and the cage's: a change to a rule, a count or a
-/// belt proves again, as a change to the fixture does.
+/// The proof's own code and the cage's: a change to a rule, a count, a belt
+/// or what the layout check asks proves again, as a change to the fixture
+/// does.
 const PROOF_CODE: [&str; 5] = [
     include_str!("cage_proof.rs"),
     include_str!("cage_proof/linux.rs"),
@@ -123,13 +123,13 @@ const PROOF_CODE: [&str; 5] = [
     include_str!("webview.rs"),
 ];
 
-/// What a kept pass was proved by: a SHA-256 over the fixture, the layout
-/// check, the proof's code and the cage's and footplate's version, each hashed apart as
+/// What a kept pass was proved by: a SHA-256 over the fixture, the proof's
+/// code and the cage's and footplate's version, each hashed apart as
 /// `build_hash` hashes files. A footplate with new rows or a new version
 /// names another proof, and its kept passes of the old match nothing.
-pub fn proof_hash_of(fixture: &str, layout: &str, code: &[&str], version: &str) -> String {
+pub fn proof_hash_of(fixture: &str, code: &[&str], version: &str) -> String {
     let mut whole = Sha256::new();
-    for part in [fixture, layout].into_iter().chain(code.iter().copied()) {
+    for part in [fixture].into_iter().chain(code.iter().copied()) {
         whole.update(Sha256::digest(part.as_bytes()));
     }
     whole.update(Sha256::digest(version.as_bytes()));
@@ -139,15 +139,8 @@ pub fn proof_hash_of(fixture: &str, layout: &str, code: &[&str], version: &str) 
 /// This footplate's proof, by `proof_hash_of`, made once a run.
 pub fn proof_hash() -> String {
     static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    HASH.get_or_init(|| {
-        proof_hash_of(
-            PROOF_FIXTURE,
-            LAYOUT_CHECK,
-            &PROOF_CODE,
-            env!("CARGO_PKG_VERSION"),
-        )
-    })
-    .clone()
+    HASH.get_or_init(|| proof_hash_of(PROOF_FIXTURE, &PROOF_CODE, env!("CARGO_PKG_VERSION")))
+        .clone()
 }
 
 /// A pass of the Linux proof that this machine ran itself and kept (the
@@ -294,8 +287,8 @@ pub fn state_folder() -> Option<PathBuf> {
 }
 
 /// What was read of what the proof needs on this system before it is
-/// started: the kernel's switches for a user namespace, the TUN device,
-/// and the compiler and headers of the layout check.
+/// started: the kernel's switches for a user namespace, and its packet
+/// sockets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProofRead {
     /// `/proc/sys/kernel/unprivileged_userns_clone`, where the kernel has
@@ -306,27 +299,26 @@ pub struct ProofRead {
     pub max_user_namespaces: Option<String>,
     /// `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` (Ubuntu
     /// 24.04 and later): `1` gives a program with no profile of its own a
-    /// user namespace with no capabilities in it, where no TUN device can
-    /// be made.
+    /// user namespace with no capabilities in it, where no packet socket
+    /// opens.
     pub apparmor_userns: Option<String>,
-    /// `/dev/net/tun`.
-    pub tun: Tun,
-    /// Whether `cc` answers.
-    pub compiler: bool,
-    /// Whether `pkg-config` knows `wpe-platform-2.0`, the headers the
-    /// layout check is compiled against.
-    pub headers: bool,
+    /// Whether the kernel that runs has no packet sockets, on which the
+    /// proof counts, until the computer restarts (`packet_gone`).
+    pub restart: bool,
 }
 
-/// `/dev/net/tun`, as the person can use it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tun {
-    #[default]
-    Missing,
-    /// There, and not both readable and writable by the person (`0600` and
-    /// root's).
-    Closed,
-    Open,
+/// Whether the kernel that runs has lost its packet sockets to a system
+/// update, from how a program with no rights of its own was answered when it
+/// asked for one: the errno, None where it got one. `EPERM` is an ordinary
+/// user's answer where the kernel has them, and asking loads their module
+/// where its file is there. With the running kernel's modules gone
+/// (`modules_gone`: the system keeps kernel modules and has none for it)
+/// none loads until a restart. Anything else is left to the proof's own run,
+/// which says its line. `cfg(unix)` as the errnos' names are libc's.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn packet_gone(errno: Option<i32>, modules_gone: bool) -> bool {
+    modules_gone && errno == Some(libc::EAFNOSUPPORT)
 }
 
 /// Why the proof cannot run on this system, as read before it starts.
@@ -334,15 +326,12 @@ pub enum Tun {
 pub enum Blocked {
     UsernsOff,
     AppArmorUserns,
-    NoTun,
-    TunClosed,
-    NoCompiler,
-    NoHeaders,
+    Restart,
 }
 
 /// What keeps the proof from running, from what was read: the kernel's
-/// switches first, then the device, then the layout check's tools. None
-/// where nothing read does; the run may still fail.
+/// switches first, then its packet sockets. None where nothing read does;
+/// the run may still fail.
 pub fn proof_blocked(read: &ProofRead) -> Option<Blocked> {
     let is = |value: &Option<String>, want: &str| value.as_deref().map(str::trim) == Some(want);
     if is(&read.userns_clone, "0") || is(&read.max_user_namespaces, "0") {
@@ -351,16 +340,8 @@ pub fn proof_blocked(read: &ProofRead) -> Option<Blocked> {
     if is(&read.apparmor_userns, "1") {
         return Some(Blocked::AppArmorUserns);
     }
-    match read.tun {
-        Tun::Missing => return Some(Blocked::NoTun),
-        Tun::Closed => return Some(Blocked::TunClosed),
-        Tun::Open => {}
-    }
-    if !read.compiler {
-        return Some(Blocked::NoCompiler);
-    }
-    if !read.headers {
-        return Some(Blocked::NoHeaders);
+    if read.restart {
+        return Some(Blocked::Restart);
     }
     None
 }
@@ -376,12 +357,7 @@ impl Blocked {
             Blocked::AppArmorUserns => {
                 "AppArmor gives footplate no user namespace it can use (kernel.apparmor_restrict_unprivileged_userns is 1)"
             }
-            Blocked::NoTun => "this system has no /dev/net/tun",
-            Blocked::TunClosed => "/dev/net/tun is not open to you",
-            Blocked::NoCompiler => "the check needs a C compiler (cc), and none answered",
-            Blocked::NoHeaders => {
-                "the check needs WPE WebKit's headers (wpe-platform-2.0), and pkg-config could not confirm them"
-            }
+            Blocked::Restart => "the computer needs a restart to finish a system update",
         }
     }
 }
@@ -402,15 +378,22 @@ pub enum ProofEnd {
 /// can say why: `why  <line>`.
 pub const PROOF_WHY: &str = "why  ";
 
-/// How a proof run as a child ended, from what became of it: a pass where
-/// it exited 0 in time, else the last `PROOF_WHY` line it said, else how it
-/// ended.
+/// How a proof run as a child ended, from what became of it.
 pub fn proof_ended(run: &ChildRun) -> ProofEnd {
+    match not_passed(run, "the check") {
+        None => ProofEnd::Passed,
+        Some(why) => ProofEnd::Failed(why),
+    }
+}
+
+/// Why `check`, run as a child, did not pass: None where it exited 0 in
+/// time, else the last `PROOF_WHY` line it said, else how it ended.
+fn not_passed(run: &ChildRun, check: &str) -> Option<String> {
     if run.passed() {
-        return ProofEnd::Passed;
+        return None;
     }
     if run.timed_out {
-        return ProofEnd::Failed("the check ran past its deadline and was stopped".into());
+        return Some(format!("{check} ran past its deadline and was stopped"));
     }
     let said = run
         .tail
@@ -419,12 +402,170 @@ pub fn proof_ended(run: &ChildRun) -> ProofEnd {
         .find_map(|line| line.strip_prefix(PROOF_WHY))
         .map(|why| why.trim().to_string())
         .filter(|why| !why.is_empty());
-    ProofEnd::Failed(match (said, run.status, run.signal) {
+    Some(match (said, run.status, run.signal) {
         (Some(why), _, _) => why,
-        (None, Some(status), _) => format!("the check ended with exit status {status}"),
-        (None, None, Some(signal)) => format!("the check was ended by signal {signal}"),
-        (None, None, None) => "the check ended with no word".into(),
+        (None, Some(status), _) => format!("{check} ended with exit status {status}"),
+        (None, None, Some(signal)) => format!("{check} was ended by signal {signal}"),
+        (None, None, None) => format!("{check} ended with no word"),
     })
+}
+
+/// What the layout check says as its last word where everything it asked
+/// held: `layout  <how much>`.
+pub(crate) const LAYOUT_HELD: &str = "layout  ";
+
+/// How the layout check (`footplate --page-layout`, `page::layout`) ended as
+/// a child: its last word where all it asked held, else why the proof does
+/// not pass. Exit status 0 without that word is no pass: nothing was asked.
+pub(crate) fn layout_ended(run: &ChildRun) -> Result<String, String> {
+    if let Some(why) = not_passed(run, "the layout check") {
+        return Err(why);
+    }
+    run.tail
+        .iter()
+        .rev()
+        .find(|line| line.starts_with(LAYOUT_HELD))
+        .cloned()
+        .ok_or_else(|| "the layout check ended with nothing asked".into())
+}
+
+/// What `g_type_query` said of a type, written over a buffer longer than
+/// footplate's copy of its struct.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct QueryRead {
+    pub g_type: usize,
+    pub name: String,
+    pub class_size: usize,
+    pub instance_size: usize,
+    /// Whether the buffer past the copy was left as it was.
+    pub rest_untouched: bool,
+}
+
+/// One of the structs footplate copies, as the library showed it or as
+/// footplate has it: the layout check compares the two (`struct_held`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Layout {
+    /// A struct GObject says the size of, by whose it is and its name.
+    Size(&'static str, usize),
+    /// `GTypeInfo`: what came of a type registered with it, once one object
+    /// of the type was made.
+    Info {
+        /// The `class_data` each run of `class_init` was given.
+        class_inits: Vec<usize>,
+        /// The object each run of `instance_init` was given.
+        instance_inits: Vec<usize>,
+        class_size: usize,
+        instance_size: usize,
+    },
+    /// `GTypeQuery`.
+    Query(QueryRead),
+    /// `GError`, as GLib wrote one.
+    Error {
+        domain: u32,
+        code: i32,
+        message: String,
+    },
+}
+
+impl Layout {
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Layout::Size(name, _) => name,
+            Layout::Info { .. } => "GLib's GTypeInfo",
+            Layout::Query(_) => "GLib's GTypeQuery",
+            Layout::Error { .. } => "GLib's GError",
+        }
+    }
+}
+
+/// Whether a struct is as footplate's copy has it (`have`), from what was
+/// read of the library: the layout check's failing line where it is not.
+pub(crate) fn struct_held(read: &Layout, have: &Layout) -> Result<(), String> {
+    match read == have {
+        true => Ok(()),
+        false => Err(format!(
+            "{} is laid out otherwise than footplate's copy",
+            have.name()
+        )),
+    }
+}
+
+/// An argument a slot must be reached with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Arg {
+    Pointer(usize),
+    /// A C `int`: what the register holds above its 32 bits is undefined.
+    Int(i32),
+}
+
+/// A slot a recorder was called in: its place in the class struct, in
+/// bytes, and the words it was given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Call {
+    pub at: usize,
+    pub words: [usize; 5],
+}
+
+/// Every slot footplate fills in a class of WPE's, with the public function
+/// of WPE's that calls it: what the layout check asks (`page::layout`), and
+/// all of it, which a test reads this file for.
+pub(crate) const SLOTS: [(&str, &std::ffi::CStr); 11] = [
+    ("WPEDisplayClass.connect", c"wpe_display_connect"),
+    ("WPEDisplayClass.create_view", c"wpe_view_new"),
+    ("WPEDisplayClass.get_keymap", c"wpe_display_get_keymap"),
+    (
+        "WPEDisplayClass.get_clipboard",
+        c"wpe_display_get_clipboard",
+    ),
+    (
+        "WPEDisplayClass.create_input_method_context",
+        c"wpe_input_method_context_new",
+    ),
+    ("WPEViewClass.render_buffer", c"wpe_view_render_buffer"),
+    (
+        "WPEViewClass.set_cursor_from_name",
+        c"wpe_view_set_cursor_from_name",
+    ),
+    (
+        "WPEInputMethodContextClass.get_preedit_string",
+        c"wpe_input_method_context_get_preedit_string",
+    ),
+    (
+        "WPEInputMethodContextClass.focus_out",
+        c"wpe_input_method_context_focus_out",
+    ),
+    (
+        "WPEInputMethodContextClass.set_cursor_area",
+        c"wpe_input_method_context_set_cursor_area",
+    ),
+    (
+        "WPEInputMethodContextClass.reset",
+        c"wpe_input_method_context_reset",
+    ),
+];
+
+/// Whether the function that calls `slot` reached the place footplate's copy
+/// has it at, once and with `args`, from every call the recorders noted: the
+/// layout check's failing line where it did not.
+pub(crate) fn slot_held(slot: &str, at: usize, args: &[Arg], calls: &[Call]) -> Result<(), String> {
+    let given = |call: &Call| {
+        args.iter().zip(call.words).all(|(arg, word)| match *arg {
+            Arg::Pointer(pointer) => word == pointer,
+            Arg::Int(int) => word as i32 == int,
+        })
+    };
+    match calls {
+        [call] if call.at == at && given(call) => Ok(()),
+        _ => {
+            let library = match slot.starts_with("WPE") {
+                true => "WPE",
+                false => "GLib",
+            };
+            Err(format!(
+                "this {library} calls {slot} otherwise than footplate's copy has it"
+            ))
+        }
+    }
 }
 
 /// The line the Linux proof prints for `PROVED_WPE` once it passed, ready
@@ -461,10 +602,13 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The files the hash is over, in its order, from where the loader found
-/// WebKit, libsoup and libgio and the paths WebKit was built with for
-/// `bwrap` and `xdg-dbus-proxy`.
+/// WebKit, libsoup and libgio, the folder WebKit starts its processes from
+/// (`built_folder`; where it names none, `wpe-webkit-2.0` beside the
+/// library) and the paths it was built with for `bwrap` and
+/// `xdg-dbus-proxy`. The injected bundle is beside the library either way.
 pub(crate) fn hashed_paths(
     webkit: &Path,
+    processes: Option<&Path>,
     soup: &Path,
     gio: &Path,
     bwrap: &Path,
@@ -474,11 +618,12 @@ pub(crate) fn hashed_paths(
         .parent()
         .unwrap_or(Path::new("/"))
         .join("wpe-webkit-2.0");
+    let processes = processes.unwrap_or(&beside);
     vec![
         webkit.to_path_buf(),
-        beside.join("WPEWebProcess"),
-        beside.join("WPENetworkProcess"),
-        beside.join("WPEGPUProcess"),
+        processes.join("WPEWebProcess"),
+        processes.join("WPENetworkProcess"),
+        processes.join("WPEGPUProcess"),
         beside.join("injected-bundle/libWPEInjectedBundle.so"),
         soup.to_path_buf(),
         gio.to_path_buf(),
@@ -505,21 +650,35 @@ pub(crate) fn mapped_path(maps: &str, address: usize) -> Option<PathBuf> {
     })
 }
 
+/// The absolute paths the library's bytes hold as strings of their own,
+/// which is how a path it was built with stands in them.
+fn built_strings(library: &[u8]) -> impl Iterator<Item = &str> {
+    library
+        .split(|byte| *byte == 0)
+        .filter(|text| text.starts_with(b"/") && text.iter().all(u8::is_ascii_graphic))
+        .filter_map(|text| std::str::from_utf8(text).ok())
+}
+
 /// The absolute path ending in `/<program>` that the library's bytes hold
 /// as a string of their own, which is where WebKit was built to start it
 /// (`BWRAP_EXECUTABLE`, `DBUS_PROXY_EXECUTABLE`); `/usr/bin/<program>`
 /// where they hold none.
 pub(crate) fn built_path(library: &[u8], program: &str) -> PathBuf {
     let tail = format!("/{program}");
-    library
-        .split(|byte| *byte == 0)
-        .find(|text| {
-            text.starts_with(b"/")
-                && text.ends_with(tail.as_bytes())
-                && text.iter().all(|byte| byte.is_ascii_graphic())
-        })
-        .map(|text| PathBuf::from(String::from_utf8_lossy(text).into_owned()))
+    built_strings(library)
+        .find(|text| text.ends_with(&tail))
+        .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/usr/bin").join(program))
+}
+
+/// The folder WebKit was built to start its processes from: the first
+/// absolute path the library's bytes hold as a string of their own that
+/// `holds` says has them, None where it says so of none. Arch and Debian
+/// keep them beside the library, openSUSE in `/usr/libexec`.
+pub(crate) fn built_folder(library: &[u8], holds: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    built_strings(library)
+        .map(PathBuf::from)
+        .find(|folder| holds(folder))
 }
 
 /// `ID` of an os-release file's text, unquoted; empty where it has none.
@@ -1085,7 +1244,7 @@ fn keep_tail(lines: &mut std::collections::VecDeque<String>, line: String, n: us
 /// Runs `program` with `args` as a child in a process group of its own and
 /// waits for it until `deadline`, then stops the group: a check footplate
 /// runs apart from itself, since what it tries may abort the process it
-/// runs in. The page check is one (`sandbox_failed`); a proof run on this
+/// runs in. The page check is one (`check_failed`); a proof run on this
 /// machine is another. Its output is read on threads of their own, so a
 /// child that writes much never blocks, and what WebKit's own processes
 /// hold open of its pipes after it ended is not waited for.
@@ -1173,14 +1332,62 @@ pub fn run_child(program: &Path, args: &[&str], deadline: Duration) -> std::io::
     })
 }
 
-/// Whether WebKit's sandbox could not start here, by `footplate
-/// --page-check` run as a child once a run (`run_child`), on the first
-/// call: a page view starts WebKit in footplate's own process only where it
-/// passed. The log keeps a line of it.
+/// Why the page check did not pass, as far as its child's end says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckFault {
+    /// WebKit aborted the child, as it does where its sandbox cannot start.
+    Sandbox,
+    /// The system has no library of this name, which WebKit opens to draw.
+    Missing(String),
+    /// It ended otherwise, or not in time.
+    Stopped,
+}
+
+impl CheckFault {
+    /// Why, in the words the Pages pane and the proof say.
+    pub fn words(&self) -> String {
+        match self {
+            CheckFault::Sandbox => "WebKit could not start its sandbox on this system".into(),
+            CheckFault::Missing(library) => {
+                format!("WebKit needs {library} to draw a page, and this system does not have it")
+            }
+            CheckFault::Stopped => "WebKit stopped when footplate tried it on this system".into(),
+        }
+    }
+}
+
+/// What the page check run as a child failed of, None where it passed. The
+/// loader's line for a library it cannot open is read before the signal,
+/// since it names the cause; its words are the C library's, so in another
+/// language than English it says nothing here.
+pub fn check_fault(run: &ChildRun) -> Option<CheckFault> {
+    if run.passed() {
+        return None;
+    }
+    let missing = run.tail.iter().rev().find_map(|line| {
+        let (before, _) = line.split_once(": cannot open shared object file")?;
+        let name = before.split_whitespace().last()?.rsplit('/').next()?;
+        // The name goes into a sentence of the window's: only what a
+        // library's name is made of.
+        let plain = |c: char| c.is_ascii_alphanumeric() || "._+-".contains(c);
+        (!name.is_empty() && name.chars().all(plain)).then(|| name.to_string())
+    });
+    Some(match (missing, run.signal) {
+        (Some(library), _) => CheckFault::Missing(library),
+        // SIGABRT, by its number: libc is no dependency on Windows.
+        (None, Some(6)) => CheckFault::Sandbox,
+        (None, _) => CheckFault::Stopped,
+    })
+}
+
+/// Why WebKit cannot draw here, by `footplate --page-check` run as a child
+/// once a run (`run_child`), on the first call: a page view starts WebKit in
+/// footplate's own process only where it passed, which is None. The log
+/// keeps a line of it.
 #[cfg(target_os = "linux")]
-pub fn sandbox_failed() -> bool {
-    static FAILED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FAILED.get_or_init(|| {
+pub fn check_failed() -> Option<&'static CheckFault> {
+    static FAILED: std::sync::OnceLock<Option<CheckFault>> = std::sync::OnceLock::new();
+    let fault = FAILED.get_or_init(|| {
         let run =
             std::env::current_exe().and_then(|exe| run_child(&exe, &[PAGE_CHECK], CHECK_DEADLINE));
         let line = match &run {
@@ -1195,8 +1402,12 @@ pub fn sandbox_failed() -> bool {
         );
         #[cfg(test)]
         let _ = line;
-        !run.is_ok_and(|run| run.passed())
-    })
+        match run {
+            Ok(run) => check_fault(&run),
+            Err(_) => Some(CheckFault::Stopped),
+        }
+    });
+    fault.as_ref()
 }
 
 /// The flag that runs the Linux page cage's proof in place of the window
@@ -1206,20 +1417,15 @@ pub fn sandbox_failed() -> bool {
 /// `--keep` naming the folder a pass is kept in.
 pub const PAGE_PROOF: &str = "--page-proof";
 
-/// The flag that prints the sizes and offsets of footplate's copies of
-/// WPE's structs (`page::layout`), for the proof's layout check.
+/// The flag that runs the proof's layout check (`page::layout`): whether the
+/// installed WPE has its structs where footplate's copies have them.
 pub const PAGE_LAYOUT: &str = "--page-layout";
 
-/// How long the proof may take before it counts as failed: it compiles the
-/// layout check, draws the fixture, drives its links and waits for what is
-/// late, about a minute on a laptop.
+/// How long the proof may take before it counts as failed: it asks WPE for
+/// its layout, draws the fixture, drives its links and waits for what is
+/// late, about 20 seconds on a laptop.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) const PROOF_DEADLINE: Duration = Duration::from_secs(300);
-
-/// How long each preflight tool may take to answer before the proof says
-/// it cannot run. These checks happen before the proof child is started.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-const PROOF_TOOL_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Where the proof footplate runs on this system stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1232,35 +1438,28 @@ pub enum Proving {
 #[cfg(target_os = "linux")]
 pub fn proof_read() -> ProofRead {
     let sysctl = |path: &str| std::fs::read_to_string(path).ok();
-    let tun = match std::path::Path::new("/dev/net/tun").exists() {
-        false => Tun::Missing,
-        // SAFETY: a C path; access asks with the real ids, which are the
-        // person's.
-        true => match unsafe { libc::access(c"/dev/net/tun".as_ptr(), libc::R_OK | libc::W_OK) } {
-            0 => Tun::Open,
-            _ => Tun::Closed,
-        },
+    // Of no protocol, so that it hears nothing where it opens, and closed at
+    // once.
+    // SAFETY: a plain socket.
+    let asked = unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
+    let errno = match asked {
+        -1 => std::io::Error::last_os_error().raw_os_error(),
+        fd => {
+            // SAFETY: the descriptor just made, held nowhere else.
+            unsafe { libc::close(fd) };
+            None
+        }
     };
+    let modules = Path::new("/lib/modules");
+    let modules_gone = modules.is_dir()
+        && sysctl("/proc/sys/kernel/osrelease")
+            .is_some_and(|release| !modules.join(release.trim()).is_dir());
     ProofRead {
         userns_clone: sysctl("/proc/sys/kernel/unprivileged_userns_clone"),
         max_user_namespaces: sysctl("/proc/sys/user/max_user_namespaces"),
         apparmor_userns: sysctl("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"),
-        tun,
-        compiler: tool_answers(Path::new("cc"), &["--version"], PROOF_TOOL_DEADLINE),
-        headers: tool_answers(
-            Path::new("pkg-config"),
-            &["--exists", "wpe-platform-2.0"],
-            PROOF_TOOL_DEADLINE,
-        ),
+        restart: packet_gone(errno, modules_gone),
     }
-}
-
-/// Whether a tool answers successfully within `deadline`, in a child that
-/// cannot hold footplate's proof thread open (`run_child`).
-#[cfg(unix)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn tool_answers(program: &Path, args: &[&str], deadline: Duration) -> bool {
-    run_child(program, args, deadline).is_ok_and(|run| run.passed())
 }
 
 /// The proof on this system, run once a run: the first call starts it on a
@@ -1485,10 +1684,18 @@ mod system {
         let soup = at(c"soup_session_new")?;
         let gio = at(c"g_simple_proxy_resolver_new")?;
         let bytes = std::fs::read(&webkit).ok()?;
+        let processes = built_folder(&bytes, |folder| folder.join("WPEWebProcess").is_file());
         let bwrap = built_path(&bytes, "bwrap");
         let dbus_proxy = built_path(&bytes, "xdg-dbus-proxy");
         drop(bytes);
-        build_hash(&hashed_paths(&webkit, &soup, &gio, &bwrap, &dbus_proxy))
+        build_hash(&hashed_paths(
+            &webkit,
+            processes.as_deref(),
+            &soup,
+            &gio,
+            &bwrap,
+            &dbus_proxy,
+        ))
     }
 }
 
@@ -1505,14 +1712,15 @@ mod system {
 #[allow(dead_code)]
 pub mod page {
     use super::system::Library;
-    use super::{Ask, Decision, Event, Frame, Policy, Size};
+    use super::{Arg, Ask, Call, Decision, Event, Frame, Layout, Policy, QueryRead, Size};
     use crate::webview::Cage;
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+    use std::mem::{offset_of, size_of};
     use std::net::TcpListener;
     use std::rc::Rc;
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
     use std::time::{Duration, Instant};
 
     type Ptr = *mut c_void;
@@ -1523,8 +1731,8 @@ pub mod page {
     // GLib 2.90's `GObject` and `GObjectClass` and WPE 2.54's class
     // structs (`WPEDisplay.h`, `WPEView.h`, `WPEToplevel.h`). A wrong one
     // is memory corruption, so `register` refuses where GObject's own sizes
-    // of the parents differ from these, and the Linux proof (L3) compiles a
-    // check of every offset against the installed headers. Most of their
+    // of the parents differ from these, and the Linux proof asks the library
+    // itself where each slot filled here stands (`layout`). Most of their
     // fields are never read here: they are there to stand where C has them.
 
     #[repr(C)]
@@ -1640,7 +1848,7 @@ pub mod page {
         class_data: *const c_void,
         instance_size: u16,
         n_preallocs: u16,
-        instance_init: Slot,
+        instance_init: Option<unsafe extern "C" fn(Ptr, Ptr)>,
         value_table: *const c_void,
     }
 
@@ -3620,7 +3828,7 @@ pub mod page {
             return 2;
         };
         println!("{}", super::found_line(super::here()));
-        if super::sandbox_failed() {
+        if super::check_failed().is_some() {
             println!("the page check failed: no page is drawn, and footplate goes on");
             return 1;
         }
@@ -3705,109 +3913,446 @@ pub mod page {
         0
     }
 
-    /// `footplate --page-layout`: the sizes and offsets of footplate's
-    /// copies of GObject's and WPE's structs, and GObject's own sizes of
-    /// WPE's types, one per line, in the order and words
-    /// `scripts/page-layout.c` prints them from the installed headers. The
-    /// Linux proof compares the two (`cage_proof`), and fails where they
-    /// differ.
-    pub fn layout() -> Result<String, String> {
-        use std::mem::{offset_of, size_of};
+    /// Every call the recorders took since this was last emptied.
+    static CALLED: Mutex<Vec<Call>> = Mutex::new(Vec::new());
+
+    fn called() -> MutexGuard<'static, Vec<Call>> {
+        CALLED.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What stands in a slot to note that it was called: five words, as many
+    /// as any slot footplate fills takes, and an empty answer. One that is
+    /// called with fewer notes what the registers held.
+    type Recorder = unsafe extern "C" fn(usize, usize, usize, usize, usize) -> usize;
+
+    /// The recorder of the slot `WORD` words into its class struct.
+    unsafe extern "C" fn recorder<const WORD: usize>(
+        a: usize,
+        b: usize,
+        c: usize,
+        d: usize,
+        e: usize,
+    ) -> usize {
+        called().push(Call {
+            at: WORD * size_of::<Ptr>(),
+            words: [a, b, c, d, e],
+        });
+        0
+    }
+
+    /// Where a class of WPE's starts its own slots, in words.
+    const OWN_SLOTS: usize = size_of::<GObjectClass>() / size_of::<Ptr>();
+
+    macro_rules! recorders {
+        ($($n:literal)*) => { [$(recorder::<{ OWN_SLOTS + $n }> as Recorder),*] };
+    }
+
+    const RECORDERS_HAD: usize = 45;
+
+    /// One for each slot of the widest class past `GObjectClass`, its padding
+    /// among them.
+    static RECORDERS: [Recorder; RECORDERS_HAD] = recorders!(
+        0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22
+        23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44
+    );
+
+    /// The class of a type registered with `C`'s size: a recorder in every
+    /// slot past `GObjectClass`.
+    unsafe extern "C" fn record_class_init<C>(class: Ptr, _: Ptr) {
+        let own = const {
+            let own = size_of::<C>() / size_of::<Ptr>() - OWN_SLOTS;
+            assert!(own <= RECORDERS_HAD, "a slot has no recorder");
+            own
+        };
+        for (n, recorder) in RECORDERS.iter().take(own).enumerate() {
+            // SAFETY: a slot of the class, which `register` found to be C's
+            // size.
+            unsafe { class.cast::<Recorder>().add(OWN_SLOTS + n).write(*recorder) };
+        }
+    }
+
+    /// What the type of the layout check's own was initialized with: the
+    /// data of each `class_init`, and the object of each `instance_init`.
+    static CLASS_INITS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    static INSTANCE_INITS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+    unsafe extern "C" fn asked_class_init(class: Ptr, data: Ptr) {
+        const CONSTRUCTED: usize = offset_of!(GObjectClass, constructed) / size_of::<Ptr>();
+        CLASS_INITS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(data as usize);
+        // SAFETY: the class of the type registered with more than
+        // `GObjectClass`'s size.
+        unsafe {
+            class
+                .cast::<Recorder>()
+                .add(CONSTRUCTED)
+                .write(recorder::<CONSTRUCTED>)
+        };
+    }
+
+    unsafe extern "C" fn asked_instance_init(instance: Ptr, _: Ptr) {
+        INSTANCE_INITS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(instance as usize);
+    }
+
+    /// What `g_type_query` says of a type, over a buffer longer than
+    /// footplate's copy of its struct: a longer one of GLib's overwrites
+    /// nothing else, and is seen.
+    fn queried(api: &Api, asked: GType) -> QueryRead {
+        const PATTERN: u8 = 0xa5;
+        #[repr(C)]
+        struct Over {
+            copy: GTypeQuery,
+            rest: [u8; 64],
+        }
+        let mut over = std::mem::MaybeUninit::<Over>::uninit();
+        // SAFETY: every byte is written before the query is, and any bytes
+        // are a value of `Over`, which holds numbers and a raw pointer.
+        let over = unsafe {
+            over.as_mut_ptr().write_bytes(PATTERN, 1);
+            (api.g_type_query)(asked, over.as_mut_ptr().cast());
+            over.assume_init()
+        };
+        QueryRead {
+            g_type: over.copy.g_type,
+            // The name's pointer is followed only where the type was
+            // answered.
+            name: match over.copy.g_type == asked {
+                true => text(over.copy.type_name),
+                false => String::new(),
+            },
+            class_size: over.copy.class_size as usize,
+            instance_size: over.copy.instance_size as usize,
+            rest_untouched: over.rest == [PATTERN; 64],
+        }
+    }
+
+    /// `footplate --page-layout`, the proof's layout check: a line for each
+    /// thing asked, and 0 where every one held, which its last line says
+    /// (`LAYOUT_HELD`). 1 where one did not, with its failing line last. Run
+    /// as a child (`cage_proof`), since a slot that is elsewhere may crash
+    /// it. A debug build's `--changed-over` has footplate's `render_buffer`
+    /// and `set_cursor_from_name` change places, to show it fail.
+    pub fn layout(args: &[String]) -> i32 {
+        let changed_over = cfg!(debug_assertions) && args.iter().any(|a| a == CHANGED_OVER);
+        match ask_layout(changed_over) {
+            Ok(asked) => {
+                println!(
+                    "{}{asked} things asked of this WPE and its GLib, each as footplate's copies have it",
+                    super::LAYOUT_HELD
+                );
+                0
+            }
+            Err(why) => {
+                println!("{}{why}", super::PROOF_WHY);
+                1
+            }
+        }
+    }
+
+    /// The layout check's break (`layout`).
+    pub const CHANGED_OVER: &str = "--changed-over";
+
+    /// Asks the installed library, with no header of its: GLib for its own
+    /// structs, by a type of footplate's registered and read back, and WPE
+    /// for its class structs, by a subclass of each with a recorder in every
+    /// slot, whose public functions (`SLOTS`) must each reach the slot
+    /// footplate's copy has. How many things were asked, or the failing line
+    /// of the first that did not hold.
+    fn ask_layout(changed_over: bool) -> Result<usize, String> {
+        const WORD: usize = size_of::<Ptr>();
+        // `G_TYPE_OBJECT`: a fundamental type's number, in every GLib 2.
+        const G_TYPE_OBJECT: GType = 20 << 2;
+        static CLASS_DATA: u8 = 0;
         let api = api()?;
-        let queried = |parent: GType| {
-            let mut query = GTypeQuery {
-                g_type: 0,
-                type_name: std::ptr::null(),
+        let mut asked = 0;
+        let mut held = |read: Layout, have: Layout| {
+            super::struct_held(&read, &have).inspect_err(|_| {
+                println!("read   {read:?}, where footplate has {have:?}");
+            })?;
+            asked += 1;
+            match read {
+                Layout::Size(name, bytes) => println!("asked  {name} {bytes}"),
+                read => println!("asked  {}", read.name()),
+            }
+            Ok::<(), String>(())
+        };
+
+        // A type of footplate's own, of sizes no other type has.
+        let class_size = size_of::<GObjectClass>() + 2 * WORD;
+        let instance_size = size_of::<GObject>() + 3 * WORD;
+        let class_data = &raw const CLASS_DATA;
+        let info = GTypeInfo {
+            class_size: class_size as u16,
+            base_init: None,
+            base_finalize: None,
+            class_init: Some(asked_class_init),
+            class_finalize: None,
+            class_data: class_data.cast(),
+            instance_size: instance_size as u16,
+            n_preallocs: 0,
+            instance_init: Some(asked_instance_init),
+            value_table: std::ptr::null(),
+        };
+        let name = c"FootplateAsked";
+        // SAFETY: GObject's own type as the parent, and an info that
+        // outlives the call.
+        let own = unsafe { (api.g_type_register_static)(G_TYPE_OBJECT, name.as_ptr(), &info, 0) };
+        let made =
+            |inits: &Mutex<Vec<usize>>| inits.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let info_have = |object: usize| Layout::Info {
+            class_inits: vec![class_data as usize],
+            instance_inits: vec![object],
+            class_size,
+            instance_size,
+        };
+        if own == 0 {
+            let read = Layout::Info {
+                class_inits: made(&CLASS_INITS),
+                instance_inits: made(&INSTANCE_INITS),
                 class_size: 0,
                 instance_size: 0,
             };
-            // SAFETY: a type of WPE's, and a query struct to fill.
-            unsafe { (api.g_type_query)(parent, &mut query) };
-            query
+            held(read, info_have(0))?;
+        }
+        let query = queried(api, own);
+        held(
+            Layout::Query(query.clone()),
+            Layout::Query(QueryRead {
+                g_type: own,
+                name: text(name.as_ptr()),
+                class_size,
+                instance_size,
+                rest_untouched: true,
+            }),
+        )?;
+        let object = queried(api, G_TYPE_OBJECT);
+        for (name, read, have) in [
+            ("GLib's GObject", object.instance_size, size_of::<GObject>()),
+            (
+                "GLib's GObjectClass",
+                object.class_size,
+                size_of::<GObjectClass>(),
+            ),
+        ] {
+            held(Layout::Size(name, read), Layout::Size(name, have))?;
+        }
+        called().clear();
+        // SAFETY: the type just registered, with no property named.
+        let object = unsafe { (api.g_object_new)(own, std::ptr::null::<c_char>()) } as usize;
+        held(
+            Layout::Info {
+                class_inits: made(&CLASS_INITS),
+                instance_inits: made(&INSTANCE_INITS),
+                class_size: query.class_size,
+                instance_size: query.instance_size,
+            },
+            info_have(object),
+        )?;
+        let constructed = called().clone();
+        let mut error: *mut GError = std::ptr::null_mut();
+        // SAFETY: GLib writes a new error where there is none, and its
+        // message is a C string.
+        let read = unsafe {
+            (api.g_set_error_literal)(&mut error, 7, 11, c"footplate".as_ptr());
+            Layout::Error {
+                domain: (*error).domain,
+                code: (*error).code,
+                message: text((*error).message),
+            }
         };
+        held(
+            read,
+            Layout::Error {
+                domain: 7,
+                code: 11,
+                message: "footplate".into(),
+            },
+        )?;
+
         // SAFETY: WPE's own type functions.
         let (display, view, toplevel, input) = unsafe {
             (
-                queried((api.wpe_display_get_type)()),
-                queried((api.wpe_view_get_type)()),
-                queried((api.wpe_toplevel_get_type)()),
-                queried((api.wpe_input_method_context_get_type)()),
+                (api.wpe_display_get_type)(),
+                (api.wpe_view_get_type)(),
+                (api.wpe_toplevel_get_type)(),
+                (api.wpe_input_method_context_get_type)(),
             )
         };
-        let lines = [
-            ("GObject size", size_of::<GObject>()),
-            ("GObjectClass size", size_of::<GObjectClass>()),
+        for (name, of, have) in [
             (
-                "GObjectClass.constructed",
-                offset_of!(GObjectClass, constructed),
+                "WPE's WPEDisplayClass",
+                display,
+                size_of::<WpeDisplayClass>(),
             ),
-            ("GTypeInfo size", size_of::<GTypeInfo>()),
-            ("GTypeInfo.class_init", offset_of!(GTypeInfo, class_init)),
+            ("WPE's WPEViewClass", view, size_of::<WpeViewClass>()),
             (
-                "GTypeInfo.instance_size",
-                offset_of!(GTypeInfo, instance_size),
-            ),
-            ("GTypeInfo.value_table", offset_of!(GTypeInfo, value_table)),
-            ("GTypeQuery size", size_of::<GTypeQuery>()),
-            (
-                "GTypeQuery.instance_size",
-                offset_of!(GTypeQuery, instance_size),
-            ),
-            ("GError.message", offset_of!(GError, message)),
-            ("WPEDisplayClass size", size_of::<WpeDisplayClass>()),
-            ("WPEDisplayClass class_size", display.class_size as usize),
-            ("WPEDisplay instance_size", display.instance_size as usize),
-            (
-                "WPEDisplayClass.connect",
-                offset_of!(WpeDisplayClass, connect),
+                "WPE's WPEToplevelClass",
+                toplevel,
+                size_of::<WpeToplevelClass>(),
             ),
             (
-                "WPEDisplayClass.create_view",
-                offset_of!(WpeDisplayClass, create_view),
-            ),
-            (
-                "WPEDisplayClass.get_keymap",
-                offset_of!(WpeDisplayClass, get_keymap),
-            ),
-            (
-                "WPEDisplayClass.get_clipboard",
-                offset_of!(WpeDisplayClass, get_clipboard),
-            ),
-            (
-                "WPEDisplayClass.create_input_method_context",
-                offset_of!(WpeDisplayClass, create_input_method_context),
-            ),
-            ("WPEViewClass size", size_of::<WpeViewClass>()),
-            ("WPEViewClass class_size", view.class_size as usize),
-            ("WPEView instance_size", view.instance_size as usize),
-            (
-                "WPEViewClass.render_buffer",
-                offset_of!(WpeViewClass, render_buffer),
-            ),
-            (
-                "WPEViewClass.set_cursor_from_name",
-                offset_of!(WpeViewClass, set_cursor_from_name),
-            ),
-            ("WPEToplevelClass size", size_of::<WpeToplevelClass>()),
-            ("WPEToplevelClass class_size", toplevel.class_size as usize),
-            ("WPEToplevel instance_size", toplevel.instance_size as usize),
-            (
-                "WPEInputMethodContextClass size",
+                "WPE's WPEInputMethodContextClass",
+                input,
                 size_of::<WpeInputMethodContextClass>(),
             ),
-            (
-                "WPEInputMethodContextClass class_size",
-                input.class_size as usize,
-            ),
-            (
-                "WPEInputMethodContext instance_size",
-                input.instance_size as usize,
-            ),
-        ];
-        Ok(lines
-            .iter()
-            .map(|(what, n)| format!("{what} {n}\n"))
-            .collect())
+        ] {
+            let read = queried(api, of).class_size;
+            held(Layout::Size(name, read), Layout::Size(name, have))?;
+        }
+        let display = register(
+            api,
+            display,
+            c"AskedDisplay",
+            size_of::<WpeDisplayClass>(),
+            record_class_init::<WpeDisplayClass>,
+        )?;
+        let view = register(
+            api,
+            view,
+            c"AskedView",
+            size_of::<WpeViewClass>(),
+            record_class_init::<WpeViewClass>,
+        )?;
+        // footplate fills no slot of a toplevel's: registering is all it does.
+        register(
+            api,
+            toplevel,
+            c"AskedToplevel",
+            size_of::<WpeToplevelClass>(),
+            record_class_init::<WpeToplevelClass>,
+        )?;
+        let input = register(
+            api,
+            input,
+            c"AskedInputMethodContext",
+            size_of::<WpeInputMethodContextClass>(),
+            record_class_init::<WpeInputMethodContextClass>,
+        )?;
+
+        let mut reached = |slot: &str, at: usize, args: &[Arg], calls: &[Call]| {
+            super::slot_held(slot, at, args, calls).inspect_err(|_| {
+                println!("read   {calls:?}, where footplate has {slot} at {at} with {args:?}");
+            })?;
+            asked += 1;
+            println!("asked  {slot} {at}");
+            Ok::<(), String>(())
+        };
+        reached(
+            "GObjectClass.constructed",
+            offset_of!(GObjectClass, constructed),
+            &[Arg::Pointer(object)],
+            &constructed,
+        )?;
+
+        let library = Library::open(c"libWPEWebKit-2.0.so.1")
+            .ok_or_else(|| format!("{} did not open", super::LIBRARY))?;
+        let find = |name: &CStr| {
+            library
+                .symbol(name)
+                .ok_or_else(|| format!("WPE WebKit has no {}", name.to_string_lossy()))
+        };
+        let none = std::ptr::null::<c_char>();
+        let pixels = [0u8; 16];
+        // SAFETY: the types just registered, each with the one property its
+        // parent is constructed with, and WPE's constructor of a buffer of
+        // two by two pixels, as its header has it.
+        let (display, view, input, buffer) = unsafe {
+            let display = (api.g_object_new)(display, none);
+            let view = (api.g_object_new)(view, c"display".as_ptr(), display, none);
+            let input = (api.g_object_new)(input, c"view".as_ptr(), view, none);
+            let shm_new = std::mem::transmute::<
+                Ptr,
+                unsafe extern "C" fn(Ptr, c_int, c_int, c_uint, Ptr, c_uint) -> Ptr,
+            >(find(c"wpe_buffer_shm_new")?);
+            let bytes = (api.g_bytes_new)(pixels.as_ptr().cast(), pixels.len());
+            let buffer = shm_new(display, 2, 2, PIXEL_FORMAT_ARGB8888, bytes, 8);
+            (display, view, input, buffer)
+        };
+        let [display, view, input, buffer] =
+            [display, view, input, buffer].map(|made| Arg::Pointer(made as usize));
+        // What a slot would write its answer to, and what it reads.
+        let mut out = [0usize; 3];
+        let [first, second, third] = out.each_mut().map(|o| Arg::Pointer(&raw mut *o as usize));
+        let damage: [c_int; 4] = [0, 0, 2, 2];
+        let damage = Arg::Pointer(damage.as_ptr() as usize);
+        let cursor = Arg::Pointer(c"pointer".as_ptr() as usize);
+        for (slot, function) in super::SLOTS {
+            // Where the copy has the slot, and what its function is given.
+            let (at, given) = match slot {
+                "WPEDisplayClass.connect" => {
+                    (offset_of!(WpeDisplayClass, connect), vec![display, first])
+                }
+                "WPEDisplayClass.create_view" => {
+                    (offset_of!(WpeDisplayClass, create_view), vec![display])
+                }
+                "WPEDisplayClass.get_keymap" => {
+                    (offset_of!(WpeDisplayClass, get_keymap), vec![display])
+                }
+                "WPEDisplayClass.get_clipboard" => {
+                    (offset_of!(WpeDisplayClass, get_clipboard), vec![display])
+                }
+                "WPEDisplayClass.create_input_method_context" => (
+                    offset_of!(WpeDisplayClass, create_input_method_context),
+                    vec![view],
+                ),
+                "WPEViewClass.render_buffer" => (
+                    match changed_over {
+                        true => offset_of!(WpeViewClass, set_cursor_from_name),
+                        false => offset_of!(WpeViewClass, render_buffer),
+                    },
+                    vec![view, buffer, damage, Arg::Int(1), first],
+                ),
+                "WPEViewClass.set_cursor_from_name" => (
+                    match changed_over {
+                        true => offset_of!(WpeViewClass, render_buffer),
+                        false => offset_of!(WpeViewClass, set_cursor_from_name),
+                    },
+                    vec![view, cursor],
+                ),
+                "WPEInputMethodContextClass.get_preedit_string" => (
+                    offset_of!(WpeInputMethodContextClass, get_preedit_string),
+                    vec![input, first, second, third],
+                ),
+                "WPEInputMethodContextClass.focus_out" => (
+                    offset_of!(WpeInputMethodContextClass, focus_out),
+                    vec![input],
+                ),
+                "WPEInputMethodContextClass.set_cursor_area" => (
+                    offset_of!(WpeInputMethodContextClass, set_cursor_area),
+                    vec![input, Arg::Int(3), Arg::Int(5), Arg::Int(7), Arg::Int(9)],
+                ),
+                "WPEInputMethodContextClass.reset" => {
+                    (offset_of!(WpeInputMethodContextClass, reset), vec![input])
+                }
+                other => return Err(format!("the layout check does not know how to ask {other}")),
+            };
+            // The one function that hands on more than it is given: the
+            // view's display first.
+            let args = match slot {
+                "WPEDisplayClass.create_input_method_context" => vec![display, view],
+                _ => given.clone(),
+            };
+            let mut words = [0usize; 5];
+            for (word, arg) in words.iter_mut().zip(&given) {
+                *word = match *arg {
+                    Arg::Pointer(pointer) => pointer,
+                    Arg::Int(int) => int as u32 as usize,
+                };
+            }
+            let [a, b, c, d, e] = words;
+            called().clear();
+            // SAFETY: a public function of WPE's that takes these words, each
+            // in a register of its own; it reads no more than it takes.
+            unsafe { std::mem::transmute::<Ptr, Recorder>(find(function)?)(a, b, c, d, e) };
+            let calls = called().clone();
+            reached(slot, at, &args, &calls)?;
+        }
+        Ok(asked)
     }
 
     #[cfg(test)]
@@ -3852,14 +4397,21 @@ pub mod page {
 mod tests {
     use super::*;
 
-    fn stand_ins(dir: &Path) -> Vec<PathBuf> {
+    /// The nine files as stand-ins under `dir`, the processes beside the
+    /// library or in `folder`.
+    fn stand_ins(dir: &Path, folder: Option<&str>) -> Vec<PathBuf> {
         let lib = dir.join("lib");
         let bin = dir.join("bin");
+        let processes = folder.map(|folder| dir.join(folder));
         std::fs::create_dir_all(lib.join("wpe-webkit-2.0/injected-bundle")).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
+        if let Some(processes) = &processes {
+            std::fs::create_dir_all(processes).unwrap();
+        }
         let webkit = lib.join(LIBRARY);
         let paths = hashed_paths(
             &webkit,
+            processes.as_deref(),
             &lib.join("libsoup-3.0.so.0"),
             &lib.join("libgio-2.0.so.0"),
             &bin.join("bwrap"),
@@ -3874,7 +4426,7 @@ mod tests {
     #[test]
     fn the_build_hash_names_the_files_bytes_and_none_where_one_is_missing() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = stand_ins(dir.path());
+        let paths = stand_ins(dir.path(), None);
         assert_eq!(paths.len(), 9);
         assert!(paths.iter().any(|p| p.ends_with("bin/xdg-dbus-proxy")));
         assert!(
@@ -3887,7 +4439,42 @@ mod tests {
         // The same bytes, the same hash; and elsewhere too.
         assert_eq!(build_hash(&paths).as_deref(), Some(first.as_str()));
         let other = tempfile::tempdir().unwrap();
-        assert_eq!(build_hash(&stand_ins(other.path())), Some(first.clone()));
+        assert_eq!(
+            build_hash(&stand_ins(other.path(), None)),
+            Some(first.clone())
+        );
+        // Where the processes are in a folder of libexec, as openSUSE has
+        // them, they are read there and the bundle still beside the library,
+        // the nine in the same order: the same bytes are the same build.
+        let names = |paths: &[PathBuf]| -> Vec<String> {
+            paths
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        let order = [
+            LIBRARY,
+            "WPEWebProcess",
+            "WPENetworkProcess",
+            "WPEGPUProcess",
+            "libWPEInjectedBundle.so",
+            "libsoup-3.0.so.0",
+            "libgio-2.0.so.0",
+            "bwrap",
+            "xdg-dbus-proxy",
+        ];
+        let suse = tempfile::tempdir().unwrap();
+        let moved = stand_ins(suse.path(), Some("libexec/libWPEWebKit-2_0-1"));
+        assert_eq!(names(&paths), order);
+        assert_eq!(names(&moved), order);
+        for path in &moved[1..4] {
+            assert_eq!(
+                path.parent(),
+                Some(suse.path().join("libexec/libWPEWebKit-2_0-1").as_path())
+            );
+        }
+        assert!(moved[4].ends_with("lib/wpe-webkit-2.0/injected-bundle/libWPEInjectedBundle.so"));
+        assert_eq!(build_hash(&moved), Some(first.clone()));
         // One changed byte of any of them, xdg-dbus-proxy's among them,
         // names another build.
         for path in &paths {
@@ -4095,20 +4682,16 @@ mod tests {
 
     #[test]
     fn a_proof_is_named_by_every_part_of_it() {
-        let whole = proof_hash_of("fixture", "layout", &["a", "b"], "0.30.0");
+        let whole = proof_hash_of("fixture", &["a", "b"], "0.30.0");
         assert_eq!(whole.len(), 64);
-        assert_eq!(
-            whole,
-            proof_hash_of("fixture", "layout", &["a", "b"], "0.30.0")
-        );
+        assert_eq!(whole, proof_hash_of("fixture", &["a", "b"], "0.30.0"));
         for other in [
-            proof_hash_of("fixture!", "layout", &["a", "b"], "0.30.0"),
-            proof_hash_of("fixture", "layout!", &["a", "b"], "0.30.0"),
-            proof_hash_of("fixture", "layout", &["a", "c"], "0.30.0"),
-            proof_hash_of("fixture", "layout", &["a"], "0.30.0"),
-            proof_hash_of("fixture", "layout", &["a", "b"], "0.30.1"),
+            proof_hash_of("fixture!", &["a", "b"], "0.30.0"),
+            proof_hash_of("fixture", &["a", "c"], "0.30.0"),
+            proof_hash_of("fixture", &["a"], "0.30.0"),
+            proof_hash_of("fixture", &["a", "b"], "0.30.1"),
             // An edge moved between two parts is another proof.
-            proof_hash_of("fixturel", "ayout", &["a", "b"], "0.30.0"),
+            proof_hash_of("fixturea", &["", "b"], "0.30.0"),
         ] {
             assert_ne!(whole, other);
         }
@@ -4121,19 +4704,16 @@ mod tests {
             userns_clone: Some("1\n".into()),
             max_user_namespaces: Some("63429\n".into()),
             apparmor_userns: Some("0\n".into()),
-            tun: Tun::Open,
-            compiler: true,
-            headers: true,
+            restart: false,
         };
         let with = |change: &dyn Fn(&mut ProofRead)| {
             let mut read = open.clone();
             change(&mut read);
             proof_blocked(&read)
         };
-        let table: [(&str, Option<Blocked>); 12] = [
+        let table: [(&str, Option<Blocked>); 8] = [
             ("all there", with(&|_| {})),
-            // The three expected to fail (read, not measured).
-            ("tun 0600", with(&|r| r.tun = Tun::Closed)),
+            // The two expected to fail (read, not measured).
             (
                 "userns_clone 0",
                 with(&|r| r.userns_clone = Some("0\n".into())),
@@ -4142,13 +4722,10 @@ mod tests {
                 "apparmor 1",
                 with(&|r| r.apparmor_userns = Some("1\n".into())),
             ),
-            ("no tun", with(&|r| r.tun = Tun::Missing)),
             (
                 "no namespaces",
                 with(&|r| r.max_user_namespaces = Some("0".into())),
             ),
-            ("no cc", with(&|r| r.compiler = false)),
-            ("no headers", with(&|r| r.headers = false)),
             // A kernel with neither switch is no refusal.
             (
                 "no switches",
@@ -4157,60 +4734,71 @@ mod tests {
                     r.apparmor_userns = None;
                 }),
             ),
-            // The kernel first, then the device, then the tools.
+            // The namespace's switches first, then the packet sockets.
+            ("restart", with(&|r| r.restart = true)),
             (
-                "kernel and tun",
+                "kernel and restart",
                 with(&|r| {
                     r.userns_clone = Some("0".into());
-                    r.tun = Tun::Closed;
-                    r.compiler = false;
+                    r.restart = true;
                 }),
             ),
             (
-                "apparmor and tun",
+                "apparmor and restart",
                 with(&|r| {
                     r.apparmor_userns = Some("1".into());
-                    r.tun = Tun::Missing;
-                }),
-            ),
-            (
-                "tun and cc",
-                with(&|r| {
-                    r.tun = Tun::Closed;
-                    r.headers = false;
+                    r.restart = true;
                 }),
             ),
         ];
         let want = [
             None,
-            Some(Blocked::TunClosed),
             Some(Blocked::UsernsOff),
             Some(Blocked::AppArmorUserns),
-            Some(Blocked::NoTun),
             Some(Blocked::UsernsOff),
-            Some(Blocked::NoCompiler),
-            Some(Blocked::NoHeaders),
             None,
+            Some(Blocked::Restart),
             Some(Blocked::UsernsOff),
             Some(Blocked::AppArmorUserns),
-            Some(Blocked::TunClosed),
         ];
         for ((case, got), want) in table.into_iter().zip(want) {
             assert_eq!(got, want, "{case}");
         }
         // One sentence each, and each says what was read.
         for (blocked, says) in [
-            (Blocked::TunClosed, "/dev/net/tun is not open to you"),
             (Blocked::UsernsOff, "kernel.unprivileged_userns_clone"),
             (
                 Blocked::AppArmorUserns,
                 "kernel.apparmor_restrict_unprivileged_userns is 1",
             ),
-            (Blocked::NoTun, "no /dev/net/tun"),
-            (Blocked::NoCompiler, "C compiler (cc)"),
-            (Blocked::NoHeaders, "wpe-platform-2.0"),
+            (
+                Blocked::Restart,
+                "the computer needs a restart to finish a system update",
+            ),
         ] {
             assert!(blocked.words().contains(says), "{blocked:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lost_packet_sockets_are_read_from_how_asking_for_one_ended() {
+        for (errno, modules_gone, want) in [
+            (Some(libc::EAFNOSUPPORT), true, true),
+            // The modules there, or kept where footplate does not look, and
+            // still none: the proof runs and says its own line.
+            (Some(libc::EAFNOSUPPORT), false, false),
+            // An ordinary user's answer where the kernel has them.
+            (Some(libc::EPERM), false, false),
+            (Some(libc::EPERM), true, false),
+            (None, false, false),
+            (None, true, false),
+        ] {
+            assert_eq!(
+                packet_gone(errno, modules_gone),
+                want,
+                "{errno:?} {modules_gone}"
+            );
         }
     }
 
@@ -4257,6 +4845,269 @@ mod tests {
             proof_ended(&run(Some(1), None, false, &["why    "])),
             failed("the check ended with exit status 1")
         );
+        // The layout check's own end, which the proof passes on: its word
+        // that everything held, and nothing less.
+        for (ran, want) in [
+            (
+                run(Some(0), None, false, &["asked  a", "layout  21 things"]),
+                Ok("layout  21 things"),
+            ),
+            (
+                run(Some(0), None, false, &["asked  a"]),
+                Err("the layout check ended with nothing asked"),
+            ),
+            (
+                run(
+                    Some(1),
+                    None,
+                    false,
+                    &["asked  a", "why  this WPE calls b", "(GLib) a late word"],
+                ),
+                Err("this WPE calls b"),
+            ),
+            (
+                run(None, Some(11), false, &["layout  21 things"]),
+                Err("the layout check was ended by signal 11"),
+            ),
+            (
+                run(None, Some(9), true, &["asked  a"]),
+                Err("the layout check ran past its deadline and was stopped"),
+            ),
+        ] {
+            let got = layout_ended(&ran);
+            assert_eq!(got.as_deref().map_err(String::as_str), want, "{ran:?}");
+        }
+    }
+
+    /// Each struct the layout check asks GLib or WPE for, as footplate has
+    /// it and as each reading that must fail it.
+    #[test]
+    fn a_struct_read_otherwise_than_the_copy_fails_by_its_name() {
+        let info = |data: &[usize], objects: &[usize], class_size, instance_size| Layout::Info {
+            class_inits: data.to_vec(),
+            instance_inits: objects.to_vec(),
+            class_size,
+            instance_size,
+        };
+        let query = |g_type, name: &str, class_size, instance_size, rest_untouched| {
+            Layout::Query(QueryRead {
+                g_type,
+                name: name.into(),
+                class_size,
+                instance_size,
+                rest_untouched,
+            })
+        };
+        let error = |domain, code, message: &str| Layout::Error {
+            domain,
+            code,
+            message: message.into(),
+        };
+        let mut table = vec![
+            (
+                "GLib's GTypeInfo",
+                info(&[64], &[4096], 152, 48),
+                vec![
+                    info(&[], &[4096], 152, 48),
+                    info(&[64, 64], &[4096], 152, 48),
+                    info(&[0], &[4096], 152, 48),
+                    info(&[64], &[], 152, 48),
+                    info(&[64], &[4096, 4096], 152, 48),
+                    info(&[64], &[8192], 152, 48),
+                    info(&[64], &[4096], 136, 48),
+                    info(&[64], &[4096], 152, 24),
+                ],
+            ),
+            (
+                "GLib's GTypeQuery",
+                query(1024, "FootplateAsked", 152, 48, true),
+                vec![
+                    query(80, "FootplateAsked", 152, 48, true),
+                    query(1024, "", 152, 48, true),
+                    query(1024, "FootplateAsked", 48, 48, true),
+                    query(1024, "FootplateAsked", 152, 152, true),
+                    query(1024, "FootplateAsked", 152, 48, false),
+                ],
+            ),
+            (
+                "GLib's GError",
+                error(7, 11, "footplate"),
+                vec![
+                    error(11, 11, "footplate"),
+                    error(7, 7, "footplate"),
+                    error(7, 11, ""),
+                ],
+            ),
+        ];
+        for (name, bytes) in [
+            ("GLib's GObject", 24),
+            ("GLib's GObjectClass", 136),
+            ("WPE's WPEDisplayClass", 496),
+            ("WPE's WPEViewClass", 464),
+            ("WPE's WPEToplevelClass", 448),
+            ("WPE's WPEInputMethodContextClass", 256),
+        ] {
+            table.push((
+                name,
+                Layout::Size(name, bytes),
+                vec![Layout::Size(name, bytes - 8), Layout::Size(name, bytes + 8)],
+            ));
+        }
+        for (name, have, others) in table {
+            assert_eq!(struct_held(&have, &have), Ok(()));
+            for read in others {
+                assert_eq!(
+                    struct_held(&read, &have),
+                    Err(format!(
+                        "{name} is laid out otherwise than footplate's copy"
+                    )),
+                    "{read:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_slot_reached_otherwise_than_the_copy_has_it_fails_by_its_name() {
+        let call = |at, words: [usize; 5]| Call { at, words };
+        let args = [Arg::Pointer(1 << 40), Arg::Int(3), Arg::Int(-5)];
+        // What a register holds above an int is not the int's.
+        let minus = 0xdead_beef_0000_0000 | (-5i32 as u32 as usize);
+        let right = call(144, [1 << 40, 3, minus, 77, 78]);
+        for (slot, library) in [
+            ("WPEViewClass.render_buffer", "WPE"),
+            ("GObjectClass.constructed", "GLib"),
+        ] {
+            let held = |calls: &[Call]| slot_held(slot, 144, &args, calls);
+            assert_eq!(held(std::slice::from_ref(&right)), Ok(()));
+            for (case, calls) in [
+                ("another place", vec![call(136, right.words)]),
+                ("twice", vec![right.clone(), right.clone()]),
+                (
+                    "another as well",
+                    vec![right.clone(), call(168, right.words)],
+                ),
+                ("not at all", vec![]),
+                (
+                    "another pointer",
+                    vec![call(144, [(1 << 40) + 8, 3, minus, 0, 0])],
+                ),
+                (
+                    "the pointer's low half alone",
+                    vec![call(144, [0, 3, minus, 0, 0])],
+                ),
+                (
+                    "two arguments changed over",
+                    vec![call(144, [1 << 40, minus, 3, 0, 0])],
+                ),
+            ] {
+                assert_eq!(
+                    held(&calls),
+                    Err(format!(
+                        "this {library} calls {slot} otherwise than footplate's copy has it"
+                    )),
+                    "{case}"
+                );
+            }
+        }
+    }
+
+    /// A slot filled in one of WPE's classes is one the layout check asks
+    /// for, and it asks for no other: read from this file, as the window's
+    /// icons are read from the sources.
+    #[test]
+    fn every_slot_footplate_fills_is_asked_of_wpe() {
+        let mut class = "";
+        let mut filled = Vec::new();
+        for line in include_str!("wpe.rs").lines().map(str::trim) {
+            if let Some((_, named)) = line.split_once("class as *mut Wpe") {
+                class = named.split(')').next().unwrap_or_default();
+            }
+            let slot = line
+                .strip_prefix("class.")
+                .and_then(|rest| rest.split_once(" ="));
+            if let Some((slot, _)) = slot {
+                filled.push(format!("WPE{class}.{slot}"));
+            }
+        }
+        let mut asked: Vec<String> = SLOTS.iter().map(|(slot, _)| slot.to_string()).collect();
+        filled.sort();
+        asked.sort();
+        assert_eq!(filled, asked);
+    }
+
+    #[test]
+    fn a_failed_page_check_is_read_from_what_became_of_it() {
+        let sandbox = Some(CheckFault::Sandbox);
+        let stopped = Some(CheckFault::Stopped);
+        let missing = |library: &str| Some(CheckFault::Missing(library.into()));
+        const GONE: &str = "footplate: the page check: WebKit's web process stopped";
+        // What debian:sid's WPE 2.54.6 says with no libgles2, and under
+        // docker's default profile, where bubblewrap gets no namespace.
+        const NO_GLES: &str = "Couldn't open libGLESv2.so.2: libGLESv2.so.2: cannot open shared object file: No such file or directory";
+        let no_namespace = [
+            "bwrap: No permissions to create a new namespace, likely because the kernel does not allow non-privileged user namespaces. See <https://deb.li/bubblewrap> or <file:///usr/share/doc/bubblewrap/README.Debian.gz>.",
+            "",
+            "** (process:5856): ERROR **: 06:54:58.876: Connection: failed to receive credentials: Expecting to read a single byte for receiving credentials but read zero bytes",
+        ];
+        // (exit status, signal, past its deadline, its last lines, the fault).
+        type Row<'a> = (
+            Option<i32>,
+            Option<i32>,
+            bool,
+            &'a [&'a str],
+            Option<CheckFault>,
+        );
+        let rows: Vec<Row> = vec![
+            (Some(0), None, false, &[], None),
+            // A library it did without is no fault.
+            (Some(0), None, false, &[NO_GLES], None),
+            (
+                Some(1),
+                None,
+                false,
+                &[NO_GLES, GONE],
+                missing("libGLESv2.so.2"),
+            ),
+            (None, Some(6), false, &no_namespace, sandbox),
+            // The library is named also where WebKit then aborted.
+            (
+                None,
+                Some(6),
+                false,
+                &[
+                    "/usr/lib/a b/libstdc++.so.6: cannot open shared object file: No such file or directory",
+                ],
+                missing("libstdc++.so.6"),
+            ),
+            (Some(1), None, false, &[GONE], stopped.clone()),
+            (None, Some(9), true, &[], stopped.clone()),
+            (None, Some(11), false, &[], stopped.clone()),
+            // No name a library has, or none at all.
+            (
+                Some(1),
+                None,
+                false,
+                &["lib<b>.so.2: cannot open shared object file: No such file or directory"],
+                stopped.clone(),
+            ),
+            (
+                Some(1),
+                None,
+                false,
+                &["/usr/lib/: cannot open shared object file: No such file or directory"],
+                stopped,
+            ),
+        ];
+        for (status, signal, timed_out, tail, want) in rows {
+            let run = ChildRun {
+                status,
+                signal,
+                timed_out,
+                tail: tail.iter().map(|line| line.to_string()).collect(),
+            };
+            assert_eq!(check_fault(&run), want, "{run:?}");
+        }
     }
 
     #[test]
@@ -4299,7 +5150,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sandbox_s_programs_are_where_webkit_was_built_to_start_them() {
+    fn the_programs_webkit_starts_are_where_it_was_built_to_start_them() {
         let library = b"\x7fELF\0bwrap\0--ro-bind\0/opt/wk/bin/bwrap\0/usr/bin/xdg-dbus-proxy\0/x/bwrap-not\0";
         assert_eq!(
             built_path(library, "bwrap"),
@@ -4319,6 +5170,40 @@ mod tests {
         assert_eq!(
             built_path(b"", "xdg-dbus-proxy"),
             PathBuf::from("/usr/bin/xdg-dbus-proxy")
+        );
+        // The processes' folder, among the library's other strings: Arch's
+        // and Debian's beside the library, openSUSE's in libexec. The bundle's
+        // folder is a string too, but the processes are not in it.
+        for folder in [
+            "/usr/lib/wpe-webkit-2.0",
+            "/usr/lib/aarch64-linux-gnu/wpe-webkit-2.0",
+            "/usr/libexec/libWPEWebKit-2_0-1",
+        ] {
+            let library = format!(
+                "\x7fELF\0/usr/share\0{folder}/injected-bundle\0wpe-webkit-2.0\0{folder}\0/usr/bin/bwrap\0"
+            );
+            assert_eq!(
+                built_folder(library.as_bytes(), |asked| asked == Path::new(folder)),
+                Some(PathBuf::from(folder)),
+                "{folder}"
+            );
+        }
+        // The first of two is taken; a library that names no folder with
+        // them has none, and only a whole absolute path is asked about.
+        let library = b"\0/usr/a\0/usr/b\0usr/c\0/usr/my d\0";
+        assert_eq!(
+            built_folder(library, |_| true),
+            Some(PathBuf::from("/usr/a"))
+        );
+        let asked = std::cell::RefCell::new(Vec::new());
+        let none = built_folder(library, |folder| {
+            asked.borrow_mut().push(folder.to_path_buf());
+            false
+        });
+        assert_eq!(none, None);
+        assert_eq!(
+            asked.into_inner(),
+            [PathBuf::from("/usr/a"), PathBuf::from("/usr/b")]
         );
     }
 
@@ -4708,19 +5593,6 @@ mod tests {
         .unwrap();
         assert!(ran.timed_out, "{ran:?}");
         assert!(!ran.passed());
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "{:?}",
-            start.elapsed()
-        );
-        // Preflight tools such as cc and pkg-config use the same bounded
-        // child path, so a wrapper that hangs cannot leave the pane checking.
-        let start = std::time::Instant::now();
-        assert!(!tool_answers(
-            sh,
-            &["-c", "sleep 30"],
-            Duration::from_millis(300)
-        ));
         assert!(
             start.elapsed() < Duration::from_secs(10),
             "{:?}",

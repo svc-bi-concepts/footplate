@@ -42,6 +42,8 @@ mod e2e;
 mod fake;
 mod feedback;
 mod fetch;
+mod film;
+mod grid;
 mod log;
 mod markdown;
 mod model;
@@ -53,6 +55,7 @@ mod plugins;
 mod netns;
 mod notify;
 mod pake;
+mod release;
 mod save;
 mod select;
 mod session;
@@ -64,6 +67,9 @@ mod shot;
 // rule is plain and its tests run on any system.
 #[cfg(any(target_os = "linux", test))]
 mod shown;
+// Linux's under sway or i3, where closing keeps the window in the
+// scratchpad. The rules are plain and their tests run on any system.
+mod sway;
 // A Linux desktop's: its tests name paths of a unix system's, so Windows
 // has neither.
 #[cfg(any(target_os = "linux", all(test, unix)))]
@@ -73,6 +79,7 @@ mod titlebar;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod tray;
 mod unlock;
+mod update;
 #[cfg(any(target_os = "macos", test))]
 mod view_cage;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
@@ -159,7 +166,17 @@ fn attach_parent_console() {}
 // `IconName` outside them compiles and draws nothing. The whole catalog
 // (`AllAssets`) is 1,830 files for these few. A test walks the sources for
 // every `IconName::` and fails on one that loads nothing.
-gpui_kit::assets::icon_assets!(ExtraIcons, [AudioLines]);
+gpui_kit::assets::icon_assets!(
+    ExtraIcons,
+    [
+        AudioLines,
+        GitBranch,
+        MessageCircle,
+        Reply,
+        Volume2,
+        VolumeX
+    ]
+);
 
 /// What the application loads its assets from: footplate's extra icons,
 /// then the kit's own.
@@ -196,7 +213,7 @@ fn main() {
         return;
     }
     // The page check, which a run starts as a child before WebKit would
-    // start in its own process (wpe::sandbox_failed): it ends the program,
+    // start in its own process (wpe::check_failed): it ends the program,
     // since what it tries may abort it. A debug build's page drawing runs
     // the same check first, then draws a file to a picture.
     #[cfg(target_os = "linux")]
@@ -215,17 +232,10 @@ fn main() {
         if args.first().map(String::as_str) == Some("--page-draw") {
             std::process::exit(wpe::page::draw(&args[1..]));
         }
-        // The Linux proof's layout check compares this with what the
-        // installed headers say (scripts/page-layout.c), in a child.
+        // The Linux proof's layout check: a child of its own, since a WPE
+        // whose slots stand elsewhere may crash it.
         if args.first().map(String::as_str) == Some(wpe::PAGE_LAYOUT) {
-            match wpe::page::layout() {
-                Ok(lines) => print!("{lines}"),
-                Err(why) => {
-                    eprintln!("footplate: {why}");
-                    std::process::exit(1);
-                }
-            }
-            return;
+            std::process::exit(wpe::page::layout(&args[1..]));
         }
     }
     // In a debug build on a Mac or on Windows, the page cage's proof runs
@@ -320,19 +330,19 @@ fn main() {
             disabled: false,
         }]);
         // The one window is the application: once it has closed, footplate
-        // quits. Where closing hides instead (the window asks its view,
-        // Footplate::closing_hides), it never closes, and only Quit quits.
+        // quits. Where closing hides or keeps instead (the window asks its
+        // view, Footplate::closing), it never closes, and only Quit quits.
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 #[cfg(windows)]
                 if let Some(exited) = webview::browser_exit() {
                     // A missing event must not strand the process. The
                     // next run sweeps any folder still in use at quit.
-                    // Leave room for gpui to shut down within two seconds.
+                    // End the wait at 1.25 s so gpui has time to shut down within two seconds.
                     let deadline = exited.clone();
                     let timeout = cx.spawn(async move |cx| {
                         cx.background_executor()
-                            .timer(std::time::Duration::from_millis(1750))
+                            .timer(std::time::Duration::from_millis(1250))
                             .await;
                         let folder = webview::user_data_folder(
                             std::env::var_os("LOCALAPPDATA").as_deref(),
@@ -343,7 +353,7 @@ fn main() {
                             |text| eprintln!("{text}"),
                             crate::log::file().as_deref(),
                             &format!(
-                                "WebView2's browser process had not exited 1.75 s after \
+                                "WebView2's browser process had not exited 1.25 s after \
                                  the window closed; its folder {} is left for the next run",
                                 folder.display()
                             ),

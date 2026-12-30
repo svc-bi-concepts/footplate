@@ -2,14 +2,16 @@
 //! names, the web view's probes, and the calls that post a draft or
 //! a note.
 
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{FocusHandle, Image, ImageFormat, Pixels, Point};
+use gpui::{FocusHandle, Image, ImageFormat, Pixels, Point, Task};
 
 use super::state::YardIdentity;
 use crate::api::{self, BlobFile, BlobRef, Client, Reach};
-use crate::draft::{self, Attachment};
+use crate::draft::{self, Answering, Attachment};
 use crate::model::{self, Target};
 
 /// An image a mail or a note names, by its hash.
@@ -17,25 +19,47 @@ pub(crate) enum Picture {
     /// The yard is asked for it.
     Asked,
     Here(Arc<Image>),
-    /// Why there is none to show, in a line.
-    Not(String),
+    /// Why there is none to show, in a line, and the wait to ask again
+    /// where what failed passes. The wait is the failure's own: it ends
+    /// with this entry, so an image that is dropped or asked for anew has
+    /// no older wait that asks beside it.
+    Not {
+        why: String,
+        again: Option<Task<()>>,
+    },
+}
+
+/// What became of a file that Play or Open hands to the system, by its hash,
+/// once one of them or Save was pressed on its row.
+#[derive(Debug, PartialEq)]
+pub(crate) enum SavedCopy {
+    /// The yard is asked for it, or it is being written.
+    Fetching,
+    /// Where it was written, under a name the system may be asked to open
+    /// (`save::is_mp4` for a film, `save::opens` for a mail's file).
+    Saved(PathBuf),
+    /// Where it was written, but not to be opened: its bytes are not of its
+    /// type (`save::holds`). Kept so that a second press says so again and
+    /// writes no second copy.
+    NotOpened(PathBuf),
 }
 
 impl Picture {
     /// What the yard answered for the image `hash`.
     pub(crate) fn of(hash: &str, answer: api::Result<Option<Vec<u8>>>) -> Picture {
         let short = hash.get(..8).unwrap_or(hash);
+        let not = |why: String| Picture::Not { why, again: None };
         match answer {
             Ok(Some(bytes)) => {
                 match model::image_type(&bytes).and_then(ImageFormat::from_mime_type) {
                     Some(format) => Picture::Here(Arc::new(Image::from_bytes(format, bytes))),
-                    None => Picture::Not(format!(
+                    None => not(format!(
                         "image {short}: neither a PNG nor a JPEG, and not shown"
                     )),
                 }
             }
-            Ok(None) => Picture::Not(format!("image {short}: the yard no longer has it")),
-            Err(err) => Picture::Not(format!("image {short}: {err}")),
+            Ok(None) => not(format!("image {short}: the yard no longer has it")),
+            Err(err) => not(format!("image {short}: {err}")),
         }
     }
 }
@@ -77,6 +101,37 @@ pub(crate) struct ImageOpen {
     /// dims them past reading. Empty before a save.
     pub(crate) said: String,
     pub(crate) back: Option<FocusHandle>,
+    /// The pictures of the ask it is one of, in the card's order
+    /// ([`model::ask_pictures`]), which the arrows step through, and its
+    /// place in them. Empty for a mail's and a note's, which open alone.
+    pub(crate) among: Rc<[BlobRef]>,
+    pub(crate) at: usize,
+}
+
+impl ImageOpen {
+    /// Whether there is another picture to step to.
+    pub(crate) fn steps(&self) -> bool {
+        self.among.len() > 1
+    }
+
+    /// Shows the picture after this one, or before it, and says whether one
+    /// stands there: at either end it stays. What a save said was of the
+    /// picture that goes.
+    pub(crate) fn step(&mut self, forward: bool) -> bool {
+        let at = match forward {
+            true => Some(self.at + 1),
+            false => self.at.checked_sub(1),
+        };
+        let Some((at, file)) = at.and_then(|at| Some((at, self.among.get(at)?))) else {
+            return false;
+        };
+        self.at = at;
+        self.hash = file.hash.clone();
+        self.bytes = file.bytes;
+        self.name = file.name.clone();
+        self.said.clear();
+        true
+    }
 }
 
 /// The menu a right press on a picture opens, which offers to save it: the
@@ -169,13 +224,17 @@ pub(crate) fn acts_as(address: &api::Address) -> Option<String> {
     address.view_as()
 }
 
-/// A draft that did not go: all of it, to be put back, with the attachment
-/// that kept it, if it was one, and why.
+/// A draft that did not go: all of it, to be put back, the letter it
+/// answered with it, the attachment that kept it, if it was one, and why.
+/// `no_replies` where the yard has no call for a reply: the letter is then
+/// not named again, and what is back goes as a letter.
 pub(crate) struct Unsent {
     pub(crate) text: String,
     pub(crate) files: Vec<Attachment>,
+    pub(crate) answering: Option<Answering>,
     pub(crate) at: Option<u64>,
     pub(crate) why: String,
+    pub(crate) no_replies: bool,
 }
 
 /// A note that did not go: the words and the files, to be put back, with
@@ -203,15 +262,17 @@ fn put_refused(err: &api::Error, bytes: usize) -> String {
 
 /// Sends a draft as one mail from `me`: `PutBlob` for each file in the
 /// order attached, then `Mail` with the text and the hashes they answered,
-/// each with its base name, `MailPeer` to one of a linked yard. The cap
+/// each with its base name, `MailPeer` to one of a linked yard, `ReplyMail`
+/// to a letter that is answered. The cap
 /// and the count are asked for first, so that a file over the cap is
 /// refused in footplate's words and none travels, and more than the letter
 /// carries is refused whole. Whether the link carries a file is the yard's
 /// to say: it refuses the mail when not, in its words. `on` is the line of
 /// what the window showed as the mail was written (`Footplate::rail_on`),
-/// which `Mail` carries and `MailPeer` does not; empty where no window
+/// which `Mail` carries and the other two do not; empty where no window
 /// wrote it, as a spoken request. Answers the files as the yard has them,
-/// or the attachment that kept the mail, if it was one, and why.
+/// or the attachment that kept the mail, if it was one, why, and whether
+/// the yard is one from before `ReplyMail`.
 pub(crate) fn post(
     client: &Client,
     me: &str,
@@ -219,25 +280,26 @@ pub(crate) fn post(
     text: &str,
     files: &[Attachment],
     on: &str,
-) -> Result<Vec<BlobRef>, (Option<u64>, String)> {
-    let said = |err: api::Error| (None, err.to_string());
+) -> Result<Vec<BlobRef>, (Option<u64>, String, bool)> {
+    let said = |err: api::Error| (None, err.to_string(), false);
     let mut blobs = Vec::with_capacity(files.len());
     if !files.is_empty() {
         let settings = client.settings().map_err(said)?;
         if files.len() as u64 > settings.files_cap() {
-            return Err((None, draft::over_count(files.len(), settings.files_cap())));
+            let why = draft::over_count(files.len(), settings.files_cap());
+            return Err((None, why, false));
         }
         let cap = settings.blob_cap();
         if let Some((file, why)) = files
             .iter()
             .find_map(|a| Some((a, model::over_cap_for(&a.bytes, a.bytes.len(), cap)?)))
         {
-            return Err((Some(file.id), why));
+            return Err((Some(file.id), why, false));
         }
         for file in files {
             let blob = client
                 .put_blob(&file.bytes)
-                .map_err(|err| (Some(file.id), put_refused(&err, file.bytes.len())))?;
+                .map_err(|err| (Some(file.id), put_refused(&err, file.bytes.len()), false))?;
             blobs.push(blob);
         }
     }
@@ -256,6 +318,12 @@ pub(crate) fn post(
                 .mail_peer(name, peer, text, me, &carried)
                 .map_err(said)?;
         }
+        Target::Reply { seq, .. } => client.reply_mail(*seq, text, me, &carried).map_err(
+            |err| match model::reply_too_old(&err) {
+                true => (None, model::REPLY_TOO_OLD.to_string(), true),
+                false => said(err),
+            },
+        )?,
     }
     Ok(blobs)
 }

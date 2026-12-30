@@ -18,13 +18,16 @@ Before changing what the window shows, and when reviewing such a change, read `.
 Top level: `src/` the program, `vendor/gpui-pre-apple/` the pinned Apple
 renderer with BGRA surface support (see `vendor/README.md`), `build.rs` (the Windows stack size and
 the Mac Lines Mach helper), `rust-toolchain.toml` (Rust 1.100.1, which gpui-pre needs),
-`scripts/` release, screenshot, hand-out/back and shell-test helpers,
+`scripts/` release, screenshot, hand-out/back, the gate's Windows check and
+shell-test helpers,
 `assets/` icons, the Linux polkit action and the Linux desktop entry, `docs/`
 the manual, `docs/design/` the decision notes, `.yardr/` the yard's gate and,
 in `security_paths`, the paths whose change always has the security review,
-and `.github/` the Windows jobs (build and test, which the gate does not try,
-and the release's Windows zip), the Linux job (build and test, which the gate
-does not try either, or the Linux page cage proof where a run asks) and the AUR's (`aur.yml`), `packaging/arch/` the Arch
+and `.github/` the Windows jobs (build and test, of which the gate does only
+the type check for Windows, `scripts/check-windows.sh`: nothing linked, no
+test run there; and the release's Windows zip), the Linux job (build and test,
+which the gate does not try, or the Linux page cage proof where a run asks)
+and the AUR's (`aur.yml`), `packaging/arch/` the Arch
 packages (`footplate-bin` from a release, `footplate-git` from the newest
 commit; its `README.md` says how they are bumped and published), `spikes/`
 throwaway programs that try a provider or a dependency before the product
@@ -53,17 +56,32 @@ The window, its state and the yard:
   picks what the window shows (the list with the open conversation, the
   settings, the first run, the away screen) and stacks the layers over it.
   The rest is in `src/window/`:
-  - `src/window/agents.rs`: the rail's Yard item and the view it opens (the
-    Agents view of the code, whose names and selectors keep the word),
-    which changes no mode of work: an agent group's switch changes its limit,
+  - `src/window/accounts.rs`: the Providers page of the Agents view at a yard
+    that tells its accounts (`Providers::accounts` is some): a band for each
+    provider and a line for each account (`accounts_page`, `account_line`,
+    `name_cell`, `limits_cell`, `line_end`), drawn with `providers.rs`'s and
+    `agents.rs`'s pieces. What a line's acts reach is `account_acts`, a
+    `providers.rs` `BandActs` keyed by `account_key`, so that the walk, the menu
+    (`provider_menu_entries`), the pull and its refusal are the ones there;
+    `Footplate::provider_band_acts` answers these where the yard tells accounts.
+    `led` says whether the yard can lead a sign-in. The rows and words are plain
+    functions (`limits_said`, `line_under`, `uses`, `accounts_count`,
+    `bar_keys`), tested with no screen; the width a line needs is
+    `accounts_least`, by the most windows an account has (`most_windows`).
+    What needs the person is `Model::accounts_needing`, each account with its
+    causes, whose windows are `model::account_limits`' rows; the dots and the
+    list count `Model::needing_count`.
+  - `src/window/agents.rs`: the open yard's Config (the Agents view, or the
+    Yard view, of the code and of this file, whose names and selectors keep
+    the words), which changes no mode of work: an agent group's switch changes its limit,
     and Connection edits the web view and run base in this machine's settings.
-    The item is a word,
-    "Yard", at the foot of the rail directly above the gear, under Feedback
-    where that is offered, with one dot where
-    `Model::providers_needing` names anything (`agents_tile`, selector "agents
-    tile", its tooltip `tip` naming the key), standing for every window with
-    a yard open (`yard.rs`'s `yard_open`), live while the yard is away but
-    with no dot. `OpenYard` (`secondary-shift-y`, an application action
+    It opens from the first row of the menu at the yard's chip (`yards.rs`'s
+    `SwitchRow::Config`, selector "switch config"), which stands for every
+    window with a yard open (`yard.rs`'s `yard_open`), the yard away or not.
+    That row and the chip carry one dot (`rail_dot`, `ringed_dot`) where
+    `Model::needing_count` counts anything (`agents_needing`, `marked`:
+    none while the yard is away), and the words of `tip`, which names the
+    key, in their tooltips. `OpenYard` (`secondary-shift-y`, an application action
     as `OpenSettings` is) calls `toggle_agents`. The view
     stands in the settings' place, the yard away or not (`agents_open`,
     `agents_shown`,
@@ -75,8 +93,8 @@ The window, its state and the yard:
     ask), built as the modes are: a list column (`agents_list` in
     `Footplate::column_sized` at `metrics::AGENTS_LIST`, 220 where the modes'
     list is `LIST`, headed by the open yard, `yard.rs`'s `Footplate::yard_head`;
-    while it shows no mode's tile is lit, `tile_lit` in
-    `chrome.rs`; the entries the window lists on `chrome.rs`'s `row_shell`, the
+    while it shows no tile of the rail is lit, `tile_lit` in
+    `chrome.rs`, and the chip has its ring; the entries the window lists on `chrome.rs`'s `row_shell`, the
     shell of a list row, each with a count line under its name from what the
     yard answered (`providers_count`, `groups_count`, `routes_count`), standing
     in a scroll of their own and not in `list_body`, whose handle keeps where
@@ -121,7 +139,10 @@ The window, its state and the yard:
     what the entry and the head count) that `Model::groups` holds
     (`Client::groups`, the yard's `Groups`), in the store's order
     (`group_fields`: `harness_words`, the kind's label for a herdr group and
-    the runner for the rest; the model and `prompt_words` of its config,
+    the runner for the rest; `account_field` over `providers.rs`'s
+    `group_account`, `crew_accounts` and `account_words`, the one place an
+    account is put in words, in a column that `columns` leaves out at a yard
+    that tells no accounts; the model and `prompt_words` of its config,
     "harness default" for none; a manual group's members; `group_paused`: an
     agent group's limit of 0, another's with a `paused_limit` or
     `ProviderStatus::paused` naming it), then a "Crew" section, one band
@@ -148,13 +169,15 @@ The window, its state and the yard:
     and Copy command, `group_command`). Edit… (and
     Enter on the walked band, `edit_walked`) floats `edit_panel` from the ⋯
     (`Footplate::agents_editing`, a `GroupDraft`: the `Settings` read and as
-    edited, the Effort being the kit's `Input`), the first view drawn by
-    gpui-kit: its Model and Login the kit's `Select` over `SelectState`, its
-    Effort `ui::input` over `InputState`, its − and + and Cancel and Save the kit's
+    edited), the first view drawn by
+    gpui-kit: its Model and Effort the kit's `Select` over
+    `SelectState`, the Effort `ui::input` over `InputState` on a yard that
+    keeps no lists of models (`effort_typed`), its − and + and Cancel and Save the kit's
     `Button` (`Footplate::agents_fields`, a `GroupFields`, made when a panel
     is first drawn and told its choices, chosen rows and effort at the start
     of each frame by `sync_group_fields`; a pick is `pick_setting`, the open
-    list `group_list_open`), the panel itself on the kit's popover surface in
+    list `group_list_open`), its account to read with who set it
+    (`account_set`), the panel itself on the kit's popover surface in
     the kit's anchored layer (`kit_hang`, `Positioner::side` from the ⋯'s
     bounds of the last frame, kept in `Footplate::panel_spots`);
     Save (`save_group_edit`) sends `group_edit`'s changed keys alone through
@@ -179,7 +202,8 @@ The window, its state and the yard:
     the text system's advance of the code face; `fit_names`, `name_room`),
     and past that the room, each name cut to it. "Routing" (`routing_page`)
     is one stage's routes among `routed`: the yard defaults of
-    `Model::routes` (the routes with no depot, from the yard's `Routes`) that
+    `Model::routes` (the routes with no depot, from the yard's `Routes`; a
+    seat's, which names a role and no stage, is left out) that
     name an agent group (`agent_route`), by stage (`by_stage`, the stages in
     the order `Flows` serves them, `stage_order`, then the ones no flow has by
     name). The stages stand under the entry in the list column while it
@@ -217,7 +241,10 @@ The window, its state and the yard:
     stage groups fold to their heads under a press, which the model keeps as
     `Model::stage_folded`, carried through a yard left and found as
     `empty_open` is, and never written to disk), and the beads that travel
-    with no flow.
+    with no flow. The tree's open depot draws the flows `Model::tree_flows`
+    gives rows of their own, then its Quiet lines (`quiet_flows_row`), the
+    fold of those with no bead, which the keys pass while it is shut
+    (`Model::flow_stops`).
   - `src/window/ask.rs`: the words and keys of an ask's card: its heads and
     counts (a section head, and the one that folds its rows), its buttons,
     and the texts a run holds (`run_texts`: each of `run.files` under its
@@ -246,6 +273,9 @@ The window, its state and the yard:
     stay while the yard is not known to have taken them; a give's value is
     kept in the secret field and `secret_typed` alone (the call hands it
     back, `give_kept`), never the line, and leaving the card forgets it.
+    An ask's own files stand where `model::ask_file_places` says: films
+    (`ask_film`, a `FilmBox`, whose Play is `film.rs`'s `play_film`), then pictures, over
+    the question, and the rest under the context.
     A run ask's block is its command, its help line and, behind one tap,
     each file the ask carries (`run.files`), under its name. A card's
     follow-ons (`follows`, commands the yard runs after its own) stand in
@@ -260,20 +290,49 @@ The window, its state and the yard:
     lines; the operator's window alone asks for either, and `outside_lines`
     says what stands where a read is on its way, is gone or was refused.
     A code card (an open ask with `shows_code`, a harness's device sign-in)
-    draws `code_lines` between its context and its options: what to do with
-    the code, then the code in the mono face at the question's size, drawn
+    draws `code_lines` between its context and its options: `CODE_HEAD` over
+    the code or address, which wraps, in the mono face at the question's size, drawn
     from `Model::login_code` as the frame is built and kept nowhere else
     (`Copy` reads it again when pressed), or the yard's one line, quiet,
     where it has none.
   - `src/window/bead.rs`: one bead's views: the bead whole (in the reading
     pane it ends with `waiting.rs`'s moves where the bead is parked), the
     conversation thread with its mail, and the pictures and attachments of
-    both: a picture's full-size view with its Save, the menu a right press on
-    a picture opens (gpui has none, so `picture_menu_layer` draws one), and
+    both: a picture's full-size view with its Save (an ask's steps through
+    `model::ask_pictures` by the arrows, `keys::IMAGE_CONTEXT`, and
+    `image_step`'s buttons; a mail's and a note's opens alone), the menu a
+    right press on a picture opens (gpui has none, so `picture_menu_layer` draws one), and
     the save itself (`save_picture`), which `src/save.rs` writes off the
     window's thread; a page's or a file's row has Save in every state of the
-    web view (`save_file`, the bytes asked of the yard by `Client::blob`). The thread's mail is gpui's `list` (`Footplate::mail`,
-    a `ListState`), whose items are the line above the oldest mail and then
+    web view (`save_file`, the bytes asked of the yard by `Client::blob`), and
+    an MP4's has Play (`film.rs`'s `play_film`, and where that cannot play it
+    `open_file`: the same save, then `Means::open` on the
+    copy, kept by hash in `Footplate::copies` as a `rail.rs` `SavedCopy`, and
+    only under a name `save::is_mp4` takes). A mail's files are `mail_file`'s
+    rows, which ask nothing of the web view, since it serves a mail's file only
+    to a browser signed in as the person: Open there is `open_file` too, for a
+    type and a name `save::opens` takes together and bytes `save::holds` finds
+    to be of that type, and a page or any other file has Save alone. A mail's
+    pictures are `picture_tile`'s, equal squares in one wrapping row
+    (`mail_files`); a note's and an ask's are `picture`'s. The person's own
+    letter grows from the composer into its place as it is sent (`rise`, by
+    position and opacity, on `Entry::rising`), and `crew_line`, at the end of
+    the last row, says `Working` with the seconds since footplate first saw
+    that status, or that the member is blocked (`Model::crew_line`;
+    `sync_crew_line` in `chrome.rs` keeps the view at the foot for it), and
+    ends a working line with what the member did last (`Footplate::crew_act`,
+    a `CrewAct` of `state.rs`, apart from the line since the line's change
+    restarts its count; `ask_crew_act` asks `Client::session_action` by the
+    line's own clock, `Model::crew_act` leaves out an act from before the
+    spell). The
+    row under a hovered letter (`letter_actions`) has Reply where
+    `Model::offers_reply` says and no voice session stands: `reply` names the
+    letter in the conversation's draft (`draft::Answering`), `answering_line`
+    draws it over the box, `answer` changes or drops it with the view kept at
+    the newest, and `send` then posts to `Target::Reply` (`ReplyMail`), never
+    files alone. What did not go comes back with its letter (`unsent`), but
+    not from a yard from before the call (`Model::reply_unserved`). The
+    thread's mail is gpui's `list` (`Footplate::mail`, a `ListState`), whose items are the line above the oldest mail and then
     the conversation's rows (a day's break, a head, a body: `MailRows`),
     made by `mail_item` for the rows in view alone: what a frame costs does
     not grow with the mail the window holds, which typing in a long
@@ -304,37 +363,32 @@ The window, its state and the yard:
     lines (`context.rs`'s `folded`, `build_whole`): an agents' stage its
     stage file and its group's prompt, a script's its `cmd` whole, a
     person's its members and its stage file. The stage file's Edit calls
-    `edit_stage_file` and `build_sheet` then draws `stage_file_sheet` (the
-    editor of `stagefile.rs`, whole) as a layer over the track and panel,
-    below the line's name, 756 by 584 at the most; the track and panel
-    stand under it (`build_layer` is that layer for each sheet
-    and the cards' view below, with `sheet_head` and `sheet_from` its head
-    and where its text comes from). Esc, Cancel, Save…, the review and Confirm
-    save are that editor's, and a repository flow's file has the same Edit,
-    whose first save copies the depot's flows (`stagefile.rs`). The head
+    `edit_stage_file`, whose editor (`stagefile.rs`'s `editor_pane`) stands in
+    the place of the whole pane. The sheets of the review, the cards and a
+    repository's files are layers over the track and panel, below the line's
+    name (`build_layer`, with `sheet_head` its head). The head
     (`build_name`) ends with the flow's top line, `stagefile.rs`'s
-    `flow_source_line`, with Copy flows into yard… and its confirmation.
+    `flow_source_line`, under which `repo.rs`'s `repo_gap_line` says how the
+    flow differs from the repository's.
     At the floor the panel is a page
-    with a way back (`build_page`) and the sheet covers the pane. A script's
+    with a way back (`build_page`). A script's
     command has an Edit too (`build_command`), whose editor stands in the
     panel in the read's place: the kit's `Input` (`ui::input`) in the code face
     (`Footplate::build_cmd`, `BuildCmd`), where Propose is held by
     `model::build_cmd_held` (several words are taken: a general card files
     them). A prompt a card can carry, or a depot's own role file, has an Edit
     as well (`build_prompt_read`, by `model::prompt_editable`):
-    it opens `stagefile.rs`'s editor over the prompt (`Footplate::edit_prompt`)
-    and `build_prompt_sheet` draws it in a sheet, as `build_sheet` draws a
-    stage file's, over the flow that has a stage the group serves; its Save…,
+    it opens the same editor over the prompt (`Footplate::edit_prompt`); its Save…,
     review and Confirm save are that editor's, and the save is `PutPrompt`
     (no change on the line, no mail), or for a role file a bead filed in the
     depot (`FileBead`, below). What Propose keeps of a command is a
     `model::Change` (below): every stage its group serves stands dashed with a
     `proposed` pill (`proposed_tag`, `border_dashed`) and the command's read in
     a dashed frame (`build_read`'s `mark`), and the head (`build_changes`,
-    beside the segmented) says how many wait with Undo and Save. The "+" is
+    beside the segmented) says how many wait with Undo and Review changes. The "+" is
     `build_plus_control` (a stroked glyph in two layers, so that `group_hover`
     swaps its colour with the fill), drawn after every stop where
-    `model::line_flow_door` offers a door; a press asks who works the stage
+    the flow's source is `editable` (`model::line_stage_source`); a press asks who works the stage
     first (`build_press_plus`, `BuildPlus`, drawn by `build_naming`: four
     type tiles, `model::StageType`), then a name for "Write a new one" (held
     by `model::build_stage_held`) with the type's ready stages under it
@@ -342,10 +396,23 @@ The window, its state and the yard:
     for a ready stage picked (`BuildReady`) its name, where its outcomes lead
     and who works it (`build_ready_questions`); `build_add_plus` puts the
     change with `Model::build_add_stage` or `Model::build_add_ready`. The track draws the flow with the stages added
-    to it (`Model::build_flow`): an added stage's column takes the mark and no
-    press. Save (`build_save`) mails nothing: it opens the cards' view
-    (`Footplate::build_cards`, `build_cards_sheet`, a `model::BuildCard` drawn
-    by `build_card` with `stagefile.rs`'s `change_box`), whose Mail the
+    to it (`Model::build_flow`), each with the mark and a panel of its own, in
+    which its text is kept (`Model::build_keep_text`) until the flow is saved.
+    The panel's Role, Max and Pace are `build_role_fields` (`BuildRole`, told
+    the picked stage at each frame by `sync_build_role`; a change is
+    `build_set_role`, over `Model::build_set_role`), and `build_kinds_row`
+    gives a bead type a flow of its own (`BuildKind`, `build_start_kind`, drawn
+    over the open row by `build_show_kind`). Review changes (`build_save`)
+    opens one view (`Footplate::build_cards`, a `BuildSheet`): each flow that
+    changed first (`build_flow_sheet`, over `Model::flow_review`), whose Save
+    (`build_save_flow`) passes the weighty gate and makes the one call
+    (`stagefile.rs`'s `put_line_in`), then goes on or closes
+    (`build_sheet_on`); a refusal, a lost answer (settled by
+    `build_sheet_read` once the line is read again) and a yard from before the
+    call (`build_file_flow`, a bead) are said in it. With no flow left it is
+    the cards' view (`build_cards_sheet`, a `model::BuildCard` drawn by
+    `build_card` with `stagefile.rs`'s `change_box`) of a command, a new group
+    or a route, whose Mail the
     yardmaster (`build_mail`) mails once through `file_line_mail`, which marks
     the changes mailed once the mail has gone and closes the view; under the
     line's name `build_filed` says so in the filing's words (`line.rs`'s
@@ -354,13 +421,29 @@ The window, its state and the yard:
     yardmaster's column is drawn here: those are later beads'.
   - `src/window/chrome.rs`: the shell the views stand in: the rail, the list
     and the open conversation, the settings and the keys, the tray and the
-    badge. The root draws one `notice_toast` from the yard's `Model::notice`,
+    badge. The rail (`rail`) is the yard's chip (`yard_chip`), then
+    `rail_tiles`, one shell (`rail_tile`, over a `Tile`) for Search, Work, the
+    modes, Pages and the plugins' views, drawn tight where the window is
+    too low for them (`rail_tight`) and scrolling past that, and the foot, which does not: Feedback's word where it is
+    offered, over `settings_gear`. A new place of the rail is one more `Tile`
+    there with an icon of `ui.rs`'s; `rail_count` is the count of what waits
+    in one, which covers none of its icon. The root draws one `notice_toast` from the yard's `Model::notice`,
     clear of the answer rows and composer (`clear_of_toast`). A fault waits
     for Esc or Close. A success has six seconds off hover (`ToastTimer`).
     The yard log's own notices are `YardNotice`.
+    `column_of`, the shell every list column stands in, draws a row for each
+    crew member at a prompt in its pane (`blocked_rows` over
+    `Model::blocked_crew`), with `screen.rs`'s `screen_control`.
     `told` takes in what the yard says, and `Footplate::run_in`
     performs the `Effect`s the model asks for, each a call by the yard's
-    client. `change`, `change_in`, `keep_place`, `sync_mail`, `reach_top` and
+    client. `select` opens a row chosen in the view that is up; `show_row`,
+    one asked for from outside it (a notification, the search box), leaves
+    the Work page, a bead in full and a plugin's view first. `forward`, the
+    way in for a notification and for the menu bar's item, first shuts what
+    stands over the window in passing, where it is on the yard asked for: the
+    search box, the About card, a full-size picture with its menu, the
+    switcher's list and the cheatsheet.
+    `change`, `change_in`, `keep_place`, `sync_mail`, `reach_top` and
     `jump` are the plumbing that applies a change of the model to the view:
     `sync_mail` tells the conversation's list at the start of each frame what
     its rows are now (a splice of what changed, or a reset for another
@@ -386,14 +469,41 @@ The window, its state and the yard:
     role file's says a bead is filed: `edit_note`), and what opens and shuts
     it. It
     reads the depot's line through `Line` (`Model::open_context`), as Build
-    does; its prompt editor (`stagefile.rs`'s, over the prompt, with the
-    line a save left) and its Group tab's Served-by picker (`line.rs`'s
-    `line_served`) are drawn here, and its Stage tab draws `src/window/stagefile.rs`'s section and editor over the
-    file. A crew drawer's Prime tab is not the line's: it lists
+    does; its Group tab's Served-by picker (`line.rs`'s
+    `line_served`) is drawn here, and its Stage, Prompt and Role tabs draw
+    `src/window/stagefile.rs`'s pieces: the stage file's section, the line a
+    save left and the card of a draft (`draft_card`). A crew drawer's Prime tab is not the line's: it lists
     the yard's `Prime` answer for its member (`Model::prime_read_for`),
     asked for when the drawer opens, on the socket alone (a yard at an
     address says the prime is read on the yard's machine, and is not
     asked), so it stands with the line unread or refused.
+  - `src/window/crewrun.rs`: what a crew member runs on, beside the line of its
+    conversation (`run_control`, drawn by `bead.rs`'s `talk_conversation` for
+    the pane alone, where `run_shown` says: `Model::crew_run_offered`, the
+    operator's window, a member of this yard's crew and a yard whose kinds
+    carry `efforts`, which came with the call). Its menu is a kit `PopupMenu`
+    of `agents.rs`'s (`run_menu_spec`, whose entries' check, note and side
+    lists are `MenuMore`); a pick opens the popover (`Footplate::crew_run`, a
+    `RunDraft`, over the `RunFields` Selects, on `agents.rs`'s `edit_shell`
+    and `kit_hang`). Each pick asks the plan (`plan_crew_run`,
+    `PutCrewSettings` with no `expect`), whose rows are `run_rows`; Switch
+    (`switch_crew_run`) sends the edit planned (`RunDraft::ready`) with the
+    plan as `expect`, whole. A refusal plans again and sends nothing by
+    itself; no answer reads the crew again. `sync_crew_run`, at each frame's
+    start, shuts what stands for a conversation not shown. The edit, the
+    choices, the preset chosen beforehand (`preset_alike`) and the words are
+    plain functions, tested with no screen. The waiting line is
+    `Model::crew_waits`: a switch that stands, and whether the member was
+    idle since it was made. `models_for` and `efforts_for` are the one place
+    that says which models and efforts a crew member or a group is offered
+    (`Offer`s, and the line under them), for the menu, the popover and
+    `agents.rs`'s Edit panel; each asks for its own list as it opens
+    (`Model::ask_model_list`). `models_shown` ends each list with
+    `OTHER_MODEL` (`Other model…`), which stands a field for an id that no
+    list names in the Model Select's place (`RunDraft::typing` and
+    `type_run_model`, `take_run_model`; the Edit panel's `GroupDraft::typing`
+    and `type_group_model`, `take_group_model`), kept while the window is
+    another's (`InputEvent::Blur` counts in an active window alone).
   - `src/window/decide.rs`: Decide's column and pane. `Model::decide_cards`
     gives a row for each open ask, with beads ordered by their newest ask and
     each bead's asks in yard order, then parked beads newest first;
@@ -410,7 +520,9 @@ The window, its state and the yard:
     bead's read, made afresh as it opens, still has it put aside
     (`Model::aside_open`), and stands read-only with
     `model::NO_LONGER_ASIDE` where not. The pane (`talk_decide`) draws only the picked card, alone from its
-    top (`open_band`); a parked card's note line appears only after `i` asks
+    top (`open_band`), or `nothing_waits` with no card open: only a question
+    that waits opens by itself (`Model::first_wait`), and ↓ opens the
+    column's first card (`Model::stepped_card`); a parked card's note line appears only after `i` asks
     for it, and its moves are `moves_row` / `waiting.rs`'s moves block. A card
     change (`open_decide`, stepped by ↑↓ through `step_decide`) resets the
     scroll to its top. A card taller than the pane (`foot_below`) keeps its
@@ -419,6 +531,12 @@ The window, its state and the yard:
     gives the Put aside and Answered lists their read-only key context;
     opening one of their rows selects `Selected::Decided`, whose card is drawn
     by `asks.rs`'s `talk_decided` and may be picked again.
+    The column's one filter (`asks.rs`'s `decide_filter`, `Model::decide_filter`)
+    narrows the open rows and the history by one rule (`model::finds`).
+    `DecideCard::matches` says whether it finds a card; `decide_cards` and
+    `order_in` keep every card, so that no filter shuts or refuses one, and the
+    steps and what opens next pass those it hides. While words are typed
+    `found_groups` draws the groups, and `standing_groups` where none are.
     An open ask that names a default (`model::waits_on_person` false) is no
     wait: `decide_cards` stands it after the waits, soonest first
     (`DecideCard::defaults`, `decide_waits`), under "Will take their
@@ -430,12 +548,61 @@ The window, its state and the yard:
     standing pick chosen), or on a bead whose `status` is `closed`
     `model::DEFAULT_STANDS`; a refused pick on an ask with a default reads
     it again (`Model::write_refused`).
+  - `src/window/edge.rs`: "Use it from your phone" (`talk_phone`), on the
+    open yard: what Pair a phone (`Selected::Pairing`)
+    shows in place of `asks.rs`'s `talk_pairing` while `Model::phone_steps`.
+    That is set as the row opens, or as the edge is read under it, where
+    `Model::edge_offered` (a phone can be paired, the last `yardr edge
+    status`, read with the switch by `yards.rs`'s `refresh_switch`, said the
+    yard is not connected, and `api::Settings::own_address` is not so), and
+    stays once the yard is connected until the row is opened again. Its parts
+    (`part`, `finished` once done): the account, the connect, the app with
+    the stores' QRs (`STORES`), the pairing (`asks.rs`'s `pairing_body`) and
+    start at login (`set_login`); what was done there beyond what the yard
+    says is `Footplate::phone` (a `PhoneSteps`), forgotten with the pane by
+    `sync_phone`. Enter is the filled button (`phone_enter`), `h` and `s`
+    are `phone_have` and `phone_login`, and Not now,
+    Done and Esc go to the yardmaster (`leave_phone`). `connect_edge` starts
+    `setup::EdgeConnect`, held in `Footplate::edge_connect` (an
+    `EdgeConnecting`) and dropped, which ends the yardr that waits, by Stop,
+    Esc, `sync_phone` once the pane is gone, and `switch_reset`; `edge_said`
+    takes what it says and opens the page the yard is approved on. Its key
+    bar (`key_bar_wrapped_of`) wraps at the window's floor so every act's
+    hint stays whole.
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (synced
     with `self.feedback` and `self.about` by `sync_dialogs` in `agents.rs`);
     what it sends is `src/feedback.rs`'s.
-  - `src/window/firstrun.rs`: the first run, "Set up a yard here", where the
-    yard will be; each step is a command of the yardr on this machine, made
-    through `src/setup.rs`.
+  - `src/window/film.rs`: a film played in the window over `src/film.rs`'s
+    `Player`: `Footplate::film` (a `FilmOpen`), one at a time. `play_film` is
+    the one door: a card's box (`boxed`) or a file's row, which fills the
+    window; where `Means::films` finds no ffmpeg, or the film cannot be read,
+    `open_file` has it and `film_said` keeps why (`film_why`, the line under
+    it). `film_shown` is the picture over its bar (`film_bar`, `film_line`),
+    drawn in the box (`film_in_box`) or over the window (`film_layer`, keys
+    `keys::FILM_CONTEXT`, `leave_film` by Esc), the same player in both.
+    `run_film` turns the player (`film_turn`) as often as a frame is due; a
+    turn that finds the last frame drawn without the film (`film_drawn`), or
+    the window hidden, pauses it. `sync_film`, at each frame's start, lets go
+    of the images of frames gone by.
+  - `src/window/firstrun.rs`: the first run, "Make a yard here" on
+    `welcome.rs`'s screen; each step is a command of the yardr on this machine,
+    made through `src/setup.rs`. `Step::Ready` draws its lines alone, in that
+    screen's row, and puts yardr and herdr here with no
+    press more (`find`, `check`, `herdr`; `put` is every install), and asks a
+    Mac's installer for a missing git once (`Means::git`). `Step::Agents` is
+    the agents' screen (`agents`, an `agent_row` each, `acts` its right end,
+    `login_asks` the sign-in open under it, `foot` with "Go on"): what is
+    signed in to is `signed`, in order, whose first runs the yardmaster unless
+    the person gave it to another (`runner`); `failed` is what went wrong, by
+    kind. A look at the machine there (`check`, `look_again`) holds no button
+    back. "Go on" (`go_on`) runs `create` on a `Form` of defaults and then
+    `start`; `made` keeps that this run created the yard, so that another
+    press only starts it, and doctor is not asked. `Step::Start` is a home
+    whose yard is there and stopped. Enter is the filled button
+    (`keys::SETUP_CONTEXT`, `GoOn`, `enter`). It ends (`Ended::Talking`) with
+    where the yard stands with its edge, which the switch shows, and
+    `chrome.rs`'s `set_up_here` wants the yardmaster's conversation, following
+    the yard anew where it was not found yet.
   - `src/window/invite.rs`: the Teammates pane's Invite form (`n` or the
     head's Invite), floating from its button by `agents.rs`'s `kit_hang`
     (`Footplate::invite`, an `InviteDraft`, over the `invite_name` and
@@ -455,9 +622,13 @@ The window, its state and the yard:
     for each view.
   - `src/window/views.rs` adds enabled Lines views to the rail and its
     bracket keys. `src/window/plugin_settings.rs` handles Settings → Plugins
-    and refreshes the rail after a change. `src/window/line_view.rs` shares
+    and refreshes the rail after a change. `src/window/updates.rs` handles
+    Settings → Updates and the check behind it (`sync_updates`, started by the
+    first frame; `check_updates`), and says when the gear has its dot
+    (`update_told`). `src/window/line_view.rs` shares
     Lines' depot and flow selection, projects the data for a view and draws
-    the pane and hit targets. `src/window/renderer.rs` owns the worker,
+    the pane and hit targets; while the yard is reconnected to, the picture
+    stands and nothing in it moves. `src/window/renderer.rs` owns the worker,
     bounded lines-v1 pipe and frame checks. On the Mac, `src/view_surface.rs`
     and `src/view_surface.c` own the one-name bootstrap handoff and the
     optional three-slot IOSurface ring. Each frame returns its slot on
@@ -494,22 +665,26 @@ The window, its state and the yard:
     Build's pane is what the rail and the column leave (`build_pane`); its
     floor (`build_floor`, `BUILD_PANE`) is the pane the window's minimum
     leaves with neither the list nor the column beside it. The window's
-    floor is `WINDOW_MIN` wide and `WINDOW_MIN_H` high: the 360 the rail's
-    foot held Feedback and the gear in under a Mac's title bar, and the
-    `RAIL_WORD_TILE` of the Yard tile between them.
+    floor is `WINDOW_MIN` wide and `WINDOW_MIN_H` high, which under a Mac's
+    title bar holds the rail's chip, six tiles drawn tight (`rail_tight`) and
+    its foot.
   - `src/window/pages.rs`: the Pages sheet (`Footplate::pages`, a `Pages`;
     `pages_shown`, `toggle_pages`, `OpenPages` on `secondary-shift-p`), a
     fourth sheet beside the settings and the Yard view (in `sheet_open`,
-    `shut_sheets` and `leave`), opened from the rail's "Pages" word over
-    "Yard" (`pages_tile`): the list of `Client::pages` newest first
+    `shut_sheets` and `leave`), opened from the rail's Pages, after Lines
+    (selector "pages tile"): the list of `Client::pages` newest first
     (`newest_first`) in the list column, and the page shown beside it
     (`page_pane`), read by `Client::page` as the window's user, so that a
     page not theirs reads as missing: its versions (`versions`: notes with
     files, oldest first; any shown by `pick_version`), whose images and
     files `bead.rs`'s `picture` draws as a note's, its `page_from` by
     `bead_url`, its comments (`comments`: notes with none) and the note box,
-    a kit `Textarea` whose Enter or Comment sends `AddNote` with no files
-    (`send_comment`). Where `Means::web` answers `Engine::Proved` (a Mac on
+    a kit `Textarea` whose Enter or Comment sends `AddNote` with no files, or
+    `CommentPage` where a slide or frame of the shown file (`BlobRef::anchors`)
+    is chosen in "Comment on" (`send_comment`; the kit Select kept by
+    `sync_comment_on`, whose choice is of one version and whose open list,
+    `Pages::choosing`, is a layer over a native page; a comment's place is
+    `BeadNote::on`, said by `on_words`). Where `Means::web` answers `Engine::Proved` (a Mac on
     `webview::PROVED_WEBKIT`, or Windows on `webview::PROVED_WEBVIEW2`
     by `windows_engine`, a plain function tested with the shipped list;
     `engine_here`; Linux by `linux_held` over `src/wpe.rs`'s read,
@@ -550,11 +725,29 @@ The window, its state and the yard:
     the keys back (`page_keys_back`). Elsewhere a
     version's page opens by `page_url` on the web view
     only where `open_gate` lets it, under `held_back` on a Mac off the list,
-    or not at all for a window not the operator's there (`no_fallback`): the view's `/health` `view.as`
+    or not at all for a window not the operator's there (`no_fallback`); a page
+    with a host opens there for either, under `held_back` too: the view's `/health` `view.as`
     (`api::Address::view_as`, asked by `ask_view_as` through `rail.rs`'s
     `acts_as`, which no test asks of the usual view) is the window's own
     user; else Open stands disabled with the line that says why. The rules
     are plain functions tested with no screen.
+  - `src/window/page_links.rs`: a page's outside links in the Pages sheet
+    (`LinksOfPage`, `MakePageLink`, `EndPageLink`), which `pages.rs` places as
+    a fold (`l`, `Pages::links_open`; `page_links_count` is none where no part
+    stands, `page_links_body` what it opens) in the foot of a drawn page and
+    under Versions elsewhere. `PageLinks` is one visit to a page and holds
+    every address there is: `visit_page_links` begins one as a page is read,
+    `sync_page_links` ends it with the page or the sheet and keeps the form's
+    version `Picker`, and an answer of another visit, or of a list read before
+    the newest, is dropped. The part stands where the yard answered the list
+    (`listed`); a transient no-answer keeps what it last said, while a
+    refusal drops the part and every held address. It compares no name or
+    role, and is not asked for over the socket. An address is drawn nowhere
+    and in no `Debug` or error
+    (`api::PageLink`, `api::unquoted`); `once` is a link whose address only
+    the answer that made it told. `make_page_link` is sent once, by
+    `Client::call_once`. While the fold is open, Tab walks its controls, and
+    Enter or Space uses the one focused.
   - `src/window/painted.rs`: a kept page painted in the Pages pane (design
     footplate-fpfs, 3.3 and 3.4), Linux's: `Painted`, a `pages::Drawn` over a
     `Source` (`wpe::page::PageView`, or a test's stand-in), keeps the newest
@@ -577,8 +770,9 @@ The window, its state and the yard:
     `preedit`, `caret_bounds`.
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
-  - `src/window/providers.rs`: the Providers page of the Agents view
-    (`agents.rs`), drawn as yardr-design's held Providers frame (585f,
+  - `src/window/providers.rs`: the Providers page of a yard that tells no
+    accounts (yardr 0.28 and older; its head says what can go when), and the
+    pieces `accounts.rs` and `harnesses.rs` share with it. It is drawn as yardr-design's held Providers frame (585f,
     `6-held.png`). "Providers" (`providers_available`) is a `Ledger` band for
     each provider that a group or crew member burns, on `agents.rs`'s
     `band_shell`, in the frame's cells: `lamp_cell` (`band_lamp`: red for a
@@ -620,7 +814,9 @@ The window, its state and the yard:
     `remove_sign_in` (weighed). Install and Sign in still file a card
     (`step_control`, `Model::provider_step`), which `Footplate::step_card_in`
     opens in Decide; `in Decide →` stands for an open one. `provider_label`
-    is the one place a provider word is shown, by its maker. The rows, words
+    is the one place a provider word is shown, by its maker. `quiet` and
+    `waiting` are the window's quiet line and its line for a read under way
+    (the turning mark and the words), which the other views draw too. The rows, words
     and lamps are plain functions of the reads (`blocks`, `band_acts`,
     `band_uses`, `crew`, `block_limits`, `window_row`, `needs_by_block`,
     `need_words`, `cause_line`, `need_head`, `models_tip`, `idle_line`,
@@ -631,8 +827,25 @@ The window, its state and the yard:
     and what leaves the window: the calls that post a draft or a note
     (`post`, `post_note`). `post` carries the
     `on` line of the composer it was written in (`Footplate::rail_on`, in
-    `bead.rs`: `Crew`, or Build's `build_on` where the conversation is the
+    `bead.rs`: `Chat`, or Build's `build_on` where the conversation is the
     column beside Build), and the voice's spoken request carries none.
+  - `src/window/repo.rs`: a flow the yard holds that is not as the depot's
+    repository has it. `repo_gap_line` is the quiet line under the flow's
+    source in Build, with its buttons (`model::repo_gap`: `Differs from the
+    repository` by `LineFlow::differs_from_repo`, or `Only in the yard` where
+    the flow has no `shadows`; no Apply in a plain folder, no Take where the
+    depot's own flow has no file). Each opens the one sheet
+    (`Footplate::repo_sheet`, a `RepoSheet`; `RepoAct`, its key by `repo_key`),
+    which `flow_build` draws in `build_layer` (`repo_sheet_view`). Apply
+    (`read_apply`) lists the files that differ (`RepoFileGap`, at
+    `model::RepoPlace`), read by `Client::depot_file` when the sheet opens and
+    each time the line is read again (`repo_sheet_read`), the flow file first,
+    whose text is `model::flow_file_over`; where the flow says who works a
+    stage (`says_who_works`) or the repository has a `line.yaml`, it is a bead
+    (`model::repo_line_bead`, `file_repo_line`). Take and Follow
+    (`model::GoBack`) show `model::go_back_parts`, Take from the files
+    (`read_take`) and Follow from the line, and `go_back` makes the call
+    through the gate and `stagefile.rs`'s `put_line_in` (`SaveFrom::Back`).
   - `src/window/route_edit.rs`: Routing's edits, each written at once by
     `PutRoute` with `weighed` (no card, no unlock): Edit links… on a band
     (`edit_route`, ⏎ by `route_enter`) and New route… in the head
@@ -655,44 +868,120 @@ The window, its state and the yard:
     The bar is `route_bar_keys`. The chain read and written (`chain_of`,
     `route_of`, `chain_words`), the calls and the undo are plain functions,
     tested with no screen; the shot poses are `shot_route_edit`.
-  - `src/window/screen.rs`: one session's screen over the window, drawn like
-    the terminal (monospace, dark, the styling as printed) from the
-    `SessionScreen` answer, which `src/ansi.rs` parses. Each answer, the open
-    and every refresh, stands the lines at the pane's bottom, where the
-    agent's input line is (`screen_scroll`); the open stands them at the left
-    edge too. A pane wider than the card scrolls sideways: the lines are a
-    `flex_none` item of a flex scroll, so gpui measures their width, which
-    the card's estimate (`CHAR_ADVANCE`) is not good enough for. That
-    estimate is at the root's text size, `select::ROOT_TEXT_REM`:
-    `window.text_style()` has gpui-pre's 1 rem while the view renders, before
-    the root's element sets its own.
-  - `src/window/shellcards.rs`: the Shell cards switch under the Yard
-    view's Agents & you (`shell_cards_row`, which `yard.rs`'s
-    `agents_you_page` calls), for the operator's window alone and not while
-    the yard is away (`shell_cards_shown`), standing as
-    `Model::shell_cards` says (the `Settings` read, a `setting_changed`, or
-    the switch's own answer); `Model::shell_cards` is absent where Settings
-    omitted the key, which keeps an older far yard read-only. Off goes at
-    once by `Client::set_switch` with
-    no `weighed`; on opens `agents.rs`'s `confirm_popover` at the switch
-    (`Footplate::shell_cards_confirm`, floated by `kit_hang`), and only its
-    Turn on sends `SetSwitch` with `weighed`. A refusal is
-    `Model::shell_cards_said` under the row, a yard from before the call
-    `model::SHELL_CARDS_TOO_OLD`; a far yard that tells `shell_cards` turns
+  - `src/window/screen.rs`: one session's screen in the window's main area
+    (`screen_pane`, which `src/window.rs`'s `render` stands in the place of
+    whatever pane was there, beside the list that stood with it), drawn like
+    the terminal (monospace, dark in both looks, the styling as printed).
+    Opened by `open_screen`, shut by `shut_screen` (the close button, Esc in
+    `leave`), which gives the focus back, and by whatever chooses another row
+    or view (`shut_sheets`, `sheet_changed` and the steps of a list call
+    `leave_main`, which puts the editor of `stagefile.rs` away too).
+    `covered` is `sheet_open`, an open screen or the open editor: what
+    asks whether the row's pane is in view asks it (whether the row's mail
+    is marked read asks `row_covered`). The yard's stream is
+    asked for first (`ask_screen`, `Client::screen_stream`): a thread reads it
+    (`follow`, which tells the program in front too, `Told::Program`) into a bounded channel, `Live` holds it and ends it when
+    dropped, `src/grid.rs` keeps its cells, and `Pace` says when its lines
+    come too late, where another is asked for. Where the stream does not open
+    the pane is read by `SessionScreen`, which `src/ansi.rs` parses, and again
+    `READ_AGAIN` later, by the wait `ScreenOpen` holds, so that shutting the
+    screen ends it. `Ask` is how it is asked for next and `Standing` what the
+    head says of it (`LIVE`, `READ`, `NOT_UPDATING`, `ENDED`). A window that
+    cannot be seen holds no stream and makes no read (`screen_out_of_view`,
+    `screen_in_view`). The open and every Refresh (`read_screen`) stand the
+    lines at the pane's bottom, where the agent's input line is
+    (`screen_scroll`); the open stands them at the left edge too. What comes
+    after keeps the reader's place. A screen wider than the pane scrolls
+    sideways: the lines are a `flex_none` item of a flex scroll, so gpui
+    measures their width.
+  - `src/window/search.rs`: the search box (`Footplate::search`, a `Search`;
+    `SearchYard` on `secondary-k`, an application action, and the rail's
+    Search, selector "search tile"): the kit's `Command` in its `Dialog`, drawn by
+    `search_dialog` through `agents.rs`'s `sync_dialogs`, its rows and lines
+    told to it by `sync_search` at each frame. The yard is asked by
+    `Client::search` `SEARCH_PAUSE` after the words last changed
+    (`search_typed`, `send_search`), or at once by Enter (`search_enter`,
+    which opens the first row of that answer); an `Ask` names the box and its
+    count, so that an older answer, or one to a box shut since, is dropped
+    (`search_answered`). `Depth` is how far it looks, by the last row
+    (`Row::Further`). `open_found` shuts the box and the sheets and opens a
+    row's place, where `Model::has_place` says this window has one.
+    `search_again` asks once more when the yard is back. The kit's `Cancel`
+    and `Confirm` are taken by `capture_action`, ahead of the Command's own.
+    A box that is shut leaves what it held to its dialog's builder
+    (`leave_search`), which draws it while it fades and drops it with the last
+    frame, as the About card and the Feedback form do (`agents.rs`'s
+    `leave_dialog`, `state.rs`'s `Left`; the view has a `Weak` to it,
+    `dialog_left`).
+    What is typed goes in no log. The rows, the lines and the words marked in
+    a name are plain functions (`groups`, `found_lines`, `marks`), tested with
+    no screen.
+  - `src/window/shellcards.rs`: the yard's three switches under the Yard
+    view's Agents & you, Shell cards, General cards and Upgrade notices, each
+    a row of `model::YARD_SWITCHES` (`YardSwitch`: its key, name, sentence,
+    the values that mean on and off, the yard's default, and whether on asks
+    first) drawn by `yard_switch_row`, which `yard.rs`'s `agents_you_page` calls for each of
+    `yard_switches_shown`: for the operator's window alone and not while the
+    yard is away, standing as `Model::switch_offered` says (the `Settings`
+    read, a `setting_changed`, or the switch's own answer, kept by key).
+    A key the yard did not tell (`Model::switch_told`) is one nobody has set
+    on a yard of this machine, and stands at the table's copy of the yard's
+    default (`unset`); on a far yard it has no row, but for Shell cards, whose
+    row is then read-only. Off goes at once by `Client::set_switch` with no
+    `weighed`, and so does Upgrade notices' on; on of the other two opens `agents.rs`'s
+    `confirm_popover` at the switch (`Footplate::yard_switch_confirm`, the
+    key, floated by `kit_hang`), and only its Turn on sends `SetSwitch` with
+    `weighed`. A change underway is `Footplate::yard_switch_busy`, a refusal
+    `Model::switch_said` under the row, a yard from before the call in
+    `model::yard_switch_refusal`'s words; a far yard that tells a key turns
     it the same way for its operator's window.
-  - `src/window/stagefile.rs`: a stage file edited in place, which the
-    context drawer's Stage tab and Build's sheet (`stage_file_sheet`, the same editor over a field that takes the
-    sheet's height) draw, and a prompt edited by the same editor, which the
-    drawer's Prompt and Role tabs and Build's
-    prompt sheet (`prompt_editor`, `prompt_sheet`) draw. Which of the two an
-    editor is over is `EditAt` (`StageFile(StageAt)`, or `Prompt` with its
-    depot and `model::PromptOwner`, or the third below): the editor, its
+  - `src/window/harnesses.rs`: the Harnesses page of the Agents view: a
+    `Harness` band for each kind of `Providers` that is on the yard's machine
+    or can be installed there (`Sections`, whose `rest` is the last line;
+    `told`, whether the yard says what is installed), on `agents.rs`'s
+    `band_shell`, with `providers.rs`'s `step_lamps`, its step button, its
+    menu entries, its popovers and its state (`Footplate::providers_menu` by
+    `band_key`, `providers_confirm`, `providers_failed`). No band has a
+    switch. `Footplate::harness_open` is the one whose models stand open in
+    its band (`toggle_harness_models`, which asks for them by
+    `Model::ask_harness_lists`), drawn from `Model::harness_lists` as `parts`,
+    one for each list that differs, headed by its accounts (`Part::heading`). Enter is `harness_enter`, from
+    `edit_walked`, and `.` is `walked_harness_end`. The rows and words are
+    plain functions, tested with no screen.
+  - `src/window/inspector.rs`: a bead's sidebar and the bead expanded from it.
+    Its bar, head and three tabs (`inspector_toolbar`, `inspector_head`,
+    `Tabs`) serve both. `open_line_bead` expands every sidebar's bead but
+    Work's, selecting it and keeping where it came from (`LineReturn`: the
+    row, its sidebar, a stage's drawer), which `return_to_line` goes back to.
+    `bead_pane` is the expanded bead, which `src/window.rs`'s `render` stands
+    beside the list, or alone from Work (`home_open`), with `bead_foot` under
+    it: Close, and Edit where `editable_bead` has one (`Model::bead_editable`,
+    on Description), whose `edit_bead` opens the editor of `stagefile.rs`.
+  - `src/window/stagefile.rs`: the one editor, over a stage file, a flow
+    file, a prompt, a depot's role file or a bead's text, opened from the
+    context drawer's tabs, Build's panel, the Apply sheet and the expanded
+    bead. `editor_pane` draws it in the
+    window's main area, where `src/window.rs`'s `render` stands a session's
+    Screen and beside the same list, a Screen opened since over it
+    (`editor_head`; `editor_text` or `editor_review` by the step; the foot with
+    the buttons; what holds or refused a save, and the name to type back, over
+    the foot). Close and Esc (`close_editor`, `leave_editor`) and whatever
+    leaves for another row or view (`leave_main`) put it away
+    (`put_editor_away`, `StageEdit::away`) with what was typed (`keeps`,
+    against `seed`, what the field opened with), and a save on its way lands in
+    it there. `editor_open` is an editor that stands; `draft_card` is the way
+    back, drawn where the text is read (`stage_draft`, `prompt_draft`,
+    `repo_draft`); an Edit of another text brings the draft back
+    (`open_editor`, `editor_holds`). What an
+    editor is over is `EditAt` (`StageFile(StageAt)`, `FlowFile` with the flow
+    and its file's path, `Prompt` with its
+    depot and `model::PromptOwner`, or the role file below): the editor, its
     review and its gate are one, and what differs is small: the digest the moved check holds (a
-    stage file's, `model::line_stage_file_moved`; a prompt's,
+    stage file's, `model::line_stage_file_moved`, only where the stage is gone; a prompt's,
     `model::line_prompt_moved`), the name the gate takes back (the stage's, the
     group's or the crew member's), the weight, the unlock's reason
     (`unlock::stage_file_reason`, `prompt_reason`) and the write
-    (`put_stage_file_in`, `put_prompt_in`: `PutPrompt` over the digest the
+    (`put_line_in`, `put_prompt_in`: `PutPrompt` over the digest the
     `Line` read named, `weighed`, the depot only for a group; a yard that has
     no such method is said in `model::PUT_PROMPT_TOO_OLD`, with the text
     kept and no mail in its place). A prompt's save reads the line again and
@@ -700,7 +989,7 @@ The window, its state and the yard:
     it was saved, the file the yard kept the old text in (`prior_path`), that
     one more Edit with that text is the way back (no Restore), and that a
     session already running keeps its prompt. A prompt's editor also says,
-    over its field and again in the review under the weight line, whose the
+    over its field (with the rows behind Show where) and again in the review under the weight line, whose the
     prompt is and where else its file is read (`reach_view`, over
     `model::prompt_uses` and `prompt_assigned_words`): the `Line` of every
     other depot of `Model::depots()`, which `read_reach` asks for once as the
@@ -725,50 +1014,77 @@ The window, its state and the yard:
     after it. One editor stands at
     a time, over either. The stage file's section stands on every flow whose source
     `model::StageSource`
-    knows (`editable`): the yard's warning of a broken `## Ask` in warn,
-    where the yard says a store flow differs from the repository's a line
-    saying so in the accent text (`model::line_drift_words`), and the
+    knows (`editable`): the yard's warning of a broken `## Ask` in warn and the
     controls that follow (Edit or Add stage file, Restore prior text…); the
     section is `stage_file_source` whole. Where
     the flow's stage files come from is said once, on the flow's top line
     (`flow_source_line`, over `model::line_source`), which Build draws in
-    its head: a repository flow's
-    has Copy flows into yard… and its confirmation (`StageCopy`, through the
-    same gate), a store flow whose read carries `shadows` (`LineShadow`, in
-    `src/api.rs`) says the depot's flows are copied into the yard from that
-    file, with its source and the yard's command back, whichever window made
-    the copy and so after a restart too. A yard that sends no `shadows`
-    (yardr-449y) is told by the `CopiedFlow` answers the window holds
-    (`FlowCopied`, `Footplate::flows_copied`, never written to disk), which
-    `copies_read` lets go of once a read says the same, and which goes for
-    good with the fallback of `model::line_source` when no such yard is in
-    use. The one
+    its head: a store flow whose read carries `shadows` (`LineShadow`, in
+    `src/api.rs`) says it overrides the depot's file, and a repository's has the
+    Edit of its own file. The one
     `StageEdit` on `Footplate` is the editor with its two steps: the text
     typed, and the review (`model::line_diff`, drawn by `change_box`, which
     the cards of Build's Save draw their change with too, at one line of
-    context where the review shows three) where Confirm save passes
+    context where the review shows three) where Save passes
     the weighty gate (`Footplate::unlock_then`, or the stage's name typed
     back where `unlock_available` is false) and only then calls
-    `PutStageFile` over the digest the file was read at, with `weighed`.
-    On a repository flow (`StageSource::copies_first`) the review says under
-    the change that the save copies the depot's flows first, with the copy's
-    weight beside the save's, and the one gate is for two writes
-    (`copy_then_put_in`): `CopyRepoFlows`, which the window follows
-    (`follow_copy`: the picks, the drawer, Build and the open editor move to
-    the store flow each flow became, matched by its bead type), then
-    `PutStageFile` on the copy of the editor's flow over the same digest, the
-    copy carrying the repository's text. A copy the yard refuses writes
-    nothing; a save refused after the copy leaves the editor open over the
-    copy with the text and the yard's words. Restore prior text… opens that
-    review over the text the file stood as before its last save. A file the
-    line read again says moved holds the save, and a refusal leaves the text
-    typed. `StageSaved` is the line a save leaves. No mail and no card: a
+    `PutDepotFlow` over the digests the line was read at, with `weighed`:
+    `put_line_in` is the one door for it, the editor's text (`SaveFrom::Editor`,
+    `Model::stage_text_save`) and Build's flow (`SaveFrom::Build`) alike.
+    `line_saved` leaves the line `Saved. In force for …`, `line_not_saved` keeps
+    what was typed, and either has the line read again; `line_read_under` then
+    puts what is open over what stands now, the flow's new name in it after a
+    depot's first save (`context_follows`), and settles a save whose answer was
+    lost. The text of a stage not in the yard yet is kept with Build's change
+    (`keep_stage_text`), and a yard from before the call gets a bead
+    (`file_text_bead`).
+    A bead's text (`EditAt::Bead`) is of no depot's line and has no gate:
+    `save_bead_text_in` calls `Client::reword_bead` over the body as it was
+    read, and every read of a bead (`Effect::Bead`'s answer in `chrome.rs`)
+    goes through `bead_read_under`, which follows another text and settles a
+    save that got no answer. Texts are compared as the yard keeps them, without
+    blank ends (`bead_text`). `bead_text_said` draws its draft's card and
+    `Saved` over the text, in the sidebar too. `main_widths`,
+    `main_reconnect` and `main_foot` are the main area's frame, the editor's
+    and the expanded bead's.
+    A file of a repository (`RepoFile` in `StageEdit::repo`, over a stage's
+    text or, as `EditAt::FlowFile`, a flow file) is opened by `repo.rs`'s
+    `edit_repo_file` at its review, with the yard's text proposed, and
+    `save_repo_file_in` saves it as one commit over the commit it was read
+    at (`Client::save_depot_file`), whose answer `repo_saved_words` says. A
+    refusal sets `RepoFile::refused`, which offers `file_repo_bead` beside
+    another try; a call with no answer, and a line read at another commit
+    (`repo_line_read`), have `read_repo_again` read the file, which finds it
+    saved, moves `read_at` on or holds the save (`RepoFile::moved`). Restore prior text… opens that
+    review over the text the file stood as before its last save. `StageSaved` is the line a save leaves. No mail and no card: a
     crew member's proposal is still a card, in Decide.
   - `src/window/state.rs`: what the window keeps beside the model: where a
     yard stood when it was left, what waits in the yards it follows, and
     what the switch and the settings are asking or doing.
-  - `src/window/ui.rs`: the small pieces the window draws with: glyphs, the
-    band of its top (`ui::band`), `ui::kit_link` and `ui::keys_hint` around
+  - `src/window/typing.rs`: typing into the pane an open Screen shows
+    (`toggle_typing`, `TypeInPane` on `secondary-shift-k`, an application
+    action): `unlock_then` with `unlock::type_reason`, or the name typed back
+    in the head (`ask_name`, `ScreenOpen::naming`), then `begin_typing`, where
+    the Screen is the same (`ScreenOpen::same`) and still tells the program it
+    told at the press (`typeable`). While `ScreenOpen::typing` is some the
+    window's keys are the pane's: `Footplate::pane_focus` has the focus, the
+    root's context is `keys::TYPING_CONTEXT`, which binds nothing, an
+    interceptor of all keystrokes takes the named keys and those with Ctrl or
+    Alt (`key_typed`, by the plain rule `taken`, whose names are the yard's),
+    and text comes by the input handler `PaneText`, whose text in progress is
+    drawn at the cursor. `send_typed` sends what waits (`Waiting`) by
+    `Client::type_session`: one call out at a time, `BETWEEN` apart, a paste
+    alone, with the marks (`mark`, the yard's `RowMark`, held to
+    `src/fixtures/type-rows.json`) of the rows that had stood `SHOWN_BEFORE`
+    as the first key was pressed (`Seen`, noted by `sync_typing` at a frame's
+    start). `stopped` is the head's words for each answer, kept in
+    `ScreenOpen::said`. `end_typing` is the one ending; whatever lets the
+    stream go, shuts the Screen or takes the focus calls it or is seen by
+    `sync_typing`. What is typed has no `Debug` and goes in no log.
+  - `src/window/ui.rs`: the small pieces the window draws with: glyphs (the
+    rail's icons and the menu's by `line_glyph`, in one line of `RAIL_LINE`), the
+    band of its top (`ui::band`), a code or key to type elsewhere
+    (`ui::mono_words`), `ui::kit_link` and `ui::keys_hint` around
     gpui-kit's `Link`, the shared
     `Choice` `SelectItem`, `ChoiceList` delegate and `Picker` wrapper around
     gpui-kit's `Select` (`SelectState<ChoiceList>`, searchable past ten items,
@@ -793,13 +1109,37 @@ The window, its state and the yard:
     bead in the rows of that section (`waiting_card` answers for both, so the keys
     and the note are one), and on a yard from before the call the one
     stage-help line stands in its place (`Model::stage_help`).
+  - `src/window/welcome.rs`: what a computer with no yard opens on, a
+    question a screen (`At`: the account, the form that makes one, the code
+    mailed for it, where the yard runs, the ways to one that exists), with no
+    rail and no list until a conversation opens.
+    `first_screen` is the one place that says whether one stands (`First`: a
+    question, the first run from its agents on, or a yard waited for):
+    `src/window.rs`'s `render` leaves the rail and the list out by it and
+    draws `first_pane`. `Footplate::welcome` (a `Welcome`) is where they
+    stand, and `sync_welcome` gives them the keys at each frame's start.
+    `start_sign_up` asks the edge once for an account (`api::sign_up_start`, held
+    to the edge's own rules by `sign_up_form`; an edge from before the code gets
+    the form there and mails a link, `Welcome::mailed`), `end_sign_up` sends the
+    mailed code with a password (`api::sign_up_end`) and `sign_up_ended` takes
+    in the answer and signs in; while an answer is uncertain, `SignUp::attempt`
+    keeps the same code and password for a retry and its sign-in. `start_refused`
+    and `end_refused` say what each answer means. The sign-up underway is
+    `Welcome::sign_up` (a `SignUp`), in memory alone, forgotten by
+    `forget_sign_up`.
+    `Footplate::account` is the account signed in to there, in memory alone,
+    at `Means::edge`; `account_at` gives it for that edge's address and no
+    other, and `yards.rs`'s `sign_in` then adds a hosted yard with it through
+    `take_in`, the half both ways share. Its device is paired on Connect too
+    (`Welcome::pairs`). A stopped yard, one at an address and Windows have
+    `yards.rs`'s `away` instead.
   - `src/window/words.rs`: the window's words for its rows (what its heads
     and counts say) and the colours that say what waits and for whom.
   - `src/window/yard.rs`: the Yard view's own: `YardEntry` (Providers,
-    Agent groups, Routing, Agents & you, Connection, Telemetry, Start at
+    Harnesses, Agent groups, Routing, Agents & you, Connection, Telemetry, Start at
     login), the listing
     rule (`listed` over `Facts`: an entry where one of its rows is drawn for
-    the window, each by its row's condition, the operator's three where the
+    the window, each by its row's condition, the operator's four where the
     yard answers and serves Providers, `providers_offered`, Agents & you and
     Connection for every window, the yard away or not, Telemetry where the
     yard answers and `telemetry_offered`, Start at login where
@@ -824,8 +1164,8 @@ The window, its state and the yard:
     and saved through the yardr of the yard's home by `yards.rs`'s
     `read_operator` and `save_operator`, asked as the entry comes to show by
     `sync_operator` at each frame's start, or a yard at an address's
-    read-only sentence, with `shellcards.rs`'s band under them, whose
-    sentence stays in view as the switch's consent), and
+    read-only sentence, with `shellcards.rs`'s bands under them, whose
+    sentences stay in view as the switches' consent), and
     Connection's
     (`connection_page`: `view_setting` and `run_setting`, the web view and
     the run base of the open yard, each an `address_thing` band;
@@ -840,7 +1180,11 @@ The window, its state and the yard:
     (`start_at_login_page`: `yards.rs`'s `login_card`, its one band, the
     switch at its end, its help line `login_help` under the pointer and the
     faint `switch_note` under it; `set_login` stays `yards.rs`'s).
-  - `src/window/yards.rs`: the yards' views: the switcher with its rows, each
+  - `src/window/yards.rs`: the yards' views: the menu at the yard's chip
+    (`switcher`, whose elements `switch_items` lists and whose rows, the ones
+    the arrows stop at and Enter opens, are `SwitchRow`: Config, each yard,
+    Add; `switching` is the row the keys are on and `open_switch_row` opens
+    one; the window of the one yard the environment names has Config alone), each
     yard's card (no setting of the yard: start at login is the Yard view's,
     whose `login_card` and `set_login` stand here) and its ⋯ menu
     (`yard_card_entries`, a kit `PopupMenu` through `agents.rs`'s
@@ -850,16 +1194,35 @@ The window, its state and the yard:
     signing in, and the away screen with the reconnecting strip; and the
     yard row's notices, a hook delivery's with `Read whole` for the
     operator's window alone, which draws `asks.rs`'s `outside_block`.
+    While the yard is reconnected to, what was up stays up, whichever it is:
+    `keeps_view` (the render's arms, the Pages sheet and the Lines view ask
+    it) and `reconnect_head`, the line at the top of a view with no list
+    column; no view gives way to another until the yard is read again or
+    given up on.
 - `src/ansi.rs`: a session pane's ANSI parsed to styled lines, which
   `src/window/screen.rs` draws. Pane bytes are untrusted, so vte parses
-  them and keeps only the text and its SGR styling.
+  them and keeps only the text and its SGR styling (`Style::sgr`, which
+  `src/grid.rs` reads with too).
+- `src/grid.rs`: a followed pane's cells, which the frames of the yard's
+  screen stream change (`Grid::full`, `Grid::frame`) and `Grid::screen` gives
+  as `src/ansi.rs`'s lines. It knows what herdr writes in a frame and no more
+  of a terminal: the cursor's place and whether it shows, a clear, SGR and
+  text, each cell as wide as `unicode-width` says. As untrusted, so its size
+  and a cell's text are bounded. It draws as far as any frame reached, never
+  the blank rest of the 400 by 120 the yard streams, and gets no smaller
+  until it is made anew. Its tests hold it to herdr's own read of the same
+  screens (`src/fixtures/pane-*`).
 - `src/model.rs`: what the window shows, without the window (rows, the open
   conversation, unread); never calls the yard, it answers an `Effect` the
   window performs. The open conversation is the open row where it is one, or
   the yardmaster's while Build is open and the window has the room for the
   column beside it (`Model::thread`, `beside`, `set_room`): one conversation
   shown in either place, so its mail is read, marked read and written to as
-  the open row's is. It is laid out as `MailRows` from its
+  the open row's is. None of it is seen or marked read while the window says
+  something stands in its place (`Model::set_covered`, told at each frame by
+  `Footplate::sync_covered` from `Footplate::row_covered` in
+  `src/window/chrome.rs`, where a new cover is added). It is laid out as
+  `MailRows` from its
   letters alone (`Model::mail_rows`, asked again only when `Model::mail_key`
   says a mail was put in), and each mail's `Entry` is made when its row is in
   view (`Model::entry`), since it depends on the crew's state, the beads and
@@ -872,12 +1235,15 @@ The window, its state and the yard:
   "Decided") and by the person's own writes. The history stands as the last
   whole read left it, through a yard lost and found (`Model::resumed`), and
   is judged by a stamp of its own (`Read::Decided`): a whole read takes
-  seconds, and an open read made after it answers first. The rules of a
+  seconds, and an open read made after it answers first. A yard found again
+  keeps what the person had: the conversations and beads read before stand
+  while they are read again (`stale_mail` and `stale_beads`; mail that came
+  meanwhile is marked read once that read shows it), with the picks, the
+  folds and each list the yard failed to read back (`keep_unread`), and the
+  window moves no scroll where the open row is the same. The rules of a
   stage file's section are plain functions here too: where a flow's stage
-  files come from and whether they edit in place (`StageSource`), where
-  the yard says the store flow differs from the repository's
-  (`line_drift_words`), whether a file moved under an editor
-  (`line_stage_file_moved`), the line diff the review shows
+  files come from and whether they edit in place (`StageSource`),
+  whether a file moved under an editor (`line_stage_file_moved`), the line diff the review shows
   (`line_diff`, `line_diff_rows`), where a prompt's file is read, by
   stage and crew member across the depots' lines (`prompt_uses`: one file
   by `source` and `found`, a depot's own file in its depot alone), and
@@ -892,27 +1258,28 @@ The window, its state and the yard:
   (`build_who`, `build_fold_words`, `build_meta`). Build's changes are one
   list of the model's (`Change`, kept through a yard lost and found and
   nowhere else): each is to one thing (`ChangeKey`: a group's `cmd`, a
-  flow's stages, which stand as one change by their names, one a line, so that the card's
-  change box is a diff of them, with a ready stage's moves in `moves`; and
-  what a ready stage brings beside it: its stage file, a new group and a
+  flow, which stands as one change with what was done to it in `edits`, its
+  stages with their moves, the roles set and whether it is a type's first; a
+  stage's text; and what a ready stage brings beside it: a new group and a
   route card, which `build_remove_stage` and `undo` take back with it, and
   which find their flow by its name, of whatever bead type
   (`line_flow_named`)), names its depot and holds the text the line
   had (`over`) and the one proposed; `propose` puts the newest and replaces
   one to the same key (held by `build_cmd_held`),
-  `undo` drops the newest not mailed, `filed` marks what a Save's mail was
+  `undo` takes back the newest step not mailed, `filed` marks what a Save's mail was
   of, and `line_read` settles what was mailed by one comparison,
-  `line_cmd_now` (a flow's names too): landed (the change goes), moved (it stands as words until `forget`) or
+  `line_cmd_now`: landed (the change goes), moved (it stands as words until `forget`) or
   still waiting (it stays marked). The track's flow with the stages added to
   it is `build_flow` (`build_flow_added` lays them in, `build_add_stage` adds
-  one). A stage is filed by the flow's door (`flow_door`, by its source
-  alone: the flow card, the depot bead, or none for a directory flow and a
-  source it does not know; the bead type a flow governs changes none of it,
-  and a type's flow is filed by its own name, `type/<type>.flow` for a
-  repository's). The mails are
+  one, `build_link` its moves), and `follow_flows` lays them over each read of the
+  line. A flow is saved, not filed: `flow_review` is what the review draws and
+  the `FlowSave` it sends, whose flow is `line_flow_json`, with every stage's
+  role record as it was read (`api::StageRole`, which keeps what it does not
+  know in `more`: a record left out is one the yard removes), and `flow_saved`
+  takes the answer in. A type's first flow is `draft_flow`, whose save carries
+  every text, since the yard takes none over. The mails are for the rest:
   `line_cmd_mail` (a command of several words is `line_cmd_general_mail`,
-  one `G:` line a word), `line_flow_mail` or
-  `line_flow_bead_mail` for a flow, each made for a change by
+  one `G:` line a word), a new group's and a route's, each made for a change by
   `build_change_mail` and joined by `build_save_mail`; `build_cards` draws
   the card of each from the line in the yard's own words (`BuildCard`), for
   the view Save opens. So are the rules of
@@ -938,7 +1305,10 @@ The window, its state and the yard:
   seconds, so `Model::ask_providers` is asked by nothing but the window's
   becoming the operator's, the yard's being read whole (both `Update::Up`
   arms of `src/window/chrome.rs`, beside `seed`) and the view's opening, all
-  through `Model::ask_agents`, which asks the Agents view's other two reads
+  through `Model::ask_agents` (but at a yard that keeps lists of models, whose
+  answer runs nothing: `Model::providers_changed` asks it again on the events
+  that move who runs on which account, once and once more), which asks the
+  Agents view's other two reads
   with it: `Groups` and `Routes` (`Effect::Groups`, `Effect::Routes`,
   `Model::groups`, `routes`, each with its notice, unserved flag and
   generation in one `Listed` holder), which the yard answers from its store,
@@ -951,6 +1321,14 @@ The window, its state and the yard:
   over a yard lost and found as it does the providers;
   an answer of an older ask than the newest is dropped by its generation,
   and `Model::resumed` carries the last read over a yard lost and found.
+  That read is `Effect::ProvidersKept` (`skip_models`, which runs nothing)
+  until `Model::providers_kept` finds that the yard keeps no lists of models
+  (`Model::keeps_lists`) and asks `Effect::Providers`, which no yard that
+  keeps them is ever sent. Such a yard is asked for one list at a time
+  (`Model::ask_model_list`, `Effect::ModelList`, each kind and name with a
+  generation of its own in `list_reads`); `Model::place_list` is what stands
+  for a name, and `Model::models_said` what a kind lists for all who run it,
+  for the view and for what needs the person.
   `ask_providers` asks the status with it (`Effect::ProviderStatus`,
   `Model::provider_status`, with a generation, notice and unserved flag of
   its own): the yard answers that from its store, so it is read again on the
@@ -962,7 +1340,8 @@ The window, its state and the yard:
   (`window_used_up`, held against the time it is asked at), then a kind
   whose agent lists no models, which stands once, as signed out, for a kind
   that is both; a paused group is none (the person paused it, and the view
-  reads it from `ProviderStatus::paused`); the rail's dot and count, the
+  reads it from `ProviderStatus::paused`); the dots on the yard's chip and on
+  Config in its menu, the
   "Providers" entry's dot, the pane's "N need you" and its tinted rows are
   all that one list.
 - `src/api.rs`: the yard's socket API (calls, event stream, their JSON), by
@@ -972,13 +1351,18 @@ The window, its state and the yard:
   UserOpenAsks`, nothing kept of the yard being old.
   `Client::identity_held_payloads` and `Client::hook_payload` are the
   operator's two reads of what a stranger sent (`HookPayload` is a base64
-  string of the body's bytes). `Client::login_code` is the read of a code
+  string of the body's bytes). `Client::screen_stream` opens the stream
+  of a session's screen (`ScreenLines`), on the code of the events' (`Lines`,
+  which is either), plain or sealed, asked once and never again by itself.
+  `Client::login_code` is the read of a code
   card's sign-in code (`OpenAsk::shows_code`), which the yard holds in
   memory: nothing of its answer is quoted in an error. `Client::providers`
   is the operator's read of
   the yard's harness kinds, with who runs each, the provider each of those
   burns, the maker of each provider word and the models its agent lists
-  (`Providers`). `Client::provider_status` is the operator's read of what
+  (`Providers`); `Client::providers_kept` is the same with the lists of models
+  as the yard keeps them (`ModelList`, `ModelRow`), and `Client::model_list`
+  with the one list of a kind that a `ListFor` has. `Client::provider_status` is the operator's read of what
   the yard's store holds of them, which runs nothing and is cheap: each
   provider's plan and usage windows with when the daemon told them, which
   source reads each kind's limits, the groups paused and the kinds signed
@@ -996,12 +1380,19 @@ The window, its state and the yard:
   with no card (`PutGroupSettings`: keys set and unset, its limit, each
   over what was read, `weighed` where more than a limit or an effort moves)
   and answers it as it was and is (`GroupChange`); the Agent groups switch
-  sends its limit alone. `Client::ready_stages` is the operator's read of
+  sends its limit alone. `Client::put_crew_settings` plans a change of what a
+  crew member runs on (no `expect`: nothing is saved) or saves it over that
+  plan (`CrewChange`, whose `expect` is the answer as the yard wrote it).
+  `Client::ready_stages` is the operator's read of
   the reusable stages of every line the yard knows, of one type, each with
-  its stage file and its line's group (`ReadyStage`). `Client::file_bead`
+  its stage file and its line's group (`ReadyStage`). `Client::put_depot_flow`
+  saves a line's flow, its stages' texts or both in one call (`FlowSave`, each
+  over the digest it was read at) and answers the flow as it stands.
+  `Client::file_bead`
   files a task for the person in the depot a project names (`FileBead`) and
   answers the bead: the window files a depot's own role file's new text with
-  it. `Client::put_blob`
+  it. `Client::reword_bead` changes a bead's text over the one it was read
+  with (`RewordBead`). `Client::put_blob`
   gives a file of up to `BLOB_PART_BYTES` (384 KiB) whole with `PutBlob`, and
   a larger one in parts with `PutBlobPart`, so that each call fits the 1 MiB
   a call through the edge is bounded to: in order, each from where the last
@@ -1010,7 +1401,9 @@ The window, its state and the yard:
   yard says `no such method PutBlobPart`. The edge's 413 for a call past 1
   MiB reads as a refusal with the code `too_large` (`Error::too_large`,
   `edge_too_large`), which `src/window/rail.rs` puts in the words of
-  `model::over_edge` for the attachment it marks. `Client::mail` takes the
+  `model::over_edge` for the attachment it marks. `Client::reply_mail`
+  answers one letter by its seq, with no recipient and no `on`.
+  `Client::mail` takes the
   `on` line a window says of what it showed (`model::on_line` joins its
   parts: the view's name, then depot, flow, stage and bead, empty ones left
   out) and sends it as `Mail`'s `on`; a yard from before the argument
@@ -1096,7 +1489,8 @@ Text and drawing helpers:
   the name it goes under (the file's own, held to the yard's rule for names
   that `src/draft.rs` keeps and, on Windows, to what that system keeps a file
   under: no device's name, `:` or `< > " | ? *`, else its hash and format),
-  and the write, which creates each file or fails, so that no file is
+  which of a mail's files the system may be asked to open (`OPENED`, `opens`,
+  `holds`), and the write, which creates each file or fails, so that no file is
   overwritten and no link followed, and numbers a taken name (`name (2).png`:
   a file, a folder or a link to one stands there). The folder is
   `Means::downloads`; under test it is none, so a test never writes the
@@ -1114,8 +1508,9 @@ Text and drawing helpers:
 
 Platform surface:
 
-- `src/notify.rs`: OS notifications; rules as plain functions, then macOS's
-  notification center and Linux's `notify-send`.
+- `src/notify.rs`: OS notifications; rules as plain functions (what is told
+  of, and whether a burst sounds), then macOS's notification center and
+  Linux's `notify-send`.
 - `src/tray.rs`: the Mac menu-bar item and the Linux tray item, with the
   yards menu.
 - `src/dock.rs`: the number on the macOS Dock icon.
@@ -1130,13 +1525,23 @@ Platform surface:
   own that is kept; under Wayland the compositor says nothing, so it is the
   frames a standing voice session has the window stamp (`Means::frame`),
   and a window that others cover wholly sends none, so it counts as hidden.
+- `src/sway.rs`: the window kept in sway's (or i3's) scratchpad where
+  closing would else quit (`settings::Closing::Keep`, decided by
+  `Settings::closing` over `settings::System` and whether a tray draws the
+  item, `tray::Tray::drawn`, asked of the StatusNotifierWatcher): the i3
+  IPC's frames, where footplate's window stands in GET_TREE's answer (by
+  its process under sway, by its X11 window under i3), the commands and
+  their answers as plain functions, and `stow` and `show` over the socket
+  `SWAYSOCK` or `I3SOCK` names, tested against a stand-in. The window's
+  close handler (`src/window.rs`) stows it and keeps what `stow` answered
+  in `Footplate::stowed`; `chrome.rs`'s `forward` shows it again.
 - `src/unlock.rs`: the system's unlock in front of a weighty approval
   (the Mac's LocalAuthentication, Linux's polkit with the action in
   `assets/linux/`), with the reasons as plain functions (an ask's
-  approval or giving, a stage file's change, a prompt's, a repository flow's
-  copy); where no unlock is offered, the card takes the ask's number typed
-  back instead (`Approval::TypeBack`), and a stage file's, a prompt's or a
-  copy's review the stage's, the group's or crew member's, or the depot's
+  approval or giving, a stage file's change, a line's, a file's in a repository, a prompt's);
+  where no unlock is offered, the card takes the ask's number typed
+  back instead (`Approval::TypeBack`), and a stage file's, a flow's or a
+  prompt's review the stage's, the flow's, or the group's or crew member's
   name.
 - `src/titlebar.rs`: the window's title bar options per platform, and on
   macOS, where the content reaches up into it, the drag and double-click on
@@ -1197,12 +1602,14 @@ Platform surface:
   (`INSPECTOR_VARIABLES`, `inspector_on`), and `build_hash`, a SHA-256 over the files that carry the cage as the
   loader resolved them (`hashed_paths`: WebKit, its processes and injected
   bundle, libsoup, libgio, and the `bwrap` and `xdg-dbus-proxy` WebKit was
-  built to start, `built_path`), none where a file cannot be read; the log
+  built to start, `built_path`; the processes are in the folder it was built
+  to start them from, `built_folder`, else in `wpe-webkit-2.0` beside the
+  library, where the bundle always is), none where a file cannot be read; the log
   keeps a line of it (`found_line`). `wpe_allowed` matches a hash against a
   list given (`PROVED_WPE`: `ProvedWpe`, a build, its packages' `label`, the
   bead and the link's two residue counts, which `proved_wpe_line` prints)
   and the passes this machine's own proof kept (`Kept`, the same with the
-  proof it passed, `proof_hash`: the fixture, `scripts/page-layout.c`, the
+  proof it passed, `proof_hash`: the fixture, the
   proof's and the cage's code (`PROOF_CODE`) and the version, and the day) under the proof that runs now.
   The kept passes are `KEPT_FILE` (`proved-wpe`) in the log's folder
   (`state_folder`), one `kept_line` each, `kept_parse` taking a line whole or
@@ -1210,7 +1617,9 @@ Platform surface:
   build on neither is proved by `proof_here`, which `prove_if_unproved`
   starts on `main`'s thread after `here` (or logs the kept pass), once a run
   on a thread of its own: `proof_read` reads what the proof needs (the kernel's user-namespace
-  switches, `/dev/net/tun`, `cc`, the `wpe-platform-2.0` headers),
+  switches, its packet sockets by asking for one (`packet_gone`: a family the
+  kernel does not know, with the running kernel's modules gone, is a restart
+  to make)),
   `proof_blocked` says the first that is missing (`Blocked`, its `words`),
   else `footplate --page-proof --keep <folder>` (`PAGE_PROOF`) runs as a
   child by `run_child` with `PROOF_DEADLINE`, `proof_ended` reads how it
@@ -1265,17 +1674,24 @@ Platform surface:
   sandbox cannot start, so `footplate --page-check` (`PAGE_CHECK`,
   `page::check`, answered first in `src/main.rs`) paints an empty document
   under the cage and exits 0 at its first frame, and a run starts it as a
-  child once (`sandbox_failed`, which `pages.rs`'s `engine_here` asks only
-  where a page would otherwise draw) through `run_child`: a program, its
+  child once (`check_failed`, which `pages.rs`'s `engine_here` asks only
+  where a page would otherwise draw, and which `check_fault` reads: a
+  `CheckFault`, the sandbox, a missing library by its name, or stopped)
+  through `run_child`: a program, its
   flags and a deadline, in a process group of its own, answered as a
   `ChildRun` (exit status, signal, whether it timed out, its last lines),
   which the proof run on this machine takes as well. A debug build's
   `footplate --page-draw <html> <png> <scale>` runs that check, then draws
   the file at 1280 by 800 and writes the last frame as a PNG, and every
-  build's `footplate --page-layout` (`PAGE_LAYOUT`, `page::layout`) prints
-  the sizes and offsets of the copied structs and the instance sizes
-  `g_type_query` reads, which `scripts/page-layout.c` prints from the
-  installed headers. `page::probe` is what the proof asks of a view:
+  build's `footplate --page-layout` (`PAGE_LAYOUT`, `page::layout`) asks the
+  installed library whether the copied structs fit, with no compiler and no
+  headers: a subclass of each WPE type has a `recorder` in every slot, and
+  WPE's public function for each slot of `SLOTS` (every one footplate fills,
+  which a test reads the source for) must reach the copy's, once and with the
+  arguments given (`slot_held`, over the `Call`s noted), and GLib's structs
+  and the class sizes are read back from GLib (`Layout`, `struct_held`). Those
+  rules and `layout_ended`, which reads how the child ended, are plain
+  functions. `page::probe` is what the proof asks of a view:
   `evaluate`, posted pointer events (`pointer`), the dead proxy's listener
   and the downloads' counts, in every build and answered only in a process
   the proof marked (`set_proving`), so a window's page thread evaluates no
@@ -1289,9 +1705,9 @@ Platform surface:
   The host waits for the status pipe and checks the child's sandbox before
   giving it the request. `scripts/test-view-cage-mac.py` drives both profiles
   with `scripts/view-cage-mac.c` and the GPU profile with Signalbox.
-- `src/plugins.rs` checks the signed catalog, `FPLVIEW1` envelope,
-  platform, checksum and paths, and stages a Lines view before replacing
-  its package. Only debug builds can use a demo key. Launching is separate
+- `src/plugins.rs` checks the signed catalog (its signature by
+  `src/release.rs`), `FPLVIEW1` envelope, platform, checksum and paths, and
+  stages a Lines view before replacing its package. Launching is separate
   from installing. On Linux `Plugin::launch` calls `Plugin::command` to
   check the package again and unpack it for this launch. `linux::command`
   builds the bubblewrap arguments from the manifest, stage and device
@@ -1316,8 +1732,11 @@ Platform surface:
   `plugins::proof_install` to store and launch with the supplied key.
   `scripts/proof-view-linux.sh` signs `scripts/view-cage-linux.c` for
   both profiles, checks a Signalbox frame, the missing-bubblewrap refusal
-  (debug builds only) and stage cleanup. `scripts/test-view-linux.sh`
-  drives the script with stand-ins in the gate.
+  (debug builds only) and stage cleanup. It saves that frame, whose pixels
+  `--frame <path>` (Linux only) writes, as `signalbox.png` and fails one of
+  one colour (the row "Signalbox picture"), and names the Vulkan devices
+  the GPU cage offers (the row "Vulkan devices in the cage").
+  `scripts/test-view-linux.sh` drives the script with stand-ins in the gate.
 - `src/cage_proof.rs` (debug builds on a Mac and Windows, every Linux
   build): the page cage's proof, on a Mac and Windows
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
@@ -1355,30 +1774,34 @@ Platform surface:
   answered in `src/main.rs` before any thread: `HOME`, `XDG_DOWNLOAD_DIR` and
   the rest in a temporary folder, `src/netns.rs`'s namespace and sink, a
   resolver on `127.0.0.1:53` counting every lookup, each control heard, the
-  layout check (`layout_check`, `layout_matches`: `wpe::LAYOUT_CHECK`
-  compiled by `cc` against `pkg-config`'s flags, against `footplate
-  --page-layout`, each a child; no compiler or headers is no pass), then
+  layout check (`layout_check`: `footplate --page-layout` as a child, whose
+  failing line or signal fails the proof), then
   `wpe::page`'s view with no window, its rows by `probe`'s `evaluate` and its
   links by posted pointer events, the packages' versions (`packages`) and,
   where named, the PNG of its last frame. A pass with `--keep` is kept there
   (`wpe::keep`); any other end prints `wpe::PROOF_WHY` and the verdict's first
   failing line (`Verdict::why`) or the error last. A debug build's
   `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off
-  (`proxy`, `route`, `download-policy`, `download`) to show it fail.
+  (`proxy`, `route`, `drop`, `layout`, `download-policy`, `download`) to show
+  it fail.
   `.github/workflows/linux.yml`'s `page-cage` job runs the script in a
   container of the image a run names (`page_cage`, Arch's for x86_64).
 - `src/netns.rs` (Linux builds, and tests): the namespace the Linux
   proof runs in (`enter`: user, network and mount, `lo` up, `resolv.conf`
   naming `127.0.0.1`, `nsswitch.conf`'s `hosts:` made `HOSTS_LINE`, `files
   dns`, by `nsswitch`, the system's resolvers' sockets hidden) and its sink
-  (`Sink`: a TUN device the default route of both families, which reads and
-  counts each packet by where it was bound, `packet_target`, and never
-  answers), with the control address the sink must count (`CONTROL`).
+  (`Sink`: `lo` the default route of both families and a packet socket on it,
+  which counts each outgoing packet by where it was bound, `packet_target`,
+  but the kernel's chatter, `left_out`, and what is bound to the namespace's
+  `own` addresses, and never answers; `finish` ends it with the counts and
+  how many packets the socket lost, any of which fails the proof), with the
+  control address the sink must count (`CONTROL`).
 - `src/log.rs`: what footplate says on stderr, kept as well in a file in the
   platform's log directory, with the time, where an app started by the
   Finder or launchd has no stderr to find it on; the path rules as plain
   functions, then the file and its cap.
-- `src/audio.rs`: the voice session's microphone and speaker, mono PCM16 at
+- `src/audio.rs`: the film's speaker (`film`, at the device's own rate) and
+  the voice session's microphone and speaker, mono PCM16 at
   24 kHz in and out whatever the devices speak, and nothing of any provider.
   The rules are plain functions tested with no device, calling the callbacks
   as a device does (the resampler, `Capture` for the microphone's, `Render`
@@ -1408,17 +1831,39 @@ Setup, release and tests:
   that send; the key and the survey's id are two plain constants, and with
   either empty there is no project, so no button. It sends by
   `api::post_json`, the post to a site that is no yard.
+- `src/film.rs`: a film decoded by the system's `ffmpeg` and `ffprobe`, found
+  at each Play (`Tools::here`, none on Windows) and run as children, never
+  through a shell; nothing is linked or bundled. The rules are plain functions:
+  the arguments (`probe_args`, `picture_args`, `sound_args`, each held to a
+  local file that is an MP4), what the probe says (`read_probe`, a `Film`), the
+  size it is decoded to (`fitted`, never up). `Player` holds the film's
+  temporary file, a child for the picture (BGRA frames through a queue of
+  `WAITING`), one for the sound (into `audio.rs`'s `film` speaker) and which
+  frame is due: the sound leads, or a clock where there is none. `turn` gives
+  the due frame and when to ask again, `go_to` starts both children again at
+  another place, and a drop kills and waits for them. `standin` is the tests'
+  ffmpeg, a shell script, so the gate needs none.
 - `src/fetch.rs`: finds the yardr on this machine (`Machine`: the yard's
-  `<home>/binary`, `~/.local/bin`, the PATH, the login shell, which it also
-  asks for the PATH a terminal starts with), moves the copy
+  `<home>/binary`, `~/.local/bin`, the PATH, the login shell), moves the copy
   an older footplate kept, and runs yardr's installer from yardr.dev; fetches
   `yardr doctor`-named programs by checksum; and asks the yardr its version,
   for the About card.
+- `src/release.rs`: yardr's release key, and the check of a minisign
+  signature against it, which `src/plugins.rs` holds a view's catalog to.
+  Only debug builds can use a demo key. The words of a refusal are the
+  caller's.
+- `src/update.rs`: whether a newer footplate is out: the version yardr.dev's
+  `latest.json` names, held to a release's form (`named`, `newer`), when to
+  ask again (`due`), and what a check reaches outside with (`Checks`, in
+  `Means::updates`, whose `by_itself` a debug build has off, so that no test
+  and no shot asks the site). It downloads nothing.
 - `src/setup.rs`: the first run as yardr's commands, with no window (args in,
-  JSON out, PATH from doctor's data, never through a shell); and the one line
-  that puts `~/.local/bin` on a terminal's PATH, which it appends to the
-  shell's startup file on the person's yes alone (`Reach`, `startup_file`:
-  plain functions, tested with no screen).
+  JSON out, PATH from doctor's data, never through a shell); the two that
+  wait on the person, a harness's login (`Login`) and the yard's connect to
+  its edge (`EdgeConnect`), each a child whose words come out of a channel
+  and which ends when it is dropped; the agents in the order the
+  first run lists them (`Doctor::here`, `missing`); and whom a new yard's
+  operator is called after a login name (`operator_name`).
 - `src/shot.rs` (debug builds only): scripted states against a fake yard for
   screenshots, named by `FOOTPLATE_SHOT`; the voice state stands a session
   against a fake `Live` as well, with no microphone or speaker opened.
@@ -1434,13 +1879,21 @@ Setup, release and tests:
   otherwise than it was asked). `Yard::start()` is the
   socket's on unix and the TCP one's on Windows. A test's scripted `Line`
   answer is the yard's flows, stage files and prompts: where no answer to
-  `PutStageFile`, `PutPrompt` or `CopyRepoFlows` is scripted the yard writes
-  to them (`weighed`, the digest it was read at, a repository flow refused or
-  a prompt no card can carry, the prior text shifted or the prior file named,
-  a warning of an empty `## Ask`, each copied flow's `shadows`), so that the
-  next read shows what was written; a test of a yard from before `shadows`
-  scripts the reads that follow a copy itself, and one of a yard from before
+  `PutDepotFlow` (`flow_write`) or `PutPrompt` is scripted the yard writes
+  to them (`weighed`, the digest it was read at, a depot's first save that
+  renames its flows and moves their digests, a number of the depot's own that
+  gives way, a prompt no card can carry, the prior text shifted or the prior file named,
+  a warning of an empty `## Ask`), so that the
+  next read shows what was written; a test of a yard from before
   `PutPrompt` scripts its refusal as `no such method`.
+  `Yard::repository` gives a depot the commits and files `DepotFile` reads
+  and saves in; a depot given none has no such call. A save there compares
+  the scripted flows with the files anew (`compare`), and a `PutDepotFlow` with
+  neither a flow nor a text goes back (`go_back`).
+  `Yard::screen` scripts the stream of a session's screen (`screen_frame`
+  makes a line of it, `screen_says` sends one more, `cut_screens` drops those
+  open), `Yard::refuse_screen` its refusal; one scripted neither way is a
+  yard from before it.
   `Yard::code` scripts a code card's sign-in code, and `Yard::lose_code` the
   yard's refusal where it holds none;
   `Yard::hold` scripts a mapping card's held
@@ -1448,10 +1901,9 @@ Setup, release and tests:
   `Yard::prune` a hook event's stored body, base64 as Go writes bytes, or
   its being gone; a call nothing was scripted for says `no such method`, as
   the listener says to a caller that is not the operator.
-- `src/fixtures/`: `shot-page.png`, the terminal screens and
+- `src/fixtures/`: `shot-page.png`, the terminal screens, yardr's rows with
+  their marks (`type-rows.json`, copied from its repository) and
   `page-cage.html`, the page cage proof's fixture.
-- `scripts/page-layout.c`: the layout check the Linux proof compiles against
-  the installed WPE headers, printing what `footplate --page-layout` prints.
 
 ## Where to start
 
@@ -1473,7 +1925,8 @@ Setup, release and tests:
   lights: the list's head is the band, and a pane that starts there (the
   settings' sheet) stands under an empty one.
 - A first-run step: the command in `src/setup.rs`, the screen in
-  `src/window/firstrun.rs`.
+  `src/window/firstrun.rs`. A question before there is a yard: an `At` in
+  `src/window/welcome.rs`, with its way back in `leave_question`.
 - A setting: `src/settings.rs`, then where it takes effect.
 - A voice rule: a plain function or a `Book` method in `src/voice.rs` with
   its test, and what the stand-in must say for it in `Live` (`src/fake.rs`).
@@ -1564,14 +2017,17 @@ Setup, release and tests:
 - Tests live in-file (`mod tests`), run with no yard, no network and
   no screen: the client against `src/fake.rs`, the window on gpui's
   test platform. Fixtures live in `src/fixtures/`. Shell tests are
-  `scripts/test-*.sh`, run directly. The gate itself runs `scripts/test-gate.sh`
-  and `scripts/test-view-stage.sh` on a full run, and the latter also for
-  changes to the view flow or its scripts that skip cargo. Ignored tests needing the net or a
-  real yardr say so where they are defined. A test probes no port of its
-  machine that it did not open itself: the usual web view and sandbox
-  origin are not asked in a test (`rail::reaches`), since the person's own
-  may answer there, and Windows refuses a connection to a closed port only
-  after two seconds, on the test's own thread. A view a test needs it
+  `scripts/test-*.sh`, run directly. The gate itself runs `scripts/test-gate.sh`,
+  `scripts/test-view-stage.sh` and `scripts/test-shots.sh` (every
+  `scripts/test-shot-*.sh`, side by side) on a full run, and the last two also
+  for changes that skip cargo: the one for the view flow or its scripts, the
+  other for the shot scripts, their `linux-container.sh` or their tests.
+  Ignored tests needing the net or a real yardr say so where they are
+  defined. A test probes no port of its machine that it did not open
+  itself: the usual web view and sandbox origin are not asked in a test
+  (`rail::reaches`), since the person's own may answer there, and Windows
+  refuses a connection to a closed port only after two seconds, on the
+  test's own thread. A view a test needs it
   stands up (`view_up`). One that is down it stands up as well
   (`view_down`): a listener that lets every connection go with no answer,
   which holds its port until `view_serve` has it answer there, since a
@@ -1596,19 +2052,27 @@ Setup, release and tests:
   reason in a comment above the gate.
 - Gate: `.yardr/test` (`cargo fmt --check`, `clippy -D warnings` on all
   targets of the debug profile and on the lib and bins of the release one,
-  where what only debug builds and tests use is dead, `cargo test`,
-  `cargo build`). When nothing compiled changed since `$YARDR_BASE` (else
-  `origin/main`): nothing under `src/`, `assets/`, `vendor/gpui-pre-apple/`
-  or `.cargo/`, none of `build.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.yardr/test`
-  or `scripts/test-gate.sh`, no file named in `src/` or `build.rs`, and no
-  deleted file, it prints a skip line and exits 0 without seeding, running
-  cargo or writing the cache (a missing base, git failure or empty diff runs
-  in full). A pass ends by cleaning footplate out of the worktree's
-  `target` (build again before you run a binary there), and the warm cache
-  keeps the dependencies only. Landing runs the base copy of that script,
-  not yours. It runs on a Mac; `.github/workflows/windows.yml` runs `cargo
-  build` and `cargo test` on Windows, and builds the release's Windows zip
-  there; `.github/workflows/linux.yml` runs the two on Debian 13. Neither
+  where what only debug builds and tests use is dead,
+  `scripts/check-windows.sh`, `cargo test`, `cargo build`). When nothing
+  compiled changed since `$YARDR_BASE` (else `origin/main`): nothing under
+  `src/`, `assets/`, `vendor/gpui-pre-apple/` or `.cargo/`, none of
+  `build.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
+  `.yardr/test`, `scripts/test-gate.sh` or `scripts/check-windows.sh`, no
+  file named in `src/` or `build.rs` (a `*.md` file, or one under
+  `.yardr/flows/` or `.yardr/roles/`, counts as named in `src/` only with
+  `../` before it, as an include writes it: fixtures there hold such names as
+  plain strings), and no deleted file, it prints a skip line and exits 0
+  without seeding, running cargo or writing the cache (a missing base, git
+  failure or empty diff runs in full). A pass ends by
+  cleaning footplate out of the worktree's `target` (build again before you
+  run a binary there), and the warm cache keeps the dependencies only.
+  Landing runs the base copy of that script, not yours. It runs on a Mac;
+  `check-windows.sh` is a `cargo check` for Windows, tests included, so a
+  compile error there fails the gate, though nothing is linked, no test runs
+  there and no warning is shown.
+  `.github/workflows/windows.yml` runs `cargo build` and `cargo test` on
+  Windows, and builds the release's Windows zip there;
+  `.github/workflows/linux.yml` runs the two on Debian 13. Neither
   runs on a push: `docs/building.md` has the command that starts one and
   `.yardr/depot.md` says when a run is due.
 

@@ -49,7 +49,7 @@ note on the bead says how the review ended. Outcomes:
   bead has already come back from a review twice, do not send it back a
   third time: note why and `yardr bead hold <id>` so the yardmaster looks
   at it.
-- `question`, what it opens is a choice only mckean can make (a token sent
+- `question`, what it opens is a choice only {{operator}} can make (a token sent
   somewhere new, a check loosened on purpose, a new process or listener):
   the note has the question and the options, and the bead goes to `decide`.
 

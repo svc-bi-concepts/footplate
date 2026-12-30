@@ -9,9 +9,11 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use gpui::{Pixels, Task};
+use gpui::{FocusHandle, Pixels, Task};
 
 use super::count_words;
+use super::feedback::Feedback;
+use super::search::Search;
 use crate::api::{self, Client};
 use crate::fetch::Seen;
 use crate::model::{FlowView, MailKey, MailPart, MailRows, Mode, Model, Outcome, Selected};
@@ -19,6 +21,23 @@ use crate::session;
 use crate::settings;
 use crate::setup;
 use crate::voice::{Caption, Queue, Speaking, State, Voice};
+
+/// What the open crew member did last, which the line at the foot of their
+/// conversation ends with, and when the yard is asked for it again. It
+/// stands apart from the line: the line's own change starts the count of
+/// seconds again, and an act replaced by the next must not.
+#[derive(Default)]
+pub(crate) struct CrewAct {
+    pub(crate) words: Option<String>,
+    /// Which line the act is of, counted as the line changes: an answer to
+    /// what was asked for an earlier one is dropped.
+    pub(crate) line: u64,
+    /// A call is out, for this line or an earlier one: there is never a
+    /// second beside it.
+    pub(crate) asking: bool,
+    /// When the yard is asked next; none is as soon as may be.
+    pub(crate) due: Option<Instant>,
+}
 
 /// A pairing's code as it was typed where the yard's address is known
 /// already: what a pairing's QR code holds may be given for it, and is
@@ -142,10 +161,10 @@ pub(crate) struct Place {
     /// Which arrivals view stood: the departures board where true, the
     /// panel where false, as the head's toggle sets it.
     pub(crate) departures: bool,
-    /// Which flow view stood, as the head's segmented sets it.
+    /// Whether the line editor was open.
     pub(crate) flow_view: FlowView,
-    /// The flows whose empty stages stood unfolded in their list.
-    pub(crate) empty_open: HashSet<(String, String, String)>,
+    /// Lines whose completed work was expanded.
+    pub(crate) expanded_landings: HashSet<(String, String, String)>,
     /// The stage groups that stood folded to their heads in a flow's list.
     pub(crate) folded_stages: HashSet<(String, String, String, String)>,
     /// The history's chip and the folded rows standing open, as the
@@ -277,6 +296,21 @@ pub(crate) enum OperatorBusy {
 #[derive(Debug)]
 pub(crate) struct About {
     pub(crate) seen: Option<Seen>,
+    /// What the card tracks, so that it can have the keys itself. The kit
+    /// focuses a dialog once, as it opens, so a card drawn in the Feedback
+    /// form's dialog would leave them with a field that is no longer drawn.
+    pub(crate) focus: FocusHandle,
+    /// What had the keys where the card opened over the form, given back if
+    /// the form's dialog stands on when the card shuts.
+    pub(crate) back: Option<FocusHandle>,
+}
+
+/// What a dialog that was shut had in it, for the kit to draw while it fades.
+/// The dialog's builder holds it, and drops it as the fade ends.
+pub(crate) enum Left {
+    About(About),
+    Feedback(Feedback),
+    Search(Search),
 }
 
 /// What the status row at the list's head is for the open yard.
@@ -309,11 +343,47 @@ pub(crate) enum SwitchRead {
         program: PathBuf,
         path: std::ffi::OsString,
         status: Result<setup::Status, setup::StatusError>,
+        /// Where the yard stands with its edge; none where `status` found
+        /// its server stopped, or could not say.
+        edge: Box<Option<Result<setup::EdgeStatus, String>>>,
         note: Option<String>,
     },
     /// There is no yardr, in the lookup's words: nothing of the switch
     /// runs.
     NoYardr(String),
+}
+
+/// What was done in "Use it from your phone" while it shows, beyond what
+/// the yard says itself. It goes with the pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PhoneSteps {
+    pub(crate) account: Account,
+    /// The person said their phone has the app.
+    pub(crate) app: bool,
+    /// Starting the yard with the computer was asked for here.
+    pub(crate) login: bool,
+}
+
+/// How far the free account is, as far as the window can know.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Account {
+    #[default]
+    Unasked,
+    /// Its page was opened.
+    Asked,
+    /// The person has one.
+    Had,
+}
+
+/// The open yard being connected to its edge, while its pane shows.
+/// Dropped, it is over: the yardr that waits for the approval ends.
+pub(crate) struct EdgeConnecting {
+    /// None in a posed screenshot alone, which runs nothing.
+    pub(crate) _run: Option<setup::EdgeConnect>,
+    /// What the edge asks the approval with, once it does.
+    pub(crate) code: Option<setup::EdgeCode>,
+    /// What follows the run, and what draws its minutes again.
+    pub(crate) _following: Option<(Task<()>, Task<()>)>,
 }
 
 /// What a yard has waiting: the switcher shows it for a yard that is not

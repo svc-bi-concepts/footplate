@@ -1,21 +1,25 @@
 //! "Set up a yard here": the first run of a yard on this machine, from no
-//! yard to talking with the yardmaster, with no terminal. It stands where
-//! the window says there is no yard, as the third way to one, and each of
-//! its steps is a command of the yardr on this machine (setup.rs):
-//! what yardr answers is what is shown, in yardr's words where it refuses.
+//! yard to talking with the yardmaster, with no terminal. It begins where
+//! the window asks where the yard runs (welcome.rs), and each of its steps
+//! is a command of the yardr on this machine (setup.rs): what yardr answers
+//! is what is shown, in yardr's words where it refuses.
 //!
-//! The steps, in order: yardr itself is found or installed (fetch.rs); what
-//! the machine lacks is listed from `yardr doctor --json`, and installed
-//! where yardr names a way; where the programs are in `~/.local/bin` and a
-//! terminal does not look there, the person is asked whether the line that
-//! makes it look is added to their shell's startup file (setup.rs, `Reach`);
-//! the yard is created (`yardr init`); the harness
-//! is logged in, led by `yardr harness login --json`; the yard is started
-//! (`yardr up`); a folder becomes its first depot, with a first bead. Then
-//! the window opens the yardmaster's conversation.
+//! The press on "Make a yard here" is the yes to what a yard needs: yardr
+//! is found or installed (fetch.rs), and herdr is fetched where `yardr doctor
+//! --json` names a file for it, said in lines under that button's row. Then
+//! one screen (3 of 3) lists the agents, those on
+//! this computer first: a person signs in to one or more, led by `yardr
+//! harness login --json`, and installs others from their rows. "Go on"
+//! creates the yard (`yardr init`) on the agent that runs the yardmaster,
+//! with nothing asked: its names, its style and its model are the defaults;
+//! it starts it (`yardr up`), and the window opens the yardmaster's
+//! conversation, where the first work is handed over. A home that has a yard
+//! already, which is stopped, is asked for nothing but its start.
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
@@ -23,23 +27,30 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, MouseButton, PathPromptOptions, SharedString, Task, Window,
-    div, prelude::*, rems,
+    FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Task, Window, div, prelude::*,
+    px, rems,
 };
 use gpui_kit::component::{
-    Disableable as _,
+    Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState},
+    kbd::Kbd,
+    link::Link,
 };
 
-use super::ui::{input as kit_input, set_input_value};
+use super::GoOn;
+use super::providers::{meta_line, step_lamps, turning};
+use super::ui::{input as kit_input, kit_link, mono_words, set_input_value, text_measured};
+use super::{RADIUS_CONTROL, keys};
 use crate::audio::Input;
 use crate::feedback::Project;
 use crate::fetch::{self, Machine};
-use crate::select;
-use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Offer, Reach, Yardr};
-use crate::theme::Palette;
+use crate::model::YARDMASTER;
+use crate::select::{self, Selection};
+use crate::setup::{self, Doctor, Form, Item, Login, Need, Page, Yardr};
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_SECTION};
 use crate::titlebar::{self, Gesture};
+use crate::update::Checks;
 use crate::voice::{Mic, Queue, Start, Update};
 
 /// Gives the yardr to run: where it is, and what there is to say of it
@@ -51,6 +62,9 @@ pub type Finds = Arc<dyn Fn() -> Result<(PathBuf, Option<String>), String> + Sen
 /// yardr it left. In a sentence, why there is none.
 pub type Installs =
     Arc<dyn Fn(Option<async_channel::Sender<String>>) -> Result<PathBuf, String> + Send + Sync>;
+
+/// Asks the system for a program: in a sentence, why it could not.
+pub type Asks = dyn Fn() -> Result<(), String> + Send + Sync;
 
 /// Opens a page on the web in the person's browser.
 pub type Opens = Rc<dyn Fn(&str, &mut App)>;
@@ -97,9 +111,11 @@ pub struct Means {
     /// goes: the person's home, and footplate's own directory for programs.
     pub machine: Machine,
     pub open: Opens,
-    /// This is a Mac: git comes with Apple's own installer, and a terminal
-    /// opens a login shell, which is asked for its PATH.
-    pub apple: bool,
+    /// The edge the account is signed in at.
+    pub edge: String,
+    /// Asks for git where a machine has none: Apple's own installer, which
+    /// a Mac has. None elsewhere, and in a test.
+    pub git: Option<Arc<Asks>>,
     /// Where the window's content reaches up into its title bar, as on a
     /// Mac, what the window does for a gesture on its top strip. None where
     /// the desktop draws a title bar above the window, and in a test, whose
@@ -124,11 +140,17 @@ pub struct Means {
     /// The folder a picture is saved into: the person's Downloads, none
     /// where this machine names no place for one.
     pub downloads: Option<PathBuf>,
+    /// The programs a film is played with here, looked for at each Play, so
+    /// that one installed meanwhile is found: none in a test that stands in
+    /// for none.
+    pub films: Rc<dyn Fn() -> Option<crate::film::Tools>>,
     /// What draws a kept page in the Pages pane here: the system's web
     /// view where its build is proved, else why not. Asked when the pane
     /// draws, since the Mac's answer loads WebKit; a test has none, as
     /// Linux, unless it stands one in.
     pub web: Rc<dyn Fn() -> super::pages::Engine>,
+    /// How the window learns that a newer footplate is out.
+    pub updates: Checks,
 }
 
 impl Means {
@@ -142,6 +164,13 @@ impl Means {
         let machine = Machine::default();
         let frame = Rc::new(Cell::new(Instant::now()));
         Means {
+            films: match cfg!(test) {
+                true => Rc::new(|| None),
+                false => {
+                    let path = machine.path.clone();
+                    Rc::new(move || crate::film::Tools::here(&path))
+                }
+            },
             yardr: {
                 let machine = machine.clone();
                 Arc::new(move || machine.yardr())
@@ -152,7 +181,13 @@ impl Means {
             },
             machine,
             open: Rc::new(|url, cx| cx.open_url(url)),
-            apple: cfg!(target_os = "macos"),
+            // Tests sign in nowhere: a test that does stands in an edge.
+            #[cfg(not(test))]
+            edge: setup::EDGE.to_string(),
+            #[cfg(test)]
+            edge: String::new(),
+            git: (cfg!(target_os = "macos") && !cfg!(test))
+                .then(|| Arc::new(setup::apple_tools) as Arc<Asks>),
             titlebar: (cfg!(target_os = "macos") && !cfg!(test))
                 .then(|| Rc::new(titlebar::perform) as Strip),
             // Tests send nothing: a test that sends feedback stands in for
@@ -220,6 +255,7 @@ impl Means {
             },
             #[cfg(test)]
             web: Rc::new(|| super::pages::Engine::None),
+            updates: Checks::real(),
         }
     }
 }
@@ -227,56 +263,37 @@ impl Means {
 /// Where the first run stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
-    /// yardr itself is looked for, and installed where it is missing.
-    Yardr,
-    /// What the machine has of what a yard needs.
-    Needs,
-    /// The programs are in a directory a terminal does not look in: the
-    /// line that makes it look, to add or not.
-    Terminal,
-    /// The yard to create.
-    Yard,
-    /// The harness's login.
-    Login,
-    /// Starting the yard.
+    /// yardr and herdr are put on this computer, where they are missing.
+    Ready,
+    /// The person signs in to their agents, and goes on to the yard.
+    Agents,
+    /// Starting the yard that is there already.
     Start,
-    /// A folder for the first depot.
-    Depot,
-    /// The first bead.
-    Bead,
-}
-
-impl Step {
-    fn title(self) -> &'static str {
-        match self {
-            Step::Yardr => "yardr itself",
-            Step::Needs => "What this needs",
-            Step::Terminal => "Your terminal",
-            Step::Yard => "Your yard",
-            Step::Login => "Logging in",
-            Step::Start => "Start the yard",
-            Step::Depot => "A folder to work in",
-            Step::Bead => "A first piece of work",
-        }
-    }
-
-    fn number(self) -> usize {
-        match self {
-            Step::Yardr | Step::Needs | Step::Terminal => 1,
-            Step::Yard => 2,
-            Step::Login => 3,
-            Step::Start => 4,
-            Step::Depot | Step::Bead => 5,
-        }
-    }
 }
 
 /// How the first run ended.
 pub enum Ended {
-    /// The yard runs: the yardmaster, by its name, is whom to talk with.
-    Talking { yardmaster: String },
+    /// The yard runs: the yardmaster, by its name, is whom to talk with, and
+    /// where the yard stands with its edge is what the switch shows of it.
+    Talking {
+        yardmaster: String,
+        edge: Result<setup::EdgeStatus, String>,
+    },
     /// The person left it. What was made stays as it is.
     Left,
+}
+
+/// An agent that is signed in to, as far as the window can know.
+struct Signed {
+    kind: String,
+    /// What its row says of that.
+    words: String,
+    /// The sign-in was made here, whether or not the agent then answered:
+    /// the yard is told of it as it is created. Not of a person's word.
+    here: bool,
+    /// The sign-in was made here and nothing came of it that did not work:
+    /// the row offers no other.
+    sure: bool,
 }
 
 pub struct FirstRun {
@@ -285,70 +302,73 @@ pub struct FirstRun {
     home: PathBuf,
     pub step: Step,
     /// What is underway, in a few words: nothing else is started
-    /// meanwhile.
+    /// meanwhile. An install and a look at the machine from the agents'
+    /// screen are not it, since a person signs in beside them.
     pub busy: Option<String>,
     /// What came of the last thing, where it did not come about, or what
-    /// there is to know.
+    /// there is to know. An agent's own is said at its row (`failed`).
     pub said: Option<String>,
     yardr: Option<Yardr>,
     doctor: Option<Doctor>,
-    /// What can be done for a terminal to find the programs in
-    /// `~/.local/bin`, where doctor's check found anything to do: it is
-    /// asked with the check, which is off the window's thread.
-    reach: Option<Reach>,
+    /// Why the last look at the machine came to nothing.
+    unread: Option<String>,
     /// The harnesses that another program answers for while the one
     /// fetched for them stands already: their rows offer no fetch, which
-    /// would do nothing. Read with the check, beside `reach`.
+    /// would do nothing. Read with the check.
     shadowed: Vec<String>,
+    /// The program that is being put on this computer, and the last line
+    /// its installer printed.
+    installing: Option<(String, String)>,
+    /// herdr was fetched without being asked for again, so that a doctor
+    /// that does not find it then is no reason to fetch it for ever.
+    fetched: bool,
     /// The home has a yard already, which is not running: nothing of it
     /// is created again, and it is started.
     existing: bool,
-    /// The yard as it was created: the commands after it are its
-    /// operator's.
+    /// The yard as it is created: the defaults, and the harness and its
+    /// model once "Go on" is pressed.
     form: Form,
-    operator: Entity<InputState>,
-    yardmaster: Entity<InputState>,
-    model: Entity<InputState>,
-    about: Entity<InputState>,
-    /// The harness and the style chosen in the form.
-    harness: Option<String>,
-    /// The model picked from the chosen harness's offers: None is the
-    /// harness's own choice. Choosing a harness resets it to that
-    /// harness's recommended offer, and a typed model id wins over it.
-    model_pick: Option<String>,
-    style: usize,
-    /// The login that is underway, what it needs now, and the page it
-    /// named. The field's text is what the page gave: it goes to yardr and
-    /// is in the field no longer.
-    login: Option<Login>,
+    /// This run created the yard, so that going on starts it and creates
+    /// nothing. Doctor is not asked: it says the same of a yard that was
+    /// there.
+    made: bool,
+    /// The agents that are signed in to, in the order they were.
+    signed: Vec<Signed>,
+    /// The one the person gave the yardmaster to, by kind; else it is the
+    /// first of `signed`.
+    given: Option<String>,
+    /// By kind, why an agent was not installed or signed in to.
+    failed: HashMap<String, String>,
+    /// The sign-in that is underway, with its agent's kind, what it needs
+    /// now, and the page it named, with the code to type there. The field's
+    /// text is what the page gave: it goes to yardr and is in the field no
+    /// longer.
+    login: Option<(String, Login)>,
     need: Option<Need>,
-    page: Option<String>,
+    page: Option<Page>,
     code: Entity<InputState>,
+    /// The window's one selection, which its Copy key copies: the code to
+    /// type on the page is selected with the mouse, as a card's is.
+    selection: Entity<Selection>,
     _leading: Option<Task<()>>,
+    /// The look at the machine that is underway: a newer one takes its
+    /// place, and so does an install, which looks once it is over.
+    _look: Option<Task<()>>,
     /// The automatic re-check's countdown: its stored spawn, the seconds
     /// until it looks again, and the delay the next one waits.
     _again: Option<Task<()>>,
     again_in: Option<u64>,
     again_after: u64,
-    folder: Entity<InputState>,
-    depot: Entity<InputState>,
-    base: Entity<InputState>,
-    /// The depot that was set up, which the first bead is of.
-    made: String,
-    title: Entity<InputState>,
-    goal: Entity<InputState>,
-    /// Whether the person is told when a bead lands.
-    tell: bool,
     focus: FocusHandle,
-    /// The window this is drawn in: a field the login asks for has the
+    /// The window this is drawn in: a field the sign-in asks for has the
     /// keys when it comes, which is with no key or click of its own.
     handle: AnyWindowHandle,
 }
 
 /// The first automatic re-check waits this long, in seconds, after a
-/// check that leaves something missing; each following one waits twice as
-/// long, up to [`AGAIN_CAP`]. Installs take minutes, and the button is the
-/// fast path.
+/// check that leaves something to install by hand; each following one waits
+/// twice as long, up to [`AGAIN_CAP`]. Installs take minutes, and the link
+/// beside the countdown is the fast path.
 const AGAIN_FIRST: u64 = 10;
 const AGAIN_CAP: u64 = 120;
 
@@ -367,130 +387,87 @@ impl FirstRun {
         means: Means,
         socket: &Path,
         name: &str,
+        selection: &Entity<Selection>,
         handle: AnyWindowHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, window, cx);
+        let mut this = Self::build(means, socket, name, selection, handle, window, cx);
         this.find(cx);
         this
     }
 
-    /// Step 2 posed for a screenshot: the yard's form with a provider
-    /// chosen, its model offers to pick from, and the scale to pick from.
-    /// A debug build's alone, and a unix one's: nothing is fetched, and no
-    /// command runs.
-    #[cfg(all(debug_assertions, unix))]
-    pub fn shot_step2(
-        means: Means,
-        socket: &Path,
-        name: &str,
-        handle: AnyWindowHandle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, window, cx);
-        this.doctor = Some(crate::shot::setup_doctor());
-        let harness = this.doctor.as_ref().and_then(|doctor| {
-            doctor
-                .installed()
-                .first()
-                .and_then(|item| item.harness.clone())
-        });
-        this.model_pick = harness.as_deref().and_then(|kind| this.recommended(kind));
-        this.harness = harness;
-        this.step = Step::Yard;
-        this
-    }
-
-    /// The terminal's step posed for a screenshot: zsh, a home of `/Users/jo`
-    /// and the three programs fetched, with nothing read or written. A
-    /// debug build's alone, and a unix one's, as the second step's is.
-    #[cfg(all(debug_assertions, unix))]
-    pub fn shot_terminal(
-        means: Means,
-        socket: &Path,
-        name: &str,
-        handle: AnyWindowHandle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, window, cx);
-        this.doctor = Some(crate::shot::setup_doctor());
-        let home = PathBuf::from("/Users/jo");
-        this.reach = Some(Reach {
-            programs: ["yardr", "herdr", "claude"].map(String::from).to_vec(),
-            shell: Some("zsh".to_string()),
-            file: Some(home.join(".zshrc")),
-            line: setup::path_line(Some(setup::Shell::Zsh)),
-            home,
-        });
-        this.step = Step::Terminal;
-        this
-    }
-
-    /// The step that lists what the machine has, posed for a screenshot with
-    /// the answer `doctor` (the shot's own: a claude on PATH that is not
-    /// Claude Code with the one fetched to `~/.local/bin` standing behind
-    /// it, or a Linux box's herdr), after a check that left `said`, with the
-    /// next look counting down. A debug build's alone, and a unix one's:
-    /// nothing is fetched or read, and no command runs, and no timer ticks.
+    /// The first run posed for the screenshot `state`, with the shot's own
+    /// answer of doctor. A debug build's alone, and a unix one's: nothing is
+    /// fetched or read, no command runs and no timer ticks.
     #[cfg(all(debug_assertions, unix))]
     #[allow(clippy::too_many_arguments)]
-    pub fn shot_needs(
+    pub fn shot(
         means: Means,
         socket: &Path,
         name: &str,
+        selection: &Entity<Selection>,
         handle: AnyWindowHandle,
-        doctor: Doctor,
-        said: Option<&str>,
+        state: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, window, cx);
+        use crate::shot::{agents_doctor, linux_doctor, other_doctor, setup_page};
+        let mut this = Self::build(means, socket, name, selection, handle, window, cx);
+        this.yardr = Some(Yardr {
+            program: PathBuf::from("/none"),
+            home: None,
+            path: Default::default(),
+            actor: None,
+        });
+        this.step = Step::Agents;
+        let doctor = match state {
+            "setup-blocked" => {
+                this.step = Step::Start;
+                return this;
+            }
+            "setup-copy" => {
+                this.step = Step::Ready;
+                this.said = Some("Copied.".to_string());
+                linux_doctor(true)
+            }
+            "setup-making" => {
+                this.step = Step::Ready;
+                this.busy = Some(String::new());
+                this.installing = Some(("herdr".to_string(), "12.4 of 31.8 MB".to_string()));
+                return this;
+            }
+            "setup-linux" => linux_doctor(false),
+            "setup-other" => other_doctor(),
+            "setup-agents" => agents_doctor(&[]),
+            "setup-agents-gemini" => agents_doctor(&["agy", "gemini"]),
+            _ => agents_doctor(&["claude", "codex"]),
+        };
         this.shadowed = doctor.shadowed(|_| true);
         this.doctor = Some(doctor);
-        this.step = Step::Needs;
-        this.said = said.map(str::to_string);
-        this.again_in = Some(7);
+        this.again_in = this.waits().then_some(7);
+        match state {
+            "setup-agents-installed" => this.signed_in("claude", "Signed in here", true, true),
+            "setup-login" => {
+                this.login = Some(("codex".to_string(), Login::posed()));
+                this.page = Some(setup_page());
+            }
+            _ => {}
+        }
         this
     }
 
-    /// The first run before it starts: its fields, with the login name
-    /// standing in the operator's.
+    /// The first run before it starts, with the yard it would create: its
+    /// operator is the person by their login name.
     fn build(
         means: Means,
         socket: &Path,
         name: &str,
+        selection: &Entity<Selection>,
         handle: AnyWindowHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field =
-            |hint: &'static str, text: &str, window: &mut Window, cx: &mut Context<Self>| {
-                let text = text.to_string();
-                let field = cx.new(|cx| {
-                    let input = InputState::new(window, cx).placeholder(hint);
-                    match text.is_empty() {
-                        true => input,
-                        false => input.default_value(text),
-                    }
-                });
-                // Enter in a field is the step's own button.
-                cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| {
-                    if matches!(
-                        event,
-                        InputEvent::PressEnter {
-                            secondary: false,
-                            shift: false,
-                        }
-                    ) {
-                        this.submit(cx);
-                    }
-                })
-                .detach();
-                field
-            };
         let code = cx.new(|cx| InputState::new(window, cx).masked(true));
         cx.subscribe_in(&code, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(
@@ -507,42 +484,36 @@ impl FirstRun {
         FirstRun {
             means,
             home: socket.parent().map(Path::to_path_buf).unwrap_or_default(),
-            step: Step::Yardr,
+            step: Step::Ready,
             busy: None,
             said: None,
             yardr: None,
             doctor: None,
-            reach: None,
+            unread: None,
             shadowed: Vec::new(),
+            installing: None,
+            fetched: false,
             existing: false,
-            form: Form::default(),
-            operator: field("Jo", name, window, cx),
-            yardmaster: field("yardmaster", "yardmaster", window, cx),
-            model: field("the pick above stands", "", window, cx),
-            about: field("I teach history and do not read code", "", window, cx),
-            harness: None,
-            model_pick: None,
-            style: 0,
+            form: Form {
+                operator: setup::operator_name(name),
+                yardmaster: YARDMASTER.to_string(),
+                style: setup::STYLES[0].0.to_string(),
+                ..Form::default()
+            },
+            made: false,
+            signed: Vec::new(),
+            given: None,
+            failed: HashMap::new(),
             login: None,
             need: None,
             page: None,
+            selection: selection.clone(),
             code,
             _leading: None,
+            _look: None,
             _again: None,
             again_in: None,
             again_after: AGAIN_FIRST,
-            folder: field("/Users/jo/essays", "", window, cx),
-            depot: field("essays", "", window, cx),
-            base: field("main", "", window, cx),
-            made: String::new(),
-            title: field("A first draft of the essay on 1848", "", window, cx),
-            goal: field(
-                "Done when it reads well aloud and is under 800 words.",
-                "",
-                window,
-                cx,
-            ),
-            tell: true,
             focus: cx.focus_handle(),
             handle,
         }
@@ -576,42 +547,30 @@ impl FirstRun {
         .detach();
     }
 
-    /// Step 0: the yardr on this machine.
+    /// The yardr on this computer, which is put here where there is none:
+    /// "Set up a yard here" was the person's yes to it, and to herdr.
     fn find(&mut self, cx: &mut Context<Self>) {
-        self.step = Step::Yardr;
         let find = self.means.yardr.clone();
         self.work(
-            "looking for yardr…",
+            "Looking for yardr on this computer",
             move || find(),
             |this, found, cx| match found {
                 Ok((program, note)) => {
                     this.use_yardr(program, cx);
-                    // After the check began: it is what there is to know
-                    // while the rows are read.
                     this.said = note;
                 }
-                Err(why) => this.said = Some(why),
+                Err(_) => {
+                    let install = this.means.install.clone();
+                    this.put(
+                        "yardr",
+                        move |lines| install(Some(lines)),
+                        Self::use_yardr,
+                        cx,
+                    );
+                }
             },
             cx,
         );
-    }
-
-    /// Step 0 where there is none: yardr's own installer, on the person's
-    /// word, showing what it prints.
-    fn install_yardr(&mut self, cx: &mut Context<Self>) {
-        let install = self.means.install.clone();
-        let installing = "installing yardr…".to_string();
-        let (send, progress) = async_channel::bounded(1);
-        self.work(
-            &installing,
-            move || install(Some(send)),
-            |this, installed, cx| match installed {
-                Ok(program) => this.use_yardr(program, cx),
-                Err(why) => this.said = Some(why),
-            },
-            cx,
-        );
-        self.follow(progress, installing, cx);
     }
 
     fn use_yardr(&mut self, program: PathBuf, cx: &mut Context<Self>) {
@@ -624,57 +583,157 @@ impl FirstRun {
         self.check(cx);
     }
 
-    /// Step 1: what the machine has, as doctor says it. The automatic
-    /// re-check stops: this check looks now, and what follows it is
-    /// scheduled anew. The window's tests call it where no button does: a
-    /// ready doctor has no "check again".
-    pub(super) fn check(&mut self, cx: &mut Context<Self>) {
+    /// Puts `program` on this computer by `install`, away from the window,
+    /// showing what its installer prints. Where that fails it says why, at
+    /// the agent's row for an agent.
+    fn put<T: Send + 'static>(
+        &mut self,
+        program: &str,
+        install: impl FnOnce(async_channel::Sender<String>) -> Result<T, String> + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        // A look that began before the install knows nothing of it.
+        self.stop_looking();
+        self._look = None;
+        self.installing = Some((program.to_string(), String::new()));
+        self.said = None;
+        cx.notify();
+        let (send, lines) = async_channel::bounded(1);
+        let printing = program.to_string();
+        cx.spawn(async move |this, cx| {
+            while let Ok(line) = lines.recv().await {
+                let shown = this.update(cx, |this, cx| {
+                    // A line that comes after the install is over is not
+                    // the next one's.
+                    if let Some((program, printed)) = &mut this.installing
+                        && *program == printing
+                    {
+                        *printed = line;
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let program = program.to_string();
+        cx.spawn(async move |this, cx| {
+            let came = cx
+                .background_executor()
+                .spawn(async move { install(send) })
+                .await;
+            this.update(cx, |this, cx| {
+                cx.notify();
+                match came {
+                    // An agent's row says it is being installed until the
+                    // look that follows finds it.
+                    Ok(came) => then(this, came, cx),
+                    Err(why) => {
+                        this.installing = None;
+                        let agent = this.agent(&program).and_then(|item| item.harness.clone());
+                        match agent {
+                            Some(kind) => {
+                                this.failed.insert(kind, why);
+                                this.look_again(cx);
+                            }
+                            None => this.said = Some(why),
+                        }
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// What the machine has, as doctor says it. The automatic re-check
+    /// stops: this check looks now, and what follows it is scheduled anew.
+    /// On the agents' screen it runs beside whatever the person does, and
+    /// holds none of it back.
+    fn check(&mut self, cx: &mut Context<Self>) {
         let Some(mut yardr) = self.yardr.clone() else {
             return;
         };
-        self.step = Step::Needs;
         self.stop_looking();
-        // A Mac and a Linux box both fetch programs to `~/.local/bin`. What
-        // `reach` asks (the shell's file, and a Mac's login shell) is asked
-        // here, beside doctor, and not when "go on" is pressed; so is the
-        // file a fetch left, which the rows would otherwise read as they are
-        // drawn.
-        let (machine, apple) = (self.means.machine.clone(), self.means.apple);
-        self.work(
-            "looking at what this machine has…",
-            move || {
-                let doctor = yardr.needs();
-                let (reach, shadowed) = match doctor.as_ref().ok() {
-                    Some(doctor) => (
-                        setup::reach(&machine, &yardr.program, doctor, apple),
-                        doctor.shadowed(fetch::stands),
-                    ),
-                    None => (None, Vec::new()),
-                };
-                (yardr, doctor, reach, shadowed)
-            },
-            |this, (yardr, doctor, reach, shadowed), cx| {
-                this.yardr = Some(yardr);
-                this.reach = reach;
-                this.shadowed = shadowed;
-                let ready = match doctor {
-                    Ok(doctor) => {
-                        let ready = doctor.ready();
-                        if let Some(words) = arrival_words(this.doctor.as_ref(), &doctor) {
-                            this.said = Some(words);
-                        }
+        if self.step == Step::Ready {
+            self.busy = Some("Looking at what this computer has".to_string());
+            self.said = None;
+        }
+        cx.notify();
+        self._look = Some(cx.spawn(async move |this, cx| {
+            let (path, came) = cx
+                .background_executor()
+                .spawn(async move {
+                    // The file a fetch left is asked for here, and not as
+                    // the rows are drawn.
+                    let came = yardr.needs().map(|doctor| {
+                        let shadowed = doctor.shadowed(fetch::stands);
+                        (doctor, shadowed)
+                    });
+                    (yardr.path, came)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                cx.notify();
+                // The PATH alone: whom the commands act as may have been
+                // settled since the look began.
+                if let Some(yardr) = &mut this.yardr {
+                    yardr.path = path;
+                }
+                this.installing = None;
+                this.unread = None;
+                match came {
+                    Ok((doctor, shadowed)) => {
                         this.doctor = Some(doctor);
-                        ready
+                        this.shadowed = shadowed;
                     }
-                    Err(why) => {
-                        this.said = Some(why);
-                        false
-                    }
-                };
-                this.look_again(cx, ready);
-            },
-            cx,
-        );
+                    Err(why) => this.unread = Some(why),
+                }
+                if this.step == Step::Ready {
+                    this.busy = None;
+                    this.herdr(cx);
+                }
+                this.look_again(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// After a look from the first step: herdr is there, and the agents are
+    /// next; or it is fetched, once; or it comes by hand, which its row says.
+    fn herdr(&mut self, cx: &mut Context<Self>) {
+        let Some(doctor) = self.doctor.as_ref().filter(|_| self.unread.is_none()) else {
+            return;
+        };
+        let missing = doctor.item("herdr").filter(|herdr| !herdr.found);
+        match missing.map(|herdr| self.fetches(herdr)) {
+            None => self.past_programs(cx),
+            Some(false) => {}
+            Some(true) if self.fetched => {
+                self.said = Some(
+                    "herdr was put on this computer, and yardr does not find it there.".to_string(),
+                )
+            }
+            Some(true) => {
+                self.fetched = true;
+                self.install("herdr", cx);
+            }
+        }
+    }
+
+    /// "try again" of the first step, which goes on from what is there.
+    fn try_again(&mut self, cx: &mut Context<Self>) {
+        self.fetched = false;
+        self.again_after = AGAIN_FIRST;
+        self.said = None;
+        self.unread = None;
+        match self.yardr {
+            Some(_) => self.check(cx),
+            None => self.find(cx),
+        }
     }
 
     /// "Check again": looks now, and the automatic re-check waits 10s anew.
@@ -683,12 +742,33 @@ impl FirstRun {
         self.check(cx);
     }
 
-    /// Looks again by itself after a check that leaves something missing:
-    /// the countdown stands at the foot, and the check runs with no click.
-    /// Where all is installed, nothing is scheduled. A check that failed
-    /// counts as missing: doctor is asked anew.
-    fn look_again(&mut self, cx: &mut Context<Self>, ready: bool) {
-        if ready {
+    /// Whether the machine is worth another look with no click: something
+    /// is missing that a person installs by hand, or doctor did not answer.
+    /// Once the yard is made nothing here waits for a program.
+    fn waits(&self) -> bool {
+        let Some(doctor) = self.doctor.as_ref().filter(|_| self.unread.is_none()) else {
+            return self.unread.is_some() && !self.made;
+        };
+        match self.step {
+            Step::Ready => doctor
+                .item("herdr")
+                .is_some_and(|herdr| !herdr.found && !self.fetches(herdr)),
+            Step::Agents => {
+                !self.made
+                    && doctor.missing().iter().any(|item| {
+                        item.unavailable.is_none()
+                            && (!self.fetches(item) || self.shadowed.contains(&item.program))
+                    })
+            }
+            Step::Start => false,
+        }
+    }
+
+    /// Looks again by itself after a check that leaves something to wait
+    /// for ([`Self::waits`]): the countdown stands under the rows, and the
+    /// check runs with no click.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        if self.installing.is_some() || self.again_in.is_some() || !self.waits() {
             return;
         }
         let wait = self.again_after;
@@ -721,82 +801,56 @@ impl FirstRun {
         }));
     }
 
-    /// The automatic re-check stops: the countdown leaves the foot, and
-    /// its spawn is dropped.
+    /// The automatic re-check stops: the countdown goes, and its spawn is
+    /// dropped.
     fn stop_looking(&mut self) {
         self._again = None;
         self.again_in = None;
     }
 
-    /// Installs the program of doctor's row `program` the way yardr names
-    /// for it, and looks again. git on a Mac is Apple's own installer,
-    /// which shows its dialog and is waited for by nobody.
+    /// Whether `item` is installed from here: doctor gives a file to fetch,
+    /// which yardr pins for the machine it runs on, on any system.
+    fn fetches(&self, item: &Item) -> bool {
+        item.fetch.is_some()
+            && self.means.machine.home.is_some()
+            && self.means.machine.own.is_some()
+    }
+
+    /// The agent doctor names by the program `program`.
+    fn agent(&self, program: &str) -> Option<&Item> {
+        let agents = self.doctor.as_ref()?.harnesses().into_iter();
+        agents.into_iter().find(|item| item.program == program)
+    }
+
+    /// Installs `program`, herdr or an agent's, the way yardr names for it,
+    /// and looks again. One is installed at a time.
     fn install(&mut self, program: &str, cx: &mut Context<Self>) {
-        let (Some(yardr), Some(doctor)) = (self.yardr.clone(), self.doctor.as_ref()) else {
-            return;
-        };
-        if program == "git" && self.means.apple {
-            self.said = Some(match setup::apple_tools() {
-                Ok(()) => "Apple's installer is asked for git: it shows its own window. When it is done, the page looks again by itself.".to_string(),
-                Err(why) => why,
-            });
-            cx.notify();
+        if self.busy.is_some() || self.installing.is_some() || self.made {
             return;
         }
-        let wanted = doctor
-            .rows()
-            .into_iter()
-            .find(|item| item.program == program)
-            .and_then(|item| item.fetch.clone());
-        let (Some(wanted), Some(home), Some(own)) = (
-            wanted,
+        let item = self
+            .agent(program)
+            .or_else(|| self.doctor.as_ref()?.item(program));
+        let (Some(yardr), Some(item), Some(home), Some(own)) = (
+            self.yardr.clone(),
+            item,
             self.means.machine.home.clone(),
             self.means.machine.own.clone(),
         ) else {
             return;
         };
-        let host = wanted.url.split('/').nth(2).unwrap_or_default().to_string();
-        let fetching = format!("fetching {program} {} from {host}…", wanted.version);
-        let installing = format!("installing {program}…");
-        let (send, progress) = async_channel::bounded(1);
-        self.work(
-            &fetching,
-            move || fetch::program_with_progress(&wanted, &home, &own, &yardr.path, Some(send)),
-            |this, fetched, cx| match fetched {
-                Ok(()) => this.check(cx),
-                Err(why) => this.said = Some(why),
+        let (kind, Some(wanted)) = (item.harness.clone(), item.fetch.clone()) else {
+            return;
+        };
+        self.failed.remove(&kind.unwrap_or_default());
+        self.put(
+            program,
+            move |lines| {
+                fetch::program_with_progress(&wanted, &home, &own, &yardr.path, Some(lines))
             },
+            |this, (), cx| this.check(cx),
             cx,
         );
-        self.follow(progress, installing, cx);
-    }
-
-    /// Shows what an installer prints as it runs, behind `installing`.
-    fn follow(
-        &self,
-        progress: async_channel::Receiver<String>,
-        installing: String,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn(async move |this, cx| {
-            while let Ok(line) = progress.recv().await {
-                if this
-                    .update(cx, |this, cx| {
-                        let is_installing = this.busy.as_deref().is_some_and(|busy| {
-                            busy.starts_with("fetching ") || busy.starts_with(&installing)
-                        });
-                        if is_installing {
-                            this.busy = Some(format!("{installing} {line}"));
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 
     /// Opens a page on the web: an `https://` address and nothing else.
@@ -806,140 +860,58 @@ impl FirstRun {
         }
     }
 
-    /// Step 2 is shown once git, herdr and a harness are there, after the
-    /// terminal's step where that has anything to do.
-    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.doctor.as_ref().is_some_and(Doctor::ready) {
-            return;
-        }
-        self.stop_looking();
-        if self.reach.is_some() {
-            self.step = Step::Terminal;
-            self.said = None;
-            cx.notify();
-            return;
-        }
-        self.past_programs(window, cx);
-    }
-
-    /// The terminal's step, answered yes: the line is added to the shell's
-    /// file. A file that cannot be read or written keeps the person on the
-    /// step, with the refusal's words, to try again or go on without.
-    fn add_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(reach) = self.reach.as_ref() else {
-            return;
-        };
-        let shown = reach.shown().unwrap_or_default();
-        let said = match reach.add() {
-            Ok(Added::Written) => format!(
-                "Added to {shown}. A terminal opened from now on finds {}.",
-                reach.named()
-            ),
-            Ok(Added::Named) => {
-                format!("{shown} names ~/.local/bin on a PATH already, so nothing was added.")
-            }
-            Err(why) => {
-                self.said = Some(why);
-                cx.notify();
-                return;
-            }
-        };
-        self.past_terminal(window, cx);
-        // Beside what the step after it says of itself.
-        self.said = Some(match self.said.take() {
-            Some(next) => format!("{said}\n{next}"),
-            None => said,
-        });
-        cx.notify();
-    }
-
-    /// The terminal's step is over, and nothing was written: not now, or a
-    /// shell whose file is not known. Nothing is kept of it, so the step
-    /// comes again in a later run.
-    fn past_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reach = None;
-        self.past_programs(window, cx);
-    }
-
-    /// What follows the programs: the yard's form, or the start of a yard
-    /// that is there.
-    fn past_programs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// What follows the programs: the agents, or the start of the yard that
+    /// is there, which is not created over. A Mac without git is offered it
+    /// by Apple's own installer, once, which is waited for by nobody: only a
+    /// folder that is a git repository needs it.
+    fn past_programs(&mut self, cx: &mut Context<Self>) {
         let Some(doctor) = self.doctor.as_ref() else {
             return;
         };
-        // A yard that is there is not created over: what its form would
-        // say is the yard's own already.
-        if doctor.yard {
-            self.existing = true;
-            self.step = Step::Start;
+        let git = doctor.item("git").is_some_and(|git| !git.found);
+        self.existing = doctor.yard;
+        self.step = match self.existing {
+            true => Step::Start,
+            false => Step::Agents,
+        };
+        if self.existing {
             self.said = Some("This machine has a yard already, which is not running.".to_string());
-            cx.notify();
-            return;
         }
-        let harness = doctor
-            .installed()
-            .first()
-            .and_then(|item| item.harness.clone());
-        self.model_pick = harness.as_deref().and_then(|kind| self.recommended(kind));
-        self.harness = harness;
-        self.step = Step::Yard;
-        self.said = None;
-        window.focus(&self.operator.focus_handle(cx), cx);
-        cx.notify();
-    }
-
-    /// The step's own button, which Enter in a field of it is.
-    fn submit(&mut self, cx: &mut Context<Self>) {
-        match self.step {
-            Step::Yard => self.create(cx),
-            Step::Depot => self.set_up(cx),
-            Step::Bead => self.first_bead(cx),
-            Step::Yardr | Step::Needs | Step::Terminal | Step::Login | Step::Start => {}
-        }
-    }
-
-    /// Creates the yard that is typed, and starts nothing.
-    fn create(&mut self, cx: &mut Context<Self>) {
-        let (Some(mut yardr), Some(harness)) = (self.yardr.clone(), self.harness.clone()) else {
+        let Some(ask) = self.means.git.clone().filter(|_| git) else {
             return;
         };
-        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
-        let form = Form {
-            operator: typed(&self.operator),
-            harness,
-            yardmaster: match typed(&self.yardmaster).as_str() {
-                "" => "yardmaster".to_string(),
-                name => name.to_string(),
-            },
-            model: match typed(&self.model) {
-                overrode if !overrode.is_empty() => overrode,
-                _ => self.model_pick.clone().unwrap_or_default(),
-            },
-            style: setup::STYLES[self.style].0.to_string(),
-            about: typed(&self.about),
-        };
-        if form.operator.is_empty() {
-            self.said = Some("Your name is wanted: it is what the agents call you.".to_string());
-            cx.notify();
-            return;
+        cx.spawn(async move |this, cx| {
+            let asked = cx.background_executor().spawn(async move { ask() }).await;
+            if let Err(why) = asked {
+                this.update(cx, |this, cx| {
+                    this.said = Some(why);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// The agents that are signed in to and still here, in the order they
+    /// were signed in to.
+    fn signed(&self) -> impl Iterator<Item = &Signed> {
+        self.signed
+            .iter()
+            .filter(|signed| self.installed_item(&signed.kind).is_some())
+    }
+
+    /// The agent that runs the yardmaster: the one the yard was created on;
+    /// before that the one the person gave it to, else the first that was
+    /// signed in to.
+    fn runner(&self) -> Option<&str> {
+        if self.made {
+            return Some(&self.form.harness);
         }
-        // From here on the commands are the operator's, whatever the
-        // login is called.
-        yardr.actor = Some(form.operator.clone());
-        let (asked, made) = (form.clone(), yardr.clone());
-        self.work(
-            "creating the yard…",
-            move || yardr.init(&asked),
-            move |this, created, _| match created {
-                Ok(()) => {
-                    this.yardr = Some(made);
-                    this.form = form;
-                    this.step = Step::Login;
-                }
-                Err(why) => this.said = Some(why),
-            },
-            cx,
-        );
+        self.signed()
+            .find(|signed| Some(&signed.kind) == self.given.as_ref())
+            .or_else(|| self.signed().next())
+            .map(|signed| signed.kind.as_str())
     }
 
     /// The installed harness of `kind`, as doctor spoke of it.
@@ -951,79 +923,117 @@ impl FirstRun {
             .find(|item| item.harness.as_deref() == Some(kind))
     }
 
-    /// The model id the pick resets to for `kind`: its offer recommended
-    /// for a yardmaster, else the harness's own choice.
-    fn recommended(&self, kind: &str) -> Option<String> {
-        self.installed_item(kind)?
-            .recommended_offer()
-            .map(|offer| offer.model.clone())
-    }
-
-    /// The text of a provider's button: the maker and the program where
-    /// doctor carries both ("Anthropic · Claude Code"), the one it
-    /// carries where it carries one ("Claude Code", or the maker with
-    /// the kind: "Anthropic · claude"), else the kind. One with no
-    /// login recipe says it needs a terminal once.
-    fn provider_text(item: &Item) -> String {
-        let kind = item.harness.as_deref().unwrap_or_default();
-        let provider = item.provider.as_deref().filter(|name| !name.is_empty());
-        let label = item.label.as_deref().filter(|name| !name.is_empty());
-        let name = match (provider, label) {
-            (Some(provider), Some(label)) => format!("{provider} · {label}"),
-            (None, Some(label)) => label.to_string(),
-            (Some(provider), None) => format!("{provider} · {kind}"),
-            (None, None) => kind.to_string(),
+    /// The agent of `kind` is signed in to, with `words` on its row; `here`
+    /// and `sure` as [`Signed`] has them.
+    fn signed_in(&mut self, kind: &str, words: &str, here: bool, sure: bool) {
+        self.failed.remove(kind);
+        let now = Signed {
+            kind: kind.to_string(),
+            words: words.to_string(),
+            here,
+            sure,
         };
-        match item.harness_login {
-            true => name,
-            false => format!("{name} (needs a terminal once to log in)"),
+        // Signed in to again, it keeps its turn.
+        match self.signed.iter_mut().find(|signed| signed.kind == kind) {
+            Some(signed) => *signed = now,
+            None => self.signed.push(now),
         }
     }
 
-    /// The text of an offer's button: its label, the yardmaster's pick
-    /// marked.
-    fn offer_text(offer: &Offer) -> String {
-        let name = match offer.label.is_empty() {
-            true => offer.model.as_str(),
-            false => offer.label.as_str(),
-        };
-        match offer.for_yardmaster() {
-            true => format!("{name} (recommended)"),
-            false => name.to_string(),
-        }
-    }
-
-    /// Whether yardr can lead the login of the yard's harness.
-    fn login_led(&self) -> bool {
-        self.doctor.as_ref().is_some_and(|doctor| {
-            doctor.harnesses().iter().any(|item| {
-                item.harness.as_deref() == Some(self.form.harness.as_str()) && item.harness_login
-            })
-        })
-    }
-
-    /// Starts the login yardr leads, and shows each thing it needs as it
-    /// asks for it.
-    fn log_in(&mut self, cx: &mut Context<Self>) {
-        let Some(yardr) = self.yardr.as_ref() else {
-            return;
-        };
-        if self.busy.is_some() || self.login.is_some() {
+    /// "Already signed in": the person's word, since asking the agent costs
+    /// them a call.
+    fn already(&mut self, kind: &str, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
             return;
         }
-        self.said = None;
-        self.need = None;
-        self.page = None;
+        if self.signing() == Some(kind) {
+            self.leave_login(cx);
+        }
+        self.signed_in(kind, "You said it is signed in", false, false);
         cx.notify();
-        let login = match Login::start(yardr, &self.form.harness) {
+    }
+
+    /// "Go on": creates the yard on the agent that runs the yardmaster, and
+    /// starts it. After a refusal, a press does what is left to do.
+    fn go_on(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let Some(kind) = self.runner().map(str::to_string) else {
+            return;
+        };
+        self.leave_login(cx);
+        match self.made {
+            true => self.start(cx),
+            false => self.create(kind, cx),
+        }
+    }
+
+    /// Creates the yard on the harness `kind`, with its recommended model,
+    /// and then starts it. Where yardr refuses, its words stand over "Go on",
+    /// and another agent can run the yardmaster.
+    fn create(&mut self, kind: String, cx: &mut Context<Self>) {
+        let Some(yardr) = self.yardr.as_mut() else {
+            return;
+        };
+        // From here on the commands are the operator's, whatever the
+        // login is called.
+        yardr.actor = Some(self.form.operator.clone());
+        let yardr = yardr.clone();
+        // The offer recommended for a yardmaster, else none, which is the
+        // harness's own choice.
+        self.form.model = self
+            .installed_item(&kind)
+            .and_then(Item::recommended_offer)
+            .map(|offer| offer.model.clone())
+            .unwrap_or_default();
+        self.form.harness = kind;
+        self.form.signed_in = self
+            .signed()
+            .filter(|signed| signed.here)
+            .map(|signed| signed.kind.clone())
+            .collect();
+        let asked = self.form.clone();
+        self.work(
+            STARTING,
+            move || yardr.init(&asked),
+            |this, created, cx| match created {
+                Ok(()) => {
+                    this.made = true;
+                    this.stop_looking();
+                    this.start(cx);
+                }
+                Err(why) => this.said = Some(why),
+            },
+            cx,
+        );
+    }
+
+    /// The kind of the agent whose sign-in is underway.
+    fn signing(&self) -> Option<&str> {
+        self.login.as_ref().map(|(kind, _)| kind.as_str())
+    }
+
+    /// Starts the sign-in yardr leads for the agent of `kind`, and shows
+    /// each thing it needs as it asks for it. One is underway at a time:
+    /// another ends here.
+    fn sign_in(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let Some(yardr) = self.yardr.clone().filter(|_| self.busy.is_none()) else {
+            return;
+        };
+        self.leave_login(cx);
+        self.said = None;
+        self.failed.remove(kind);
+        cx.notify();
+        let login = match Login::start(&yardr, kind) {
             Ok(login) => login,
             Err(why) => {
-                self.said = Some(why);
+                self.failed.insert(kind.to_string(), why);
                 return;
             }
         };
         let needs = login.needs.clone();
-        self.login = Some(login);
+        self.login = Some((kind.to_string(), login));
         self._leading = Some(cx.spawn(async move |this, cx| {
             while let Ok(need) = needs.recv().await {
                 let went = this.update(cx, |this, cx| this.needed(need, cx));
@@ -1034,57 +1044,90 @@ impl FirstRun {
         }));
     }
 
-    /// The login needs `need` now, or is over.
+    /// The sign-in needs `need` now, or is over.
     fn needed(&mut self, need: Need, cx: &mut Context<Self>) {
+        let Some(kind) = self.signing().map(str::to_string) else {
+            return;
+        };
         cx.notify();
         match need {
             Need::Page(page) => self.page = Some(page),
             Need::Done { proved, said } => {
                 self.leave_login(cx);
-                self.step = Step::Start;
-                self.said = Some(match (proved, said.is_empty()) {
-                    (true, _) => "Logged in, and the harness answers.".to_string(),
-                    (false, true) => "Logged in.".to_string(),
-                    (false, false) => format!("Logged in, but the harness did not answer: {said}"),
-                });
+                self.said = None;
+                // Signed in either way: the sign-in is made, and what it
+                // came to when it was tried is yardr's to say.
+                match proved || said.trim().is_empty() {
+                    true => self.signed_in(&kind, "Signed in here", true, true),
+                    false => {
+                        let name = self.name_of(&kind);
+                        let words = format!("Signed in here, but {name} did not answer: {said}");
+                        self.signed_in(&kind, &words, true, false)
+                    }
+                }
             }
             Need::Failed(why) => {
                 self.leave_login(cx);
-                self.said = Some(why);
+                self.said = None;
+                self.signed.retain(|signed| signed.kind != kind);
+                self.failed.insert(kind, why);
             }
             need => {
                 if matches!(need, Need::Input { .. }) {
-                    // Afterwards: the window is not to be had from here.
-                    let (handle, focus) = (self.handle, self.code.focus_handle(cx));
-                    cx.defer(move |cx| {
-                        let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                    });
+                    self.focus_later(self.code.focus_handle(cx), cx);
+                }
+                // The question comes once the sign-in is made: its page is
+                // done with, and a code to type there would mislead.
+                if matches!(need, Need::Confirm { .. }) {
+                    self.leave_page(cx);
                 }
                 self.need = Some(need);
             }
         }
     }
 
-    /// The login is over, or left: yardr's input closes, and nothing of
-    /// what was typed for it stays in the field.
-    fn leave_login(&mut self, cx: &mut Context<Self>) {
-        self.login = None;
-        self._leading = None;
-        self.need = None;
-        self.page = None;
-        set_input_value(self.handle, &self.code, String::new(), cx);
+    /// Gives `focus` the keys, afterwards: the window is not to be had from
+    /// here.
+    fn focus_later(&self, focus: FocusHandle, cx: &mut Context<Self>) {
+        let handle = self.handle;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
+        });
     }
 
-    /// An answer to the login that is underway.
+    /// The sign-in is over, or left: yardr's input closes, and nothing of
+    /// what was typed for it stays in the field.
+    fn leave_login(&mut self, cx: &mut Context<Self>) {
+        if self.login.take().is_none() {
+            return;
+        }
+        self._leading = None;
+        self.need = None;
+        self.leave_page(cx);
+        set_input_value(self.handle, &self.code, String::new(), cx);
+        // The field that may have had them goes.
+        self.focus_later(self.focus.clone(), cx);
+    }
+
+    /// The page is done with: the code to type there goes with it, and so
+    /// does a selection over that.
+    fn leave_page(&mut self, cx: &mut Context<Self>) {
+        if self.page.take().is_some_and(|page| page.code.is_some()) {
+            self.selection
+                .update(cx, |selection, cx| selection.clear(cx));
+        }
+    }
+
+    /// An answer to the sign-in that is underway.
     fn answer(
         &mut self,
         answer: impl FnOnce(&mut Login) -> Result<(), String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(login) = self.login.as_mut() else {
+        let Some((_, login)) = self.login.as_mut() else {
             return;
         };
-        // What was asked is answered: the next thing the login needs
+        // What was asked is answered: the next thing the sign-in needs
         // takes its place, and a page stays for as long as it is good.
         self.need = None;
         if let Err(why) = answer(login) {
@@ -1108,24 +1151,15 @@ impl FirstRun {
         self.answer(|login| login.input(typed.trim().to_string()), cx);
     }
 
-    /// The harness is logged in already, or is logged in in a terminal:
-    /// on to starting.
-    fn skip_login(&mut self, cx: &mut Context<Self>) {
-        self.leave_login(cx);
-        self.step = Step::Start;
-        self.said = None;
-        cx.notify();
-    }
-
-    /// Step 4: `yardr up`. What could not be started is said with the one
-    /// thing to do, in yardr's words.
+    /// `yardr up`, and then the yardmaster. What could not be started is
+    /// said with the one thing to do, in yardr's words.
     fn start(&mut self, cx: &mut Context<Self>) {
         let Some(yardr) = self.yardr.clone() else {
             return;
         };
         let existing = self.existing;
         self.work(
-            "starting the yard…",
+            STARTING,
             move || {
                 let up = yardr.up();
                 // A yard that was there has its own yardmaster, whose name
@@ -1140,11 +1174,12 @@ impl FirstRun {
                 (up, named)
             },
             move |this, (up, named), cx| match up {
-                Ok(up) if up.up && existing => {
-                    this.form.yardmaster = named.unwrap_or_else(|| "yardmaster".to_string());
+                Ok(up) if up.up => {
+                    if let Some(named) = named {
+                        this.form.yardmaster = named;
+                    }
                     this.talk(cx);
                 }
-                Ok(up) if up.up => this.step = Step::Depot,
                 Ok(up) => {
                     this.said = Some(match up.troubles() {
                         troubles if troubles.is_empty() => {
@@ -1159,125 +1194,23 @@ impl FirstRun {
         );
     }
 
-    /// Asks the system for a folder, and puts it in the field with the
-    /// name and the branch it leads to.
-    fn choose_folder(&mut self, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else {
-                return;
-            };
-            let Some(dir) = paths.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| this.folder_is(&dir, cx)).ok();
-        })
-        .detach();
-    }
-
-    /// The folder is `dir`: the name and the base branch are offered for
-    /// it, each to be changed.
-    fn folder_is(&mut self, dir: &Path, cx: &mut Context<Self>) {
-        let text = dir.to_string_lossy().into_owned();
-        set_input_value(self.handle, &self.folder, text, cx);
-        let name = setup::depot_name(dir);
-        set_input_value(self.handle, &self.depot, name, cx);
-        let path = self.yardr.as_ref().map(|yardr| yardr.path.clone());
-        let branch = setup::branch_of(dir, &path.unwrap_or_default()).unwrap_or_default();
-        set_input_value(self.handle, &self.base, branch, cx);
-        cx.notify();
-    }
-
-    /// Step 5: the folder becomes a depot, set up from the yard's pack.
-    /// A folder that is no git checkout is a depot of the plain kind.
-    fn set_up(&mut self, cx: &mut Context<Self>) {
-        let Some(yardr) = self.yardr.clone() else {
-            return;
-        };
-        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
-        let (folder, name, base) = (typed(&self.folder), typed(&self.depot), typed(&self.base));
-        let dir = PathBuf::from(&folder);
-        if !dir.is_absolute() || !dir.is_dir() {
-            self.said = Some(match folder.is_empty() {
-                true => "A folder is wanted: the one the work is in.".to_string(),
-                false => format!("{folder} is no folder on this machine."),
-            });
-            cx.notify();
-            return;
-        }
-        let (harness, operator) = (self.form.harness.clone(), self.form.operator.clone());
-        self.work(
-            "setting the folder up…",
-            move || {
-                let name = match name.is_empty() {
-                    true => setup::depot_name(&dir),
-                    false => name,
-                };
-                // The branch that is typed, else the one the folder has
-                // checked out; a folder that is no checkout has none.
-                let checkout = setup::branch_of(&dir, &yardr.path);
-                let base = match (checkout, base.is_empty()) {
-                    (None, _) => None,
-                    (Some(_), false) => Some(base),
-                    (Some(branch), true) => Some(branch),
-                };
-                yardr
-                    .depot(&name, &dir, base.as_deref(), &harness, &operator)
-                    .map(|()| name)
-            },
-            |this, made, _| match made {
-                Ok(name) => {
-                    this.made = name;
-                    this.step = Step::Bead;
-                }
-                Err(why) => this.said = Some(why),
-            },
-            cx,
-        );
-    }
-
-    /// The first bead, handed to the builders, and the person told when
-    /// beads land where they asked for it. Then the yardmaster.
-    fn first_bead(&mut self, cx: &mut Context<Self>) {
-        let Some(yardr) = self.yardr.clone() else {
-            return;
-        };
-        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
-        let (title, goal) = (typed(&self.title), typed(&self.goal));
-        if title.is_empty() {
-            self.said =
-                Some("The work wants a title: a line that says what is to be done.".to_string());
-            cx.notify();
-            return;
-        }
-        let (depot, operator, tell) = (self.made.clone(), self.form.operator.clone(), self.tell);
-        self.work(
-            "handing the work to the yard…",
-            move || {
-                yardr.bead(&depot, &title, &goal)?;
-                match tell {
-                    true => yardr.subscribe(&operator, &depot),
-                    false => Ok(()),
-                }
-            },
-            |this, made, cx| match made {
-                Ok(()) => this.talk(cx),
-                Err(why) => this.said = Some(why),
-            },
-            cx,
-        );
-    }
-
-    /// The end: the yardmaster's conversation.
+    /// The end: the yard is the window's from here on. Where it stands with
+    /// its edge is asked first, for the switch to have at once.
     fn talk(&mut self, cx: &mut Context<Self>) {
-        cx.emit(Ended::Talking {
-            yardmaster: self.form.yardmaster.clone(),
-        });
+        let Some(yardr) = self.yardr.clone() else {
+            return;
+        };
+        self.work(
+            STARTING,
+            move || yardr.edge_status(),
+            |this, edge, cx| {
+                cx.emit(Ended::Talking {
+                    yardmaster: this.form.yardmaster.clone(),
+                    edge,
+                })
+            },
+            cx,
+        );
     }
 
     /// The person leaves the first run where it stands.
@@ -1286,141 +1219,80 @@ impl FirstRun {
         cx.emit(Ended::Left);
     }
 
-    /// A row of what the yard needs: the program, whether it is there,
-    /// and where it is missing how it comes: installed from here where
-    /// yardr names a way, and else from its maker's page, with the words
-    /// yardr has for it and, where it names the command to paste, a button
-    /// that copies that command alone. A harness that another program
-    /// answers for says so, with what that printed; where the one fetched
-    /// stands behind it, the row offers nothing and says what keeps it from
-    /// running. A harness whose version flag failed or hung is installed,
-    /// with a warning.
-    fn row(&self, item: &Item, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let program = item.program.clone();
-        // Where doctor gives a file to fetch, on any system: yardr pins one
-        // for the machine it runs on, and a machine it pins none for gets
-        // none, so that the row is the list it was.
-        let can_fetch = item.fetch.is_some()
-            && self.means.machine.home.is_some()
-            && self.means.machine.own.is_some();
-        let shadowed = self.shadowed.contains(&program);
-        // A way to get it is wanted: it is missing, and what a fetch left is
-        // not standing behind another program.
-        let to_get = !item.found && !shadowed;
-        let installs = to_get && (can_fetch || (program == "git" && self.means.apple));
-        let state = item.another_state().unwrap_or_else(|| {
-            match (item.found, item.harness.is_some()) {
-                (true, _) => "installed",
-                (false, true) => "not installed (one harness is enough)",
-                (false, false) => "not installed",
+    /// Enter is the step's filled button. While a sign-in is underway it is
+    /// the sign-in's, which has a field of its own.
+    fn enter(&mut self, cx: &mut Context<Self>) {
+        if self.login.is_some() || self.busy.is_some() {
+            return;
+        }
+        match self.step {
+            Step::Ready if self.stuck() => self.try_again(cx),
+            Step::Ready => {}
+            Step::Agents if self.runner().is_some() => self.go_on(cx),
+            Step::Agents => {
+                if let Some(kind) = self.first_to_sign_in() {
+                    self.sign_in(&kind, cx)
+                }
             }
-            .to_string()
-        });
-        let mut row = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .debug_selector({
-                let program = program.clone();
-                move || format!("setup row {program}")
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(program.clone()),
-                    )
-                    .child(div().text_color(palette.faint).child(state))
-                    .when(installs, |el| {
-                        let program = program.clone();
-                        let busy_blocks = !(program == "git" && self.means.apple);
-                        el.child(
-                            self.button(format!("setup install {program}"), "install", palette)
-                                .disabled(self.busy.is_some() && busy_blocks)
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.install(&program, cx)),
-                                ),
-                        )
-                    })
-                    .children(item.page().filter(|_| to_get).map(|page| {
-                        let page = page.to_string();
-                        self.button(format!("setup page {program}"), "open its page", palette)
-                            .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx)))
-                    })),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(item.what_for.clone()),
-            );
-        // What doctor's version check came to, in the window's warn tone:
-        // the program that answers as another, and what it printed; what
-        // keeps the fetched one from running; a version flag that failed.
-        let notes = [
-            ("other", item.another_said()),
-            ("shadow", item.shadow_said().filter(|_| shadowed)),
-            ("warns", item.version_warning()),
-        ];
-        for (kind, words) in notes {
-            let program = program.clone();
-            row = row.children(words.map(|words| {
-                div()
-                    .debug_selector(move || format!("setup {kind} {program}"))
-                    .text_sm()
-                    .text_color(palette.warn)
-                    .child(words)
-            }));
+            Step::Start => self.start(cx),
         }
-        // Installed by hand: how, as yardr says it, and where it names the
-        // command to paste, a button that copies that command alone. The
-        // line is not squeezed for the button, which would break herdr's
-        // address in two: it stands beside the line where there is room,
-        // and under it where there is none.
-        if let Some(get) = item.get.as_ref().filter(|_| to_get && !installs) {
-            let copy = item
-                .command
-                .clone()
-                .filter(|command| !command.trim().is_empty())
-                .map(|command| {
-                    self.button(format!("setup copy {program}"), "copy", palette)
-                        .on_click(cx.listener(move |this, _, _, cx| this.copy(&command, cx)))
-                });
-            let selector = format!("setup get {program}");
-            row = row.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .debug_selector(move || selector.clone())
-                            .text_sm()
-                            .child(format!("To install it: {get}")),
-                    )
-                    .children(copy),
-            );
-        }
-        row.into_any_element()
     }
 
-    /// "copy": puts the command alone on the clipboard, for a person to
-    /// paste in a terminal, and says so.
-    fn copy(&mut self, command: &str, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
+    /// The first step came to nothing, and "try again" is what is left. A
+    /// herdr that comes by hand is waited for instead.
+    fn stuck(&self) -> bool {
+        self.step == Step::Ready
+            && self.busy.is_none()
+            && self.installing.is_none()
+            && (self.unread.is_some() || !self.waits())
+    }
+
+    /// The kind whose Sign in is the screen's filled button: the first
+    /// installed one that has one, until any agent is signed in to.
+    fn first_to_sign_in(&self) -> Option<String> {
+        if self.runner().is_some() {
+            return None;
+        }
+        let here = self.doctor.as_ref()?.here();
+        let first = here
+            .into_iter()
+            .find(|item| item.harness_login && item.unavailable.is_none())?;
+        first.harness.clone()
+    }
+
+    /// The agent of `kind` as its row names it.
+    fn name_of(&self, kind: &str) -> String {
+        self.item_of(kind)
+            .map_or(kind.into(), |item| item.called())
+            .into_owned()
+    }
+
+    /// Whose page the agent of `kind` is signed in to on: its maker's, or its
+    /// own where doctor names none.
+    fn maker_of(&self, kind: &str) -> String {
+        self.item_of(kind)
+            .map_or(kind.into(), |item| item.maker())
+            .into_owned()
+    }
+
+    fn item_of(&self, kind: &str) -> Option<&Item> {
+        let agents = self.doctor.as_ref()?.harnesses().into_iter();
+        agents
+            .into_iter()
+            .find(|item| item.harness.as_deref() == Some(kind))
+    }
+
+    /// "Copy": puts the command alone, or the sign-in code, on the clipboard,
+    /// for a person to paste where it goes, and says so.
+    fn copy(&mut self, words: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(words.to_string()));
         self.said = Some("Copied.".to_string());
         cx.notify();
     }
 
     /// A button of the first run. Callers whose click does nothing while
     /// `self.busy.is_some()` add `.disabled(self.busy.is_some())`.
-    fn button(&self, id: String, text: &str, _palette: Palette) -> Button {
+    fn button(&self, id: String, text: &str) -> Button {
         Button::new(SharedString::from(id.clone()))
             .outline()
             .label(text.to_string())
@@ -1432,914 +1304,921 @@ impl FirstRun {
 
     /// The step's onward button: the one filled button, standing as the one
     /// to take, with the keys kept where they are as `button` keeps them.
-    /// Disabled, taking no click, while the step is busy or where the step
-    /// passes none: a click then would be refused anyway.
+    /// Disabled, taking no click, while the step is busy.
     fn onward(
         &self,
         id: String,
         text: &str,
-        _palette: Palette,
-        click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Button {
-        let click = match self.busy.is_some() {
-            true => None,
-            false => click,
-        };
         Button::new(SharedString::from(id.clone()))
             .primary()
             .label(text.to_string())
             .debug_selector(move || id)
-            .disabled(click.is_none())
-            .when_some(click, |el, click| el.on_click(click))
+            .disabled(self.busy.is_some())
+            .on_click(click)
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
     }
 
-    /// A field with its name before it.
-    fn typed(
+    /// A quiet word that acts on the row it stands in.
+    fn link(
         &self,
-        name: &'static str,
-        input: &Entity<InputState>,
-        _palette: Palette,
-        _cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().w(rems(6.)).flex_none().child(name))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .debug_selector(move || format!("setup {name}"))
-                    .child(kit_input(input)),
-            )
-            .into_any_element()
+        id: String,
+        text: &str,
+        cx: &Context<Self>,
+        act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Link {
+        kit_link(id, text.to_string())
+            .disabled(self.busy.is_some())
+            .on_click(cx.listener(move |this, _, _, cx| act(this, cx)))
+    }
+
+    /// What the step is called, and the line under that.
+    fn head(&self) -> (&'static str, Option<String>) {
+        match self.step {
+            Step::Ready | Step::Start => ("Start the yard", None),
+            Step::Agents => {
+                let here = self.doctor.as_ref().map(Doctor::here).unwrap_or_default();
+                let names: Vec<Cow<str>> = here.iter().map(|item| item.called()).collect();
+                match names.is_empty() {
+                    true => (
+                        "Put an agent on this computer",
+                        Some("Install one you have an account with, then sign in to it on its maker's page. The first you sign in to runs the yardmaster.".to_string()),
+                    ),
+                    false => (
+                        "Sign in to your agents",
+                        Some(format!(
+                            "footplate found {} on this computer. Sign in to one or more, each on its maker's page. The first you sign in to runs the yardmaster; you can change that later.",
+                            listed(&names)
+                        )),
+                    ),
+                }
+            }
+        }
     }
 
     /// What the step shows.
     fn body(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let faint = |text: &str| {
-            div()
-                .text_sm()
-                .text_color(palette.faint)
-                .child(text.to_string())
-                .into_any_element()
-        };
-        let plain = |text: &str| div().child(text.to_string()).into_any_element();
-        let mut body: Vec<AnyElement> = Vec::new();
         match self.step {
-            Step::Yardr => {
-                body.push(faint(
-                    "footplate uses the yardr on this machine, the program that runs a yard. Where there is none, it can run yardr's own installer from yardr.dev, which puts it in ~/.local/bin. This needs the network once.",
-                ));
-                if self.busy.is_none() {
-                    let label = match self.said.as_deref() {
-                        Some(fetch::NOT_THERE) => "install yardr",
-                        _ => "try again",
-                    };
-                    body.push(
-                        self.onward(
-                            "setup again".to_string(),
-                            label,
-                            palette,
-                            Some(cx.listener(|this, _, _, cx| this.install_yardr(cx))),
-                        )
-                        .into_any_element(),
-                    );
-                }
-            }
-            Step::Needs => {
-                let Some(doctor) = &self.doctor else {
-                    if self.busy.is_none() {
-                        body.push(
-                            self.button("setup check".to_string(), "check again", palette)
-                                .on_click(cx.listener(|this, _, _, cx| this.check_again(cx)))
-                                .into_any_element(),
-                        );
-                    }
-                    return body;
-                };
-                body.push(faint(
-                    "A yard needs git, herdr, which runs each agent, and one harness, the agent program itself.",
-                ));
-                for item in doctor.rows() {
-                    body.push(self.row(item, palette, cx));
-                }
-                if doctor.server_waits() {
-                    body.push(
-                        div()
-                            .debug_selector(|| "setup server waits".to_string())
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child("herdr's server is not running yet. That keeps nothing back: starting the yard starts it.")
-                            .into_any_element(),
-                    );
-                }
-                let ready = doctor.ready();
-                // Once all is found there is nothing to look at again: the
-                // foot is "go on" alone. (The button of a check that got no
-                // answer, above, stays.)
-                body.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children((!ready).then(|| {
-                            self.button("setup check".to_string(), "check again", palette)
-                                .disabled(self.busy.is_some())
-                                .on_click(cx.listener(|this, _, _, cx| this.check_again(cx)))
-                        }))
-                        .child(
-                            self.onward(
-                                "setup go on".to_string(),
-                                "go on",
-                                palette,
-                                ready.then(|| {
-                                    cx.listener(|this, _, window, cx| this.go_on(window, cx))
-                                }),
-                            ),
-                        )
-                        .into_any_element(),
-                );
-                if !ready {
-                    body.push(faint(
-                        "Going on needs git, herdr and one harness installed. The page looks again by itself.",
-                    ));
-                }
-            }
-            Step::Terminal => {
-                let Some(reach) = &self.reach else {
-                    return body;
-                };
-                let (are, them) = match reach.programs.len() {
-                    1 => ("is", "it"),
-                    _ => ("are", "them"),
-                };
-                // Each paragraph is named, for the test that holds the rows
-                // apart.
-                let para = |selector: &'static str, text: String| {
-                    div()
-                        .debug_selector(move || selector.to_string())
-                        .child(text)
-                        .into_any_element()
-                };
-                body.push(para(
-                    "setup path why",
-                    format!(
-                        "{} {are} in ~/.local/bin, which a terminal does not look in. footplate finds {them} there, so nothing here waits on this.",
-                        reach.named()
-                    ),
-                ));
-                let shown = reach.shown();
-                body.push(para("setup path where", match (&shown, reach.shell.as_deref()) {
-                    (Some(file), Some(shell)) => format!(
-                        "To have a terminal find {them} too, this line goes in {file}, which {shell} reads when a terminal opens:"
-                    ),
-                    (None, Some(shell)) => format!(
-                        "footplate does not know where {shell} keeps its startup file, so it writes nothing. To have a terminal find {them}, add this line to that file yourself:"
-                    ),
-                    _ => format!(
-                        "footplate does not know which shell a terminal runs here, so it writes nothing. To have a terminal find {them}, add this line to that shell's startup file yourself:"
-                    ),
-                }));
-                let mut line = div()
-                    .debug_selector(|| "setup path line".to_string())
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(palette.code)
-                    .text_sm()
-                    .child(reach.line);
-                if let Some(mono) = select::mono(cx) {
-                    line = line.font_family(mono);
-                }
-                body.push(line.into_any_element());
-                match shown {
-                    Some(file) => {
-                        body.push(
-                            div()
-                                .debug_selector(|| "setup path note".to_string())
-                                .text_sm()
-                                .text_color(palette.faint)
-                                .child(format!(
-                                    "footplate adds it only if you say so, as one line at the end of the file, and changes nothing else in it. A terminal opened after that finds {them}."
-                                ))
-                                .into_any_element(),
-                        );
-                        body.push(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(self.onward(
-                                    "setup path add".to_string(),
-                                    &format!("add it to {file}"),
-                                    palette,
-                                    Some(
-                                        cx.listener(|this, _, window, cx| {
-                                            this.add_line(window, cx)
-                                        }),
-                                    ),
-                                ))
-                                .child(
-                                    self.button("setup path later".to_string(), "not now", palette)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.past_terminal(window, cx)
-                                        })),
-                                )
-                                .into_any_element(),
-                        );
-                    }
-                    None => body.push(
-                        div()
-                            .flex()
-                            .child(self.onward(
-                                "setup path go on".to_string(),
-                                "go on",
-                                palette,
-                                Some(cx.listener(|this, _, window, cx| {
-                                    this.past_terminal(window, cx)
-                                })),
-                            ))
-                            .into_any_element(),
-                    ),
-                }
-            }
-            Step::Yard => {
-                body.push(self.typed("your name", &self.operator, palette, cx));
-                let installed = self.doctor.iter().flat_map(|doctor| doctor.installed());
-                let kinds = installed.map(|item| {
-                    let kind = item.harness.clone().unwrap_or_default();
-                    let text = Self::provider_text(item);
-                    let chosen = self.harness.as_deref() == Some(kind.as_str());
-                    self.button(format!("setup provider {kind}"), &text, palette)
-                        .when(chosen, |el| el.bg(palette.open).text_color(palette.text))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            // Choosing a provider resets the pick to its
-                            // recommended entry.
-                            this.model_pick = this.recommended(&kind);
-                            this.harness = Some(kind.clone());
-                            cx.notify();
-                        }))
-                });
-                body.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(div().w(rems(6.)).flex_none().child("provider"))
-                        .children(kinds)
-                        .into_any_element(),
-                );
-                body.push(self.typed("yardmaster", &self.yardmaster, palette, cx));
-                let offers = self
-                    .harness
-                    .as_deref()
-                    .and_then(|kind| self.installed_item(kind))
-                    .map(|item| item.offers.clone())
-                    .unwrap_or_default();
-                let picks = offers.iter().map(|offer| {
-                    let id = offer.model.clone();
-                    let text = Self::offer_text(offer);
-                    let chosen = self.model_pick.as_deref() == Some(id.as_str());
-                    self.button(format!("setup model {id}"), &text, palette)
-                        .when(chosen, |el| el.bg(palette.open).text_color(palette.text))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.model_pick = Some(id.clone());
-                            cx.notify();
-                        }))
-                });
-                body.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(div().w(rems(6.)).flex_none().child("model"))
-                        .children(picks)
-                        .child(
-                            self.button(
-                                "setup model own".to_string(),
-                                "the harness's own choice",
-                                palette,
-                            )
-                            .when(self.model_pick.is_none(), |el| {
-                                el.bg(palette.open).text_color(palette.text)
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.model_pick = None;
-                                cx.notify();
-                            })),
-                        )
-                        .into_any_element(),
-                );
-                body.push(self.typed("another model id", &self.model, palette, cx));
-                body.push(
-                    div()
-                        .debug_selector(|| "setup savvy".to_string())
-                        .child("How savvy are you with code and a terminal?")
-                        .into_any_element(),
-                );
-                let styles = setup::STYLES.iter().enumerate().map(|(at, (key, _, _))| {
-                    let name = setup::style_name(at);
-                    self.button(format!("setup style {key}"), &name, palette)
-                        .when(at == self.style, |el| {
-                            el.bg(palette.open).text_color(palette.text)
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.style = at;
-                            cx.notify();
-                        }))
-                });
-                body.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(styles)
-                        .into_any_element(),
-                );
-                body.push(
-                    div()
-                        .debug_selector(|| "setup style note".to_string())
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .child(setup::STYLES[self.style].2.to_string())
-                        .into_any_element(),
-                );
-                body.push(self.typed("about you", &self.about, palette, cx));
-                body.push(
-                    div()
-                        .debug_selector(|| "setup change later".to_string())
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .child("You can change this and the line about you later, in Yard, under Agents & you.")
-                        .into_any_element(),
-                );
-                body.push(
-                    div()
-                        .debug_selector(|| "setup yardmaster note".to_string())
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .child("The yardmaster is the agent you talk with: it should run on the strongest model you have. The override and the line about you may stay empty.")
-                        .into_any_element(),
-                );
-                body.push(
-                    div()
-                        .flex()
-                        .child(self.onward(
-                            "setup create".to_string(),
-                            "create (enter)",
-                            palette,
-                            Some(cx.listener(|this, _, _, cx| this.create(cx))),
-                        ))
-                        .into_any_element(),
-                );
-            }
-            Step::Login => {
-                let kind = self.form.harness.clone();
-                match (&self.login, self.login_led()) {
-                    (None, true) => {
-                        body.push(plain(&format!(
-                            "The yard is created. Its agents run on {kind}, which wants to be logged in to its maker with your account. footplate keeps nothing of that login."
-                        )));
-                        body.push(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(self.onward(
-                                    "setup log in".to_string(),
-                                    "log in",
-                                    palette,
-                                    Some(cx.listener(|this, _, _, cx| this.log_in(cx))),
-                                ))
-                                .child(
-                                    self.button(
-                                        "setup logged in".to_string(),
-                                        "it is logged in already",
-                                        palette,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| this.skip_login(cx))),
-                                )
-                                .into_any_element(),
-                        );
-                    }
-                    (None, false) => {
-                        body.push(plain(&format!(
-                            "The yard is created. Its agents run on {kind}, which needs a terminal once to log in: start {kind} in a terminal and log in on its own screen. That is needed once, and nothing else here needs a terminal."
-                        )));
-                        body.push(
-                            div()
-                                .flex()
-                                .child(self.onward(
-                                    "setup logged in".to_string(),
-                                    "it is logged in",
-                                    palette,
-                                    Some(cx.listener(|this, _, _, cx| this.skip_login(cx))),
-                                ))
-                                .into_any_element(),
-                        );
-                    }
-                    (Some(_), _) => body.extend(self.login_asks(palette, cx)),
-                }
-            }
-            Step::Start => {
-                body.push(plain(
-                    "Starting the yard starts herdr's server, the yard's own, and the yardmaster.",
-                ));
-                body.push(
-                    div()
-                        .flex()
-                        .child(self.onward(
-                            "setup start".to_string(),
-                            "start the yard",
-                            palette,
-                            Some(cx.listener(|this, _, _, cx| this.start(cx))),
-                        ))
-                        .into_any_element(),
-                );
-            }
-            Step::Depot => {
-                body.push(plain(
-                    "The yard runs. Which folder is the work in? A git repository is worked on branches; any other folder is worked in as it is.",
-                ));
-                body.push(self.typed("folder", &self.folder, palette, cx));
-                body.push(
-                    div()
-                        .flex()
-                        .child(
-                            self.button("setup choose".to_string(), "choose a folder…", palette)
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
-                        )
-                        .into_any_element(),
-                );
-                body.push(self.typed("name", &self.depot, palette, cx));
-                body.push(self.typed("base branch", &self.base, palette, cx));
-                body.push(faint(
-                    "With no name the folder's is taken, and with no branch the one the folder has checked out. A folder that is no git repository has none.",
-                ));
-                body.push(self.foot("setup set up", "set up (enter)", Self::set_up, palette, cx));
-            }
-            Step::Bead => {
-                body.push(plain(&format!(
-                    "{} is set up. What is the first thing to do there? The builders take it from here, and the yardmaster tells you how it goes.",
-                    self.made
-                )));
-                body.push(self.typed("title", &self.title, palette, cx));
-                body.push(self.typed("done when", &self.goal, palette, cx));
-                body.push(
-                    div()
-                        .flex()
-                        .child(
-                            self.button(
-                                "setup tell".to_string(),
-                                match self.tell {
-                                    true => "☑ tell me when work lands",
-                                    false => "☐ tell me when work lands",
-                                },
-                                palette,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.tell = !this.tell;
-                                cx.notify();
-                            })),
-                        )
-                        .into_any_element(),
-                );
-                body.push(self.foot(
-                    "setup hand on",
-                    "hand it on (enter)",
-                    Self::first_bead,
-                    palette,
-                    cx,
-                ));
-            }
+            Step::Agents => self.agents(palette, cx),
+            Step::Ready | Step::Start => vec![
+                div()
+                    .child("Starting the yard starts herdr's server, the yard's own, and the yardmaster.")
+                    .into_any_element(),
+                div()
+                    .flex()
+                    .child(self.onward(
+                        "setup start".to_string(),
+                        "start the yard",
+                        cx.listener(|this, _, _, cx| this.start(cx)),
+                    ))
+                    .into_any_element(),
+            ],
         }
-        body
     }
 
-    /// The step's own button, with the way past the step beside it: the
-    /// yard is whole without a depot, and the yardmaster sets one up in
-    /// conversation.
-    fn foot(
-        &self,
-        id: &str,
-        text: &str,
-        does: fn(&mut Self, &mut Context<Self>),
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The first step, which is lines alone: one for yardr and one for herdr,
+    /// with what an installer prints under the one that is underway.
+    fn programs(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let herdr = self.doctor.as_ref().and_then(|doctor| doctor.item("herdr"));
+        let there = [
+            ("yardr", self.yardr.is_some()),
+            ("herdr", herdr.is_some_and(|herdr| herdr.found)),
+        ];
+        let mut lines: Vec<AnyElement> = Vec::new();
+        for (program, _) in there.into_iter().filter(|(_, there)| *there) {
+            lines.push(
+                div()
+                    .debug_selector(move || format!("setup there {program}"))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(Icon::new(IconName::Check).xsmall().flex_none())
+                    .child(format!("{program} is on this computer"))
+                    .into_any_element(),
+            );
+        }
+        let underway = match &self.installing {
+            Some((program, _)) => Some(format!("Putting {program} on this computer")),
+            None => self.busy.clone(),
+        };
+        lines.extend(underway.map(|words| {
+            div()
+                .debug_selector(|| "setup busy".to_string())
+                .child(turning(words))
+                .into_any_element()
+        }));
+        lines.extend(self.printed(palette));
+        if self.stuck() {
+            lines.push(
+                div()
+                    .flex()
+                    .child(self.onward(
+                        "setup try again".to_string(),
+                        "try again",
+                        cx.listener(|this, _, _, cx| this.try_again(cx)),
+                    ))
+                    .into_any_element(),
+            );
+        } else if let Some(herdr) = herdr.filter(|_| self.waits()) {
+            lines.push(self.herdr_row(herdr, palette, cx));
+        }
+        lines.extend(self.looks(palette, cx));
+        lines
+    }
+
+    /// The last line the installer that runs has printed.
+    fn printed(&self, palette: Palette) -> Option<AnyElement> {
+        let (_, line) = self.installing.as_ref()?;
+        (!line.is_empty()).then(|| {
+            meta_line(line.clone(), palette)
+                .debug_selector(|| "setup printed".to_string())
+                .into_any_element()
+        })
+    }
+
+    /// Why the last look came to nothing, and when the next one is, with
+    /// the link that looks now.
+    fn looks(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut looks: Vec<AnyElement> = Vec::new();
+        looks.extend(self.unread.clone().map(|why| {
+            div()
+                .debug_selector(|| "setup unread".to_string())
+                .text_color(palette.warn)
+                .child(why)
+                .into_any_element()
+        }));
+        looks.extend(self.again_in.map(|left| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_baseline()
+                .gap_x_2()
+                .child(
+                    meta_line(format!("Looking again in {left}s"), palette)
+                        .debug_selector(|| "setup again".to_string()),
+                )
+                // "try again" is the same press, where it stands.
+                .children((!self.stuck()).then(|| {
+                    self.link("setup check".to_string(), "Check again", cx, |this, cx| {
+                        this.check_again(cx)
+                    })
+                }))
+                .into_any_element()
+        }));
+        looks
+    }
+
+    /// herdr where yardr names no way to fetch it: what it is for, and how
+    /// it comes.
+    fn herdr_row(&self, herdr: &Item, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         div()
+            .debug_selector(|| "setup row herdr".to_string())
             .flex()
-            .flex_wrap()
-            .gap_2()
-            .child(self.onward(
-                id.to_string(),
-                text,
-                palette,
-                Some(cx.listener(move |this, _, _, cx| does(this, cx))),
-            ))
+            .flex_col()
+            .gap_1()
             .child(
-                self.button("setup later".to_string(), "not now", palette)
-                    .disabled(self.busy.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.busy.is_none() {
-                            this.talk(cx)
-                        }
-                    })),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("herdr"))
+                    .child(div().text_color(palette.faint).child("not installed"))
+                    .children(self.page_button(herdr, cx)),
             )
+            .child(
+                div()
+                    .text_color(palette.faint)
+                    .child(herdr.what_for.clone()),
+            )
+            .children(self.by_hand(herdr, cx))
             .into_any_element()
     }
 
-    /// What the login that is underway needs: the ways to log in as
-    /// buttons, the page as a button, the code as a field, and the
-    /// question before the one real call.
-    fn login_asks(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// How `item` is installed by hand, as yardr says it, and where it names
+    /// the command to paste, a button that copies that command alone. The
+    /// line is not squeezed for the button, which would break herdr's
+    /// address in two: it stands beside the line where there is room, and
+    /// under it where there is none. A line longer than the column wraps in
+    /// it.
+    fn by_hand(&self, item: &Item, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let get = item.get.as_ref()?;
+        let program = &item.program;
+        let command = item.command.clone();
+        let copy = command
+            .filter(|command| !command.trim().is_empty())
+            .map(|command| {
+                self.button(format!("setup copy {program}"), "Copy")
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy(&command, cx)))
+            });
+        let selector = format!("setup get {program}");
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(text_measured(&selector, format!("To install it: {get}")))
+                        .debug_selector(move || selector),
+                )
+                .children(copy)
+                .into_any_element(),
+        )
+    }
+
+    /// "Open its page", the maker's of `item`, where yardr's words name one.
+    fn page_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<Button> {
+        let page = item.page()?.to_string();
+        Some(
+            self.button(format!("setup page {}", item.program), "Open its page")
+                .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx))),
+        )
+    }
+
+    /// The agents: those on this computer, and the ones that can be.
+    fn agents(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(doctor) = &self.doctor else {
+            return Vec::new();
+        };
+        let filled = self.first_to_sign_in();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (head, selector, agents) in [
+            ("On this computer", "setup here", doctor.here()),
+            ("Not on this computer", "setup missing", doctor.missing()),
+        ] {
+            if agents.is_empty() {
+                continue;
+            }
+            rows.push(
+                div()
+                    .debug_selector(move || selector.to_string())
+                    .pt_2()
+                    .text_size(rems(TYPE_SECTION))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(head)
+                    .into_any_element(),
+            );
+            for item in agents {
+                let fill = filled.is_some() && filled == item.harness;
+                rows.push(self.agent_row(item, fill, palette, cx));
+            }
+        }
+        rows.extend(self.looks(palette, cx));
+        rows
+    }
+
+    /// An agent's row: its name, a line under it, how far it is, and its one
+    /// button; and under those what its sign-in asks for while that is
+    /// underway. `fill` is whether its Sign in is the screen's filled one.
+    fn agent_row(
+        &self,
+        item: &Item,
+        fill: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let kind = item.harness.clone().unwrap_or_default();
+        let program = item.program.clone();
+        let installed = item.installed();
+        let signing = self.signing() == Some(kind.as_str());
+        let signed = self.signed().find(|signed| signed.kind == kind);
+        let installing = self
+            .installing
+            .as_ref()
+            .is_some_and(|(installing, _)| *installing == program);
+        let shadowed = self.shadowed.contains(&program);
+        let by_hand = !installed && !shadowed && !self.fetches(item) && item.unavailable.is_none();
+        let line = match (&item.unavailable, signed) {
+            (Some(why), _) => Some(why.clone()),
+            (_, Some(signed)) => Some(signed.words.clone()),
+            _ if installing => Some("Putting it on this computer".to_string()),
+            // Doctor's one line for them all is no agent to sign in to.
+            _ if item.harness.is_none() => None,
+            _ if item.harness_login => Some(format!("Signs in on {}'s page", item.maker())),
+            _ if installed => Some(format!(
+                "It needs a terminal once: start {program} in one, and sign in on its own screen."
+            )),
+            _ => Some("It needs a terminal once to sign in.".to_string()),
+        };
+        let lit = [installed, signed.is_some(), false];
+        div()
+            .debug_selector({
+                let program = program.clone();
+                move || format!("setup row {program}")
+            })
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .pb_2p5()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_x_4()
+                    .gap_y_1p5()
+                    .child(
+                        // A least width, so that the acts go under a name
+                        // they would squeeze.
+                        div()
+                            .flex_1()
+                            .min_w(rems(14.))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(rems(TYPE_LABEL))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(match item.harness.is_some() {
+                                        true => item.called().into_owned(),
+                                        false => "An agent".to_string(),
+                                    }),
+                            )
+                            .children(line.map(|line| {
+                                let selector = format!("setup line {program}");
+                                div()
+                                    .text_size(rems(TYPE_META))
+                                    .text_color(palette.faint)
+                                    .child(text_measured(&selector, line))
+                                    .debug_selector(move || selector)
+                            }))
+                            .children(item.harness.is_some().then(|| {
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_x_3()
+                                    .pt_1()
+                                    .children(step_lamps(
+                                        &format!("setup lamp {program}"),
+                                        lit,
+                                        None,
+                                        palette,
+                                    ))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .children(self.acts(item, fill, installing, by_hand, cx)),
+                    ),
+            )
+            .children(self.printed(palette).filter(|_| installing))
+            .children(self.notes(item, &kind, palette))
+            .children(by_hand.then(|| self.by_hand(item, cx)).flatten())
+            .children(signing.then(|| {
+                div()
+                    .debug_selector(|| "setup signing".to_string())
+                    .px_3()
+                    .py_2p5()
+                    .rounded(px(RADIUS_CONTROL))
+                    .border_1()
+                    .border_color(palette.line)
+                    .bg(palette.side)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(self.login_asks(&kind, palette, cx))
+            }))
+            .into_any_element()
+    }
+
+    /// What stands at the right of an agent's row: its button, or in its
+    /// place what is underway or came of it.
+    fn acts(
+        &self,
+        item: &Item,
+        fill: bool,
+        installing: bool,
+        by_hand: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let kind = item.harness.clone().unwrap_or_default();
+        let program = item.program.clone();
+        if item.unavailable.is_some() {
+            return Vec::new();
+        }
+        if installing {
+            return vec![turning("Installing").into_any_element()];
+        }
+        if by_hand {
+            let page = self.page_button(item, cx);
+            return page
+                .map(IntoElement::into_any_element)
+                .into_iter()
+                .collect();
+        }
+        if !item.installed() {
+            if self.shadowed.contains(&program) {
+                return Vec::new();
+            }
+            let held = self.busy.is_some() || self.installing.is_some() || self.made;
+            return vec![
+                self.button(format!("setup install {program}"), "Install")
+                    .disabled(held)
+                    .on_click(cx.listener(move |this, _, _, cx| this.install(&program, cx)))
+                    .into_any_element(),
+            ];
+        }
+        if self.signing() == Some(kind.as_str()) {
+            let words = match self.page {
+                Some(_) => "Waiting for the page",
+                None => "Signing in",
+            };
+            return vec![turning(words).into_any_element()];
+        }
+        let sign_in = |this: &mut Self, kind: &str, cx: &mut Context<Self>| this.sign_in(kind, cx);
+        let mut acts: Vec<AnyElement> = Vec::new();
+        if let Some(signed) = self.signed().find(|signed| signed.kind == kind) {
+            // Neither a word given by mistake nor a sign-in that did not
+            // answer is the last of it.
+            if !signed.sure && item.harness_login {
+                let kind = kind.clone();
+                acts.push(
+                    self.link(
+                        format!("setup sign in {kind}"),
+                        "Sign in again",
+                        cx,
+                        move |this, cx| sign_in(this, &kind, cx),
+                    )
+                    .into_any_element(),
+                );
+            }
+            if self.runner() == Some(kind.as_str()) {
+                acts.push(
+                    div()
+                        .debug_selector(move || format!("setup runs {kind}"))
+                        .child("runs the yardmaster")
+                        .into_any_element(),
+                );
+            } else if !self.made {
+                acts.push(
+                    self.link(
+                        format!("setup give {kind}"),
+                        "Run the yardmaster on it",
+                        cx,
+                        move |this, cx| {
+                            this.given = Some(kind.clone());
+                            cx.notify();
+                        },
+                    )
+                    .into_any_element(),
+                );
+            }
+            return acts;
+        }
+        let already = kind.clone();
+        acts.push(
+            self.link(
+                format!("setup already {kind}"),
+                "Already signed in",
+                cx,
+                move |this, cx| this.already(&already, cx),
+            )
+            .into_any_element(),
+        );
+        if item.harness_login {
+            let id = format!("setup sign in {kind}");
+            let click = cx.listener(move |this, _: &ClickEvent, _, cx| sign_in(this, &kind, cx));
+            acts.push(match fill {
+                true => self.onward(id, "Sign in", click).into_any_element(),
+                false => self
+                    .button(id, "Sign in")
+                    .disabled(self.busy.is_some())
+                    .on_click(click)
+                    .into_any_element(),
+            });
+        }
+        acts
+    }
+
+    /// What went wrong at an agent's row, in the window's warn tone: why it
+    /// was not installed or signed in to, and what doctor's version check
+    /// came to (the program that answers as another and what it printed, what
+    /// keeps the fetched one from running, a version flag that failed).
+    fn notes(&self, item: &Item, kind: &str, palette: Palette) -> Vec<AnyElement> {
+        let program = &item.program;
+        let another = item.another_state().zip(item.another_said());
+        let shadowed = self.shadowed.contains(program);
+        [
+            ("failed", self.failed.get(kind).cloned()),
+            ("other", another.map(|(is, said)| format!("{is}. {said}"))),
+            ("shadow", item.shadow_said().filter(|_| shadowed)),
+            ("warns", item.version_warning()),
+        ]
+        .into_iter()
+        .filter_map(|(note, words)| {
+            let selector = format!("setup {note} {program}");
+            Some(
+                div()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.warn)
+                    .child(text_measured(&selector, words?))
+                    .debug_selector(move || selector)
+                    .into_any_element(),
+            )
+        })
+        .collect()
+    }
+
+    /// What the sign-in that is underway needs: the ways to sign in as
+    /// buttons, the page as a button with the code to type there, the code
+    /// the page gives as a field, and the question before the one real call.
+    /// None of its buttons is filled: that one is the screen's.
+    fn login_asks(&self, kind: &str, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let maker = self.maker_of(kind);
         let mut asks: Vec<AnyElement> = Vec::new();
         if let Some(page) = &self.page {
-            let page = page.clone();
+            let url = page.url.clone();
+            // A device sign-in opens no page by itself.
+            let opened = match page.code {
+                Some(_) => "",
+                None => " It may have opened by itself.",
+            };
             asks.push(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .child("Sign in on the harness's page. It may have opened by itself.")
+                    .gap_2()
+                    .child(text_measured(
+                        "setup page words",
+                        format!("Sign in on {maker}'s page.{opened}"),
+                    ))
+                    .children(page.note.clone().map(|note| {
+                        div()
+                            .debug_selector(|| "setup page note".to_string())
+                            .child(note)
+                    }))
                     .child(
                         div().flex().child(
-                            self.button("setup page".to_string(), "open the page", palette)
-                                .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx))),
+                            self.button("setup page".to_string(), "Open the page")
+                                .on_click(cx.listener(move |this, _, _, cx| this.open(&url, cx))),
                         ),
                     )
                     .into_any_element(),
             );
+            asks.extend(page.code.clone().map(|code| {
+                let said = mono_words(
+                    "setup page code".to_string(),
+                    select::key(("setup", "page code", code.as_str())),
+                    code.clone(),
+                    TYPE_QUESTION,
+                    &self.selection,
+                    cx,
+                );
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child("Type this code on the page:")
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_3()
+                            .child(said)
+                            .child(
+                                self.button("setup copy code".to_string(), "Copy").on_click(
+                                    cx.listener(move |this, _, _, cx| this.copy(&code, cx)),
+                                ),
+                            ),
+                    )
+                    .into_any_element()
+            }));
         }
+        // What stands beside the button that ends the sign-in.
+        let mut buttons: Vec<Button> = Vec::new();
         match &self.need {
-            None => asks.push(
+            None if self.page.is_none() => asks.push(
                 div()
                     .text_color(palette.faint)
-                    .child("waiting for the login…")
+                    .child("Waiting for the sign-in…")
                     .into_any_element(),
             ),
             Some(Need::Choose { text, options }) => {
                 asks.push(div().child(text.clone()).into_any_element());
-                let options = options.iter().enumerate().map(|(at, option)| {
+                for (at, option) in options.iter().enumerate() {
                     let chosen = option.clone();
-                    self.button(format!("setup method {at}"), option, palette)
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    buttons.push(self.button(format!("setup method {at}"), option).on_click(
+                        cx.listener(move |this, _, _, cx| {
                             let chosen = chosen.clone();
                             this.answer(move |login| login.choose(&chosen), cx)
-                        }))
-                });
-                asks.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(options)
-                        .into_any_element(),
-                );
+                        }),
+                    ));
+                }
             }
             Some(Need::Input { .. }) => {
                 asks.push(
                     div()
-                        .child("If the page gives you a code, put it in here. It is passed on to the harness and kept nowhere.")
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(text_measured(
+                            "setup code words",
+                            format!("If the page gives you a code, put it in here. It is passed on to {maker} and kept nowhere."),
+                        ))
+                        .child(
+                            div()
+                                .debug_selector(|| "setup code field".to_string())
+                                .child(kit_input(&self.code)),
+                        )
                         .into_any_element(),
                 );
-                asks.push(self.typed("code", &self.code, palette, cx));
-                asks.push(
-                    div()
-                        .flex()
-                        .child(self.onward(
-                            "setup code".to_string(),
-                            "send (enter)",
-                            palette,
-                            Some(cx.listener(|this, _, window, cx| this.give_code(window, cx))),
-                        ))
-                        .into_any_element(),
+                buttons.push(
+                    self.button("setup code".to_string(), "Send (enter)")
+                        .on_click(cx.listener(|this, _, window, cx| this.give_code(window, cx))),
                 );
             }
             Some(Need::Confirm { text }) => {
                 asks.push(div().child(text.clone()).into_any_element());
-                asks.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(self.onward(
-                            "setup prove".to_string(),
-                            "check it",
-                            palette,
-                            Some(cx.listener(|this, _, _, cx| {
-                                this.answer(|login| login.confirm(true), cx)
-                            })),
-                        ))
-                        .child(
-                            self.button("setup no proof".to_string(), "go on without", palette)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.answer(|login| login.confirm(false), cx)
-                                })),
-                        )
-                        .into_any_element(),
-                );
+                for (id, label, yes) in [
+                    ("setup prove", "Check it", true),
+                    ("setup no proof", "Skip the check", false),
+                ] {
+                    buttons.push(self.button(id.to_string(), label).on_click(cx.listener(
+                        move |this, _, _, cx| this.answer(|login| login.confirm(yes), cx),
+                    )));
+                }
             }
-            // These end a login, and are not kept as a need.
-            Some(Need::Page(_)) | Some(Need::Done { .. }) | Some(Need::Failed(_)) => {}
+            // These end a sign-in, and are not kept as a need.
+            None | Some(Need::Page(_)) | Some(Need::Done { .. }) | Some(Need::Failed(_)) => {}
         }
         asks.push(
             div()
                 .flex()
-                .child(
-                    Button::new("setup stop login")
-                        .outline()
-                        .label("stop this login")
-                        .debug_selector(|| "setup stop login".to_string())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.leave_login(cx);
-                            cx.notify();
-                        })),
-                )
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .children(buttons)
+                .child(self.link(
+                    "setup stop login".to_string(),
+                    "Stop this sign-in",
+                    cx,
+                    |this, cx| {
+                        this.leave_login(cx);
+                        // What is said is of the sign-in that is left: its
+                        // code was copied, say.
+                        this.said = None;
+                        cx.notify();
+                    },
+                ))
                 .into_any_element(),
         );
         asks
     }
+
+    /// The foot of the agents' screen, which the rows scroll over: what did
+    /// not come about, how many are signed in to, and "Go on".
+    fn foot(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let signed = self.signed().count();
+        let none = self
+            .doctor
+            .as_ref()
+            .is_none_or(|doctor| doctor.here().is_empty());
+        let (words, color) = match (self.runner().is_some(), none) {
+            (true, _) => (
+                format!(
+                    "{signed} signed in. You can sign in to more now, or later in Config, under Harnesses."
+                ),
+                palette.faint,
+            ),
+            (false, true) => (
+                "Install one agent and sign in to it to go on.".to_string(),
+                palette.text_accent,
+            ),
+            (false, false) => (
+                "Sign in to one agent to go on.".to_string(),
+                palette.text_accent,
+            ),
+        };
+        let busy = self.busy.is_some();
+        let go_on = Button::new("setup go on")
+            // Off, it is no second fill beside the first "Sign in".
+            .map(|el| match self.runner().is_some() {
+                true => el.primary(),
+                false => el.outline(),
+            })
+            .label(match busy {
+                true => STARTING,
+                false => "Go on",
+            })
+            .when(!busy, |el| el.child(Kbd::label("↵")))
+            .debug_selector(|| "setup go on".to_string())
+            .loading(busy)
+            .disabled(busy || self.runner().is_none())
+            .on_click(cx.listener(|this, _, _, cx| this.go_on(cx)))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+        div()
+            .debug_selector(|| "setup foot".to_string())
+            .flex_none()
+            .w_full()
+            .border_t_1()
+            .border_color(palette.line)
+            .px_8()
+            .py_3()
+            .child(
+                div()
+                    .w(rems(COLUMN))
+                    .max_w_full()
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(self.said_line().map(|said| {
+                        // As long as yardr's words are, "Go on" stays in
+                        // view under them.
+                        div()
+                            .id("setup said scroll")
+                            .max_h(rems(6.))
+                            .overflow_y_scroll()
+                            .child(said)
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .child(
+                                div()
+                                    .debug_selector(|| "setup count".to_string())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(rems(TYPE_META))
+                                    .text_color(color)
+                                    .child(text_measured("setup count", words)),
+                            )
+                            .child(div().flex_none().child(go_on)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// What there is to say, where it is said.
+    fn said_line(&self) -> Option<AnyElement> {
+        self.said.as_ref().map(|said| {
+            div()
+                .debug_selector(|| "setup said".to_string())
+                .child(said.clone())
+                .into_any_element()
+        })
+    }
 }
 
-/// What the new check found that the last one did not, in words: git,
-/// herdr and harnesses by program ("herdr is installed."). None where
-/// nothing arrived, or where no check came before.
-fn arrival_words(before: Option<&Doctor>, after: &Doctor) -> Option<String> {
-    let before = before?;
-    let found_before = |program: &str| {
-        before
-            .rows()
-            .iter()
-            .any(|item| item.program.as_str() == program && item.found)
-    };
-    let names: Vec<&str> = after
-        .rows()
-        .iter()
-        .filter(|item| item.found && !found_before(item.program.as_str()))
-        .map(|item| item.program.as_str())
-        .collect();
+/// What the window says while the yard is created and started.
+const STARTING: &str = "Starting your yard";
+
+/// The width of the first run's column, in rems, on its rows and its foot.
+pub(crate) const COLUMN: f32 = 36.;
+
+/// Names as a sentence has them: "Claude Code, Codex and opencode".
+fn listed(names: &[Cow<str>]) -> String {
     match names.split_last() {
-        None => None,
-        Some((last, [])) => Some(format!("{last} is installed.")),
-        Some((last, rest)) => Some(format!("{} and {last} are installed.", rest.join(", "))),
+        None => String::new(),
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
     }
 }
 
 impl Render for FirstRun {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::now(window, cx);
-        div()
-            .id("first run")
+        let root = div()
+            .key_context(keys::SETUP_CONTEXT)
             .track_focus(&self.focus)
-            .flex_1()
+            // A control the keys were moved to answers Enter itself.
+            .on_action(cx.listener(
+                |this, _: &GoOn, window, cx| match this.focus.is_focused(window) {
+                    true => this.enter(cx),
+                    false => cx.propagate(),
+                },
+            ))
+            .flex()
+            .flex_col();
+        // Getting ready is lines alone, in the row of the screen that asked
+        // where the yard runs.
+        if self.step == Step::Ready {
+            return root
+                .debug_selector(|| "setup column".to_string())
+                .w_full()
+                .gap_2()
+                .children(self.programs(palette, cx))
+                .children(self.said_line());
+        }
+        let (title, line) = self.head();
+        let agents = self.step == Step::Agents;
+        root.flex_1()
             .min_w_0()
             .h_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .items_center()
-            .p_8()
             .child(
-                // Two divs, not one (reading_column in window.rs stands
-                // the same shape): `w_full` with `max_w` keeps the height
-                // its text has at full width once the max clamps it,
-                // short of the rows it holds. The column has a width of
-                // its own, which `max_w_full` keeps inside a narrow window:
-                // with `max_w` alone its rows were measured at none, a
-                // paragraph as one line and a row of buttons as two, and
-                // drawn wrapped over the rows below.
-                div().w_full().child(
-                    div()
-                        .debug_selector(|| "setup column".to_string())
-                        .w(rems(36.))
-                        .max_w_full()
-                        .mx_auto()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(
+                div()
+                    .id("first run")
+                    .debug_selector(|| "setup scroll".to_string())
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .p_8()
+                    .child(
+                        // Two divs, not one (reading_column in window.rs stands
+                        // the same shape): `w_full` with `max_w` keeps the height
+                        // its text has at full width once the max clamps it,
+                        // short of the rows it holds. The column has a width of
+                        // its own, which `max_w_full` keeps inside a narrow window:
+                        // with `max_w` alone its rows were measured at none, a
+                        // paragraph as one line and a row of buttons as two, and
+                        // drawn wrapped over the rows below.
+                        div().w_full().child(
                             div()
+                                .debug_selector(|| "setup column".to_string())
+                                .w(rems(COLUMN))
+                                .max_w_full()
+                                .mx_auto()
                                 .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
+                                .flex_col()
+                                .gap_3()
+                                .text_size(rems(TYPE_BODY))
                                 .child(
                                     div()
                                         .flex()
-                                        .flex_col()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
                                         .child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(palette.faint)
-                                                .child("Set up a yard on this machine"),
+                                            kit_link(
+                                                "setup leave".to_string(),
+                                                "← Where your yard runs",
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| this.leave(cx))),
                                         )
-                                        .child(
+                                        .children(agents.then(|| {
                                             div()
-                                                .debug_selector(|| "setup step".to_string())
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(format!(
-                                                    "{} of 5 · {}",
-                                                    self.step.number(),
-                                                    self.step.title()
-                                                )),
-                                        ),
+                                                .text_size(rems(TYPE_META))
+                                                .text_color(palette.faint)
+                                                .child(text_measured("setup number", "3 of 3"))
+                                        })),
                                 )
                                 .child(
-                                    Button::new("setup leave")
-                                        .outline()
-                                        .label("leave (esc)")
-                                        .debug_selector(|| "setup leave".to_string())
-                                        .on_click(cx.listener(|this, _, _, cx| this.leave(cx))),
-                                ),
-                        )
-                        .children(self.body(palette, cx))
-                        .children(self.busy.as_ref().map(|busy| {
-                            div()
-                                .debug_selector(|| "setup busy".to_string())
-                                .text_color(palette.faint)
-                                .child(busy.clone())
-                        }))
-                        .children(self.said.as_ref().map(|said| {
-                            div()
-                                .debug_selector(|| "setup said".to_string())
-                                .child(said.clone())
-                        }))
-                        .children(self.again_in.map(|left| {
-                            div()
-                                .debug_selector(|| "setup again".to_string())
-                                .text_color(palette.faint)
-                                .child(format!("Looking again in {left}s"))
-                        })),
-                ),
+                                    div()
+                                        .text_size(rems(TYPE_QUESTION))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(text_measured("setup step", title))
+                                        .debug_selector(|| "setup step".to_string()),
+                                )
+                                .children(line.map(|line| {
+                                    div()
+                                        .text_color(palette.faint)
+                                        .child(text_measured("setup lede", line))
+                                        .debug_selector(|| "setup lede".to_string())
+                                }))
+                                .children(self.body(palette, cx))
+                                .children(
+                                    self.busy
+                                        .as_ref()
+                                        .filter(|_| self.step == Step::Start)
+                                        .map(|busy| turning(busy.clone())),
+                                )
+                                .children(self.said_line().filter(|_| !agents)),
+                        ),
+                    ),
             )
+            .children(agents.then(|| self.foot(palette, cx)))
     }
 }
 
 #[cfg(test)]
 impl FirstRun {
-    /// The provider row as drawn: each installed harness's kind with
-    /// its button's text.
-    pub fn provider_buttons(&self) -> Vec<(String, String)> {
-        self.doctor
-            .iter()
-            .flat_map(|doctor| doctor.installed())
-            .map(|item| {
-                (
-                    item.harness.clone().unwrap_or_default(),
-                    Self::provider_text(item),
-                )
-            })
-            .collect()
+    /// The kind of the agent that runs the yardmaster.
+    pub fn runs(&self) -> Option<String> {
+        self.runner().map(str::to_string)
     }
 
-    /// The model pick as drawn: each button's picked id (None is the
-    /// harness's own choice) with its text.
-    pub fn model_buttons(&self) -> Vec<(Option<String>, String)> {
-        let mut buttons: Vec<(Option<String>, String)> = self
-            .harness
-            .as_deref()
-            .and_then(|kind| self.installed_item(kind))
-            .map(|item| item.offers.clone())
-            .unwrap_or_default()
-            .iter()
-            .map(|offer| (Some(offer.model.clone()), Self::offer_text(offer)))
-            .collect();
-        buttons.push((None, "the harness's own choice".to_string()));
-        buttons
+    /// The kind of the agent whose sign-in is underway.
+    pub fn signs(&self) -> Option<String> {
+        self.signing().map(str::to_string)
     }
 
-    /// The picked model id: None is the harness's own choice, which a
-    /// typed model id still wins over.
-    pub fn picked_model(&self) -> Option<String> {
-        self.model_pick.clone()
-    }
-
-    /// What a test types in the field `name`.
-    pub fn type_in(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
-        let field = match name {
-            "your name" => &self.operator,
-            "yardmaster" => &self.yardmaster,
-            "another model id" => &self.model,
-            "about you" => &self.about,
-            "code" => &self.code,
-            "folder" => &self.folder,
-            "name" => &self.depot,
-            "base branch" => &self.base,
-            "title" => &self.title,
-            "done when" => &self.goal,
-            other => panic!("the first run has no field {other}"),
-        };
-        set_input_value(self.handle, field, text.to_string(), cx);
-    }
-
-    /// What stands in the field `name`.
-    pub fn typed_in(&self, name: &str, cx: &App) -> String {
-        let field = match name {
-            "your name" => &self.operator,
-            "code" => &self.code,
-            "name" => &self.depot,
-            "base branch" => &self.base,
-            other => panic!("the first run has no field {other}"),
-        };
-        field.read(cx).value().to_string()
-    }
-
-    /// The folder is `dir`, as the system's chooser gives one.
-    pub fn chose(&mut self, dir: &Path, cx: &mut Context<Self>) {
-        self.folder_is(dir, cx);
-    }
-
-    /// What the terminal's step offers, where it has anything to do.
-    pub fn reach(&self) -> Option<Reach> {
-        self.reach.clone()
+    /// What stands in the code's field.
+    pub fn typed_code(&self, cx: &App) -> String {
+        self.code.read(cx).value().to_string()
     }
 
     /// The PATH of what is started.
     pub fn path(&self) -> Option<std::ffi::OsString> {
         self.yardr.as_ref().map(|yardr| yardr.path.clone())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A doctor whose machine holds `items`, each found or not; a harness
-    /// carries its kind. Read as JSON, as yardr's answer is.
-    fn doctor(items: &[(&str, bool, Option<&str>)]) -> Doctor {
-        let machine: Vec<serde_json::Value> = items
-            .iter()
-            .map(|(program, found, harness)| {
-                serde_json::json!({
-                    "program": program,
-                    "found": found,
-                    "harness": harness,
-                })
-            })
-            .collect();
-        serde_json::from_value(serde_json::json!({"machine": machine})).unwrap()
-    }
-
-    #[test]
-    fn arrival_words_names_each_arrival_in_its_own_shape() {
-        let git = doctor(&[("git", true, None)]);
-        assert_eq!(
-            arrival_words(
-                Some(&git),
-                &doctor(&[("git", true, None), ("herdr", true, None)])
-            ),
-            Some("herdr is installed.".to_string())
-        );
-        let herdr = doctor(&[("herdr", true, None)]);
-        assert_eq!(
-            arrival_words(
-                Some(&herdr),
-                &doctor(&[("git", true, None), ("herdr", true, None)])
-            ),
-            Some("git is installed.".to_string())
-        );
-        let bare = doctor(&[("git", true, None), ("herdr", true, None)]);
-        assert_eq!(
-            arrival_words(
-                Some(&bare),
-                &doctor(&[
-                    ("git", true, None),
-                    ("herdr", true, None),
-                    ("claude", true, Some("claude")),
-                ])
-            ),
-            Some("claude is installed.".to_string())
-        );
-    }
-
-    #[test]
-    fn arrival_words_joins_several_and_says_nothing_otherwise() {
-        let bare = doctor(&[("git", true, None)]);
-        assert_eq!(
-            arrival_words(
-                Some(&bare),
-                &doctor(&[
-                    ("git", true, None),
-                    ("herdr", true, None),
-                    ("claude", true, Some("claude")),
-                    ("codex", true, Some("codex")),
-                ])
-            ),
-            Some("herdr, claude and codex are installed.".to_string())
-        );
-        // Nothing arrived: still missing, or as it was.
-        assert_eq!(arrival_words(Some(&bare), &bare), None);
-        // The first check has no check before it: nothing is new.
-        assert_eq!(
-            arrival_words(None, &doctor(&[("git", true, None), ("herdr", true, None)])),
-            None
-        );
     }
 }

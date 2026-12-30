@@ -11,9 +11,10 @@ use gpui_kit::component::{
     kbd::Kbd,
 };
 
+use super::ui::text_measured;
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
-use crate::model::{self, DecidedDetail, DecisionAsk};
+use crate::model::{self, AskWith, DecidedDetail, DecisionAsk};
 use crate::theme::{Palette, TYPE_META};
 
 /// A section's head in the left list, in the one shape every list's group
@@ -152,6 +153,25 @@ pub(crate) fn answer_label(number: u64, label: &str) -> String {
     format!("Answer: {number} · {label}")
 }
 
+/// The small words on the button of a pick that needs words, while there
+/// are none.
+pub(crate) const NEEDS_WORDS: &str = "needs words";
+
+/// What Enter says of such a pick. `place` is where the card's words go:
+/// `in the line` in Decide, `on the card` in a conversation.
+pub(crate) fn words_wanted(label: &str, place: &str) -> String {
+    format!("{label} {NEEDS_WORDS}: write them {place} (i)")
+}
+
+/// `NEEDS_WORDS` as the button carries it, as a parked bead's move carries
+/// that it needs a note.
+pub(crate) fn needs_words(id: String) -> Div {
+    div()
+        .debug_selector(move || id)
+        .text_size(rems(TYPE_META))
+        .child(NEEDS_WORDS)
+}
+
 /// What the button of an ask that takes several reads: the numbers of the
 /// boxes ticked, in card order (`Answer: 1, 3`), as the web card's does.
 /// None ticked is `Answer` alone, which the button then takes no click
@@ -193,6 +213,13 @@ pub(crate) fn ask_file_name(file: &BlobRef) -> String {
 pub(crate) const ANSWER_WORDS: &str = "Answer";
 pub(crate) const SEND_WORDS: &str = "Send";
 
+/// What the card's button reads while a decline asks for its words: Enter
+/// and a click send the decline then, and no pick.
+pub(crate) const DECLINE_WORDS: &str = "Send decline";
+
+/// The keys of a put-aside card while a decline asks for its words.
+pub(crate) const DECLINE_KEYS: &str = "enter sends the decline · esc leaves";
+
 /// What a lever's key plate says: its number alone, so every option's
 /// label stands at the same place, the recommended one's too.
 pub(crate) fn lever_plate(number: u64) -> String {
@@ -226,9 +253,9 @@ pub(crate) const PAYLOAD_GONE: &str = "body pruned or unavailable";
 pub(crate) const HELD_READING: &str = "Reading the held message.";
 pub(crate) const PAYLOAD_READING: &str = "Reading the message.";
 
-/// What a code card says over its sign-in code: what to do with it. The page
-/// is the card's own context line, a link as any is drawn.
-pub(crate) const CODE_HEAD: &str = "Type this code on the sign-in page";
+/// What a code card says over its value, whatever that is, a sign-in code or
+/// a link's address: what it is for is the question's and the context's to say.
+pub(crate) const CODE_HEAD: &str = "Only you are shown this. Copy it now.";
 
 /// What stands in the code's place while the yard is asked, and what the
 /// control that copies it says.
@@ -363,7 +390,9 @@ pub(crate) const SECRET_GOES: &str =
 
 /// A harness's API key is read by every session of its kind that burns the
 /// operator's login, which the yard's line above it names, so its card must
-/// not say that no agent is shown it.
+/// not say that no agent is shown it. A group's values have these words too:
+/// each session of the group, which the yard's line names, has them in its
+/// environment, where an agent or a script of the group can read them.
 pub(crate) const HARNESS_GOES: &str = "the value is kept out of notes, events and logs; each such session receives it in its environment";
 
 /// A waiting login's input is handed to the login in the yard's memory, and
@@ -372,10 +401,10 @@ pub(crate) const LOGIN_GOES: &str =
     "it goes to the waiting login only; it is kept nowhere, and no agent is shown it";
 
 /// Which words a secret ask's card says where its value goes in, by its
-/// kind, in the order the yard tests it: a harness key's, then a waiting
-/// login's, then a file's.
+/// kind, in the order the yard tests it: a harness key's or a group's, then a
+/// waiting login's, then a file's.
 pub(crate) fn secret_goes(secret: &api::Secret) -> &'static str {
-    if !secret.harness.is_empty() {
+    if !secret.harness.is_empty() || !secret.group.is_empty() {
         HARNESS_GOES
     } else if !secret.login.is_empty() {
         LOGIN_GOES
@@ -388,7 +417,8 @@ pub(crate) fn secret_goes(secret: &api::Secret) -> &'static str {
 /// field: the same answer in a terminal on the yard's machine. Where the
 /// Mac's unlock stands in front, Enter opens it first; where the card
 /// takes its number back, `i` types the number before the value.
-pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, writable: bool) -> String {
+/// `about` is what its Ask button reads, where it has one.
+pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, about: Option<&str>) -> String {
     let keys = match approval {
         Approval::Direct => format!(
             "i types it · enter sends it to the yard · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
@@ -401,10 +431,24 @@ pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, writable: bo
         ),
         Approval::Nowhere => format!("in a terminal: yardr bead answer {bead} {ask} --secret"),
     };
-    if writable {
-        format!("{keys} · a ask about this")
-    } else {
-        keys
+    match about {
+        Some(about) => format!("{keys} · a {}", about.replacen("Ask", "ask", 1)),
+        None => keys,
+    }
+}
+
+/// What the button that asks about a card reads where its asker is the one
+/// asked, and where it stands disabled.
+pub(crate) const ASK_ABOUT: &str = "Ask about this";
+
+/// What the button that asks about a card reads, which names whom it goes
+/// to where that is not the asker; none where nobody can be asked.
+pub(crate) fn ask_about_label(with: &AskWith) -> Option<String> {
+    match with {
+        AskWith::Asker(_) => Some(ASK_ABOUT.to_string()),
+        AskWith::Coordinator(model::YARDMASTER) => Some("Ask the yardmaster".to_string()),
+        AskWith::Coordinator(name) => Some(format!("Ask {name}")),
+        AskWith::Nobody(_) => None,
     }
 }
 
@@ -747,15 +791,26 @@ pub(crate) fn card_kit_button(id: String, enabled: bool) -> Button {
         .tab_stop(false)
 }
 
+/// A card button's words, drawn as the kit draws a button's own label, and
+/// kept under the button's `id` for a test to read what it says.
+fn labelled(button: Button, id: &str, text: String) -> Button {
+    button.accessibility_label(text.clone()).child(
+        div()
+            .min_w_0()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .child(text_measured(id, text)),
+    )
+}
+
 pub(crate) fn send_button(
     id: String,
     text: String,
     enabled: bool,
     cx: &mut Context<Footplate>,
 ) -> Button {
-    card_kit_button(id, enabled)
+    labelled(card_kit_button(id.clone(), enabled), &id, text)
         .primary()
-        .label(text)
         .on_click(cx.listener(|this, _, window, cx| this.decide(window, cx)))
 }
 
@@ -804,9 +859,8 @@ pub(crate) fn move_button(
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> Button {
     let enabled = click.is_some();
-    card_kit_button(id, enabled)
+    labelled(card_kit_button(id.clone(), enabled), &id, label)
         .map(|el| if filled { el.primary() } else { el.outline() })
-        .label(label)
         .child(Kbd::label(key))
         .when_some(click, |el, click| el.on_click(click))
 }
@@ -1050,8 +1104,9 @@ mod tests {
     /// A secret ask's card says where the value goes in the yard's words
     /// for its kind (the three `cardLines` of yardr's secretreach.go, which
     /// are written out here, so that a slip in a constant shows): a harness
-    /// key's, then a waiting login's, else a file's. An ask whose kind the
-    /// yard did not say is a file's, as one from before the two fields is.
+    /// key's or a group's, then a waiting login's, else a file's. An ask
+    /// whose kind the yard did not say is a file's, as one from before the
+    /// three fields is.
     #[test]
     fn a_secret_card_says_where_the_value_goes_in_the_words_of_its_kind() {
         let file_goes = "it goes to a file only the yard's server reads; no agent is shown it";
@@ -1059,18 +1114,25 @@ mod tests {
         let login_goes =
             "it goes to the waiting login only; it is kept nowhere, and no agent is shown it";
         let cases = [
-            ("claude", "", key_goes),
-            ("", "claude-example1", login_goes),
-            ("claude", "claude-example1", key_goes),
-            ("", "", file_goes),
+            ("claude", "", "", key_goes),
+            ("", "claude-example1", "", login_goes),
+            ("claude", "claude-example1", "", key_goes),
+            ("", "", "signers", key_goes),
+            ("", "claude-example1", "signers", key_goes),
+            ("", "", "", file_goes),
         ];
-        for (harness, login, goes) in cases {
+        for (harness, login, group, goes) in cases {
             let secret = api::Secret {
                 harness: harness.to_string(),
                 login: login.to_string(),
+                group: group.to_string(),
                 ..api::Secret::default()
             };
-            assert_eq!(secret_goes(&secret), goes, "{harness:?} {login:?}");
+            assert_eq!(
+                secret_goes(&secret),
+                goes,
+                "{harness:?} {login:?} {group:?}"
+            );
         }
     }
 

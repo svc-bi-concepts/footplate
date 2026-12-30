@@ -1,6 +1,7 @@
 #!/bin/sh
-# Provisioning for footplate's Debian container, shared by the Linux
-# screenshot and the release build: sourced, not run. Call linux_provision
+# Provisioning for footplate's Debian container and the name of a checkout's
+# build tree, shared by the Linux screenshot, the release build, the X11
+# shot and the page cage's proof: sourced, not run. Call linux_provision
 # with the container's name, after setting what it provisions: root (the
 # checkout, mounted read-only at /src), cargo_vol (the volume holding
 # cargo's homes), target_vol (the volume holding the build trees),
@@ -13,6 +14,17 @@
 # provide them), image (the Debian image, debian:13 where unset: the
 # release's, which scripts/release.sh leaves as it is) and docker_opts
 # (more words for docker run, split on spaces, empty where unset).
+
+# The build tree's name for a checkout's path: its directory's name through
+# the container's alphabet, then a hash of the path, so two checkouts with
+# the same directory name stay apart. One function for every tree a checkout
+# keeps and for the shot's live list, so they can never disagree.
+tree_name() {
+    _base=$(basename "$1")
+    _base=$(printf '%s' "$_base" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
+    _hash=$(printf '%s' "$1" | cksum | cut -d' ' -f1)
+    printf '%s-%s\n' "$_base" "$_hash"
+}
 
 have() {
     docker exec "$1" sh -c "command -v $2" >/dev/null 2>&1

@@ -24,7 +24,7 @@ Outcomes:
   note names the Mac apps and disk images that are notarized (or says that
   none was looked at, and why). The bead goes to `publish`.
 - `failed`: the signature is missing or bad; the note carries what minisign
-  said. The bead goes back to `sign`, where mckean is asked again.
+  said. The bead goes back to `sign`, where {{operator}} is asked again.
 - `question`: the release itself is wrong (the archives do not match the
   checksums, or a Mac app or disk image is not signed and notarized) or a
   required check could not run at all. A missing `xcrun`, `spctl`, `ditto`

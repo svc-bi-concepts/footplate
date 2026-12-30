@@ -13,21 +13,88 @@ use gpui_kit::component::{
     input::{Input, InputState, Textarea, TextareaState},
     link::Link,
     select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
+    tab::Tab,
 };
 
 use super::Footplate;
 use crate::model::Outcome;
+use crate::select::{self, Selection};
 use crate::theme::{Palette, TYPE_META};
 
-/// A rail glyph's canvas: 28 pixels, drawn from the mock's geometry
-/// (docs/design/2026-10-16-footplate-zj5f-rail-mock.html), a 24-grid with
-/// its strokes, scaled to the canvas. Fixed pixels, not rems, as the
-/// labels under the glyphs are: the rail keeps its size whatever the
-/// text.
-pub(crate) fn glyph_canvas(
-    paint: impl Fn(gpui::Point<Pixels>, f32, &mut Window) + 'static,
+/// Words to compare or to type elsewhere, a code or a key: in the mono face
+/// at `size`, as they are, selectable.
+pub(crate) fn mono_words(
+    selector: String,
+    key: u64,
+    words: String,
+    size: f32,
+    selection: &Entity<Selection>,
+    cx: &App,
+) -> Div {
+    let said = div()
+        .debug_selector(move || selector.clone())
+        .text_size(rems(size))
+        .child(select::whole(key, words, selection));
+    match select::mono(cx) {
+        Some(mono) => said.font_family(mono),
+        None => said,
+    }
+}
+
+/// Counts keep the same type, ink and surface in headings and tabs.
+pub(super) fn count_chip(count: usize, p: Palette) -> Div {
+    div()
+        .text_size(rems(TYPE_META))
+        .text_color(p.faint)
+        .px_2()
+        .py_0p5()
+        .rounded_md()
+        .bg(p.open)
+        .child(count.to_string())
+}
+
+/// Keep unknown counts distinct from a known zero. TabBar handles the
+/// gap and alignment of the suffix, even when the label grows.
+pub(super) fn counted_tab(label: &'static str, count: Option<usize>, p: Palette) -> Tab {
+    Tab::new().label(label).when_some(count, |tab, n| {
+        tab.suffix(
+            count_chip(n, p)
+                .px_1p5()
+                .debug_selector(move || format!("{label} tab count {n}")),
+        )
+    })
+}
+
+/// A rail glyph's side in pixels. Its 24-unit grid is then a pixel a unit,
+/// and every icon of the rail is drawn on it in one line ([`RAIL_LINE`]).
+/// Fixed pixels, not rems, as the labels under the glyphs are: the rail
+/// keeps its size whatever the text.
+pub(crate) const RAIL_GLYPH: f32 = 24.;
+
+/// The line of the rail's icons in pixels, and of the menu's beside them.
+const RAIL_LINE: f32 = 1.5;
+
+/// An icon of the rail or of the menu at its chip, `size` pixels a side:
+/// what `trace` draws, in the rail's line with round ends. The line keeps
+/// its pixels where the icon is drawn smaller.
+fn line_glyph(
+    size: f32,
+    color: Rgba,
+    trace: impl Fn(&mut gpui::PathBuilder, gpui::Point<Pixels>, f32) + 'static,
 ) -> impl IntoElement {
-    glyph_canvas_at(28., paint)
+    glyph_canvas_at(size, move |o, s, window| {
+        let round = gpui::StrokeOptions {
+            line_width: RAIL_LINE,
+            line_cap: gpui::LineCap::Round,
+            line_join: gpui::LineJoin::Round,
+            ..Default::default()
+        };
+        let mut path = gpui::PathBuilder::default().with_style(gpui::PathStyle::Stroke(round));
+        trace(&mut path, o, s);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    })
 }
 
 /// A glyph's canvas at `size` pixels, its 24-grid scaled to it.
@@ -138,15 +205,10 @@ pub(crate) fn glyph_circle(
     path.arc_to(radii, px(0.), false, true, at(cx - r, cy));
 }
 
-/// The kit's track glyph: two rails with three sleepers, the
-/// timetable's. Its strokes are the track-icon asset's (two rails 10
-/// apart, three sleepers, 24 by 24).
-pub(crate) fn track_glyph(color: Rgba) -> impl IntoElement {
-    track_glyph_at(28., color)
-}
-
-/// The track glyph at `size` pixels: Build's Linked yard tile draws it at a
-/// tile glyph's size, beside the agents' and the script's.
+/// The kit's track glyph at `size` pixels: two rails with three sleepers,
+/// its strokes the track-icon asset's (two rails 10 apart, three sleepers,
+/// 24 by 24). Build's Linked yard tile draws it at a tile glyph's size,
+/// beside the agents' and the script's.
 pub(crate) fn track_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
     glyph_canvas_at(size, move |o, s, window| {
         let mut rails = gpui::PathBuilder::stroke(px(2. * s));
@@ -165,50 +227,117 @@ pub(crate) fn track_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
     })
 }
 
-/// A signal lamp on its post: chat's glyph, the signal that talks.
-pub(crate) fn lamp_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
-        let mut path = gpui::PathBuilder::stroke(px(2. * s));
-        glyph_line(&mut path, o, s, 12., 21., 12., 13.);
-        glyph_circle(&mut path, o, s, 12., 7., 4.);
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
+/// The track in the rail's line, its sleepers as thin as its rails: Lines'
+/// icon.
+pub(crate) fn track_glyph(color: Rgba) -> impl IntoElement {
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_line(path, o, s, 7., 1.5, 7., 22.5);
+        glyph_line(path, o, s, 17., 1.5, 17., 22.5);
+        for y in [5.5, 12., 18.5] {
+            glyph_line(path, o, s, 4.5, y, 19.5, y);
         }
+    })
+}
+
+/// Two speech bubbles, the nearer one whole and the other behind its
+/// shoulder: Chat's icon.
+pub(crate) fn chat_glyph(color: Rgba) -> impl IntoElement {
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        // The bubble that speaks, clockwise from its top left, with its
+        // tail at its lower left.
+        glyph_poly(path, o, s, &[(5.25, 3.), (13.25, 3.)]);
+        glyph_arc(path, o, s, 2.5, 15.75, 5.5);
+        path.line_to(gpui::point(o.x + px(15.75 * s), o.y + px(10.5 * s)));
+        glyph_arc(path, o, s, 2.5, 13.25, 13.);
+        for (x, y) in [(8.5, 13.), (5., 16.25), (5., 13.)] {
+            path.line_to(gpui::point(o.x + px(x * s), o.y + px(y * s)));
+        }
+        glyph_arc(path, o, s, 2.5, 2.75, 10.5);
+        path.line_to(gpui::point(o.x + px(2.75 * s), o.y + px(5.5 * s)));
+        glyph_arc(path, o, s, 2.5, 5.25, 3.);
+        // The answer behind it, open where the first covers it, with its
+        // tail at its lower right.
+        glyph_poly(path, o, s, &[(18.75, 8.)]);
+        glyph_arc(path, o, s, 2.5, 21.25, 10.5);
+        path.line_to(gpui::point(o.x + px(21.25 * s), o.y + px(15.5 * s)));
+        glyph_arc(path, o, s, 2.5, 19., 18.);
+        for (x, y) in [(19., 21.25), (15.5, 18.), (12.25, 18.)] {
+            path.line_to(gpui::point(o.x + px(x * s), o.y + px(y * s)));
+        }
+        glyph_arc(path, o, s, 2.5, 9.75, 16.25);
     })
 }
 
 /// A semaphore arm, diagonal on its post: decisions' glyph, stop or go.
 pub(crate) fn semaphore_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
-        let mut path = gpui::PathBuilder::stroke(px(2. * s));
-        glyph_line(&mut path, o, s, 6., 21., 6., 4.);
-        glyph_line(&mut path, o, s, 6., 5., 17., 11.);
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-        let mut pivot = gpui::PathBuilder::fill();
-        glyph_circle(&mut pivot, o, s, 6., 4., 1.4);
-        pivot.close();
-        if let Ok(path) = pivot.build() {
-            window.paint_path(path, color);
-        }
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_line(path, o, s, 6., 21., 6., 4.);
+        glyph_line(path, o, s, 6., 5., 17., 11.);
+        // The pivot, a dot a little wider than the line.
+        glyph_circle(path, o, s, 6., 4., 0.55);
     })
 }
 
-/// The settings' gear: a hub with a dashed ring for teeth, in the mock's
-/// stroke.
+/// A magnifier: Search's icon.
+pub(crate) fn search_glyph(color: Rgba) -> impl IntoElement {
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_circle(path, o, s, 10.5, 10.5, 6.5);
+        glyph_line(path, o, s, 15.3, 15.3, 21., 21.);
+    })
+}
+
+/// A written page with its corner folded: Pages' icon.
+pub(crate) fn page_glyph(color: Rgba) -> impl IntoElement {
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_poly(
+            path,
+            o,
+            s,
+            &[(6., 2.5), (14.5, 2.5), (19., 7.), (19., 21.5), (6., 21.5)],
+        );
+        path.close();
+        glyph_poly(path, o, s, &[(14.5, 2.5), (14.5, 7.), (19., 7.)]);
+        glyph_line(path, o, s, 9., 12., 16., 12.);
+        glyph_line(path, o, s, 9., 15.5, 16., 15.5);
+        glyph_line(path, o, s, 9., 19., 13., 19.);
+    })
+}
+
+/// The settings' gear: eight teeth round a hub.
 pub(crate) fn gear_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
-        let mut hub = gpui::PathBuilder::stroke(px(2. * s));
-        glyph_circle(&mut hub, o, s, 12., 12., 3.2);
-        if let Ok(path) = hub.build() {
-            window.paint_path(path, color);
-        }
-        let dashes = [px(3.2 * s), px(2.6 * s)];
-        let mut teeth = gpui::PathBuilder::stroke(px(2. * s)).dash_array(&dashes);
-        glyph_circle(&mut teeth, o, s, 12., 12., 7.);
-        if let Ok(path) = teeth.build() {
-            window.paint_path(path, color);
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        // A tooth's four corners, from the hub's centre, turned an eighth
+        // of the way round for each of the eight.
+        const TOOTH: [(f32, f32); 4] = [(7.1, -1.7), (9.51, -1.28), (9.51, 1.28), (7.1, 1.7)];
+        let teeth: Vec<(f32, f32)> = (0..8)
+            .flat_map(|n| {
+                let (sin, cos) = (n as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                TOOTH.map(|(x, y)| (12. + x * cos - y * sin, 12. + x * sin + y * cos))
+            })
+            .collect();
+        glyph_poly(path, o, s, &teeth);
+        path.close();
+        glyph_circle(path, o, s, 12., 12., 3.);
+    })
+}
+
+/// A plus in the rail's line: the icon of the menu's Add a yard, at `size`
+/// pixels.
+pub(crate) fn add_glyph(size: f32, color: Rgba) -> impl IntoElement {
+    line_glyph(size, color, |path, o, s| {
+        glyph_line(path, o, s, 12., 5., 12., 19.);
+        glyph_line(path, o, s, 5., 12., 19., 12.);
+    })
+}
+
+/// Three sliders, each with its knob: the icon of the yard's Config, at
+/// `size` pixels.
+pub(crate) fn sliders_glyph(size: f32, color: Rgba) -> impl IntoElement {
+    line_glyph(size, color, |path, o, s| {
+        for (y, knob) in [(6.5, 9.), (12., 15.), (17.5, 7.)] {
+            glyph_line(path, o, s, 3., y, knob - 2., y);
+            glyph_line(path, o, s, knob + 2., y, 21., y);
+            glyph_circle(path, o, s, knob, y, 2.);
         }
     })
 }
@@ -368,7 +497,7 @@ pub(crate) fn send_held(palette: Palette) -> impl IntoElement {
 /// `Copy` is. `id` names it and the test finds it by that name, on the
 /// words inside, since `Link` takes no selector of its own.
 pub(crate) fn kit_link(id: String, label: impl Into<SharedString>) -> Link {
-    let label = label.into();
+    let label = text_measured(&id, label);
     Link::new(SharedString::from(id.clone()))
         .flex_none()
         .text_size(rems(TYPE_META))
@@ -420,7 +549,7 @@ pub(crate) fn keys_row(
                 // with it, which would spread the row and push the hint to the
                 // right edge.
                 .min_w_0()
-                .child(keys)
+                .child(text_measured(words, keys))
         }))
         .children(prose.then(|| div().child("·")))
         .child(keys_hint(hint, cx))
@@ -431,6 +560,22 @@ pub(crate) fn keys_row(
 /// at the row mark's size, in the head's own colour. A character would
 /// draw on one desktop and stand in for a missing glyph on the next.
 pub(crate) fn fold_chevron(open: bool, color: Rgba) -> impl IntoElement {
+    chevron(if open { Chevron::Down } else { Chevron::Right }, color)
+}
+
+/// A note's control names the next action, so its arrow points in the
+/// direction the text will move.
+pub(super) fn note_chevron(expanded: bool, color: Rgba) -> impl IntoElement {
+    chevron(if expanded { Chevron::Up } else { Chevron::Down }, color)
+}
+
+enum Chevron {
+    Right,
+    Down,
+    Up,
+}
+
+fn chevron(direction: Chevron, color: Rgba) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -442,18 +587,14 @@ pub(crate) fn fold_chevron(open: bool, color: Rgba) -> impl IntoElement {
                 )
             };
             let mut path = gpui::PathBuilder::stroke(px(1.8 * scale));
-            match open {
-                true => {
-                    path.move_to(at(3.5, 6.));
-                    path.line_to(at(8., 10.5));
-                    path.line_to(at(12.5, 6.));
-                }
-                false => {
-                    path.move_to(at(6., 3.5));
-                    path.line_to(at(10.5, 8.));
-                    path.line_to(at(6., 12.5));
-                }
-            }
+            let points = match direction {
+                Chevron::Right => [at(6., 3.5), at(10.5, 8.), at(6., 12.5)],
+                Chevron::Down => [at(3.5, 6.), at(8., 10.5), at(12.5, 6.)],
+                Chevron::Up => [at(3.5, 10.), at(8., 5.5), at(12.5, 10.)],
+            };
+            path.move_to(points[0]);
+            path.line_to(points[1]);
+            path.line_to(points[2]);
             if let Ok(path) = path.build() {
                 window.paint_path(path, color);
             }
@@ -536,6 +677,8 @@ pub(crate) struct Choice {
     pub words: SharedString,
     pub selector: SharedString,
     pub note: Option<SharedString>,
+    /// The note stands whole, and the name has all the room it leaves.
+    pub note_whole: bool,
     pub name_selector: Option<SharedString>,
     pub note_selector: Option<SharedString>,
 }
@@ -551,6 +694,7 @@ impl Choice {
             words: words.into(),
             selector: selector.into(),
             note: None,
+            note_whole: false,
             name_selector: None,
             note_selector: None,
         }
@@ -559,6 +703,13 @@ impl Choice {
     pub(crate) fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.note = Some(note.into());
         self
+    }
+
+    /// A note of a few words beside a name that may be long, as a model's
+    /// provider: the name alone is cut where the row has no room.
+    pub(crate) fn whole_note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note_whole = true;
+        self.note(note)
     }
 
     pub(crate) fn part_selectors(
@@ -601,6 +752,9 @@ impl SelectItem for Choice {
 /// [`SelectDelegate::render_item`] so the row spans the full width with the
 /// name on the left and the note at the right before the kit's check mark
 /// (the default adapter wraps `SelectItem::render` in a non-growing div).
+/// Where the row has no room the note gives way first, but for one that
+/// stands whole ([`Choice::whole_note`]), whose name has the room of a check
+/// mark the row does not show as well.
 pub(crate) struct ChoiceList(SearchableVec<Choice>);
 
 impl ChoiceList {
@@ -646,7 +800,7 @@ impl SelectDelegate for ChoiceList {
             .when_some(item.name_selector.clone(), |el, at| {
                 el.debug_selector(move || at.to_string()).max_w(rems(16.))
             })
-            .flex_shrink_0()
+            .when(!item.note_whole, |el| el.flex_shrink_0())
             .min_w_0()
             .truncate()
             .overflow_hidden()
@@ -684,12 +838,13 @@ impl SelectDelegate for ChoiceList {
                 .child(name)
                 .child(
                     div()
+                        .when(item.note_whole, |el| el.flex_shrink_0())
                         .min_w_0()
                         .flex()
                         .items_center()
                         .gap_1()
                         .child(right)
-                        .child(check),
+                        .children((checked || !item.note_whole).then_some(check)),
                 )
                 .into_any_element(),
         )
@@ -1002,11 +1157,9 @@ impl Picker {
 
 /// A raised signal cabin above the track, on the rail's 24-unit grid.
 pub(crate) fn signalbox_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
-        let mut path = gpui::PathBuilder::stroke(px(1.8 * s));
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_poly(path, o, s, &[(2., 8.), (12., 2.), (22., 8.)]);
         for (x, y, u, v) in [
-            (2., 8., 12., 2.),
-            (12., 2., 22., 8.),
             (4., 8., 20., 8.),
             (5., 8., 5., 15.),
             (19., 8., 19., 15.),
@@ -1017,10 +1170,21 @@ pub(crate) fn signalbox_glyph(color: Rgba) -> impl IntoElement {
             (17., 15., 17., 21.),
             (3., 21., 21., 21.),
         ] {
-            glyph_line(&mut path, o, s, x, y, u, v);
+            glyph_line(path, o, s, x, y, u, v);
         }
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
+    })
+}
+
+/// A ribbed shipping container on a flat wagon.
+pub(super) fn work_glyph(color: Rgba) -> impl IntoElement {
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_poly(path, o, s, &[(3., 15.), (3., 3.), (21., 3.), (21., 15.)]);
+        for x in [7.5, 12., 16.5] {
+            glyph_line(path, o, s, x, 6., x, 12.);
+        }
+        glyph_line(path, o, s, 1., 15., 23., 15.);
+        for x in [6.5, 17.5] {
+            glyph_circle(path, o, s, x, 18., 2.25);
         }
     })
 }

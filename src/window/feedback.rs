@@ -18,6 +18,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::ask::SEND_WORDS;
 use super::metrics::{RAIL_LABEL, RAIL_TILE};
+use super::state::Left;
 use super::ui::{
     input as kit_input, set_input_value, set_textarea_value, textarea as kit_textarea,
 };
@@ -116,16 +117,15 @@ impl Footplate {
     }
 
     /// Shuts the form, and the focus goes back where it was before it
-    /// opened. What was typed goes with it. A send that is on its way is
-    /// not recalled; its answer finds the form gone and tells no one.
+    /// opened. What was typed goes with the last frame of its fade. A send
+    /// that is on its way is not recalled; its answer finds the form gone and
+    /// tells no one.
     pub(crate) fn shut_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(form) = self.feedback.take()
-            && window.focused(cx).is_none()
-        {
-            match form.back {
-                Some(back) => window.focus(&back, cx),
-                None => window.focus(&self.focus.clone(), cx),
+        if let Some(form) = self.feedback.take() {
+            if window.focused(cx).is_none() {
+                window.focus(form.back.as_ref().unwrap_or(&self.focus), cx);
             }
+            self.leave_dialog(Left::Feedback(form));
         }
         cx.notify();
     }
@@ -181,10 +181,15 @@ impl Footplate {
                         // The fields held the focus and are not drawn
                         // any more: keep focus inside the dialog so esc
                         // shuts it and the window behind keeps no keys.
-                        let (focus, handle) = (form.thanks_focus.clone(), this.handle);
-                        cx.defer(move |cx| {
-                            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                        });
+                        // Under the About card the thanks are not drawn
+                        // either: the card has the keys until it is shut,
+                        // which hands them to the form.
+                        if this.about.is_none() {
+                            let (focus, handle) = (form.thanks_focus.clone(), this.handle);
+                            cx.defer(move |cx| {
+                                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
+                            });
+                        }
                     }
                     Err(why) => form.said = Some(feedback::not_sent(&why)),
                 }
@@ -197,11 +202,9 @@ impl Footplate {
 
     /// The rail's Feedback, above the settings' gear, where feedback is
     /// offered: its word alone, in the size of the labels under the other
-    /// tiles. The rail's glyphs are the railway's (the lamp, the arm, the
-    /// track), and none of them says a word to yardr's makers, so this has
-    /// none, and takes the height of its label and no more: a tile with a
-    /// glyph would not leave the foot room at the narrowest window, under a
-    /// Mac's title bar, where the foot has a few pixels to spare with this.
+    /// tiles. It opens a form and is no place of the window, so it has no
+    /// icon as those have, and takes the height of its label and no more:
+    /// the foot does not scroll, and what it takes the tiles over it lose.
     pub(crate) fn feedback_tile(
         &self,
         palette: Palette,
@@ -210,13 +213,15 @@ impl Footplate {
         div()
             .id("feedback")
             .debug_selector(|| "feedback tile".to_string())
+            .role(gpui::Role::Button)
+            .aria_label("Send feedback to yardr")
             .w(px(RAIL_TILE))
             .rounded_md()
             .flex()
             .items_center()
             .justify_center()
-            .py_1()
-            .mt_1()
+            .py(px(4.))
+            .mb(px(4.))
             .cursor_pointer()
             .hover(|style| style.bg(palette.hover))
             .when(self.feedback.is_some(), |el| el.bg(palette.open))
@@ -227,6 +232,7 @@ impl Footplate {
                     .debug_selector(|| "feedback tile label".to_string())
                     .flex_none()
                     .text_size(px(RAIL_LABEL))
+                    .line_height(px(12.))
                     .text_color(palette.faint)
                     .child("Feedback"),
             )

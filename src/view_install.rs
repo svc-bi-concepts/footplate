@@ -444,6 +444,10 @@ mod proof {
         quarantined: bool,
         request: Vec<u8>,
         launches: usize,
+        /// Where each launch writes its frame's pixels, BGRA as sent, for
+        /// the Linux proof's picture. Only the Linux launch reads it.
+        #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+        frame: Option<PathBuf>,
     }
 
     fn plan(args: &[String], linux: bool) -> Result<Plan> {
@@ -455,6 +459,7 @@ mod proof {
             quarantined = Some(false);
         }
         let mut launches = 2;
+        let mut frame = None;
         while let Some(flag) = words.next() {
             let value = words.next().ok_or("Each flag takes a value.")?;
             match flag.as_str() {
@@ -478,6 +483,8 @@ mod proof {
                 "--quarantine" => quarantined = Some(value == "yes"),
                 "--request" => request = Some(fs::read(value)?),
                 "--launches" => launches = value.parse()?,
+                "--frame" if !linux => return Err("--frame is only available on Linux.".into()),
+                "--frame" => frame = Some(PathBuf::from(value)),
                 _ => return Err(format!("Unknown flag {flag}.").into()),
             }
         }
@@ -489,6 +496,7 @@ mod proof {
             quarantined: quarantined.ok_or("--quarantine")?,
             request: request.ok_or("--request")?,
             launches,
+            frame,
         })
     }
 
@@ -508,16 +516,30 @@ mod proof {
             .map(String::from)
             .collect::<Vec<_>>();
         let linux = plan(&args, true).unwrap();
-        assert!(linux.layout == Layout::Each && !linux.quarantined);
+        assert!(linux.layout == Layout::Each && !linux.quarantined && linux.frame.is_none());
         assert_eq!(
             plan(&args, false).err().unwrap().to_string(),
             "--quarantine"
         );
+        // The frame's pixels are for the Linux proof's picture alone.
+        let mut picture = args.clone();
+        picture.extend(["--frame", "frame.bgra"].map(String::from));
+        assert_eq!(
+            plan(&picture, true).unwrap().frame,
+            Some(PathBuf::from("frame.bgra"))
+        );
+        assert_eq!(
+            plan(&picture, false).err().unwrap().to_string(),
+            "--frame is only available on Linux."
+        );
     }
 
     /// Reads one lines-v1 frame whole: its header's length, its header,
-    /// then the pixels the header's size names.
-    fn frame(out: &mut impl Read) -> Result<(u64, u64, serde_json::Value)> {
+    /// then the pixels the header's size names, which go to `pixels`.
+    fn frame(
+        out: &mut impl Read,
+        pixels: &mut impl Write,
+    ) -> Result<(u64, u64, serde_json::Value)> {
         let mut length = [0u8; 4];
         out.read_exact(&mut length)?;
         let length = u32::from_le_bytes(length) as usize;
@@ -534,11 +556,26 @@ mod proof {
             .and_then(|pixels| pixels.checked_mul(4))
             .filter(|bytes| *bytes > 0 && *bytes <= MAX_FRAME_BYTES)
             .ok_or("The frame has an invalid size.")?;
-        let read = io::copy(&mut out.take(bytes), &mut io::sink())?;
+        let read = io::copy(&mut out.take(bytes), pixels)?;
         if read != bytes {
             return Err("The frame's pixels are incomplete.".into());
         }
         Ok((w, h, head))
+    }
+
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn launch_frame(
+        out: &mut impl Read,
+        capture: bool,
+    ) -> Result<(u64, u64, serde_json::Value, Option<Vec<u8>>)> {
+        if capture {
+            let mut pixels = Vec::new();
+            let (width, height, head) = frame(out, &mut pixels)?;
+            Ok((width, height, head, Some(pixels)))
+        } else {
+            let (width, height, head) = frame(out, &mut io::sink())?;
+            Ok((width, height, head, None))
+        }
     }
 
     #[test]
@@ -553,13 +590,23 @@ mod proof {
             .concat()
         }
 
+        fn whole(bytes: Vec<u8>) -> Result<(u64, u64, serde_json::Value)> {
+            frame(&mut Cursor::new(bytes), &mut io::sink())
+        }
+
         assert_eq!(
-            frame(&mut Cursor::new(encoded([1, 1], &[0; 4]))).unwrap(),
+            whole(encoded([1, 1], &[0; 4])).unwrap(),
             (1, 1, serde_json::json!({"size":[1,1]}))
         );
-        assert!(frame(&mut Cursor::new(encoded([1, 1], &[0; 3]))).is_err());
-        assert!(frame(&mut Cursor::new(encoded([1, 1, 1], &[0; 4]))).is_err());
-        assert!(frame(&mut Cursor::new(encoded([u64::MAX, 2], &[]))).is_err());
+        assert!(whole(encoded([1, 1], &[0; 3])).is_err());
+        assert!(whole(encoded([1, 1, 1], &[0; 4])).is_err());
+        assert!(whole(encoded([u64::MAX, 2], &[])).is_err());
+        // It hands on the pixels it read, those and no more.
+        let sent = encoded([2, 1], &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let (_, _, _, pixels) = launch_frame(&mut Cursor::new(sent.clone()), true).unwrap();
+        assert_eq!(pixels.unwrap(), [1, 2, 3, 4, 5, 6, 7, 8]);
+        let (_, _, _, pixels) = launch_frame(&mut Cursor::new(sent), false).unwrap();
+        assert!(pixels.is_none());
     }
 
     fn fetch(from: &str) -> Result<Vec<u8>> {
@@ -619,8 +666,14 @@ mod proof {
                 input.write_all(b"\n")?;
             }
             input.flush()?;
-            let (w, h, head) = frame(view.child.stdout.as_mut().unwrap())?;
+            // Kept in memory only when requested, so writing the file is no
+            // part of the time and ordinary proof runs do not buffer frames.
+            let (w, h, head, pixels) =
+                launch_frame(view.child.stdout.as_mut().unwrap(), plan.frame.is_some())?;
             let elapsed = ms(begin);
+            if let (Some(path), Some(pixels)) = (&plan.frame, pixels) {
+                fs::write(path, pixels)?;
+            }
             drop(input);
             let exit = view.child.wait()?;
             drop(view);
@@ -726,7 +779,7 @@ mod proof {
             let mut input = view.child.stdin.take().unwrap();
             input.write_all(&plan.request)?;
             input.flush()?;
-            let (w, h, _) = frame(view.child.stdout.as_mut().unwrap())?;
+            let (w, h, _) = frame(view.child.stdout.as_mut().unwrap(), &mut io::sink())?;
             let drawn = ms(step);
             let total = ms(begin);
             println!(

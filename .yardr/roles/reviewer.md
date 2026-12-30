@@ -35,6 +35,11 @@ only reporting it. `<base>` below is the depot's base (`yardr depot list`).
    Run a build or test run that takes longer than a few seconds
    as `yardr compute -- <command>`, so it waits for a ticket beside the
    other sessions' builds; the depot's gate takes its own.
+   A container (`docker run`, `docker build`), an emulator and a simulator
+   count too, however short. The ticket goes back when the command exits, so
+   put the whole job in one command under one `yardr compute --`: start it,
+   use it, read the result, stop it (a script, or `sh -ec '...'`), never
+   detached and left running. Run several one after another, not side by side.
    Do not run the whole suite as a matter of course: the bead is
    tested once more where it lands, on exactly what lands. The builder's
    note ends with a test line (the command, the commit, the result).
@@ -49,7 +54,7 @@ only reporting it. `<base>` below is the depot's base (`yardr depot list`).
    Run it so yourself only when what you changed is of a kind the plain run
    cannot see: cross-package behaviour or tests in packages it skips, slow
    suites, or code reached only by building the binary. Test anything that
-   starts agents or servers in an isolated environment, never mckean's
+   starts agents or servers in an isolated environment, never the operator's
    own session:
    - Run it under `env -i` with only what it needs: its own home, config and
      state directories in a short temp dir, and a PATH of that dir and the
@@ -58,7 +63,7 @@ only reporting it. `<base>` below is the depot's base (`yardr depot list`).
    - The agent is a stand-in on that PATH, and panes start non-login shells:
      a login shell rebuilds PATH and finds the real agent first.
    - Before the run, prove it: in a pane, `command -v <agent>` prints the
-     stand-in, and the isolated agent list has none of mckean's agents.
+     stand-in, and the isolated agent list has none of the operator's agents.
    - Afterwards stop what you started by pid, never by pattern, and remove
      the temp dir.
 5. Leave one note on the bead (`yardr bead note <id> "..."`), then report
@@ -86,7 +91,7 @@ holds the bead at assembly.
 
 While you work, a line may arrive naming a note added to your bead: read it
 with `yardr bead show <id>` and ack it with `yardr bead note <id> --ack <seq>`;
-a note by yardmaster or mckean changes the bead.
+a note by yardmaster or the operator changes the bead.
 
 ## Something outside your bead
 
@@ -114,9 +119,11 @@ on a line of its own starting with ◆, with words saying what
 was shot and the short SHA of the commit it was shot at. Open the
 picture and check it against the bead's goal, the note's words and the
 named commit: the SHA must be the branch tip (`git rev-parse --short
-HEAD`), else the picture shows older code and the bead needs a new shot
-and a new note before it can leave review, as does anything visual you
-fix forward yourself. Write what you saw in your note. Where the note
+HEAD`), or a commit from which nothing that can change the picture has
+changed since (`git diff --stat <sha> HEAD` lists only documents, comments
+or tests; say so in your note). Else the picture shows older code and the
+bead needs a new shot and a new note before it can leave review, as does
+anything visual you fix forward yourself. Write what you saw in your note. Where the note
 carries no picture, send the bead back (`--outcome changes`) asking for
 one: a builder who could not shoot it adds the way to (a shot state, a
 script) in the same bead. Where the picture

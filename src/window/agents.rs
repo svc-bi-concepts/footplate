@@ -1,9 +1,9 @@
-//! The rail's Agents item and the view it opens: the yard's providers, its
+//! The open yard's Config, from the menu at its chip: its providers, its
 //! agent groups and its default routes, each read as full-width bands, one
 //! under another, in a list column of the entries the window can use and
 //! the chosen entry's pane beside it, as Decide's panes stand beside its
-//! list. The item is a word at the rail's foot with one mark, a dot where
-//! something needs the person. The view is configuration, not a mode of
+//! list. The chip and Config's row in the menu carry a dot where something
+//! needs the person. The view is configuration, not a mode of
 //! work: a group switch changes its limit, and Connection edits this
 //! machine's web view and run base settings for the open yard.
 //!
@@ -30,14 +30,15 @@ use std::rc::Rc;
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DismissEvent, Div, Entity,
-    FocusHandle, Focusable, FontWeight, MouseDownEvent, Pixels, SharedString, Stateful,
+    FocusHandle, Focusable, FontWeight, MouseDownEvent, Pixels, Rgba, SharedString, Stateful,
     Subscription, WeakEntity, Window, canvas, deferred, div, font, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
-    ActiveTheme, Disableable, IconName, Selectable, Sizable, ThemeStyled, WindowExt as _,
+    ActiveTheme, Disableable, IconName, Selectable, Side, Sizable, ThemeStyled, WindowExt as _,
     button::{Button, ButtonVariants},
+    dialog::DialogEntrance,
     input::{InputEvent, InputState},
     kbd::Kbd,
     menu::{PopupMenu, PopupMenuItem},
@@ -47,21 +48,28 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
+use super::accounts::{self, accounts_count, accounts_least, accounts_page, most_windows};
 use super::chrome::row_shell;
+use super::crewrun::{
+    Models, OTHER_MODEL, Offer, ask_model, efforts_for, keeps_effort, list_line, model_field,
+    models_for, models_shown, row_name, typed_model,
+};
+use super::harnesses::{
+    HARNESS_LEAST, Sections, bar_keys as harness_bar_keys, harnesses_count, told,
+};
 use super::keys::SECONDARY;
-use super::metrics::{
-    RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT,
-    ledger_fits,
-};
+use super::metrics::{RADIUS_CARD, RAIL_DOT, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, ledger_fits};
 use super::providers::{
-    ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PANE_HEAD, PageActs, Use, blocks,
-    counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
-    quiet, when,
+    ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PANE_HEAD, PageActs, Use,
+    account_words, blocks, counted, crew, crew_accounts, group_account, kind_fix, label, lamp,
+    meta_line, provider_menu_entries, providers_available, quiet, when,
 };
-use super::ui::{Choice, Picker, input as kit_input, select as kit_select};
+use super::state::Left;
+use super::ui::{Choice, Picker, input as kit_input, select as kit_select, text_measured};
 use super::yard::{YardEntry, step};
 use crate::api::{
-    FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
+    Account, FlowDepot, Group, GroupChange, LinkNow, ListFor, ProviderKind, ProviderStatus,
+    Providers, Route, WAIT,
 };
 use crate::model::{self, Model, Need, StepCard};
 use crate::select;
@@ -141,7 +149,30 @@ pub(crate) const FOOT_HIGH: f32 = 32.;
 /// The widths are the page's, the same for every band, sized to leave the
 /// longest group name its room at the 1200 window; a longer field value
 /// ends in gpui's ellipsis and keeps its whole under the pointer.
-const COLUMNS: [(&str, f32); 3] = [("Harness", 5.75), ("Model", 13.25), ("Prompt", 7.5)];
+const COLUMNS: Columns = &[
+    ("Harness", 5.75),
+    (ACCOUNT, 14.),
+    ("Model", 9.),
+    ("Prompt", 7.5),
+];
+
+/// The columns at a yard that tells no accounts: none stands empty for them,
+/// and the model has the room.
+const COLUMNS_BARE: Columns = &[("Harness", 5.75), ("Model", 13.25), ("Prompt", 7.5)];
+
+/// Each column's label and its width in rems.
+type Columns = &'static [(&'static str, f32)];
+
+/// The columns of the page's bands, by whether the yard tells its accounts.
+fn columns(providers: Option<&Providers>) -> Columns {
+    match providers.is_some_and(|providers| !providers.accounts().is_empty()) {
+        true => COLUMNS,
+        false => COLUMNS_BARE,
+    }
+}
+
+/// The label of what a group or a crew member runs on.
+const ACCOUNT: &str = "Account";
 
 /// A manual group's members stand over the model's and the prompt's
 /// columns, which a manual group has none of.
@@ -168,11 +199,38 @@ impl Field {
     }
 }
 
-/// What the item says under the pointer: its name with its key, and how
+/// The Account field of a band that runs on `accounts`, the first shown and
+/// the rest under the pointer; none where the yard names none.
+fn account_field(accounts: &[&Account]) -> Option<Field> {
+    let whole = |account: &Account| match account.unknown.is_empty() {
+        true => account_words(account),
+        false => format!("{}: {}", account_words(account), account.unknown),
+    };
+    let (shown, others) = accounts.split_first()?;
+    let mut lines = vec![whole(shown)];
+    lines.extend(others.iter().map(|other| format!("also {}", whole(other))));
+    Some(Field {
+        label: ACCOUNT,
+        value: account_words(shown),
+        tooltip: Some(lines.join("\n")),
+    })
+}
+
+/// What stands under the account in Edit: who set it, or why it cannot be
+/// told.
+fn account_set(account: &Account) -> &str {
+    match account.way.as_str() {
+        _ if !account.unknown.is_empty() => &account.unknown,
+        "env_file" => "set by its env file",
+        _ => YARD_LOGIN,
+    }
+}
+
+/// What Config's row says under the pointer: its name with its key, and how
 /// many kinds need the person where any do; where the yard is away, that
 /// in the modes' tiles' words, after its name, since it still opens.
 pub(crate) fn tip(live: bool, needing: usize) -> String {
-    let named = format!("Yard ({SECONDARY}+shift+y)");
+    let named = format!("Config ({SECONDARY}+shift+y)");
     match (live, needing) {
         (false, _) => format!("{named}: the yard is away"),
         (true, 0) => named,
@@ -181,7 +239,7 @@ pub(crate) fn tip(live: bool, needing: usize) -> String {
     }
 }
 
-/// Whether the item carries its dot: a kind needs the person and the yard
+/// Whether Config's row and the chip carry their dot: a kind needs the person and the yard
 /// can be asked. What was read of a yard that is away says nothing of it.
 /// The view's "Providers" entry carries the same dot, for the same reason.
 pub(crate) fn marked(live: bool, needing: usize) -> bool {
@@ -384,10 +442,9 @@ pub(crate) const WEIGHT_LINE: &str = "code: changes what each session the group 
 
 /// What a group's model, or its effort, is called where it names none: its
 /// harness's own applies.
-const HARNESS_DEFAULT: &str = "harness default";
+pub(crate) const HARNESS_DEFAULT: &str = "harness default";
 
-/// What a group's login is called where it names no user: the yard's own,
-/// the operator's.
+/// Who set an account that no env file of the group carries.
 const YARD_LOGIN: &str = "the yard's own";
 
 /// The settings of a group the Edit panel changes, as read or as edited:
@@ -396,7 +453,6 @@ const YARD_LOGIN: &str = "the yard's own";
 pub(crate) struct Settings {
     pub model: String,
     pub effort: String,
-    pub login_for: String,
     pub limit: i64,
 }
 
@@ -405,17 +461,15 @@ impl Settings {
         Settings {
             model: group.config.model.clone(),
             effort: group.config.effort.clone(),
-            login_for: group.config.login_for.clone(),
             limit: group.limit,
         }
     }
 
     /// The config keys, by the name the yard writes them under.
-    fn keys(&self) -> [(&'static str, &str); 3] {
+    fn keys(&self) -> [(&'static str, &str); 2] {
         [
             ("model", self.model.as_str()),
             ("effort", self.effort.as_str()),
-            ("login_for", self.login_for.as_str()),
         ]
     }
 }
@@ -478,11 +532,10 @@ pub(crate) fn undo_edit(change: &GroupChange) -> Option<GroupEdit> {
 
 /// A setting as the panel's foot says it: a config key's value, or what
 /// applies where it names none.
-fn setting_words(key: &str, value: &str) -> String {
-    match (key, value.trim()) {
-        ("login_for", "") => YARD_LOGIN.to_string(),
-        (_, "") => HARNESS_DEFAULT.to_string(),
-        (_, value) => value.to_string(),
+fn setting_words(value: &str) -> String {
+    match value.trim() {
+        "" => HARNESS_DEFAULT.to_string(),
+        value => value.to_string(),
     }
 }
 
@@ -497,10 +550,9 @@ pub(crate) fn edit_rows(read: &Settings, now: &Settings) -> Vec<(&'static str, S
         .map(|((key, was), (_, is))| {
             let label = match key {
                 "model" => "Model",
-                "effort" => "Effort",
-                _ => "Login",
+                _ => "Effort",
             };
-            (label, setting_words(key, was), setting_words(key, is))
+            (label, setting_words(was), setting_words(is))
         })
         .collect();
     if read.limit != now.limit {
@@ -509,8 +561,9 @@ pub(crate) fn edit_rows(read: &Settings, now: &Settings) -> Vec<(&'static str, S
     rows
 }
 
-/// What the Model picker offers: the harness's default, then the models its
-/// agent lists, with the group's own first where the list lacks it.
+/// What the Model picker offers: the harness's default, then the models
+/// `listed` (what its agent lists, or what its harness file offers where it
+/// lists none), with the group's own first where the list lacks it.
 pub(crate) fn model_choices(current: &str, listed: &[String]) -> Vec<String> {
     let mut choices = vec![String::new()];
     if !current.is_empty() && !listed.iter().any(|model| model == current) {
@@ -520,25 +573,19 @@ pub(crate) fn model_choices(current: &str, listed: &[String]) -> Vec<String> {
     choices
 }
 
-/// What the Login picker offers: the yard's own, then each user of the yard,
-/// with the group's own first where the yard's list lacks it.
-pub(crate) fn login_choices(current: &str, users: &[String]) -> Vec<String> {
-    model_choices(current, users)
-}
-
-/// Where a save of a group's settings did not go, as the Edit panel's foot
-/// says it, and whether it is a refusal (in red): the yard's words where it
-/// said no or the call was never sent; where the call got no answer, that it
-/// may or may not have saved. The edge's `no_answer` is a `Refused` too, but
+/// Where a save of the settings of `what` (`the group`, a crew member) did
+/// not go, as the panel's foot says it, and whether it is a refusal (in
+/// red): the yard's words where it said no or the call was never sent; where
+/// the call got no answer, that it may or may not have saved. The edge's `no_answer` is a `Refused` too, but
 /// it sent the call down the link and heard nothing back, so it is the
 /// second kind: away and busy, answered before the call was sent, are the
 /// first.
-pub(crate) fn save_failed_words(err: &crate::api::Error) -> (String, bool) {
+pub(crate) fn save_failed_words(err: &crate::api::Error, what: &str) -> (String, bool) {
     match err {
         crate::api::Error::Refused { .. } if !err.may_have_run() => (err.to_string(), true),
         crate::api::Error::Slow { sent: false, .. } => (err.to_string(), true),
         _ => (
-            format!("{err}: it may or may not have saved; the group is read again"),
+            format!("{err}: it may or may not have saved; {what} is read again"),
             false,
         ),
     }
@@ -569,23 +616,20 @@ fn send_edit(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pick {
     Model,
-    Login,
+    /// At a yard that keeps lists of models, which say what each takes; at
+    /// an older one the effort is typed.
+    Effort,
 }
+
+/// The pickers, in the order the panel has them.
+const EDIT_PICKS: [Pick; 2] = [Pick::Model, Pick::Effort];
 
 impl Pick {
     /// Its field's selector, which its rows' selectors start with.
     fn field(self) -> &'static str {
         match self {
             Pick::Model => "agents edit model",
-            Pick::Login => "agents edit login",
-        }
-    }
-
-    /// The config key it sets, by which its choices are said.
-    fn key(self) -> &'static str {
-        match self {
-            Pick::Model => "model",
-            Pick::Login => "login_for",
+            Pick::Effort => "agents edit effort",
         }
     }
 }
@@ -606,47 +650,80 @@ pub(crate) struct GroupDraft {
     pub now: Settings,
     pub prompt: String,
     pub open_asked: Option<Pick>,
+    /// Whether a model's id is typed, in a field in its Select's place.
+    pub typing: bool,
     pub sending: bool,
     pub said: Option<(String, bool)>,
 }
 
 /// One choice of a picker of the Edit panel, as [`Choice`] lists it: the
-/// value the setting takes (empty for the harness's own or the yard's),
-/// the words its row and its field say ([`setting_words`]), and the selector
-/// its row is found by in a test (`agents edit model pick <value>`, `pick
-/// default` for the empty one).
-fn group_choice(pick: Pick, value: &str) -> Choice {
-    let selector = match value.is_empty() {
-        true => format!("{} pick default", pick.field()),
-        false => format!("{} pick {value}", pick.field()),
-    };
-    Choice::new(value, setting_words(pick.key(), value), selector)
+/// value the setting takes (empty for the harness's own), the words its row
+/// and its field say, and the selector its row is found by in a test
+/// (`agents edit model pick <value>`, `pick default` for the empty one).
+fn group_choice(pick: Pick, value: &str, words: String) -> Choice {
+    let selector = format!("{} pick {}", pick.field(), row_name(value));
+    Choice::new(value, words, selector)
+}
+
+/// The same for a model or an effort, with what stands fainter beside it.
+fn offered_choice(pick: Pick, offer: Offer) -> Choice {
+    let choice = group_choice(pick, &offer.value, offer.words);
+    match offer.note {
+        Some(note) => choice.whole_note(note),
+        None => choice,
+    }
 }
 
 /// The Edit panel's controls that are the kit's and hold state of their
-/// own: the Model and Login Selects ([`Picker`]), the Effort field, and
+/// own: the Model and Effort Selects ([`Picker`]), the field the
+/// effort is typed in at a yard that keeps no lists of models, the field the
+/// id of a model that no list names is typed in, and
 /// `synced`, the panel whose group's effort the field holds. They are made
 /// once, when a panel is first drawn, since the kit makes its states with
 /// a window.
 pub(crate) struct GroupFields {
     pub model: Picker,
-    pub login: Picker,
+    pub level: Picker,
     pub effort: Entity<InputState>,
+    pub model_id: Entity<InputState>,
     synced: Option<u64>,
 }
 
+/// One of the Edit panel's Selects: a pick sets its setting and hands the
+/// keys back to the window, so that Enter saves and esc shuts the panel as
+/// before the pick; `Other model…` has its id typed.
+fn group_picker(
+    pick: Pick,
+    searchable: bool,
+    window: &mut Window,
+    cx: &mut Context<Footplate>,
+) -> Picker {
+    Picker::new(
+        searchable,
+        move |this, value, window, cx| {
+            if value == OTHER_MODEL {
+                return this.type_group_model(window, cx);
+            }
+            this.pick_setting(pick, value, cx);
+            window.focus(&this.focus, cx);
+        },
+        window,
+        cx,
+    )
+}
+
 impl GroupFields {
-    fn picker(&self, pick: Pick) -> &Picker {
+    pub fn picker(&self, pick: Pick) -> &Picker {
         match pick {
             Pick::Model => &self.model,
-            Pick::Login => &self.login,
+            Pick::Effort => &self.level,
         }
     }
 
     fn picker_mut(&mut self, pick: Pick) -> &mut Picker {
         match pick {
             Pick::Model => &mut self.model,
-            Pick::Login => &mut self.login,
+            Pick::Effort => &mut self.level,
         }
     }
 }
@@ -687,14 +764,15 @@ pub(crate) fn prompt_words(path: &str) -> String {
 }
 
 /// A group's fields as its band reads them, each a label and the value under
-/// it: the harness; a herdr group's model and prompt, a manual group's
-/// members. A script or a peer has its runner alone. How many sessions it
-/// runs at once is its switch's tooltip, and whose login it runs on is its
-/// edit's to show, not the band's.
+/// it: the harness; a herdr group's account, model and prompt, a manual
+/// group's members. A script or a peer has its runner alone. How many
+/// sessions it runs at once is its switch's tooltip.
 pub(crate) fn group_fields(group: &Group, providers: Option<&Providers>) -> Vec<Field> {
     let herdr = group.runner == "herdr";
     let mut fields = vec![Field::new("Harness", harness_words(group, providers))];
     if herdr {
+        let account = providers.and_then(|providers| group_account(providers, &group.name));
+        fields.extend(account.and_then(|account| account_field(&[account])));
         fields.push(Field::new(
             "Model",
             match group.config.model.is_empty() {
@@ -733,12 +811,13 @@ pub(crate) fn agent_route(route: &Route, groups: &[Group]) -> bool {
     })
 }
 
-/// A crew member's fields: its harness and the model it asks for.
-fn crew_fields(used: &Use<'_>) -> Vec<Field> {
-    vec![
-        Field::new("Harness", label(used.kind)),
-        Field::new("Model", used.model_words()),
-    ]
+/// A crew member's fields: its harness, the accounts its sessions run on and
+/// the model it asks for.
+fn crew_fields(used: &Use<'_>, accounts: &[&Account]) -> Vec<Field> {
+    let mut fields = vec![Field::new("Harness", label(used.kind))];
+    fields.extend(account_field(accounts));
+    fields.push(Field::new("Model", used.model_words()));
+    fields
 }
 
 /// The stages of the flows the yard serves, each once, in the order of their
@@ -784,13 +863,14 @@ pub(crate) fn by_stage<'a>(
 }
 
 /// The routes the Routing entry lists, by stage ([`by_stage`]): the yard's
-/// defaults that name an agent group ([`agent_route`]).
+/// defaults that name an agent group ([`agent_route`]), but for a seat's,
+/// which names a role and is no stage's.
 pub(crate) fn routed(model: &Model) -> Vec<(&str, Vec<&Route>)> {
     let groups = model.groups().unwrap_or_default();
     by_stage(
         (model.routes().unwrap_or_default())
             .iter()
-            .filter(|route| agent_route(route, groups)),
+            .filter(|route| route.role.is_empty() && agent_route(route, groups)),
         &stage_order(model.depots()),
     )
 }
@@ -1161,7 +1241,7 @@ pub(crate) fn band_shell(selector: String, tone: Tone, palette: Palette) -> Div 
 /// face, with its lamp before it where it has one and a line under it where
 /// there is one, each field as a small caption over its value, and at the
 /// right end what the piece offers, which a band that only reads leaves
-/// empty. The fields stand in the page's columns ([`COLUMNS`]), and wrap to
+/// empty. The fields stand in the page's columns ([`columns`]), and wrap to
 /// a line of their own where the pane has no room for them in one.
 pub(crate) struct Piece<'a> {
     /// What the band's debug selectors stand under.
@@ -1179,6 +1259,7 @@ pub(crate) struct Piece<'a> {
     pub tone: Tone,
     /// Each field's label and its value.
     pub fields: Vec<Field>,
+    pub columns: Columns,
     /// The face's least height and the room over and under its line, in
     /// pixels.
     pub height: (f32, f32),
@@ -1219,9 +1300,9 @@ pub(crate) fn fit_names(longest: usize, share: f32, room: f32) -> NameColumn {
 /// The room a group's band leaves its name in a pane `pane` rems wide: what
 /// the pane's sides, the band's own, its fields' columns, the gaps between
 /// its parts and its right end do not take.
-pub(crate) fn name_room(pane: f32) -> f32 {
-    let columns: f32 = COLUMNS.iter().map(|(_, width)| width).sum();
-    pane - 3. - 30. / 16. - columns - (COLUMNS.len() + 1) as f32 * BAND_GAP / 16. - BAND_END
+pub(crate) fn name_room(pane: f32, columns: Columns) -> f32 {
+    let fields: f32 = columns.iter().map(|(_, width)| width).sum();
+    pane - 3. - 30. / 16. - fields - (columns.len() + 1) as f32 * BAND_GAP / 16. - BAND_END
 }
 
 /// The name column of a page whose bands name `names` in a band with `room`
@@ -1266,7 +1347,7 @@ fn field_cell(
         .text_size(rems(TYPE_CODE))
         .line_height(rems(VALUE_LINE))
         .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-        .child(field.value);
+        .child(text_measured(&format!("{selector} value"), field.value));
     div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
@@ -1353,20 +1434,21 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
             .map(|at| fields.remove(at))
     };
     let members = take(MEMBERS);
-    let mut values: Vec<Option<Field>> = COLUMNS.iter().map(|(label, _)| take(label)).collect();
+    let columns = piece.columns;
+    let mut values: Vec<Option<Field>> = columns.iter().map(|(label, _)| take(label)).collect();
     debug_assert!(fields.is_empty(), "a field with no column: {fields:?}");
     let end = values
         .iter()
         .rposition(Option::is_some)
         .map_or(0, |at| at + 1)
-        .max(if members.is_some() { 3 } else { 0 });
+        .max(if members.is_some() { columns.len() } else { 0 });
     let mut cells = Vec::new();
     let mut at = 0;
     while at < end {
-        let (label, width) = COLUMNS[at];
+        let (label, width) = columns[at];
         match (&members, values[at].take()) {
             (Some(words), _) if label == "Model" => {
-                let (_, next) = COLUMNS[at + 1];
+                let (_, next) = columns[at + 1];
                 cells.push(field_cell(
                     &selector,
                     words.clone(),
@@ -1507,11 +1589,12 @@ impl Footplate {
     }
 
     /// Shows the Agents view where the conversation is, or what was open
-    /// again, as a press on its item does. Opening it asks the yard, which
+    /// again, as its key does. Opening it asks the yard, which
     /// shows what it last read meanwhile; one sheet stands at a time, so the
     /// settings shut. While it shows the window holds the keys, and esc
     /// goes back.
     pub(crate) fn toggle_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_search(window, cx);
         self.shut_menu();
         let opening = !self.agents_shown();
         if opening && !self.yard_open() {
@@ -1521,6 +1604,7 @@ impl Footplate {
         // What a page left of its last act goes with the view.
         self.next_provider_act();
         self.agents_band = None;
+        self.harness_open = None;
         // One sheet stands at a time.
         self.settings_open = false;
         self.pages.open = false;
@@ -1569,7 +1653,7 @@ impl Footplate {
 
     /// The bands the keys walk on the entry shown, in the page's order: the
     /// agent groups by name on Agent groups, the Providers bands by their
-    /// menu's key, the routes of the stage shown on Routing, and none on
+    /// menu's key and so the Harnesses ones, the routes of the stage shown on Routing, and none on
     /// Connection, which has no bands.
     fn walked_names(&self, entry: YardEntry) -> Vec<String> {
         match entry {
@@ -1577,6 +1661,7 @@ impl Footplate {
             YardEntry::Providers => (self.provider_band_acts().into_iter())
                 .map(|band| band.key)
                 .collect(),
+            YardEntry::Harnesses => self.harness_keys(),
             YardEntry::Routing => self.route_ids(),
             YardEntry::AgentsYou
             | YardEntry::Connection
@@ -1677,6 +1762,7 @@ impl Footplate {
         if self.agents_editing.is_some() {
             return;
         }
+        self.leave_main(cx);
         self.next_act();
         let names = self.walked_names(self.yard_entry());
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -1696,7 +1782,7 @@ impl Footplate {
 
     /// The band the keys act on: the one walked to, else the one whose menu
     /// stands open, on the entry shown.
-    fn acted_band(&self) -> Option<String> {
+    pub(crate) fn acted_band(&self) -> Option<String> {
         let names = self.walked_names(self.yard_entry());
         self.agents_band
             .clone()
@@ -1727,12 +1813,25 @@ impl Footplate {
             else {
                 return;
             };
+            let Some(groups) = acts
+                .iter()
+                .find(|band| band.key == name)
+                .and_then(|band| band.groups_for(&kind))
+                .map(|groups| groups.to_vec())
+            else {
+                return;
+            };
             let on = match self.providers_pulled.as_ref() {
-                Some((pulled, on)) if *pulled == kind => *on,
+                Some((pulled, pulled_groups, on))
+                    if *pulled == kind && *pulled_groups == groups =>
+                {
+                    *on
+                }
                 _ => read,
             };
-            return self.pull_provider(&kind, !on, cx);
+            return self.pull_provider(&kind, &groups, !on, cx);
         }
+        // No harness has a switch: its band's key names no group either.
         let Some(model) = self.model.as_ref() else {
             return;
         };
@@ -1761,7 +1860,8 @@ impl Footplate {
                     self.show_group(&group, cx);
                 }
             }
-            YardEntry::Groups
+            YardEntry::Harnesses
+            | YardEntry::Groups
             | YardEntry::AgentsYou
             | YardEntry::Connection
             | YardEntry::Telemetry
@@ -1769,7 +1869,8 @@ impl Footplate {
         }
     }
 
-    /// `.`: the walked band's ⋯ menu opens, or shuts again (the frame's H7).
+    /// `.`: the walked band's ⋯ menu opens, or shuts again (the frame's H7);
+    /// on Harnesses the step in its place is asked for.
     pub(crate) fn walked_menu(&mut self, cx: &mut Context<Self>) {
         let Some(name) = self.agents_band.clone() else {
             return;
@@ -1779,6 +1880,7 @@ impl Footplate {
         }
         match self.yard_entry() {
             YardEntry::Providers => self.toggle_providers_menu(&name, cx),
+            YardEntry::Harnesses => self.walked_harness_end(&name, cx),
             YardEntry::Groups => self.toggle_group_menu(&name, cx),
             YardEntry::Routing => self.toggle_route_menu(&name, cx),
             YardEntry::AgentsYou
@@ -1791,19 +1893,25 @@ impl Footplate {
         }
     }
 
-    /// ⌘R (Ctrl+R) on Providers: Ask its limits again.
+    /// ⌘R (Ctrl+R) on Providers: Ask its limits again, at a yard that tells
+    /// no accounts.
     pub(crate) fn walked_limits(&mut self, cx: &mut Context<Self>) {
-        if self.yard_entry() == YardEntry::Providers {
+        let told = (self.model.as_ref().and_then(Model::providers))
+            .is_some_and(|providers| providers.accounts.is_some());
+        if self.yard_entry() == YardEntry::Providers && !told {
             self.ask_limits_again(cx);
         }
     }
 
-    /// ⌘⌫ (Ctrl+Backspace) on Providers: the walked band's Remove sign-in…,
+    /// ⌘⌫ (Ctrl+Backspace) on Providers and Harnesses: the walked band's Remove sign-in…,
     /// where it offers one; on Routing the walked route's Delete route…;
     /// either popover asks before anything goes.
     pub(crate) fn walked_remove(&mut self, cx: &mut Context<Self>) {
         if self.yard_entry() == YardEntry::Routing {
             return self.walked_delete_route(cx);
+        }
+        if self.yard_entry() == YardEntry::Harnesses {
+            return self.walked_harness_remove(cx);
         }
         if self.yard_entry() != YardEntry::Providers {
             return;
@@ -1920,6 +2028,12 @@ impl Footplate {
         if let Some(draft) = self.agents_editing.as_ref() {
             let changed =
                 (self.draft_now(cx)).is_some_and(|now| group_edit(&draft.read, &now).is_some());
+            if draft.typing {
+                return vec![
+                    ("esc", "back to the list".to_string()),
+                    (EDIT_KEY, "use this model".to_string()),
+                ];
+            }
             let mut keys = vec![("esc", "cancel".to_string())];
             if changed {
                 keys.push((EDIT_KEY, "save".to_string()));
@@ -1939,7 +2053,11 @@ impl Footplate {
 
     /// Enter on Agent groups: the Edit panel's Save where one stands open,
     /// else the Edit of the band walked to (or whose menu stands open).
+    /// On Harnesses, the models of the band walked to.
     pub(crate) fn edit_walked(&mut self, cx: &mut Context<Self>) {
+        if self.yard_entry() == YardEntry::Harnesses {
+            return self.harness_enter(cx);
+        }
         if !self.agent_groups_shown() {
             return;
         }
@@ -1974,25 +2092,56 @@ impl Footplate {
             read,
             prompt: group.config.prompt.clone(),
             open_asked: None,
+            typing: false,
             sending: false,
             said: None,
         });
         // The Effort field takes the group's effort as the panel is next
         // drawn (`sync_group_fields`): the kit's field is set with a window.
+        let kind = self.draft_kind().map(|kind| kind.kind.clone());
+        self.change(cx, |model| {
+            model.ask_model_list(&kind.unwrap_or_default(), ListFor::Group(name.to_string()))
+        });
         cx.notify();
     }
 
+    /// The harness kind of the group whose Edit panel stands.
+    fn draft_kind(&self) -> Option<&ProviderKind> {
+        let draft = self.agents_editing.as_ref()?;
+        let model = self.model.as_ref()?;
+        let group = (model.groups()?.iter()).find(|group| group.name == draft.group)?;
+        group_kind(group, model.providers()?)
+    }
+
+    /// Whether the Edit panel's effort is typed: the yard keeps no lists to
+    /// say which efforts a model takes, or has not said yet.
+    fn effort_typed(&self) -> bool {
+        !(self.model.as_ref().and_then(Model::providers))
+            .is_some_and(|providers| providers.kinds.iter().any(|kind| kind.lists.is_some()))
+    }
+
     /// The Edit panel's settings as they stand: the draft's, with the
-    /// effort typed in its field once the field holds this panel's.
+    /// effort typed in its field once the field holds this panel's, and the
+    /// model typed in its own, as a pick of it would leave them.
     fn draft_now(&self, cx: &App) -> Option<Settings> {
         let draft = self.agents_editing.as_ref()?;
         let typed = (self.agents_fields.as_ref())
-            .filter(|fields| fields.synced == Some(draft.generation))
+            .filter(|fields| self.effort_typed() && fields.synced == Some(draft.generation))
             .map(|fields| fields.effort.read(cx).value().to_string());
-        Some(Settings {
-            effort: typed.unwrap_or_else(|| draft.now.effort.clone()),
-            ..draft.now.clone()
-        })
+        let mut now = draft.now.clone();
+        let model = (self.agents_fields.as_ref())
+            .filter(|_| draft.typing)
+            .and_then(|fields| typed_model(&fields.model_id, &now.model, cx));
+        if let Some(model) = model {
+            if !self.model_keeps_effort(&model) {
+                now.effort.clear();
+            }
+            now.model = model;
+        }
+        if let Some(typed) = typed {
+            now.effort = typed;
+        }
+        Some(now)
     }
 
     /// At the start of each frame where a group's Edit panel stands: the
@@ -2005,20 +2154,7 @@ impl Footplate {
             return;
         };
         let (generation, effort) = (draft.generation, draft.read.effort.clone());
-        let picks = [Pick::Model, Pick::Login].map(|pick| self.group_pick_choices(pick, cx));
-        let make_pick = |pick: Pick| {
-            move |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
-                Picker::new(
-                    searchable,
-                    move |this, value, window, cx| {
-                        this.pick_setting(pick, value, cx);
-                        window.focus(&this.focus, cx);
-                    },
-                    window,
-                    cx,
-                )
-            }
-        };
+        let picks = EDIT_PICKS.map(|pick| self.group_pick_choices(pick, cx));
         let mut fields = self
             .agents_fields
             .take()
@@ -2029,16 +2165,17 @@ impl Footplate {
                 .effort
                 .update(cx, |field, cx| field.set_value(effort, window, cx));
         }
-        for (pick, choices) in [Pick::Model, Pick::Login].into_iter().zip(picks) {
-            let Some((choices, chosen)) = choices else {
+        for (pick, choices) in EDIT_PICKS.into_iter().zip(picks) {
+            let Some((items, chosen)) = choices else {
                 continue;
             };
-            let items: Vec<Choice> = (choices.iter())
-                .map(|choice| group_choice(pick, choice))
-                .collect();
-            fields
-                .picker_mut(pick)
-                .sync(items, &chosen, make_pick(pick), window, cx);
+            fields.picker_mut(pick).sync(
+                items,
+                &chosen,
+                move |searchable, window, cx| group_picker(pick, searchable, window, cx),
+                window,
+                cx,
+            );
         }
         // A list asked open opens in the frame that draws its panel, which
         // is one whose ⋯ was drawn before (`kit_hang`).
@@ -2055,24 +2192,11 @@ impl Footplate {
         self.agents_fields = Some(fields);
     }
 
-    /// The kit's controls of the Edit panel, made once: a pick in either
-    /// Select sets its setting and hands the keys back to the window, so
-    /// that Enter saves and esc shuts the panel as before the pick; Enter in
-    /// the Effort field saves, and what is typed there redraws the foot.
+    /// The kit's controls of the Edit panel, made once: Enter in the Effort
+    /// field saves and in the model's takes the id, as leaving that does, and
+    /// what is typed in either redraws the foot.
     fn group_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> GroupFields {
-        let select = |pick: Pick, window: &mut Window, cx: &mut Context<Self>| {
-            Picker::new(
-                false,
-                move |this, value, window, cx| {
-                    this.pick_setting(pick, value, cx);
-                    window.focus(&this.focus, cx);
-                },
-                window,
-                cx,
-            )
-        };
-        let model = select(Pick::Model, window, cx);
-        let login = select(Pick::Login, window, cx);
+        let [model, level] = EDIT_PICKS.map(|pick| group_picker(pick, false, window, cx));
         let effort = cx.new(|cx| InputState::new(window, cx).placeholder(HARNESS_DEFAULT));
         cx.subscribe_in(
             &effort,
@@ -2087,10 +2211,30 @@ impl Footplate {
             },
         )
         .detach();
+        let model_id = model_field(window, cx);
+        cx.subscribe_in(
+            &model_id,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } if this.take_group_model(cx) => window.focus(&this.focus, cx),
+                // The field loses the focus with the whole window too, where
+                // the person went to copy an id: it stays as they left it.
+                InputEvent::Blur if window.is_window_active() => {
+                    this.take_group_model(cx);
+                }
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
+        .detach();
         GroupFields {
             model,
-            login,
+            level,
             effort,
+            model_id,
             synced: None,
         }
     }
@@ -2099,7 +2243,7 @@ impl Footplate {
     pub(crate) fn group_list_open(&self, cx: &App) -> Option<Pick> {
         let fields = self.agents_fields.as_ref()?;
         self.agents_editing.as_ref()?;
-        [Pick::Model, Pick::Login]
+        EDIT_PICKS
             .into_iter()
             .find(|pick| fields.picker(*pick).is_open(cx))
     }
@@ -2111,51 +2255,146 @@ impl Footplate {
         if self.agents_editing.take().is_none() {
             return;
         }
-        let focus = self.focus.clone();
-        match window {
-            Some(window) => window.focus(&focus, cx),
-            None => {
-                let handle = self.handle;
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                });
-            }
-        }
+        self.give_keys(self.focus.clone(), window, cx);
         cx.notify();
     }
 
+    /// Gives `focus` the keys, once this update is done where there is no
+    /// window at hand.
+    pub(crate) fn give_keys(
+        &self,
+        focus: FocusHandle,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(window) = window {
+            return window.focus(&focus, cx);
+        }
+        let handle = self.handle;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
+        });
+    }
+
+    /// `Other model…` in the Edit panel: the field stands in the place of the
+    /// Model's Select.
+    pub(crate) fn type_group_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.agents_editing.as_mut().filter(|draft| !draft.sending) else {
+            return;
+        };
+        draft.typing = true;
+        let model = draft.now.model.clone();
+        let fields = match self.agents_fields.take() {
+            Some(fields) => fields,
+            None => self.group_fields(window, cx),
+        };
+        ask_model(&fields.model_id, &model, window, cx);
+        self.agents_fields = Some(fields);
+        cx.notify();
+    }
+
+    /// Takes the id typed as a pick of the Model and puts its Select back:
+    /// whether the field stood.
+    fn take_group_model(&mut self, cx: &mut Context<Self>) -> bool {
+        let draft = self.agents_editing.as_mut().filter(|draft| draft.typing);
+        let Some((draft, fields)) = draft.zip(self.agents_fields.as_ref()) else {
+            return false;
+        };
+        draft.typing = false;
+        if let Some(typed) = typed_model(&fields.model_id, &draft.now.model, cx) {
+            self.pick_setting(Pick::Model, typed, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Esc in the model's field, which the window's own way out asks first:
+    /// the Select is back with the model as it was, and the panel stays.
+    pub(crate) fn leave_group_model(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(draft) = self.agents_editing.as_mut().filter(|draft| draft.typing) else {
+            return false;
+        };
+        draft.typing = false;
+        window.focus(&self.focus, cx);
+        cx.notify();
+        true
+    }
+
     /// What a picker of the open Edit panel offers, in its list's order,
-    /// and what stands chosen: the models the group's harness lists, or the
-    /// yard's users, each with the group's own first where it is not
-    /// among them. The kit's Select is given these at each frame.
-    pub(crate) fn group_pick_choices(&self, pick: Pick, cx: &App) -> Option<(Vec<String>, String)> {
+    /// and what stands chosen: the models the group's harness lists for it, or
+    /// its harness file offers where it lists none, or the efforts of the
+    /// model chosen, each with the group's own first where it is not among
+    /// them. The kit's Select is given these at each frame. None for an effort that is
+    /// typed.
+    pub(crate) fn group_pick_choices(&self, pick: Pick, cx: &App) -> Option<(Vec<Choice>, String)> {
         let draft = self.agents_editing.as_ref()?;
         let now = self.draft_now(cx)?;
         let model = self.model.as_ref()?;
+        let offered = |offers: Vec<Offer>| -> Vec<Choice> {
+            (offers.into_iter())
+                .map(|offer| offered_choice(pick, offer))
+                .collect()
+        };
         Some(match pick {
             Pick::Model => {
-                let listed = (model.groups())
-                    .and_then(|groups| groups.iter().find(|group| group.name == draft.group))
-                    .zip(model.providers())
-                    .and_then(|(group, providers)| group_kind(group, providers))
-                    .map(|kind| kind.models.clone())
-                    .unwrap_or_default();
-                (model_choices(&draft.read.model, &listed), now.model)
+                let picked = draft.now.model.clone();
+                let rows = self.draft_models(draft, model).rows;
+                (offered(models_shown(rows, &picked)), picked)
             }
-            Pick::Login => (
-                login_choices(&draft.read.login_for, model.user_names()),
-                now.login_for,
-            ),
+            Pick::Effort if self.effort_typed() => return None,
+            Pick::Effort => {
+                // The group's own effort is its own model's.
+                let current = match now.model == draft.read.model {
+                    true => draft.read.effort.as_str(),
+                    false => "",
+                };
+                let place = ListFor::Group(draft.group.clone());
+                let efforts = efforts_for(model, self.draft_kind(), &place, &now.model, current);
+                (offered(efforts), now.effort)
+            }
         })
     }
 
-    /// A choice of a picker of the Edit panel: the model or the login, empty
-    /// for the harness's own or the yard's. The kit's list shuts itself.
+    /// The models the Edit panel offers its group, and the line under them.
+    fn draft_models(&self, draft: &GroupDraft, model: &Model) -> Models {
+        let place = ListFor::Group(draft.group.clone());
+        models_for(
+            model,
+            self.draft_kind(),
+            &place,
+            &draft.read.model,
+            &Utc::now(),
+        )
+    }
+
+    /// Whether the Edit panel's effort can stay with `value` for its model:
+    /// the group's own does with its own model, whatever the list says.
+    fn model_keeps_effort(&self, value: &str) -> bool {
+        (self.agents_editing.as_ref().zip(self.model.as_ref())).is_none_or(|(draft, model)| {
+            let place = ListFor::Group(draft.group.clone());
+            let own = value == draft.read.model && draft.now.effort == draft.read.effort;
+            let effort = &draft.now.effort;
+            own || keeps_effort(model, self.draft_kind(), &place, value, effort)
+        })
+    }
+
+    /// A choice of a picker of the Edit panel: the model or the effort, empty
+    /// for the harness's own. A model that lacks
+    /// the effort now set puts it back to the default. The kit's list shuts
+    /// itself.
     pub(crate) fn pick_setting(&mut self, pick: Pick, value: String, cx: &mut Context<Self>) {
+        let keeps = pick != Pick::Model || self.model_keeps_effort(&value);
         if let Some(draft) = self.agents_editing.as_mut() {
+            if !keeps {
+                draft.now.effort.clear();
+            }
             match pick {
                 Pick::Model => draft.now.model = value,
-                Pick::Login => draft.now.login_for = value,
+                Pick::Effort => draft.now.effort = value,
             }
             cx.notify();
         }
@@ -2175,8 +2414,12 @@ impl Footplate {
     /// Save on the Edit panel: the changed settings alone, at once, with no
     /// card, no review and no unlock, held to the group as the panel read
     /// it, and `weighed` where the change is weighty, as the foot's line
-    /// says. Nothing while nothing changed or a save is with the yard.
+    /// says. Nothing while nothing changed or a save is with the yard. A model
+    /// whose id is still being typed is taken first, and saved with the rest.
     pub(crate) fn save_group_edit(&mut self, cx: &mut Context<Self>) {
+        if self.take_group_model(cx) {
+            self.give_keys(self.focus.clone(), None, cx);
+        }
         let Some(now) = self.draft_now(cx) else {
             return;
         };
@@ -2219,7 +2462,7 @@ impl Footplate {
                         }
                     }
                     Err(err) => {
-                        let (words, refused) = save_failed_words(&err);
+                        let (words, refused) = save_failed_words(&err, "the group");
                         if mine && let Some(draft) = this.agents_editing.as_mut() {
                             draft.sending = false;
                             draft.said = Some((words, refused));
@@ -2264,7 +2507,7 @@ impl Footplate {
                 }
                 this.change_in(session, cx, |m| m.group_settings_read(&answered));
                 if let Err(err) = answered {
-                    let (words, refused) = save_failed_words(&err);
+                    let (words, refused) = save_failed_words(&err, "the group");
                     this.agents_undo_failed = Some((group, words));
                     if !refused {
                         this.change_in(session, cx, Model::reread_groups);
@@ -2294,22 +2537,57 @@ impl Footplate {
 
     /// The `agents-groups-edit` shot: builders' Edit panel open, its model
     /// changed to the frame's other Claude model, as a press would leave it
-    /// (a shot has no pointer); `agents-groups-edit-model` the same with
-    /// its Model's list open over the panel. Posed once, when the groups
-    /// are first read.
+    /// (a shot has no pointer); `agents-groups-edit-model` and, on a yard that
+    /// keeps lists of models, `agents-groups-edit-list` the same with
+    /// its Model's list open over the panel; `agents-groups-edit-other` with
+    /// an id typed that no list names; `agents-groups-edit-offers`
+    /// copilot-builders' panel, unchanged, with its list open. Posed once,
+    /// when the groups are first read.
     #[cfg(debug_assertions)]
     pub(crate) fn shot_group_edit(&mut self, cx: &mut Context<Self>) {
         let state = std::env::var("FOOTPLATE_SHOT");
         let open = match state.as_deref() {
-            Ok("agents-groups-edit") => false,
-            Ok("agents-groups-edit-model") => true,
+            Ok("agents-groups-edit" | "agents-groups-edit-other") => false,
+            Ok(
+                "agents-groups-edit-model"
+                | "agents-groups-edit-list"
+                | "agents-groups-edit-offers",
+            ) => true,
             _ => return,
         };
         if self.agents_editing.is_some() {
             return;
         }
-        self.edit_group("builders", cx);
-        self.pick_setting(Pick::Model, "claude-opus-5-5".to_string(), cx);
+        let offers = state.as_deref() == Ok("agents-groups-edit-offers");
+        let group = if offers {
+            "copilot-builders"
+        } else {
+            "builders"
+        };
+        self.edit_group(group, cx);
+        if state.as_deref() == Ok("agents-groups-edit-other") {
+            let handle = self.handle;
+            return cx
+                .spawn(async move |this, cx| {
+                    let _ = cx.update_window(handle, |_, window, cx| {
+                        this.update(cx, |this, cx| {
+                            this.type_group_model(window, cx);
+                            let field = this.agents_fields.as_ref().unwrap().model_id.clone();
+                            field.update(cx, |field, cx| {
+                                field.set_value("claude-opus-5-6", window, cx)
+                            });
+                        })
+                    });
+                })
+                .detach();
+        }
+        let model = match state.as_deref() {
+            Ok("agents-groups-edit-list") => "claude-sonnet-5-6",
+            _ => "claude-opus-5-5",
+        };
+        if !offers {
+            self.pick_setting(Pick::Model, model.to_string(), cx);
+        }
         if open && let Some(draft) = self.agents_editing.as_mut() {
             draft.open_asked = Some(Pick::Model);
         }
@@ -2322,60 +2600,13 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The rail's Yard, directly above the gear and under Feedback where that
-    /// is offered (Feedback opens a form and is no place, so it stands over
-    /// the two places), for every window with a yard open: its word alone, in the size of the
-    /// labels under the other tiles, as Feedback's is, and for the same
-    /// reason: a tile with a glyph would not leave the foot room at the
-    /// window's least height. Its one mark is a small dot in the accent at
-    /// the tile's top right, where a kind needs the person; else the word is
-    /// as quiet as the gear's. It stays live while the yard is away, since
-    /// the view lists what needs no answer then, but with no dot: what it
-    /// last read says nothing of a yard that cannot be asked.
-    pub(crate) fn agents_tile(
-        &self,
-        needing: usize,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let live = self.down.is_none();
-        let words = tip(live, needing);
-        div()
-            .id("agents")
-            .debug_selector(|| "agents tile".to_string())
-            .w(px(RAIL_TILE))
-            .rounded_md()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .py_1()
-            .mt_1()
-            .when(self.agents_shown(), |el| el.bg(palette.open))
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_agents(window, cx)))
-            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
-            .child(
-                div()
-                    .debug_selector(|| "agents tile label".to_string())
-                    .flex_none()
-                    .text_size(px(RAIL_LABEL))
-                    .text_color(palette.faint)
-                    .child("Yard"),
-            )
-            // The mark: the mode badges' accent, with no count. It stands
-            // clear of the word's last letter, in the tile's corner.
-            .children(marked(live, needing).then(|| {
-                div()
-                    .debug_selector(|| "agents tile dot".to_string())
-                    .absolute()
-                    .top(px(2.))
-                    .right(px(2.))
-                    .size(px(RAIL_DOT))
-                    .rounded_full()
-                    .bg(palette.accent)
-            }))
+    /// How many things of the open yard's providers need the person, which
+    /// the rail's chip and Config's row in its menu carry a dot for
+    /// ([`marked`]): none for a window that is not the operator's.
+    pub(crate) fn agents_needing(&self) -> usize {
+        (self.model.as_ref())
+            .filter(|model| self.yard_open() && model.providers_offered())
+            .map_or(0, |model| model.needing_count(&chrono::Utc::now()))
     }
 
     /// The view's list: the entries the window lists ([`Footplate::yard_entries`])
@@ -2401,7 +2632,7 @@ impl Footplate {
     ) -> Div {
         let live = self.down.is_none();
         let now = chrono::Utc::now();
-        let needing = model.map_or(0, |model| model.providers_needing(&now).len());
+        let needing = model.map_or(0, |model| model.needing_count(&now));
         let dot = marked(live, needing);
         let status = model.and_then(Model::provider_status);
         let stages = model.map(routed).unwrap_or_default();
@@ -2414,9 +2645,17 @@ impl Footplate {
             }
             let model = model?;
             match entry {
-                YardEntry::Providers => model
-                    .providers()
-                    .map(|providers| providers_count(blocks(providers).len(), needing)),
+                YardEntry::Providers => {
+                    model
+                        .providers()
+                        .map(|providers| match &providers.accounts {
+                            Some(accounts) => accounts_count(accounts.len(), needing),
+                            None => providers_count(blocks(providers).len(), needing),
+                        })
+                }
+                YardEntry::Harnesses => (model.providers())
+                    .filter(|providers| told(providers))
+                    .map(|providers| harnesses_count(Sections::of(providers).here.len())),
                 YardEntry::Groups => model.groups().map(|groups| {
                     let (agents, paused) = agent_counts(groups, status);
                     groups_count(agents, paused)
@@ -2439,6 +2678,7 @@ impl Footplate {
                 row_shell(id, shown == entry, palette)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.agents_entry = entry;
+                        this.leave_main(cx);
                         // A menu or a popover stands over its band: it goes
                         // with the entry, and so does the walk.
                         this.next_provider_act();
@@ -2458,19 +2698,12 @@ impl Footplate {
                                     .child(entry.name()),
                             )
                             .children(count(entry).map(|words| {
-                                meta_line(words, palette)
+                                meta_line(text_measured(&count_selector, words), palette)
                                     .debug_selector(move || count_selector.clone())
                             })),
                     )
                     .when(entry == YardEntry::Providers && dot, |el| {
-                        el.child(
-                            div()
-                                .debug_selector(|| "agents entry dot".to_string())
-                                .flex_none()
-                                .size(px(RAIL_DOT))
-                                .rounded_full()
-                                .bg(palette.accent),
-                        )
+                        el.child(rail_dot("agents entry dot", palette))
                     })
                     .into_any_element(),
             );
@@ -2545,6 +2778,7 @@ impl Footplate {
             .when(!shown, |el| el.hover(|style| style.bg(palette.hover)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.agents_stage = Some(picked.clone());
+                this.leave_main(cx);
                 // A menu or the walk stands on a band of the stage left.
                 this.next_provider_act();
                 this.agents_band = None;
@@ -2599,7 +2833,15 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         let entry = self.yard_entry();
-        let narrow = !ledger_fits(pane, rem);
+        let telling = (model.and_then(Model::providers)).filter(|yard| yard.accounts.is_some());
+        let narrow = match (entry, telling) {
+            (YardEntry::Harnesses, _) => pane < HARNESS_LEAST * rem,
+            (YardEntry::Providers, Some(yard)) => {
+                let status = model.and_then(Model::provider_status);
+                pane < accounts_least(most_windows(yard, status)) * rem
+            }
+            _ => !ledger_fits(pane, rem),
+        };
         // Agents & you's page and Connection's are no read of the yard: they
         // stand with no model, as while the yard is away, and have no counts
         // and no keys.
@@ -2634,6 +2876,18 @@ impl Footplate {
             // The Providers head's pills count the bands its page draws, and
             // come with them, below.
             YardEntry::Providers => {}
+            YardEntry::Harnesses => {
+                if let Some(providers) = providers.filter(|providers| told(providers)) {
+                    let sections = Sections::of(providers);
+                    for (word, count, state) in [
+                        ("here", sections.here.len(), Lamp::Ok),
+                        ("not here", sections.not_here.len(), Lamp::Off),
+                    ] {
+                        let selector = format!("harnesses pill {word} {count}");
+                        pills.push(count_pill(selector, count, state, palette));
+                    }
+                }
+            }
             YardEntry::Groups => {
                 if let Some(groups) = model.groups() {
                     let (agents, paused) = agent_counts(groups, status);
@@ -2692,6 +2946,16 @@ impl Footplate {
         }
         let body = self.pane_body(entry, narrow);
         let body = match entry {
+            YardEntry::Harnesses => {
+                let read = Read {
+                    out: model.providers_asking(),
+                    read: providers.is_some(),
+                    notice: model.providers_notice(),
+                    unserved: false,
+                };
+                let body = read_lines(body, "harnesses asking", "", read, palette, 10.);
+                self.harnesses_page(body, model, &needing, narrow, palette, cx)
+            }
             YardEntry::Providers => {
                 // The quiet line, over what was read or alone before any
                 // read; and a read that failed says so over what it left, in
@@ -2717,34 +2981,33 @@ impl Footplate {
                         palette,
                     ));
                 }
-                let failed = self.providers_failed.as_ref().and_then(|(kind, step)| {
-                    let words = model.provider_step_refused(kind)?;
-                    Some((kind.as_str(), *step, words))
-                });
-                let (body, counts) = providers_available(
-                    body,
-                    model,
-                    &needing,
-                    providers,
-                    status,
-                    narrow,
-                    PageActs {
-                        open: self.providers_menu.as_deref(),
-                        menu: self.open_menu.as_ref().map(|open| &open.menu),
-                        spots: &self.panel_spots,
-                        confirm: self.providers_confirm.as_deref(),
-                        failed,
-                        pulled: self.providers_pulled.as_ref(),
-                        focused: self.agents_band.as_deref(),
-                    },
-                    palette,
-                    cx,
-                );
+                let failed = self
+                    .providers_failed
+                    .as_ref()
+                    .and_then(|(kind, step, groups)| {
+                        let words = model.provider_step_refused(kind)?;
+                        Some((kind.as_str(), *step, groups.as_slice(), words))
+                    });
+                let page = PageActs {
+                    open: self.providers_menu.as_deref(),
+                    menu: self.open_menu.as_ref().map(|open| &open.menu),
+                    spots: &self.panel_spots,
+                    confirm: self.providers_confirm.as_deref(),
+                    failed,
+                    pulled: self.providers_pulled.as_ref(),
+                    focused: self.agents_band.as_deref(),
+                };
+                let (body, counts) = match telling {
+                    Some(yard) => accounts_page(body, model, yard, narrow, page, palette, cx),
+                    None => providers_available(
+                        body, model, &needing, providers, status, narrow, page, palette, cx,
+                    ),
+                };
                 // The head's count pills (the frame's H1): green, red and
                 // hollow, adding up to the bands.
                 // Each pill's selector carries its number, so that a test
                 // reads the count the head draws.
-                if providers.is_some() || counts != LampCounts::default() {
+                if (providers.is_some() && telling.is_none()) || counts != LampCounts::default() {
                     for (word, count, state) in [
                         ("on", counts.green, Lamp::Ok),
                         ("red", counts.red, Lamp::Failed),
@@ -2779,6 +3042,15 @@ impl Footplate {
                         .collect();
                     key_bar(&keys, narrow, palette)
                 }),
+            YardEntry::Harnesses => (!self.harness_keys().is_empty()).then(|| {
+                let walked = self.walked_harness().map(|(_, state)| state);
+                let asking = self.providers_confirm.is_some();
+                key_bar(&harness_bar_keys(asking, walked.as_ref()), narrow, palette)
+            }),
+            YardEntry::Providers if telling.is_some() => {
+                let keys = accounts::bar_keys(&self.provider_band_acts());
+                Some(key_bar(&keys, narrow, palette))
+            }
             YardEntry::Providers => (!self.provider_band_acts().is_empty()).then(|| {
                 key_bar(
                     &[
@@ -2938,6 +3210,40 @@ pub(crate) fn key_bar_of(
         }))
 }
 
+/// A page's key hint bar that wraps its keys onto another row when the pane
+/// is too narrow for one, keeping each key and its whole label visible.
+pub(crate) fn key_bar_wrapped_of(
+    page: &'static str,
+    keys: &[(&str, &str)],
+    palette: Palette,
+) -> Div {
+    div()
+        .debug_selector(move || format!("{page} keys"))
+        .flex_none()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(FIT_GAP))
+        .px_6()
+        .border_t_1()
+        .border_color(palette.line)
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .children(keys.iter().map(|(key, word)| {
+            let selector = format!("{page} key {key}");
+            div()
+                .debug_selector(move || selector.clone())
+                .flex_none()
+                .h(px(FOOT_HIGH))
+                .flex()
+                .items_center()
+                .gap_1()
+                .whitespace_nowrap()
+                .child(Kbd::label(key.to_string()))
+                .child(word.to_string())
+        }))
+}
+
 /// The gap between a fitted bar's keys: narrower than the Agents view's,
 /// as Decide's frames draw their longer bar.
 const FIT_GAP: f32 = 8.;
@@ -2986,7 +3292,8 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette:
 
 /// The popover that asks before what cannot be undone, at the control that
 /// opened it (look.md: confirm only what cannot be undone, as a popover):
-/// the one question, with Cancel and the act in red, which acts at once.
+/// the one question, with Cancel and the act in red, which acts at once. With
+/// a `title`, that is the question, in bold, and `question` the words under it.
 /// Cancel and a press outside it call `cancel`, asking nothing; the act
 /// calls `confirm`. Its selectors stand under `selector` (`<selector>
 /// cancel`, `<selector> <word>`). Remove sign-in… and Delete route… are
@@ -2995,6 +3302,7 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette:
 pub(crate) fn confirm_popover(
     selector: String,
     word: &'static str,
+    title: Option<String>,
     question: String,
     verb: &'static str,
     palette: Palette,
@@ -3004,6 +3312,7 @@ pub(crate) fn confirm_popover(
 ) -> Div {
     let cancel_selector = format!("{selector} cancel");
     let act_selector = format!("{selector} {word}");
+    let title_selector = format!("{selector} title");
     div()
         .debug_selector(move || selector.clone())
         .occlude()
@@ -3019,7 +3328,20 @@ pub(crate) fn confirm_popover(
             cancel(this, cx);
             cx.stop_propagation();
         }))
-        .child(div().text_color(palette.text).child(question))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_color(palette.text)
+                .children(title.map(|title| {
+                    div()
+                        .debug_selector(move || title_selector.clone())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title)
+                }))
+                .child(question),
+        )
         .child(
             div()
                 .flex()
@@ -3088,7 +3410,8 @@ impl Footplate {
         // section at the end, one band each. They stand in what `Providers`
         // answers, so a yard that has not answered shows none.
         let crew = providers.map(crew).unwrap_or_default();
-        let room = name_room(pane);
+        let columns = columns(providers);
+        let room = name_room(pane, columns);
         let mut width = name_column(
             groups
                 .iter()
@@ -3131,6 +3454,7 @@ impl Footplate {
                             false => Tone::Quiet,
                         },
                         fields: group_fields(group, providers),
+                        columns,
                         height: (GROUP_FACE, GROUP_PAD),
                         right: Some(right),
                         edge: match (failed.is_some(), focused) {
@@ -3157,6 +3481,9 @@ impl Footplate {
                 .mt_2p5(),
             );
             body = body.children(crew.into_iter().enumerate().map(|(index, used)| {
+                let accounts = (self.model.as_ref().zip(providers))
+                    .map(|(model, providers)| crew_accounts(providers, used.name, model.me()))
+                    .unwrap_or_default();
                 piece_band(
                     Piece {
                         selector: format!("agents crew {}", used.name),
@@ -3165,7 +3492,8 @@ impl Footplate {
                         lamp: Some(Lamp::Ok),
                         under: None,
                         tone: Tone::Plain,
-                        fields: crew_fields(&used),
+                        fields: crew_fields(&used, &accounts),
+                        columns,
                         height: (GROUP_FACE, GROUP_PAD),
                         right: Some(end_room()),
                         edge: None,
@@ -3305,8 +3633,10 @@ pub(crate) fn edit_line(label: &'static str, control: impl IntoElement, palette:
         )
 }
 
-/// What an Edit panel is made of besides its lines (a group's and a
-/// route's are the one panel): what its selectors stand under, its width,
+/// What an Edit panel is made of besides its lines (a group's, a route's and
+/// a crew member's switch are the one panel): its selector, what the
+/// selectors of its foot stand under (`part`), the word of the button that
+/// saves (`act`), its width,
 /// the rows of its foot (each change by its label, as it was and as it is),
 /// the weight line where the save is weighty, what the last save that did
 /// not go says (in red where the yard refused it), whether Save takes a
@@ -3314,6 +3644,8 @@ pub(crate) fn edit_line(label: &'static str, control: impl IntoElement, palette:
 /// esc, or a press outside) do.
 pub(crate) struct EditShell {
     pub selector: String,
+    pub part: &'static str,
+    pub act: &'static str,
     pub wide: f32,
     pub changes: Vec<(&'static str, String, String)>,
     pub weight: Option<&'static str>,
@@ -3338,8 +3670,9 @@ pub(crate) fn edit_shell(
     cx: &mut Context<Footplate>,
 ) -> Div {
     let mono = select::mono(cx);
+    let part = shell.part;
     let changes = shell.changes.into_iter().map(|(label, was, is)| {
-        let selector = format!("agents edit change {label}");
+        let selector = format!("{part} change {label}");
         div()
             .debug_selector(move || selector.clone())
             .flex()
@@ -3364,14 +3697,14 @@ pub(crate) fn edit_shell(
     });
     let weight = shell.weight.map(|line| {
         div()
-            .debug_selector(|| "agents edit weight".to_string())
+            .debug_selector(move || format!("{part} weight"))
             .text_size(rems(TYPE_META))
             .text_color(palette.faint)
             .child(line)
     });
     let said = shell.said.map(|(words, refused)| {
         div()
-            .debug_selector(|| "agents edit said".to_string())
+            .debug_selector(move || format!("{part} said"))
             .text_size(rems(TYPE_META))
             .text_color(match refused {
                 true => palette.warn,
@@ -3380,15 +3713,16 @@ pub(crate) fn edit_shell(
             .child(words)
     });
     let (save_act, cancel_act) = (shell.save, shell.cancel);
-    let save = Button::new("agents edit save")
-        .debug_selector(|| "agents edit save".to_string())
+    let save_selector = format!("{part} {}", shell.act.to_lowercase());
+    let save = Button::new(SharedString::from(save_selector.clone()))
+        .debug_selector(move || save_selector.clone())
         .primary()
-        .label("Save")
+        .label(shell.act)
         .disabled(!shell.can_save)
         .loading(shell.sending)
         .on_click(cx.listener(move |this, _, _, cx| save_act(this, cx)));
-    let cancel = Button::new("agents edit cancel")
-        .debug_selector(|| "agents edit cancel".to_string())
+    let cancel = Button::new(SharedString::from(format!("{part} cancel")))
+        .debug_selector(move || format!("{part} cancel"))
         .outline()
         .label("Cancel")
         .on_click(cx.listener(move |this, _, window, cx| cancel_act(this, Some(window), cx)));
@@ -3428,7 +3762,10 @@ pub(crate) fn edit_shell(
             // so a press on it is outside the panel too. The panel is drawn
             // before the kit's list, so it hears the press first, while the
             // list still stands.
-            if this.group_list_open(cx).is_none() && this.route_list_open(cx).is_none() {
+            if this.group_list_open(cx).is_none()
+                && this.route_list_open(cx).is_none()
+                && !this.run_list_open(cx)
+            {
                 cancel_act(this, None, cx);
             }
         }))
@@ -3454,6 +3791,27 @@ impl PanelSpots {
     pub(crate) fn spot(&self, selector: &str) -> Option<Bounds<Pixels>> {
         self.0.borrow().get(selector).copied()
     }
+
+    /// Tracks an area a floating panel must stay inside. The canvas does not
+    /// take part in layout; it records the area's window bounds and asks for
+    /// another frame if a visible panel needs to follow a resize or move.
+    pub(crate) fn track_area(&self, selector: String, wanted: bool) -> Div {
+        let spots = self.clone();
+        div().absolute().inset_0().child(
+            canvas(
+                move |bounds, window, _| {
+                    let moved =
+                        spots.0.borrow_mut().insert(selector.clone(), bounds) != Some(bounds);
+                    if moved && wanted {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| (),
+            )
+            .absolute()
+            .inset_0(),
+        )
+    }
 }
 
 /// The Edit panel `panel` (under `selector`) floating from the control
@@ -3470,7 +3828,30 @@ pub(crate) fn kit_hang(
     spots: &PanelSpots,
     panel: Option<Div>,
 ) -> Div {
+    kit_hang_inside(control, selector, spots, panel, None)
+}
+
+/// [`kit_hang`] held inside a tracked page area, so a floating panel cannot
+/// cover the page's fixed foot when the window is short.
+pub(crate) fn kit_hang_within(
+    control: Div,
+    selector: String,
+    spots: &PanelSpots,
+    panel: Option<Div>,
+    area: &str,
+) -> Div {
+    kit_hang_inside(control, selector, spots, panel, Some(area))
+}
+
+fn kit_hang_inside(
+    control: Div,
+    selector: String,
+    spots: &PanelSpots,
+    panel: Option<Div>,
+    area: Option<&str>,
+) -> Div {
     let at = spots.0.borrow().get(&selector).copied();
+    let boundary = area.and_then(|area| spots.spot(area));
     let wanted = panel.is_some();
     let spots = spots.clone();
     control
@@ -3489,24 +3870,27 @@ pub(crate) fn kit_hang(
             .inset_0(),
         )
         .when_some(panel.zip(at), |el, (panel, at)| {
-            el.child(deferred(
-                Positioner::side(at)
-                    .placement(Placement::Bottom)
-                    .align(Align::End)
-                    .offset(px(HANG))
-                    .margin(px(8.))
-                    .occlude()
-                    .child(panel),
-            ))
+            let positioner = Positioner::side(at)
+                .placement(Placement::Bottom)
+                .align(Align::End)
+                .offset(px(HANG))
+                .margin(px(8.))
+                .occlude();
+            let positioner = if let Some(boundary) = boundary {
+                positioner.boundary(boundary)
+            } else {
+                positioner
+            };
+            el.child(deferred(positioner.child(panel)))
         })
 }
 
 impl Footplate {
     /// A group's Edit panel, floating under its band from its ⋯ (look.md's
-    /// float): its Model and Login each the kit's Select, its Effort the
-    /// kit's field, how many run at once a stepper of the kit's buttons,
-    /// and its prompt's path, read only; at its foot each setting changed as
-    /// it was → as it is, the weight line where the change is weighty, what
+    /// float): its Model the kit's Select, its Effort another or the kit's
+    /// field, how many run at once a stepper of the kit's buttons, and, read
+    /// only, its account with who set it and its prompt's path; at its foot
+    /// each setting changed as it was → as it is, the weight line where the change is weighty, what
     /// the last save that did not go says, and Cancel and Save, which stands
     /// disabled while nothing changed. A press outside it shuts it with
     /// nothing saved. None until its kit controls are made, at the start of
@@ -3530,9 +3914,25 @@ impl Footplate {
                 .debug_selector(move || selector.to_string())
                 .child(kit_select(fields.picker(pick)))
         };
-        let effort = div()
-            .debug_selector(|| "agents edit effort".to_string())
-            .child(kit_input(&fields.effort));
+        let models = match draft.typing {
+            true => div()
+                .debug_selector(|| "agents edit model typed".to_string())
+                .child(kit_input(&fields.model_id)),
+            false => picker(Pick::Model),
+        };
+        // No line at all for a model with nothing to choose.
+        let effort = match self.group_pick_choices(Pick::Effort, cx) {
+            None => Some(
+                div()
+                    .debug_selector(|| "agents edit effort".to_string())
+                    .child(kit_input(&fields.effort)),
+            ),
+            Some((choices, _)) => (!choices.is_empty()).then(|| picker(Pick::Effort)),
+        };
+        // The kit's Select draws no line under its list.
+        let read = (self.model.as_ref())
+            .and_then(|model| self.draft_models(draft, model).line)
+            .map(|words| list_line("agents edit models line", words, palette));
         let step = |selector: &'static str, glyph: &'static str| {
             Button::new(selector)
                 .debug_selector(move || selector.to_string())
@@ -3564,6 +3964,24 @@ impl Footplate {
                 step("agents edit limit more", "+")
                     .on_click(cx.listener(|this, _, _, cx| this.step_limit(1, cx))),
             );
+        let account = (self.model.as_ref())
+            .and_then(Model::providers)
+            .and_then(|providers| group_account(providers, &draft.group));
+        let account = account.map(|account| {
+            let words = account_words(account);
+            let set = account_set(account).to_string();
+            let runs_on = div()
+                .id("agents edit account")
+                .debug_selector(|| "agents edit account".to_string())
+                .text_size(rems(TYPE_CODE))
+                .truncate()
+                .when_some(mono.clone(), |el, mono| el.font_family(mono))
+                .child(text_measured("agents edit account", words.clone()))
+                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx));
+            div()
+                .child(runs_on)
+                .child(list_line("agents edit account line", set, palette))
+        });
         let prompt = div()
             .debug_selector(|| "agents edit prompt".to_string())
             .text_size(rems(TYPE_CODE))
@@ -3575,14 +3993,18 @@ impl Footplate {
                 false => draft.prompt.clone(),
             });
         let lines = div()
-            .child(edit_line("Model", picker(Pick::Model), palette))
-            .child(edit_line("Effort", effort, palette))
+            .child(edit_line("Model", models, palette))
+            .children(read.map(|line| edit_line("", line, palette)))
+            .children(effort.map(|effort| edit_line("Effort", effort, palette)))
             .child(edit_line("At once", limit, palette))
-            .child(edit_line("Login", picker(Pick::Login), palette))
+            // Its label stands by the account, not by the middle of the two.
+            .children(account.map(|account| edit_line(ACCOUNT, account, palette).items_start()))
             .child(edit_line("Prompt", prompt, palette));
         Some(edit_shell(
             EditShell {
                 selector: format!("agents group {name} edit"),
+                part: "agents edit",
+                act: "Save",
                 wide: EDIT_WIDE,
                 changes: edit_rows(&draft.read, &now),
                 weight: (edit.as_ref().is_some_and(|edit| edit.weighed)).then_some(WEIGHT_LINE),
@@ -3645,12 +4067,57 @@ pub(crate) struct MenuEntry {
     pub danger: bool,
     pub disabled: bool,
     pub act: MenuAct,
+    pub more: MenuMore,
+}
+
+/// What few menus' entries have besides: the check of the one that stands,
+/// a quiet note at the right, and the entries of the list it opens to the
+/// side, where it is one that does and has no act of its own. The kit draws
+/// such a row itself, from its label alone. `line` is a row that only says
+/// something of the ones over it, in the quiet words of a note, and wraps; it
+/// holds what the menu tells a new line from the same one by.
+#[derive(Default)]
+pub(crate) struct MenuMore {
+    pub checked: bool,
+    pub line: Option<String>,
+    pub note: Option<String>,
+    pub under: Vec<MenuEntry>,
+}
+
+/// How many entries of a menu stand before it scrolls.
+const MENU_LONG: usize = 12;
+
+/// What a [`MenuEntry`] shows, by which an open menu is known to be the one
+/// its entries still make.
+type MenuSign = (String, bool, bool, bool, bool, Option<String>);
+
+fn menu_signs(entries: &[MenuEntry]) -> Vec<MenuSign> {
+    (entries.iter())
+        .map(|entry| {
+            (
+                // A line that only got older is the same line.
+                match &entry.more.line {
+                    Some(read) => format!("{}\n{read}", entry.selector),
+                    None => format!("{}\n{}", entry.selector, entry.label),
+                },
+                entry.separated,
+                entry.danger,
+                entry.disabled,
+                entry.more.checked,
+                entry.more.note.clone(),
+            )
+        })
+        .collect()
 }
 
 /// The kit `PopupMenu` entity currently built for `Footplate::providers_menu`.
 pub(crate) struct OpenMenu {
     pub key: String,
-    signature: Vec<(String, String, bool, bool, bool)>,
+    signature: Vec<MenuSign>,
+    /// The lists that open to the side, in order, each with its signature.
+    under: Vec<SideList>,
+    /// What has the keys again once it shuts.
+    back: FocusHandle,
     pub menu: Entity<PopupMenu>,
     focused: bool,
     _sub: Subscription,
@@ -3677,9 +4144,24 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
         danger,
         disabled,
         act,
+        more,
         ..
     } = entry;
     let shown = label.clone();
+    if more.line.is_some() {
+        return PopupMenuItem::element(move |_, cx| {
+            let selector = selector.clone();
+            div()
+                .debug_selector(move || selector.clone())
+                .flex_1()
+                .min_w_0()
+                .text_size(rems(TYPE_META))
+                .text_color(cx.theme().muted_foreground)
+                .child(shown.clone())
+        })
+        .accessibility_label(label)
+        .disabled(true);
+    }
     PopupMenuItem::element(move |_, cx| {
         let selector = selector.clone();
         div()
@@ -3691,8 +4173,17 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
             .text_ellipsis()
             .when(danger && !disabled, |el| el.text_color(cx.theme().danger))
             .child(shown.clone())
+            .when_some(more.note.clone(), |el, note| {
+                el.flex().justify_between().gap_3().child(
+                    div()
+                        .flex_none()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(note),
+                )
+            })
     })
     .accessibility_label(label)
+    .checked(more.checked)
     .disabled(disabled)
     .on_click(move |_, window, cx| {
         let _ = view.update(cx, |this, cx| act(this, window, cx));
@@ -3722,7 +4213,8 @@ pub(crate) fn menu_frame(
 /// it lands on, as the card's hand-drawn menu let it, save a press on the
 /// control that opened it (`opener`, where it stood), which only shuts it,
 /// so that a second press on the ⋯ shuts the menu rather than opening it
-/// again.
+/// again. A list the menu opens to the side stands outside this frame, where
+/// a press picks from it, so the kit alone shuts a menu that has one.
 pub(crate) fn menu_frame_through(
     selector: String,
     menu: Entity<PopupMenu>,
@@ -3732,8 +4224,12 @@ pub(crate) fn menu_frame_through(
     div()
         .debug_selector(move || selector.clone())
         .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-            this.providers_menu = None;
-            if opener.is_some_and(|at| at.contains(&event.position)) {
+            let on_opener = opener.is_some_and(|at| at.contains(&event.position));
+            let lists = (this.open_menu.as_ref()).is_some_and(|open| !open.under.is_empty());
+            if on_opener || !lists {
+                this.providers_menu = None;
+            }
+            if on_opener {
                 cx.stop_propagation();
             }
             cx.notify();
@@ -3741,25 +4237,81 @@ pub(crate) fn menu_frame_through(
         .child(menu)
 }
 
+/// A list a menu opens to the side, with what it was last made from.
+type SideList = (Entity<PopupMenu>, Vec<MenuSign>);
+
 /// Builds a kit `PopupMenu` from `entries`, returning focus to `return_focus`
-/// on dismiss.
+/// on dismiss, with the lists it opens to the side, in order.
 fn build_popup_menu(
     entries: Vec<MenuEntry>,
     return_focus: FocusHandle,
     view: WeakEntity<Footplate>,
     window: &mut Window,
     cx: &mut App,
-) -> Entity<PopupMenu> {
-    PopupMenu::build(window, cx, move |mut menu, _, _| {
-        menu = menu.action_context(return_focus);
-        for entry in entries {
-            if entry.separated {
-                menu = menu.separator();
+) -> (Entity<PopupMenu>, Vec<SideList>) {
+    let mut lists = Vec::new();
+    let mut items = Vec::new();
+    for mut entry in entries {
+        let under = std::mem::take(&mut entry.more.under);
+        let separated = entry.separated;
+        let item = match under.is_empty() {
+            true => popup_item(entry, view.clone()),
+            // The kit makes this menu the list's parent as it draws it.
+            false => {
+                let signs = menu_signs(&under);
+                let (list, _) =
+                    build_popup_menu(under, return_focus.clone(), view.clone(), window, cx);
+                lists.push((list.clone(), signs));
+                PopupMenuItem::submenu(entry.label, list)
             }
-            menu = menu.item(popup_item(entry, view.clone()));
-        }
-        menu
+        };
+        items.push((separated, item));
+    }
+    let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+        fill_menu(
+            menu.action_context(return_focus).check_side(Side::Right),
+            items,
+        )
+    });
+    (menu, lists)
+}
+
+/// `menu` with `items`, each with whether a separator stands over it.
+fn fill_menu(menu: PopupMenu, items: Vec<(bool, PopupMenuItem)>) -> PopupMenu {
+    let menu = menu.scrollable(items.len() > MENU_LONG);
+    (items.into_iter()).fold(menu, |menu, (separated, item)| match separated {
+        true => menu.separator().item(item),
+        false => menu.item(item),
     })
+}
+
+/// The dot of a rail tile, and of the list row that says why it is there:
+/// small, in the accent, with no count.
+pub(crate) fn rail_dot(selector: &'static str, palette: Palette) -> Div {
+    div()
+        .debug_selector(move || selector.to_string())
+        .flex_none()
+        .size(px(RAIL_DOT))
+        .rounded_full()
+        .bg(palette.accent)
+}
+
+/// A dot at a corner of the yard's chip or of the settings' gear, 8 pixels
+/// in a ring of the rail's ground two wide, which parts it from what it
+/// stands on. Whoever draws it places it.
+pub(crate) fn ringed_dot(selector: &'static str, color: Rgba, palette: Palette) -> Div {
+    div()
+        .absolute()
+        .p(px(2.))
+        .rounded_full()
+        .bg(palette.side)
+        .child(
+            div()
+                .debug_selector(move || selector.to_string())
+                .size(px(8.))
+                .rounded_full()
+                .bg(color),
+        )
 }
 
 /// A band's switch (look.md: a switch for two states, which acts at once):
@@ -3810,6 +4362,9 @@ impl Footplate {
     /// The entries and `panel_spots` key of the ⋯ menu currently named by
     /// `providers_menu`, if that menu stands on the visible view.
     fn open_menu_spec(&self, key: &str) -> Option<(String, Vec<MenuEntry>)> {
+        if let Some(spec) = self.run_menu_spec(key) {
+            return Some(spec);
+        }
         if self.agents_shown() {
             match self.yard_entry() {
                 YardEntry::Groups => {
@@ -3829,6 +4384,7 @@ impl Footplate {
                                     "edit" => this.edit_group(&group, cx),
                                     _ => this.copy_group_command(&group, cx),
                                 }),
+                                more: MenuMore::default(),
                             }
                         })
                         .collect();
@@ -3878,6 +4434,7 @@ impl Footplate {
                                     "delete" => this.confirm_delete_route(&route_id, cx),
                                     _ => this.copy_route_command(&stage, cx),
                                 }),
+                                more: MenuMore::default(),
                             }
                         })
                         .collect();
@@ -3892,6 +4449,11 @@ impl Footplate {
                         .find(|band| band.key == key)?;
                     let entries = provider_menu_entries(&acts, out, &model.step_cards());
                     return Some((format!("providers menu {key}"), entries));
+                }
+                YardEntry::Harnesses => {
+                    let entries = self.harness_menu(key)?;
+                    let kind = key.strip_prefix("harness ")?;
+                    return Some((format!("harnesses end {kind}"), entries));
                 }
                 YardEntry::AgentsYou
                 | YardEntry::Connection
@@ -3909,23 +4471,6 @@ impl Footplate {
                 format!("yard menu {name}"),
                 super::yards::yard_card_entries(listed),
             ));
-        }
-        if let Some(card) = self.decide_menu_card() {
-            // Only closed bands draw `band_dots` and host a floating `PopupMenu`;
-            // the open band has no ⋯ button (`.` uses Footplate's own keys).
-            let is_open = self.model.as_ref().is_some_and(|m| {
-                let cards = m.decide_cards();
-                m.open_card(&cards)
-                    .and_then(|at| cards.get(at))
-                    .is_some_and(|open| {
-                        super::decide::card_key(open) == super::decide::card_key(&card)
-                    })
-            });
-            if !is_open {
-                let spot = format!("decide band {} menu", super::decide::card_key(&card));
-                let entries = super::decide::decide_menu_entries(&card);
-                return Some((spot, entries));
-            }
         }
         None
     }
@@ -3945,29 +4490,45 @@ impl Footplate {
                 if let Some(old) = self.open_menu.take()
                     && old.menu.focus_handle(cx).contains_focused(window, cx)
                 {
-                    window.focus(&self.focus, cx);
+                    window.focus(&old.back, cx);
                 }
             }
             Some((key, spot, entries)) => {
-                let signature: Vec<_> = entries
-                    .iter()
-                    .map(|e| {
-                        (
-                            e.selector.clone(),
-                            e.label.clone(),
-                            e.separated,
-                            e.danger,
-                            e.disabled,
-                        )
-                    })
-                    .collect();
-                let same = self
-                    .open_menu
-                    .as_ref()
-                    .is_some_and(|open| open.key == key && open.signature == signature);
-                if !same {
+                let signature = menu_signs(&entries);
+                let mut entries = entries;
+                let lists = entries.iter().filter(|e| !e.more.under.is_empty()).count();
+                let same = (self.open_menu.as_mut()).filter(|open| {
+                    open.key == key && open.signature == signature && open.under.len() == lists
+                });
+                if let Some(open) = same {
+                    // What a list to the side holds may come while it stands
+                    // open: it changes in its place, where a menu made anew
+                    // would shut it.
                     let view = cx.entity().downgrade();
-                    let menu = build_popup_menu(entries, self.focus.clone(), view, window, cx);
+                    let under = (entries.iter_mut())
+                        .map(|entry| std::mem::take(&mut entry.more.under))
+                        .filter(|under| !under.is_empty());
+                    for ((list, signs), under) in open.under.iter_mut().zip(under) {
+                        let now = menu_signs(&under);
+                        if *signs == now {
+                            continue;
+                        }
+                        *signs = now;
+                        let items = (under.into_iter())
+                            .map(|entry| (entry.separated, popup_item(entry, view.clone())))
+                            .collect();
+                        list.update(cx, |list, cx| {
+                            list.rebuild(window, cx, |list, _, _| fill_menu(list, items))
+                        });
+                    }
+                } else {
+                    let view = cx.entity().downgrade();
+                    // The menu beside the line gives the keys back to it.
+                    let back = match self.run_menu_open() {
+                        true => self.line.focus_handle(cx),
+                        false => self.focus.clone(),
+                    };
+                    let (menu, under) = build_popup_menu(entries, back.clone(), view, window, cx);
                     let entity_key = key.clone();
                     let sub =
                         cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, _, cx| {
@@ -3981,6 +4542,8 @@ impl Footplate {
                     self.open_menu = Some(OpenMenu {
                         key,
                         signature,
+                        under,
+                        back,
                         menu,
                         focused: false,
                         _sub: sub,
@@ -4042,9 +4605,11 @@ impl Footplate {
                             this.picture_menu = None;
                             this.save_picture(&hash, &name, cx);
                         }),
+                        more: MenuMore::default(),
                     }];
                     let view = cx.entity().downgrade();
-                    let menu = build_popup_menu(entries, previous_focus.clone(), view, window, cx);
+                    let (menu, _) =
+                        build_popup_menu(entries, previous_focus.clone(), view, window, cx);
                     let entity_hash = pic_hash.clone();
                     let sub =
                         cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, _, cx| {
@@ -4070,13 +4635,14 @@ impl Footplate {
     }
 
     /// At the start of each frame: keeps the kit's modal `Dialog` in sync with
-    /// footplate's own `about` and `feedback` state.
+    /// footplate's own `about`, `feedback` and `search` state.
     pub(crate) fn sync_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Bare test windows without the kit's Root have no dialog layer.
         if window.root::<gpui_kit::base::Root>().flatten().is_none() {
             return;
         }
-        let want = self.about.is_some() || self.feedback.is_some();
+        self.sync_search(window, cx);
+        let want = self.about.is_some() || self.feedback.is_some() || self.search.is_some();
         let open = window.has_active_dialog(cx);
         if want && !open {
             let weak = cx.entity().downgrade();
@@ -4089,17 +4655,42 @@ impl Footplate {
                         .filter(|form| !form.sent)
                         .map(|form| form.message.focus_handle(cx))
                 })
-                .flatten();
+                .flatten()
+                .or_else(|| {
+                    let search = self.search.as_ref()?;
+                    Some(search.state.read(cx).focus_handle(cx))
+                });
+            let left = Rc::new(RefCell::new(None));
+            self.dialog_left = Rc::downgrade(&left);
             window.open_dialog(cx, move |dialog, window, cx| {
                 let Some(view) = weak.upgrade() else {
                     return dialog;
                 };
                 let palette = Palette::now(window, cx);
                 let this = view.read(cx);
-                if let Some(about) = this.about.as_ref() {
+                // The kit builds a dialog on each frame of its closing too.
+                // What was shut is drawn as it was, and fades where it stands:
+                // the kit's own way out slides up.
+                if let Some(left) = left.borrow().as_ref() {
+                    let weak = weak.clone();
+                    match left {
+                        Left::About(about) => {
+                            this.about_dialog(dialog, about, weak, palette, window)
+                        }
+                        Left::Feedback(form) => {
+                            this.feedback_dialog(dialog, form, weak, palette, window, cx)
+                        }
+                        Left::Search(search) => {
+                            this.search_dialog(dialog, search, weak, palette, window, cx)
+                        }
+                    }
+                    .entrance(DialogEntrance::Fade)
+                } else if let Some(about) = this.about.as_ref() {
                     this.about_dialog(dialog, about, weak.clone(), palette, window)
                 } else if let Some(form) = this.feedback.as_ref() {
                     this.feedback_dialog(dialog, form, weak.clone(), palette, window, cx)
+                } else if let Some(search) = this.search.as_ref() {
+                    this.search_dialog(dialog, search, weak.clone(), palette, window, cx)
                 } else {
                     dialog
                 }
@@ -4112,6 +4703,24 @@ impl Footplate {
             if window.focused(cx).is_none() {
                 window.focus(&self.focus, cx);
             }
+        } else if want
+            && let Some(left) = self.dialog_left.upgrade()
+            && left.take().is_some()
+        {
+            // Something opened before the frame that closes the dialog of what
+            // was shut: the dialog stands on, with the new one in it.
+            cx.notify();
+        }
+    }
+
+    /// What a dialog held is shut, and is that dialog's to fade with. Not
+    /// where another of the three still stands: the About card shut over the
+    /// Feedback form leaves the dialog to the form. Where no dialog stands it
+    /// goes at once.
+    pub(super) fn leave_dialog(&self, left: Left) {
+        let stands = self.about.is_some() || self.feedback.is_some() || self.search.is_some();
+        if !stands && let Some(slot) = self.dialog_left.upgrade() {
+            slot.replace(Some(left));
         }
     }
 }
@@ -4145,7 +4754,7 @@ pub(crate) fn why_panel(
                 let step = next.step;
                 button.on_click(cx.listener(move |this, _, _, cx| {
                     this.next_act();
-                    this.change(cx, |m| m.provider_step(&kind, step));
+                    this.change(cx, |m| m.provider_step(&kind, step, &[]));
                 }))
             }
         }
@@ -4198,7 +4807,7 @@ const ROUTE_END: f32 = 40.;
 
 /// The advance of one char of the code face at a rem, as a share of it; a
 /// face that cannot say has the common share of a mono face.
-fn mono_share(mono: Option<&SharedString>, cx: &App) -> f32 {
+pub(super) fn mono_share(mono: Option<&SharedString>, cx: &App) -> f32 {
     let system = cx.text_system();
     let face = font(mono.cloned().unwrap_or_else(|| ".SystemUIFont".into()));
     let rem = px(16.);
@@ -4573,6 +5182,7 @@ mod tests {
             model: model.into(),
             provider: provider.into(),
             routed: true,
+            unlisted: Vec::new(),
         };
         Providers {
             kinds: vec![
@@ -4602,19 +5212,19 @@ mod tests {
     #[test]
     fn the_item_says_how_many_kinds_need_the_person_and_marks_it_for_a_live_yard_only() {
         // Its name, and the key that opens it.
-        assert_eq!(tip(true, 0), format!("Yard ({SECONDARY}+shift+y)"));
+        assert_eq!(tip(true, 0), format!("Config ({SECONDARY}+shift+y)"));
         assert_eq!(
             tip(true, 1),
-            format!("Yard ({SECONDARY}+shift+y): 1 needs you")
+            format!("Config ({SECONDARY}+shift+y): 1 needs you")
         );
         assert_eq!(
             tip(true, 3),
-            format!("Yard ({SECONDARY}+shift+y): 3 need you")
+            format!("Config ({SECONDARY}+shift+y): 3 need you")
         );
         // A yard that is away says so, whatever it last read.
         assert_eq!(
             tip(false, 3),
-            format!("Yard ({SECONDARY}+shift+y): the yard is away")
+            format!("Config ({SECONDARY}+shift+y): the yard is away")
         );
         assert!(marked(true, 1) && !marked(true, 0) && !marked(false, 2));
     }
@@ -4702,7 +5312,7 @@ mod tests {
     #[test]
     fn a_herdr_group_reads_its_harness_model_and_prompt() {
         let providers = providers();
-        let mut builders = herdr("builders", "claude", "opus", "roles/builder.md", 3);
+        let builders = herdr("builders", "claude", "opus", "roles/builder.md", 3);
         let fields = group_fields(&builders, Some(&providers));
         assert_eq!(
             pairs(&fields),
@@ -4715,9 +5325,30 @@ mod tests {
         assert_eq!(fields[2].tooltip.as_deref(), Some("roles/builder.md"));
         // How many it runs at once is its switch's tooltip, no field of it.
         assert_eq!(switch_tip(&builders), "3 at once");
-        // The login a group runs on is its edit's to show, not the band's.
-        builders.config.login_for = "sam".into();
-        assert_eq!(group_fields(&builders, None).len(), 3);
+        // The account it runs on, where the yard tells it, with why one
+        // cannot be told under the pointer.
+        let mut telling = providers.clone();
+        telling.accounts = Some(vec![Account {
+            label: "Anthropic".into(),
+            name: "not known".into(),
+            unknown: "the env file line 1: want KEY=VALUE".into(),
+            groups: vec!["builders".into()],
+            ..Default::default()
+        }]);
+        let fields = group_fields(&builders, Some(&telling));
+        assert_eq!(
+            pairs(&fields)[..2],
+            [
+                ("Harness", "Claude Code"),
+                ("Account", "Anthropic \u{b7} not known"),
+            ]
+        );
+        assert_eq!(
+            fields[1].tooltip.as_deref(),
+            Some("Anthropic \u{b7} not known: the env file line 1: want KEY=VALUE")
+        );
+        assert_eq!(columns(Some(&telling)), COLUMNS);
+        assert_eq!(columns(Some(&providers)), COLUMNS_BARE);
         // A kind the yard does not list is said as it is named.
         assert_eq!(group_fields(&builders, None)[0].value, "claude");
         // No model and no prompt are the harness's own and none.
@@ -4752,6 +5383,59 @@ mod tests {
                 [("Harness", runner)]
             );
         }
+    }
+
+    /// A manual group's members begin where the model does in every other
+    /// band and are as wide as the model's and the prompt's columns, with the
+    /// account's column empty before them.
+    #[gpui::test]
+    fn a_manual_group_s_members_stand_over_the_model_and_the_prompt(cx: &mut gpui::TestAppContext) {
+        struct Bands;
+        impl Render for Bands {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let mut telling = providers();
+                telling.accounts = Some(vec![Account {
+                    groups: vec!["builders".into()],
+                    ..Default::default()
+                }]);
+                let builders = herdr("builders", "claude", "opus", "builder.md", 1);
+                let elders = Group {
+                    members: vec!["jo".into(), "sam".into()],
+                    ..group("elders", "manual", 5)
+                };
+                div()
+                    .w(px(900.))
+                    .children([builders, elders].iter().map(|group| {
+                        piece_band(
+                            Piece {
+                                selector: group.name.clone(),
+                                name: &group.name,
+                                width: Some(NameColumn { width: NAME_LEAST }),
+                                lamp: Some(Lamp::Ok),
+                                under: None,
+                                tone: Tone::Plain,
+                                fields: group_fields(group, Some(&telling)),
+                                columns: columns(Some(&telling)),
+                                height: (GROUP_FACE, GROUP_PAD),
+                                right: None,
+                                edge: None,
+                            },
+                            None,
+                            Palette::of(crate::theme::Look::Dark, gpui::WindowAppearance::Dark),
+                        )
+                    }))
+            }
+        }
+        let (_, cx) = cx.add_window_view(|_, _| Bands);
+        cx.run_until_parked();
+        let mut at = |selector| cx.debug_bounds(selector).expect(selector);
+        let (model, prompt) = (at("builders model"), at("builders prompt"));
+        assert!(at("builders account").right() < model.left());
+        let members = at("elders members");
+        assert_eq!(
+            (members.left(), members.right()),
+            (model.left(), prompt.right())
+        );
     }
 
     /// A switch stands as the group reads, or as it was pulled while the
@@ -4869,15 +5553,31 @@ mod tests {
         let listed = crew(&providers);
         assert_eq!(listed.len(), 1);
         assert_eq!(
-            pairs(&crew_fields(&listed[0])),
+            pairs(&crew_fields(&listed[0], &[])),
             [("Harness", "Claude Code"), ("Model", "opus")]
+        );
+        // Its main session's account, and the others under the pointer.
+        let account = |name: &str| Account {
+            label: "Anthropic".into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        let (studio, ada) = (account("jo@studio.example"), account("ada's key"));
+        let fields = crew_fields(&listed[0], &[&studio, &ada]);
+        assert_eq!(
+            pairs(&fields)[1],
+            ("Account", "Anthropic \u{b7} jo@studio.example")
+        );
+        assert_eq!(
+            fields[1].tooltip.as_deref(),
+            Some("Anthropic \u{b7} jo@studio.example\nalso Anthropic \u{b7} ada's key")
         );
         let bare = Use {
             kind: &providers.kinds[1],
             name: "signalman",
             model: "",
         };
-        assert_eq!(crew_fields(&bare)[1].value, DEFAULT_MODEL);
+        assert_eq!(crew_fields(&bare, &[])[1].value, DEFAULT_MODEL);
     }
 
     #[test]
@@ -5112,6 +5812,47 @@ mod tests {
         );
     }
 
+    /// A seat's route names a role and no stage: Routing lists the stages'
+    /// routes alone, and a yard whose defaults are all seats has none.
+    #[test]
+    fn a_seat_s_route_is_no_stage_s() {
+        let listed = |routes: Vec<Route>| {
+            let state = model::State {
+                me: "jo".into(),
+                operator: "jo".into(),
+                ..Default::default()
+            };
+            let (mut model, _) = Model::new(state, model::Mode::Chat, None);
+            model.ask_agents();
+            model.routes_read(1, routes);
+            assert!(model.routes().is_some());
+            routed(&model)
+                .into_iter()
+                .map(|(stage, rows)| {
+                    let ids = rows.iter().map(|route| route.id.clone()).collect();
+                    (stage.to_string(), ids)
+                })
+                .collect::<Vec<(String, Vec<String>)>>()
+        };
+        let seat = |id: &str, role: &str| Route {
+            role: role.into(),
+            ..route(id, "", "builders")
+        };
+        assert_eq!(
+            listed(vec![
+                seat("r-1", "builder"),
+                route("r-2", "review", "reviewers"),
+                seat("r-3", "reviewer"),
+                route("r-4", "new", "builders"),
+            ]),
+            [
+                ("new".to_string(), vec!["r-4".to_string()]),
+                ("review".to_string(), vec!["r-2".to_string()]),
+            ]
+        );
+        assert!(listed(vec![seat("r-1", "builder"), seat("r-3", "reviewer")]).is_empty());
+    }
+
     /// A page's names stand whole in a column as wide as the longest needs,
     /// where the band leaves it the room; past that the column is the room
     /// (and no less than `NAME_LEAST`), so that no band wraps its fields under
@@ -5128,11 +5869,16 @@ mod tests {
         assert_eq!(fit_names(34, 0.6, 2.).width, NAME_LEAST);
         // The room of a band in the pane a 1200 window leaves beside the
         // view's 220 list: enough for the 34-character name in the shot.
-        let room = name_room((1200. - 64. - 220.) / 16.);
+        let pane = (1200. - 64. - 220.) / 16.;
+        let room = name_room(pane, COLUMNS_BARE);
         assert!(room * 16. > 290. && room * 16. < 310., "{}", room * 16.);
         assert!(fit_names(34, 0.62, room).width <= room);
+        // The account's column leaves a name of a dozen chars its room.
+        let room = name_room(pane, COLUMNS);
+        assert!(room * 16. > 125. && room * 16. < 140., "{}", room * 16.);
+        assert!(fit_names(12, 0.62, room).width <= room);
         // A pane twice as wide holds the longest name whole.
-        let wide = name_room(1900. / 16.);
+        let wide = name_room(1900. / 16., COLUMNS);
         assert!(fit_names(34, 0.6, wide).width < wide);
     }
 
@@ -5399,7 +6145,6 @@ mod tests {
         let read = Settings {
             model: "opus".into(),
             effort: String::new(),
-            login_for: "sam".into(),
             limit: 2,
         };
         let with = |change: &dyn Fn(&mut Settings)| {
@@ -5432,10 +6177,10 @@ mod tests {
         })
         .unwrap();
         assert!(edit.weighed);
-        // The login back to the yard's own: unset, over the user read.
-        let edit = with(&|now| now.login_for = String::new()).unwrap();
-        assert_eq!(edit.unset, vec!["login_for"]);
-        assert_eq!(edit.expect, serde_json::json!({"login_for": "sam"}));
+        // A model back to the harness's own: unset, over the one read.
+        let edit = with(&|now| now.model = String::new()).unwrap();
+        assert_eq!(edit.unset, vec!["model"]);
+        assert_eq!(edit.expect, serde_json::json!({"model": "opus"}));
         assert!(edit.weighed);
         // The undo of a model and a limit saved: the `was` values over the
         // `is` ones, the key the save added unset.
@@ -5465,13 +6210,11 @@ mod tests {
         let read = Settings {
             model: String::new(),
             effort: "high".into(),
-            login_for: String::new(),
             limit: 1,
         };
         let now = Settings {
             model: "opus".into(),
             effort: String::new(),
-            login_for: "sam".into(),
             limit: 2,
         };
         assert_eq!(
@@ -5479,7 +6222,6 @@ mod tests {
             vec![
                 ("Model", "harness default".to_string(), "opus".to_string()),
                 ("Effort", "high".to_string(), "harness default".to_string()),
-                ("Login", "the yard's own".to_string(), "sam".to_string()),
                 ("At once", "1".to_string(), "2".to_string()),
             ]
         );
@@ -5490,28 +6232,36 @@ mod tests {
             model_choices("o3", &listed),
             vec!["", "o3", "fable", "opus"]
         );
-        assert_eq!(login_choices("", &["jo".to_string()]), vec!["", "jo"]);
         // A refusal is the yard's words, in red; a call with no answer may
         // or may not have saved.
         let refused = crate::api::Error::Refused {
             code: "error".into(),
             message: "moved".into(),
         };
-        assert_eq!(save_failed_words(&refused), ("moved".to_string(), true));
-        let unsure = save_failed_words(&crate::api::Error::Slow {
-            idempotent: false,
-            sent: true,
-        });
+        assert_eq!(
+            save_failed_words(&refused, "the group"),
+            ("moved".to_string(), true)
+        );
+        let unsure = save_failed_words(
+            &crate::api::Error::Slow {
+                idempotent: false,
+                sent: true,
+            },
+            "the group",
+        );
         assert!(!unsure.1 && unsure.0.contains("may or may not have saved"));
         // The edge's no answer comes as a `Refused`, but it sent the call and
         // heard nothing back: it says what a timeout does, with the edge's
         // words in front. Away and busy were answered before anything was
         // sent, and a connect that gave up sent nothing, so those stay red
         // with their own words.
-        let no_answer = save_failed_words(&crate::api::Error::Refused {
-            code: "no_answer".into(),
-            message: "the yard did not answer".into(),
-        });
+        let no_answer = save_failed_words(
+            &crate::api::Error::Refused {
+                code: "no_answer".into(),
+                message: "the yard did not answer".into(),
+            },
+            "the group",
+        );
         assert!(!no_answer.1);
         assert!(no_answer.0.starts_with("the yard did not answer: "));
         assert!(no_answer.0.contains("may or may not have saved"));
@@ -5520,12 +6270,18 @@ mod tests {
                 code: code.into(),
                 message: message.into(),
             };
-            assert_eq!(save_failed_words(&edge), (message.to_string(), true));
+            assert_eq!(
+                save_failed_words(&edge, "the group"),
+                (message.to_string(), true)
+            );
         }
         let unsent = crate::api::Error::Slow {
             idempotent: false,
             sent: false,
         };
-        assert_eq!(save_failed_words(&unsent), (unsent.to_string(), true));
+        assert_eq!(
+            save_failed_words(&unsent, "the group"),
+            (unsent.to_string(), true)
+        );
     }
 }

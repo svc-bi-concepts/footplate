@@ -15,11 +15,14 @@
 #   build: refuses a bad title (question: the bead is wrong), a version that
 #     is not Cargo.toml's, an existing release or tag, a dirty tree, and a
 #     checkout that is not the remote's base; builds the archives and
-#     checksums.txt into a private dir; tags the base commit, pushes the
-#     tag, and makes the GitHub release with the bead's body as its notes;
-#     notes the five signing commands for the version on the bead. Then
-#     done, to sign. A run that died after tagging resumes: a tag at the
-#     base commit with no release on it is finished, not refused.
+#     checksums.txt into a private dir, in a worktree of its own at the base
+#     commit (target/release-src in the depot, kept from release to release),
+#     so that a landing on the base meanwhile changes nothing that is built;
+#     tags the base commit, pushes the tag, and makes the GitHub release with
+#     the bead's body as its notes; notes the five signing commands for the
+#     version on the bead. Then done, to sign. A run that died after tagging
+#     resumes: a tag at the base commit with no release on it is finished,
+#     not refused.
 #   verify: downloads the release, checks checksums.txt.minisig against the
 #     release key and the archives against checksums.txt, then checks each
 #     macOS archive: each zip is unpacked and its app must be notarized
@@ -65,9 +68,10 @@
 # footplate's as the defaults.
 #
 #   YARDR_RELEASE_REPO      the GitHub repo, owner/name (default yardr-dev/footplate)
-#   YARDR_RELEASE_BUILD     the build command, run in the depot as
+#   YARDR_RELEASE_BUILD     the build command, run in the build's worktree as
 #                           $BUILD <version> <out-dir>, writing the archives
-#                           and checksums.txt there (default scripts/release.sh)
+#                           and checksums.txt there (default scripts/release.sh,
+#                           the released commit's own)
 #   YARDR_RELEASE_PUBKEY    the minisign public key verify checks against
 #                           (default the release key, which signs yardr's
 #                           releases and footplate's alike)
@@ -230,11 +234,34 @@ build() {
   cache=$tmp/gocache
   mkdir "$out" "$cache"
   log=$tmp/build.log
-  echo "== $BEAD: $BUILD $v (out $out)"
-  # The build runs in the depot, so a relative build command is the depot's
-  # own script; the out-dir is private to the run, so what is released is
-  # what this run built. GOCACHE is private too, for builds that use Go.
-  if (cd "$REPO" && GOCACHE="$cache" "$BUILD" "$v" "$out" >"$log" 2>&1); then
+  # The build takes the better part of an hour, and a landing meanwhile
+  # fast-forwards the depot's checkout: built there, whatever is compiled
+  # after it would still be tagged and signed as $base. So it runs in a
+  # worktree of its own, at $base, which no landing moves. It is kept, in a
+  # fixed place, so that one release finds the build trees of the last:
+  # cargo's under it, and the Linux volume's, which release.sh names by the
+  # worktree's path.
+  src=$REPO/target/release-src
+  mkdir -p "$REPO/target" || fail failed "cannot make $REPO/target; nothing was tagged"
+  # Only a folder with a .git file is a worktree of its own: from any other,
+  # git walks up to the depot's checkout, which a forced checkout would
+  # overwrite. The clean takes what is not the commit's and not ignored,
+  # which release.sh would refuse as dirty on every release after. add -f
+  # takes back the record of a worktree deleted with target/, which is made
+  # again first, or git does not know the record as this place's and keeps it
+  # beside a new one.
+  if [ -f "$src/.git" ]; then
+    src_out=$(git -C "$src" checkout -q --detach --force "$base" 2>&1 && git -C "$src" clean -q -f -d 2>&1) ||
+      fail failed "checking out $at in $src failed: $src_out. Nothing was tagged."
+  else
+    src_out=$(git -C "$REPO" worktree add -q -f --detach "$src" "$base" 2>&1) ||
+      fail failed "adding a worktree at $src failed: $src_out. Nothing was tagged."
+  fi
+  echo "== $BEAD: $BUILD $v (in $src, out $out)"
+  # A relative build command is that commit's own script. The out-dir is
+  # private to the run, so what is released is what this run built. GOCACHE is
+  # private too, for builds that use Go.
+  if (cd "$src" && GOCACHE="$cache" "$BUILD" "$v" "$out" >"$log" 2>&1); then
     echo "== $BEAD: built $v"
   else
     fail failed "building $v failed" "$(tail -n 30 "$log")"

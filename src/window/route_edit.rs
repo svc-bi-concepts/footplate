@@ -548,16 +548,7 @@ impl Footplate {
         if self.agents_route_editing.take().is_none() {
             return;
         }
-        let focus = self.focus.clone();
-        match window {
-            Some(window) => window.focus(&focus, cx),
-            None => {
-                let handle = self.handle;
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                });
-            }
-        }
+        self.give_keys(self.focus.clone(), window, cx);
         cx.notify();
     }
 
@@ -967,6 +958,7 @@ impl Footplate {
             return Some(confirm_popover(
                 format!("agents route {id} confirm"),
                 "delete",
+                None,
                 DELETE_QUESTION.to_string(),
                 "Delete",
                 palette,
@@ -1196,6 +1188,8 @@ impl Footplate {
             edit_shell(
                 EditShell {
                     selector,
+                    part: "agents edit",
+                    act: "Save",
                     wide: ROUTE_WIDE,
                     changes,
                     weight: call.is_some().then_some(ROUTE_WEIGHT_LINE),

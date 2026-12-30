@@ -3,7 +3,7 @@
 
 use std::any::Any;
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, ClipboardEntry, ClipboardItem, Context,
-    Div, Focusable, FontWeight, Image, ImageFormat, MouseButton, MouseDownEvent, ObjectFit,
-    PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, WeakEntity, Window, anchored,
-    deferred, div, ease_out_quint, img, list, prelude::*, pulsating_between, px, relative, rems,
-    rgba, white,
+    Div, Element, Focusable, FontWeight, Image, ImageFormat, MouseButton, MouseDownEvent,
+    ObjectFit, PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, Stateful, Task,
+    WeakEntity, Window, anchored, deferred, div, ease_out_quint, img, list, prelude::*,
+    pulsating_between, px, relative, rems, rgba, white,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
@@ -26,50 +26,120 @@ use gpui_kit::component::input::{
 #[cfg(not(target_os = "macos"))]
 use gpui_kit::component::input::{MoveToEnd, MoveToStart};
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, Size as KitSize, tooltip::Tooltip,
+    Disableable as _, Selectable as _, Sizable as _, Size as KitSize, link::Link, tooltip::Tooltip,
 };
 
 use super::Expanded;
 use super::ask::ask_preview_head;
+use super::asks::file_url;
 use super::expanded_text_key;
 use super::firstrun::Clock;
 use super::metrics::{
-    ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER, RADIUS_CARD,
-    RADIUS_CONTROL, READING_WIDTH, drawer_fits,
+    ATTACHMENT, BUBBLE_SHARE, IMAGE_HEIGHT, IMAGE_MARGIN, IMAGE_STEP_MARGIN, LETTER_ACTIONS,
+    LETTER_GUTTER, PAGE_GUTTER, PICTURE_TILE, PICTURE_TILE_PAD, RADIUS_CARD, RADIUS_CONTROL,
+    READING_WIDTH, ROW_LAMP, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
-use super::rail::{AskText, ImageOpen, Picture, PictureMenu, Unsent, post};
+use super::providers::{quiet, waiting};
+use super::rail::{AskText, ImageOpen, Picture, PictureMenu, SavedCopy, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
-use super::ui::{kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea};
+use super::ui::{
+    kit_link, send_held, set_textarea_value_at_end, text_measured, textarea as kit_textarea,
+};
 use super::words::{ask_words, bead_back_name, bead_sub, remark_color, worker_words};
 use super::{ChoiceDown, ChoiceUp, Footplate, Next, PageDown, PageUp, Previous};
 #[cfg(not(target_os = "macos"))]
 use super::{JumpNewest, JumpOldest};
 use crate::api::{self, Address, BlobRef, Event, Reach};
-use crate::draft::{self, Attachment, Found};
+use crate::draft::{self, Answering, Attachment, Found};
 use crate::model::{
-    self, ArrivalDetail, AskPreview, Entry, EntryContext, Kind, MailPart, MailRows, Model, News,
-    Outcome, Selected, Target, Top,
+    self, ArrivalDetail, AskPreview, CrewLine, Dot, Entry, EntryContext, Kind, MailPart, MailRows,
+    Model, News, Outcome, Selected, Target, Top,
 };
 use crate::save;
 use crate::select;
-use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
+use crate::session;
+use crate::theme::{Palette, TYPE_LABEL, TYPE_META, crew_dot};
 use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
 
-/// How long the person's own mail takes to rise in as it is sent, in
-/// milliseconds: quick, a nod to the press and no more.
-const RISE_MS: u64 = 120;
+/// What stands in a bead's place until it is read: that it is being read, or
+/// why it was not.
+pub(crate) fn bead_unread(model: &Model, bead: &str, palette: Palette) -> Div {
+    match model.bead_notice(bead) {
+        Some(why) => quiet("bead unread", why.to_string(), palette).max_w_full(),
+        None => waiting("bead reading", "Reading the bead.", palette),
+    }
+}
+
+/// What stands in a picture's place while its bytes are on their way.
+fn picture_coming(file: &BlobRef) -> String {
+    format!("image, {}…", model::size(file.bytes))
+}
+
+/// Whether `hash` is one a file of the yard's goes under, hex and nothing
+/// else: Play and Save stand on the row of no other.
+fn names_a_blob(hash: &str) -> bool {
+    !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Why Open saved a mail's file and did not open it: the bytes that came are
+/// not of the type the yard named (`save::holds`).
+const NOT_ITS_TYPE: &str = "not opened: what it holds is not what its type says";
+
+/// What the window says of a file saved at `path`.
+fn saved_to(path: &Path) -> String {
+    format!("saved to {}", path.display())
+}
+
+/// What the window says of a file saved at `path` that Open does not open.
+fn not_opened(path: &Path) -> String {
+    format!("{}, {NOT_ITS_TYPE}", saved_to(path))
+}
+
+/// How far under its place a letter starts as it is sent, in pixels: about
+/// what stands between its bubble's foot and the composer's edge, where the
+/// mail's view ends and cuts it off.
+const RISE_FROM: f32 = 64.;
+
+/// The part of its width and of its height a letter's bubble has yet to grow
+/// as it starts, off its left and its top.
+const RISE_SMALL: (f32, f32) = (0.6, 0.4);
+
+/// The motion of a letter as it is sent, eased out. Each part of the letter
+/// that moves takes it under an id of its own, and all start in the frame
+/// that first draws the letter.
+fn rise() -> Animation {
+    Animation::new(Duration::from_millis(model::RISE_MS)).with_easing(ease_out_quint())
+}
 
 /// How long the yard's mail takes to settle from faint to solid where it
 /// takes a pending one's place, in milliseconds.
 const SETTLE_FADE_MS: u64 = 150;
 
+/// How strong dot `dot` of the three that say a crew member works stands at
+/// `at` of their round, which goes from 0 to 1: each swells and fades once in
+/// the first part of the round, one after another, and rests for what is left.
+/// At 0, where reduced motion holds them, the three rest alike.
+fn working_dot(at: f32, dot: usize) -> f32 {
+    const REST: f32 = 0.4;
+    let along = (at - dot as f32 * 0.2) / 0.5;
+    match (0. ..=1.).contains(&along) {
+        true => REST + (1. - REST) * (along * std::f32::consts::PI).sin(),
+        false => REST,
+    }
+}
+
+/// How often an image is asked for at the most while its fetch fails for a
+/// reason that passes. After the last its line stays until the yard is read
+/// again.
+pub(crate) const PICTURE_ASKS: u32 = 3;
+
 /// The items of the conversation's list that stand before its mail: the
 /// line above the oldest mail, which `talk_conversation` puts first.
 pub(crate) const ROWS_BEFORE_MAIL: usize = 1;
 
-/// Where a conversation is drawn: in the pane, as the Crew view has it, or
+/// Where a conversation is drawn: in the pane, as Chat has it, or
 /// in the column beside Build's line, which takes the list's place. The one
 /// conversation, and the one composer, in either: the column only sizes them
 /// to itself and has the composer ask what to change.
@@ -97,10 +167,6 @@ pub(crate) fn composer_words(
     }
 }
 
-/// The words under the column's head, which say what the conversation is
-/// for there: the drawing's, in the quiet colour.
-pub(crate) const COLUMN_ABOUT: &str = "changes this line from plain words";
-
 /// How often a voice session that stands looks at itself: the state words it
 /// draws from the speaker's queue, the minutes it counts, and whether it has
 /// stood idle too long. The update loop's own timer.
@@ -124,7 +190,19 @@ const YARD_AWAY: &str = "the yard does not answer";
 /// machine, wants the edge's token. The browser's own address of the yard
 /// is what the settings take instead.
 const VIEW_REFUSED: &str =
-    "the web view is behind a login: save the yard's browser address in Yard, Connection";
+    "the web view is behind a login: save the yard's browser address in Config, Connection";
+
+/// What a file's row says: its label, and after its buttons what there is to
+/// say about the web view or the run base. It is no wider than the row, so that
+/// where the pane has no room for it on one line it wraps, and the row is as
+/// high as the lines it draws.
+fn row_sentence(selector: String, said: impl Into<SharedString>, palette: Palette) -> Div {
+    div()
+        .max_w_full()
+        .text_color(palette.faint)
+        .debug_selector(move || selector)
+        .child(said.into())
+}
 
 /// What the composer's one button is, at its bottom right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,32 +236,23 @@ impl Button {
 
 impl Footplate {
     /// Asks the yard for the images shown it was not asked for yet: the
-    /// open conversation's and the open row's expanded cards' notes'.
+    /// open conversation's, the open row's expanded cards' notes', and
+    /// the notes' of the bead in the drawer, which is no open row.
     pub(crate) fn pictures(&mut self, cx: &mut Context<Self>) {
         let Some(model) = self.model.as_ref() else {
             return;
         };
-        let new: Vec<String> = model
-            .images()
+        let mut shown = model.images();
+        for hash in self.drawer.iter().flat_map(|bead| model.note_images(bead)) {
+            if !shown.contains(&hash) {
+                shown.push(hash);
+            }
+        }
+        let new: Vec<String> = shown
             .into_iter()
             .filter(|hash| !self.images.contains_key(*hash))
             .map(str::to_string)
             .collect();
-        for hash in new {
-            self.images.insert(hash.clone(), Picture::Asked);
-            self.ask(
-                cx,
-                {
-                    let hash = hash.clone();
-                    move |client, _| client.blob(&hash)
-                },
-                move |this, answer, cx| {
-                    let picture = Picture::of(&hash, answer);
-                    this.images.insert(hash, picture);
-                    cx.notify();
-                },
-            );
-        }
         // The texts an open card shows in place, read as its pictures are.
         let texts: Vec<String> = model
             .ask_texts()
@@ -191,6 +260,9 @@ impl Footplate {
             .filter(|hash| !self.ask_texts.contains_key(*hash))
             .map(str::to_string)
             .collect();
+        for hash in new {
+            self.fetch_picture(hash, PICTURE_ASKS, cx);
+        }
         for hash in texts {
             self.ask_texts.insert(hash.clone(), AskText::Asked);
             self.ask(
@@ -209,19 +281,68 @@ impl Footplate {
         self.run_probe(cx);
     }
 
+    /// Asks the yard for the image `hash`, `asks` times at the most: where
+    /// the yard or the edge could not answer just then, the line that says
+    /// so stands for [`session::RETRY`] and the image is asked for again.
+    /// An answer that will not change is the last.
+    pub(crate) fn fetch_picture(&mut self, hash: String, asks: u32, cx: &mut Context<Self>) {
+        self.images.insert(hash.clone(), Picture::Asked);
+        self.ask(
+            cx,
+            {
+                let hash = hash.clone();
+                move |client, _| client.blob(&hash)
+            },
+            move |this, answer, cx| {
+                let passes = matches!(&answer, Err(err) if err.passes());
+                let mut picture = Picture::of(&hash, answer);
+                if let Picture::Not { again, .. } = &mut picture
+                    && passes
+                    && asks > 1
+                {
+                    *again = Some(this.picture_again(hash.clone(), asks - 1, cx));
+                }
+                this.images.insert(hash, picture);
+                cx.notify();
+            },
+        );
+    }
+
+    /// The wait after which the image `hash`, whose fetch failed, is asked
+    /// for again. Nothing is asked of a yard that is down: what it did not
+    /// give is asked for when it is read again.
+    fn picture_again(&self, hash: String, asks: u32, cx: &mut Context<Self>) -> Task<()> {
+        let opening = self.opening;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(session::RETRY).await;
+            this.update(cx, |this, cx| {
+                if this.opening == opening
+                    && this.down.is_none()
+                    && matches!(this.images.get(&hash), Some(Picture::Not { .. }))
+                {
+                    this.fetch_picture(hash, asks, cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+    }
+
     /// What the open conversation's composer stands in, as the line its
     /// mail says it was written from: Build's, where the conversation is
-    /// the yardmaster's column beside Build, else the Crew view, whose
+    /// the yardmaster's column beside Build, else Chat, whose
     /// conversation it is.
     pub(crate) fn rail_on(&self) -> String {
         match self.model.as_ref() {
             Some(model) if model.beside() => self.build_on(),
-            _ => model::on_line(&["Crew"]),
+            _ => model::on_line(&["Chat"]),
         }
     }
 
     /// Sends the draft of the open conversation as one mail: what is typed,
     /// and what is attached. A draft with a marked attachment is not sent.
+    /// One that names a letter goes as a reply to it, which the yard takes
+    /// with words alone or with files beside them, and never files alone.
     /// On a card Enter sends the pick with the line's words, or the words
     /// alone.
     pub(crate) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,15 +376,26 @@ impl Footplate {
                 cx,
             );
         }
+        if text.is_empty() && self.drafts.answering(&to).is_some() {
+            return self.notice(draft::REPLY_NEEDS_WORDS.to_string(), cx);
+        }
         // The draft is empty while the mail is on its way, so that Enter
         // again does not send it again.
         let files = self.drafts.take(&to);
+        let answering = self.drafts.answer(&to, None);
+        let target = match &answering {
+            Some(letter) => Target::Reply {
+                name: letter.from.clone(),
+                seq: letter.seq,
+            },
+            None => target,
+        };
         self.set_line_in_window(String::new(), Some(window), cx);
         self.notice(String::new(), cx);
         // Whom it was written to, which in the row of a user of this yard
         // may be a name trusted as them: a refusal names that one.
         let at = match &target {
-            Target::Crew(name) => name.clone(),
+            Target::Crew(name) | Target::Reply { name, .. } => name.clone(),
             Target::Peer { name, peer } => format!("{name}@{peer}"),
         };
         let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
@@ -275,9 +407,10 @@ impl Footplate {
             (true, 1) => "1 file".to_string(),
             (true, n) => format!("{n} files"),
         };
+        let answered = answering.as_ref().map_or(0, |letter| letter.seq);
         let mut pending = 0;
         self.change(cx, |m| {
-            pending = m.pending_mail(&to, &at, &shown);
+            pending = m.pending_mail(&to, &at, &shown, answered);
             Vec::new()
         });
         // The voice session standing in this conversation, if one does: a
@@ -296,12 +429,14 @@ impl Footplate {
             cx,
             move |client, me| match post(client, me, &target, &text, &files, &on) {
                 Ok(blobs) => Ok(files.iter().map(|a| a.id).zip(blobs).collect::<Vec<_>>()),
-                Err((at, why)) => Err(Unsent {
+                Err((at, why, no_replies)) => Err(Box::new(Unsent {
                     text,
                     files,
+                    answering,
                     at,
                     why,
-                }),
+                    no_replies,
+                })),
             },
             move |this, sent, cx| match sent {
                 Ok(sent) => {
@@ -349,9 +484,12 @@ impl Footplate {
                     // come back to the line.
                     this.change_in(session, cx, |m| {
                         m.pending_refused(pending);
+                        if unsent.no_replies {
+                            m.reply_unserved();
+                        }
                         Vec::new()
                     });
-                    this.unsent(&yard, &to, &at, unsent, cx)
+                    this.unsent(&yard, &to, &at, *unsent, cx)
                 }
             },
         );
@@ -414,6 +552,9 @@ impl Footplate {
         }
         self.voices += 1;
         let id = self.voices;
+        // What is typed under a session awaits its answer in the voice: it
+        // answers no letter, and none is named while the session stands.
+        self.answer(&with, None, cx);
         let updates = cx.spawn(async move |this, cx| {
             while let Ok(heard) = fed.recv().await {
                 if this
@@ -445,33 +586,39 @@ impl Footplate {
         // its own. A stamp as old as the window's last frame would end it at
         // its first tick under a desktop that is read by them.
         self.means.frame.set((self.means.now)());
-        self.watch_frames(id, cx);
+        self.watch_frames(
+            move |this| this.voice.as_ref().is_some_and(|talk| talk.id == id),
+            cx,
+        );
+        // What it plays would be heard as the person.
+        self.pause_film(cx);
         cx.notify();
     }
 
     /// Stamps `means.frame` at every frame the window has, for as long as
-    /// session `id` stands: a Wayland compositor tells a client nothing of a
-    /// window out of view, but sends it no frames, and `shown` reads that
-    /// from how long ago the stamp is. Registered anew at each frame, as
-    /// gpui runs each registration once, and by the session's id, so that a
-    /// session that came after another is not stamped twice.
-    fn watch_frames(&self, id: u64, cx: &mut Context<Self>) {
+    /// `stands` says of the voice session or the film it is for: a Wayland
+    /// compositor tells a client nothing of a window out of view, but sends it
+    /// no frames, and `shown` reads that from how long ago the stamp is.
+    /// Registered anew at each frame, as gpui runs each registration once, and
+    /// `stands` goes by an id, so that one that came after another is not
+    /// stamped twice.
+    pub(crate) fn watch_frames(
+        &self,
+        stands: impl Fn(&Footplate) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
         fn stamp(
             window: &Window,
-            id: u64,
+            stands: impl Fn(&Footplate) -> bool + 'static,
             this: WeakEntity<Footplate>,
             frame: Rc<Cell<Instant>>,
             now: Clock,
         ) {
             window.on_next_frame(move |window, cx| {
                 frame.set(now());
-                let standing = this
-                    .read_with(cx, |this, _| {
-                        this.voice.as_ref().is_some_and(|talk| talk.id == id)
-                    })
-                    .unwrap_or(false);
-                if standing {
-                    stamp(window, id, this, frame, now);
+                let standing = this.read_with(cx, |this, _| stands(this));
+                if standing.unwrap_or(false) {
+                    stamp(window, stands, this, frame, now);
                 }
             });
         }
@@ -482,7 +629,7 @@ impl Footplate {
         // starts (the voice shot's) comes with none.
         cx.defer(move |cx| {
             // A window that is closed has no frames to stamp.
-            let _ = handle.update(cx, |_, window, _| stamp(window, id, this, frame, now));
+            let _ = handle.update(cx, |_, window, _| stamp(window, stands, this, frame, now));
         });
     }
 
@@ -609,7 +756,7 @@ impl Footplate {
             move |client, me| {
                 post(client, me, &target, &text, &[], "")
                     .map(|_| ())
-                    .map_err(|(_, why)| why)
+                    .map_err(|(_, why, _)| why)
             },
             move |this, sent, cx| match sent {
                 // It went in the yard it was spoken in, whose model has it
@@ -1065,6 +1212,77 @@ impl Footplate {
         );
     }
 
+    /// The draft for `with` answers `letter` from here on, or none, with its
+    /// words and files as they are. The line that names the letter takes its
+    /// room from the mail, so a view that stands at the newest is put there
+    /// again in the same frame, and one scrolled up is not moved.
+    pub(crate) fn answer(&mut self, with: &str, letter: Option<Answering>, cx: &mut Context<Self>) {
+        self.drafts.answer(with, letter);
+        if self.mail_open() && self.at_bottom() && self.anchor.is_none() {
+            self.mail_to_newest();
+        }
+        cx.notify();
+    }
+
+    /// Whether a voice session stands in the conversation with `with`.
+    pub(crate) fn voiced(&self, with: &str) -> bool {
+        self.voice.as_ref().is_some_and(|talk| talk.with == with)
+    }
+
+    /// Reply was pressed under `letter`: the line answers it, in place of
+    /// the one named before, and has the keys.
+    fn reply(&mut self, letter: Answering, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((with, _)) = self.open() else {
+            return;
+        };
+        self.answer(&with, Some(letter), cx);
+        window.focus(&self.line.focus_handle(cx), cx);
+    }
+
+    /// The line over the box that names the letter the draft for `with`
+    /// answers, one line high: who wrote it and its first words, under the
+    /// rule a quote has, and at its right the control that drops it.
+    fn answering_line(
+        &self,
+        with: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let letter = self.drafts.answering(with)?;
+        let said = match letter.line.is_empty() {
+            true => format!("Reply to {}", letter.from),
+            false => format!("Reply to {} · {}", letter.from, letter.line),
+        };
+        let with = with.to_string();
+        Some(
+            div()
+                .debug_selector(|| "answering".to_string())
+                .pl_2()
+                .border_l_2()
+                .border_color(palette.line)
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .text_color(palette.faint)
+                .child(div().flex_1().min_w_0().truncate().child(said))
+                .child(
+                    KitButton::new("answering close")
+                        .debug_selector(|| "answering close".to_string())
+                        .icon(IconName::Close)
+                        .ghost()
+                        .xsmall()
+                        .text_color(palette.faint)
+                        .accessibility_label("Clear reply")
+                        .tooltip("Clear reply  ·  Esc")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.answer(&with, None, cx);
+                            window.focus(&this.line.focus_handle(cx), cx);
+                        })),
+                ),
+        )
+    }
+
     /// Attaches what was pasted or dropped to the draft for `with`. An
     /// image among it is drawn from the bytes that came.
     pub(crate) fn attach(&mut self, with: &str, found: Found, cx: &mut Context<Self>) -> u64 {
@@ -1301,15 +1519,42 @@ impl Footplate {
     /// pane, which stays as it was, or full width where the window holds
     /// no drawer beside it.
     pub(crate) fn open_bead(&mut self, bead: String, window: &mut Window, cx: &mut Context<Self>) {
-        if !drawer_fits(window.viewport_size().width, f32::from(self.settings.rem())) {
+        if !self.home_open
+            && !drawer_fits(window.viewport_size().width, f32::from(self.settings.rem()))
+        {
             return self.select(Selected::Bead(bead), window, cx);
         }
+        self.show_bead_sidebar(bead, window, cx);
+    }
+
+    /// Work and the line list always preview first, even when the sidebar
+    /// needs to float over a narrow pane.
+    pub(super) fn toggle_bead_sidebar(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.drawer.as_deref() == Some(id) {
+            self.drawer = None;
+            cx.notify();
+            return;
+        }
+        self.show_bead_sidebar(id.to_owned(), window, cx);
+    }
+
+    fn show_bead_sidebar(&mut self, bead: String, window: &mut Window, cx: &mut Context<Self>) {
         // Another bead than the one the drawer shows starts at its top;
         // the same one stays where it stood. One right-side panel shows:
         // the context drawer shuts with it.
         if self.drawer.as_ref() != Some(&bead) {
-            self.drawer_scroll.scroll_to_item(0);
+            self.reset_inspector();
         }
+        if self.home_open || self.line_list_open() {
+            window.focus(&self.focus, cx);
+        }
+        self.leave_main(cx);
+        self.depot_panel = None;
         self.drawer = Some(bead.clone());
         self.context = None;
         self.change(cx, |m| {
@@ -1353,9 +1598,90 @@ impl Footplate {
             name,
             said: String::new(),
             back,
+            among: Rc::default(),
+            at: 0,
         });
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Opens an ask's picture as [`Footplate::open_image`] does, with the
+    /// ask's others, `pictures`, a step away.
+    pub(crate) fn open_ask_image(
+        &mut self,
+        file: &BlobRef,
+        pictures: Rc<[BlobRef]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_image(file.hash.clone(), file.bytes, file.name.clone(), window, cx);
+        if let Some(open) = self.image_open.as_mut()
+            && let Some(at) = pictures.iter().position(|f| f.hash == file.hash)
+        {
+            open.at = at;
+            open.among = pictures;
+        }
+    }
+
+    /// Steps the image open over the window to the ask's next picture, or
+    /// the one before; at the ends, and with one that opened alone, nothing.
+    pub(crate) fn step_image(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.image_open.as_mut().is_some_and(|o| o.step(forward)) {
+            cx.notify();
+        }
+    }
+
+    /// The button at one side of an image that steps, which shows the
+    /// picture after it (`forward`) or before, and takes no press where none
+    /// is. A press there shuts nothing.
+    fn image_step(
+        &self,
+        open: &ImageOpen,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (id, icon, tip, end) = match forward {
+            true => (
+                "image next",
+                IconName::ChevronRight,
+                "Next  ·  →",
+                open.at + 1 == open.among.len(),
+            ),
+            false => (
+                "image previous",
+                IconName::ChevronLeft,
+                "Previous  ·  ←",
+                open.at == 0,
+            ),
+        };
+        div()
+            .absolute()
+            .top(px(0.))
+            .bottom(px(0.))
+            .map(|el| match forward {
+                true => el.right(rems(0.75)),
+                false => el.left(rems(0.75)),
+            })
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .id(SharedString::from(format!("{id} side")))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        KitButton::new(id)
+                            .outline()
+                            .icon(icon)
+                            .tooltip(tip)
+                            .tab_stop(false)
+                            .disabled(end)
+                            .debug_selector(move || id.to_string())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.step_image(forward, cx)
+                            })),
+                    ),
+            )
     }
 
     /// Shuts the image shown over the window, and the focus goes back
@@ -1379,7 +1705,9 @@ impl Footplate {
     /// window holds, with no second fetch; while they are not there
     /// yet the line, as the thumbnail shows it, and no Save, which has
     /// nothing to write. What a save said stands at the foot, since the
-    /// panes the window's notice is drawn in are under the backdrop.
+    /// panes the window's notice is drawn in are under the backdrop. One of
+    /// an ask's pictures has a button at each side that steps to the others,
+    /// as the arrows do, and its place among them beside the Save.
     pub(crate) fn image_layer(
         &self,
         open: &ImageOpen,
@@ -1411,6 +1739,10 @@ impl Footplate {
                     .filter(|(w, h)| *w > 0. && *h > 0.)
                     .map(|(w, h)| {
                         let margin = f32::from(window.rem_size()) * IMAGE_MARGIN;
+                        let margin = match open.steps() {
+                            true => margin.max(IMAGE_STEP_MARGIN),
+                            false => margin,
+                        };
                         let avail = window.viewport_size();
                         let scale = ((f32::from(avail.width) - 2. * margin) / w)
                             .min((f32::from(avail.height) - 2. * margin) / h)
@@ -1443,7 +1775,7 @@ impl Footplate {
                     })
                     .into_any_element()
             }
-            Some(Picture::Not(why)) => {
+            Some(Picture::Not { why, .. }) => {
                 let why = why.clone();
                 div()
                     .id(SharedString::from(format!("image line {hash}")))
@@ -1480,6 +1812,10 @@ impl Footplate {
             .justify_center()
             .on_click(cx.listener(|this, _, window, cx| this.shut_image(window, cx)))
             .child(shown)
+            .when(open.steps(), |el| {
+                el.child(self.image_step(open, false, cx))
+                    .child(self.image_step(open, true, cx))
+            })
             .child(
                 div()
                     .absolute()
@@ -1488,6 +1824,16 @@ impl Footplate {
                     .flex()
                     .items_center()
                     .gap_3()
+                    .when(open.steps(), |row| {
+                        let place = format!("{} of {}", open.at + 1, open.among.len());
+                        row.child(
+                            div()
+                                .debug_selector(|| "image place".to_string())
+                                .text_sm()
+                                .text_color(white())
+                                .child(text_measured("image place", place)),
+                        )
+                    })
                     // The kit's secondary button: bordered, one verb, 32
                     // high. A click saves and shuts nothing.
                     .when(saveable, |row| {
@@ -1650,14 +1996,37 @@ impl Footplate {
     /// the save goes on every way the window reaches a yard, the edge too,
     /// with or without a web view; they are written off the window's
     /// thread. What came of it is the window's notice.
-    pub(crate) fn save_file(&mut self, file: &BlobRef, cx: &mut Context<Self>) {
+    ///
+    /// With `open` the system opens the file once it is written: a film in
+    /// its player, or a mail's document or picture (`save::opens`), and that
+    /// one only where its bytes are what its type says. The name picks the
+    /// program the system starts, so a film's that does not end in `.mp4`
+    /// gives way to the hash. The fetch of a file that may be opened and where
+    /// it went are kept in `copies`, but not those of a Save under another
+    /// ending, or of other bytes, which Play and Open must not open.
+    pub(crate) fn save_file(&mut self, file: &BlobRef, open: bool, cx: &mut Context<Self>) {
         let Some(dir) = self.means.downloads.clone() else {
             return self.notice(
                 "not saved: this machine names no Downloads folder".to_string(),
                 cx,
             );
         };
-        let name = save::file_name(&file.name, &file.hash, save::extension(&file.kind));
+        let ext = save::extension(&file.kind);
+        let mut name = save::file_name(&file.name, &file.hash, ext);
+        let film = model::is_film(file);
+        if open && film && !save::is_mp4(Path::new(&name)) {
+            name = save::file_name("", &file.hash, ext);
+        }
+        let opens = match film {
+            true => save::is_mp4(Path::new(&name)),
+            false => save::opens(&file.kind, &name),
+        };
+        let copy = opens.then(|| file.hash.clone());
+        let kind = file.kind.clone();
+        if let Some(hash) = &copy {
+            self.copies.insert(hash.clone(), SavedCopy::Fetching);
+            cx.notify();
+        }
         self.ask(
             cx,
             {
@@ -1668,13 +2037,11 @@ impl Footplate {
                 let bytes = match answer {
                     Ok(Some(bytes)) => bytes,
                     Ok(None) => {
-                        return this.notice(
-                            "not saved: the yard no longer holds this file".to_string(),
-                            cx,
-                        );
+                        return this.not_saved(copy, "the yard no longer holds this file", cx);
                     }
-                    Err(err) => return this.notice(format!("not saved: {err}"), cx),
+                    Err(err) => return this.not_saved(copy, err, cx),
                 };
+                let held = film || save::holds(&kind, &bytes);
                 cx.spawn(async move |this, cx| {
                     let saved = cx
                         .background_executor()
@@ -1684,8 +2051,26 @@ impl Footplate {
                         })
                         .await;
                     this.update(cx, |this, cx| match saved {
-                        Ok(path) => this.done(format!("saved to {}", path.display()), cx),
-                        Err(err) => this.notice(format!("not saved: {err}"), cx),
+                        Ok(path) => {
+                            if !held {
+                                match open {
+                                    true => this.notice(not_opened(&path), cx),
+                                    false => this.done(saved_to(&path), cx),
+                                }
+                                if let Some(hash) = copy {
+                                    this.copies.insert(hash, SavedCopy::NotOpened(path));
+                                }
+                                return;
+                            }
+                            this.done(saved_to(&path), cx);
+                            if let Some(hash) = copy {
+                                if open {
+                                    this.open_copy(&path, cx);
+                                }
+                                this.copies.insert(hash, SavedCopy::Saved(path));
+                            }
+                        }
+                        Err(err) => this.not_saved(copy, err, cx),
                     })
                     .ok();
                 })
@@ -1694,24 +2079,133 @@ impl Footplate {
         );
     }
 
+    /// Says why a file was not saved, and has its row offer Play or Open again.
+    fn not_saved(
+        &mut self,
+        copy: Option<String>,
+        why: impl std::fmt::Display,
+        cx: &mut Context<Self>,
+    ) {
+        self.forget_copy(copy);
+        self.notice(format!("not saved: {why}"), cx);
+    }
+
+    /// Drops what `copies` holds of the file `copy`, where it is one that Play
+    /// or Open could open.
+    fn forget_copy(&mut self, copy: Option<String>) {
+        if let Some(hash) = copy {
+            self.copies.remove(&hash);
+        }
+    }
+
+    /// Has the system open a film that does not play here, or a mail's file:
+    /// the copy that was saved of it, while a file stands there, else one
+    /// saved now. A press while it is fetched does nothing.
+    pub(crate) fn open_file(&mut self, file: &BlobRef, cx: &mut Context<Self>) {
+        match self.copies.get(&file.hash) {
+            Some(SavedCopy::Fetching) => {}
+            Some(SavedCopy::Saved(path)) if path.is_file() => self.open_copy(path, cx),
+            Some(SavedCopy::NotOpened(path)) if path.is_file() => self.notice(not_opened(path), cx),
+            _ => self.save_file(file, true, cx),
+        }
+    }
+
+    /// Hands the saved copy at `path` to the system, which opens it in the
+    /// program it has for its name.
+    fn open_copy(&self, path: &Path, cx: &mut App) {
+        (self.means.open)(&file_url(&path.to_string_lossy(), cfg!(windows)), cx);
+    }
+
+    /// Play on a film's row, which stands whatever the web view says, as
+    /// Save does, and for the same hashes; none on any other file's. The film
+    /// fills the window ([`Footplate::play_film`]).
+    fn play_link(
+        &self,
+        file: &BlobRef,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !model::is_film(file) {
+            return None;
+        }
+        self.copy_link(
+            "play",
+            "Play",
+            file,
+            palette,
+            cx,
+            |this, file, window, cx| this.play_film(file, false, window, cx),
+        )
+    }
+
+    /// Open on the row of a mail's file, where the type and the name together
+    /// say that it is a document or a picture that runs nothing
+    /// (`save::opens`); none on any other, which has Save alone. The name is
+    /// the one the file is saved under, so a path the sender put in it is gone
+    /// before it is judged.
+    fn open_link(
+        &self,
+        file: &BlobRef,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let name = save::file_name(&file.name, &file.hash, save::extension(&file.kind));
+        if !save::opens(&file.kind, &name) {
+            return None;
+        }
+        self.copy_link("open", "Open", file, palette, cx, |this, file, _, cx| {
+            this.open_file(file, cx)
+        })
+    }
+
+    /// The link `word` that opens `file` by `open`, or that a copy of it is
+    /// being fetched for the system to open; none for a hash that is no hex,
+    /// which names no file of the yard's.
+    fn copy_link(
+        &self,
+        what: &str,
+        word: &'static str,
+        file: &BlobRef,
+        palette: Palette,
+        cx: &mut Context<Self>,
+        open: fn(&mut Self, &BlobRef, &mut Window, &mut Context<Self>),
+    ) -> Option<AnyElement> {
+        if !names_a_blob(&file.hash) {
+            return None;
+        }
+        let id = format!("file {what} {}", file.hash);
+        if self.copies.get(&file.hash) == Some(&SavedCopy::Fetching) {
+            // At the size of the link whose place it takes.
+            let fetching = waiting(id, "Fetching…", palette).flex_none().text_sm();
+            return Some(fetching.into_any_element());
+        }
+        let file = file.clone();
+        Some(
+            kit_link(id, word)
+                .text_sm()
+                .on_click(cx.listener(move |this, _, window, cx| open(this, &file, window, cx)))
+                .into_any_element(),
+        )
+    }
+
     /// Save on a page's or a file's row, which takes the file's bytes from
     /// the yard and so stands whatever the web view says; none for a hash
     /// that is no hex, which names no file of the yard's.
-    fn save_link(
+    pub(crate) fn save_link(
         &self,
         what: &str,
         file: &BlobRef,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
+    ) -> Option<Link> {
         let hash = &file.hash;
-        if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !names_a_blob(hash) {
             return None;
         }
         let file = file.clone();
         Some(
             kit_link(format!("{what} save {hash}"), "Save")
                 .text_sm()
-                .on_click(cx.listener(move |this, _, _, cx| this.save_file(&file, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.save_file(&file, false, cx))),
         )
     }
 
@@ -1730,13 +2224,58 @@ impl Footplate {
         }
     }
 
-    /// A file of a mail or of a note: an image, a page's row, a file's
-    /// row, or the line that says why there is none. A click on the image
-    /// shows it full size over the window, from the bytes the window
-    /// holds; `note` says it is a note's, whose page carries run beside
-    /// Open. Where `quiet`, a page's or a file's row keeps its label
-    /// without the web view sentence, which the note says once under
-    /// its files.
+    /// A file of a mail that is no picture ([`Footplate::picture_tile`] draws
+    /// those): the line that says why the yard did not take it, as a note's is
+    /// drawn (`picture`), and a page or any other file as a row with its size, Play where it is a film, Open where the system
+    /// may be asked to open it (`open_link`), and Save. No web view is in it:
+    /// the view serves a mail's file to nobody but the person it acts as, in a
+    /// browser signed in to it, and this window cannot tell whether the browser
+    /// is, so an address of the view could answer "not found".
+    fn mail_file(
+        &self,
+        file: &BlobRef,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        if !file.not_taken.is_empty() {
+            return self
+                .picture(file, false, false, palette, cx)
+                .into_any_element();
+        }
+        let what = match model::is_page(file) {
+            true => "page",
+            false => "file",
+        };
+        let label = match file.name.is_empty() {
+            false => format!("{}, {}", file.name, model::size(file.bytes)),
+            true => format!("{what}, {}", model::size(file.bytes)),
+        };
+        let hash = file.hash.clone();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .debug_selector(move || format!("{what} row {hash}"))
+            .child(row_sentence(
+                format!("{what} label {}", file.hash),
+                label,
+                palette,
+            ))
+            .children(self.play_link(file, palette, cx))
+            .children(self.open_link(file, palette, cx))
+            .children(self.save_link(what, file, cx))
+            .children(self.film_why(file, palette))
+            .into_any_element()
+    }
+
+    /// A file of a note, an ask or a hook delivery: an image, a page's row,
+    /// a file's row, or the line that says why there is none. A click on the
+    /// image shows it full size over the window, from the bytes the window
+    /// holds; `note` says its page carries run beside Open. Where `quiet`, a
+    /// page's or a file's row keeps its label without the web view sentence,
+    /// which the note says once under its files.
     pub(crate) fn picture(
         &self,
         file: &BlobRef,
@@ -1769,66 +2308,154 @@ impl Footplate {
                     .with_fallback(move || {
                         line("an image footplate cannot draw".to_string()).into_any_element()
                     });
-                // A click shows it full size over the window, from the
-                // bytes the window holds: no second fetch, and no
-                // browser. The press takes no focus: the window holds
-                // the keys once it shows, and the focus goes back where
-                // the click found it when it shuts. A right press opens
-                // the menu that saves it, and takes no focus either; it
-                // is no click, so it opens nothing full size.
-                let hash = file.hash.clone();
-                let bytes = file.bytes;
-                let name = file.name.clone();
-                shown
-                    .id(SharedString::from(format!("image open {hash}")))
-                    .debug_selector({
-                        let hash = hash.clone();
-                        move || format!("image open {hash}")
-                    })
-                    .cursor_pointer()
-                    .tooltip(|window, cx| Tooltip::new("Open").build(window, cx))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_mouse_down(MouseButton::Right, {
-                        let (hash, name) = (hash.clone(), name.clone());
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            window.prevent_default();
-                            this.open_picture_menu(hash.clone(), name.clone(), event.position, cx)
-                        })
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_image(hash.clone(), bytes, name.clone(), window, cx)
-                    }))
-                    .into_any_element()
-            }
-            Some(Picture::Not(why)) => line(why.clone()).into_any_element(),
-            // The bytes are not there yet: a click opens the overlay all
-            // the same, with this line, and the image shows when they
-            // come.
-            Some(Picture::Asked) | None => {
-                let hash = file.hash.clone();
-                let bytes = file.bytes;
-                let name = file.name.clone();
-                let text = format!("image, {}…", model::size(file.bytes));
+                // In a box of its own: a picture a narrow pane makes smaller
+                // is lower than IMAGE_HEIGHT, and a column that holds it with
+                // no box keeps room for all of that height under its last row.
                 div()
-                    .h(px(IMAGE_HEIGHT))
-                    .id(SharedString::from(format!("image open {hash}")))
-                    .debug_selector({
-                        let hash = hash.clone();
-                        move || format!("image open {hash}")
-                    })
-                    .cursor_pointer()
-                    .tooltip(|window, cx| Tooltip::new("Open").build(window, cx))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_image(hash.clone(), bytes, name.clone(), window, cx)
-                    }))
-                    .child(line(text))
+                    .child(self.opens_picture(shown, file, cx))
                     .into_any_element()
             }
+            Some(Picture::Not { why, .. }) => line(why.clone()).into_any_element(),
+            Some(Picture::Asked) | None => self
+                .opens_picture(
+                    div().h(px(IMAGE_HEIGHT)).child(line(picture_coming(file))),
+                    file,
+                    cx,
+                )
+                .into_any_element(),
         }
     }
 
-    /// A page of a mail or of a note: a row with its size, and Open
+    /// The presses of a picture small in the window, on `el`, which draws it
+    /// or says that it is on its way. A click shows it full size over the
+    /// window, from the bytes the window holds: no second fetch, and no
+    /// browser. While the bytes are not there yet a click opens the overlay
+    /// all the same, with a line in the picture's place, and the picture shows
+    /// when they come. The press takes no focus: the window holds the keys once
+    /// it shows, and the focus goes back where the click found it when it
+    /// shuts. A right press on a picture that is here opens the menu that
+    /// saves it, and takes no focus either; it is no click, so it opens
+    /// nothing full size.
+    fn opens_picture<E: Element + InteractiveElement + Styled>(
+        &self,
+        el: E,
+        file: &BlobRef,
+        cx: &mut Context<Self>,
+    ) -> Stateful<E> {
+        let (hash, bytes, name) = (file.hash.clone(), file.bytes, file.name.clone());
+        let here = matches!(self.images.get(&file.hash), Some(Picture::Here(_)));
+        el.id(SharedString::from(format!("image open {hash}")))
+            .debug_selector({
+                let hash = hash.clone();
+                move || format!("image open {hash}")
+            })
+            .cursor_pointer()
+            .tooltip(|window, cx| Tooltip::new("Open").build(window, cx))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .when(here, |el| {
+                let (hash, name) = (hash.clone(), name.clone());
+                el.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        this.open_picture_menu(hash.clone(), name.clone(), event.position, cx)
+                    }),
+                )
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_image(hash.clone(), bytes, name.clone(), window, cx)
+            }))
+    }
+
+    /// A picture of a mail, in a square tile of the one size: whole inside it,
+    /// never cropped nor stretched nor larger than its own size, on the side
+    /// ground, or the window's in the person's own bubble (`mine`), whose own
+    /// ground the side one is in the light look. The tile stands before its
+    /// picture does, and where footplate cannot draw it. One the yard did not
+    /// give has its line in the tile's place.
+    fn picture_tile(
+        &self,
+        file: &BlobRef,
+        mine: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let said = move |text: String| {
+            div()
+                .text_xs()
+                .text_center()
+                .text_color(palette.faint)
+                .child(text)
+        };
+        let tile = div()
+            .flex_none()
+            .size(px(PICTURE_TILE))
+            .p(px(PICTURE_TILE_PAD))
+            .rounded(px(RADIUS_CONTROL))
+            .bg(match mine {
+                true => palette.ground,
+                false => palette.side,
+            })
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center();
+        let tile = match self.images.get(&file.hash) {
+            Some(Picture::Not { why, .. }) => tile.child(said(why.clone())),
+            Some(Picture::Here(image)) => tile.child(
+                img(image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::ScaleDown)
+                    .with_fallback(move || {
+                        said("an image footplate cannot draw".to_string()).into_any_element()
+                    }),
+            ),
+            Some(Picture::Asked) | None => tile.child(said(picture_coming(file))),
+        };
+        self.opens_picture(tile, file, cx).into_any_element()
+    }
+
+    /// The files of a mail: its pictures first, as a row of tiles that wraps
+    /// where the letter has no room for one more, then each other file, and
+    /// each picture the yard did not take, on a line of its own.
+    fn mail_files(
+        &self,
+        files: &[BlobRef],
+        mine: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (pictures, others): (Vec<&BlobRef>, Vec<&BlobRef>) = files
+            .iter()
+            .partition(|file| file.not_taken.is_empty() && model::is_image(file));
+        let mut out = Vec::new();
+        if !pictures.is_empty() {
+            let tiles: Vec<AnyElement> = pictures
+                .into_iter()
+                .map(|file| self.picture_tile(file, mine, palette, cx))
+                .collect();
+            out.push(
+                div()
+                    .pt_1()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(tiles)
+                    .into_any_element(),
+            );
+        }
+        for file in others {
+            out.push(
+                div()
+                    .pt_1()
+                    .child(self.mail_file(file, palette, cx))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    /// A page of a note: a row with its size, and Open
     /// in the browser, through the yard's web view, with run beside it
     /// for a note's, through the run base, and Save, which takes the
     /// bytes from the yard and so stands whatever the view says, but
@@ -1838,8 +2465,7 @@ impl Footplate {
     /// opening nowhere; where it answers a login the browser cannot pass
     /// the row says it is behind one, and that the yard's browser address
     /// is what to save; where the sandbox origin does not answer the row
-    /// says so beside Open. A mail's page is the row without run, since
-    /// the sandbox origin serves no mail's bytes, and that stays. Where
+    /// says so beside Open. Without `note` the row has no run. Where
     /// `quiet`, the row keeps its label (and run) without the view
     /// sentence, which the note says once under its files.
     pub(crate) fn page_row(
@@ -1863,20 +2489,18 @@ impl Footplate {
                 let hash = hash.clone();
                 move || format!("page row {hash}")
             });
-        let label = div()
-            .text_color(palette.faint)
-            .child(format!("page, {}", model::size(file.bytes)));
+        let label = row_sentence(
+            format!("page label {hash}"),
+            format!("page, {}", model::size(file.bytes)),
+            palette,
+        );
         let Some(base) = self.view_base() else {
             let row = row.child(label).children(save).when(!quiet, |row| {
-                row.child(
-                    div()
-                        .text_color(palette.faint)
-                        .debug_selector({
-                            let hash = hash.clone();
-                            move || format!("page unset {hash}")
-                        })
-                        .child("this yard's web view is not set: set it in Yard, Connection"),
-                )
+                row.child(row_sentence(
+                    format!("page unset {hash}"),
+                    "this yard's web view is not set: set it in Config, Connection",
+                    palette,
+                ))
             });
             // A note's page can still run through an explicitly set run
             // base when this yard has no web view. The run base is a
@@ -1898,14 +2522,11 @@ impl Footplate {
                     .into_any_element()
                 }
                 (_, Some(Reach::Down | Reach::Refused)) => row
-                    .child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector(move || format!("page run down {hash}"))
-                            .child(
-                                "run is not reached: update the yard's yardr, or set the run base",
-                            ),
-                    )
+                    .child(row_sentence(
+                        format!("page run down {hash}"),
+                        "run is not reached: update the yard's yardr, or set the run base",
+                        palette,
+                    ))
                     .into_any_element(),
                 _ => row.into_any_element(),
             };
@@ -1930,8 +2551,6 @@ impl Footplate {
                             .on_click(move |_, _, cx| (open)(&url, cx)),
                     )
                     .children(save);
-                // No run for a mail's page: the sandbox origin
-                // serves no mail's bytes, and that stays.
                 if !note {
                     return row.into_any_element();
                 }
@@ -1954,12 +2573,11 @@ impl Footplate {
                         .into_any_element()
                     }
                     (_, Some(Reach::Down | Reach::Refused)) => row
-                        .child(
-                            div()
-                                .text_color(palette.faint)
-                                .debug_selector(move || format!("page run down {hash}"))
-                                .child("run is not reached: update the yard's yardr, or set the run base"),
-                        )
+                        .child(row_sentence(
+                            format!("page run down {hash}"),
+                            "run is not reached: update the yard's yardr, or set the run base",
+                            palette,
+                        ))
                         .into_any_element(),
                     _ => row.into_any_element(),
                 }
@@ -1968,47 +2586,39 @@ impl Footplate {
                 .child(label)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("page refused {hash}")
-                            })
-                            .child(VIEW_REFUSED),
-                    )
+                    row.child(row_sentence(
+                        format!("page refused {hash}"),
+                        VIEW_REFUSED,
+                        palette,
+                    ))
                 })
                 .into_any_element(),
             Some(Reach::Down) => row
                 .child(label)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("page start {hash}")
-                            })
-                            .child("the web view is not reached: start it with yardr web start"),
-                    )
+                    row.child(row_sentence(
+                        format!("page start {hash}"),
+                        "the web view is not reached: start it with yardr web start",
+                        palette,
+                    ))
                 })
                 .into_any_element(),
             None => row
-                .child(
-                    div()
-                        .text_color(palette.faint)
-                        .child(format!("page, {}…", model::size(file.bytes))),
-                )
+                .child(row_sentence(
+                    format!("page label {hash}"),
+                    format!("page, {}…", model::size(file.bytes)),
+                    palette,
+                ))
                 .into_any_element(),
         }
     }
 
-    /// A file of a mail or of a note, neither an image nor a page: a row
-    /// with its name and its size, Open in the browser, through the
-    /// yard's web view, under the name the browser saves it as, and Save,
-    /// which takes the bytes from the yard and so stands in every state of
-    /// the view but the first, while it is asked. Where the
+    /// A file of a note, neither an image nor a page: a row
+    /// with its name and its size, Play where it is a film, Open in the
+    /// browser, through the yard's web view, under the name the browser
+    /// saves it as, and Save. Play and Save take the bytes from the yard and
+    /// so stand in every state of the view, also while it is asked. Where the
     /// yard has no view the row says it is not set, with the way to set
     /// it; where the view does not answer the row says how to start it
     /// instead of opening nowhere, and where it answers a login the browser
@@ -2024,7 +2634,9 @@ impl Footplate {
     ) -> impl IntoElement + use<> {
         self.rows_shown.set(true);
         let hash = file.hash.clone();
+        let play = self.play_link(file, palette, cx);
         let save = self.save_link("file", file, cx);
+        let why = self.film_why(file, palette);
         let row = div()
             .flex()
             .flex_wrap()
@@ -2039,22 +2651,20 @@ impl Footplate {
             false => format!("{}, {}", file.name, model::size(file.bytes)),
             true => format!("file, {}", model::size(file.bytes)),
         };
-        let label = div().text_color(palette.faint).child(label);
+        let label = row_sentence(format!("file label {hash}"), label, palette);
         let Some(base) = self.view_base() else {
             return row
                 .child(label)
+                .children(play)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("file unset {hash}")
-                            })
-                            .child("this yard's web view is not set: set it in Yard, Connection"),
-                    )
+                    row.child(row_sentence(
+                        format!("file unset {hash}"),
+                        "this yard's web view is not set: set it in Config, Connection",
+                        palette,
+                    ))
                 })
+                .children(why)
                 .into_any_element();
         };
         match self.view_up_now() {
@@ -2066,54 +2676,55 @@ impl Footplate {
                     .expect("the web view answered at this address")
                     .file_url(&file.hash, &file.name)
                 else {
-                    return row.child(label).into_any_element();
+                    return row.child(label).children(why).into_any_element();
                 };
                 let open = self.means.open.clone();
                 row.child(label)
+                    .children(play)
                     .child(
                         kit_link(format!("file open {hash}"), "Open")
                             .text_sm()
                             .on_click(move |_, _, cx| (open)(&url, cx)),
                     )
                     .children(save)
+                    .children(why)
                     .into_any_element()
             }
             Some(Reach::Refused) => row
                 .child(label)
+                .children(play)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("file refused {hash}")
-                            })
-                            .child(VIEW_REFUSED),
-                    )
+                    row.child(row_sentence(
+                        format!("file refused {hash}"),
+                        VIEW_REFUSED,
+                        palette,
+                    ))
                 })
+                .children(why)
                 .into_any_element(),
             Some(Reach::Down) => row
                 .child(label)
+                .children(play)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("file start {hash}")
-                            })
-                            .child("the web view is not reached: start it with yardr web start"),
-                    )
+                    row.child(row_sentence(
+                        format!("file start {hash}"),
+                        "the web view is not reached: start it with yardr web start",
+                        palette,
+                    ))
                 })
+                .children(why)
                 .into_any_element(),
             None => {
                 let pending = match file.name.is_empty() {
                     false => format!("{}, {}…", file.name, model::size(file.bytes)),
                     true => format!("file, {}…", model::size(file.bytes)),
                 };
-                row.child(div().text_color(palette.faint).child(pending))
+                row.child(row_sentence(format!("file label {hash}"), pending, palette))
+                    .children(play)
+                    .children(save)
+                    .children(why)
                     .into_any_element()
             }
         }
@@ -2148,11 +2759,11 @@ impl Footplate {
         let refused = !unset && self.view_up_now() == Some(Reach::Refused);
         let words = match (unset, refused) {
             (true, _) => format!(
-                "this yard's web view is not set: set it in Yard, Connection, \"web view of {}\"",
+                "this yard's web view is not set: set it in Config, Connection, \"web view of {}\"",
                 self.yard
             ),
             (false, true) => format!(
-                "the web view is behind a login: save the yard's browser address in Yard, Connection, \"web view of {}\"",
+                "the web view is behind a login: save the yard's browser address in Config, Connection, \"web view of {}\"",
                 self.yard
             ),
             (false, false) => {
@@ -2278,7 +2889,9 @@ impl Footplate {
         self.react_hover.is_some_and(|(at, _)| at == seq)
             && self.switching.is_none()
             && self.image_open.is_none()
+            && !self.film_fills()
             && self.screen_open.is_none()
+            && !self.editor_open()
             && self.about.is_none()
             && !self.show_keys
     }
@@ -2393,22 +3006,27 @@ impl Footplate {
                     ),
                 ))
             })
-            .children(entry.files.iter().map(|file| {
-                div()
-                    .pt_1()
-                    .child(self.picture(file, false, false, palette, cx))
-            }));
+            .children(self.mail_files(&entry.files, mine, palette, cx));
         // The person's own in a bubble at the right; another's as it is.
         let letter = match mine {
             true => div().w_full().flex().flex_col().items_end().child(
                 div()
                     .debug_selector(|| format!("bubble {seq}"))
-                    .max_w(relative(0.75))
+                    .max_w(relative(BUBBLE_SHARE))
+                    .relative()
                     .px_4()
                     .py_2()
-                    .rounded(px(RADIUS_CARD + 6.))
-                    .bg(palette.hover)
-                    .child(words),
+                    .child(self.bubble_ground(seq, entry.rising, palette))
+                    .child(match entry.rising {
+                        // The words come once the ground is about there, so
+                        // that none stands outside it.
+                        Some(sent) => words
+                            .with_animation(("rise words", sent), rise(), |el, done| {
+                                el.opacity(((done - 0.9) * 10.).max(0.))
+                            })
+                            .into_any_element(),
+                        None => words.into_any_element(),
+                    }),
             ),
             false => div().w_full().child(words),
         };
@@ -2417,8 +3035,10 @@ impl Footplate {
             .iter()
             .map(|ask| self.inline_ask(seq, ask, palette, cx))
             .collect();
+        // Under the seq it was sent under while it is on its way up, as the
+        // breath and the motion below are, so that they go on.
         let body = div()
-            .id(("body", seq))
+            .id(("body", entry.rising.unwrap_or(seq)))
             .relative()
             .w_full()
             .flex()
@@ -2443,50 +3063,94 @@ impl Footplate {
                 )
             })
             .child(actions)
-            // A mail on its way rises in, quickly, then breathes, faint,
-            // until the yard's own takes its place, which settles from faint
-            // to solid. Nothing else moves: only what the person just did.
-            .map(|el| match (entry.pending, entry.settled) {
-                (true, _) => div()
-                    .w_full()
-                    .relative()
-                    .child(
-                        el.with_animation(
+            // A mail on its way breathes, faint, until the yard's own takes
+            // its place, which settles from faint to solid. One that comes
+            // while the letter is on its way up fades in under the breath's
+            // own id, over what is left of the motion: gpui keeps an
+            // animation's start by the ids it stands under, so another id
+            // here would have the bubble grow a second time.
+            .map(|el| {
+                let fade =
+                    |ms| Animation::new(Duration::from_millis(ms)).with_easing(ease_out_quint());
+                let settled = |done: f32| 0.5 + 0.5 * done;
+                match (entry.pending, entry.rising, entry.settled) {
+                    (true, _, _) => el
+                        .with_animation(
                             ("pending", seq),
                             Animation::new(Duration::from_millis(1600))
                                 .repeat()
                                 .with_easing(pulsating_between(0.35, 0.65)),
                             |el, opacity| el.opacity(opacity),
-                        ),
-                    )
-                    .with_animation(
-                        ("rise", seq),
-                        Animation::new(Duration::from_millis(RISE_MS))
-                            .with_easing(ease_out_quint()),
-                        |el, done| el.top(px(8. * (1. - done))).opacity(done),
-                    )
-                    .into_any_element(),
-                (false, true) => el
-                    .with_animation(
-                        ("settle", seq),
-                        Animation::new(Duration::from_millis(SETTLE_FADE_MS))
-                            .with_easing(ease_out_quint()),
-                        |el, done| el.opacity(0.5 + 0.5 * done),
-                    )
-                    .into_any_element(),
-                (false, false) => el.into_any_element(),
+                        )
+                        .into_any_element(),
+                    (false, Some(sent), _) => el
+                        .with_animation(("pending", sent), fade(model::RISE_MS), move |el, done| {
+                            el.opacity(settled(done))
+                        })
+                        .into_any_element(),
+                    (false, None, true) => el
+                        .with_animation(("settle", seq), fade(SETTLE_FADE_MS), move |el, done| {
+                            el.opacity(settled(done))
+                        })
+                        .into_any_element(),
+                    (false, None, false) => el.into_any_element(),
+                }
             })
+            // As it is sent it comes up from the composer into its place,
+            // once, whichever of the two stands there by then: only what the
+            // person just did moves. Its room is there from the first frame,
+            // so nothing else does. The wrap stays while the mail is on its
+            // way, under the one id, so that its breath is not begun again.
+            .map(|el| {
+                let wrap = div().w_full().relative();
+                match entry.rising {
+                    Some(sent) => wrap
+                        .child(el)
+                        .with_animation(("rise", sent), rise(), |el, done| {
+                            el.top(px(RISE_FROM * (1. - done))).opacity(done)
+                        })
+                        .into_any_element(),
+                    None if entry.pending => wrap.id(("rise", seq)).child(el).into_any_element(),
+                    None => el,
+                }
+            })
+    }
+
+    /// The ground of the person's bubble, under its words: the whole of the
+    /// bubble, or, as the letter is sent (`rising`), a small part at its
+    /// bottom right, by the composer, that grows to it.
+    fn bubble_ground(&self, seq: u64, rising: Option<u64>, palette: Palette) -> AnyElement {
+        let ground = div()
+            .debug_selector(|| format!("ground {seq}"))
+            .absolute()
+            .inset_0()
+            .rounded(px(RADIUS_CARD + 6.))
+            .bg(palette.hover);
+        match rising {
+            Some(sent) => ground
+                .with_animation(("rise ground", sent), rise(), |el, done| {
+                    let (left, top) = RISE_SMALL;
+                    el.left(relative(left * (1. - done)))
+                        .top(relative(top * (1. - done)))
+                })
+                .into_any_element(),
+            None => ground.into_any_element(),
+        }
     }
 
     /// The row under a letter: its room always kept, so that nothing moves
     /// as it shows. While the pointer is on the letter, left to right: Copy,
-    /// which copies the letter's words; a thumb up and a thumb down on
-    /// another's letter, the yard's 👍 and 👎, the one the person gave
+    /// which copies the letter's words; Reply, which has the line below answer
+    /// it, where the model offers one ([`Model::offers_reply`]) and no voice
+    /// session stands here; a thumb up and a thumb down on another's letter, the yard's 👍 and 👎, the one the person gave
     /// standing chosen and taken back by a second tap; and the time it was
     /// written. The person's own letter has Copy and its time alone, at its
     /// bubble's right; one on its way has its time alone. With the pointer
     /// elsewhere the row keeps what was said of the letter: the thumb the
-    /// person gave, and the others' reactions as quiet words.
+    /// person gave, and the others' reactions as quiet words. The icons are as
+    /// quiet as the time beside them until the pointer is on one, which the
+    /// kit's ghost button brings up to the text's colour; a thumb given keeps
+    /// that colour, on the kit's chosen ground.
     fn letter_actions(
         &self,
         entry: &Entry,
@@ -2529,12 +3193,14 @@ impl Footplate {
         let reacts = !entry.mine && self.reacting(seq);
         let thumb =
             |emoji: &'static str, icon: IconName, tip: &'static str, cx: &mut Context<Self>| {
+                let chosen = given.as_deref() == Some(emoji);
                 KitButton::new(SharedString::from(format!("react {seq} {emoji}")))
                     .debug_selector(move || format!("react {seq} {emoji}"))
                     .icon(icon)
                     .ghost()
                     .xsmall()
-                    .selected(given.as_deref() == Some(emoji))
+                    .when(!chosen, |el| el.text_color(palette.faint))
+                    .selected(chosen)
                     .tooltip(tip)
                     .on_click(cx.listener(move |this, _, _, cx| this.react(seq, emoji, cx)))
             };
@@ -2548,17 +3214,39 @@ impl Footplate {
             return row.children(kept).children(others);
         }
         let text = entry.text.clone();
+        let reply = self
+            .model
+            .as_ref()
+            .filter(|m| m.offers_reply(entry) && !m.thread_name().is_some_and(|w| self.voiced(w)))
+            .map(|_| Answering {
+                seq,
+                from: entry.from.clone(),
+                line: model::first_line(&entry.text),
+            });
         row.child(
             KitButton::new(SharedString::from(format!("copy {seq}")))
                 .debug_selector(move || format!("copy {seq}"))
                 .icon(IconName::Copy)
                 .ghost()
                 .xsmall()
+                .text_color(palette.faint)
                 .tooltip("Copy")
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
                 }),
         )
+        .children(reply.map(|letter| {
+            KitButton::new(SharedString::from(format!("reply {seq}")))
+                .debug_selector(move || format!("reply {seq}"))
+                .icon(IconName::Reply)
+                .ghost()
+                .xsmall()
+                .text_color(palette.faint)
+                .tooltip("Reply")
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.reply(letter.clone(), window, cx)),
+                )
+        }))
         .when(reacts, |el| {
             el.child(thumb("👍", IconName::ThumbsUp, "Good", cx))
                 .child(thumb("👎", IconName::ThumbsDown, "Not good", cx))
@@ -2716,7 +3404,7 @@ impl Footplate {
     ) -> AnyElement {
         #[cfg(test)]
         self.mail_items_made.set(self.mail_items_made.get() + 1);
-        let item = div().w_full().px_3();
+        let item = div().w_full().px(rems(PAGE_GUTTER));
         let Some(model) = self.model.as_ref() else {
             return item.into_any_element();
         };
@@ -2729,10 +3417,17 @@ impl Footplate {
             // mail keeps its place among the rows but for the mails put in
             // above it.
             None => {
+                const OLDER: &str = "Loading older mail…";
+                // Older mail is asked for as the top comes near. Before that,
+                // and where the yard refused it, the line only keeps its
+                // room, so that the rows under it stand where they did.
                 let top = match model.top() {
-                    Top::Older => "Loading older mail…",
-                    Top::Start => "The conversation starts here.",
-                    Top::Unread => "",
+                    Top::Older if model.older_out() => {
+                        waiting("conversation older", OLDER, palette).text_sm()
+                    }
+                    Top::Older => div().invisible().child(OLDER),
+                    Top::Start => div().child("The conversation starts here."),
+                    Top::Unread => div(),
                 };
                 reading_column(
                     div()
@@ -2773,9 +3468,91 @@ impl Footplate {
             }
         };
         item.when(ix == 0, |el| el.pt_4())
-            .when(last, |el| el.pb_4())
             .child(row)
+            .when(last, |el| el.pb_4().children(self.crew_line(palette)))
             .into_any_element()
+    }
+
+    /// The line at the foot of a crew member's conversation, under its last
+    /// letter: three quiet dots that move beside `Working` and the seconds
+    /// since footplate first saw the status, then what the member did last
+    /// where the yard says it, cut where the line has no more room; or a
+    /// still dot of the list's colour beside the member's name and
+    /// `blocked`. Nothing for any other state. The dots move by their opacity
+    /// alone, and a few times a second: a member may work for hours, and each
+    /// step draws the window. gpui holds them still where the system asks for
+    /// less motion.
+    fn crew_line(&self, palette: Palette) -> Option<Div> {
+        let (name, line) = self.crew_line.as_ref()?;
+        let row = div()
+            .pt_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .whitespace_nowrap();
+        let row = match line {
+            CrewLine::Working => {
+                let seconds = self
+                    .crew_working_since
+                    .map_or(0, |since| since.elapsed().as_secs());
+                row.debug_selector(|| "crew working".to_string())
+                    .text_color(palette.faint)
+                    .child(
+                        div().flex().items_center().gap_1().with_animation(
+                            "crew working",
+                            Animation::new(Duration::from_millis(1200))
+                                .repeat()
+                                .with_max_fps(12.),
+                            move |el, at| {
+                                el.children((0..3).map(|dot| {
+                                    div()
+                                        .size(px(4.))
+                                        .rounded_full()
+                                        .bg(palette.faint)
+                                        .opacity(working_dot(at, dot))
+                                }))
+                            },
+                        ),
+                    )
+                    // The act stands by the words with no gap of the row's
+                    // between, since its own dot parts the two.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .child(
+                                div()
+                                    .debug_selector(|| "crew working words".to_string())
+                                    .flex_none()
+                                    .child(text_measured(
+                                        "crew working words",
+                                        format!("Working {seconds}s"),
+                                    )),
+                            )
+                            .children(self.crew_act.words.as_ref().map(|act| {
+                                div()
+                                    .debug_selector(|| "crew act".to_string())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(text_measured("crew act", format!(" · {act}")))
+                            })),
+                    )
+            }
+            CrewLine::Blocked => row
+                .debug_selector(|| "crew blocked".to_string())
+                .text_color(palette.text_accent)
+                .child(
+                    div()
+                        .size(px(ROW_LAMP))
+                        .rounded_full()
+                        .bg(crew_dot(Dot::Blocked, palette)),
+                )
+                .child(format!("{name} is blocked")),
+        };
+        Some(reading_column(row.into_any_element()))
     }
 
     pub(crate) fn talk_conversation(
@@ -2794,24 +3571,33 @@ impl Footplate {
         };
         let about = model.about();
         let head = div()
-            .p_3()
+            .py_3()
+            .px(rems(PAGE_GUTTER))
             .border_b_1()
             .border_color(palette.line)
             .flex()
             .flex_col()
+            // Where the pane is too narrow for the name and the controls on
+            // one line, the controls take a second, at the right edge.
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .child(
                         div()
+                            .max_w_full()
                             .flex()
                             .items_baseline()
                             .gap_2()
+                            // A name too long for the line is cut, and the
+                            // state's words beside it never are.
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(with.to_string()),
                             )
@@ -2821,14 +3607,19 @@ impl Footplate {
                             .children(model.crew_state(with).map(|state| {
                                 div()
                                     .debug_selector(|| "conversation state".to_string())
+                                    .flex_none()
                                     .text_color(palette.faint)
                                     .child(format!("· {state}"))
                             })),
                     )
                     .child(
                         div()
+                            .ml_auto()
+                            .max_w_full()
                             .flex()
+                            .flex_wrap()
                             .items_center()
+                            .justify_end()
                             .gap_2()
                             // A voice session's minutes and cost, quiet.
                             .children(self.voice_meter(palette))
@@ -2861,7 +3652,7 @@ impl Footplate {
                     .debug_selector(|| "column about".to_string())
                     .text_sm()
                     .text_color(palette.faint)
-                    .child(COLUMN_ABOUT)
+                    .child(self.build_on().trim_start_matches("Build · ").to_owned())
             }))
             .children(about.into_iter().enumerate().map(|(i, line)| {
                 // The first says who that is; what follows keeps mail from
@@ -2887,7 +3678,7 @@ impl Footplate {
                 .id("conversation")
                 .flex_1()
                 .min_h_0()
-                .px_3()
+                .px(rems(PAGE_GUTTER))
                 .py_4()
                 .flex()
                 .flex_col()
@@ -2905,6 +3696,7 @@ impl Footplate {
                         })
                         .into_any_element(),
                 ))
+                .children(self.crew_line(palette))
                 .into_any_element(),
             Some(rows) => {
                 let ctx = Rc::new(model.entry_context());
@@ -2940,6 +3732,7 @@ impl Footplate {
                 .pt_1()
                 .children(attached.iter().map(|a| self.attachment(a, palette, cx)))
         });
+        let answering = self.answering_line(with, palette, cx);
         let reasons = self.drafts.reasons(with);
         let button = self.composer_button(model, with, cx);
         // The flow's pane carries the strip of a yard reconnecting, where the
@@ -2948,29 +3741,6 @@ impl Footplate {
             Thread::Pane => self.reconnect_strip(palette),
             Thread::Column => None,
         };
-        // While the crew member works with the person's last mail read and
-        // unanswered, a quiet line says so under the mail, breathing: it
-        // works, which may or may not be on the answer.
-        let working = model.working_on_reply().map(|name| {
-            reading_column(
-                div()
-                    .debug_selector(|| "working".to_string())
-                    .pt_1()
-                    .pb_2()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(format!("{name} is working"))
-                    .with_animation(
-                        "working",
-                        Animation::new(Duration::from_millis(1800))
-                            .repeat()
-                            .with_easing(pulsating_between(0.4, 1.)),
-                        |el, opacity| el.opacity(opacity),
-                    )
-                    .into_any_element(),
-            )
-            .px_3()
-        });
         pane.key_context(super::keys::THREAD_CONTEXT)
             .on_action(cx.listener(|this, _: &super::NextInline, window, cx| {
                 this.step_inline(false, window, cx)
@@ -2978,11 +3748,13 @@ impl Footplate {
             .on_action(cx.listener(|this, _: &super::PreviousInline, window, cx| {
                 this.step_inline(true, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &super::ShowRun, _, cx| this.toggle_run_menu(true, cx)),
+            )
             .children(strip)
             .child(head)
             .children(self.voice_caption(palette))
             .child(mail)
-            .children(working)
             .child(
                 // The composer stands in the reading column with the mail
                 // above it: centred, no wider than the mail, its edges
@@ -2991,7 +3763,7 @@ impl Footplate {
                 // on the outer one so the frame meets the column's edges,
                 // and where the pane is narrower than the reading width the
                 // frame keeps today's margins.
-                self.clear_of_toast(div().mx_3()).child(
+                self.clear_of_toast(div().mx(rems(PAGE_GUTTER))).child(
                     div().max_w(px(READING_WIDTH)).mx_auto().child(
                         div()
                             .debug_selector(|| "composer".to_string())
@@ -3013,6 +3785,7 @@ impl Footplate {
                                 window.focus(&focus, cx);
                                 window.prevent_default();
                             })
+                            .children(answering)
                             .children(attached)
                             // Why a marked attachment cannot go, by the line it
                             // keeps from being sent.
@@ -3043,6 +3816,13 @@ impl Footplate {
                                             .flex()
                                             .justify_end()
                                             .children(self.voice_words(palette)),
+                                    )
+                                    // What the crew member runs on, in its
+                                    // own conversation alone.
+                                    .children(
+                                        (thread == Thread::Pane)
+                                            .then(|| self.run_control(palette, cx))
+                                            .flatten(),
                                     )
                                     .child(self.composer_control(button, with, cx)),
                             ),
@@ -3078,8 +3858,8 @@ impl Footplate {
             return pane
                 .items_center()
                 .justify_center()
-                .text_color(palette.faint)
-                .child("Reading the bead.");
+                .px_4()
+                .child(bead_unread(model, bead, palette));
         };
         // The probe answered at this address, so it parses: the same
         // reading, not another. An id that is none opens nothing, and
@@ -3108,126 +3888,177 @@ impl Footplate {
             .flow_bead(&detail.bead)
             .and_then(|(found, _)| worker_words(found).map(|(_, line)| line));
         let screen = model.screen_for_bead(&detail.bead);
-        let head = div()
-            .p_3()
-            .border_b_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        kit_link("bead back".to_string(), back_name).on_click(cx.listener(
-                            move |this, _, window, cx| this.select(back.clone(), window, cx),
-                        )),
-                    )
-                    .children(url.map(|url| {
-                        let open = self.means.open.clone();
-                        let bead = detail.bead.clone();
-                        kit_link(format!("bead open {bead}"), "Open")
-                            .on_click(move |_, _, cx| (open)(&url, cx))
-                    })),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .debug_selector({
-                        let bead = detail.bead.clone();
-                        move || format!("bead title {bead}")
-                    })
-                    .child(detail.title.clone()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector({
-                        let bead = detail.bead.clone();
-                        move || format!("bead sub {bead}")
-                    })
-                    .child(sub),
-            )
-            .children(worked.map(|line| {
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    // The line wraps where the drawer's 320 px have no
-                    // room for it, and Screen keeps its width beside it.
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let bead = detail.bead.clone();
-                                move || format!("bead worker {bead}")
-                            })
-                            .child(line),
-                    )
-                    .children(screen.clone().map(|session| {
-                        screen_control(session, format!("bead screen {}", detail.bead), palette, cx)
-                    }))
-            }))
-            .children(
-                route
-                    .as_ref()
-                    .map(|route| self.route_strip(route, &detail.bead, palette, "bead")),
-            )
-            .children((!detail.expected.is_empty()).then(|| {
-                let remark = remark_color(
-                    &detail.remark,
-                    &detail.tone,
-                    &detail.held_by,
-                    model.me(),
-                    palette,
-                );
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_sm()
-                    .child(
-                        div()
-                            .text_color(palette.faint)
-                            .child(format!("arrives {}", detail.expected)),
-                    )
-                    .children((!detail.remark.is_empty()).then(|| {
-                        div()
-                            .text_color(remark)
-                            .debug_selector({
-                                let bead = detail.bead.clone();
-                                move || format!("bead remark {bead}")
-                            })
-                            .child(format!("· {}", detail.remark))
-                    }))
-            }))
-            .children((!detail.labels.is_empty()).then(|| {
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector({
-                        let bead = detail.bead.clone();
-                        move || format!("bead labels {bead}")
-                    })
-                    .child(detail.labels.join(" · "))
-            }));
-        let mut list = div()
+        let sidebar = !moves;
+        let head = if sidebar {
+            self.inspector_head(model, &detail, palette, None, cx)
+        } else {
+            div()
+                .py_3()
+                .px(rems(PAGE_GUTTER))
+                .border_b_1()
+                .border_color(palette.line)
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            kit_link("bead back".to_string(), back_name).on_click(cx.listener(
+                                move |this, _, window, cx| this.select(back.clone(), window, cx),
+                            )),
+                        )
+                        .children(url.map(|url| {
+                            let open = self.means.open.clone();
+                            let bead = detail.bead.clone();
+                            kit_link(format!("bead open {bead}"), "Open")
+                                .on_click(move |_, _, cx| (open)(&url, cx))
+                        })),
+                )
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .debug_selector({
+                            let bead = detail.bead.clone();
+                            move || format!("bead title {bead}")
+                        })
+                        .child(detail.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(palette.faint)
+                        .debug_selector({
+                            let bead = detail.bead.clone();
+                            move || format!("bead sub {bead}")
+                        })
+                        .child(sub),
+                )
+                .children(worked.map(|line| {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        // The line wraps where the drawer's 320 px have no
+                        // room for it, and Screen keeps its width beside it.
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .text_color(palette.faint)
+                                .debug_selector({
+                                    let bead = detail.bead.clone();
+                                    move || format!("bead worker {bead}")
+                                })
+                                .child(line),
+                        )
+                        .children(screen.clone().map(|session| {
+                            screen_control(
+                                session,
+                                format!("bead screen {}", detail.bead),
+                                palette,
+                                cx,
+                            )
+                        }))
+                }))
+                .children(
+                    route
+                        .as_ref()
+                        .map(|route| self.route_strip(route, &detail.bead, palette, "bead")),
+                )
+                .children((!detail.expected.is_empty()).then(|| {
+                    let remark = remark_color(
+                        &detail.remark,
+                        &detail.tone,
+                        &detail.held_by,
+                        model.me(),
+                        palette,
+                    );
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_sm()
+                        .child(
+                            div()
+                                .text_color(palette.faint)
+                                .child(format!("arrives {}", detail.expected)),
+                        )
+                        .children((!detail.remark.is_empty()).then(|| {
+                            div()
+                                .text_color(remark)
+                                .debug_selector({
+                                    let bead = detail.bead.clone();
+                                    move || format!("bead remark {bead}")
+                                })
+                                .child(format!("· {}", detail.remark))
+                        }))
+                }))
+                .children((!detail.labels.is_empty()).then(|| {
+                    div()
+                        .text_sm()
+                        .text_color(palette.faint)
+                        .debug_selector({
+                            let bead = detail.bead.clone();
+                            move || format!("bead labels {bead}")
+                        })
+                        .child(detail.labels.join(" · "))
+                }))
+        };
+        let scroll = if sidebar {
+            self.inspector.side.scroll(scroll)
+        } else {
+            scroll
+        };
+        let list = div()
             .id("bead")
+            .debug_selector(|| "bead content".to_owned())
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(scroll)
-            .p_4()
+            .py_4()
+            .px(rems(PAGE_GUTTER))
             .flex()
             .flex_col()
             .gap_4();
+        if sidebar && let Some(content) = self.inspector_tab_content(model, &detail, palette, cx) {
+            return pane
+                .children(self.reconnect_strip(palette))
+                .child(head)
+                .child(list.child(content));
+        }
+        let mut list = self.bead_document(list, model, &detail, moves, palette, cx);
+        // The moves are the card's own, from the same read: where the yard
+        // parks the bead for the person there is no other trigger, and the
+        // line of a yard without the read stands in their place, never
+        // beside them.
+        if moves {
+            if let Some(waiting) = model.waiting_detail(&detail.bead, &chrono::Utc::now()) {
+                list = list.child(self.moves_block(&waiting, palette, cx));
+            } else if model.stage_help(&detail.bead) {
+                list = list.child(self.stage_help_line(&detail.bead, palette));
+            }
+        }
+        pane.children(self.reconnect_strip(palette))
+            .child(head)
+            .child(list)
+    }
+
+    // Keep the same questions and selectable Markdown wherever a bead opens.
+    pub(super) fn bead_document(
+        &self,
+        mut list: gpui::Stateful<Div>,
+        model: &Model,
+        detail: &ArrivalDetail,
+        moves: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let viewer_asks = model.bead_open_asks(&detail.bead);
         if !viewer_asks.is_empty() {
             let mut asks = div().flex().flex_col().gap_2().debug_selector({
@@ -3300,6 +4131,7 @@ impl Footplate {
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {
                                     this.drawer = None;
+                                    this.bead_full = false;
                                     this.select(Selected::Decision(bead_click.clone()), window, cx);
                                     this.select_ask(bead_click.clone(), ask_seq, cx);
                                 },
@@ -3320,32 +4152,46 @@ impl Footplate {
                     .child(ask_words(detail.open_asks)),
             );
         }
-        list = list.child(self.bead_body(
-            select::key(("bead", &detail.bead)),
-            &detail,
-            model.crew_note(&detail.bead),
-            palette,
-            cx,
-        ));
-        // The moves are the card's own, from the same read: where the yard
-        // parks the bead for the person there is no other trigger, and the
-        // line of a yard without the read stands in their place, never
-        // beside them.
-        if moves {
-            if let Some(waiting) = model.waiting_detail(&detail.bead, &chrono::Utc::now()) {
-                list = list.child(self.moves_block(&waiting, palette, cx));
-            } else if model.stage_help(&detail.bead) {
-                list = list.child(self.stage_help_line(&detail.bead, palette));
+        list = list.children(self.bead_text_said(&detail.bead, palette, cx));
+        if !moves {
+            if detail.body.trim().is_empty() {
+                list = list.child(div().text_color(palette.faint).child("No description."));
+            } else {
+                list = list.child(
+                    div()
+                        .flex_none()
+                        .min_w_0()
+                        .when(!self.bead_full, |el| {
+                            el.text_size(rems(crate::theme::TYPE_BODY))
+                        })
+                        .line_height(rems(1.375))
+                        .child(select::text(
+                            expanded_text_key(
+                                select::key(("bead", &detail.bead)),
+                                "body",
+                                0,
+                                &detail.body,
+                            ),
+                            detail.body.clone(),
+                            &self.selection,
+                        )),
+                );
             }
+        } else {
+            list = list.child(self.bead_body(
+                select::key(("bead", &detail.bead)),
+                detail,
+                model.crew_note(&detail.bead),
+                palette,
+                cx,
+            ));
         }
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(list)
+        list
     }
 
     /// One arrival's bead whole: the newest crew member's note in one
     /// line, its body, and its notes newest last, each with its author and
-    /// time, a note's files as a mail's.
+    /// time, and a note's files.
     pub(crate) fn bead_body(
         &self,
         bead_key: u64,
@@ -3413,8 +4259,8 @@ impl Footplate {
                         note.text.clone(),
                         &self.selection,
                     ));
-                // A note's files as a mail's: no run beside a page here,
-                // as on a card. Where more than one of them opens through
+                // A note's files, with no run beside a page here, which
+                // a card has. Where more than one of them opens through
                 // a view that is unset or not reached, the rows keep
                 // their label without the sentence, which stands once
                 // under them.

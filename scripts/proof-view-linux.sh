@@ -8,11 +8,15 @@ usage: scripts/proof-view-linux.sh <footplate> <signed.fpview> <test.pub> <reque
 
 Build the candidate Footplate source with Rust from rust-toolchain.toml
 (cargo build --locked). Use target/debug/footplate for the missing-bwrap
-check. Needs Linux x86_64, /usr/bin/bwrap with user namespaces, cc,
+check. Needs Linux x86_64, bubblewrap 0.8 or later at /usr/bin/bwrap with user namespaces, cc,
 python3, minisign, XDG_RUNTIME_DIR and an accessible /dev/dri/renderD node.
 Supply the test-signed linux-x86_64 Signalbox .fpview and its test.pub,
 one lines-v1 request at the pane's size and a new output directory.
 Run as the desktop user. No yard, network beyond loopback or root needed.
+<out> gets report.md, verdict.txt and signalbox.png, the Signalbox frame.
+The row "Signalbox picture" fails a frame of one colour. The row "Vulkan
+devices in the cage" names what a GPU view can draw on: where all are
+software, the frame was drawn in software.
 USAGE
     exit 2
 fi
@@ -32,11 +36,13 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 
 scripts, binary, signalbox, public, request, out = map(Path, sys.argv[1:])
 out.mkdir(parents=True)
 BWRAP = "/usr/bin/bwrap"
 DRI = Path("/dev/dri")
+OUTSIDE = Path("/sys/devices/system/cpu/online")
 MISSING = "Install bubblewrap at /usr/bin/bwrap to run views"
 rows = []
 failures = []
@@ -85,7 +91,7 @@ def launch(work, name, package, key, message):
     result = subprocess.run(
         [binary.absolute(), "--view-install", "--key", key.read_text().splitlines()[1],
          "--from", package, "--store", store, "--expand", "each",
-         "--request", message, "--launches", "1"],
+         "--request", message, "--launches", "1", "--frame", work / (name + ".bgra")],
         env=env, capture_output=True, text=True, timeout=120)
     lines = result.stdout.splitlines()
     prefix = "launch 1: "
@@ -106,6 +112,25 @@ def launch(work, name, package, key, message):
     return frame
 
 
+def picture(pixels, width, height):
+    # The pixels are BGRA as sent. Colour alone counts: a blank frame is
+    # blank whatever its alpha.
+    rgb = bytearray(width * height * 3)
+    for to, at in enumerate((2, 1, 0)):
+        rgb[to::3] = pixels[at::4]
+    # Each PNG row starts with its filter's byte, here none.
+    rows = b"".join(b"\0" + rgb[y:y + width * 3] for y in range(0, len(rgb), width * 3))
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data +
+                struct.pack(">I", zlib.crc32(kind + data)))
+
+    (out / "signalbox.png").write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return rgb != rgb[:3] * (width * height)
+
+
 def probe(profile, frame):
     if frame["id"] != 1 or frame["size"] != [1, 1]:
         raise ValueError("invalid probe frame")
@@ -115,21 +140,27 @@ def probe(profile, frame):
         "home": hidden, "runtime": hidden, "x11_dir": hidden, "x11": hidden, "wayland": hidden,
         "write": {errno.EROFS, errno.EPERM, errno.EACCES},
         "fork": None, "shell": hidden,
+        "userns": {errno.ENOSPC, errno.EPERM, errno.EACCES},
         "render": {0} if profile == "gpu" else hidden,
+        "device": {0} if profile == "gpu" else hidden,
+        "outside": hidden,
     }
     for name, expected in checks.items():
         code = frame["probe"].get(name)
         label = "exec /bin/sh" if name == "shell" else name
-        success = "allowed" if name in ("fork", "shell") else "open"
+        success = "allowed" if name in ("fork", "shell", "userns") else "open"
         detail = success if code == 0 else errno.errorcode.get(code, f"unexpected result {code}")
         row(f"{profile} {label}", detail, type(code) is int and (expected is None or code in expected))
+    if profile == "gpu":
+        row("Vulkan devices in the cage", frame["probe"]["vulkan"])
 
 
 def run(work, listener):
     global step
     row("kernel", os.uname().release)
     row("checks", "TCP loopback, host home and XDG_RUNTIME_DIR, X11 directory and socket, "
-        "Wayland socket, write to /view, fork (observed only), exec /bin/sh, render node")
+        "Wayland socket, write to /view, fork (observed only), exec /bin/sh, "
+        "unshare(CLONE_NEWUSER), render node, device sysfs and outside sysfs")
     step = "bubblewrap version"
     row("bubblewrap", subprocess.check_output([BWRAP, "--version"], text=True).strip())
     step = "render node"
@@ -139,6 +170,11 @@ def run(work, listener):
         raise ValueError("no accessible render node")
     row(step, node)
     step = "probe targets"
+    dev = node.stat().st_rdev
+    device = Path(f"/sys/dev/char/{os.major(dev)}:{os.minor(dev)}/device/uevent")
+    # A missing host file would make a wide /sys/devices mount look safe.
+    OUTSIDE.read_bytes()
+    row("sysfs paths", f"device {device}, outside {OUTSIDE}")
     home = Path.home()
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     for path in (home, runtime):
@@ -154,7 +190,8 @@ def run(work, listener):
     port = listener.getsockname()[1]
     row("listener", f"127.0.0.1:{port}")
     (work / "assets").mkdir()
-    (work / "assets/targets").write_text(f"{port}\n{home}\n{runtime}\n{x11}\n{wayland}\n{node}\n")
+    (work / "assets/targets").write_text(
+        f"{port}\n{home}\n{runtime}\n{x11}\n{wayland}\n{node}\n{device}\n{OUTSIDE}\n")
     step = "compile probe"
     subprocess.run(["cc", scripts / "view-cage-linux.c", "-o", work / "render"], check=True)
     step = "probe key"
@@ -187,6 +224,9 @@ def run(work, listener):
     row(step, f"{width}x{height} ({width * height * 4} BGRA bytes), requested {size[0]}x{size[1]}, "
         f"launch to first frame {elapsed:.1f} ms",
         frame["size"] == size and frame["id"] == asked["id"] and math.isfinite(elapsed) and elapsed >= 0)
+    step = "Signalbox picture"
+    drawn = picture((work / "signalbox.bgra").read_bytes(), width, height)
+    row(step, "signalbox.png" if drawn else "signalbox.png is one colour", drawn)
     step = "missing bubblewrap"
     launch(work, "missing", work / "cpu.fpview", key, message)
     step = "stage cleanup"

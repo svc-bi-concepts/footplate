@@ -8,9 +8,9 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Entity, Focusable, FontWeight, HighlightStyle,
-    MouseButton, ObjectFit, SharedString, StyledText, Window, div, img, prelude::*, px, relative,
-    rems, rgba,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, Focusable, FontWeight, HighlightStyle,
+    MouseButton, ObjectFit, SharedString, Stateful, StyledText, Window, div, img, prelude::*, px,
+    relative, rems, rgba,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
@@ -27,25 +27,29 @@ use super::Expanded;
 use super::Footplate;
 use super::ask::group_head;
 use super::ask::{
-    ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY, CODE_HEAD,
-    CODE_READING, DECLINE_IS_NO_PICK, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind,
-    PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate,
-    answer_label, approval, approval_words, approve_button, approve_move_label, ask_file_name,
-    ask_line, card_head, decided_keys, description_line, fenced, fold_head, fold_label,
-    follow_head, give_label, give_unlock_label, inline_fold_label, is_device_pair_run, lever_plate,
-    lever_words, move_button, pair_door, read_label, recommended_line, run_keys, run_runs,
+    ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_ABOUT, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY,
+    CODE_HEAD, CODE_READING, DECLINE_IS_NO_PICK, DECLINE_KEYS, DECLINE_WORDS, DEFAULT_MARK,
+    FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind, PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED,
+    RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_label, approval, approval_words,
+    approve_button, approve_move_label, ask_about_label, ask_file_name, ask_line, card_head,
+    decided_keys, description_line, fenced, fold_head, fold_label, follow_head, give_label,
+    give_unlock_label, inline_fold_label, is_device_pair_run, lever_plate, lever_words,
+    move_button, needs_words, pair_door, read_label, recommended_line, run_keys, run_runs,
     run_texts, secret_goes, secret_keys, send_button, several_label, show_button, teammate_email,
     teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
-    typeback_mismatch, words_send,
+    typeback_mismatch, words_send, words_wanted,
 };
-use super::bead::{Thread, composer_words};
+use super::bead::{Thread, bead_unread, composer_words};
 use super::expanded_text_key;
+use super::film::play_button;
 use super::keys::{APPROVE_FIELD_CONTEXT, APPROVE_KEY};
 use super::metrics::{
-    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, LAMP_LINE_OFFSET, LEVER_H, RADIUS_CARD,
-    RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
+    ASK_FILM_SHAPE, ASK_FILM_SHARE, ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN,
+    LAMP_LINE_OFFSET, LEVER_H, LINE_MARK, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP,
+    ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
 };
-use super::rail::{AskText, Picture, UnsentNote, post_note};
+use super::providers::waiting;
+use super::rail::{AskText, Picture, SavedCopy, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
     input as kit_input, keys_row, kit_link, outcome_glyph, send_held, set_input_masked,
@@ -56,7 +60,7 @@ use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
 use crate::api::{self, BlobRef};
 use crate::draft::{self, Attachment};
 use crate::model::{
-    self, AnswerAction, AskFileKind, DecidedEntry, DecidedFold, DecidedRow, DecisionAsk,
+    self, AnswerAction, AskFileKind, AskWith, DecidedEntry, DecidedFold, DecidedRow, DecisionAsk,
     DecisionDetail, Effect, Mode, Model, OptionLayout, Outcome, Selected, Sending, Taken, Width,
     Write,
 };
@@ -99,6 +103,26 @@ pub(crate) struct InlineCard {
     reveal: Rc<Cell<bool>>,
     number: Option<Entity<InputState>>,
     words: Option<Entity<TextareaState>>,
+}
+
+/// The box of an ask's film: the width it stands in, 16 to 9, and no higher
+/// than its share of the window, which is known only as it is drawn. Where
+/// that share is the less the box keeps the width and gives up the shape, so
+/// that it still lines up with the card's words: the shape is a child's,
+/// since a shape of its own would narrow it to the height.
+#[derive(IntoElement)]
+struct FilmBox(Stateful<Div>);
+
+impl RenderOnce for FilmBox {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        self.0
+            .relative()
+            .w_full()
+            .flex_none()
+            .max_h(window.viewport_size().height * ASK_FILM_SHARE)
+            .overflow_hidden()
+            .child(div().w_full().aspect_ratio(ASK_FILM_SHAPE))
+    }
 }
 
 impl Footplate {
@@ -235,7 +259,13 @@ impl Footplate {
     /// `window` is at hand so callers see it without waiting for a deferred
     /// pass.
     pub(crate) fn shown_in_window(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        // The open card, or a put-aside one answered early, asks why it is
+        // declined.
+        let asking = self.declining.is_some() && self.open_ask() == self.declining;
         let to = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
+            Some(Selected::Decision(_) | Selected::Decided(_, _)) if asking => {
+                "Why? Enter sends, esc leaves".to_string()
+            }
             // In the row of a user a name of a linked yard is trusted as,
             // that is the name when it wrote last.
             // Before all of such a row is read, who wrote last is not
@@ -255,22 +285,15 @@ impl Footplate {
                 composer_words(Thread::Column, model::YARDMASTER, None, false)
             }
             Some(Selected::Decision(_)) => {
-                let asking = self
-                    .model
-                    .as_ref()
-                    .and_then(|m| m.current_ask())
-                    .is_some_and(|current| Some(&current) == self.declining.as_ref());
-                if asking {
-                    "Why decline? Enter sends, esc leaves".to_string()
-                } else if self.current_options_empty() {
-                    "Words wanted: Enter sends the answer (i)".to_string()
+                if self.current_options_empty() {
+                    "Words wanted: Enter sends (i)".to_string()
                 } else if self.current_foreign() {
                     // The yard refuses a plain note on another yard's
                     // bead: words go with a pick, and talking to the asker
                     // is "ask about this" below.
                     "Words with the pick (i)".to_string()
                 } else {
-                    "Words with the pick, or alone as a note (i)".to_string()
+                    "With the pick, or a note (i)".to_string()
                 }
             }
             Some(Selected::Decided(_, _)) => "Words with the pick".to_string(),
@@ -416,12 +439,14 @@ impl Footplate {
             };
             // What the value is for, in the order `secret_goes` tests
             // the kinds. The yard sends no source on a harness key's
-            // ask or a waiting login's input, so each names its own:
-            // the harness as the yard writes it, since the card's line
-            // above has its label and a table of labels here would
-            // fall behind every kind the yard adds.
+            // ask, a group's or a waiting login's input, so each names
+            // its own: the harness as the yard writes it, since the
+            // card's line above has its label and a table of labels
+            // here would fall behind every kind the yard adds.
             if !secret.harness.is_empty() {
                 format!("{name} for the {} key{of}", secret.harness)
+            } else if !secret.group.is_empty() {
+                format!("{name} for the group {}{of}", secret.group)
             } else if !secret.login.is_empty() {
                 format!("{name} for the waiting login {}{of}", secret.login)
             } else {
@@ -655,7 +680,7 @@ impl Footplate {
         // The settings and the Agents view stand where the card does,
         // and the Feedback form over it: its keys are not for a card that
         // is not in view, and the arrows in the form's rows are the form's.
-        if self.sheet_open() || self.feedback.is_some() {
+        if self.covered() || self.feedback.is_some() {
             return None;
         }
         self.open_ask()
@@ -1032,7 +1057,7 @@ impl Footplate {
 
     fn approve_for(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
         let at = (bead.clone(), ask);
-        if self.sheet_open()
+        if self.covered()
             || self.feedback.is_some()
             || self.approve_elsewhere.contains(&at)
             || self.approving.is_some()
@@ -1854,6 +1879,9 @@ impl Footplate {
         if self.reconnecting() {
             return;
         }
+        if self.phone_open() {
+            return self.phone_enter(window, cx);
+        }
         // On a parked bead's card Enter makes the move its button names.
         if let Some(bead) = self.waiting_card() {
             return self.make_picked_move(bead, cx);
@@ -1919,6 +1947,14 @@ impl Footplate {
                     ),
                 },
             };
+        }
+        // A pick that needs words waits for them, and stays picked.
+        if let Some(label) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.words_wanted(&bead, ask, &words))
+        {
+            return self.notice(words_wanted(&label, "in the line"), cx);
         }
         match action {
             // Option 0 is the words that answer an ask with no options:
@@ -2422,12 +2458,15 @@ impl Footplate {
 
     /// The arrows choose an option of the open card, around the ends.
     pub(crate) fn choice(&mut self, by: isize, cx: &mut Context<Self>) {
-        // In the switcher's list the arrows move among the yards, and stop
-        // at its ends.
-        if let Some(at) = self.switching {
-            let last = self.settings.yards.len().saturating_sub(1);
-            self.switching = Some(at.saturating_add_signed(by).min(last));
-            return cx.notify();
+        // In the yard's menu the arrows move among its rows, and stop at its
+        // ends.
+        if self.switching.is_some() {
+            return self.step_switcher(by, cx);
+        }
+        // Nor do they walk a pane that a session's screen or the editor
+        // stands in the place of.
+        if self.screen_open.is_some() || self.editor_open() {
+            return;
         }
         // On the Agents view's Routing the arrows walk the stage's routes.
         if self.routes_walked() {
@@ -2506,20 +2545,27 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The `a` key asks about the open card: the conversation with its
-    /// asker, with the card's reference in the draft.
+    /// Whom a card `asker` put is asked about with: its button, the `a` key
+    /// and the line under it all go by this one answer.
+    fn ask_with<'a>(&'a self, asker: &'a str) -> Option<AskWith<'a>> {
+        let model = self.model.as_ref()?;
+        Some(model.ask_with(asker, self.yardmaster_name()))
+    }
+
+    /// The `a` key asks about the open card, as its button does.
     pub(crate) fn ask_about(&mut self, _: &AskAbout, window: &mut Window, cx: &mut Context<Self>) {
         self.ask_about_now(window, cx);
     }
 
-    /// Opens the conversation with the open card's asker, with the card's
-    /// reference first in its draft: `re <bead> "<question>"`, then an
-    /// empty line with the caret on it. Nothing is sent; what the draft
-    /// held is kept after the reference, which is put once. The ask stays
-    /// open among the decisions: its row is one step back. An asker with
-    /// no conversation says so instead.
+    /// Opens the conversation with the open card's asker, or with the
+    /// yardmaster where the asker has none, with the card's reference first
+    /// in its draft: `re <bead> "<question>"`, then an empty line with the
+    /// caret on it. Nothing is sent; what the draft held is kept after the
+    /// reference, which is put once. The ask stays open among the
+    /// decisions: its row is one step back. Where nobody can be asked it
+    /// says why instead.
     pub(crate) fn ask_about_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sheet_open() {
+        if self.covered() {
             return;
         }
         let open = self.model.as_ref().and_then(|m| {
@@ -2530,29 +2576,34 @@ impl Footplate {
                 .asks
                 .into_iter()
                 .find(|a| a.ask == ask)?;
-            let why = m.unwritable(&card.asker);
-            // One trusted as a user of this yard is written to in that
-            // user's row.
-            let with = m
-                .conversation_with(&card.asker)
-                .unwrap_or(&card.asker)
-                .to_string();
-            Some((bead, with, card.question, why))
+            let with = match self.ask_with(&card.asker)? {
+                AskWith::Asker(with) | AskWith::Coordinator(with) => Ok(with.to_string()),
+                AskWith::Nobody(why) => Err(why),
+            };
+            // A run card marks its question's lines as the asker's, against
+            // the yard's own beside them; a draft quotes the question alone.
+            let mark = format!("{} says: ", card.asker);
+            let question = match &card.run {
+                Some(_) => card.question.strip_prefix(&mark).unwrap_or(&card.question),
+                None => &card.question,
+            };
+            Some((bead, question.to_string(), with))
         });
-        let Some((bead, asker, question, why)) = open else {
+        let Some((bead, question, with)) = open else {
             return;
         };
-        if let Some(why) = why {
-            return self.notice(why, cx);
-        }
+        let with = match with {
+            Ok(with) => with,
+            Err(why) => return self.notice(why, cx),
+        };
         let reference = draft::ask_reference(&bead, &question);
-        let existing = self.drafts.take_text(&asker);
+        let existing = self.drafts.take_text(&with);
         let (text, caret) = draft::prepend_reference(&existing, &reference);
-        self.drafts.put_text(&asker, text);
-        // The asker is a chat row. Save the decision row in its own mode
+        self.drafts.put_text(&with, text);
+        // Who is asked is a chat row. Save the decision row in its own mode
         // and move the rail with the conversation before opening it.
         self.set_mode(Mode::Chat, window, cx);
-        self.select(Selected::Conversation(asker), window, cx);
+        self.select(Selected::Conversation(with), window, cx);
         self.line.update(cx, |line, cx| {
             let pos = line.text().offset_to_position(caret);
             line.set_cursor_position(pos, window, cx);
@@ -2585,6 +2636,13 @@ impl Footplate {
                 self.decide_note = Some(bead);
                 window.focus(&self.line.focus_handle(cx), cx);
                 cx.notify();
+            }
+            return;
+        }
+        // "Use it from your phone" has the device's name, once it draws it.
+        if self.phone_open() {
+            if self.model.as_ref().is_some_and(Model::pairing_form) {
+                window.focus(&self.device_name.focus_handle(cx), cx);
             }
             return;
         }
@@ -2627,8 +2685,9 @@ impl Footplate {
         window.focus(&focus, cx);
     }
 
-    /// `/` types in the history's filter: the folded history stands open
-    /// for it. Elsewhere than decisions the key is nothing.
+    /// `/` types in the column's filter: a folded history stands open for
+    /// it, and the list at its top, where the field is. Elsewhere than
+    /// decisions, and with nothing to filter, the key is nothing.
     pub(crate) fn focus_filter(
         &mut self,
         _: &FocusFilter,
@@ -2639,14 +2698,17 @@ impl Footplate {
             || self
                 .model
                 .as_ref()
-                .is_none_or(|model| model.decided_count() == 0)
+                .is_none_or(|model| !model.decide_filterable())
         {
             return;
         }
-        self.change(cx, |m| match m.decided_expanded() {
-            false => m.toggle_decided(),
-            true => Vec::new(),
+        self.change(cx, |m| {
+            match m.decided_expanded() || m.decided_count() == 0 {
+                false => m.toggle_decided(),
+                true => Vec::new(),
+            }
         });
+        self.rows.set_offset(gpui::Point::default());
         window.focus(&self.filter.focus_handle(cx), cx);
     }
 
@@ -2697,7 +2759,7 @@ impl Footplate {
 
     /// Always read the pressed card's own words, never the mail draft.
     pub(crate) fn answer_inline(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
-        if self.sheet_open()
+        if self.covered()
             || self.feedback.is_some()
             || self.reconnecting()
             || self.write_sending(&bead, ask).is_some()
@@ -2714,6 +2776,9 @@ impl Footplate {
             .and_then(|card| card.words.as_ref())
             .map(|field| field.read(cx).value().to_string())
             .unwrap_or_default();
+        if let Some(label) = model.words_wanted(&bead, ask, &words) {
+            return self.notice(words_wanted(&label, "on the card"), cx);
+        }
         let (picks, words) = match model.answer_action(&bead, ask, &words) {
             Some(AnswerAction::Answer { option, words }) => {
                 (if option == 0 { vec![] } else { vec![option] }, words)
@@ -2842,18 +2907,33 @@ impl Footplate {
                     yard_field("name", &self.yard_name).into_any_element(),
                     yard_field("address", &self.address).into_any_element(),
                     yard_field("yard", &self.edge_yard).into_any_element(),
-                    yard_field("email", &self.email).into_any_element(),
-                    yard_field("password", &self.password).into_any_element(),
-                    yard_submit(sign, "yard sign in", busy, palette, cx).into_any_element(),
                 ]);
-                help = Some(
-                    yard_help(
-                        "The edge's one origin, as the ready page shows it, which of the account's yards there, and the Kratos account's email and password. Empty is the account's own yard. Signing in keeps the session in a file of this yard's own beside the settings, for you alone, and never with the settings; pairing the device comes next with the full QR from the yard's own screen."
-                            .to_string(),
-                        palette,
-                    )
-                    .into_any_element(),
-                );
+                const KEPT: &str = "The session is kept in a file of this yard's own beside the settings, for you alone, and never with the settings; pairing the device comes next with the full QR from the yard's own screen.";
+                // The account that is signed in to already is asked for no
+                // second time, at its own edge.
+                let explained = match self.account_at(self.address.read(cx).value().trim()) {
+                    Some(signed) => {
+                        asked.push(
+                            yard_submit("go on (enter)", "yard sign in", busy, palette, cx)
+                                .into_any_element(),
+                        );
+                        format!(
+                            "Signed in as {}. Which of the account's yards it is: empty is the account's own yard. {KEPT}",
+                            signed.account
+                        )
+                    }
+                    None => {
+                        asked.extend([
+                            yard_field("email", &self.email).into_any_element(),
+                            yard_field("password", &self.password).into_any_element(),
+                            yard_submit(sign, "yard sign in", busy, palette, cx).into_any_element(),
+                        ]);
+                        format!(
+                            "The edge's one origin, as the ready page shows it, which of the account's yards there, and the account's email and password. Empty is the account's own yard. {KEPT}"
+                        )
+                    }
+                };
+                help = Some(yard_help(explained, palette).into_any_element());
             }
             Some(Adding::SignInAgain(name)) => {
                 let listed = self.settings.yard(name);
@@ -2880,7 +2960,7 @@ impl Footplate {
                 ]);
                 help = Some(
                     yard_help(
-                        format!("The Kratos account's email and password. {session}"),
+                        format!("The account's email and password. {session}"),
                         palette,
                     )
                     .into_any_element(),
@@ -2924,9 +3004,10 @@ impl Footplate {
     /// old for the call one quiet line in its place, and the
     /// Decided toggle at the list's end: decided asks are unbounded
     /// history, and without the toggle they would push open decisions
-    /// off a short list. Open, the history has its filter with its chips,
-    /// and its days with their rows, look-alikes folded, a page of them
-    /// and a row for the rest.
+    /// off a short list. One filter stands over all of it, where there is
+    /// anything to filter. Open, the history has its chips, and its days
+    /// with their rows, look-alikes folded, a page of them and a row for
+    /// the rest.
     pub(crate) fn list_decisions(
         &self,
         model: &Model,
@@ -2937,6 +3018,26 @@ impl Footplate {
     ) -> impl IntoElement {
         let mut body = self.list_body();
         let decided = model.decided_count();
+        let filtering = model.decide_filtering();
+        // The asks the words find, whatever the chip: the chip All's count.
+        let found = match filtering {
+            true => model.decided_chip_counts()[0].1,
+            false => decided,
+        };
+        if model.decide_filterable() {
+            body = body.child(self.decide_filter());
+            if found == 0 && filtering && !model.decide_cards().iter().any(|c| c.matches) {
+                body = body.child(
+                    div()
+                        .debug_selector(|| "decide none found".to_string())
+                        .px_3()
+                        .py_1()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child("Nothing matches."),
+                );
+            }
+        }
         // Decide's heads and their rows: the asks, the parked beads, and
         // what is done.
         body = body.children(self.decide_column(model, palette, cx));
@@ -2952,17 +3053,20 @@ impl Footplate {
                     .child(model::WAITING_TOO_OLD),
             );
         }
-        if decided > 0 {
+        if found > 0 {
             let open = model.decided_expanded();
+            let count = match filtering {
+                true => format!("{found} of {decided}"),
+                false => decided_words(decided),
+            };
             // The dealt-with stands against what is above it, with no gap:
             // the fold's own top margin is for a head that starts a section.
             body = body.child(
-                fold_head("decided", "Decided", decided_words(decided), open, palette)
+                fold_head("decided", "Decided", count, open, palette)
                     .mt_0()
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_decided(cx))),
             );
             if open {
-                body = body.child(self.decided_filter(palette, cx));
                 body = body.child(self.decided_chips(model, cx));
                 let groups = model.decided_groups(&chrono::Local::now());
                 if groups.iter().all(|group| group.rows.is_empty()) {
@@ -3042,7 +3146,7 @@ impl Footplate {
                 }
             }
         }
-        // The list's own width, as Crew's and Lines' are: the card stands
+        // The list's own width, as Chat's and Lines' are: the card stands
         // centred in the pane at a width of its own, so the pane needs no
         // room the column would take.
         self.column(body, palette, top, window, cx)
@@ -3083,16 +3187,12 @@ impl Footplate {
             )
     }
 
-    /// The history's filter field: `/` types in it, and every word typed
-    /// matches a row's question, asker or outcome.
-    pub(crate) fn decided_filter(
-        &self,
-        _palette: Palette,
-        _cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// The column's filter field, over every group: `/` types in it, and it
+    /// narrows the open rows and the history to what has every word typed.
+    fn decide_filter(&self) -> impl IntoElement + use<> {
         div()
-            .id("decided filter")
-            .debug_selector(|| "decided filter".to_string())
+            .id("decide filter")
+            .debug_selector(|| "decide filter".to_string())
             .mx_1()
             .mt_1()
             .child(kit_input(&self.filter))
@@ -3271,7 +3371,7 @@ impl Footplate {
             )
     }
 
-    /// The pairing row, last of decisions where the window runs as
+    /// The pairing row, under the teammates' where the window runs as
     /// the yard's operator on its machine: the device a pairing is open
     /// for, or that none is, or that the yard is too old to say.
     pub(crate) fn pairing_row(
@@ -3280,12 +3380,13 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let selected = model.selected() == Some(&Selected::Pairing);
         let sub = match (model.pairing_too_old(), model.pairing()) {
             (true, _) => "yard too old".to_string(),
             (false, Some(pairing)) => format!("open for {}", model::plain(&pairing.device)),
+            (false, None) if model.edge_offered() => "this yard is not connected yet".to_string(),
             (false, None) => "no pairing open".to_string(),
         };
+        let selected = model.selected() == Some(&Selected::Pairing);
         div()
             .id("row pairing")
             .debug_selector(|| "row pairing".to_string())
@@ -3305,19 +3406,10 @@ impl Footplate {
             .on_click(cx.listener(|this, _, window, cx| this.select(Selected::Pairing, window, cx)))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .debug_selector(|| "pairing head".to_string())
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_size(rems(TYPE_LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("Pair a phone"),
-                    ),
+                    .truncate()
+                    .text_size(rems(TYPE_LABEL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Pair a phone"),
             )
             .child(
                 div()
@@ -3417,9 +3509,9 @@ impl Footplate {
     /// day in a column at the left, on the first note of that day (Today,
     /// Yesterday, 21 Nov), its dot on the line that runs on to the next
     /// note's, who wrote it and when, then its words, its pages and files as
-    /// their own rows under them and its pictures beside them in their
-    /// frames. A note's words select and copy as a card's do, under their
-    /// own keys.
+    /// their own rows under them and its pictures in their frames, beside
+    /// them or, where the pane has no room for both, under them. A note's
+    /// words select and copy as a card's do, under their own keys.
     pub(crate) fn activity_feed(
         &self,
         detail: &DecisionDetail,
@@ -3479,11 +3571,18 @@ impl Footplate {
             if once {
                 words = words.child(self.note_view_sentence(ix, palette));
             }
-            let mut row = div().flex().gap_4().child(words.flex_1().min_w_0());
+            // The least width is a basis and no minimum: the narrowest pane
+            // leaves the words less, and they would run past it.
+            let mut row = div()
+                .flex()
+                .flex_wrap()
+                .gap_4()
+                .child(words.flex_1().flex_basis(px(ASK_TILE_MIN)).min_w_0());
             if !images.is_empty() {
                 let mut pics = div()
                     .flex_none()
-                    .w(px(THREAD_PIC_W))
+                    .w_full()
+                    .max_w(px(THREAD_PIC_W))
                     .flex()
                     .flex_col()
                     .gap_2();
@@ -3597,12 +3696,13 @@ impl Footplate {
                 .child(label)
                 .into_any_element();
         }
-        // The frame the thread's picture stands in, with its border and
-        // ground: the image scaled inside it, or the words for why no
-        // image stands there.
+        // The frame the thread's picture stands in, at most 156 by 96,
+        // shrinking with its column while keeping its ratio. The image is
+        // scaled inside it, or words say why none stands there.
         let frame = div()
-            .w(px(THREAD_PIC_W))
-            .h(px(THREAD_PIC_H))
+            .w_full()
+            .max_w(px(THREAD_PIC_W))
+            .aspect_ratio(THREAD_PIC_W / THREAD_PIC_H)
             .flex_none()
             .rounded(px(RADIUS_CONTROL))
             .border_1()
@@ -3650,7 +3750,7 @@ impl Footplate {
                     )
                     .into_any_element()
             }
-            Some(Picture::Not(why)) => frame.child(line(why.clone())).into_any_element(),
+            Some(Picture::Not { why, .. }) => frame.child(line(why.clone())).into_any_element(),
             Some(Picture::Asked) | None => {
                 let hash = file.hash.clone();
                 let bytes = file.bytes;
@@ -3671,29 +3771,27 @@ impl Footplate {
         }
     }
 
-    /// An ask's context files, above its options: pictures and texts side
-    /// by side, each its share of the card and no narrower than
-    /// [`ASK_TILE_MIN`], and any other file a row of its own.
+    /// Files of the whole question, over it or under its context
+    /// ([`model::ask_file_places`]), as the block `selector`: pictures and
+    /// texts side by side, each its share of the card and no narrower than
+    /// [`ASK_TILE_MIN`], and a film or any other file a row of its own.
     fn ask_context_files(
         &self,
-        bead: &str,
-        ask: u64,
-        files: &[BlobRef],
+        selector: String,
+        files: &[&BlobRef],
+        pictures: &Rc<[BlobRef]>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
         let mut block = div()
-            .debug_selector({
-                let at = format!("ask files {bead} {ask}");
-                move || at.clone()
-            })
+            .debug_selector(move || selector)
             .flex()
             .flex_wrap()
             .gap_2();
         for file in files {
-            let shown = self.ask_file(file, true, palette, cx);
+            let shown = self.ask_file(file, true, pictures, palette, cx);
             block = block.child(match model::ask_file_kind(file) {
-                AskFileKind::Link => div().w_full().child(shown),
+                AskFileKind::Film | AskFileKind::Link => div().w_full().child(shown),
                 _ => div()
                     .flex_1()
                     .min_w(px(ASK_TILE_MIN))
@@ -3707,7 +3805,8 @@ impl Footplate {
 
     /// One file of an ask, by what it is ([`model::ask_file_kind`]): a
     /// picture in its frame, the full width of a tile where `wide` and
-    /// the thread's size under a row's label where not; a text as
+    /// the thread's size under a row's label where not, one of the ask's
+    /// `pictures` to step through; a film in its box; a text as
     /// letters, with a row to open the whole where it was cut; any other
     /// file the row that opens it, and one whose hash names no blob only
     /// its name, which opens nothing.
@@ -3715,13 +3814,15 @@ impl Footplate {
         &self,
         file: &BlobRef,
         wide: bool,
+        pictures: &Rc<[BlobRef]>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hash = file.hash.clone();
         let name = ask_file_name(file);
         match model::ask_file_kind(file) {
-            AskFileKind::Picture => self.ask_picture(file, wide, palette, cx),
+            AskFileKind::Picture => self.ask_picture(file, wide, pictures, palette, cx),
+            AskFileKind::Film => self.ask_film(file, palette, cx),
             AskFileKind::Text => match self.ask_texts.get(&file.hash) {
                 Some(AskText::Here { text, cut }) => div()
                     .debug_selector(move || format!("ask text {hash}"))
@@ -3788,17 +3889,100 @@ impl Footplate {
         }
     }
 
+    /// An ask's film: a box in the frame of its pictures, as wide as the
+    /// card or the lever it stands in ([`FilmBox`]), with a round Play in its
+    /// middle, and under it the film's name and size with Save. A press
+    /// anywhere in the box plays the film there ([`Footplate::play_film`]), and
+    /// the button turns while it is fetched. Once it plays, its picture and
+    /// its bar stand in the box, whose size stays. No press on any of it goes
+    /// further: inside a lever it picks nothing.
+    fn ask_film(&self, file: &BlobRef, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let hash = file.hash.clone();
+        let fetching =
+            self.copies.get(&hash) == Some(&SavedCopy::Fetching) || self.film_coming(file);
+        let shown = self.film_in_box(file, palette, cx);
+        let room = self.film_room_in_box(file, cx).filter(|_| shown.is_none());
+        let play = || {
+            let file = file.clone();
+            cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.play_film(&file, true, window, cx)
+            })
+        };
+        let button = play_button(format!("ask film play {hash}").into(), fetching).on_click(play());
+        let frame = div()
+            .id(SharedString::from(format!("ask film {hash}")))
+            .debug_selector({
+                let hash = hash.clone();
+                move || format!("ask film {hash}")
+            })
+            .rounded(px(RADIUS_CONTROL))
+            .border_1()
+            .border_color(palette.strong)
+            .bg(palette.side)
+            .children(room)
+            .map(|el| match shown {
+                Some(shown) => el.child(div().absolute().inset_0().child(shown)),
+                None => el
+                    .when(!fetching, |el| el.cursor_pointer())
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(play())
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(button),
+                    ),
+            });
+        let label = format!("{}, {}", ask_file_name(file), model::size(file.bytes));
+        let save = self
+            .save_link("file", file, cx)
+            .map(|save| save.text_size(rems(TYPE_META)));
+        div()
+            .id(SharedString::from(format!("ask film block {hash}")))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_w_0()
+            .child(FilmBox(frame))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(
+                        div()
+                            .debug_selector(move || format!("ask film label {hash}"))
+                            .min_w_0()
+                            .truncate()
+                            .child(label),
+                    )
+                    .children(save),
+            )
+            .children(self.film_why(file, palette))
+            .into_any_element()
+    }
+
     /// An ask's picture in its frame with its name under it. A click opens
-    /// it full size and goes no further: inside a lever it picks nothing,
-    /// and the lever's own click around it still does.
+    /// it full size, with the ask's other `pictures` a step away, and goes no
+    /// further: inside a lever it picks nothing, and the lever's own click
+    /// around it still does.
     fn ask_picture(
         &self,
         file: &BlobRef,
         wide: bool,
+        pictures: &Rc<[BlobRef]>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (hash, bytes, name) = (file.hash.clone(), file.bytes, file.name.clone());
+        let hash = file.hash.clone();
+        let (opens, pictures) = (file.clone(), pictures.clone());
         let frame = div()
             .id(SharedString::from(format!("ask image {hash}")))
             .debug_selector({
@@ -3822,7 +4006,7 @@ impl Footplate {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.open_image(hash.clone(), bytes, name.clone(), window, cx)
+                this.open_ask_image(&opens, pictures.clone(), window, cx)
             }));
         let line = |text: String| {
             div()
@@ -3846,7 +4030,7 @@ impl Footplate {
                         .max_h_full()
                         .object_fit(ObjectFit::ScaleDown),
                 ),
-            Some(Picture::Not(why)) => frame.child(line(why.clone())),
+            Some(Picture::Not { why, .. }) => frame.child(line(why.clone())),
             Some(Picture::Asked) | None => {
                 frame.child(line(format!("image, {}…", model::size(file.bytes))))
             }
@@ -4030,6 +4214,14 @@ impl Footplate {
                     )
                 }),
         );
+        // What the ask is to be looked at for, before anything it says: its
+        // films, then its pictures. Its other files wait under the context.
+        let pictures: Rc<[BlobRef]> = model::ask_pictures(ask).into();
+        let (over, under) = model::ask_file_places(&ask.files);
+        if !over.is_empty() {
+            let selector = format!("ask looks {bead_id} {ask_seq}");
+            card = card.child(self.ask_context_files(selector, &over, &pictures, palette, cx));
+        }
         // The question. The current ask's stands at the question size, the
         // card the pane is for; the rest at the title size, as the pick's
         // second question does.
@@ -4074,10 +4266,11 @@ impl Footplate {
                     )),
             );
         }
-        // The ask's own files, a before and an after, under its context
-        // and above the options: what every option is weighed against.
-        if !ask.files.is_empty() {
-            card = card.child(self.ask_context_files(&bead_id, ask_seq, &ask.files, palette, cx));
+        // The ask's other files, a text or a page, under its context and
+        // above the options: what every option is weighed against.
+        if !under.is_empty() {
+            let selector = format!("ask files {bead_id} {ask_seq}");
+            card = card.child(self.ask_context_files(selector, &under, &pictures, palette, cx));
         }
         // A mapping card's held messages, a stranger's words, between the
         // context and the options: the operator reads who wrote them
@@ -4242,11 +4435,11 @@ impl Footplate {
             if inline {
                 return card;
             }
-            let unwritable = self.model.as_ref().and_then(|m| m.unwritable(&ask.asker));
+            let with = self.ask_with(&ask.asker);
             let held = self.reconnecting();
             let moves_row = ask.run.is_some();
-            // Under the row of any card: why the asker cannot be asked.
-            if let Some(why) = &unwritable {
+            // Under the row of any card: why nobody can be asked about it.
+            if let Some(AskWith::Nobody(why)) = &with {
                 card = card.child(
                     div()
                         .debug_selector(|| format!("ask unreachable {bead_id} {ask_seq}"))
@@ -4270,7 +4463,10 @@ impl Footplate {
             // carries the cheatsheet's hint. A secret card's own keys
             // stand under it: the pane's key bar says a pick's and a run's.
             let keys = match &ask.secret {
-                Some(_) => secret_keys(&bead_id, ask_seq, approval, unwritable.is_none()),
+                Some(_) => {
+                    let about = with.as_ref().and_then(ask_about_label);
+                    secret_keys(&bead_id, ask_seq, approval, about.as_deref())
+                }
                 None => String::new(),
             };
             if !keys.is_empty() {
@@ -4339,6 +4535,7 @@ impl Footplate {
         // the layout the ask's full options choose so a folded inline card
         // keeps Decide's layout.
         let layout = model::option_layout(&ask.options);
+        let pictures: Rc<[BlobRef]> = model::ask_pictures(ask).into();
         let marks_under = layout == OptionLayout::Tiles;
         let mut levers: Vec<(bool, AnyElement)> = Vec::new();
         for option in &ask.options[..shown] {
@@ -4374,10 +4571,9 @@ impl Footplate {
             marked |= recommended;
             // The option's file, inside the lever under its label: a tile's
             // picture takes the lever's width.
-            let file = option
-                .file
-                .as_ref()
-                .map(|file| self.ask_file(file, layout == OptionLayout::Tiles, palette, cx));
+            let file = option.file.as_ref().map(|file| {
+                self.ask_file(file, layout == OptionLayout::Tiles, &pictures, palette, cx)
+            });
             let pick_id = format!("pick {bead_id} {ask_seq} {n}");
             let words_id = format!("pick words {bead_id} {ask_seq} {n}");
             let rec_id = format!("recommended {bead_id} {ask_seq} {n}");
@@ -4760,10 +4956,15 @@ impl Footplate {
                     .items_start()
                     .gap_2()
                     .child(
+                        // The mark stands on the middle of the state's first
+                        // line: 1.618 is gpui's line height, which it keeps.
                         div()
+                            .debug_selector(|| format!("inline mark {bead_id} {ask_seq}"))
                             .flex_none()
-                            .pt(px(2.))
-                            .child(outcome_glyph(outcome, ROW_MARK, icon_color)),
+                            .h(rems(TYPE_BODY * 1.618))
+                            .flex()
+                            .items_center()
+                            .child(outcome_glyph(outcome, LINE_MARK, icon_color)),
                     )
                     .child(
                         div()
@@ -4782,7 +4983,7 @@ impl Footplate {
             .when_some(pick_words, |el, words| {
                 el.child(
                     div()
-                        .pl(px(ROW_MARK + 8.))
+                        .pl(px(LINE_MARK + 8.))
                         .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
                         .child(select::text(
@@ -4796,11 +4997,12 @@ impl Footplate {
     }
 
     /// A card's answer row: Answer (or Give, or Approve) filled with its
-    /// key, Ask about this, Put aside and Decline beside it, each with its
-    /// key, and where the write stands with the yard. The band draws it at
-    /// its foot, and the pane again at its own foot while the band's foot is
-    /// below the fold; that copy's controls are named with `prefix`, so that
-    /// the two are told apart.
+    /// key, Ask about this (or the yardmaster, where the asker cannot be
+    /// asked), Put aside and Decline beside it, each with its key, and where
+    /// the write stands with the yard. The band draws it at its foot, and
+    /// the pane again at its own foot while the band's foot is below the
+    /// fold; that copy's controls are named with `prefix`, so that the two
+    /// are told apart.
     pub(crate) fn card_answers(
         &self,
         detail: &DecisionDetail,
@@ -4834,14 +5036,27 @@ impl Footplate {
         let held = self.reconnecting();
         let waiting = self.write_sending(&bead_id, ask_seq).is_some();
         let inline = place == CardPlace::Inline;
-        let line_empty = if inline {
+        let words = if inline {
             self.inline_cards
                 .get(&(bead_id.clone(), ask_seq))
                 .and_then(|card| card.words.as_ref())
-                .is_none_or(|f| f.read(cx).value().trim().is_empty())
+                .map(|f| f.read(cx).value().trim().to_string())
+                .unwrap_or_default()
         } else {
-            self.line.read(cx).value().is_empty()
+            self.line.read(cx).value().to_string()
         };
+        let line_empty = words.is_empty();
+        // A decline asks for its words here: the button sends that, not the
+        // pick. A card in a conversation has no decline.
+        let declining = !inline && self.declining.as_ref() == Some(&(bead_id.clone(), ask_seq));
+        // The pick the button sends needs words and there are none: the
+        // button says so and takes no click, as Enter sends nothing.
+        let wants = !declining
+            && self
+                .model
+                .as_ref()
+                .is_some_and(|m| m.words_wanted(&bead_id, ask_seq, &words).is_some());
+        let wanting = format!("{prefix}needs words {bead_id} {ask_seq}");
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
         let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
         let sends = !matches!(approval, Approval::Nowhere);
@@ -4868,6 +5083,11 @@ impl Footplate {
         // chip beside it.
         let answer = match ask.secret.is_some() || ask.run.is_some() {
             true => None,
+            false if declining => Some((
+                format!("{prefix}send {bead_id} {ask_seq}"),
+                DECLINE_WORDS.to_string(),
+                !words.trim().is_empty(),
+            )),
             // An ask that takes several answers with the boxes ticked,
             // named by their numbers, and takes no click with none; words
             // typed with none ticked go as a note, as on an ask that
@@ -4921,7 +5141,7 @@ impl Footplate {
                     )
                 })
             };
-            let enabled = enabled && sends && !held && !waiting;
+            let enabled = enabled && sends && !held && !waiting && !wants;
             let bead = bead_id.clone();
             let click = enabled.then(|| {
                 cx.listener(move |this, _, _, cx| {
@@ -4949,7 +5169,11 @@ impl Footplate {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(move_button(id, label, key.into(), true, click).small())
+                .child(
+                    move_button(id, label, key.into(), true, click)
+                        .small()
+                        .when(wants, |el| el.child(needs_words(wanting))),
+                )
                 .child(
                     hint("F6", "card")
                         .debug_selector(|| format!("inline keys {bead_id} {ask_seq}")),
@@ -4964,14 +5188,15 @@ impl Footplate {
                     |el, words| el.child(words),
                 );
         }
-        let unwritable = self.model.as_ref().and_then(|m| m.unwritable(&ask.asker));
+        // Whom the Ask control goes to, on its label.
+        let about = self.ask_with(&ask.asker).as_ref().and_then(ask_about_label);
         // A pick, words or secret card's row draws no Ask control where
-        // the asker cannot be written to: the line saying so stands
-        // under the row, where it wraps, as a run card's does.
-        let ask_about = unwritable.is_none().then(|| {
+        // nobody can be asked: the line saying so stands under the row,
+        // where it wraps, as a run card's does.
+        let ask_about = about.clone().map(|about| {
             move_button(
                 format!("{prefix}ask {bead_id} {ask_seq}"),
-                "Ask about this".to_string(),
+                about,
                 "a".to_string(),
                 false,
                 Some(cx.listener(|this, _, window, cx| this.ask_about_now(window, cx))),
@@ -4994,8 +5219,8 @@ impl Footplate {
             let approve_enabled = sends && self.approving.is_none() && !held && !waiting;
             let approve_click =
                 approve_enabled.then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
-            let ask_click = unwritable
-                .is_none()
+            let ask_click = about
+                .is_some()
                 .then(|| cx.listener(|this, _, window, cx| this.ask_about_now(window, cx)));
             let later_click = (!waiting).then(|| cx.listener(|this, _, _, cx| this.later_now(cx)));
             let decline_click =
@@ -5014,7 +5239,7 @@ impl Footplate {
                 ))
                 .child(move_button(
                     format!("{prefix}ask {bead_id} {ask_seq}"),
-                    "Ask about this".to_string(),
+                    about.unwrap_or_else(|| ASK_ABOUT.to_string()),
                     "a".to_string(),
                     false,
                     ask_click,
@@ -5043,9 +5268,12 @@ impl Footplate {
                 .items_center()
                 .gap_2()
                 .when_some(answer, |el, (id, text, enabled)| {
-                    let click = (enabled && !held && !waiting)
+                    let click = (enabled && !held && !waiting && !wants)
                         .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-                    el.child(move_button(id, text, "↵".to_string(), true, click))
+                    el.child(
+                        move_button(id, text, "↵".to_string(), true, click)
+                            .when(wants, |el| el.child(needs_words(wanting))),
+                    )
                 })
                 .when_some(give, |el, (id, text, enabled)| {
                     el.child(send_button(id, text, enabled && !held && !waiting, cx))
@@ -5216,7 +5444,9 @@ impl Footplate {
                 .into_any_element()
         };
         match outside {
-            model::Outside::Reading => vec![quiet(kind.reading(), "reading")],
+            model::Outside::Reading => {
+                vec![waiting(format!("{id} reading"), kind.reading(), palette).into_any_element()]
+            }
             model::Outside::Read(messages) => messages
                 .iter()
                 .enumerate()
@@ -5354,8 +5584,8 @@ impl Footplate {
     }
 
     /// A code card's sign-in code, as the model holds it while the card is
-    /// open: what to do with it, then the code large in the mono face,
-    /// selectable, with `Copy` beside it. Where the yard has none to give
+    /// open: whose it is, then the code large in the mono face, selectable,
+    /// with `Copy` beside it. Where the yard has none to give
     /// (the login ended, the card answered since) the yard's own line stands
     /// in the code's place, quiet, and so does the window's where no answer
     /// came; while the read is on its way a quiet line says so. The code is
@@ -5378,17 +5608,17 @@ impl Footplate {
         };
         let place = match self.model.as_ref().and_then(|m| m.login_code(bead, ask)) {
             Some(model::Code::Read(code)) => {
-                let mut said = div()
-                    .debug_selector(|| format!("code {bead} {ask} code"))
-                    .text_size(rems(TYPE_QUESTION))
-                    .child(select::verbatim(
+                let said = self
+                    .mono_words(
+                        format!("code {bead} {ask} code"),
                         select::key((bead, ask, "sign-in code", code.as_str())),
                         code.clone(),
-                        &self.selection,
-                    ));
-                if let Some(mono) = select::mono(cx) {
-                    said = said.font_family(mono);
-                }
+                        TYPE_QUESTION,
+                        cx,
+                    )
+                    // An address wider than the card wraps in it, rather than
+                    // push `Copy` out.
+                    .min_w_0();
                 let at = bead.to_string();
                 // Centred on the code's line: the text element has no
                 // baseline of its own for the row to align the control to.
@@ -5408,7 +5638,8 @@ impl Footplate {
             }
             Some(model::Code::Refused(line)) => quiet(line.clone(), "gone").into_any_element(),
             Some(model::Code::Reading(_)) | None => {
-                quiet(CODE_READING.to_string(), "reading").into_any_element()
+                waiting(format!("code {bead} {ask} reading"), CODE_READING, palette)
+                    .into_any_element()
             }
         };
         div()
@@ -5426,8 +5657,20 @@ impl Footplate {
             .child(place)
     }
 
+    /// `ui::mono_words` over the window's selection.
+    pub(crate) fn mono_words(
+        &self,
+        selector: String,
+        key: u64,
+        words: String,
+        size: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        super::ui::mono_words(selector, key, words, size, &self.selection, cx)
+    }
+
     /// A press on a code card's `Copy`: the code the model holds now goes
-    /// to the clipboard, for the person to paste where the sign-in page asks.
+    /// to the clipboard, for the person to paste where it is wanted.
     pub(crate) fn copy_code(&mut self, bead: &str, ask: u64, cx: &mut Context<Self>) {
         let Some(code) = self
             .model
@@ -6133,7 +6376,7 @@ impl Footplate {
             );
         }
         if !model.has_bead(bead) {
-            body = body.child(div().text_color(palette.faint).child("Reading the bead."));
+            body = body.child(bead_unread(model, bead, palette));
         } else {
             // The context, the options to pick again, the recommendation.
             // As on the open card, only the supplied context stands in the
@@ -6437,6 +6680,12 @@ impl Footplate {
                 )),
                 (Some(_), _) => None,
                 (None, _) if detail.run.is_some() => None,
+                // As an open card's, while a decline asks for its words.
+                (None, _) if declining => Some((
+                    format!("send {bead} {ask}"),
+                    DECLINE_WORDS.to_string(),
+                    !self.line.read(cx).value().trim().is_empty(),
+                )),
                 // An ask that takes several changes to the boxes ticked
                 // again, by their numbers; none ticked draws no button, as
                 // a plain card's with nothing chosen.
@@ -6478,8 +6727,19 @@ impl Footplate {
             // yard.
             let waiting = self.write_sending(bead, ask).is_some();
             let sendable = send.is_some() || (detail.run.is_some() && approving && sends);
+            // Nor while the pick needs words and the line holds none.
+            let wants = !declining
+                && self.model.as_ref().is_some_and(|m| {
+                    m.words_wanted(bead, ask, &self.line.read(cx).value())
+                        .is_some()
+                });
             body = body.when_some(send, |body, (id, text, enabled)| {
-                body.child(send_button(id, text, enabled && !held && !waiting, cx))
+                body.child(
+                    send_button(id, text, enabled && !held && !waiting && !wants, cx)
+                        .when(wants, |el| {
+                            el.child(needs_words(format!("needs words {bead} {ask}")))
+                        }),
+                )
             });
             body = body.when(held && sendable, |body| body.child(send_held(palette)));
             // Answering early, it can be declined as an open card can: the
@@ -6505,7 +6765,8 @@ impl Footplate {
                 false => Approval::Nowhere,
             };
             let keys = match detail.secret {
-                Some(_) if giving.is_some() => secret_keys(bead, ask, approval, false),
+                _ if fielded && declining => DECLINE_KEYS.to_string(),
+                Some(_) if giving.is_some() => secret_keys(bead, ask, approval, None),
                 Some(_) => String::new(),
                 None if detail.run.is_some() => run_keys(run_approval),
                 None => decided_keys(&detail),
@@ -7176,23 +7437,53 @@ impl Footplate {
             .p_4()
             .flex()
             .flex_col()
-            .gap_3();
-        match model.pairing() {
-            Some(pairing) => body = body.child(self.pairing_open(pairing, palette, cx)),
-            None => body = body.child(self.pairing_form(palette, cx)),
-        }
-        if !model.pairing_line().is_empty() {
+            .gap_3()
+            .child(self.pairing_body(model, palette, cx));
+        // Where a phone reaches the yard through, or why that is not known.
+        if let Some(line) = model.edge_line() {
+            let (words, color) = match line {
+                Ok(words) => (words, palette.faint),
+                Err(why) => (why.to_string(), palette.warn),
+            };
             body = body.child(
                 div()
                     .text_sm()
-                    .text_color(palette.warn)
-                    .debug_selector(|| "pairing line".to_string())
-                    .child(model.pairing_line().to_string()),
+                    .text_color(color)
+                    .debug_selector(|| "pairing edge".to_string())
+                    .child(words),
             );
         }
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(body)
+    }
+
+    /// The open pairing, or the form that opens one, with what the yard
+    /// refused under it.
+    pub(crate) fn pairing_body(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let body = match model.pairing() {
+            Some(pairing) => self.pairing_open(pairing, palette, cx).into_any_element(),
+            None => self.pairing_form(palette, cx).into_any_element(),
+        };
+        let line = model.pairing_line();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(body)
+            .children((!line.is_empty()).then(|| {
+                div()
+                    .text_sm()
+                    .text_color(palette.warn)
+                    .debug_selector(|| "pairing line".to_string())
+                    .child(line.to_string())
+            }))
+            .into_any_element()
     }
 
     /// The open pairing: its QR for a phone to scan, its code as text,
@@ -7246,13 +7537,7 @@ impl Footplate {
                 );
             }
             None => {
-                open = open.child(
-                    div()
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .debug_selector(|| "pairing qr waiting".to_string())
-                        .child("reading the QR…"),
-                );
+                open = open.child(waiting("pairing qr waiting", "reading the QR…", palette));
             }
         }
         let code = pairing.code.clone();

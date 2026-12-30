@@ -1,12 +1,18 @@
-//! A stage file or a prompt edited in place, in the context drawer's tabs
-//! and in Build's sheet: where a stage file's text comes from, what the
-//! yard found wrong with its `## Ask`, and the one editor both draw. A stage file of a store flow or a pack's is the
-//! yard's own copy, so the operator's edit saves straight to it
-//! (`PutStageFile`), with no mail and no card: the editor's Save… shows the
-//! change line by line, Confirm save passes the weighty gate (the system's
-//! unlock, or the stage's name typed back where none is offered) and only
-//! then writes, over the digest the file was read at, so that a file that
-//! moved since is refused and the text typed stays. A group's prompt and a
+//! A stage file or a prompt edited in place: where a stage file's text comes
+//! from, what the yard found wrong with its `## Ask`, and the one editor,
+//! which stands in the window's main area (`editor_pane`) wherever it was
+//! opened from. Close, Esc and going elsewhere put it away with what was
+//! typed, and a card where the text is read opens the draft again
+//! (`draft_card`). A stage
+//! file is saved in the yard wherever it came from, with no mail, no card and
+//! no commit (`PutDepotFlow` with that text alone): the editor's Review
+//! changes shows the change line by line, Save passes the weighty gate (the
+//! system's unlock, or the stage's name typed back where none is offered)
+//! and only then writes, over the digests the flow and the file were read
+//! at. A save that did not go keeps the text, and the line is read again
+//! under it. Build's changes to a flow go the same way (`put_line_in`), and
+//! the text of a stage that stands on the line alone is kept with them until
+//! then. A group's prompt and a
 //! crew member's are the same editor over another target (`EditAt`): the
 //! gate takes back the group's or the member's name, and the write is
 //! `PutPrompt`, the yard writing the prompt where it keeps it, with no card
@@ -23,35 +29,55 @@
 //! prompt keeps the text the line read, which is the text in force, and a
 //! line under it says which bead was filed and that the new text applies
 //! once it lands.
-//! A stage file of a repository flow is the repository's, which the
-//! yard does not write to: its Edit is the same editor, and the first save
-//! copies all of the depot's repository flows into the yard's store
-//! (`CopyRepoFlows`) and saves the text over the copy, in one review and
-//! behind one gate, the review saying so. Where the flows come from is said
-//! once, on the flow's top line (`flow_source_line`), which also has Copy
-//! flows into yard… for a copy with no edit. Restore prior text… puts back
-//! the text the file stood as before its last save, through the same review
-//! and gate.
+//! A file of a depot's repository is the same editor again (`RepoFile`),
+//! which the list under Apply mine to the repository opens (`repo.rs`) over
+//! the file as `DepotFile` read it, with the yard's text proposed: Save,
+//! through the same gate, is one commit on the depot's base, over the commit
+//! it was read at. A save the yard refuses leaves a bead with the text as the
+//! way on (`file_repo_bead`).
+//! A bead's text is the same editor once more (`EditAt::Bead`), which the
+//! foot of the expanded bead opens (`inspector.rs`): Save is `RewordBead` over
+//! the body as it was read, with no gate, since a note asks for none either. A
+//! bead read again under it is followed as a line is (`bead_read_under`).
+
+use std::borrow::Cow;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable, FontWeight, SharedString, Window,
-    div, prelude::*, px, rems,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
+    SharedString, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::component::{
-    Disableable as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, Position, TextareaState},
+    tooltip::Tooltip,
 };
 
 use super::Footplate;
 use super::line::sendable;
+use super::metrics::{RADIUS_CARD, RAIL, READING_WIDTH, content_width};
+use super::providers::waiting;
+use super::screen::TIP_MAX;
 use super::ui::{input as kit_input, set_input_value, textarea as kit_textarea};
 use super::words::plural;
-use crate::api::{CopiedFlows, Error, Line, LineFlow, LinePrompt, LineStage, LineStageFile};
-use crate::model::{self, DiffRow, LineDiff, PromptOwner, PromptUses, STAGE_FILE_NONE};
+use crate::api::{
+    DepotFile, DepotFileSaved, Error, FlowSave, Line, LineFlow, LinePrompt, LineStage,
+    LineStageFile,
+};
+use crate::model::{
+    self, DiffRow, GoBack, LineDiff, PromptOwner, PromptUses, STAGE_FILE_NONE, StageSource,
+};
 use crate::select;
-use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE};
 use crate::unlock;
+
+/// The heights of the editor's head, which is a page's, and of its foot at
+/// the least, in pixels.
+const EDITOR_HEAD: f32 = 52.;
+const EDITOR_FOOT: f32 = 56.;
+/// The least pane whose foot has room for words beside its buttons: under it
+/// they would be cut to a stub, and are left out.
+const EDITOR_WORDS_LEAST: f32 = 400.;
 
 /// How many unchanged lines stand either side of a change in the review.
 const DIFF_CONTEXT: usize = 3;
@@ -68,7 +94,34 @@ const ROLE_FILE_EDITOR_WORDS: &str =
 
 /// What the editor says of a file that changed under it. The text typed is
 /// over the file that was read, so the yard would refuse it as stale.
-const EDITOR_MOVED: &str = "This stage file changed since you read it, so Save is held. Copy your text if you want it, cancel, and edit again over the text that stands now.";
+const EDITOR_MOVED: &str = "This file changed since you read it, so Save is held. Copy your text if you want it, cancel, and edit again over the text that stands now.";
+
+/// What the editor says where the line, read again under it, has another text
+/// than the one it was opened over.
+const EDITOR_FOLLOWED: &str = "The text in the yard changed since you opened this. What you typed is kept, and the review shows it against the text that stands now.";
+
+/// What a save that got no answer says once the line, read again, shows that
+/// it did not go.
+pub(super) const NOT_LANDED: &str =
+    "Not saved: no answer came, and the line read again does not have it.";
+
+/// The same of a bead's text, once the bead was read again.
+const BEAD_NOT_LANDED: &str =
+    "Not saved: no answer came, and the bead read again does not have it.";
+
+/// What the editor says of a bead that closed under it: the yard changes the
+/// text of an open one alone.
+const BEAD_CLOSED: &str =
+    "This bead closed since you opened its text, so Save is held. Copy your text if you want it.";
+
+/// What the editor says while a bead's text is emptied: the yard takes a blank
+/// one as none given and changes nothing, so it would look saved.
+const BEAD_EMPTIED: &str = "A bead's text cannot be emptied, so Save is held.";
+
+/// What the editor says before its text is kept with a stage that is not in
+/// the yard yet.
+const KEEP_WORDS: &str =
+    "Not in the yard yet. This text is saved with the flow, from Review changes.";
 
 /// What the editor says of a prompt that changed under it, as a stage file's
 /// does.
@@ -103,6 +156,21 @@ fn role_file_weight(depot: &str) -> String {
     format!("Files a bead in {depot}: applies after a builder commits it and it lands")
 }
 
+/// What the review says of a change to a bead's text, in the weight's place:
+/// who reads it next. `session` is who works on the bead at the moment.
+fn bead_weight(session: Option<&str>) -> String {
+    match session {
+        Some(session) => format!("{session} is working on this: it is told that the text changed"),
+        None => "The next session on this bead reads this text".to_string(),
+    }
+}
+
+/// A bead's text as the yard keeps one: its line breaks as the editor has
+/// them, without blank ends.
+fn bead_text(text: &str) -> String {
+    model::line_breaks(text).trim().to_string()
+}
+
 /// What the line under a role file says after the bead's id, which it draws as
 /// the link it is: the new text is not in force yet.
 fn filed_after(depot: &str) -> String {
@@ -114,40 +182,8 @@ fn filed_words(bead: &str, depot: &str) -> String {
     format!("Filed {bead} {}", filed_after(depot))
 }
 
-/// What the yard does with the flows it copied: the confirmation of a copy
-/// and the review of a save that copies first say it in the same words.
-macro_rules! copy_holds {
-    () => {
-        "and the yard holds them from then on. A later change in the repository no longer governs them until you switch the depot's flows back, which the yard names when it is done."
-    };
-}
-
-/// What the copy says it does, and what it does not: the repository's own
-/// flows stay where they are, and the yard says the command that goes back.
-const COPY_WORDS: &str = concat!(
-    "This copies the flows of the depot's repository into the yard's store, with their stage files, ",
-    copy_holds!(),
-    " Every stage then edits in place."
-);
-
-/// What the copy changes, in the weighty class's words.
-const COPY_WEIGHT: &str = "copies the depot's repository flows into the yard, which then holds them instead of the repository";
-
-/// What the review of a save on a repository flow says under the change,
-/// once: that the save copies the depot's flows first, and what that costs.
-fn save_copies_words(depot: &str) -> String {
-    format!(
-        concat!(
-            "Saving first copies all of {}'s repository flows into the yard's store, with their stage files, ",
-            copy_holds!(),
-            " Your change is then saved over the copy."
-        ),
-        depot
-    )
-}
-
-/// One stage of one flow of one depot: what an editor, a copy and a saved
-/// line stand over.
+/// One stage of one flow of one depot: what an editor and a saved line stand
+/// over. With no stage it is the flow itself.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StageAt {
     pub(crate) depot: String,
@@ -169,13 +205,19 @@ impl StageAt {
 
 /// What an editor stands over: one stage's file, or one prompt, a group's or
 /// a crew member's. The editor, its review and its gate are the same for
-/// both; what differs is what is written (`PutStageFile` or `PutPrompt`),
+/// both; what differs is what is written (`PutDepotFlow` or `PutPrompt`),
 /// what the gate takes back and what the review says the change weighs. A
 /// prompt that is a depot's own role file is a third, which writes nothing:
 /// its save files a bead.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum EditAt {
     StageFile(StageAt),
+    /// The flow file at `path` in the depot's repository, where the yard's
+    /// flow `at`, which has no stage, is proposed.
+    FlowFile {
+        at: StageAt,
+        path: String,
+    },
     /// A prompt of `depot`'s line: a group's, which every stage the group
     /// serves reads as one text, or a crew member's.
     Prompt {
@@ -194,9 +236,32 @@ pub(crate) enum EditAt {
         found: String,
         commit: String,
     },
+    /// The text of the bead `bead`, its body alone.
+    Bead {
+        bead: String,
+    },
 }
 
 impl EditAt {
+    /// What the editor's head calls it.
+    pub(crate) fn title(&self) -> String {
+        match self {
+            EditAt::StageFile(at) => format!("Instructions of {}", at.stage),
+            EditAt::FlowFile { at, .. } => format!("Flow file of {}", at.flow),
+            EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => match owner {
+                PromptOwner::Group(group) => format!("Prompt of {group}"),
+                PromptOwner::Crew(member) => format!("Role of {member}"),
+            },
+            EditAt::Bead { bead } => format!("Text of {bead}"),
+        }
+    }
+
+    pub(crate) fn bead(bead: &str) -> Self {
+        EditAt::Bead {
+            bead: bead.to_string(),
+        }
+    }
+
     pub(crate) fn prompt(depot: &str, owner: &PromptOwner) -> Self {
         EditAt::Prompt {
             depot: depot.to_string(),
@@ -218,26 +283,38 @@ impl EditAt {
         }
     }
 
+    /// The depot whose line or repository it is of; empty for a bead, whose
+    /// text is of neither.
     pub(crate) fn depot(&self) -> &str {
         match self {
-            EditAt::StageFile(at) => &at.depot,
+            EditAt::StageFile(at) | EditAt::FlowFile { at, .. } => &at.depot,
             EditAt::Prompt { depot, .. } | EditAt::RoleFile { depot, .. } => depot,
+            EditAt::Bead { .. } => "",
         }
     }
 
-    /// The stage a stage file's editor is over; none for a prompt's.
+    /// The stage a stage file's editor is over; none for any other's.
     pub(crate) fn stage(&self) -> Option<&StageAt> {
         match self {
             EditAt::StageFile(at) => Some(at),
-            EditAt::Prompt { .. } | EditAt::RoleFile { .. } => None,
+            _ => None,
+        }
+    }
+
+    /// The stage of a stage file's editor, or the flow of a flow file's;
+    /// none for a prompt's and a bead's.
+    pub(crate) fn file(&self) -> Option<&StageAt> {
+        match self {
+            EditAt::StageFile(at) | EditAt::FlowFile { at, .. } => Some(at),
+            EditAt::Prompt { .. } | EditAt::RoleFile { .. } | EditAt::Bead { .. } => None,
         }
     }
 
     /// Whose prompt in which depot's line an editor over a prompt stands
-    /// over, whichever kind of prompt it is; none for a stage file's.
+    /// over, whichever kind of prompt it is; none for a file's and a bead's.
     pub(crate) fn prompt_of(&self) -> Option<(&str, &PromptOwner)> {
         match self {
-            EditAt::StageFile(_) => None,
+            EditAt::StageFile(_) | EditAt::FlowFile { .. } | EditAt::Bead { .. } => None,
             EditAt::Prompt { depot, owner } | EditAt::RoleFile { depot, owner, .. } => {
                 Some((depot, owner))
             }
@@ -246,28 +323,96 @@ impl EditAt {
 
     /// Whether a save is held to the weighty gate: the system's unlock, or
     /// the name typed back. A role file's is not: it files a bead, which
-    /// changes nothing until a builder's commit of it has passed review.
+    /// changes nothing until a builder's commit of it has passed review. Nor
+    /// is a bead's: a note on it asks for none, and what is made of the text
+    /// is reviewed.
     fn gated(&self) -> bool {
-        !matches!(self, EditAt::RoleFile { .. })
+        !matches!(self, EditAt::RoleFile { .. } | EditAt::Bead { .. })
+    }
+
+    /// Whether its review is opened by "Review changes" and saved by "Save",
+    /// as a file's and a bead's are, where a prompt's buttons say Save… and
+    /// Confirm save.
+    fn reviews_changes(&self) -> bool {
+        self.file().is_some() || matches!(self, EditAt::Bead { .. })
     }
 
     /// What it is over, in the window's words: `the stage file of review`,
     /// `the prompt of group builders`.
-    fn words(&self) -> String {
+    pub(crate) fn words(&self) -> String {
         match self {
             EditAt::StageFile(at) => format!("the stage file of {}", at.stage),
+            EditAt::FlowFile { at, .. } => format!("the flow file of {}", at.flow),
             EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
                 format!("the prompt of {} {}", owner.kind(), owner.name())
             }
+            EditAt::Bead { bead } => format!("the text of {bead}"),
         }
     }
 
-    /// The name the gate takes back where this window has no unlock: the
-    /// stage's, or the group's or the crew member's.
-    fn typeback_name(&self) -> &str {
+    /// The name the gate takes back where this window has no unlock, after
+    /// the word for what it names: the stage's, the flow's, or the group's or
+    /// the crew member's.
+    fn typeback_name(&self) -> (&'static str, &str) {
         match self {
-            EditAt::StageFile(at) => &at.stage,
-            EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => owner.name(),
+            EditAt::StageFile(at) => ("stage", &at.stage),
+            EditAt::FlowFile { at, .. } => ("flow", &at.flow),
+            EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
+                let noun = match owner {
+                    PromptOwner::Group(_) => "group",
+                    PromptOwner::Crew(_) => "crew member",
+                };
+                (noun, owner.name())
+            }
+            EditAt::Bead { bead } => ("bead", bead),
+        }
+    }
+
+    /// What the review says over its field where this window has no gate:
+    /// what to type and why, in the terminal's words.
+    fn typeback_line(&self) -> String {
+        let (noun, name) = self.typeback_name();
+        format!("type the {noun}'s name, {name}, to save this weighty change")
+    }
+
+    /// What the editor says where the field holds anything but that name:
+    /// nothing was written.
+    fn typeback_mismatch(&self) -> String {
+        let (noun, name) = self.typeback_name();
+        format!("the {noun}'s name, {name}, was not typed back, so nothing was saved")
+    }
+}
+
+/// The file of a depot's repository an open editor stands over, as
+/// `DepotFile` read it.
+#[derive(Clone)]
+pub(crate) struct RepoFile {
+    pub(crate) path: String,
+    /// The commit the text was read at, which a save is held to.
+    pub(crate) read_at: String,
+    /// Where the line read the repository when the file was read
+    /// (`model::repo_source`): the line read again at another has the file
+    /// read again too.
+    pub(crate) source: String,
+    /// The file was there when it was read.
+    found: bool,
+    /// The file read again has another text than the one the editor opened
+    /// over, or came or went since.
+    moved: bool,
+    /// The last save was refused, so a bead is offered beside another try.
+    refused: bool,
+}
+
+impl RepoFile {
+    /// `file` as it was read, while the line read the repository at `source`.
+    pub(super) fn read(file: DepotFile, source: String) -> Self {
+        RepoFile {
+            path: file.path,
+            read_at: file.commit,
+            source,
+            found: file.found,
+            moved: false,
+            refused: false,
         }
     }
 }
@@ -303,7 +448,7 @@ impl Reviewed {
     }
 
     /// What the change is, counted: the lines taken out and put in.
-    fn words(&self) -> String {
+    pub(crate) fn words(&self) -> String {
         let lines = |n: usize| match n {
             1 => "1 line".to_string(),
             n => format!("{n} lines"),
@@ -354,11 +499,23 @@ impl PromptReach {
 /// typed text is never dropped by another's opening.
 pub(crate) struct StageEdit {
     pub(crate) at: EditAt,
+    /// The file is a repository's; none for the yard's own files and for
+    /// prompts.
+    pub(crate) repo: Option<RepoFile>,
     /// What the save names as the file or prompt it is written over.
     pub(crate) over_digest: String,
     pub(crate) over_text: String,
     pub(crate) field: Entity<TextareaState>,
     pub(crate) step: StageStep,
+    /// The stage stands on the line alone: its text is kept with Build's
+    /// change to its flow (`Model::build_keep_text`) and saved with it.
+    pub(crate) kept: bool,
+    /// The yard has no call that saves the text, so a bead is offered.
+    pub(crate) too_old: bool,
+    /// The last save got no answer: the line read next says whether it went.
+    lost: bool,
+    /// The text it stands over is not the one it was opened over.
+    followed: bool,
     /// The change the review shows, over the text as it stood when the
     /// review opened; empty while the text is edited.
     pub(crate) review: Reviewed,
@@ -367,42 +524,107 @@ pub(crate) struct StageEdit {
     pub(crate) typeback: Entity<InputState>,
     /// A save is on its way: no second one goes after it.
     pub(crate) sending: bool,
-    /// A save after a repository copy failed: read the copied file again
-    /// before offering another try, so the review and digest stand on what
-    /// the yard holds now.
-    pub(crate) refresh_after_copy: bool,
     /// Why the last save did not go, in the yard's words, with what was
     /// typed still in the field.
     pub(crate) said: Option<String>,
     /// Where else the prompt is read, for an editor over a prompt; none over
     /// a stage file.
     pub(crate) reach: Option<PromptReach>,
+    /// The person went on with something else: the editor is not in view,
+    /// and what was typed waits as a draft where its text is read
+    /// (`draft_card`).
+    pub(crate) away: bool,
+    /// What the editor opened with in its field: anything else was typed.
+    seed: String,
+    /// What had the focus before the editor took it, which has it again.
+    back: Option<FocusHandle>,
 }
 
 impl StageEdit {
+    /// Whether a Save stands in the review, behind the weighty gate.
+    fn gated(&self) -> bool {
+        self.at.gated() && !self.too_old
+    }
+
+    /// Whether the way on is a bead that carries the text.
+    fn offers_bead(&self) -> bool {
+        self.too_old || self.repo.as_ref().is_some_and(|repo| repo.refused)
+    }
+
+    /// Whether `proposed` can be saved over the text the editor opened over.
+    /// A stage whose text the yard does not have proposes a repository's file
+    /// with nothing in it, which the yard reads as none.
+    fn sendable(&self, proposed: &str) -> bool {
+        match (&self.repo, &self.at) {
+            (Some(_), EditAt::StageFile(_)) => proposed != model::line_breaks(&self.over_text),
+            // The yard trims the blank ends of a bead's text.
+            (_, EditAt::Bead { .. }) => sendable(&bead_text(&self.over_text), &bead_text(proposed)),
+            _ => sendable(&self.over_text, proposed),
+        }
+    }
+
+    /// The change to `proposed` from the text that stands. A bead's text has
+    /// no line break at its end, whatever is typed there, so both are read
+    /// with one: a line put after the last changes that line in nothing.
+    fn reviewed(&self, proposed: &str) -> Reviewed {
+        let ended = |text: &str| match bead_text(text) {
+            text if text.is_empty() => text,
+            text => format!("{text}\n"),
+        };
+        match self.at {
+            EditAt::Bead { .. } => Reviewed::of(&ended(&self.over_text), &ended(proposed)),
+            _ => Reviewed::of(&self.over_text, proposed),
+        }
+    }
+
     /// Whether the field holds more than the text the editor opened over.
     pub(crate) fn changed(&self, cx: &App) -> bool {
         self.field.read(cx).value() != model::line_breaks(&self.over_text)
     }
+
+    /// Whether there is something to come back to once the editor is out of
+    /// view: typed text, or what became of a save.
+    fn keeps(&self, cx: &App) -> bool {
+        self.sending || self.said.is_some() || self.field.read(cx).value() != self.seed
+    }
+
+    /// Whether an Edit on `at`, of the repository's file where `repo`, is on
+    /// the text this editor is over. A prompt is the same one whichever
+    /// commit its role file was read at.
+    fn over(&self, at: &EditAt, repo: bool) -> bool {
+        let prompt = at.prompt_of();
+        self.repo.is_some() == repo
+            && (self.at == *at || prompt.is_some() && self.at.prompt_of() == prompt)
+    }
+
+    /// What the card of a draft says after "Your draft is kept.": the change
+    /// counted as it was put away, or why its last save did not go.
+    pub(crate) fn draft_words(&self) -> String {
+        match &self.said {
+            _ if self.sending => "It is being saved.".to_string(),
+            Some(said) => said.clone(),
+            None => format!("{}, not saved.", self.review.words()),
+        }
+    }
 }
 
-/// The copy of a depot's repository flows into the yard, while its
-/// confirmation stands open under the top line of the flow it was asked from.
-pub(crate) struct StageCopy {
-    /// The flow it was asked from, and no stage: it is the flow's.
-    pub(crate) at: StageAt,
-    /// The depot's name typed back, where this window has no gate.
-    pub(crate) typeback: Entity<InputState>,
-    pub(crate) sending: bool,
-    pub(crate) said: Option<String>,
+/// Where a save of a line came from: the editor over a stage's text, Build's
+/// review of a flow's changes, or the sheet that goes back.
+#[derive(Clone)]
+pub(super) enum SaveFrom {
+    Editor(gpui::EntityId, StageAt),
+    Build,
+    Back(GoBack),
 }
 
-/// What the last save left under its stage file or prompt, in words: that it
-/// went and what the yard said of it. It stands while the file or prompt is
-/// the one that was saved.
+/// What the last save left under its stage file, flow or prompt, in words:
+/// that it went and what the yard said of it. It stands while the file or
+/// prompt is the one that was saved.
 pub(crate) struct StageSaved {
     pub(crate) at: EditAt,
-    /// The digest of the file or prompt as saved.
+    /// The digest of the file or prompt as saved; empty where the words name
+    /// a bead or a commit, which stay true of whatever the file reads since;
+    /// and for a bead's text, which has no digest, the text.
     pub(crate) digest: String,
     pub(crate) words: String,
     /// The yard's warning of the file saved, which the line says in warn;
@@ -413,83 +635,27 @@ pub(crate) struct StageSaved {
     pub(crate) bead: Option<String>,
 }
 
-/// A flow this window made by copying its depot's repository flows, from the
-/// yard's own answer (`CopiedFlow`): the store flow it is now and the command
-/// the yard names for going back to the repository's. Held for a yard that
-/// sends no `shadows` on its `Line` read (yardr-449y), which says nothing of
-/// a copy where nothing differs, so that the flow's top line claims the copy
-/// this window saw. A read that carries `shadows` for the flow says it
-/// itself, and the held answer goes (`copies_read`). It goes for good, with
-/// the fallback of `model::line_source`, when no such yard is in use.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct FlowCopied {
-    pub(crate) depot: String,
-    /// The bead type it governs, `""` for the depot's own.
-    pub(crate) flow_type: String,
-    /// The store flow's name.
-    pub(crate) flow: String,
-    pub(crate) back: String,
-}
-
-/// What the review says over its field where this window has no gate: what
-/// to type and why, in the terminal's words. Where the save copies the
-/// depot's flows first it is the one name for both.
-pub(crate) fn typeback_stage_line(stage: &str, copies: bool) -> String {
-    match copies {
-        true => format!(
-            "type the stage's name, {stage}, to copy the repository flows and save this weighty change"
-        ),
-        false => format!("type the stage's name, {stage}, to save this weighty change"),
-    }
-}
-
-/// What the editor says where the field holds anything but the stage's
-/// name: nothing was written.
-pub(crate) fn typeback_stage_mismatch(stage: &str, copies: bool) -> String {
-    match copies {
-        true => {
-            format!("the stage's name, {stage}, was not typed back, so nothing was copied or saved")
+impl StageSaved {
+    /// `words` under `at`, which stay true of whatever it reads since.
+    pub(super) fn said(at: EditAt, words: String) -> Self {
+        StageSaved {
+            at,
+            digest: String::new(),
+            words,
+            warning: String::new(),
+            bead: None,
         }
-        false => format!("the stage's name, {stage}, was not typed back, so nothing was saved"),
     }
-}
 
-/// The word a prompt's owner is named by where its name is typed back.
-fn owner_noun(owner: &PromptOwner) -> &'static str {
-    match owner {
-        PromptOwner::Group(_) => "group",
-        PromptOwner::Crew(_) => "crew member",
+    /// A change of a file of the repository that was filed as `bead`.
+    pub(super) fn filed(at: EditAt, bead: String) -> Self {
+        let words =
+            format!("Filed {bead} for repository review. The yard configuration is unchanged.");
+        StageSaved {
+            bead: Some(bead),
+            ..StageSaved::said(at, words)
+        }
     }
-}
-
-/// What a prompt's review says over its field where this window has no gate:
-/// what to type and why, in the terminal's words.
-pub(crate) fn typeback_prompt_line(owner: &PromptOwner) -> String {
-    format!(
-        "type the {}'s name, {}, to save this weighty change",
-        owner_noun(owner),
-        owner.name()
-    )
-}
-
-/// What the editor says where the field holds anything but the group's or
-/// the crew member's name: nothing was written.
-pub(crate) fn typeback_prompt_mismatch(owner: &PromptOwner) -> String {
-    format!(
-        "the {}'s name, {}, was not typed back, so nothing was saved",
-        owner_noun(owner),
-        owner.name()
-    )
-}
-
-/// What the copy says over its field where this window has no gate.
-pub(crate) fn typeback_depot_line(depot: &str) -> String {
-    format!("type the depot's name, {depot}, to copy its flows into the yard")
-}
-
-/// What the copy says where the field holds anything but the depot's name.
-pub(crate) fn typeback_depot_mismatch(depot: &str) -> String {
-    format!("the depot's name, {depot}, was not typed back, so nothing was copied")
 }
 
 /// How a write that failed is said: a yard that refused says so in its
@@ -502,44 +668,47 @@ fn failed_words(verb: &str, err: &Error) -> String {
     }
 }
 
-/// How a save that copies first says the copy did not go: the yard's words,
-/// and that nothing was saved, since the save waits for the copy. A copy with
-/// no answer may have gone, which the yard's own words say.
-fn copy_failed_words(err: &Error) -> String {
-    match err {
-        Error::Refused { .. } | Error::Slow { sent: false, .. } => {
-            format!("not copied, so nothing was saved: {err}")
-        }
-        _ => format!("the copy got no answer, so the save was not sent: {err}"),
+/// How a save that is read again where no answer came is said: that it did
+/// not go, in the yard's words, or that it may have.
+fn not_saved_words(err: &Error) -> String {
+    match model::answer_lost(err) {
+        true => format!("This may have been saved, no answer came: {err}"),
+        false => format!("Not saved: {err}"),
     }
 }
 
-/// How a save that followed a copy says it did not go: the copy stands, in
-/// the yard's store, and the yard's words say why the save did not. A call
-/// with no answer says what the yard does not know.
-fn save_after_copy_failed_words(err: &Error) -> String {
-    match err {
-        Error::Refused { .. } | Error::Slow { sent: false, .. } => {
-            format!("the flows are copied into the yard; the save did not go: {err}")
-        }
-        _ => format!("the flows are copied into the yard; the save got no answer: {err}"),
-    }
+/// What stands under a line whose change was filed as a bead, since the yard
+/// cannot save it.
+pub(super) fn line_filed_words(bead: &str) -> String {
+    format!("Filed {bead} with the change. The line is as it was until that is done.")
 }
 
-/// What the line under a stage says of a save the yard took: that it went,
-/// that the depot's flows were copied first where they were, and where the
-/// yard found the file's `## Ask` broken, that it keeps it all the same.
-fn saved_words(copied: bool, warning: &str) -> String {
-    match (copied, warning.is_empty()) {
-        (false, true) => "Saved. Restore prior text… puts back the text it replaced.".to_string(),
-        (false, false) => {
-            format!("Saved with a broken ## Ask, which the yard keeps all the same: {warning}")
-        }
-        (true, true) => "The depot's flows are copied into the yard, and this stage file is saved. Restore prior text… puts back the text it replaced.".to_string(),
-        (true, false) => format!(
-            "The depot's flows are copied into the yard, and this stage file is saved with a broken ## Ask, which the yard keeps all the same: {warning}"
-        ),
+/// The first digits of a commit, as the window names one.
+fn short_commit(commit: &str) -> &str {
+    commit.get(..7).unwrap_or(commit)
+}
+
+/// What the line under a file of `depot`'s repository says of a save: the
+/// commit, where it went, whether the yard's own base has it yet, and what
+/// the yard warns of.
+fn repo_saved_words(saved: &DepotFileSaved, depot: &str) -> String {
+    let went = match saved.pushed_to.as_str() {
+        "" => "on this yard only".to_string(),
+        remote => format!("pushed to {remote}"),
+    };
+    let mut words = format!(
+        "Saved: commit {} on {} of {depot}, {went}.",
+        short_commit(&saved.commit),
+        saved.base
+    );
+    if saved.behind {
+        words.push_str(" The yard follows it from its next fetch.");
     }
+    if !saved.warning.is_empty() {
+        words.push(' ');
+        words.push_str(&saved.warning);
+    }
+    words
 }
 
 /// What the line under a prompt says of a save the yard took: that it went,
@@ -605,137 +774,414 @@ fn reach_unread(depot: &str, why: &str) -> String {
     format!("{depot}: not read ({why})")
 }
 
+/// The flow a file's editor is over a file of, which is where the line of a
+/// save in the repository stands.
+fn of_flow(at: EditAt) -> EditAt {
+    match at {
+        EditAt::StageFile(at) | EditAt::FlowFile { at, .. } => EditAt::StageFile(StageAt {
+            stage: String::new(),
+            ..at
+        }),
+        at => at,
+    }
+}
+
 impl Footplate {
-    /// The editor, while it stands over the stage file `at`.
-    fn stage_edit_at(&self, at: &StageAt) -> Option<&StageEdit> {
-        self.stage_edit
-            .as_ref()
-            .filter(|edit| edit.at.stage() == Some(at))
+    /// Whether the editor stands in the window's main area. One that was put
+    /// away is a draft, which blocks nothing.
+    pub(crate) fn editor_open(&self) -> bool {
+        self.stage_edit.as_ref().is_some_and(|edit| !edit.away)
     }
 
-    /// The editor, while it stands over `owner`'s prompt in `depot`'s line,
-    /// a role file's as well as any other's.
-    pub(crate) fn prompt_edit_at(&self, depot: &str, owner: &PromptOwner) -> Option<&StageEdit> {
-        self.stage_edit
-            .as_ref()
+    /// The editor, while it is put away.
+    fn draft(&self) -> Option<&StageEdit> {
+        self.stage_edit.as_ref().filter(|edit| edit.away)
+    }
+
+    /// The draft of the yard's text of the stage `at`.
+    pub(super) fn stage_draft(&self, at: &StageAt) -> Option<&StageEdit> {
+        self.draft()
+            .filter(|edit| edit.repo.is_none() && edit.at.stage() == Some(at))
+    }
+
+    /// The draft of `owner`'s prompt in `depot`'s line, a role file's as well
+    /// as any other's.
+    pub(super) fn prompt_draft(&self, depot: &str, owner: &PromptOwner) -> Option<&StageEdit> {
+        self.draft()
             .filter(|edit| edit.at.prompt_of() == Some((depot, owner)))
     }
 
-    /// Whether the focus is in a field of the stage file's editor or of the
-    /// copy's confirmation: their keys are text, as the prompt editor's are.
+    /// The draft of the file at `path` in `depot`'s repository.
+    pub(super) fn repo_draft(&self, depot: &str, path: &str) -> Option<&StageEdit> {
+        self.draft().filter(|edit| {
+            edit.at.depot() == depot && edit.repo.as_ref().is_some_and(|repo| repo.path == path)
+        })
+    }
+
+    /// Whether the focus is in a field of the open editor, whose keys are
+    /// text.
     pub(crate) fn stage_field_focused(&self, window: &Window, cx: &App) -> bool {
         self.stage_edit.as_ref().is_some_and(|edit| {
             edit.field.focus_handle(cx).is_focused(window)
                 || edit.typeback.focus_handle(cx).is_focused(window)
-        }) || self
-            .stage_copy
-            .as_ref()
-            .is_some_and(|copy| copy.typeback.focus_handle(cx).is_focused(window))
+        })
     }
 
-    /// The flow as the line reads it now, by its name and type. None where
+    /// The flow as the line reads it now, by its name and type
+    /// (`Model::line_flow`, which follows a flow a save renamed). None where
     /// the line is not read at the moment, or the flow is gone from it.
-    fn stage_flow_read(&self, at: &StageAt) -> Option<&LineFlow> {
+    pub(super) fn stage_flow_read(&self, at: &StageAt) -> Option<Cow<'_, LineFlow>> {
         self.model
             .as_ref()?
-            .line_read_for(&at.depot)?
-            .flows
-            .iter()
-            .find(|flow| flow.name == at.flow && flow.flow_type == at.flow_type)
+            .line_flow(&at.depot, &at.flow, &at.flow_type)
     }
 
     /// The stage as the line reads it now, by the name and type of its
     /// flow. None where the line is not read at the moment, or the flow or
     /// the stage is gone from it.
-    fn stage_read(&self, at: &StageAt) -> Option<&LineStage> {
+    fn stage_read(&self, at: &StageAt) -> Option<LineStage> {
         self.stage_flow_read(at)?
             .stages
             .iter()
             .find(|stage| stage.stage == at.stage)
+            .cloned()
     }
 
-    /// A copy succeeded but its save did not: the copied file may have
-    /// changed between the read and the write. Keep what was typed, but
-    /// stand the next review over the file the yard now holds.
-    pub(crate) fn stage_line_read(&mut self, depot: &str, cx: &mut Context<Self>) {
-        let Some(edit) = self
-            .stage_edit
-            .as_ref()
-            .filter(|edit| edit.refresh_after_copy && edit.at.depot() == depot)
+    /// The line of `depot` was read: what is open over it follows it. The
+    /// editor of a stage's text goes on over the text that stands now, so
+    /// that a save that was refused as stale is one press from another try;
+    /// one whose answer was lost learns whether it went.
+    pub(crate) fn line_read_under(&mut self, depot: &str, cx: &mut Context<Self>) {
+        self.context_follows(depot);
+        self.repo_line_read(depot, cx);
+        self.build_sheet_read(depot, cx);
+        self.repo_sheet_read(depot, cx);
+        let Some(edit) = (self.stage_edit.as_ref())
+            .filter(|edit| edit.repo.is_none() && !edit.sending && edit.at.depot() == depot)
         else {
             return;
         };
-        let Some(at) = edit.at.stage().cloned() else {
+        let Some(mut at) = edit.at.stage().cloned() else {
             return;
         };
-        let proposed = edit.field.read(cx).value().to_string();
-        let Some(stage) = self.stage_read(&at) else {
+        let (editor, lost) = (edit.field.entity_id(), edit.lost);
+        let typed = edit.field.read(cx).value().to_string();
+        let Some(flow) = self.stage_flow_read(&at).map(Cow::into_owned) else {
             return;
         };
-        let file = stage
-            .stage_file
-            .as_ref()
-            .map(|file| (file.digest.clone(), file.text.clone(), file.warning.clone()));
-        let (digest, over_text, warning) = match &file {
-            Some((digest, text, warning)) => (digest.clone(), text.clone(), warning.clone()),
-            None => (STAGE_FILE_NONE.to_string(), String::new(), String::new()),
+        let kept = (self.model.as_ref()).is_some_and(|m| m.build_unsaved(&flow, &at.stage));
+        at.flow = flow.name.clone();
+        let stage = flow.stages.iter().find(|stage| stage.stage == at.stage);
+        let file = stage.and_then(|stage| stage.stage_file.as_ref());
+        let (digest, text) = match file {
+            Some(file) => (file.digest.clone(), file.text.clone()),
+            None => (STAGE_FILE_NONE.to_string(), String::new()),
         };
-        if file.as_ref().is_some_and(|(_, text, _)| text == &proposed) {
-            self.stage_edit = None;
-            self.stage_saved = Some(StageSaved {
+        if lost && !kept && model::line_breaks(&text) == typed {
+            self.shut_editor(editor, cx);
+            let model = self.model.as_ref();
+            let save = model.map(|m| m.stage_text_save(depot, &flow, &at.stage, &text, &digest));
+            let warning = file.map_or(String::new(), |file| file.warning.clone());
+            self.stage_saved = save.map(|save| StageSaved {
+                words: model::saved_line_words(&save, Some(&flow), &warning),
                 at: EditAt::StageFile(at),
                 digest,
-                words: saved_words(true, &warning),
                 warning,
                 bead: None,
             });
-            let (focus, handle) = (self.focus.clone(), self.handle);
-            cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-            });
-        } else if let Some(edit) = self.stage_edit.as_mut() {
-            edit.over_digest = digest;
-            edit.over_text = over_text.clone();
-            if edit.step == StageStep::Review {
-                edit.review = Reviewed::of(&over_text, &proposed);
-            }
-            edit.refresh_after_copy = false;
+            return cx.notify();
+        }
+        let gone = stage.is_none();
+        let Some(edit) = self.stage_edit.as_mut() else {
+            return;
+        };
+        edit.at = EditAt::StageFile(at);
+        if edit.kept && !kept {
+            edit.kept = false;
+        }
+        if std::mem::take(&mut edit.lost) {
+            edit.said = Some(NOT_LANDED.to_string());
+        }
+        // The text of a stage on the line alone is the window's own.
+        if edit.kept || gone || (digest == edit.over_digest && text == edit.over_text) {
+            return cx.notify();
+        }
+        edit.followed = true;
+        edit.over_digest = digest;
+        edit.over_text = text;
+        if edit.step == StageStep::Review || edit.away {
+            edit.review = edit.reviewed(&typed);
         }
         cx.notify();
     }
 
-    /// A fresh read could not answer after a copied save failed. The copy
-    /// itself is known to have gone, so allow another guarded save over it;
-    /// the yard still checks the digest before writing.
-    pub(crate) fn stage_line_failed(&mut self, depot: &str, cx: &mut Context<Self>) {
-        if let Some(edit) = self.stage_edit.as_mut()
-            && edit.refresh_after_copy
-            && edit.at.depot() == depot
-        {
-            edit.refresh_after_copy = false;
-            cx.notify();
+    /// The bead was read: an editor open over its text follows it, as a
+    /// stage's follows the line. A save that did not go, or got no answer,
+    /// is saved after all where the bead reads as the text typed.
+    pub(crate) fn bead_read_under(&mut self, bead: &str, cx: &mut Context<Self>) {
+        let read = (self.model.as_ref()).and_then(|m| m.bead_as_read(bead));
+        let Some(body) = read.map(|bead| bead.body.clone()) else {
+            return;
+        };
+        let Some(edit) = (self.stage_edit.as_mut())
+            .filter(|edit| !edit.sending && edit.at == EditAt::bead(bead))
+        else {
+            return;
+        };
+        let typed = edit.field.read(cx).value().to_string();
+        let tried = edit.lost || edit.said.is_some();
+        if tried && bead_text(&body) == bead_text(&typed) {
+            let editor = edit.field.entity_id();
+            return self.bead_saved(editor, bead, &body, cx);
+        }
+        if std::mem::take(&mut edit.lost) {
+            edit.said = Some(BEAD_NOT_LANDED.to_string());
+        }
+        if body != edit.over_text {
+            edit.followed = true;
+            edit.over_text = body;
+            if edit.step == StageStep::Review || edit.away {
+                edit.review = edit.reviewed(&typed);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A bead's text was saved as `body`: the editor shuts, and the bead says
+    /// so while it reads as that.
+    fn bead_saved(
+        &mut self,
+        editor: gpui::EntityId,
+        bead: &str,
+        body: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.shut_editor(editor, cx);
+        self.stage_saved = Some(StageSaved {
+            digest: bead_text(body),
+            ..StageSaved::said(EditAt::bead(bead), "Saved".to_string())
+        });
+        cx.notify();
+    }
+
+    /// What stands over a bead's text wherever it is read: the draft of it
+    /// that is kept, or that the last save went.
+    pub(super) fn bead_text_said(
+        &self,
+        bead: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let at = EditAt::bead(bead);
+        if let Some(draft) = self.draft().filter(|edit| edit.at == at) {
+            return Some(self.draft_card(draft, palette, cx).flex_none());
+        }
+        let reads = self.model.as_ref()?.bead_as_read(bead)?;
+        let saved = (self.stage_saved.as_ref())
+            .filter(|saved| saved.at == at && saved.digest == bead_text(&reads.body))?;
+        Some(Self::saved_line(saved, "bead saved".into(), palette).flex_none())
+    }
+
+    /// The line of `depot` was read. Where an editor stands over a file of
+    /// its repository and the repository moved on since, the file is read
+    /// again, to say whether it changed with it.
+    pub(crate) fn repo_line_read(&mut self, depot: &str, cx: &mut Context<Self>) {
+        let Some(edit) = self.stage_edit.as_ref().filter(|e| e.at.depot() == depot) else {
+            return;
+        };
+        let (Some(repo), Some(at)) = (&edit.repo, edit.at.file()) else {
+            return;
+        };
+        let now = (self.stage_flow_read(at)).map(|flow| model::repo_source(&flow));
+        if let Some(now) = now.filter(|now| !edit.sending && *now != repo.source) {
+            self.read_repo_again(Some(now), cx);
         }
     }
 
-    /// Whether a save of the stage's file copies the depot's repository
-    /// flows into the yard first: its flow is a repository's, as the line
-    /// reads it now.
-    fn stage_copies_first(&self, at: &StageAt) -> bool {
-        self.stage_flow_read(at)
-            .is_some_and(|flow| model::line_stage_source(flow).copies_first())
+    /// Reads the open editor's file of a repository again: for the line's new
+    /// `source`, or with none after a save that got no answer, which it
+    /// settles. A file that reads as it did moves the commit a save is held
+    /// to; another text holds Save, unless it is the one that was being
+    /// saved, which then was.
+    fn read_repo_again(&mut self, source: Option<String>, cx: &mut Context<Self>) {
+        let Some(edit) = self.stage_edit.as_ref() else {
+            return;
+        };
+        let Some(repo) = &edit.repo else {
+            return;
+        };
+        let (editor, at, path) = (edit.field.entity_id(), edit.at.clone(), repo.path.clone());
+        let (session, depot) = (self.session, at.depot().to_string());
+        self.ask_in(
+            session,
+            cx,
+            move |client, _| client.depot_file(&depot, &path),
+            move |this, read, cx| {
+                if this.session != session {
+                    return;
+                }
+                let Some(edit) = this
+                    .stage_edit
+                    .as_mut()
+                    .filter(|edit| edit.field.entity_id() == editor)
+                else {
+                    return;
+                };
+                let typed = edit.field.read(cx).value().to_string();
+                if source.is_none() {
+                    edit.sending = false;
+                }
+                if let (Ok(file), Some(repo)) = (read, edit.repo.as_mut()) {
+                    let now = model::line_breaks(&file.text);
+                    if source.is_none() && file.found && now == typed {
+                        let words = format!(
+                            "Saved: {} of {} reads as you wrote it, at commit {}.",
+                            file.path,
+                            at.depot(),
+                            short_commit(&file.commit)
+                        );
+                        return this.repo_saved(session, editor, at, words, String::new(), cx);
+                    }
+                    repo.moved =
+                        file.found != repo.found || now != model::line_breaks(&edit.over_text);
+                    if !repo.moved {
+                        repo.read_at = file.commit;
+                    }
+                    if let Some(source) = source {
+                        repo.source = source;
+                    }
+                }
+                cx.notify();
+            },
+        );
     }
 
-    /// Whether a save over `at` copies the depot's repository flows first:
-    /// a stage file's does where its flow is a repository's, a prompt's
-    /// never does, since a prompt is the yard's own whatever flow reads it.
-    fn edit_copies_first(&self, at: &EditAt) -> bool {
-        at.stage().is_some_and(|at| self.stage_copies_first(at))
+    /// A file of a repository was saved: the editor shuts, `words` stand
+    /// under the flow, and the line is read again, and the list of the files
+    /// that differ with it.
+    fn repo_saved(
+        &mut self,
+        session: u64,
+        editor: gpui::EntityId,
+        at: EditAt,
+        words: String,
+        warning: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.shut_editor(editor, cx);
+        let depot = at.depot().to_string();
+        self.stage_saved = Some(StageSaved {
+            warning,
+            ..StageSaved::said(of_flow(at), words)
+        });
+        self.change_in(session, cx, |m| m.reread_line(&depot));
+        cx.notify();
+    }
+
+    /// Shuts the editor `editor`, where it still is the open one, after its
+    /// save went, and the focus goes back where it was. A draft that was put
+    /// away meanwhile had none to give.
+    fn shut_editor(&mut self, editor: gpui::EntityId, cx: &mut Context<Self>) {
+        let Some(edit) = (self.stage_edit).take_if(|edit| edit.field.entity_id() == editor) else {
+            return;
+        };
+        if edit.away {
+            return;
+        }
+        let (focus, handle) = (edit.back.unwrap_or(self.focus.clone()), self.handle);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
+        });
+    }
+
+    /// The person goes elsewhere: a session's screen that stands in the main
+    /// area shuts, and the editor is put away.
+    pub(crate) fn leave_main(&mut self, cx: &mut Context<Self>) {
+        self.end_typing(None, cx);
+        self.screen_open = None;
+        self.put_editor_away(cx);
+    }
+
+    /// Puts the open editor away with what was typed in it, or drops it where
+    /// there is nothing to come back to. A save on its way goes on, and its
+    /// answer lands in the draft. The field is not drawn any more, so it
+    /// does not keep the focus; what took it since does.
+    fn put_editor_away(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.stage_edit.as_mut().filter(|edit| !edit.away) else {
+            return;
+        };
+        let fields = [edit.field.focus_handle(cx), edit.typeback.focus_handle(cx)];
+        if edit.keeps(cx) {
+            let typed = edit.field.read(cx).value().to_string();
+            edit.review = edit.reviewed(&typed);
+            edit.away = true;
+        } else {
+            self.stage_edit = None;
+        }
+        let (focus, handle) = (self.focus.clone(), self.handle);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                if fields.iter().any(|field| field.is_focused(window)) {
+                    window.focus(&focus, cx);
+                }
+            });
+        });
+        cx.notify();
+    }
+
+    /// Close: the editor is put away and what stood in its place stands
+    /// again, with the focus it had. While a save is on its way it stays, as
+    /// Cancel leaves it.
+    pub(crate) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.stage_edit.as_ref().filter(|edit| !edit.sending) else {
+            return;
+        };
+        let back = edit.back.clone().unwrap_or(self.focus.clone());
+        self.put_editor_away(cx);
+        window.focus(&back, cx);
+    }
+
+    /// Esc while the editor stands: out of its field first, with what is
+    /// typed kept, and from elsewhere it closes.
+    pub(crate) fn leave_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.stage_field_focused(window, cx) {
+            true => window.focus(&self.focus.clone(), cx),
+            false => self.close_editor(window, cx),
+        }
+    }
+
+    /// The draft in the main area again, at the step it was left at.
+    pub(super) fn open_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let back = window.focused(cx);
+        let Some(edit) = self.stage_edit.as_mut().filter(|edit| edit.away) else {
+            return;
+        };
+        edit.away = false;
+        edit.back = back;
+        self.editor_scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.focus_stage_step(window, cx);
+        cx.notify();
+    }
+
+    /// Drop it: the draft goes with what was typed. One that is being saved
+    /// stays, as under Cancel.
+    fn drop_draft(&mut self, cx: &mut Context<Self>) {
+        self.stage_edit.take_if(|edit| edit.away && !edit.sending);
+        cx.notify();
     }
 
     /// Whether the line as read says the file or prompt `edit` was opened
     /// over is another now, or gone. A line not read at the moment (a read
     /// is on its way) says nothing.
     fn stage_edit_moved(&self, edit: &StageEdit) -> bool {
+        if edit.repo.as_ref().is_some_and(|repo| repo.moved) {
+            return true;
+        }
+        if let EditAt::Bead { bead } = &edit.at {
+            // Another text is followed; only a bead that closed holds Save.
+            let read = (self.model.as_ref()).and_then(|m| m.bead_as_read(bead));
+            return read.is_some_and(|bead| bead.status == "closed");
+        }
         let Some(line) = self
             .model
             .as_ref()
@@ -744,8 +1190,25 @@ impl Footplate {
             return false;
         };
         match &edit.at {
-            EditAt::StageFile(at) => {
-                model::line_stage_file_moved(&edit.over_digest, self.stage_read(at))
+            // The file is no text of the line's, and `repo_line_read` reads
+            // it: only a flow that the yard holds no more, or a stage gone
+            // from it, holds the save.
+            EditAt::StageFile(at) | EditAt::FlowFile { at, .. } if edit.repo.is_some() => {
+                self.stage_flow_read(at)
+                    .is_none_or(|flow| !model::held_by_yard(&flow))
+                    || !at.stage.is_empty() && self.stage_read(at).is_none()
+            }
+            // A stage on the line alone moves only by being taken back, which
+            // Build's Undo does while its text is a draft.
+            EditAt::StageFile(at) if edit.kept => {
+                let flow = self.stage_flow_read(at);
+                !flow.zip(self.model.as_ref()).is_some_and(|(flow, model)| {
+                    (model.build_flow(&at.depot, &flow).stages.iter())
+                        .any(|stage| stage.stage == at.stage)
+                })
+            }
+            EditAt::StageFile(at) | EditAt::FlowFile { at, .. } => {
+                model::line_stage_file_moved(&edit.over_digest, self.stage_read(at).as_ref())
             }
             // A role file has no digest to move: the yard sends none, and
             // the bead a save files tells the builder to keep both changes
@@ -754,7 +1217,16 @@ impl Footplate {
             EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
                 model::line_prompt_moved(&edit.over_digest, model::line_prompt_of(line, owner))
             }
+            // Said above: no line has it.
+            EditAt::Bead { .. } => false,
         }
+    }
+
+    /// Whether the line is being read again, so that what a save would go
+    /// over may be another by then. A bead's text is no part of a line.
+    fn line_rereading(&self, edit: &StageEdit) -> bool {
+        !matches!(edit.at, EditAt::Bead { .. })
+            && (self.model.as_ref()).is_some_and(model::Model::line_rereading)
     }
 
     /// Opens the editor over the stage file `file` as the read named it
@@ -765,7 +1237,8 @@ impl Footplate {
     /// the stage that holds it only takes the focus back, and Edit
     /// elsewhere, while the one that stands holds typed text, says to
     /// finish or cancel that one first, so that no text typed is ever
-    /// dropped for another's opening.
+    /// dropped for another's opening. Where the file came from makes no
+    /// difference: a save puts the text in the yard.
     pub(crate) fn edit_stage_file(
         &mut self,
         at: StageAt,
@@ -784,7 +1257,27 @@ impl Footplate {
             (None, _) => (STAGE_FILE_NONE.to_string(), String::new(), String::new()),
         };
         let at = EditAt::StageFile(at);
-        self.open_editor(at, over_digest, over_text, seed, restore, window, cx);
+        self.open_editor(at, over_digest, over_text, seed, restore, None, window, cx);
+    }
+
+    /// Whether the editor holds typed text, or a save on its way, so that no
+    /// other opens over it: the window then says which to finish or cancel
+    /// first.
+    fn editor_holds(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self
+            .stage_edit
+            .as_ref()
+            .filter(|open| open.away || open.changed(cx) || open.sending)
+        else {
+            return false;
+        };
+        let of = match open.at.depot() {
+            "" => open.at.words(),
+            depot => format!("{} in {depot}", open.at.words()),
+        };
+        let words = format!("finish or cancel the open edit of {of} first");
+        self.notice(words, cx);
+        true
     }
 
     /// Opens the editor over `owner`'s prompt in `depot`'s line, as the read
@@ -803,36 +1296,45 @@ impl Footplate {
     ) {
         let at = EditAt::over(depot, owner, over);
         let (digest, text) = (over.digest.clone(), over.text.clone());
-        self.open_editor(at, digest, text.clone(), text, false, window, cx);
+        self.open_editor(at, digest, text.clone(), text, false, None, window, cx);
     }
 
-    /// The editor of both, opened over `at` with `seed` typed in the field
-    /// and the review standing over it where the editor opens with `review`.
+    /// The editor of all of them, opened over `at` with `seed` typed in the
+    /// field and the review standing over it where the editor opens with
+    /// `review`; `repo` is the repository's file it is over, where it is one.
     #[allow(clippy::too_many_arguments)]
-    fn open_editor(
+    pub(super) fn open_editor(
         &mut self,
         at: EditAt,
         over_digest: String,
         over_text: String,
         seed: String,
         review: bool,
+        repo: Option<RepoFile>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(open) = self.stage_edit.as_ref() {
-            if open.at == at && !review {
-                window.focus(&open.field.focus_handle(cx), cx);
-                return;
+        if let Some(open) = self.stage_edit.as_ref()
+            && open.over(&at, repo.is_some())
+            && !review
+        {
+            match open.away {
+                true => self.open_draft(window, cx),
+                false => window.focus(&open.field.focus_handle(cx), cx),
             }
-            if open.changed(cx) || open.sending {
-                let words = format!(
-                    "finish or cancel the open edit of {} in {} first",
-                    open.at.words(),
-                    open.at.depot()
-                );
-                return self.notice(words, cx);
-            }
+            return;
         }
+        if self.editor_holds(cx) {
+            // What is held may be a draft of anywhere: it comes into view.
+            return self.open_draft(window, cx);
+        }
+        let back = window.focused(cx);
+        // A stage on the line alone has no text in the yard to write over.
+        let kept = at.stage().is_some_and(|stage| {
+            let flow = self.stage_flow_read(stage);
+            flow.zip(self.model.as_ref())
+                .is_some_and(|(flow, model)| model.build_unsaved(&flow, &stage.stage))
+        });
         let seed = model::line_breaks(&seed);
         let field = cx.new(|cx| TextareaState::new(window, cx).default_value(seed.clone()));
         field.update(cx, |line, cx| {
@@ -874,25 +1376,30 @@ impl Footplate {
                 reads: Vec::new(),
                 all: false,
             }),
-            EditAt::StageFile(_) => None,
+            EditAt::StageFile(_) | EditAt::FlowFile { .. } | EditAt::Bead { .. } => None,
         };
         self.stage_edit = Some(StageEdit {
-            at: at.clone(),
+            repo,
+            at,
             over_digest,
             over_text,
             field,
             step,
+            kept,
+            too_old: false,
+            lost: false,
+            followed: false,
             review: shown,
             typeback,
             sending: false,
-            refresh_after_copy: false,
             said: None,
             reach,
+            away: false,
+            seed,
+            back,
         });
         self.stage_saved = None;
-        if review {
-            self.show_stage_review(&at);
-        }
+        self.editor_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.focus_stage_step(window, cx);
         self.notice(String::new(), cx);
     }
@@ -971,32 +1478,6 @@ impl Footplate {
         }
     }
 
-    /// The review is the last of the drawer's tab, with its buttons under
-    /// the change: where the drawer stands on what is edited, they come
-    /// into view with it. A stage file's is the drawer's on its stage; a
-    /// prompt's is the stage drawer's, where it names the group, or the
-    /// crew drawer's on the member.
-    fn show_stage_review(&self, at: &EditAt) {
-        let stands = self.context.as_ref().is_some_and(|open| match at {
-            EditAt::StageFile(at) => open.stands_on(&at.depot, &at.flow, &at.flow_type, &at.stage),
-            EditAt::Prompt { depot, owner } | EditAt::RoleFile { depot, owner, .. } => {
-                match (&open.subject, owner) {
-                    (model::ContextSubject::Stage { depot: on, .. }, PromptOwner::Group(_)) => {
-                        on == depot
-                    }
-                    (
-                        model::ContextSubject::Crew { depot: on, member },
-                        PromptOwner::Crew(whose),
-                    ) => on == depot && member == whose,
-                    _ => false,
-                }
-            }
-        });
-        if stands {
-            self.context_scroll.scroll_to_bottom();
-        }
-    }
-
     /// Puts the focus where the step is typed: in the field while the text
     /// is edited, in the stage's name where the review takes it back, and
     /// in the window otherwise (where an unlock stands, and in a role file's
@@ -1005,7 +1486,7 @@ impl Footplate {
         let Some(edit) = self.stage_edit.as_ref() else {
             return;
         };
-        match (edit.step, edit.at.gated() && !self.unlock_available()) {
+        match (edit.step, edit.gated() && !self.unlock_available()) {
             (StageStep::Edit, _) => window.focus(&edit.field.focus_handle(cx), cx),
             (StageStep::Review, true) => window.focus(&edit.typeback.focus_handle(cx), cx),
             (StageStep::Review, false) => window.focus(&self.focus.clone(), cx),
@@ -1020,18 +1501,39 @@ impl Footplate {
             return;
         };
         let proposed = edit.field.read(cx).value().to_string();
-        if edit.sending || self.stage_edit_moved(edit) || !sendable(&edit.over_text, &proposed) {
+        if edit.sending || self.stage_edit_moved(edit) || !edit.sendable(&proposed) {
             return;
         }
-        let (at, review) = (edit.at.clone(), Reviewed::of(&edit.over_text, &proposed));
+        let review = edit.reviewed(&proposed);
         if let Some(edit) = self.stage_edit.as_mut() {
             edit.step = StageStep::Review;
             edit.review = review;
             edit.said = None;
         }
-        self.show_stage_review(&at);
+        self.editor_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.focus_stage_step(window, cx);
         cx.notify();
+    }
+
+    /// Keep, on the text of a stage that stands on the line alone: it is part
+    /// of Build's change to the flow, and its review and gate are the flow's.
+    fn keep_stage_text(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.stage_edit.as_ref().filter(|edit| edit.kept) else {
+            return;
+        };
+        let typed = edit.field.read(cx).value().to_string();
+        let (over, editor) = (edit.over_text.clone(), edit.field.entity_id());
+        let Some(at) = edit.at.stage().filter(|_| sendable(&over, &typed)).cloned() else {
+            return;
+        };
+        let Some(flow) = self.stage_flow_read(&at).map(Cow::into_owned) else {
+            return;
+        };
+        self.shut_editor(editor, cx);
+        self.change(cx, move |m| {
+            m.build_keep_text(&at.depot, &flow, &at.stage, &over, &typed);
+            Vec::new()
+        });
     }
 
     /// Back to edit: the review left for the field, with what was typed.
@@ -1055,8 +1557,8 @@ impl Footplate {
         if self.stage_edit.as_ref().is_some_and(|edit| edit.sending) {
             return;
         }
-        if self.stage_edit.take().is_some() {
-            window.focus(&self.focus.clone(), cx);
+        if let Some(edit) = self.stage_edit.take() {
+            window.focus(&edit.back.unwrap_or(self.focus.clone()), cx);
         }
         cx.notify();
     }
@@ -1070,33 +1572,14 @@ impl Footplate {
     /// group's or crew member's name is typed back first, and anything else
     /// sends nothing. A save the yard took closes the editor and reads the
     /// line again; one it refused, or that got no answer, leaves the editor
-    /// with the text and the yard's words. On a repository flow the one
-    /// gate is for two writes: the copy of the depot's repository flows
-    /// first, then the save over the copy (`copy_then_put_in`). A depot's own
-    /// role file passes no gate and has no name to type back: its save files
-    /// a bead, which changes nothing until a builder's commit of it has passed
-    /// review (`file_role_file_in`).
+    /// with the text and the yard's words. A repository's file is saved as a
+    /// commit (`save_repo_file_in`). A depot's own role file passes no gate
+    /// and has no name to type back: its save files a bead, which changes
+    /// nothing until a builder's commit of it has passed review
+    /// (`file_role_file_in`). Nor does a bead's text (`save_bead_text_in`).
     pub(crate) fn confirm_stage_edit(&mut self, cx: &mut Context<Self>) {
         if self.reconnecting() {
             return;
-        }
-        if let Some(depot) = self
-            .stage_copy
-            .as_ref()
-            .filter(|copy| copy.sending)
-            .and_then(|copy| {
-                self.stage_edit
-                    .as_ref()
-                    .filter(|edit| edit.at.stage().is_some_and(|at| at.depot == copy.at.depot))
-                    .map(|_| copy.at.depot.clone())
-            })
-        {
-            if let Some(edit) = self.stage_edit.as_mut() {
-                edit.said = Some(format!(
-                    "wait for the repository flow copy in {depot} to finish before saving this stage file"
-                ));
-            }
-            return cx.notify();
         }
         let Some(edit) = self.stage_edit.as_ref() else {
             return;
@@ -1104,53 +1587,64 @@ impl Footplate {
         let proposed = edit.field.read(cx).value().to_string();
         if edit.step != StageStep::Review
             || edit.sending
-            || edit.refresh_after_copy
+            || edit.kept
+            || edit.too_old
+            || self.line_rereading(edit)
             || self.stage_edit_moved(edit)
-            || !sendable(&edit.over_text, &proposed)
+            || !edit.sendable(&proposed)
         {
             return;
         }
-        let copies = self.edit_copies_first(&edit.at);
         let gated = edit.at.gated();
         let typed_back = gated && !self.unlock_available();
-        if typed_back && edit.typeback.read(cx).value().trim() != edit.at.typeback_name() {
-            let said = match &edit.at {
-                EditAt::StageFile(at) => typeback_stage_mismatch(&at.stage, copies),
-                EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
-                    typeback_prompt_mismatch(owner)
-                }
-            };
+        if typed_back && edit.typeback.read(cx).value().trim() != edit.at.typeback_name().1 {
+            let said = edit.at.typeback_mismatch();
             if let Some(edit) = self.stage_edit.as_mut() {
                 edit.said = Some(said);
             }
             return cx.notify();
         }
         let (at, over_digest) = (edit.at.clone(), edit.over_digest.clone());
+        let over_text = edit.over_text.clone();
         let (editor, typeback) = (edit.field.entity_id(), edit.typeback.clone());
+        // What a stage's text is saved with is settled here, over the flow as
+        // the person reviewed it, and not once the gate is passed.
+        let save = at.stage().and_then(|at| {
+            let flow = self.stage_flow_read(at)?;
+            let model = self.model.as_ref()?;
+            Some(model.stage_text_save(&at.depot, &flow, &at.stage, &proposed, &over_digest))
+        });
         if let Some(edit) = self.stage_edit.as_mut() {
             edit.sending = true;
             edit.said = None;
         }
         cx.notify();
         let session = self.session;
+        let path = self.stage_edit.as_ref().and_then(|edit| edit.repo.as_ref());
         let reason = match &at {
-            EditAt::StageFile(at) => match copies {
-                true => unlock::copy_and_save_reason(&at.stage, &at.depot, &self.yard),
-                false => unlock::stage_file_reason(&at.stage, &self.yard),
+            EditAt::StageFile(at) | EditAt::FlowFile { at, .. } => match path {
+                Some(repo) => unlock::repo_file_reason(&repo.path, &at.depot, &self.yard),
+                None => unlock::stage_file_reason(&at.stage, &self.yard),
             },
             EditAt::Prompt { owner, .. } => {
                 unlock::prompt_reason(owner.kind(), owner.name(), &self.yard)
             }
-            // No gate stands before a role file's save: none is worded.
-            EditAt::RoleFile { .. } => String::new(),
+            // No gate stands before a role file's save or a bead's: none is
+            // worded.
+            EditAt::RoleFile { .. } | EditAt::Bead { .. } => String::new(),
         };
         let go = move |this: &mut Self, session: u64, cx: &mut Context<Self>| match at {
-            EditAt::StageFile(at) => match copies {
-                true => this.copy_then_put_in(session, at, over_digest, proposed, editor, cx),
-                false => {
-                    this.put_stage_file_in(session, at, over_digest, proposed, editor, false, cx)
+            _ if this.stage_edit.as_ref().is_some_and(|e| e.repo.is_some()) => {
+                this.save_repo_file_in(session, editor, cx)
+            }
+            EditAt::StageFile(at) => {
+                if let Some(save) = save {
+                    let flow = at.flow.clone();
+                    this.put_line_in(session, save, flow, SaveFrom::Editor(editor, at), cx)
                 }
-            },
+            }
+            // Its file is a repository's, saved above.
+            EditAt::FlowFile { .. } => {}
             EditAt::Prompt { depot, owner } => {
                 this.put_prompt_in(session, depot, owner, over_digest, proposed, editor, cx)
             }
@@ -1160,10 +1654,13 @@ impl Footplate {
                 found,
                 commit,
             } => this.file_role_file_in(session, depot, owner, found, commit, proposed, editor, cx),
+            EditAt::Bead { bead } => {
+                this.save_bead_text_in(session, bead, over_text, proposed, editor, cx)
+            }
         };
         match (gated, typed_back) {
             // A bead is filed with no gate: the builder's commit passes
-            // review before any text applies.
+            // review before any text applies. So is a bead's text saved.
             (false, _) => go(self, session, cx),
             // The name is used up: each weighty change asks again, as the
             // system's unlock does.
@@ -1185,151 +1682,269 @@ impl Footplate {
         }
     }
 
-    /// The first save on a repository flow, after its one gate: the copy of
-    /// the depot's repository flows (`CopyRepoFlows`, `weighed`), then, on the
-    /// flow the yard says it made of this one, the save (`PutStageFile`,
-    /// `weighed`) over the digest the editor read, which the copy leaves as
-    /// it was since it carries the repository's text. The copy that went is
-    /// followed (`follow_copy`) whatever the save does, so that a save the
-    /// yard refuses leaves the editor open on the copy with the text typed
-    /// and the yard's words, and Save… over it is a plain save. A copy that
-    /// did not go writes nothing, and the editor stays over the repository's
-    /// flow with the text.
-    #[allow(clippy::too_many_arguments)]
-    fn copy_then_put_in(
-        &mut self,
-        session: u64,
-        at: StageAt,
-        over_digest: String,
-        proposed: String,
-        editor: gpui::EntityId,
-        cx: &mut Context<Self>,
-    ) {
-        let depot = at.depot.clone();
-        self.ask_in(
-            session,
-            cx,
-            move |client, me| client.copy_repo_flows(&depot, me, true),
-            move |this, copied, cx| {
-                if this.session != session {
-                    return;
-                }
-                let mine = |this: &Self| {
-                    this.stage_edit
-                        .as_ref()
-                        .is_some_and(|edit| edit.field.entity_id() == editor)
-                };
-                let stopped = |this: &mut Self, said: String, cx: &mut Context<Self>| {
-                    if mine(this)
-                        && let Some(edit) = this.stage_edit.as_mut()
-                    {
-                        edit.sending = false;
-                        edit.said = Some(said);
-                    }
-                    cx.notify();
-                };
-                match copied {
-                    Err(err) => stopped(this, copy_failed_words(&err), cx),
-                    Ok(copied) => match this.follow_copy(session, &at, &copied, cx) {
-                        Some(now) => this.put_stage_file_in(
-                            session,
-                            now,
-                            over_digest,
-                            proposed,
-                            editor,
-                            true,
-                            cx,
-                        ),
-                        // The yard copied what it holds of the repository's,
-                        // and none of it governs this bead type: the editor
-                        // has nowhere to save over.
-                        None => stopped(
-                            this,
-                            "the flows are copied into the yard; the save did not go: the copy has no flow of this stage's bead type".to_string(),
-                            cx,
-                        ),
-                    },
-                }
-            },
-        );
-    }
-
-    /// Writes the file: the call is `PutStageFile` with the gate passed
-    /// (`weighed`), over the digest the editor read it at. What the yard
-    /// answers is the file as it now stands, with its warning where its
-    /// `## Ask` is broken: the save went all the same. `copied` is whether
-    /// the depot's flows were copied just before, which the words of the
-    /// save and of a refusal of it say.
-    #[allow(clippy::too_many_arguments)]
-    fn put_stage_file_in(
-        &mut self,
-        session: u64,
-        at: StageAt,
-        over_digest: String,
-        proposed: String,
-        editor: gpui::EntityId,
-        copied: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let (flow, stage) = (at.flow.clone(), at.stage.clone());
+    /// Saves the open editor's file of a repository, after the gate: the call
+    /// is `DepotFile` with the text, `weighed`, over the commit the file was
+    /// read at. A save the yard refuses keeps the editor with the text and
+    /// the yard's words, and offers a bead. One that got no answer may have
+    /// gone, so the file is read again, which says.
+    fn save_repo_file_in(&mut self, session: u64, editor: gpui::EntityId, cx: &mut Context<Self>) {
+        let Some(edit) = self
+            .stage_edit
+            .as_mut()
+            .filter(|edit| session == self.session && edit.field.entity_id() == editor)
+        else {
+            return;
+        };
+        let (at, text) = (edit.at.clone(), edit.field.read(cx).value().to_string());
+        let Some(repo) = edit.repo.as_mut() else {
+            return;
+        };
+        repo.refused = false;
+        let repo = repo.clone();
+        let depot = at.depot().to_string();
         self.ask_in(
             session,
             cx,
             move |client, me| {
-                client.put_stage_file(&flow, &stage, &proposed, &over_digest, me, true)
+                client.save_depot_file(&depot, &repo.path, &text, &repo.read_at, me, true)
             },
             move |this, saved, cx| {
+                if this.session != session {
+                    return;
+                }
+                let err = match saved {
+                    Ok(saved) => {
+                        let words = repo_saved_words(&saved, at.depot());
+                        return this.repo_saved(session, editor, at, words, saved.warning, cx);
+                    }
+                    Err(err) => err,
+                };
+                let lost = model::answer_lost(&err);
+                if let Some(edit) = this
+                    .stage_edit
+                    .as_mut()
+                    .filter(|edit| edit.field.entity_id() == editor)
+                {
+                    edit.sending = lost;
+                    edit.said = Some(not_saved_words(&err));
+                    if let Some(repo) = edit.repo.as_mut() {
+                        repo.refused = !lost;
+                    }
+                    if lost {
+                        this.read_repo_again(None, cx);
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// Saves a bead's text: the call is `RewordBead` over the text the bead
+    /// was read with. One the yard took stands at once, and the bead is read
+    /// again. One it refused, or that got no answer, keeps the editor with
+    /// what was typed under its words, and the bead is read again under it
+    /// (`bead_read_under`): it may have another text by now, have closed, or
+    /// have the text typed.
+    fn save_bead_text_in(
+        &mut self,
+        session: u64,
+        bead: String,
+        over: String,
+        proposed: String,
+        editor: gpui::EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = bead.clone();
+        self.ask_in(
+            session,
+            cx,
+            move |client, me| client.reword_bead(&asked, &proposed, &over, me),
+            move |this, saved, cx| {
+                let body = saved.as_ref().ok().map(|bead| bead.body.clone());
+                this.change_in(session, cx, |m| {
+                    if let Some(body) = &body {
+                        m.bead_reworded(&bead, body);
+                    }
+                    vec![model::Effect::Bead { bead: bead.clone() }]
+                });
                 // A yard that is not open any more shows nothing of this.
                 if this.session != session {
                     return;
                 }
-                let mine = |this: &Self| {
-                    this.stage_edit
-                        .as_ref()
-                        .is_some_and(|edit| edit.field.entity_id() == editor)
-                };
-                match saved {
-                    Ok(file) => {
-                        if mine(this) {
-                            this.stage_edit = None;
-                            // The field held the focus and is not drawn any
-                            // more: esc is the window's.
-                            let (focus, handle) = (this.focus.clone(), this.handle);
-                            cx.defer(move |cx| {
-                                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                            });
-                        }
-                        this.stage_saved = Some(StageSaved {
-                            digest: file.digest,
-                            words: saved_words(copied, &file.warning),
-                            warning: file.warning,
-                            at: EditAt::StageFile(at.clone()),
-                            bead: None,
-                        });
-                        // The line as the yard holds it now: the file, its
-                        // digest, the text it replaced and its warning.
-                        this.change_in(session, cx, |m| m.reread_line(&at.depot));
+                let edit =
+                    (this.stage_edit.as_mut()).filter(|edit| edit.field.entity_id() == editor);
+                match (saved, edit) {
+                    (Ok(saved), _) => this.bead_saved(editor, &bead, &saved.body, cx),
+                    (Err(err), Some(edit)) => {
+                        edit.sending = false;
+                        edit.lost = model::answer_lost(&err);
+                        edit.said = Some(not_saved_words(&err));
                     }
-                    Err(err) => {
-                        if mine(this)
-                            && let Some(edit) = this.stage_edit.as_mut()
-                        {
-                            edit.sending = false;
-                            edit.said = Some(match copied {
-                                true => save_after_copy_failed_words(&err),
-                                false => failed_words("saved", &err),
-                            });
-                            edit.refresh_after_copy = copied;
-                        }
-                        if copied {
-                            let depot = at.depot.clone();
-                            this.change_in(session, cx, |m| m.reread_line(&depot));
-                        }
-                        cx.notify();
-                    }
+                    (Err(_), None) => {}
                 }
+                cx.notify();
             },
         );
+    }
+
+    /// Saves a line, after the gate: the call is `PutDepotFlow` with `save`,
+    /// `weighed`, whichever of the two it came from. A save the yard took is
+    /// in force: what it was made from is let go, the line shows the flow the
+    /// yard answered, which may have another name now, and is read again. One
+    /// that did not go keeps everything typed under the yard's words, and the
+    /// line is read again under it: the yard may have said that something
+    /// moved, or, with no answer, have taken it.
+    pub(super) fn put_line_in(
+        &mut self,
+        session: u64,
+        save: FlowSave,
+        flow: String,
+        from: SaveFrom,
+        cx: &mut Context<Self>,
+    ) {
+        let sent = save.clone();
+        self.ask_in(
+            session,
+            cx,
+            move |client, me| client.put_depot_flow(&sent, me, true),
+            move |this, saved, cx| {
+                let depot = save.depot.clone();
+                let saved = match saved {
+                    Ok(saved) => saved,
+                    Err(err) => {
+                        if this.session != session {
+                            return;
+                        }
+                        match &from {
+                            SaveFrom::Back(_) => this.not_gone_back(&err),
+                            _ => this.line_not_saved(&from, &err),
+                        }
+                        if !model::line_too_old(&err) {
+                            this.change_in(session, cx, |m| m.reread_line(&depot));
+                        }
+                        return cx.notify();
+                    }
+                };
+                this.change_in(session, cx, |m| {
+                    m.flow_saved(&depot, &flow, &save, saved.as_ref());
+                    m.reread_line(&depot)
+                });
+                // A yard that is not open any more shows nothing of this.
+                if this.session != session {
+                    return;
+                }
+                if let SaveFrom::Back(back) = from {
+                    return this.gone_back(back, cx);
+                }
+                let name = saved.as_ref().map_or(&flow, |flow| &flow.name).clone();
+                this.follow_flow_name(&depot, &save.bead_type, &name);
+                this.line_saved(&save, saved.as_ref(), name, &from, cx);
+            },
+        );
+    }
+
+    /// Says what a save the yard took left, under the stage or the flow it
+    /// was of, and shuts what it was made in.
+    pub(super) fn line_saved(
+        &mut self,
+        save: &FlowSave,
+        saved: Option<&LineFlow>,
+        flow: String,
+        from: &SaveFrom,
+        cx: &mut Context<Self>,
+    ) {
+        let file = |stage: &str| {
+            let stages = &saved?.stages;
+            stages.iter().find(|s| s.stage == stage)?.stage_file.clone()
+        };
+        let warnings: Vec<String> = save
+            .files
+            .iter()
+            .filter_map(|sent| file(&sent.stage))
+            .map(|file| file.warning)
+            .filter(|warning| !warning.is_empty())
+            .collect();
+        let warning = warnings.join(" ");
+        let (stage, digest) = match from {
+            SaveFrom::Editor(editor, at) => {
+                self.shut_editor(*editor, cx);
+                let digest = file(&at.stage).map_or(String::new(), |file| file.digest);
+                (at.stage.clone(), digest)
+            }
+            SaveFrom::Build | SaveFrom::Back(_) => (String::new(), String::new()),
+        };
+        self.stage_saved = Some(StageSaved {
+            at: EditAt::StageFile(StageAt {
+                depot: save.depot.clone(),
+                flow,
+                flow_type: save.bead_type.clone(),
+                stage,
+            }),
+            digest,
+            words: model::saved_line_words(save, saved, &warning),
+            warning,
+            bead: None,
+        });
+        if matches!(from, SaveFrom::Build) {
+            self.build_sheet_on(&save.depot, cx);
+        }
+        cx.notify();
+    }
+
+    /// Says that a change the yard could not save was filed as a bead, under
+    /// the flow it is of.
+    pub(super) fn line_filed_as(&mut self, save: &FlowSave, flow: String, bead: String) {
+        self.stage_saved = Some(StageSaved {
+            at: EditAt::StageFile(StageAt {
+                depot: save.depot.clone(),
+                flow,
+                flow_type: save.bead_type.clone(),
+                stage: String::new(),
+            }),
+            digest: String::new(),
+            words: line_filed_words(&bead),
+            warning: String::new(),
+            bead: Some(bead),
+        });
+    }
+
+    /// Says why a save did not go, where it was made.
+    fn line_not_saved(&mut self, from: &SaveFrom, err: &Error) {
+        let said = model::save_failed_words(err);
+        let (too_old, lost) = (model::line_too_old(err), model::answer_lost(err));
+        match from {
+            SaveFrom::Editor(editor, _) => {
+                let edit = self.stage_edit.as_mut();
+                if let Some(edit) = edit.filter(|edit| edit.field.entity_id() == *editor) {
+                    edit.sending = false;
+                    edit.said = Some(said);
+                    (edit.too_old, edit.lost) = (too_old, lost);
+                }
+            }
+            SaveFrom::Build | SaveFrom::Back(_) => {
+                if let Some(sheet) = self.build_cards.as_mut() {
+                    sheet.sending = false;
+                    sheet.said = Some(said);
+                    (sheet.too_old, sheet.lost) = (too_old, lost);
+                }
+            }
+        }
+    }
+
+    /// The flow of `depot`'s beads of the type `kind` is `name` now: what
+    /// stands open on a stage of it goes on standing there.
+    fn follow_flow_name(&mut self, depot: &str, kind: &str, name: &str) {
+        if let Some(pick) = &mut self.build_pick
+            && (pick.depot.as_str(), pick.flow_type.as_str()) == (depot, kind)
+        {
+            pick.flow = name.to_string();
+        }
+        if let Some(plus) = &mut self.build_plus
+            && (plus.depot.as_str(), plus.flow_type.as_str()) == (depot, kind)
+        {
+            plus.flow = name.to_string();
+        }
+        self.context_follows(depot);
     }
 
     /// Writes the prompt: the call is `PutPrompt` with the gate passed
@@ -1378,15 +1993,7 @@ impl Footplate {
                 };
                 match saved {
                     Ok(prompt) => {
-                        if mine(this) {
-                            this.stage_edit = None;
-                            // The field held the focus and is not drawn any
-                            // more: esc is the window's.
-                            let (focus, handle) = (this.focus.clone(), this.handle);
-                            cx.defer(move |cx| {
-                                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                            });
-                        }
+                        this.shut_editor(editor, cx);
                         this.stage_saved = Some(StageSaved {
                             at: EditAt::Prompt {
                                 depot: depot.clone(),
@@ -1440,6 +2047,89 @@ impl Footplate {
     ) {
         let title = model::role_file_title(&found);
         let body = model::role_file_body(&found, &commit, &proposed);
+        self.file_review_bead(
+            session,
+            EditAt::RoleFile {
+                depot,
+                owner,
+                found,
+                commit,
+            },
+            title,
+            body,
+            editor,
+            cx,
+        );
+    }
+
+    /// File a bead, on a stage's text the yard has no call to save: the bead
+    /// carries it whole, for a builder to put in force. Nothing changes until
+    /// then, so it passes no gate.
+    fn file_text_bead(&mut self, cx: &mut Context<Self>) {
+        if self.reconnecting() {
+            return;
+        }
+        let Some(edit) = (self.stage_edit.as_ref()).filter(|edit| edit.too_old && !edit.sending)
+        else {
+            return;
+        };
+        let text = edit.field.read(cx).value().to_string();
+        let (at, digest) = (edit.at.clone(), edit.over_digest.clone());
+        let editor = edit.field.entity_id();
+        let bead = at.stage().and_then(|at| {
+            let flow = self.stage_flow_read(at)?;
+            let model = self.model.as_ref()?;
+            let save = model.stage_text_save(&at.depot, &flow, &at.stage, &text, &digest);
+            Some(model::flow_save_bead(&save, &flow))
+        });
+        let Some((title, body)) = bead else {
+            return;
+        };
+        if let Some(edit) = self.stage_edit.as_mut() {
+            edit.sending = true;
+            edit.said = None;
+        }
+        self.file_review_bead(self.session, at, title, body, editor, cx);
+        cx.notify();
+    }
+
+    /// File a bead instead: the text typed for a file of a repository, to be
+    /// committed by a builder and reviewed, where the yard refused the save.
+    /// Nothing changes until it has landed, so it passes no gate.
+    fn file_repo_bead(&mut self, cx: &mut Context<Self>) {
+        if self.reconnecting() {
+            return;
+        }
+        let Some(edit) = self.stage_edit.as_mut().filter(|edit| !edit.sending) else {
+            return;
+        };
+        let Some(repo) = edit.repo.as_ref().filter(|repo| repo.refused) else {
+            return;
+        };
+        let path = model::markdown_code_span(&repo.path);
+        let read_at = model::markdown_code_span(&repo.read_at);
+        let title = format!("Update the flow in {path}");
+        let body = format!(
+            "Create or update {path} in a reviewed commit. Compare the draft below with the repository at {read_at} and preserve unrelated changes since then. Leave the yard configuration unchanged.\n\n{}",
+            model::markdown_block(edit.field.read(cx).value().as_ref())
+        );
+        let (at, editor) = (edit.at.clone(), edit.field.entity_id());
+        edit.sending = true;
+        edit.said = None;
+        self.file_review_bead(self.session, at, title, body, editor, cx);
+        cx.notify();
+    }
+
+    fn file_review_bead(
+        &mut self,
+        session: u64,
+        at: EditAt,
+        title: String,
+        body: String,
+        editor: gpui::EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        let depot = at.depot().to_owned();
         let project = depot.clone();
         self.ask_in(
             session,
@@ -1457,26 +2147,21 @@ impl Footplate {
                 };
                 match filed {
                     Ok(bead) => {
-                        if mine(this) {
-                            this.stage_edit = None;
-                            // The field held the focus and is not drawn any
-                            // more: esc is the window's.
-                            let (focus, handle) = (this.focus.clone(), this.handle);
-                            cx.defer(move |cx| {
-                                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                            });
-                        }
-                        this.stage_saved = Some(StageSaved {
-                            words: filed_words(&bead.id, &depot),
-                            at: EditAt::RoleFile {
-                                depot,
-                                owner,
-                                found,
-                                commit,
-                            },
-                            digest: String::new(),
-                            warning: String::new(),
-                            bead: Some(bead.id),
+                        let repo = (this.stage_edit.as_ref())
+                            .is_some_and(|edit| mine(this) && edit.repo.is_some());
+                        this.shut_editor(editor, cx);
+                        this.stage_saved = Some(match (repo, at.file()) {
+                            (true, _) => StageSaved::filed(of_flow(at), bead.id),
+                            (false, of) => {
+                                let words = match of {
+                                    Some(_) => line_filed_words(&bead.id),
+                                    None => filed_words(&bead.id, &depot),
+                                };
+                                StageSaved {
+                                    bead: Some(bead.id),
+                                    ..StageSaved::said(at, words)
+                                }
+                            }
                         });
                     }
                     Err(err) => {
@@ -1493,289 +2178,7 @@ impl Footplate {
         );
     }
 
-    /// Copy flows into yard…: opens the confirmation of copying the depot's
-    /// repository flows, under the top line of the flow it was asked from.
-    /// One stands at a time.
-    pub(crate) fn ask_copy_flow(
-        &mut self,
-        at: StageAt,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.stage_copy.as_ref().is_some_and(|copy| copy.sending) {
-            return;
-        }
-        let typeback = cx.new(|cx| InputState::new(window, cx));
-        cx.subscribe_in(&typeback, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(
-                event,
-                InputEvent::PressEnter {
-                    secondary: false,
-                    shift: false,
-                }
-            ) {
-                this.confirm_copy_flow(cx);
-            }
-        })
-        .detach();
-        if !self.unlock_available() {
-            window.focus(&typeback.focus_handle(cx), cx);
-        }
-        self.stage_copy = Some(StageCopy {
-            at,
-            typeback,
-            sending: false,
-            said: None,
-        });
-        self.stage_saved = None;
-        cx.notify();
-    }
-
-    /// Cancel: the confirmation shut, and nothing copied. A copy that is
-    /// on its way cannot be recalled.
-    pub(crate) fn cancel_copy_flow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.stage_copy.as_ref().is_some_and(|copy| copy.sending) {
-            return;
-        }
-        if self.stage_copy.take().is_some() {
-            window.focus(&self.focus.clone(), cx);
-        }
-        cx.notify();
-    }
-
-    /// Confirm copy: the depot's repository flows copied into the yard's
-    /// store, once, through the weighty gate, with the depot's name typed
-    /// back first where the system offers no unlock. A copy the yard made
-    /// moves the drawer and Build to the store flow it made of the flow
-    /// they stood on, and reads the line again, so that its stages edit in
-    /// place; one it refused leaves the confirmation with the yard's words.
-    pub(crate) fn confirm_copy_flow(&mut self, cx: &mut Context<Self>) {
-        if self.reconnecting() {
-            return;
-        }
-        let Some(copy) = self.stage_copy.as_ref() else {
-            return;
-        };
-        if copy.sending {
-            return;
-        }
-        let busy_stage = self
-            .stage_edit
-            .as_ref()
-            .filter(|edit| edit.sending)
-            .and_then(|edit| edit.at.stage())
-            .filter(|at| at.depot == copy.at.depot)
-            .map(|at| at.stage.clone());
-        if let Some(stage) = busy_stage {
-            if let Some(copy) = self.stage_copy.as_mut() {
-                copy.said = Some(format!(
-                    "wait for the stage file save of {stage} in {} to finish before copying repository flows",
-                    copy.at.depot
-                ));
-            }
-            return cx.notify();
-        }
-        let typed_back = !self.unlock_available();
-        if typed_back && copy.typeback.read(cx).value().trim() != copy.at.depot {
-            let said = typeback_depot_mismatch(&copy.at.depot);
-            if let Some(copy) = self.stage_copy.as_mut() {
-                copy.said = Some(said);
-            }
-            return cx.notify();
-        }
-        let (at, typeback) = (copy.at.clone(), copy.typeback.clone());
-        if let Some(copy) = self.stage_copy.as_mut() {
-            copy.sending = true;
-            copy.said = None;
-        }
-        cx.notify();
-        let session = self.session;
-        let reason = unlock::copy_flows_reason(&at.depot, &self.yard);
-        let go = move |this: &mut Self, session: u64, cx: &mut Context<Self>| {
-            this.copy_repo_flows_in(session, at, cx)
-        };
-        match typed_back {
-            true => {
-                set_input_value(self.handle, &typeback, String::new(), cx);
-                go(self, session, cx);
-            }
-            false => self.unlock_then(session, reason, cx, go, |this, session, cx| {
-                if session == this.session
-                    && let Some(copy) = this.stage_copy.as_mut()
-                {
-                    copy.sending = false;
-                }
-                cx.notify();
-            }),
-        }
-    }
-
-    /// Copies the flows: the call is `CopyRepoFlows` with the gate passed
-    /// (`weighed`). The yard answers each flow it copied by the bead type it
-    /// governs and the store flow it is now, which the window follows
-    /// (`follow_copy`).
-    fn copy_repo_flows_in(&mut self, session: u64, at: StageAt, cx: &mut Context<Self>) {
-        let depot = at.depot.clone();
-        self.ask_in(
-            session,
-            cx,
-            move |client, me| client.copy_repo_flows(&depot, me, true),
-            move |this, copied, cx| {
-                if this.session != session {
-                    return;
-                }
-                match copied {
-                    Ok(copied) => {
-                        let mut copy = this.stage_copy.take();
-                        // An answer with no flow in it copied nothing: the
-                        // confirmation says so and stands.
-                        if copied.flows.is_empty() {
-                            if let Some(copy) = copy.as_mut() {
-                                copy.sending = false;
-                                copy.said =
-                                    Some("The yard had no repository flows to copy.".into());
-                            }
-                            this.stage_copy = copy;
-                            return cx.notify();
-                        }
-                        this.follow_copy(session, &at, &copied, cx);
-                    }
-                    Err(err) => {
-                        if let Some(copy) = this.stage_copy.as_mut() {
-                            copy.sending = false;
-                            copy.said = Some(failed_words("copied", &err));
-                        }
-                        cx.notify();
-                    }
-                }
-            },
-        );
-    }
-
-    /// What the line read says of the copies this window holds, which it
-    /// asks after every read: a held answer goes once the read carries
-    /// `shadows` for its flow, since the read says the copy itself, with the
-    /// file and the source as well. What stays is a copy that no read says,
-    /// a yard that sends no `shadows` (yardr-449y).
-    pub(crate) fn copies_read(&mut self, depot: &str) {
-        let Some(line) = self
-            .model
-            .as_ref()
-            .and_then(|model| model.line_read_for(depot))
-        else {
-            return;
-        };
-        self.flows_copied.retain(|held| {
-            held.depot != depot
-                || !line.flows.iter().any(|flow| {
-                    flow.name == held.flow
-                        && flow.flow_type == held.flow_type
-                        && flow.shadows.is_some()
-                })
-        });
-    }
-
-    /// What a copy the yard made changes in the window, for the flow `at`
-    /// stood on and the others: the store flow each repository flow became
-    /// is held for its top line, with the command that goes back, for a yard
-    /// whose read will not say the copy (yardr-449y, `copies_read`), and the
-    /// picks follow the flow of the same bead type to its copy, since the
-    /// copy renames it: the drawer's, Build's and its pane's, and an editor
-    /// open over a repository flow of the depot, which stays open over the
-    /// copy with its text (the copy carries the repository's, so its digest
-    /// holds). The line is read again to show the copy. Gives the stage as
-    /// it stands on the copy, none where the yard made none of `at`'s bead
-    /// type.
-    fn follow_copy(
-        &mut self,
-        session: u64,
-        at: &StageAt,
-        copied: &CopiedFlows,
-        cx: &mut Context<Self>,
-    ) -> Option<StageAt> {
-        // An editor over the flow the person stood on, or over another
-        // repository flow of the depot by what the line reads of it now
-        // (before the line is read again), follows it to its copy.
-        let editing = self
-            .stage_edit
-            .as_ref()
-            .and_then(|edit| edit.at.stage().cloned())
-            .filter(|edit| {
-                edit.depot == at.depot
-                    && ((edit.flow == at.flow && edit.flow_type == at.flow_type)
-                        || self.stage_copies_first(edit))
-            });
-        for made in &copied.flows {
-            let held = FlowCopied {
-                depot: at.depot.clone(),
-                flow_type: made.flow_type.clone(),
-                flow: made.flow.clone(),
-                back: made.back.clone(),
-            };
-            match self.flows_copied.iter_mut().find(|had| {
-                (&had.depot, &had.flow_type, &had.flow)
-                    == (&held.depot, &held.flow_type, &held.flow)
-            }) {
-                Some(had) => *had = held,
-                None => self.flows_copied.push(held),
-            }
-            if let Some(edit) = self.stage_edit.as_mut()
-                && let EditAt::StageFile(at) = &mut edit.at
-                && editing
-                    .as_ref()
-                    .is_some_and(|was| *at == *was && was.flow_type == made.flow_type)
-            {
-                at.flow = made.flow.clone();
-            }
-        }
-        // The flow the person stood on is now the store flow of the same
-        // bead type: the drawer follows it.
-        let made = copied
-            .flows
-            .iter()
-            .find(|made| made.flow_type == at.flow_type);
-        let mut now = at.clone();
-        if let Some(made) = made {
-            now.flow = made.flow.clone();
-            if let Some(open) = self.context.as_mut()
-                && let model::ContextSubject::Stage {
-                    depot,
-                    flow,
-                    flow_type,
-                    ..
-                } = &mut open.subject
-                && *depot == at.depot
-                && *flow_type == at.flow_type
-                && *flow == at.flow
-            {
-                *flow = made.flow.clone();
-            }
-        }
-        let (depot, flow_type, from, to) = (
-            at.depot.clone(),
-            at.flow_type.clone(),
-            at.flow.clone(),
-            now.flow.clone(),
-        );
-        // Build's pick and pane follow it as well.
-        if let Some(pick) = self.build_pick.as_mut()
-            && pick.depot == depot
-            && pick.flow_type == flow_type
-            && pick.flow == from
-        {
-            pick.flow = to.clone();
-        }
-        self.change_in(session, cx, move |m| {
-            m.rename_context_flow(&depot, &flow_type, &from, &to);
-            m.rename_selected_flow(&depot, &flow_type, &from, &to);
-            m.reread_line(&depot)
-        });
-        made.map(|_| now)
-    }
-
-    /// One control of a stage file's section: a small button the test finds
-    /// by `selector`.
-    fn stage_control(
+    pub(super) fn stage_control(
         selector: String,
         text: &str,
         _palette: Palette,
@@ -1788,27 +2191,23 @@ impl Footplate {
             .on_click(click)
     }
 
-    /// A line of the section's words, in the size of the surface it is
-    /// drawn on: the drawer's meta where `drawer`, small text where not.
-    fn stage_words(
-        words: impl IntoElement,
-        selector: String,
-        color: gpui::Rgba,
-        drawer: bool,
-    ) -> Div {
-        let line = div()
+    /// A line of the section's words, in the meta size.
+    pub(super) fn stage_words(words: impl IntoElement, selector: String, color: gpui::Rgba) -> Div {
+        div()
             .debug_selector(move || selector.clone())
-            .text_color(color);
-        match drawer {
-            true => line.text_size(rems(TYPE_META)),
-            false => line.text_sm(),
-        }
-        .child(words)
+            .text_color(color)
+            .text_size(rems(TYPE_META))
+            .child(words)
     }
 
     /// A file or a command on the `code` ground, in the code face, as a path
     /// stands on Build's sheet.
-    fn code_chip(text: String, selector: String, palette: Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn code_chip(
+        text: String,
+        selector: String,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mut chip = div()
             .debug_selector(move || selector.clone())
             .flex_none()
@@ -1825,17 +2224,13 @@ impl Footplate {
     }
 
     /// What a stage's file section says and offers, whole: the yard's warning
-    /// of its `## Ask`, where it has one, in warn; where the yard says the
-    /// store flow differs from the repository's, a line saying so; the
+    /// of its `## Ask`, where it has one, in warn; the
     /// controls — Edit, or Add stage file where none stands, on every flow
-    /// whose source the window knows (a repository's too: its first save
-    /// copies the depot's flows, which the review says), and Restore prior
-    /// text… where the yard kept the text before the last save; and what the
-    /// last save left. Where the flow's stage files come from is not said
-    /// here: it is said once, on the flow's top line (`flow_source_line`).
-    /// `selector` is where the section's parts are found, and `drawer` the
-    /// text size of the surface it stands on. The context drawer and Build
-    /// draw it, each over its own head and text.
+    /// whose source the window knows, and Restore prior text… where the yard
+    /// kept the text before the last save; and what the last save left. Where
+    /// the flow's stage files come from is not said here: it is said once, on the flow's top line (`flow_source_line`).
+    /// `selector` is where the section's parts are found. The context
+    /// drawer and Build draw it, each over its own head and text.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn stage_file_source(
         &self,
@@ -1843,12 +2238,10 @@ impl Footplate {
         flow: &LineFlow,
         stage: &LineStage,
         selector: &str,
-        drawer: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let (warning, rest) =
-            self.stage_file_parts(at, flow, stage, selector, drawer, true, palette, cx);
+        let (warning, rest) = self.stage_file_parts(at, flow, stage, selector, true, palette, cx);
         let section: Vec<AnyElement> = warning.into_iter().chain(rest).collect();
         (!section.is_empty()).then(|| div().flex().flex_col().gap_1().children(section))
     }
@@ -1864,16 +2257,13 @@ impl Footplate {
         flow: &LineFlow,
         stage: &LineStage,
         selector: &str,
-        drawer: bool,
         open: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Vec<AnyElement>) {
         let source = model::line_stage_source(flow);
         let file = stage.stage_file.as_ref();
-        let saved = self.stage_saved.as_ref().filter(|saved| {
-            saved.at.stage() == Some(at) && file.is_some_and(|file| file.digest == saved.digest)
-        });
+        let saved = self.saved_at(at);
         // The warning right under the head, unless the line of the save
         // that was just made says it already, and stands where it is read.
         let mut warning = None;
@@ -1886,7 +2276,6 @@ impl Footplate {
                     file.warning.clone(),
                     format!("{selector} warning"),
                     palette.warn,
-                    drawer,
                 )
                 .into_any_element(),
             );
@@ -1895,21 +2284,7 @@ impl Footplate {
             return (warning, Vec::new());
         }
         let mut section: Vec<AnyElement> = Vec::new();
-        // In the accent text and not in warn: a difference is no error, and
-        // the line offers nothing to do about it here.
-        if let Some(words) = model::line_drift_words(flow, stage) {
-            section.push(
-                Self::stage_words(
-                    words,
-                    format!("{selector} drift"),
-                    palette.text_accent,
-                    drawer,
-                )
-                .into_any_element(),
-            );
-        }
-        let editing = self.stage_edit_at(at).is_some();
-        if source.editable() && !editing {
+        if source.editable() {
             let mut controls = div().flex().flex_row().flex_wrap().gap_2();
             let (opens, shown) = (at.clone(), file.cloned());
             match file {
@@ -1926,7 +2301,7 @@ impl Footplate {
                 None => {
                     controls = controls.child(Self::stage_control(
                         format!("{selector} add"),
-                        "Add stage file",
+                        "Add instructions",
                         palette,
                         cx.listener(move |this, _, window, cx| {
                             this.edit_stage_file(opens.clone(), None, false, window, cx)
@@ -1951,194 +2326,305 @@ impl Footplate {
             section.push(controls.into_any_element());
         }
         if let Some(saved) = saved {
-            let color = match saved.warning.is_empty() {
-                true => palette.faint,
-                false => palette.warn,
-            };
             section.push(
-                Self::stage_words(
-                    saved.words.clone(),
-                    format!("{selector} saved"),
-                    color,
-                    drawer,
-                )
-                .into_any_element(),
+                Self::saved_line(saved, format!("{selector} saved"), palette).into_any_element(),
             );
         }
         (warning, section)
     }
 
-    /// The top line of a flow: where its stage files come from, in a few
-    /// words, said once for the flow (`model::line_source`), drawn in
-    /// Build's head with the flow's name. A repository's flow has Copy flows into yard… beside
-    /// it, which opens the copy's confirmation under the line; a store flow
-    /// that the read says stands in front of a repository file says it is a
-    /// copy of it, with the source and the command the yard names for going
-    /// back, whichever window made the copy. A yard that sends no `shadows`
-    /// (yardr-449y) is told by the copy this window made, held in
-    /// `flows_copied`. `selector` names its parts for a test. None where
-    /// nothing is claimed of the flow's source.
-    pub(crate) fn flow_source_line(
+    /// What the last save at `at` left, while the file it saved still stands.
+    /// A flow is found by its bead type: a save, and going back, may give it
+    /// another name.
+    pub(super) fn saved_at(&self, at: &StageAt) -> Option<&StageSaved> {
+        let same = |of: &StageAt| {
+            (&of.depot, &of.flow_type, &of.stage) == (&at.depot, &at.flow_type, &at.stage)
+        };
+        self.stage_saved.as_ref().filter(|saved| {
+            saved.at.file().is_some_and(same)
+                && (saved.digest.is_empty()
+                    || self
+                        .stage_read(at)
+                        .and_then(|stage| stage.stage_file)
+                        .is_some_and(|file| file.digest == saved.digest))
+        })
+    }
+
+    /// What the last save left, in red where the yard warns of the file.
+    pub(super) fn saved_line(saved: &StageSaved, selector: String, palette: Palette) -> Div {
+        let color = match saved.warning.is_empty() {
+            true => palette.faint,
+            false => palette.warn,
+        };
+        Self::stage_words(saved.words.clone(), selector, color)
+    }
+
+    /// What stands under the flow in Build: what the last save left.
+    pub(super) fn line_said(&self, at: &StageAt, selector: &str, palette: Palette) -> Option<Div> {
+        Some(Self::saved_line(
+            self.saved_at(at)?,
+            format!("{selector} saved"),
+            palette,
+        ))
+    }
+
+    /// The same source is shown beside the track, on the narrow page
+    /// and in the editor's head.
+    pub(super) fn editor_source(&self, flow: &LineFlow) -> String {
+        model::line_source(flow).unwrap_or_else(|| match flow.source.is_empty() {
+            true => "Source unknown".into(),
+            false => flow.source.clone(),
+        })
+    }
+
+    /// Whether the flow's source has a panel: a file it is read from.
+    fn has_line_details(flow: &LineFlow) -> bool {
+        matches!(
+            model::line_stage_source(flow),
+            StageSource::Repo(_) | StageSource::Directory
+        )
+    }
+
+    /// The flow Build stands on, where no editor, view of cards or sheet is
+    /// in the way.
+    pub(super) fn building_flow(&self) -> Option<StageAt> {
+        if self.editor_open() || self.build_cards.is_some() || self.repo_sheet.is_some() {
+            return None;
+        }
+        let (depot, flow, flow_type) = self.model.as_ref()?.build_place()?;
+        let at = StageAt {
+            depot: depot.to_string(),
+            flow: flow.to_string(),
+            flow_type: flow_type.to_string(),
+            stage: String::new(),
+        };
+        // Under the name the line has for it.
+        let flow = self.stage_flow_read(&at)?.name.clone();
+        Some(StageAt { flow, ..at })
+    }
+
+    pub(super) fn toggle_line_source(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.building_flow() else {
+            return;
+        };
+        if self
+            .stage_flow_read(&at)
+            .is_some_and(|flow| Self::has_line_details(&flow))
+        {
+            self.source_details = (self.source_details.as_ref() != Some(&at)).then_some(at);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn source_trigger(
         &self,
         depot: &str,
         flow: &LineFlow,
-        selector: &str,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let copied = self
-            .flows_copied
-            .iter()
-            .find(|held| {
-                held.depot == depot && held.flow == flow.name && held.flow_type == flow.flow_type
-            })
-            .map(|held| held.back.as_str());
-        let said = model::line_source(flow, depot, copied)?;
-        let source = model::line_stage_source(flow);
-        let at = StageAt::of(depot, flow, "");
-        let copying = self.stage_copy.as_ref().filter(|copy| copy.at == at);
-        let mut line = div()
+    ) -> impl IntoElement + use<> {
+        let said = self.editor_source(flow);
+        let expanded = self.source_details.as_ref() == Some(&StageAt::of(depot, flow, ""));
+        let label = div()
+            .debug_selector(|| "build source words".into())
+            .child(said);
+        div()
+            .id("build source")
             .flex()
-            .flex_row()
+            .items_center()
+            .gap_1()
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child(label)
+            .when(
+                Self::has_line_details(flow)
+                    && !self.editor_open()
+                    && self.build_cards.is_none()
+                    && self.repo_sheet.is_none(),
+                |el| {
+                    el.when(!expanded, |el| {
+                        el.tooltip(move |w, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new("Line source  ·  Alt+S")
+                                .build(w, cx)
+                        })
+                    })
+                    .debug_selector(|| "build source details".into())
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(palette.text))
+                    .child(super::ui::note_chevron(expanded, palette.faint))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if expanded {
+                            this.source_details = None;
+                            cx.notify();
+                        } else {
+                            this.toggle_line_source(cx);
+                        }
+                    }))
+                },
+            )
+    }
+
+    /// The flow's top line: its source and what the flow holds; under it how
+    /// it stands to the depot's repository (`repo_gap_line`), and what the
+    /// last save of the flow or of a file of the repository left.
+    pub(super) fn flow_source_line(
+        &self,
+        depot: &str,
+        flow: &LineFlow,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let at = StageAt::of(depot, flow, "");
+        let row = div()
+            .flex()
             .flex_wrap()
             .items_center()
             .gap_x_2()
             .gap_y_1()
+            .child(self.source_trigger(depot, flow, palette, cx))
             .child(Self::stage_words(
-                said.words,
-                format!("{selector} words"),
+                format!("·  {}", model::build_meta(flow)),
+                "build meta".into(),
                 palette.faint,
-                true,
             ));
-        // The repository file a copy stands in front of and the yard's command
-        // for going back stay as a person types them: in the code face, as a
-        // path is on Build's sheet, with the words after the file between.
-        if let Some(file) = said.file {
-            line = line.child(Self::code_chip(
-                file,
-                format!("{selector} file"),
-                palette,
-                cx,
-            ));
-        }
-        if !said.then.is_empty() {
-            line = line.child(Self::stage_words(
-                said.then,
-                format!("{selector} then"),
-                palette.faint,
-                true,
-            ));
-        }
-        if let Some(back) = said.back {
-            line = line.child(Self::code_chip(
-                back,
-                format!("{selector} back"),
-                palette,
-                cx,
-            ));
-        }
-        if source.copies_first() && copying.is_none() {
-            line = line.child(Self::stage_control(
-                format!("{selector} copy"),
-                "Copy flows into yard…",
-                palette,
-                cx.listener(move |this, _, win, cx| this.ask_copy_flow(at.clone(), win, cx)),
-            ));
-        }
-        let mut block = div().flex().flex_col().gap_2().child(line);
-        if let Some(copy) = copying {
-            block = block.child(self.stage_copy_block(copy, selector, true, palette, cx));
-        }
-        Some(block)
-    }
-
-    /// The confirmation of Copy flows into yard…: what moves, what the yard
-    /// does not do, the weighty line, the depot's name to type back where
-    /// no unlock is offered, why the last try did not go, and Cancel and
-    /// Confirm copy.
-    fn stage_copy_block(
-        &self,
-        copy: &StageCopy,
-        selector: &str,
-        drawer: bool,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let selector = format!("{selector} copy");
-        let mut block = div()
+        div()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(Self::stage_words(
-                COPY_WORDS,
-                format!("{selector} words"),
-                palette.faint,
-                drawer,
-            ))
-            .child(Self::stage_words(
-                model::weight_line("code", COPY_WEIGHT),
-                format!("{selector} weight"),
-                palette.text_accent,
-                drawer,
-            ));
-        if !self.unlock_available() {
-            block = block.child(self.stage_typeback(
-                &copy.typeback,
-                typeback_depot_line(&copy.at.depot),
-                &selector,
-                drawer,
-                palette,
-                cx,
-            ));
+            .gap_1()
+            .child(row)
+            .children(self.repo_gap_line(depot, flow, palette, cx))
+            .children(self.line_said(&at, "build flow", palette))
+    }
+
+    pub(super) fn source_panel(
+        &self,
+        depot: &str,
+        flow: &LineFlow,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let at = StageAt::of(depot, flow, "");
+        if self.source_details.as_ref() != Some(&at) {
+            return None;
         }
-        if let Some(said) = &copy.said {
-            block = block.child(Self::stage_words(
-                said.clone(),
-                format!("{selector} said"),
-                palette.warn,
-                drawer,
-            ));
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_size(rems(crate::theme::TYPE_TITLE))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("Line source")
+            .child(
+                Button::new("build source close")
+                    .debug_selector(|| "build source close".into())
+                    .ghost()
+                    .small()
+                    .icon(gpui_kit::assets::IconName::Close)
+                    .text_color(palette.faint)
+                    .accessibility_label("Close source details")
+                    .tooltip("Close  ·  Esc")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.source_details = None;
+                        cx.notify()
+                    })),
+            );
+        let body = div().flex().flex_col().min_h_0().gap_3().child(head);
+        let source = model::line_stage_source(flow);
+        let directory = source == StageSource::Directory;
+        if !directory && !matches!(source, StageSource::Repo(_)) {
+            return None;
         }
-        let label = match copy.sending {
-            true => "Copying…",
-            false => "Confirm copy",
-        };
-        let click =
-            (!copy.sending).then(|| cx.listener(|this, _, _, cx| this.confirm_copy_flow(cx)));
-        block.child(
+        let mut info = div().flex().flex_col().gap_2();
+        let file = model::line_flow_file(&flow.name);
+        let row = |title: &'static str, value: Div| {
             div()
                 .flex()
-                .justify_end()
-                .gap_2()
-                .child(Self::stage_control(
-                    format!("{selector} cancel"),
-                    "Cancel",
-                    palette,
-                    cx.listener(|this, _, window, cx| this.cancel_copy_flow(window, cx)),
-                ))
-                .child({
-                    let id = format!("{selector} confirm");
-                    Button::new(SharedString::from(id.clone()))
-                        .primary()
-                        .label(label.to_string())
-                        .debug_selector(move || id.clone())
-                        .disabled(click.is_none())
-                        .when_some(click, |el, click| el.on_click(click))
-                }),
-        )
+                .items_baseline()
+                .gap_3()
+                .child(
+                    div()
+                        .w(rems(5.))
+                        .flex_none()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(title),
+                )
+                .child(value.flex_1().min_w_0())
+        };
+        let code = |words: String, id: &'static str| {
+            div()
+                .debug_selector(move || id.into())
+                .text_size(rems(TYPE_CODE))
+                .when_some(select::mono(cx), |el, font| el.font_family(font))
+                .child(words)
+        };
+        info = info
+            .child(row(
+                if directory { "Directory" } else { "Repository" },
+                div()
+                    .text_size(rems(crate::theme::TYPE_BODY))
+                    .child(depot.to_owned()),
+            ))
+            .child(row("File", code(file, "build source file")));
+        if let StageSource::Repo(commit) = source {
+            info = info.child(row("Revision", code(commit, "build source origin")));
+        }
+        Some(body.child(info))
+    }
+
+    /// Reuse the Yardmaster draft and append any unsent request after
+    /// switching threads, so restoring a draft cannot overwrite the request.
+    pub(super) fn open_line_chat(
+        &mut self,
+        request: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(model) = self
+            .model
+            .as_ref()
+            .filter(|m| m.can_write(model::YARDMASTER))
+        else {
+            return;
+        };
+        self.source_details = None;
+        if model.building() && model.room() {
+            if !model.beside() {
+                self.change_in_window(Some(window), cx, |m| m.set_build_chat(true));
+            }
+        } else {
+            self.set_mode(model::Mode::Chat, window, cx);
+            self.select(
+                model::Selected::Conversation(model::YARDMASTER.into()),
+                window,
+                cx,
+            );
+            if self
+                .model
+                .as_ref()
+                .and_then(model::Model::selected_conversation)
+                != Some(model::YARDMASTER)
+            {
+                return;
+            }
+        }
+        let draft = self.line.read(cx).value().to_string();
+        if !request.is_empty() && !draft.contains(&request) {
+            let sep = if draft.is_empty() { "" } else { "\n\n" };
+            self.set_line_in_window(format!("{draft}{sep}{request}"), Some(window), cx);
+        }
+        window.focus(&self.line.focus_handle(cx), cx);
+        cx.notify();
     }
 
     /// The name typed back where this window has no gate: what to type and
-    /// why, and the field that takes it. The name is no secret: it is the
-    /// stage's or the depot's own, drawn as typed.
-    fn stage_typeback(
-        &self,
+    /// why, and the field that takes it. The name is no secret, and is drawn
+    /// as typed.
+    pub(super) fn stage_typeback(
         input: &Entity<InputState>,
         words: String,
         selector: &str,
-        drawer: bool,
         palette: Palette,
-        _cx: &mut Context<Self>,
     ) -> Div {
         div()
             .flex()
@@ -2148,7 +2634,6 @@ impl Footplate {
                 words,
                 format!("{selector} typeback words"),
                 palette.faint,
-                drawer,
             ))
             .child(
                 div()
@@ -2158,91 +2643,6 @@ impl Footplate {
                     })
                     .child(kit_input(input)),
             )
-    }
-
-    /// The editor under a stage file's section, where it stands over this
-    /// stage: while the text is edited, the field over the file as it was
-    /// read, what Save… does, why Save is held where the file moved, why
-    /// the last save did not go, and Cancel and Save…; in the review, what
-    /// changes line by line, on a repository's flow that the save copies the
-    /// depot's flows first, the weighty line (the copy's beside the save's),
-    /// the stage's name to type back where no unlock is offered, and Cancel,
-    /// Back to edit and Confirm save. Save and Confirm save are held while
-    /// the text is blank or is what stands, while a save is on its way and
-    /// while the file has moved under the editor. None where no editor
-    /// stands over the stage. A prompt's editor (`prompt_editor`) has the
-    /// same parts over the prompt, with the group's or the crew member's
-    /// name for the gate.
-    pub(crate) fn stage_file_editor(
-        &self,
-        at: &StageAt,
-        selector: &str,
-        drawer: bool,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        self.stage_editor(
-            &EditAt::StageFile(at.clone()),
-            selector,
-            drawer,
-            false,
-            palette,
-            cx,
-        )
-    }
-
-    /// The same editor for Build's sheet, whose column has a height of its
-    /// own: the editor and its field take the room the words and the
-    /// buttons leave, as little as three rems of it, and the text scrolls in
-    /// the field. A sheet shorter than that grows to hold it, and its pane
-    /// scrolls to Cancel and Save….
-    pub(crate) fn stage_file_sheet(
-        &self,
-        at: &StageAt,
-        selector: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        self.stage_editor(
-            &EditAt::StageFile(at.clone()),
-            selector,
-            true,
-            true,
-            palette,
-            cx,
-        )
-    }
-
-    /// The editor of `owner`'s prompt, where it stands over that prompt in
-    /// `depot`'s line: the drawer's tab draws it as a stage file's under its
-    /// text. The words and buttons are the stage
-    /// file's, over the prompt as read, with the group's or the crew
-    /// member's name where the stage's would stand.
-    pub(crate) fn prompt_editor(
-        &self,
-        depot: &str,
-        owner: &PromptOwner,
-        selector: &str,
-        drawer: bool,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let at = self.prompt_edit_at(depot, owner)?.at.clone();
-        self.stage_editor(&at, selector, drawer, false, palette, cx)
-    }
-
-    /// The prompt's editor for Build's sheet, as `stage_file_sheet` is the
-    /// stage file's.
-    pub(crate) fn prompt_sheet(
-        &self,
-        depot: &str,
-        owner: &PromptOwner,
-        selector: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let at = self.prompt_edit_at(depot, owner)?.at.clone();
-        self.stage_editor(&at, selector, true, true, palette, cx)
     }
 
     /// What stands under a prompt after a save the yard took, while the
@@ -2262,7 +2662,6 @@ impl Footplate {
         owner: &PromptOwner,
         prompt: &LinePrompt,
         selector: &str,
-        drawer: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -2283,7 +2682,7 @@ impl Footplate {
                     && *commit == prompt.commit
                     && model::prompt_is_role_file(prompt)
             }
-            EditAt::StageFile(_) => false,
+            EditAt::StageFile(_) | EditAt::FlowFile { .. } | EditAt::Bead { .. } => false,
         })?;
         let selector = format!("{selector} saved");
         let Some(bead) = saved.bead.as_ref() else {
@@ -2291,7 +2690,6 @@ impl Footplate {
                 saved.words.clone(),
                 selector,
                 palette.faint,
-                drawer,
             ));
         };
         // The id stands as a bead's does in mail: in the code face on the
@@ -2321,258 +2719,631 @@ impl Footplate {
             .child("Filed")
             .child(link)
             .child(filed_after(depot));
-        Some(match drawer {
-            true => line.text_size(rems(TYPE_META)),
-            false => line.text_sm(),
-        })
+        Some(line.text_size(rems(TYPE_META)))
     }
 
-    /// The editor of the entries above: `grows` is whether it stands in a
-    /// column of a height of its own, which the field then takes.
-    fn stage_editor(
+    /// The editor in the window's main area, where a session's screen stands:
+    /// a head with what is edited, where the text comes from and Close; the
+    /// text at the pane's full height, or the review of what it changes; and
+    /// a foot with the step's words and its buttons. Between the text and the
+    /// foot, always whole, stand the name to type back where no unlock is
+    /// offered, why Save is held where the text moved, and why the last save
+    /// did not go. `listed` is whether a list column stands beside it, whose
+    /// head says that the yard is reconnected to.
+    pub(crate) fn editor_pane(
         &self,
-        at: &EditAt,
-        selector: &str,
-        drawer: bool,
-        grows: bool,
+        model: &model::Model,
+        listed: bool,
         palette: Palette,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let edit = self.stage_edit.as_ref().filter(|edit| edit.at == *at)?;
-        let selector = format!("{selector} editor");
-        let proposed = edit.field.read(cx).value().to_string();
+    ) -> Div {
+        let Some(edit) = self.stage_edit.as_ref() else {
+            return div();
+        };
+        let (pane, column) = Self::main_widths(model, listed, window);
+        let inset = main_inset(pane, column);
+        let reconnecting = self.main_reconnect(listed, palette, cx);
         let moved = self.stage_edit_moved(edit);
-        let enabled = !edit.sending
-            && !edit.refresh_after_copy
-            && !moved
-            && sendable(&edit.over_text, &proposed);
-        let mut editor = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .when(grows, |el| el.flex_1());
-        let mut buttons = div()
-            .flex()
-            .justify_end()
-            .gap_2()
-            .child(Self::stage_control(
-                format!("{selector} cancel"),
-                "Cancel",
+        let proposed = edit.field.read(cx).value().to_string();
+        let enabled =
+            !edit.sending && !moved && !self.line_rereading(edit) && edit.sendable(&proposed);
+        let (body, words, buttons) = match edit.step {
+            StageStep::Edit => self.editor_text(edit, enabled, palette, window, cx),
+            StageStep::Review => self.editor_review(edit, &proposed, enabled, palette, cx),
+        };
+        let mut notes: Vec<Div> = Vec::new();
+        if edit.step == StageStep::Review && edit.gated() && !self.unlock_available() {
+            notes.push(Self::stage_typeback(
+                &edit.typeback,
+                edit.at.typeback_line(),
+                "editor review",
                 palette,
-                cx.listener(|this, _, window, cx| this.cancel_stage_edit(window, cx)),
             ));
-        match edit.step {
-            StageStep::Edit => {
-                let thing = match at {
-                    EditAt::StageFile(_) => "file",
-                    EditAt::Prompt { .. } | EditAt::RoleFile { .. } => "prompt",
-                };
-                let over = match edit.over_digest.as_str() {
-                    STAGE_FILE_NONE => "No file stands for this stage yet.".to_string(),
-                    "" => format!("Over the {thing} as read."),
-                    digest => format!(
-                        "Over the {thing} as read (digest {}).",
-                        model::line_short_digest(digest)
-                    ),
-                };
-                // In the sheet the field's box is a column that takes what
-                // the sheet has left it, and the text scrolls in it.
-                // Three rems to begin with, grown into what the column has
-                // left and clipped, so that the room it asks of its column
-                // is those three rems and not the rows the text has.
-                let field_box = match grows {
-                    true => div()
-                        .flex()
-                        .flex_col()
-                        .flex_grow(1.)
-                        .flex_shrink(1.)
-                        .flex_basis(rems(3.))
-                        .min_h(rems(3.))
-                        .overflow_hidden()
-                        .child(kit_textarea(&edit.field).h_full()),
-                    false => div()
-                        .flex()
-                        .flex_col()
-                        .min_h(rems(8.))
-                        .child(kit_textarea(&edit.field).flex_1().h_full()),
-                };
-                // What a save of a prompt reaches stands over the text, so
-                // that it is read before the text is typed and before Save….
-                if let Some(reach) =
-                    self.reach_view(edit, &format!("{selector} reach"), drawer, palette, cx)
-                {
-                    editor = editor.child(reach);
-                }
-                editor = editor
-                    .child(field_box.debug_selector({
-                        let selector = selector.clone();
-                        move || selector.clone()
-                    }))
-                    .child(Self::stage_words(
-                        match at.gated() {
-                            true => format!("{over} {EDITOR_WORDS}"),
-                            false => format!("{over} {ROLE_FILE_EDITOR_WORDS}"),
-                        },
-                        format!("{selector} words"),
-                        palette.faint,
-                        drawer,
-                    ));
-                let click = enabled
-                    .then(|| cx.listener(|this, _, window, cx| this.review_stage_edit(window, cx)));
-                let save_id = format!("{selector} save");
-                buttons = buttons.child(
-                    Button::new(SharedString::from(save_id.clone()))
-                        .primary()
-                        .label("Save…")
-                        .debug_selector(move || save_id.clone())
-                        .disabled(click.is_none())
-                        .when_some(click, |el, click| el.on_click(click)),
-                );
-            }
-            StageStep::Review => {
-                let copies = self.edit_copies_first(at);
-                let restores = !proposed.is_empty()
-                    && at
-                        .stage()
-                        .and_then(|at| self.stage_read(at))
-                        .and_then(|stage| stage.stage_file.as_ref())
-                        .is_some_and(|file| file.prior_text == proposed);
-                editor = editor
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_LABEL))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .debug_selector({
-                                let selector = selector.clone();
-                                move || format!("{selector} review")
-                            })
-                            .child("Review change"),
-                    )
-                    .child(Self::stage_words(
-                        match restores {
-                            true => format!(
-                                "Puts back the text the file stood as before its last save: {}",
-                                edit.review.words()
-                            ),
-                            false => edit.review.words(),
-                        },
-                        format!("{selector} review count"),
-                        palette.faint,
-                        drawer,
-                    ))
-                    .child(self.stage_diff(&edit.review, &selector, palette, cx));
-                // A save on a repository's flow copies the depot's flows
-                // first, which the review says once, under the change, with
-                // the copy's weight beside the save's.
-                if copies {
-                    editor = editor.child(Self::stage_words(
-                        save_copies_words(at.depot()),
-                        format!("{selector} review copies"),
-                        palette.faint,
-                        drawer,
-                    ));
-                }
-                // A role file's line stands in the weight's place and says
-                // what the save does, with no weighty class: a bead is
-                // filed, and no gate stands before it.
-                let weight = match at {
-                    EditAt::StageFile(_) => model::weight_line("code", SAVE_WEIGHT),
-                    EditAt::Prompt { owner, .. } => {
-                        model::weight_line("code", &prompt_weight(owner))
-                    }
-                    EditAt::RoleFile { depot, .. } => role_file_weight(depot),
-                };
-                editor = editor.child(Self::stage_words(
-                    weight,
-                    format!("{selector} review weight"),
-                    palette.text_accent,
-                    drawer,
-                ));
-                if copies {
-                    editor = editor.child(Self::stage_words(
-                        model::weight_line("code", COPY_WEIGHT),
-                        format!("{selector} review copy weight"),
-                        palette.text_accent,
-                        drawer,
-                    ));
-                }
-                // The same list as the editor's, under the weight: the save
-                // is confirmed with what it reaches in view.
-                if let Some(reach) = self.reach_view(
-                    edit,
-                    &format!("{selector} review reach"),
-                    drawer,
-                    palette,
-                    cx,
-                ) {
-                    editor = editor.child(reach);
-                }
-                if at.gated() && !self.unlock_available() {
-                    let line = match at {
-                        EditAt::StageFile(at) => typeback_stage_line(&at.stage, copies),
-                        EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
-                            typeback_prompt_line(owner)
-                        }
-                    };
-                    editor = editor.child(self.stage_typeback(
-                        &edit.typeback,
-                        line,
-                        &format!("{selector} review"),
-                        drawer,
-                        palette,
-                        cx,
-                    ));
-                }
-                let label = match edit.sending {
-                    true => "Saving…",
-                    false => "Confirm save",
-                };
-                let back = !edit.sending;
-                let confirm_id = format!("{selector} confirm");
-                buttons = buttons
-                    .child(
-                        Self::stage_control(
-                            format!("{selector} back"),
-                            "Back to edit",
-                            palette,
-                            cx.listener(|this, _, window, cx| this.back_to_stage_edit(window, cx)),
-                        )
-                        .disabled(!back),
-                    )
-                    .child(
-                        Button::new(SharedString::from(confirm_id.clone()))
-                            .primary()
-                            .label(label)
-                            .debug_selector(move || confirm_id.clone())
-                            .disabled(!enabled)
-                            .when(enabled, |el| {
-                                el.on_click(
-                                    cx.listener(|this, _, _, cx| this.confirm_stage_edit(cx)),
-                                )
-                            }),
-                    );
-            }
         }
         if moved {
-            editor = editor.child(Self::stage_words(
-                match at {
-                    EditAt::StageFile(_) => EDITOR_MOVED,
-                    EditAt::Prompt { .. } | EditAt::RoleFile { .. } => PROMPT_MOVED,
-                },
-                format!("{selector} moved"),
+            let words = match &edit.at {
+                EditAt::Bead { .. } => BEAD_CLOSED,
+                at if at.file().is_some() => EDITOR_MOVED,
+                _ => PROMPT_MOVED,
+            };
+            notes.push(Self::stage_words(
+                words,
+                "editor moved".into(),
                 palette.faint,
-                drawer,
+            ));
+        }
+        if matches!(edit.at, EditAt::Bead { .. })
+            && !moved
+            && proposed.trim().is_empty()
+            && !edit.over_text.trim().is_empty()
+        {
+            notes.push(Self::stage_words(
+                BEAD_EMPTIED,
+                "editor emptied".into(),
+                palette.faint,
+            ));
+        }
+        if edit.followed && !moved {
+            notes.push(Self::stage_words(
+                EDITOR_FOLLOWED,
+                "editor followed".into(),
+                palette.faint,
             ));
         }
         if let Some(said) = &edit.said {
-            editor = editor.child(Self::stage_words(
+            notes.push(Self::stage_words(
                 said.clone(),
-                format!("{selector} said"),
+                "editor said".into(),
                 palette.warn,
-                drawer,
             ));
         }
-        Some(editor.child(buttons))
+        let foot = self.main_foot("editor", pane, inset, words, buttons, palette);
+        div()
+            .debug_selector(|| "editor pane".into())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(palette.ground)
+            .text_color(palette.text)
+            .child(self.editor_head(edit, inset, palette, cx))
+            .children(reconnecting)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(column))
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(body),
+                    ),
+            )
+            .when(!notes.is_empty(), |el| {
+                let notes = div()
+                    .w(px(column))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(notes);
+                el.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .justify_center()
+                        .pt_2()
+                        .pb_3()
+                        .child(notes),
+                )
+            })
+            .child(foot)
+    }
+
+    /// The widths of the main area, beside a list column where `listed`, and
+    /// of the reading column centred in it.
+    pub(super) fn main_widths(model: &model::Model, listed: bool, window: &Window) -> (f32, f32) {
+        let pane = match listed {
+            true => Self::flow_pane(model, window),
+            false => f32::from(window.viewport_size().width) - RAIL,
+        };
+        let column = content_width(pane, f32::from(window.rem_size()), READING_WIDTH);
+        (pane, column)
+    }
+
+    /// The main area's word that the yard is reconnected to, which the list's
+    /// head has where one stands beside it.
+    pub(super) fn main_reconnect(
+        &self,
+        listed: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match listed {
+            true => self
+                .reconnect_strip(palette)
+                .map(IntoElement::into_any_element),
+            false => self.reconnect_head(palette, cx),
+        }
+    }
+
+    /// The foot of what stands in the main area, the editor's and the
+    /// expanded bead's: a hairline over it, a quiet line where the pane has
+    /// the room, and the buttons at its right. A test finds it by `<name>
+    /// foot` and the line by `<name> words`.
+    pub(super) fn main_foot(
+        &self,
+        name: &'static str,
+        pane: f32,
+        inset: f32,
+        words: String,
+        buttons: Div,
+        palette: Palette,
+    ) -> Div {
+        div()
+            .debug_selector(move || format!("{name} foot"))
+            .flex_none()
+            .min_h(px(EDITOR_FOOT))
+            .px(px(inset))
+            .py(px(11.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_t_1()
+            .border_color(palette.line)
+            .justify_end()
+            .when(pane >= EDITOR_WORDS_LEAST, |el| {
+                el.child(
+                    Self::stage_words(words, format!("{name} words"), palette.faint)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                )
+            })
+            .child(self.clear_of_toast(buttons))
+    }
+
+    /// The editor's head: what is edited over the line of where its text
+    /// comes from, cut where there is no room and whole under the pointer,
+    /// and Close.
+    fn editor_head(
+        &self,
+        edit: &StageEdit,
+        inset: f32,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let from = self.editor_from(edit);
+        let tip = from.clone();
+        div()
+            .debug_selector(|| "editor head".into())
+            .flex_none()
+            .h(px(EDITOR_HEAD))
+            .pl(px(inset))
+            .pr_3()
+            .flex()
+            .items_center()
+            .gap_3()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .debug_selector(|| "editor title".into())
+                            .truncate()
+                            .text_size(rems(TYPE_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(edit.at.title()),
+                    )
+                    .child(
+                        Self::stage_words(from, "editor from".into(), palette.faint)
+                            .id("editor from")
+                            .truncate()
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tip.clone())
+                                    .max_w(rems(TIP_MAX))
+                                    .build(window, cx)
+                            }),
+                    ),
+            )
+            .child(
+                // In words where a Screen's head has a glyph: Cancel stands in
+                // the foot, and this is not it.
+                Button::new("editor close")
+                    .ghost()
+                    .small()
+                    .flex_none()
+                    .label("Close  ·  Esc")
+                    .text_color(palette.faint)
+                    .debug_selector(|| "editor close".into())
+                    .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx))),
+            )
+    }
+
+    /// The line under the editor's title: the text's path, where a file's
+    /// flow is read from and which flow it is, or whose prompt it is and when
+    /// it is read; and for a bead its title.
+    fn editor_from(&self, edit: &StageEdit) -> String {
+        if let EditAt::Bead { bead } = &edit.at {
+            let read = (self.model.as_ref()).and_then(|m| m.bead_as_read(bead));
+            return read.map_or(String::new(), |bead| bead.title.clone());
+        }
+        let mut path = edit.repo.as_ref().map(|repo| repo.path.clone());
+        let mut parts = Vec::new();
+        if let Some(at) = edit.at.file() {
+            if edit.repo.is_none() {
+                let file = self.stage_read(at).and_then(|stage| stage.stage_file);
+                path = file.map(|file| file.path);
+            }
+            if let Some(flow) = self.stage_flow_read(at) {
+                parts.push(self.editor_source(&flow));
+                parts.push(model::line_flow_heading(&flow));
+            }
+            parts.push(at.depot.clone());
+        } else if let Some((depot, owner)) = edit.at.prompt_of() {
+            let line = (self.model.as_ref()).and_then(|m| m.line_read_for(depot));
+            path = line
+                .and_then(|line| model::line_prompt_of(line, owner))
+                .map(|prompt| prompt.path.clone());
+            parts.push(match owner {
+                PromptOwner::Group(group) => {
+                    format!(
+                        "the prompt of the group {group} · read when each of its sessions starts"
+                    )
+                }
+                PromptOwner::Crew(member) => {
+                    format!("the role of the crew member {member} · read when its session starts")
+                }
+            });
+        }
+        let path = path.filter(|path| !path.is_empty());
+        let path = path.map(|path| model::build_path_words(&path, 4));
+        path.into_iter()
+            .chain(parts)
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// The editor while the text is edited: the field, which takes the height
+    /// its column has and scrolls itself, under what a save of a prompt
+    /// reaches; what a save does; and Cancel and the way on, which is held
+    /// while the text is blank or is what stands.
+    fn editor_text(
+        &self,
+        edit: &StageEdit,
+        enabled: bool,
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, String, Div) {
+        let (kept, reviews) = (edit.kept, edit.at.reviews_changes());
+        let thing = match reviews {
+            true => "file",
+            false => "prompt",
+        };
+        let over = match edit.over_digest.as_str() {
+            STAGE_FILE_NONE => "No file stands for this stage yet.".to_string(),
+            "" => format!("Over the {thing} as read."),
+            digest => format!(
+                "Over the {thing} as read (digest {}).",
+                model::line_short_digest(digest)
+            ),
+        };
+        let words = match edit.at.gated() {
+            _ if kept => KEEP_WORDS.into(),
+            _ if reviews => "Local draft. Nothing is saved before you review it.".into(),
+            true => format!("{over} {EDITOR_WORDS}"),
+            false => format!("{over} {ROLE_FILE_EDITOR_WORDS}"),
+        };
+        let mut field = kit_textarea(&edit.field)
+            .flex_1()
+            .h_full()
+            .text_size(rems(TYPE_CODE));
+        if let Some(mono) = select::mono(cx) {
+            field = field.font_family(mono);
+        }
+        let reach = self.reach_view(edit, "editor reach", true, palette, cx);
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .py_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            // The whole list, once asked for, leaves the field its room.
+            .children(reach.map(|reach| {
+                div()
+                    .id("editor reach")
+                    .flex_none()
+                    .max_h(window.viewport_size().height / 3.)
+                    .overflow_y_scroll()
+                    .child(reach)
+            }))
+            .child(
+                div()
+                    .debug_selector(|| "editor field".into())
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(field),
+            );
+        let click = enabled.then(|| {
+            cx.listener(move |this, _, window, cx| match kept {
+                true => this.keep_stage_text(cx),
+                false => this.review_stage_edit(window, cx),
+            })
+        });
+        let buttons = self.editor_buttons(palette, cx).child(
+            Button::new("editor save")
+                .primary()
+                .label(match (kept, reviews) {
+                    (true, _) => "Keep",
+                    (false, true) => "Review changes",
+                    (false, false) => "Save…",
+                })
+                .debug_selector(|| "editor save".into())
+                .disabled(click.is_none())
+                .when_some(click, |el, click| el.on_click(click)),
+        );
+        (body.into_any_element(), words, buttons)
+    }
+
+    /// The editor's buttons, with the one both steps have: Cancel, which
+    /// drops the text.
+    fn editor_buttons(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        div()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap_2()
+            .child(Self::stage_control(
+                "editor cancel".into(),
+                "Cancel",
+                palette,
+                cx.listener(|this, _, window, cx| this.cancel_stage_edit(window, cx)),
+            ))
+    }
+
+    /// The editor at its review, which scrolls under the head: the weighty
+    /// line and whom the save reaches, then what changes line by line; and
+    /// Cancel, Back to edit and Save, with File a bead where the yard did not
+    /// or cannot take the save.
+    fn editor_review(
+        &self,
+        edit: &StageEdit,
+        proposed: &str,
+        enabled: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, String, Div) {
+        let (at, review, gated) = (&edit.at, &edit.review, edit.gated());
+        let yards = at.stage().filter(|_| edit.repo.is_none());
+        let restores = !proposed.is_empty()
+            && yards
+                .and_then(|at| self.stage_read(at))
+                .and_then(|stage| stage.stage_file)
+                .is_some_and(|file| file.prior_text == proposed);
+        // What the save does: a repository's file names the commit it makes,
+        // and that the yard's flow stays in force. A role file's line stands
+        // in the weight's place and says what the save does, with no weighty
+        // class: a bead is filed, and no gate stands before it.
+        let weighs = match (&edit.repo, at) {
+            (Some(repo), _) => format!(
+                "commits {} to the repository of {}. The yard's flow goes on governing",
+                repo.path,
+                at.depot()
+            ),
+            (None, EditAt::StageFile(_) | EditAt::FlowFile { .. }) => SAVE_WEIGHT.to_string(),
+            (None, EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. }) => {
+                prompt_weight(owner)
+            }
+            (None, EditAt::Bead { .. }) => String::new(),
+        };
+        let weight = match at {
+            EditAt::RoleFile { depot, .. } => role_file_weight(depot),
+            EditAt::Bead { bead } => {
+                let session = (self.model.as_ref()).and_then(|m| m.bead_session(bead));
+                bead_weight(session.as_deref())
+            }
+            _ => model::weight_line("code", &weighs),
+        };
+        // Whom else a shared flow's text is of, beside the weight.
+        let others = yards.and_then(|at| {
+            let flow = self.stage_flow_read(at)?;
+            model::also_changes(&flow, &at.depot, &at.flow_type)
+        });
+        let count = match restores {
+            true => format!(
+                "Puts back the text the file stood as before its last save: {}",
+                review.words()
+            ),
+            false => review.words(),
+        };
+        let body = div()
+            .id("editor review body")
+            .debug_selector(|| "editor review body".into())
+            .track_scroll(&self.editor_scroll)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .py_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .debug_selector(|| "editor review".into())
+                    .flex_none()
+                    .text_size(rems(TYPE_LABEL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Review change"),
+            )
+            .child(
+                Self::stage_words(weight, "editor review weight".into(), palette.text_accent)
+                    .flex_none(),
+            )
+            .children(others.map(|others| {
+                Self::stage_words(others, "editor review others".into(), palette.text).flex_none()
+            }))
+            // The save is confirmed with what it reaches in view.
+            .children(
+                self.reach_view(edit, "editor review reach", false, palette, cx)
+                    .map(Styled::flex_none),
+            )
+            .child(
+                Self::stage_words(count, "editor review count".into(), palette.faint).flex_none(),
+            )
+            .child(
+                change_box(&review.rows, "editor review", select::mono(cx), palette).flex_none(),
+            );
+        let mut buttons = self.editor_buttons(palette, cx).child(
+            Self::stage_control(
+                "editor back".into(),
+                "Back to edit",
+                palette,
+                cx.listener(|this, _, window, cx| this.back_to_stage_edit(window, cx)),
+            )
+            .disabled(edit.sending),
+        );
+        let bead = edit.offers_bead();
+        if bead {
+            buttons = buttons.child(
+                Self::stage_control(
+                    "editor bead".into(),
+                    match edit.too_old {
+                        true => "File a bead",
+                        false => "File a bead instead",
+                    },
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.file_text_bead(cx);
+                        this.file_repo_bead(cx);
+                    }),
+                )
+                .disabled(edit.sending),
+            );
+        }
+        // A yard that cannot save the text has the bead alone.
+        if gated || !at.gated() {
+            let label = match (edit.sending && !bead, at.reviews_changes()) {
+                (true, _) => "Saving…",
+                (false, true) => "Save",
+                (false, false) => "Confirm save",
+            };
+            buttons = buttons.child(
+                Button::new("editor confirm")
+                    .primary()
+                    .label(label)
+                    .debug_selector(|| "editor confirm".into())
+                    .disabled(!enabled)
+                    .when(enabled, |el| {
+                        el.on_click(cx.listener(|this, _, _, cx| this.confirm_stage_edit(cx)))
+                    }),
+            );
+        }
+        (body.into_any_element(), String::new(), buttons)
+    }
+
+    /// The way back to `draft`, which stands where its text is read: that it
+    /// is kept, what it changes or why its save did not go, Drop it and Open
+    /// the draft.
+    pub(super) fn draft_card(
+        &self,
+        draft: &StageEdit,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let color = match draft.said.is_some() && !draft.sending {
+            true => palette.warn,
+            false => palette.text,
+        };
+        div()
+            .debug_selector(|| "editor draft".into())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py(px(10.))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(palette.strong)
+            .bg(palette.raised)
+            .text_size(rems(TYPE_BODY))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(rems(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(8.))
+                            .rounded_full()
+                            .bg(palette.accent),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x_1()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Your draft is kept."),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "editor draft words".into())
+                                    .min_w_0()
+                                    .text_color(color)
+                                    .child(draft.draft_words()),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        Button::new("editor draft drop")
+                            .ghost()
+                            .label("Drop it")
+                            .text_color(palette.faint)
+                            .debug_selector(|| "editor draft drop".into())
+                            .disabled(draft.sending)
+                            .on_click(cx.listener(|this, _, _, cx| this.drop_draft(cx))),
+                    )
+                    .child(
+                        Button::new("editor draft open")
+                            .primary()
+                            .label("Open the draft")
+                            .debug_selector(|| "editor draft open".into())
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_draft(window, cx)),
+                            ),
+                    ),
+            )
     }
 
     /// What a save of a prompt reaches, which the editor shows over its field
@@ -2582,13 +3353,13 @@ impl Footplate {
     /// it now and the other depots' as they were read). The first rows stand
     /// and the rest wait behind "and K more". Until every other depot has
     /// answered it says that it is reading; a depot whose line was not read
-    /// is named under the list, and the rest still show. None over a stage
-    /// file.
+    /// is named under the list, and the rest still show. With `folded`, over
+    /// the field, every row waits behind the control. None over a stage file.
     fn reach_view(
         &self,
         edit: &StageEdit,
         selector: &str,
-        drawer: bool,
+        folded: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -2604,17 +3375,15 @@ impl Footplate {
                 model::prompt_assigned_words(line, owner),
                 format!("{selector} assigned"),
                 palette.text,
-                drawer,
             ));
         }
-        // The open depot's line is read again after a save or a copy, and
+        // The open depot's line is read again after a save, and
         // stands unread meanwhile: nothing is said of the uses then.
         let Some(line) = line.filter(|_| !reach.reading()) else {
-            return Some(view.child(Self::stage_words(
-                REACH_READING,
+            return Some(view.child(waiting(
                 format!("{selector} reading"),
-                palette.faint,
-                drawer,
+                REACH_READING,
+                palette,
             )));
         };
         if let Some(prompt) = model::line_prompt_of(line, owner) {
@@ -2625,28 +3394,49 @@ impl Footplate {
             }));
             let uses = model::prompt_uses(prompt, depot, &reads);
             let rows = uses.rows();
-            let (total, shown) = (rows.len(), reach_shown(rows.len(), reach.all));
-            view = view.child(Self::stage_words(
-                reach_head(&uses),
-                format!("{selector} uses"),
-                palette.text,
-                drawer,
-            ));
-            for (n, row) in rows.into_iter().take(shown).enumerate() {
-                view = view.child(
-                    Self::stage_words(row, format!("{selector} use {n}"), palette.faint, drawer)
-                        .pl_2(),
-                );
-            }
+            let total = rows.len();
+            let shown = match folded && !reach.all {
+                true => 0,
+                false => reach_shown(total, reach.all),
+            };
             let left = total - shown;
-            if left > 0 {
-                view = view.child(div().flex().child(Self::stage_control(
+            let more = (left > 0).then(|| {
+                let words = match shown {
+                    0 => "Show where".to_string(),
+                    _ => reach_more(left),
+                };
+                Self::stage_control(
                     format!("{selector} more"),
-                    &reach_more(left),
+                    &words,
                     palette,
                     cx.listener(|this, _, _, cx| this.show_reach(cx)),
-                )));
+                )
+                .xsmall()
+            });
+            // With no row under it, the control stands beside the head.
+            let (beside, under) = match shown {
+                0 => (more, None),
+                _ => (None, more),
+            };
+            view = view.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_2()
+                    .child(Self::stage_words(
+                        reach_head(&uses),
+                        format!("{selector} uses"),
+                        palette.text,
+                    ))
+                    .children(beside),
+            );
+            for (n, row) in rows.into_iter().take(shown).enumerate() {
+                view = view.child(
+                    Self::stage_words(row, format!("{selector} use {n}"), palette.faint).pl_2(),
+                );
             }
+            view = view.children(under.map(|more| div().flex().child(more)));
         }
         for (name, read) in &reach.reads {
             if let DepotRead::Failed(why) = read {
@@ -2654,28 +3444,17 @@ impl Footplate {
                     reach_unread(name, why),
                     format!("{selector} unread {name}"),
                     palette.warn,
-                    drawer,
                 ));
             }
         }
         Some(view)
     }
+}
 
-    /// The change line by line, as the review draws it (`change_box`).
-    fn stage_diff(
-        &self,
-        review: &Reviewed,
-        selector: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        change_box(
-            &review.rows,
-            &format!("{selector} review"),
-            select::mono(cx),
-            palette,
-        )
-    }
+/// How far the head and the foot of the main area stand in: where the column
+/// begins, at most the drawing's 24.
+pub(super) fn main_inset(pane: f32, column: f32) -> f32 {
+    ((pane - column) / 2.).min(24.)
 }
 
 /// The change line by line, as the review of a stage file draws it and the
@@ -2760,6 +3539,19 @@ pub(crate) fn change_box(
 mod tests {
     use super::*;
 
+    /// A bead's review says who reads the text next, with no weight's word.
+    #[test]
+    fn a_bead_s_review_says_who_reads_its_text_next() {
+        assert_eq!(
+            bead_weight(Some("yd-1-new")),
+            "yd-1-new is working on this: it is told that the text changed"
+        );
+        assert_eq!(
+            bead_weight(None),
+            "The next session on this bead reads this text"
+        );
+    }
+
     /// A prompt's words name whose it is: what the review says the save
     /// weighs, the name typed back where no unlock is offered (the group's
     /// or the crew member's, never the stage's), what the line under it says
@@ -2777,21 +3569,17 @@ mod tests {
             model::weight_line("code", &prompt_weight(&crew)),
             "WEIGHTY · code: changes what every new session of yardmaster reads"
         );
+        // The gate takes back the name of what is edited.
+        let at = EditAt::prompt("yardr", &group);
+        assert_eq!(at.depot(), "yardr");
         assert_eq!(
-            typeback_prompt_line(&group),
+            at.typeback_line(),
             "type the group's name, builders, to save this weighty change"
         );
         assert_eq!(
-            typeback_prompt_line(&crew),
-            "type the crew member's name, yardmaster, to save this weighty change"
-        );
-        assert_eq!(
-            typeback_prompt_mismatch(&crew),
+            EditAt::prompt("yardr", &crew).typeback_mismatch(),
             "the crew member's name, yardmaster, was not typed back, so nothing was saved"
         );
-        // The gate takes back the name of what is edited.
-        let at = EditAt::prompt("yardr", &group);
-        assert_eq!((at.typeback_name(), at.depot()), ("builders", "yardr"));
         assert_eq!(at.words(), "the prompt of group builders");
         assert_eq!(at.stage(), None);
         let file = EditAt::StageFile(StageAt {
@@ -2800,8 +3588,18 @@ mod tests {
             flow_type: String::new(),
             stage: "review".into(),
         });
-        assert_eq!(file.typeback_name(), "review");
+        assert_eq!(file.typeback_name(), ("stage", "review"));
         assert_eq!(file.words(), "the stage file of review");
+        let flow = EditAt::FlowFile {
+            at: StageAt {
+                stage: String::new(),
+                ..file.file().unwrap().clone()
+            },
+            path: ".yardr/line.yaml".into(),
+        };
+        assert_eq!(flow.typeback_name(), ("flow", "default"));
+        assert_eq!(flow.words(), "the flow file of default");
+        assert_eq!((flow.stage(), flow.prompt_of()), (None, None));
         // A prompt that is a depot's own role file has the role file's
         // editor, over the prompt of its owner and the commit the line read
         // it at, and is held to no gate; the prompt a directory depot reads
@@ -2926,6 +3724,38 @@ mod tests {
         assert_eq!(
             reach_unread("other", "store busy"),
             "other: not read (store busy)"
+        );
+    }
+
+    /// The line after a save of a repository's file names the commit, its
+    /// base and where it went, and says where the yard's own base is behind
+    /// it and what the yard warns of.
+    #[test]
+    fn a_repository_save_names_its_commit_and_where_it_went() {
+        let mut saved = DepotFileSaved {
+            commit: "4f2c1ab9".repeat(5),
+            base: "main".into(),
+            pushed_to: "origin".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            repo_saved_words(&saved, "web"),
+            "Saved: commit 4f2c1ab on main of web, pushed to origin."
+        );
+        saved.behind = true;
+        saved.warning = "main has uncommitted changes".into();
+        assert_eq!(
+            repo_saved_words(&saved, "web"),
+            "Saved: commit 4f2c1ab on main of web, pushed to origin. The yard follows it from its next fetch. main has uncommitted changes"
+        );
+        let local = DepotFileSaved {
+            commit: "4f2c1ab".into(),
+            base: "trunk".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            repo_saved_words(&local, "web"),
+            "Saved: commit 4f2c1ab on trunk of web, on this yard only."
         );
     }
 }

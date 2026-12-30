@@ -97,7 +97,7 @@ impl Footplate {
     /// the Agents view stand where the card does, the Feedback form
     /// stands over it, and the keys are not for moves that are not in view.
     pub(crate) fn waiting_card(&self) -> Option<String> {
-        if self.sheet_open() || self.feedback.is_some() {
+        if self.covered() || self.feedback.is_some() {
             return None;
         }
         let model = self.model.as_ref()?;

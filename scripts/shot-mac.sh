@@ -20,7 +20,7 @@
 #   seconds  how long the window stands before the picture (default 4)
 #
 # SHOT_SIZE=<width>x<height> in the environment opens the window at that size
-# in pixels (the window's floor is 624x389; 1200x800 is the other usual one).
+# in pixels (the window's floor is 624x418; 1200x800 is the other usual one).
 # The window sizes itself, since a shot here drives no pointer to drag it
 # larger; empty is its usual 960x640. Every shot moves the real pointer beside
 # the window (never a corner or the Dock) so gpui-pre does not hover under
@@ -116,14 +116,15 @@ mkdir -p "$T/home/.local/bin" "$T/config/footplate/bin" "$T/data" "$T/tmp" "$T/y
 bin_dir="$T/home/.local/bin"
 cat > "$bin_dir/yardr" <<'EOF'
 #!/bin/sh
-# yardr for a shot alone: doctor, status and settings answer canned JSON,
+# yardr for a shot alone: doctor, status, edge and settings answer canned JSON,
 # and --version the version of a release, which the About card shows. (Its
 # version file says 99 so that the fetch keeps it; what it says to --version
 # is a real release's.)
 D=$(dirname "$0")
 case "$1" in
 doctor) cat "$D/doctor.json" ;;
-status) cat "$D/status.json" ;;
+status) [ -f "$D/status.json" ] || { echo '{"error": "no yard here yet"}'; exit 2; }; cat "$D/status.json" ;;
+edge) echo '{"connected": false}' ;;
 --version) echo "v0.14.0 (cbceebd22919)" ;;
 settings) case "$2" in get) cat "$D/settings-get.json" ;; set) echo {} ;; *) echo "{\"error\":\"a shot takes no settings $2\"}"; exit 1 ;; esac ;;
 *) echo "{\"error\":\"a shot takes no $1\"}"; exit 1 ;;
@@ -134,7 +135,12 @@ printf '%s\n' '{"yard": false, "machine": []}' > "$bin_dir/doctor.json"
 printf '%s\n' '[{"key": "operator_style", "value": "show", "from": "set"}, {"key": "operator_note", "value": "I review every merge myself", "from": "set"}]' > "$bin_dir/settings-get.json"
 # The yard starts at login on the yard-start-at-login-on shot alone.
 case "$state" in yard-start-at-login-on) login=true ;; *) login=false ;; esac
-printf '%s\n' '{"home": "/tmp/shot-yard", "name": "shot", "operator": "Jo", "server": {"running": true, "cli_build": "shot"}, "daemon": {"running": true, "pid": 0, "service": {"supported": true, "manager": "launchd", "name": "dev.yardr.shot", "file": "/tmp/shot.plist", "installed": '"$login"', "loaded": false}}, "herdr_login_service": {"supported": true, "manager": "launchd", "name": "dev.herdr.shot", "file": "/tmp/shot-herdr.plist", "installed": '"$login"', "loaded": false}, "web": {"views": [], "service": {"supported": true, "manager": "launchd", "name": "dev.yardr.shot-web", "file": "/tmp/shot-web.plist", "installed": false, "loaded": false}}}' > "$bin_dir/status.json"
+# The first screens stand where no yard was made: status finds none there.
+case "$state" in
+    welcome*|refusal|hosted|setup-copy|setup-making) status=no-yard.json ;;
+    *) status=status.json ;;
+esac
+printf '%s\n' '{"home": "/tmp/shot-yard", "name": "shot", "operator": "Jo", "server": {"running": true, "cli_build": "shot"}, "daemon": {"running": true, "pid": 0, "service": {"supported": true, "manager": "launchd", "name": "dev.yardr.shot", "file": "/tmp/shot.plist", "installed": '"$login"', "loaded": false}}, "herdr_login_service": {"supported": true, "manager": "launchd", "name": "dev.herdr.shot", "file": "/tmp/shot-herdr.plist", "installed": '"$login"', "loaded": false}, "web": {"views": [], "service": {"supported": true, "manager": "launchd", "name": "dev.yardr.shot-web", "file": "/tmp/shot-web.plist", "installed": false, "loaded": false}}}' > "$bin_dir/$status"
 # The look is the window's own setting, so the system's stays as it is. An
 # absolute XDG_CONFIG_HOME wins over ~/Library on macOS. A yard at an address
 # opens from the settings: one far yard, open, with the look in the same file,
@@ -145,9 +151,10 @@ case "$state" in
     far|settings-yards-rename)
         printf '{"yards": [{"name": "far", "address": "https://yard.example.net", "token_file": "far.token"}], "open": "far", "look": "%s"}\n' "$look" > "$T/config/footplate/settings.json"
         ;;
-    away|switcher|switcher-shut|switcher-member|member-pair|signedout|screen-hosted|pages-edge|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on) ;;
     *)
-        printf '{"look": "%s"}\n' "$look" > "$T/config/footplate/settings.json"
+        if ! writes_own_settings "$state"; then
+            printf '{"look": "%s"}\n' "$look" > "$T/config/footplate/settings.json"
+        fi
         ;;
 esac
 

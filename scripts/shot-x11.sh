@@ -27,8 +27,14 @@ suffix=$(basename "$root" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
 name=footplate-x11-$suffix
 cargo_vol=footplate-shot-cargo
 target_vol=footplate-shot-target
-target_dir=/target/x11-$suffix-$(printf '%s' "$root" | cksum | cut -d' ' -f1)
+# A tree of this checkout's own, which a shot's live list names, and a marker
+# while it is in use, for a checkout that still runs an older shot script
+# (scripts/shot-linux-prune.sh).
+tree=x11-$(tree_name "$root")
+target_dir=/target/$tree
+marker=/target/.shot-active/$tree-$$
 cleanup() {
+    docker exec "$name" rm -f "$marker" >/dev/null 2>&1 || true
     docker rm -f "$name" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -42,6 +48,7 @@ extra_pkgs="xvfb icewm imagemagick x11-utils mesa-vulkan-drivers libvulkan1 dbus
 image=debian:13
 docker_opts=""
 linux_provision "$name"
+docker exec "$name" sh -c "mkdir -p /target/.shot-active && touch $marker"
 
 docker exec "$name" sh -c 'cd /src && /cargo/bin/cargo build --locked' >&2
 

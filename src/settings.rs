@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::Address;
 use crate::model::{Kind, Mode};
 use crate::theme::Look;
+use crate::update::Seen;
 use crate::yard;
 
 /// The text size the window was drawn with before there was a setting, in
@@ -284,9 +285,9 @@ pub fn host_of(address: &str) -> String {
     host.split('.').next().unwrap_or_default().to_string()
 }
 
-/// One of the settings' six sections, as the sheet's side list shows
+/// One of the settings' seven sections, as the sheet's side list shows
 /// them: this window, how it looks, what the system tells of, the yards
-/// it shows, voice and plugins. Kept as the open one,
+/// it shows, voice, plugins and updates. Kept as the open one,
 /// this window where none was chosen. A file naming one that is gone (the
 /// crew's, from before it went, or Agents & you's, Connection's or
 /// Telemetry's, which the Yard view holds now) opens the first: the rest
@@ -307,6 +308,8 @@ pub enum Section {
     Voice,
     #[serde(rename = "plugins")]
     Plugins,
+    #[serde(rename = "updates")]
+    Updates,
 }
 
 impl From<String> for Section {
@@ -320,20 +323,22 @@ impl From<String> for Section {
             "yards" => Section::Yards,
             "voice" => Section::Voice,
             "plugins" => Section::Plugins,
+            "updates" => Section::Updates,
             _ => Section::default(),
         }
     }
 }
 
 impl Section {
-    /// The six, as the side list shows them.
-    pub const ALL: [Section; 6] = [
+    /// The seven, as the side list shows them.
+    pub const ALL: [Section; 7] = [
         Section::ThisWindow,
         Section::Appearance,
         Section::Notifications,
         Section::Yards,
         Section::Voice,
         Section::Plugins,
+        Section::Updates,
     ];
 
     /// The section's name, as the side list and the file say it.
@@ -345,6 +350,7 @@ impl Section {
             Section::Yards => "yards",
             Section::Voice => "voice",
             Section::Plugins => "plugins",
+            Section::Updates => "updates",
         }
     }
 
@@ -357,6 +363,7 @@ impl Section {
             Section::Yards => "Yards",
             Section::Voice => "Voice",
             Section::Plugins => "Plugins",
+            Section::Updates => "Updates",
         }
     }
 
@@ -372,6 +379,9 @@ impl Section {
 pub struct Settings {
     /// The size of the window's text, in pixels.
     pub text: u8,
+    /// Preferred bead drawer width in logical pixels, before limiting it to this window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bead_width: Option<u16>,
     pub look: Look,
     /// The yards the window can show, in the order the switcher lists
     /// them: never none. They are left out of the file while they are the
@@ -408,7 +418,7 @@ pub struct Settings {
     /// Whether footplate has its item in the Mac's menu bar or a Linux
     /// desktop's tray. On until a person switches it off, and left out of
     /// the file while it is on. On a Mac it governs what closing the
-    /// window does ([`Settings::closing_hides`]).
+    /// window does, and under sway or i3 too ([`Settings::closing`]).
     #[serde(skip_serializing_if = "is_on")]
     pub menu_bar: bool,
     /// The item's mark: white, black, or as the system draws it — a
@@ -450,6 +460,16 @@ pub struct Settings {
     /// of the file while it is the first, as the modes are.
     #[serde(skip_serializing_if = "Section::is_first")]
     pub section: Section,
+    /// Whether the window looks by itself for a newer footplate, on its
+    /// start and daily, and marks the gear where one is out. On until a
+    /// person switches it off, and left out of the file while it is on, as
+    /// the menu bar's is.
+    #[serde(skip_serializing_if = "is_on")]
+    pub update_check: bool,
+    /// The last answer to that look. A debug build looks only when it is
+    /// asked to: it goes by none of this and leaves it as it stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_seen: Option<Seen>,
 }
 
 fn is_on(on: &bool) -> bool {
@@ -476,6 +496,7 @@ fn nobody_chose(yards: &[Yard]) -> bool {
 #[serde(default)]
 struct Kept {
     text: u8,
+    bead_width: Option<u16>,
     look: Look,
     yards: Vec<Yard>,
     open: String,
@@ -492,6 +513,8 @@ struct Kept {
     voice_name: String,
     voice_microphone: String,
     section: Section,
+    update_check: bool,
+    update_seen: Option<Seen>,
     web_view: String,
     run_base: String,
 }
@@ -500,6 +523,7 @@ impl Default for Kept {
     fn default() -> Self {
         Kept {
             text: TEXT,
+            bead_width: None,
             look: Look::Auto,
             yards: Vec::new(),
             open: String::new(),
@@ -516,6 +540,8 @@ impl Default for Kept {
             voice_name: String::new(),
             voice_microphone: String::new(),
             section: Section::default(),
+            update_check: true,
+            update_seen: None,
             web_view: String::new(),
             run_base: String::new(),
         }
@@ -583,6 +609,7 @@ impl From<Kept> for Settings {
         Settings {
             yards,
             text: kept.text,
+            bead_width: kept.bead_width.map(|width| width.clamp(320, 600)),
             look: kept.look,
             open,
             modes: kept.modes,
@@ -596,6 +623,8 @@ impl From<Kept> for Settings {
             voice_name: kept.voice_name,
             voice_microphone: kept.voice_microphone,
             section: kept.section,
+            update_check: kept.update_check,
+            update_seen: kept.update_seen,
         }
     }
 }
@@ -643,6 +672,12 @@ pub struct Notify {
     /// The yard's notices tell of every bead that moves, so they are not
     /// among what tells until they are chosen.
     pub notices: bool,
+    /// Which kinds are told of with the system's own sound. A decision waits
+    /// on the person, so it is heard until they switch that off; the rest is
+    /// silent until they switch it on.
+    pub mail_sound: bool,
+    pub decisions_sound: bool,
+    pub notices_sound: bool,
 }
 
 impl Default for Notify {
@@ -652,6 +687,9 @@ impl Default for Notify {
             mail: true,
             decisions: true,
             notices: false,
+            mail_sound: false,
+            decisions_sound: true,
+            notices_sound: false,
         }
     }
 }
@@ -684,12 +722,39 @@ impl Notify {
         }
         self
     }
+
+    /// Whether `other` tells of the same news, whatever has a sound.
+    pub fn tells_the_same(&self, other: &Notify) -> bool {
+        let told = |n: &Notify| (n.on, n.mail, n.decisions, n.notices);
+        told(self) == told(other)
+    }
+
+    /// Whether news of `kind` is told of with a sound; whether it is told of
+    /// at all is `tells`.
+    pub fn sounds(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Mail => self.mail_sound,
+            Kind::Decision => self.decisions_sound,
+            Kind::Notice => self.notices_sound,
+        }
+    }
+
+    /// With news of `kind` told of with a sound, or silently.
+    pub fn with_sound(mut self, kind: Kind, sounds: bool) -> Notify {
+        match kind {
+            Kind::Mail => self.mail_sound = sounds,
+            Kind::Decision => self.decisions_sound = sounds,
+            Kind::Notice => self.notices_sound = sounds,
+        }
+        self
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             text: TEXT,
+            bead_width: None,
             look: Look::Auto,
             yards: vec![Yard::near(HERE, "")],
             open: String::new(),
@@ -704,6 +769,8 @@ impl Default for Settings {
             voice_name: String::new(),
             voice_microphone: String::new(),
             section: Section::default(),
+            update_check: true,
+            update_seen: None,
         }
     }
 }
@@ -741,13 +808,19 @@ impl Settings {
         fs::write(file, text)
     }
 
-    /// Whether closing the window hides footplate, which then goes on
-    /// following its yards, where it would else quit: on a Mac (`mac`),
-    /// while the menu bar item is on. The item is the way back that is
-    /// seen, so without it nothing is ever hidden: a person who switched
-    /// it off, or whose system has none, quits by closing.
-    pub fn closing_hides(&self, mac: bool) -> bool {
-        mac && self.menu_bar
+    /// What closing the window does on `system`, where `host` is whether
+    /// a host draws the tray's item: footplate goes on following its yards
+    /// with the window hidden (a Mac's, while the menu bar item is on) or
+    /// kept in sway's scratchpad (sway or i3, while the tray item is on
+    /// and a host draws it), and else it quits. The item is the way back
+    /// that is seen, so without it nothing is ever kept: a person who
+    /// switched it off, or whose system has none, quits by closing.
+    pub fn closing(&self, system: System, host: bool) -> Closing {
+        match system {
+            System::Mac if self.menu_bar => Closing::Hide,
+            System::Sway if self.menu_bar && host => Closing::Keep,
+            _ => Closing::Quit,
+        }
     }
 
     /// The yard the window opens: the one it had open last, else the first
@@ -1172,6 +1245,46 @@ fn leave(
     }
 }
 
+/// The system the window closes on, as far as closing tells them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    Mac,
+    /// Linux under sway or i3, whose IPC can keep a window in the
+    /// scratchpad (src/sway.rs).
+    Sway,
+    /// Linux under any other desktop, which footplate cannot keep a window
+    /// on: gpui's hide does nothing there.
+    Linux,
+    Windows,
+}
+
+impl System {
+    /// The system this runs on: Linux is sway's where an i3-IPC socket is
+    /// named in the environment.
+    pub fn here() -> System {
+        if cfg!(target_os = "macos") {
+            System::Mac
+        } else if cfg!(windows) {
+            System::Windows
+        } else if crate::sway::socket().is_some() {
+            System::Sway
+        } else {
+            System::Linux
+        }
+    }
+}
+
+/// What closing the window does ([`Settings::closing`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    /// The application is hidden with its window, which is not closed.
+    Hide,
+    /// The window is moved to sway's scratchpad and not closed.
+    Keep,
+    /// The window closes, and footplate quits with it.
+    Quit,
+}
+
 /// What became of the token's file of a yard that was removed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokenLeft {
@@ -1297,6 +1410,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bead_width_round_trips_and_limits_are_enforced() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        for (width, expected) in [
+            (None, None),
+            (Some(220), Some(320)),
+            (Some(493), Some(493)),
+            (Some(800), Some(600)),
+        ] {
+            Settings {
+                bead_width: width,
+                ..Settings::default()
+            }
+            .write(&file)
+            .unwrap();
+            assert_eq!(Settings::read(&file).bead_width, expected);
+        }
+    }
+
+    #[test]
     fn what_is_written_is_read_back() {
         let dir = tempfile::tempdir().unwrap();
         // The directory is not there before the first change.
@@ -1328,6 +1461,7 @@ mod tests {
                 Section::Yards,
                 Section::Voice,
                 Section::Plugins,
+                Section::Updates,
             ]
         );
         assert_eq!(Section::from("voice".to_string()), Section::Voice);
@@ -1787,6 +1921,26 @@ mod tests {
     }
 
     #[test]
+    fn looking_for_updates_is_on_until_switched_off_and_the_answer_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let usual = Settings::default();
+        usual.write(&file).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("update"));
+        assert!(Settings::read(&file).update_check);
+        let set = Settings {
+            update_check: false,
+            update_seen: Some(Seen {
+                version: "0.13.0".to_string(),
+                at: 1_800_000_000,
+            }),
+            ..usual
+        };
+        set.write(&file).unwrap();
+        assert_eq!(Settings::read(&file), set);
+    }
+
+    #[test]
     fn a_file_naming_a_section_that_is_gone_opens_the_first_and_reads_on() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
@@ -1798,6 +1952,8 @@ mod tests {
         assert_eq!(set.text, 17);
         fs::write(&file, r#"{"section": "this window"}"#).unwrap();
         assert_eq!(Settings::read(&file).section, Section::ThisWindow);
+        fs::write(&file, r#"{"section": "updates"}"#).unwrap();
+        assert_eq!(Settings::read(&file).section, Section::Updates);
         // Agents & you, Connection and Telemetry went to the Yard view: a
         // file kept open on any of them opens the first, and reads on.
         for gone in ["agents", "connection", "telemetry"] {
@@ -2669,7 +2825,7 @@ mod tests {
         assert_eq!(Settings::read(&file), set);
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
-            "{\n  \"text\": 14,\n  \"look\": \"auto\",\n  \"notifications\": {\n    \"on\": true,\n    \"mail\": false,\n    \"decisions\": true,\n    \"notices\": true\n  }\n}\n"
+            "{\n  \"text\": 14,\n  \"look\": \"auto\",\n  \"notifications\": {\n    \"on\": true,\n    \"mail\": false,\n    \"decisions\": true,\n    \"notices\": true,\n    \"mail_sound\": false,\n    \"decisions_sound\": true,\n    \"notices_sound\": false\n  }\n}\n"
         );
         // Off again, the kinds stay for the next time, and nothing tells.
         let off = Notify {
@@ -2683,7 +2839,41 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_bar_item_is_on_until_it_is_switched_off_and_closing_hides_with_it_on_a_mac() {
+    fn a_decision_alone_sounds_until_another_kind_is_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let heard = |notify: &Notify| {
+            [Kind::Mail, Kind::Decision, Kind::Notice].map(|kind| notify.sounds(kind))
+        };
+        assert_eq!(heard(&Notify::default()), [false, true, false]);
+        // A file from before the sounds has the usual ones.
+        fs::write(
+            &file,
+            "{\"notifications\": {\"on\": true, \"mail\": true, \"decisions\": true, \"notices\": true}}",
+        )
+        .unwrap();
+        assert_eq!(
+            heard(&Settings::read(&file).notifications),
+            [false, true, false]
+        );
+        // Each kind is chosen by itself, and kept.
+        let chosen = Notify::default()
+            .with_sound(Kind::Mail, true)
+            .with_sound(Kind::Decision, false)
+            .with_sound(Kind::Notice, true);
+        assert_eq!(heard(&chosen), [true, false, true]);
+        let set = Settings {
+            notifications: chosen,
+            ..Settings::default()
+        };
+        set.write(&file).unwrap();
+        assert_eq!(Settings::read(&file), set);
+        // A sound tells of nothing by itself.
+        assert!(!chosen.tells(Kind::Mail));
+    }
+
+    #[test]
+    fn the_menu_bar_item_is_on_until_it_is_switched_off_and_closing_keeps_footplate_with_it() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
         // Nobody chose: it is on, a file from before it says nothing of it
@@ -2695,9 +2885,30 @@ mod tests {
         assert!(Settings::read(&file).menu_bar);
         usual.write(&file).unwrap();
         assert!(!fs::read_to_string(&file).unwrap().contains("menu_bar"));
-        // Closing hides on a Mac alone, and only while the item is on.
-        assert!(usual.closing_hides(true));
-        assert!(!usual.closing_hides(false));
+        // With the item on, closing hides on a Mac, keeps the window in
+        // the scratchpad under sway or i3 where a host draws the item, and
+        // quits everywhere else. Whether a host draws it is asked of the
+        // tray's watcher on Linux alone; the Mac's menu bar always has one.
+        let closing = |settings: &Settings| {
+            [System::Mac, System::Sway, System::Linux, System::Windows]
+                .into_iter()
+                .flat_map(|system| [(system, true), (system, false)])
+                .map(|(system, host)| (system, host, settings.closing(system, host)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            closing(&usual),
+            [
+                (System::Mac, true, Closing::Hide),
+                (System::Mac, false, Closing::Hide),
+                (System::Sway, true, Closing::Keep),
+                (System::Sway, false, Closing::Quit),
+                (System::Linux, true, Closing::Quit),
+                (System::Linux, false, Closing::Quit),
+                (System::Windows, true, Closing::Quit),
+                (System::Windows, false, Closing::Quit),
+            ]
+        );
 
         // Switched off, it is kept, and closing quits wherever it is.
         let off = Settings {
@@ -2710,8 +2921,11 @@ mod tests {
             "{\n  \"text\": 14,\n  \"look\": \"auto\",\n  \"menu_bar\": false\n}\n"
         );
         assert_eq!(Settings::read(&file), off);
-        assert!(!off.closing_hides(true));
-        assert!(!off.closing_hides(false));
+        assert!(
+            closing(&off)
+                .iter()
+                .all(|(_, _, closing)| *closing == Closing::Quit)
+        );
     }
 
     #[test]

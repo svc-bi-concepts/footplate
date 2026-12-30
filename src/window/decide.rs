@@ -8,16 +8,19 @@
 //! card's line over it.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Focusable, FontWeight, SharedString, Window, div,
-    prelude::*, px, rems,
+    AnyElement, Context, Div, Focusable, FontWeight, SharedString, Window, div, prelude::*, px,
+    rems,
 };
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, Sizable as _};
 
 use super::Expanded;
 use super::Footplate;
-use super::agents::{MenuEntry, Tone, band_shell, key_bar_fitted};
+use super::agents::{Tone, band_shell, key_bar_fitted};
 use super::ask::answer_move_button;
+use super::bead::bead_unread;
 use super::chrome::row_shell;
-use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
+use super::metrics::{PAGE_GUTTER, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, WIDE_WIDTH};
 use super::providers::{PANE_HEAD, pill};
 use super::ui::{fold_chevron, keys_hint};
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
@@ -35,14 +38,10 @@ use std::collections::BTreeSet;
 const BAND_CLOSED: f32 = 44.;
 /// The gap between two of those bands.
 const BAND_GAP: f32 = 6.;
-/// The open card's widest: past it, lines grow too long to read.
-const DECIDE_CARD_MAX: f32 = 1120.;
 /// The notes Activity shows under a card before "Show all".
 const ACTIVITY_SHOWN: usize = 3;
 /// Parked beads in the column before the remaining rows fold behind a link.
 const PARKED_FOLD: usize = 5;
-/// The pane's sides, the bands' inset from its edges.
-const PANE_SIDE: f32 = 24.;
 /// The pane's scroll thumb's width.
 const THUMB: f32 = 4.;
 
@@ -64,53 +63,6 @@ pub(crate) fn card_key(card: &DecideCard) -> String {
         Some(ask) => format!("{} {ask}", card.bead),
         None => card.bead.clone(),
     }
-}
-
-/// The key a card's ⋯ menu is kept open by in `providers_menu`.
-pub(crate) fn menu_key(card: &DecideCard) -> String {
-    format!("decide {}", card_key(card))
-}
-
-/// The entries of a Decide card's ⋯ menu (for the kit's `PopupMenu`):
-/// Show the bead, Copy its id, and, under a separator on an ask, Put aside.
-pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
-    let prefix = format!("decide band {} menu", card_key(card));
-    let mut entries = vec![
-        MenuEntry {
-            selector: format!("{prefix} show"),
-            label: "Show the bead".to_string(),
-            separated: false,
-            danger: false,
-            disabled: false,
-            act: {
-                let card = card.clone();
-                Box::new(move |this, _, cx| this.decide_menu_act(&card, "show", cx))
-            },
-        },
-        MenuEntry {
-            selector: format!("{prefix} copy"),
-            label: "Copy its id".to_string(),
-            separated: false,
-            danger: false,
-            disabled: false,
-            act: {
-                let card = card.clone();
-                Box::new(move |this, _, cx| this.decide_menu_act(&card, "copy", cx))
-            },
-        },
-    ];
-    if card.ask.is_some() {
-        let card = card.clone();
-        entries.push(MenuEntry {
-            selector: format!("{prefix} aside"),
-            label: "Put aside".to_string(),
-            separated: true,
-            danger: false,
-            disabled: false,
-            act: Box::new(move |this, _, cx| this.decide_menu_act(&card, "aside", cx)),
-        });
-    }
-    entries
 }
 
 /// The key that is ⌘ on macOS and Ctrl elsewhere, as a chip spells it.
@@ -221,6 +173,8 @@ fn quiet_toggle(
 
 /// The head over the asks, which a press folds.
 const WAITING: &str = "Waits for you";
+/// The head over the beads parked for the person's move.
+const PARKED: &str = "Parked beads";
 /// The head over what was put aside and answered.
 const DONE: &str = "Done";
 /// The head over the open asks the yard will take the default of.
@@ -230,13 +184,14 @@ const TAKEN: &str = "Taken by default";
 
 /// A head of Decide's column, in the shape every list's group head has
 /// ([`super::ask::group_head`]): its title and count quiet at the meta size,
-/// the fold's chevron at its right end. `id` is its element id and debug
-/// selector, its count's selector after it.
+/// the fold's chevron at its right end, none on a head that does not fold
+/// (`open` is none). `id` is its element id and debug selector, its count's
+/// selector after it.
 fn decide_head(
     id: &'static str,
     title: &'static str,
     count: String,
-    open: bool,
+    open: Option<bool>,
     palette: Palette,
 ) -> gpui::Stateful<Div> {
     div()
@@ -245,14 +200,16 @@ fn decide_head(
         .px_3()
         .pt_3()
         .pb_1()
-        .cursor_pointer()
         .flex()
         .items_center()
         .gap_2()
         .text_size(rems(TYPE_META))
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.faint)
-        .hover(|style| style.text_color(palette.text))
+        .when(open.is_some(), |el| {
+            el.cursor_pointer()
+                .hover(|style| style.text_color(palette.text))
+        })
         .child(title)
         .child(
             div()
@@ -261,12 +218,12 @@ fn decide_head(
                 .child(count),
         )
         .child(div().flex_1())
-        .child(
+        .children(open.map(|open| {
             div()
                 .debug_selector(move || format!("{id} chevron {open}"))
                 .flex_none()
-                .child(fold_chevron(open, palette.faint)),
-        )
+                .child(fold_chevron(open, palette.faint))
+        }))
 }
 
 /// A row of one of the column's quiet groups, in the shape of the card rows
@@ -350,7 +307,14 @@ fn section_row(
 /// The key hint bar's keys for the open card (b95y's S3): the picks, as
 /// many as the card has options (up to nine) in one cap, and what Enter or ⌘Enter
 /// sends, then put aside and decline on an ask, then the keys of the pane.
-pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String, String)> {
+/// While the card asks for a decline's words (`declining`), what Enter and
+/// Esc do then stands in place of the card's own keys.
+pub(crate) fn bar_keys(
+    kind: CardKind,
+    options: usize,
+    ask: bool,
+    declining: bool,
+) -> Vec<(String, String)> {
     let mut keys: Vec<(String, String)> = Vec::new();
     // One cap for the picks, as the frames write them: `1`, `1 2`, `1–4`.
     let picks = match options.min(9) {
@@ -360,6 +324,10 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String
         n => format!("1\u{2013}{n}"),
     };
     match kind {
+        _ if declining => {
+            keys.push(("\u{23ce}".into(), "send decline".into()));
+            keys.push(("esc".into(), "leave".into()));
+        }
         CardKind::Run => keys.push((format!("{}\u{23ce}", secondary()), "approve".into())),
         CardKind::Triage | CardKind::Move => {
             if !picks.is_empty() {
@@ -373,13 +341,12 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String
             keys.push(("\u{23ce}".into(), "answer".into()));
         }
     }
-    if ask {
+    if ask && !declining {
         keys.push(("x".into(), "put aside".into()));
         keys.push(("d".into(), "decline".into()));
     }
     keys.push(("\u{2191}\u{2193}".into(), "card".into()));
     keys.push(("pgup pgdn".into(), "scroll".into()));
-    keys.push((".".into(), "menu".into()));
     keys.push(("e".into(), "whole bead".into()));
     keys.push((format!("{}Z", secondary()), "take the answer back".into()));
     keys
@@ -391,6 +358,24 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String
 /// not pinned: none of it shows.
 pub(crate) fn foot_below(top: f32, bottom: f32, offset: f32, pane_bottom: f32) -> bool {
     top + offset < pane_bottom && bottom + offset > pane_bottom + 1.
+}
+
+/// What stands in the pane with no card open: a check mark over the words,
+/// quiet, since it asks for nothing.
+pub(crate) fn nothing_waits(palette: Palette) -> Div {
+    div()
+        .debug_selector(|| "decide clear".to_string())
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .text_color(palette.faint)
+        .child(
+            Icon::new(IconName::CircleCheck)
+                .large()
+                .text_color(palette.faint),
+        )
+        .child("Nothing waits for you.")
 }
 
 impl Footplate {
@@ -410,8 +395,81 @@ impl Footplate {
     /// under them. Waits for you heads the asks, Parked beads the beads
     /// parked for the person's move, and Done its two rows, Put aside and
     /// Answered today. A press on Waits for you from Done's rows goes back
-    /// to the waiting cards; on it there, it folds.
+    /// to the waiting cards; on it there, it folds. While words are typed in
+    /// the filter over them, the groups are what it finds.
     pub(crate) fn decide_column(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = match model.decide_filtering() {
+            true => self.found_groups(model, palette, cx),
+            false => self.standing_groups(model, palette, cx),
+        };
+        rows.extend(self.done_group(model, palette, cx));
+        rows
+    }
+
+    /// The groups the filter finds a card in, each open with every card it
+    /// finds and with no fold, its head counting them (`2 of 9`). The open
+    /// card's row stays, found or not. How the person left the folds is kept
+    /// for when the filter is empty again.
+    fn found_groups(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let cards = model.decide_cards();
+        let open = model.open_card(&cards);
+        let seen = self.settings.asks_seen_of(&self.yard);
+        let now = chrono::Local::now();
+        let waiting = self.decide_section == DecideSection::Waiting;
+        let head = |id, title, found: usize, of: usize| {
+            decide_head(id, title, format!("{found} of {of}"), None, palette).into_any_element()
+        };
+        let group = |id, title, from: usize, to: usize, cx: &mut Context<Self>| {
+            let mut rows = Vec::new();
+            for (at, card) in cards.iter().enumerate().take(to).skip(from) {
+                let picked = open == Some(at);
+                if !card.matches && !picked {
+                    continue;
+                }
+                let chosen = waiting && picked;
+                rows.push(match card.defaults() {
+                    true => self.defaulting_row(card, chosen, &now, palette, cx),
+                    false => self.card_row(card, chosen, is_new(card, seen), &now, palette, cx),
+                });
+            }
+            if !rows.is_empty() {
+                let found = cards[from..to].iter().filter(|card| card.matches).count();
+                rows.insert(0, head(id, title, found, to - from));
+            }
+            rows
+        };
+        let (waits, asks) = (decide_waits(&cards), decide_asks(&cards));
+        let mut rows = group("decide waiting", WAITING, 0, waits, cx);
+        rows.extend(group("decide defaulting", DEFAULTING, waits, asks, cx));
+        let taken = model.taken_by_default(&now);
+        let mut taken_rows = Vec::new();
+        for ask in &taken {
+            let chosen = model.selected() == Some(&Selected::Decided(ask.bead.clone(), ask.ask));
+            if model.finds_decided(ask) || chosen {
+                taken_rows.push(self.taken_row(ask, chosen, &now, palette, cx));
+            }
+        }
+        if !taken_rows.is_empty() {
+            let found = taken.iter().filter(|ask| model.finds_decided(ask)).count();
+            rows.push(head("decide taken", TAKEN, found, taken.len()));
+            rows.extend(taken_rows);
+        }
+        rows.extend(group("decide parked", PARKED, asks, cards.len(), cx));
+        rows
+    }
+
+    /// The groups with no word in the filter, each as the person left it.
+    fn standing_groups(
         &self,
         model: &Model,
         palette: Palette,
@@ -422,10 +480,7 @@ impl Footplate {
         let seen = self.settings.asks_seen_of(&self.yard);
         let new = |card: &DecideCard| is_new(card, seen);
         let now = chrono::Local::now();
-        let aside = model.put_aside().len();
-        let answered = model.answered_today(&now).len();
-        let section = self.decide_section;
-        let waiting = section == DecideSection::Waiting;
+        let waiting = self.decide_section == DecideSection::Waiting;
         let asks = decide_asks(&cards);
         let waits = decide_waits(&cards);
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -436,7 +491,7 @@ impl Footplate {
                 "decide waiting",
                 WAITING,
                 decide_line(&cards, cards.iter().filter(|c| new(c)).count()),
-                asks_open,
+                Some(asks_open),
                 palette,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -506,9 +561,9 @@ impl Footplate {
         rows.push(
             decide_head(
                 "decide parked",
-                "Parked beads",
+                PARKED,
                 decide_parked_line(&cards[asks..]),
-                !folded,
+                Some(!folded),
                 palette,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -543,10 +598,23 @@ impl Footplate {
                     .into_any_element(),
             );
         }
-        // Done: what was put aside, and today's answers.
+        rows
+    }
+
+    /// Done: what was put aside, and today's answers.
+    fn done_group(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let aside = model.put_aside().len();
+        let answered = model.answered_today(&chrono::Local::now()).len();
+        let section = self.decide_section;
+        let mut rows: Vec<AnyElement> = Vec::new();
         let done_open = !self.groups_folded.contains(DONE);
         rows.push(
-            decide_head("decide done", DONE, String::new(), done_open, palette)
+            decide_head("decide done", DONE, String::new(), Some(done_open), palette)
                 .on_click(cx.listener(|this, _, _, cx| {
                     if !this.groups_folded.remove(DONE) {
                         this.groups_folded.insert(DONE);
@@ -592,17 +660,16 @@ impl Footplate {
     }
 
     /// Shows a section of the column in the pane: the open waiting card (the
-    /// first opens where none is), or the asks put aside, or today's answers.
+    /// first question that waits opens where none is, and with none the pane
+    /// says that nothing waits), or the asks put aside, or today's answers.
     pub(crate) fn show_decide(&mut self, section: DecideSection, cx: &mut Context<Self>) {
         self.decide_section = section;
+        self.leave_main(cx);
         self.providers_menu = None;
         self.decide_opened.set(None);
         self.decide_parked_all = false;
         if section == DecideSection::Waiting {
-            self.change(cx, |m| match m.open_card(&m.decide_cards()) {
-                Some(_) => Vec::new(),
-                None => m.step_card(0),
-            });
+            self.change(cx, Model::show_waiting);
             return;
         }
         cx.notify();
@@ -610,7 +677,8 @@ impl Footplate {
 
     /// Decide's pane: only the picked card below its head, from the top on a
     /// change of card. A tall card keeps its answer row pinned at the pane's
-    /// foot with the next card's line above it; an empty queue says so.
+    /// foot with the next card's line above it; with no card open it says
+    /// that nothing waits.
     pub(crate) fn talk_decide(
         &self,
         model: &Model,
@@ -651,7 +719,7 @@ impl Footplate {
             .flex()
             .items_center()
             .gap_2()
-            .px_6()
+            .px(rems(PAGE_GUTTER))
             .border_b_1()
             .border_color(palette.line)
             .child(
@@ -668,7 +736,7 @@ impl Footplate {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.decision)
-            .px(px(PANE_SIDE))
+            .px(rems(PAGE_GUTTER))
             .py_4()
             .flex()
             .flex_col()
@@ -686,13 +754,29 @@ impl Footplate {
         let noting = parked.is_none()
             || self.decide_note == parked
             || !self.line.read(cx).value().is_empty();
-        if !noting && self.line.focus_handle(cx).is_focused(window) {
-            let view = cx.entity().downgrade();
-            window.on_next_frame(move |window, cx| {
-                if let Some(view) = view.upgrade() {
-                    let focus = view.read(cx).focus.clone();
-                    window.focus(&focus, cx);
-                }
+        // With no card open none of the card's fields is drawn, nor the
+        // column's filter with nothing left to filter, and one that kept
+        // the keys as it went would leave the arrows dead.
+        let undrawn = match open {
+            Some(_) => !noting && self.line.focus_handle(cx).is_focused(window),
+            None => {
+                [
+                    self.line.focus_handle(cx),
+                    self.secret.focus_handle(cx),
+                    self.typeback.focus_handle(cx),
+                ]
+                .iter()
+                .any(|field| field.is_focused(window))
+                    || (!model.decide_filterable()
+                        && self.filter.focus_handle(cx).is_focused(window))
+            }
+        };
+        if undrawn {
+            let (handle, focus) = (self.handle, self.focus.clone());
+            // Afterwards: the window is not to be had while it draws.
+            cx.defer(move |cx| {
+                // A window that is closed has no focus to move.
+                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
         }
         if let Some(at) = open {
@@ -700,15 +784,8 @@ impl Footplate {
                 .child(self.open_band(model, &cards[at], noting, palette, cx))
                 .children(self.band_activity(model, &cards[at], palette, cx));
         }
-        if cards.is_empty() {
-            bands = bands.child(
-                div()
-                    .pt_8()
-                    .flex()
-                    .justify_center()
-                    .text_color(palette.faint)
-                    .child("Nothing to decide."),
-            );
+        if open.is_none() {
+            bands = bands.justify_center().child(nothing_waits(palette));
         }
         // The pinned foot, while the open band's foot is below the fold: the
         // next card's line over the answer row, at the band's width.
@@ -747,7 +824,10 @@ impl Footplate {
                         .waiting_detail(&card.bead, &now)
                         .map_or(0, |d| d.moves.len()),
                 };
-                bar_keys(card.kind, options, card.ask.is_some())
+                let declining = card
+                    .ask
+                    .is_some_and(|ask| self.declining == Some((card.bead.clone(), ask)));
+                bar_keys(card.kind, options, card.ask.is_some(), declining)
             }
             None => vec![("\u{2191}\u{2193}".into(), "card".into())],
         };
@@ -823,7 +903,9 @@ impl Footplate {
     ) -> Option<Div> {
         let answers = self.band_answers(model, &cards[at], "pinned ", palette, cx)?;
         let mono = select::mono(cx);
-        let next = cards.get(at + 1).map(|next| {
+        // The card ↓ opens, past those the filter hides.
+        let next = model.stepped_card(1).filter(|next| *next != cards[at]);
+        let next = next.map(|next| {
             let id = next.bead.clone();
             div()
                 .id("decide next")
@@ -862,7 +944,7 @@ impl Footplate {
             .debug_selector(|| "decide pinned".to_string())
             .occlude()
             .w_full()
-            .max_w(px(DECIDE_CARD_MAX))
+            .max_w(px(WIDE_WIDTH))
             .bg(palette.hover)
             .border_1()
             .border_b_0()
@@ -883,8 +965,8 @@ impl Footplate {
             div()
                 .absolute()
                 .bottom_0()
-                .left(px(PANE_SIDE))
-                .right(px(PANE_SIDE))
+                .left(rems(PAGE_GUTTER))
+                .right(rems(PAGE_GUTTER))
                 .flex()
                 .justify_center()
                 .child(pinned),
@@ -892,33 +974,26 @@ impl Footplate {
     }
 
     /// Opens the card `by` after the open one, as ↑↓ and the next card's
-    /// line do: its band's top meets the pane's top.
+    /// line do: its band's top meets the pane's top. With none open, ↓ opens
+    /// the column's first.
     pub(crate) fn step_decide(&mut self, by: isize, cx: &mut Context<Self>) {
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let cards = model.decide_cards();
-        if cards.is_empty() {
-            return;
+        if let Some(card) = self.model.as_ref().and_then(|m| m.stepped_card(by)) {
+            self.open_decide(card, cx);
         }
-        let at = match model.open_card(&cards) {
-            Some(at) => at.saturating_add_signed(by).min(cards.len() - 1),
-            None => 0,
-        };
-        let card = cards[at].clone();
-        self.open_decide(card, cx);
     }
 
     /// Opens a card's band: its bead's row, then its ask, each through the
     /// window's own switch, so that what is typed stays with the row or the
     /// ask it was typed for.
     pub(crate) fn open_decide(&mut self, card: DecideCard, cx: &mut Context<Self>) {
+        self.leave_main(cx);
         self.providers_menu = None;
         self.declining = None;
         self.decide_note = None;
         // A parked card opened, by the keys or the next card's line, shows
-        // its row: its section opens.
-        if card.ask.is_none() {
+        // its row: its section opens. Under the filter it stands open anyway,
+        // and is left as it was.
+        if card.ask.is_none() && !self.model.as_ref().is_some_and(Model::decide_filtering) {
             self.decide_parked_folded = false;
         }
         let row = card.selected();
@@ -930,14 +1005,17 @@ impl Footplate {
         }
     }
 
-    /// Whether ↑↓ step Decide's cards: its pane shows the waiting cards.
+    /// Whether ↑↓ step Decide's cards: its pane shows the waiting cards, or
+    /// that nothing waits.
     pub(crate) fn decide_steps(&self) -> bool {
-        !self.sheet_open()
+        !self.covered()
             && self.decide_section == DecideSection::Waiting
-            && matches!(
-                self.model.as_ref().and_then(|m| m.selected()),
-                Some(Selected::Decision(_) | Selected::Waiting(_))
-            )
+            && self.model.as_ref().is_some_and(|m| {
+                matches!(
+                    m.selected(),
+                    None | Some(Selected::Decision(_) | Selected::Waiting(_))
+                )
+            })
             && self.mode() == model::Mode::Decisions
     }
 
@@ -1020,7 +1098,7 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        decide_head(id, title, count.to_string(), open, palette)
+        decide_head(id, title, count.to_string(), Some(open), palette)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.groups_folded.remove(title) {
                     this.groups_folded.insert(title);
@@ -1089,75 +1167,11 @@ impl Footplate {
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.decide_section = DecideSection::Waiting;
+            this.leave_main(cx);
             let open = open.clone();
             this.change(cx, |m| m.select(open));
         }))
         .into_any_element()
-    }
-
-    /// Does what a card's menu item says, and shuts the menu.
-    pub(crate) fn decide_menu_act(
-        &mut self,
-        card: &DecideCard,
-        word: &str,
-        cx: &mut Context<Self>,
-    ) {
-        self.providers_menu = None;
-        match word {
-            "copy" => {
-                cx.write_to_clipboard(ClipboardItem::new_string(card.bead.clone()));
-                cx.notify();
-            }
-            "aside" => {
-                if let Some(ask) = card.ask
-                    && self.write_sending(&card.bead, ask).is_none()
-                {
-                    self.send_later(card.bead.clone(), ask, cx);
-                }
-            }
-            _ => {
-                self.open_decide(card.clone(), cx);
-                if let Some(ask) = card.ask {
-                    let expanded = self.model.as_ref().is_some_and(|m| {
-                        m.decision_detail(&card.bead, &chrono::Utc::now())
-                            .is_some_and(|d| d.asks.iter().any(|a| a.ask == ask && a.expanded))
-                    });
-                    if !expanded {
-                        self.expand_for(card.bead.clone(), ask, cx);
-                    }
-                }
-            }
-        }
-    }
-
-    /// The open card's menu, by `.`, where Decide shows the waiting cards.
-    pub(crate) fn open_decide_menu(&mut self, cx: &mut Context<Self>) {
-        if !self.decide_steps() {
-            return;
-        }
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let cards = model.decide_cards();
-        if let Some(at) = model.open_card(&cards) {
-            self.providers_menu = Some(menu_key(&cards[at]));
-            self.menu_select_first = true;
-            cx.notify();
-        }
-    }
-
-    /// The card whose menu stands open in Decide, if one does: the keys
-    /// its items name act on it.
-    pub(crate) fn decide_menu_card(&self) -> Option<DecideCard> {
-        let open = self.providers_menu.as_deref()?;
-        if !self.decide_steps() {
-            return None;
-        }
-        self.model
-            .as_ref()?
-            .decide_cards()
-            .into_iter()
-            .find(|card| menu_key(card) == open)
     }
 
     /// The open band: the card whole as Decide draws it, its answer row at
@@ -1194,7 +1208,7 @@ impl Footplate {
                 move || format!("decide open {key}")
             })
             .w_full()
-            .max_w(px(DECIDE_CARD_MAX))
+            .max_w(px(WIDE_WIDTH))
             .bg(palette.hover)
             .border_color(palette.strong)
             .px_4()
@@ -1209,7 +1223,7 @@ impl Footplate {
                         Some(found) => {
                             band = band.child(self.decision_card(&detail, found, palette, cx));
                         }
-                        None => band = band.child(reading(palette)),
+                        None => band = band.child(bead_unread(model, &card.bead, palette)),
                     }
                 }
                 _ => {
@@ -1220,14 +1234,14 @@ impl Footplate {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(card.head.clone()),
                         )
-                        .child(reading(palette))
+                        .child(bead_unread(model, &card.bead, palette))
                 }
             },
             None => match model.waiting_detail(&card.bead, &now) {
                 Some(detail) => {
                     band = band.child(self.parked_body(model, &detail, noting, palette, cx))
                 }
-                None => band = band.child(reading(palette)),
+                None => band = band.child(bead_unread(model, &card.bead, palette)),
             },
         }
         band.into_any_element()
@@ -1260,7 +1274,7 @@ impl Footplate {
         let mut out = div()
             .debug_selector(|| "decide activity".to_string())
             .w_full()
-            .max_w(px(DECIDE_CARD_MAX))
+            .max_w(px(WIDE_WIDTH))
             .pt_6()
             .px_4()
             .flex()
@@ -1536,10 +1550,11 @@ impl Footplate {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.decision)
-            .px(px(PANE_SIDE))
+            .px(rems(PAGE_GUTTER))
             .py_4()
             .flex()
             .flex_col()
+            .items_center()
             .gap(px(BAND_GAP));
         if asks.is_empty() {
             bands = bands.child(
@@ -1560,6 +1575,7 @@ impl Footplate {
             let outcome = model::outcome_of(ask).word().to_string();
             bands = bands.child(
                 band_shell(format!("decide done {key}"), Tone::Quiet, palette)
+                    .max_w(px(WIDE_WIDTH))
                     .id(SharedString::from(format!("decide done {key}")))
                     .h(px(BAND_CLOSED))
                     .flex_row()
@@ -1622,7 +1638,7 @@ impl Footplate {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .px_6()
+                    .px(rems(PAGE_GUTTER))
                     .border_b_1()
                     .border_color(palette.line)
                     .child(
@@ -1643,11 +1659,6 @@ impl Footplate {
             )
             .child(bands)
     }
-}
-
-/// The quiet line of a card whose bead is not read yet.
-fn reading(palette: Palette) -> Div {
-    div().text_color(palette.faint).child("Reading the bead.")
 }
 
 /// A bead body's first paragraph, as the triage band shows it under the
@@ -1679,32 +1690,52 @@ mod tests {
             since: String::new(),
             default_at: String::new(),
             takes: String::new(),
+            matches: true,
         };
         assert_eq!(head_left(&card), "yd-p1js · question · the yard");
         assert_eq!(head_right("14d"), "waiting 14d");
         assert_eq!(head_right(""), "");
         assert_eq!(card_key(&card), "yd-p1js 31590");
-        assert_eq!(menu_key(&card), "decide yd-p1js 31590");
         let words = |keys: Vec<(String, String)>| -> Vec<String> {
             keys.into_iter().map(|(k, w)| format!("{k} {w}")).collect()
         };
-        let ask = words(bar_keys(CardKind::Question, 4, true));
+        let ask = words(bar_keys(CardKind::Question, 4, true, false));
         assert_eq!(ask[0], "1\u{2013}4 pick");
         assert_eq!(ask[1], "\u{23ce} answer");
         assert!(ask.contains(&"pgup pgdn scroll".to_string()));
         assert!(ask.contains(&"x put aside".to_string()));
+        let question = bar_keys(CardKind::Question, 4, true, false);
+        assert!(question.iter().all(|(key, _)| key != "."));
         // The answer row's button says what the bar and the column say.
         assert_eq!(super::super::asks::PUT_ASIDE, "Put aside");
-        let run = words(bar_keys(CardKind::Run, 0, true));
+        let run = words(bar_keys(CardKind::Run, 0, true, false));
         assert!(run[0].ends_with("\u{23ce} approve"));
-        let triage = words(bar_keys(CardKind::Triage, 2, false));
+        let triage = words(bar_keys(CardKind::Triage, 2, false, false));
         assert_eq!(triage[0], "1 2 answer");
-        assert_eq!(words(bar_keys(CardKind::Move, 1, false))[0], "1 answer");
+        assert_eq!(
+            words(bar_keys(CardKind::Move, 1, false, false))[0],
+            "1 answer"
+        );
         assert!(!triage.contains(&"x put aside".to_string()));
         assert_eq!(
-            words(bar_keys(CardKind::Question, 12, true))[0],
+            words(bar_keys(CardKind::Question, 12, true, false))[0],
             "1\u{2013}9 pick"
         );
+        // While a decline asks for its words, a question's bar and a run's
+        // say what Enter and Esc do then, and the pane's keys follow.
+        for (kind, options) in [(CardKind::Question, 4), (CardKind::Run, 0)] {
+            let declining = words(bar_keys(kind, options, true, true));
+            assert_eq!(
+                declining[..3],
+                [
+                    "\u{23ce} send decline",
+                    "esc leave",
+                    "\u{2191}\u{2193} card"
+                ]
+            );
+            let usual = words(bar_keys(kind, options, true, false));
+            assert!(usual.ends_with(&declining[2..]));
+        }
         // The foot is pinned while it is below the pane and some of the band
         // shows; not where the band is wholly below.
         assert!(foot_below(100., 900., 0., 700.));

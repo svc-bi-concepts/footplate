@@ -860,6 +860,18 @@ pub fn verbatim(key: u64, text: impl Into<SharedString>, selection: &Entity<Sele
     text_inner(key, text, blocks, None, Vec::new(), None, selection)
 }
 
+/// Like [`verbatim`], but every letter of it draws: an address in it is no
+/// link and has no short form. A value to copy or to type elsewhere.
+pub fn whole(key: u64, text: impl Into<SharedString>, selection: &Entity<Selection>) -> Text {
+    let mut whole = verbatim(key, text, selection);
+    let blocks = Rc::get_mut(&mut whole.blocks).expect("made here and held by nothing else");
+    for shown in blocks {
+        shown.display = shown.block.text.clone().into();
+        shown.links.clear();
+    }
+    whole
+}
+
 /// Like [`text`], but the first code block copies `copy_text` exactly. The
 /// displayed text may have had control characters removed before it was
 /// fenced; copying still returns the bytes the caller was asked to show.

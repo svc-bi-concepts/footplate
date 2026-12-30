@@ -14,8 +14,8 @@ Before the bead leaves as `done`:
 
 Outcomes:
 
-- `done`: both hold. The bead goes to `sign`, where mckean is asked to sign
-  the checksums.
+- `done`: both hold. The bead goes to `sign`, where {{operator}} is asked to
+  sign the checksums.
 - `failed`: the version, the tag, the tree, the build or the release stood
   in the way; the note says which. The bead goes to `decide`, to a human.
 - `question`: the bead itself is wrong, as a rule its title names no

@@ -52,26 +52,22 @@ pub fn prompt_reason(kind: &str, name: &str, yard: &str) -> String {
     }
 }
 
-/// What the system shows with its prompt for copying a depot's repository
-/// flows into the yard: the depot, and in which yard.
-pub fn copy_flows_reason(depot: &str, yard: &str) -> String {
-    match depot.is_empty() {
-        true => format!("copy repository flows into {yard}"),
-        false => format!("copy the repository flows of {depot} into {yard}"),
-    }
+/// What the system shows with its prompt for a change to a line: whose line
+/// it is (a depot, or a depot's beads of a type), and in which yard.
+pub fn line_reason(place: &str, yard: &str) -> String {
+    format!("change the line of {place} in {yard}")
 }
 
-/// What the system shows with its prompt for a save of a repository flow's
-/// stage file, which copies the depot's repository flows into the yard first:
-/// one unlock for both changes, so it names both, the copy and the stage, and
-/// in which yard.
-pub fn copy_and_save_reason(stage: &str, depot: &str, yard: &str) -> String {
-    match (stage.is_empty(), depot.is_empty()) {
-        (false, false) => format!(
-            "copy the repository flows of {depot} and change the stage file of {stage} in {yard}"
-        ),
-        _ => format!("copy repository flows and change a stage file in {yard}"),
-    }
+/// What the system shows with its prompt for a file saved in a depot's
+/// repository: which file, of which depot, and in which yard.
+pub fn repo_file_reason(path: &str, depot: &str, yard: &str) -> String {
+    format!("commit {path} to the repository of {depot} in {yard}")
+}
+
+/// What the system shows with its prompt for typing into a session's pane:
+/// whose, by the name the screen's head has, and in which yard.
+pub fn type_reason(name: &str, yard: &str) -> String {
+    format!("type into the pane of {name} in {yard}")
 }
 
 /// Whether the system offers the gate: macOS with a policy the person
@@ -369,6 +365,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn typing_is_named_with_whose_pane_and_which_yard() {
+        assert_eq!(
+            type_reason("yardmaster", "home"),
+            "type into the pane of yardmaster in home"
+        );
+    }
+
+    #[test]
     fn the_system_s_prompt_names_what_is_approved_and_in_which_yard() {
         assert_eq!(
             approve_reason("yardr peer allow airy --mail-limit 300", "plantime"),
@@ -402,6 +406,10 @@ mod tests {
             "change a stage file in plantime"
         );
         assert_eq!(
+            line_reason("design beads in web", "plantime"),
+            "change the line of design beads in web in plantime"
+        );
+        assert_eq!(
             prompt_reason("group", "builders", "plantime"),
             "change the prompt of group builders in plantime"
         );
@@ -414,25 +422,9 @@ mod tests {
             "change a prompt in plantime"
         );
         assert_eq!(
-            copy_flows_reason("yardr", "plantime"),
-            "copy the repository flows of yardr into plantime"
+            repo_file_reason(".yardr/flows/default.flow", "web", "plantime"),
+            "commit .yardr/flows/default.flow to the repository of web in plantime"
         );
-        assert_eq!(
-            copy_flows_reason("", "plantime"),
-            "copy repository flows into plantime"
-        );
-        // One unlock for a save that copies first names both changes, and
-        // is never empty either.
-        assert_eq!(
-            copy_and_save_reason("review", "yardr", "plantime"),
-            "copy the repository flows of yardr and change the stage file of review in plantime"
-        );
-        for (stage, depot) in [("", "yardr"), ("review", ""), ("", "")] {
-            assert_eq!(
-                copy_and_save_reason(stage, depot, "plantime"),
-                "copy repository flows and change a stage file in plantime"
-            );
-        }
     }
 
     #[test]

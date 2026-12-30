@@ -163,6 +163,15 @@ fi
 if [ "${FAKE_BUILD_OMIT:-}" != "Footplate_${number}_darwin_amd64.dmg" ]; then
     printf 'fake footplate darwin amd64 image for %s\n' "$1" >"$2/Footplate_${number}_darwin_amd64.dmg"
 fi
+# FAKE_LAND=<checkout> is a landing half way through the build: a commit in the
+# depot's checkout, pushed to the base. What the build compiles after that is
+# the tree it runs in, recorded here as its commit and a tracked file.
+if [ -n "${FAKE_LAND:-}" ]; then
+    printf 'landed\n' >"$FAKE_LAND/file"
+    git -C "$FAKE_LAND" commit -qam landed
+    git -C "$FAKE_LAND" push -q origin main
+fi
+echo "tree: $(git rev-parse HEAD) $(cat file)" >>"$FAKE_DIR/calls.log"
 if [ "${FAKE_BUILD_OMIT:-}" != "footplate_${number}_linux_arm64.tar.gz" ]; then
     printf 'fake footplate linux arm64 for %s\n' "$1" >"$2/footplate_${number}_linux_arm64.tar.gz"
 fi
@@ -365,7 +374,8 @@ show() {
 }
 
 # repo: a clean checkout on main with a bare origin that has it, at
-# Cargo.toml 0.3.0; prints the checkout, and ORIGIN is the remote.
+# Cargo.toml 0.3.0, ignoring target/ as the depot does; prints the checkout,
+# and ORIGIN is the remote.
 repo() {
     checkout=$casedir/repo
     ORIGIN=$casedir/origin.git
@@ -373,6 +383,7 @@ repo() {
     git init -b main -q "$checkout"
     git -C "$checkout" remote add origin "$ORIGIN"
     printf '[package]\nname = "footplate"\nversion = "0.3.0"\n' >"$checkout/Cargo.toml"
+    printf 'target/\n' >"$checkout/.gitignore"
     printf 'v1\n' >"$checkout/file"
     git -C "$checkout" add -A
     git -C "$checkout" commit -qm one
@@ -611,7 +622,7 @@ remote=$(git --git-dir="$ORIGIN" rev-parse refs/tags/v0.3.0) &&
     [ "$remote" = "$at" ] ||
     fail "releases: tag v0.3.0 is not pushed"
 want "fakebuild v0.3.0"
-want "pwd: $checkout"
+want "pwd: $checkout/target/release-src"
 want "gocache: "
 [ -n "$(log | sed -n 's/^gocache: //p')" ] ||
     fail "releases: the build ran with an empty GOCACHE"
@@ -680,6 +691,90 @@ if git -C "$checkout" rev-parse --verify -q "refs/tags/v0.3.0" >/dev/null; then
     fail "half-pair: a tag was made for a refused build"
 fi
 ok "build refuses half a signing pair"
+
+# A landing while the build runs moves the depot's checkout and the base; what
+# the build compiles is still the commit that is tagged.
+begin lands-mid-build
+repo
+base=$(git -C "$checkout" rev-parse HEAD)
+show "footplate v0.3.0" "notes"
+run build "YARDR_DEPOT_PATH=$checkout" "FAKE_LAND=$checkout"
+{ [ "$(git -C "$checkout" rev-parse HEAD)" != "$base" ] &&
+    [ "$(git --git-dir="$ORIGIN" rev-parse main)" != "$base" ]; } ||
+    fail "$name: the stand-in build landed nothing"
+want "tree: $base v1"
+[ "$(git -C "$checkout" rev-parse refs/tags/v0.3.0)" = "$base" ] ||
+    fail "$name: tag v0.3.0 is not at the commit that was built"
+want "gh release create v0.3.0"
+ok "build compiles the commit it tags, whatever lands meanwhile"
+
+# The tree of an earlier release is there already. It is moved to the new base,
+# keeping its build output and nothing else that was left in it.
+begin second-release
+repo
+src=$checkout/target/release-src
+show "footplate v0.3.0" "notes"
+run build "YARDR_DEPOT_PATH=$checkout"
+mkdir "$src/target"
+printf 'warm\n' >"$src/target/built"
+printf 'edited\n' >"$src/file"
+printf 'stray\n' >"$src/stray"
+printf '[package]\nname = "footplate"\nversion = "0.4.0"\n' >"$checkout/Cargo.toml"
+printf 'v2\n' >"$checkout/file"
+git -C "$checkout" commit -qam two
+git -C "$checkout" push -q origin main
+base=$(git -C "$checkout" rev-parse HEAD)
+show "footplate v0.4.0" "notes"
+# A tree that cannot be moved fails the build, with git's words and no tag.
+lock=$(git -C "$src" rev-parse --git-dir)/index.lock
+: >"$lock"
+: >"$casedir/calls.log"
+run build "YARDR_DEPOT_PATH=$checkout"
+want "yardr bead done footplate-rel1 --outcome failed --note -"
+want "in $src failed"
+want "index.lock"
+lack "fakebuild"
+if git -C "$checkout" rev-parse --verify -q "refs/tags/v0.4.0" >/dev/null; then
+    fail "$name: a tag was made with no tree to build in"
+fi
+rm "$lock"
+: >"$casedir/calls.log"
+run build "YARDR_DEPOT_PATH=$checkout"
+want "tree: $base v2"
+want "gh release create v0.4.0"
+[ "$(git -C "$checkout" rev-parse refs/tags/v0.4.0)" = "$base" ] ||
+    fail "$name: tag v0.4.0 is not at the new base"
+[ -f "$src/target/built" ] || fail "$name: the earlier build's output is gone"
+[ -z "$(git -C "$src" status --porcelain)" ] ||
+    fail "$name: the build's tree holds more than its commit"
+# cargo clean in the depot takes the tree with it: the next build makes it
+# again, and leaves no second record of it.
+rm -rf "${checkout:?}/target"
+: >"$casedir/calls.log"
+run build "YARDR_DEPOT_PATH=$checkout"
+want "tree: $base v2"
+[ "$(git -C "$checkout" worktree list | grep -c release-src)" -eq 1 ] ||
+    fail "$name: the old tree is still on record beside the new one"
+ok "build moves the tree of an earlier release to the new base"
+
+# A folder in the tree's place that is no tree of its own: git run in it would
+# work on the depot's checkout, so nothing is checked out there, built or tagged.
+begin no-tree-in-place
+repo
+mkdir -p "$checkout/target/release-src"
+printf 'x\n' >"$checkout/target/release-src/leftover"
+show "footplate v0.3.0" "notes"
+run build "YARDR_DEPOT_PATH=$checkout"
+want "yardr bead done footplate-rel1 --outcome failed --note -"
+want "at $checkout/target/release-src failed"
+lack "fakebuild"
+lack "gh release create"
+[ "$(git -C "$checkout" symbolic-ref -q HEAD)" = refs/heads/main ] ||
+    fail "$name: the depot's checkout was moved"
+if git -C "$checkout" rev-parse --verify -q "refs/tags/v0.3.0" >/dev/null; then
+    fail "$name: a tag was made with no tree to build in"
+fi
+ok "build refuses a folder that is no tree where its tree belongs"
 
 # A signed release verifies.
 begin verify-ok
